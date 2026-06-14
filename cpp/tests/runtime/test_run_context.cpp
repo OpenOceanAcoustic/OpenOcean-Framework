@@ -1,0 +1,76 @@
+/// @file test_run_context.cpp
+/// @brief RunContext 的完整测试 — 验证所有基础设施对象聚合正确。
+
+#include "openocean/runtime/run_context.hpp"
+#include <catch2/catch_test_macros.hpp>
+
+using namespace openocean::runtime;
+
+TEST_CASE("RunContext: 构造", "[runtime]") {
+    RunContext ctx("run-001", "test-workflow");
+    REQUIRE(ctx.run_id() == "run-001");
+    REQUIRE(ctx.workflow_name() == "test-workflow");
+}
+
+TEST_CASE("RunContext: task_pool 可用", "[runtime]") {
+    RunContext ctx("run-001", "test");
+    auto& pool = ctx.task_pool();
+    auto task = pool.acquire();
+    REQUIRE(task);  // 非空
+    task->id = 42;
+    REQUIRE(task->id == 42);
+}
+
+TEST_CASE("RunContext: resource_manager 可用", "[runtime]") {
+    RunContext ctx("run-001", "test");
+    auto& rm = ctx.resource_manager();
+    auto dir = rm.create_temp_dir("test_");
+    REQUIRE_FALSE(dir.empty());
+    // 标记清理
+    rm.mark_for_cleanup(dir);
+    rm.cleanup();
+}
+
+TEST_CASE("RunContext: diagnostic_sink 可用", "[runtime]") {
+    RunContext ctx("run-001", "test");
+    auto& sink = ctx.diagnostic_sink();
+    sink.emit(diagnostics::Diagnostic::error("E001", "test error"));
+    REQUIRE(sink.count() == 1);
+}
+
+TEST_CASE("RunContext: logger 可用且绑定了 run_id", "[runtime]") {
+    RunContext ctx("run-001", "test");
+    auto& logger = ctx.logger();
+    logger.info("hello from test");  // 不应崩溃
+}
+
+TEST_CASE("RunContext: 取消令牌初始未取消", "[runtime]") {
+    RunContext ctx("run-001", "test");
+    auto token = ctx.cancellation_token();
+    REQUIRE_FALSE(token.is_cancelled());
+}
+
+TEST_CASE("RunContext: request_cancel 传播到令牌", "[runtime]") {
+    RunContext ctx("run-001", "test");
+    ctx.request_cancel();
+    auto token = ctx.cancellation_token();
+    REQUIRE(token.is_cancelled());
+}
+
+TEST_CASE("RunContext: cache_store 默认空", "[runtime]") {
+    RunContext ctx("run-001", "test");
+    REQUIRE(ctx.cache_store() == nullptr);
+}
+
+TEST_CASE("RunContext: 两独立 RunContext 互不干扰", "[runtime]") {
+    RunContext ctx1("run-A", "wf-A");
+    RunContext ctx2("run-B", "wf-B");
+
+    ctx1.request_cancel();
+    REQUIRE(ctx1.cancellation_token().is_cancelled());
+    REQUIRE_FALSE(ctx2.cancellation_token().is_cancelled());
+
+    ctx1.diagnostic_sink().emit(diagnostics::Diagnostic::error("E", "e"));
+    REQUIRE(ctx1.diagnostic_sink().count() == 1);
+    REQUIRE(ctx2.diagnostic_sink().count() == 0);
+}

@@ -1,0 +1,44 @@
+# OpenOcean C++ 代码格式配置
+# 基于 Google Style，微调以适配项目偏好
+BasedOnStyle: Google
+
+# 缩进
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+
+# 列宽
+ColumnLimit: 100
+
+# 访问修饰符偏移
+AccessModifierOffset: -4
+
+# 指针/引用对齐：靠左（int* p 而非 int *p）
+DerivePointerAlignment: false
+PointerAlignment: Left
+
+# 大括号风格
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterClass:      false
+  AfterControlStatement: Never
+  AfterFunction:   false
+  AfterNamespace:  false
+  AfterStruct:     false
+  AfterUnion:      false
+  BeforeCatch:     false
+  BeforeElse:      false
+
+# 头文件排序
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+
+# 空格
+SpaceAfterCStyleCast: false
+SpaceBeforeAssignmentOperators: true
+
+# 注释
+ReflowComments: true
+
+# 标准
+Standard: c++20

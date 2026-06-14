@@ -1,0 +1,87 @@
+#pragma once
+/// @file cache_store.hpp
+/// @brief CacheStore — 缓存存储抽象接口与文件实现。
+///
+/// 设计原则（来自基础设施设计评审 §11）：
+///   - 支持 Put/Get/Delete/Exists 操作。
+///   - 文件级存储，并发读安全。
+///   - 缓存损坏时自动检测并丢弃（通过校验和）。
+
+#include "cache_key.hpp"
+#include "cache_policy.hpp"
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace openocean {
+namespace cache {
+
+/// @brief 缓存条目（原始字节）。
+struct CacheEntry {
+    std::vector<std::uint8_t> data;  ///< 缓存数据
+    std::string content_type;         ///< MIME 类型或自定义标签
+};
+
+/// @brief 缓存存储抽象接口。
+///
+/// 实现：
+///   - FileCacheStore：基于文件系统。
+///   - (未来) MemoryCacheStore：基于内存。
+///   - (未来) S3CacheStore：基于对象存储。
+class CacheStore {
+public:
+    virtual ~CacheStore() = default;
+
+    /// @brief 存入缓存条目。
+    virtual Status put(const CacheKey& key, const CacheEntry& entry) = 0;
+
+    /// @brief 获取缓存条目。未命中返回 ErrorCode::kFileNotFound。
+    virtual Result<CacheEntry> get(const CacheKey& key) = 0;
+
+    /// @brief 删除缓存条目。
+    virtual Status remove(const CacheKey& key) = 0;
+
+    /// @brief 检查缓存条目是否存在。
+    virtual bool exists(const CacheKey& key) const = 0;
+
+    /// @brief 获取缓存策略（只读）。
+    [[nodiscard]] virtual const CachePolicy& policy() const = 0;
+};
+
+/// @brief 基于文件系统的缓存存储实现。
+///
+/// 文件结构：
+/// @code
+///   <cache_root>/
+///     <node_name>/
+///       <hex_fingerprint[0:2]>/
+///         <hex_fingerprint>.cache
+///         <hex_fingerprint>.meta
+/// @endcode
+class FileCacheStore : public CacheStore {
+public:
+    /// @brief 构造。
+    /// @param root_dir 缓存根目录。
+    /// @param policy 缓存策略。
+    explicit FileCacheStore(std::string root_dir, CachePolicy policy = CachePolicy{});
+
+    Status put(const CacheKey& key, const CacheEntry& entry) override;
+    Result<CacheEntry> get(const CacheKey& key) override;
+    Status remove(const CacheKey& key) override;
+    bool exists(const CacheKey& key) const override;
+    [[nodiscard]] const CachePolicy& policy() const override { return policy_; }
+
+private:
+    /// @brief 将 CacheKey 映射为文件路径。
+    [[nodiscard]] std::string key_to_path(const CacheKey& key) const;
+
+    std::string root_dir_;
+    CachePolicy policy_;
+};
+
+}  // namespace cache
+}  // namespace openocean

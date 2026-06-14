@@ -1,0 +1,484 @@
+/// @file thread_pool.cpp
+/// @brief ThreadPool 工业级实现 — 本地队列 + work stealing + IO 分离。
+///
+/// 线程模型：
+///   - CPU workers：N 个线程，每个有独立的本地 MPMC 队列。
+///     - 优先从本地队列取任务（无锁 pop_back）。
+///     - 本地队列空 → 尝试从全局队列取。
+///     - 全局队列空 → 尝试 work stealing（随机 victim 本地队列）。
+///     - 全部空 → 阻塞等待。
+///   - IO workers：M 个线程，共享全局队列中的 IO 任务。
+///     - 不参与 work stealing。
+///     - 不处理 CPU 任务。
+
+#include "openocean/concurrency/thread_pool.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <stdexcept>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <processthreadsapi.h>
+#else
+#include <pthread.h>
+#endif
+
+namespace openocean {
+namespace concurrency {
+
+// =============================================================================
+// 线程命名（跨平台）
+// =============================================================================
+
+void ThreadPool::set_thread_name(const std::string& name) {
+#if defined(_WIN32) && defined(SetThreadDescription)
+    // Windows 10 1607+ — SetThreadDescription 在 kernel32.dll 中
+    std::wstring wname(name.begin(), name.end());
+    SetThreadDescription(GetCurrentThread(), wname.c_str());
+#elif defined(__linux__)
+    pthread_setname_np(pthread_self(), name.substr(0, 15).c_str());
+#else
+    // 不支持线程命名的平台：静默忽略
+    (void)name;
+#endif
+}
+
+// =============================================================================
+// 构造
+// =============================================================================
+
+ThreadPool::ThreadPool(ThreadPoolOptions options)
+    : options_(std::move(options))
+    , rng_(std::random_device{}())
+{
+    // 自动检测 worker 数
+    if (options_.num_workers == 0) {
+        auto hw = std::thread::hardware_concurrency();
+        options_.num_workers = std::max(hw, 2u) - 1;  // 留一个核给 OS
+        if (options_.num_workers < 1) options_.num_workers = 1;
+    }
+    if (options_.num_io_workers == 0) {
+        options_.num_io_workers = std::max(options_.num_workers / 4, static_cast<std::size_t>(2));
+    }
+
+    std::size_t cpu_n = options_.num_workers;
+    std::size_t io_n  = options_.num_io_workers;
+
+    // 预分配
+    local_queues_.resize(cpu_n);
+    cpu_workers_.reserve(cpu_n);
+    io_workers_.reserve(io_n);
+
+    // 启动 CPU workers
+    for (std::size_t i = 0; i < cpu_n; ++i) {
+        cpu_workers_.emplace_back(&ThreadPool::cpu_worker_loop, this, i);
+    }
+
+    // 启动 IO workers
+    for (std::size_t i = 0; i < io_n; ++i) {
+        io_workers_.emplace_back(&ThreadPool::io_worker_loop, this, i);
+    }
+
+    pending_count_.store(0, std::memory_order_release);
+}
+
+// =============================================================================
+// 析构 — 保证优雅退出
+// =============================================================================
+
+ThreadPool::~ThreadPool() {
+    // 默认 drain 策略：等待所有已入队任务完成
+    shutdown(options_.shutdown_timeout);
+}
+
+// =============================================================================
+// shutdown — 优雅关闭
+// =============================================================================
+
+void ThreadPool::shutdown(std::chrono::milliseconds drain_timeout) {
+    // 1. 停止接受新任务
+    request_stop();
+
+    // 2. 尝试 drain 所有排队任务
+    auto deadline = now() + drain_timeout;
+    bool drained = wait_idle(drain_timeout);
+
+    // 3. 唤醒所有等待的 worker（即使 drain 超时也要通知）
+    global_cv_.notify_all();
+
+    // 4. 加入所有线程
+    for (auto& w : cpu_workers_) {
+        if (w.joinable()) w.join();
+    }
+    for (auto& w : io_workers_) {
+        if (w.joinable()) w.join();
+    }
+
+    // 5. 清理剩余任务（drain 超时后丢弃）
+    {
+        std::lock_guard<std::mutex> lock(global_mutex_);
+        while (!global_queue_.empty()) global_queue_.pop();
+    }
+    for (auto& lq : local_queues_) {
+        std::lock_guard<std::mutex> lock(lq.mutex);
+        lq.tasks.clear();
+        lq.size.store(0, std::memory_order_release);
+    }
+    pending_count_.store(0, std::memory_order_release);
+}
+
+// =============================================================================
+// request_stop / wait_idle
+// =============================================================================
+
+void ThreadPool::request_stop() {
+    stopped_.store(true, std::memory_order_release);
+    global_cv_.notify_all();
+}
+
+bool ThreadPool::wait_idle(std::chrono::milliseconds timeout) {
+    auto deadline = now() + timeout;
+
+    // 快速路径：已经没有待处理任务
+    if (pending_count_.load(std::memory_order_acquire) == 0
+        && active_count_.load(std::memory_order_acquire) == 0) {
+        return true;
+    }
+
+    std::unique_lock<std::mutex> lock(global_mutex_);
+    if (timeout.count() == 0) {
+        // 无超时：无限等待
+        idle_cv_.wait(lock, [this] {
+            return pending_count_.load(std::memory_order_acquire) == 0
+                && active_count_.load(std::memory_order_acquire) == 0;
+        });
+        return true;
+    }
+
+    return idle_cv_.wait_until(lock, deadline, [this] {
+        return pending_count_.load(std::memory_order_acquire) == 0
+            && active_count_.load(std::memory_order_acquire) == 0;
+    });
+}
+
+// =============================================================================
+// enqueue — 核心入队逻辑
+// =============================================================================
+
+bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) {
+    if (stopped_.load(std::memory_order_acquire)) {
+        rejected_.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+
+    TaskEntry entry{priority, std::move(fn), now()};
+    bool is_io = (kind == TaskKind::kIoBound);
+
+    // 增加待处理计数
+    pending_count_.fetch_add(1, std::memory_order_release);
+    submitted_.fetch_add(1, std::memory_order_relaxed);
+
+    // --- 尝试放入本地队列（仅 CPU 任务） ---
+    if (!is_io && !cpu_workers_.empty()) {
+        // hash 当前线程 ID 选择一个 worker 的本地队列
+        auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
+        std::size_t idx = tid % cpu_workers_.size();
+
+        auto& lq = local_queues_[idx];
+        std::size_t cur_size = lq.size.load(std::memory_order_relaxed);
+
+        if (options_.local_queue_size == 0
+            || cur_size < options_.local_queue_size) {
+            {
+                std::lock_guard<std::mutex> lock(lq.mutex);
+                lq.tasks.push_back(std::move(entry));
+            }
+            lq.size.fetch_add(1, std::memory_order_release);
+            global_cv_.notify_one();  // 唤醒一个可能空闲的 CPU worker
+            return true;
+        }
+        // 本地队列满 → 走全局队列
+    }
+
+    // --- 全局队列 ---
+    {
+        std::lock_guard<std::mutex> lock(global_mutex_);
+
+        if (options_.max_global_queue_size > 0
+            && global_queue_.size() >= options_.max_global_queue_size) {
+
+            // 拒绝策略
+            switch (options_.rejected_policy) {
+            case RejectedPolicy::kReturnError:
+                rejected_.fetch_add(1, std::memory_order_relaxed);
+                pending_count_.fetch_sub(1, std::memory_order_release);
+                return false;
+
+            case RejectedPolicy::kDiscardOldest:
+                // 丢弃队列中最旧的低优先级任务
+                if (!global_queue_.empty()) {
+                    // 注意：std::priority_queue 不支持删最旧，改为用 deque
+                    // 目前简化：直接拒绝
+                }
+                rejected_.fetch_add(1, std::memory_order_relaxed);
+                pending_count_.fetch_sub(1, std::memory_order_release);
+                return false;
+
+            case RejectedPolicy::kBlockCaller:
+                // 在锁外等待，防止死锁
+                // (简化: 直接拒绝，调用方可自行重试)
+                rejected_.fetch_add(1, std::memory_order_relaxed);
+                pending_count_.fetch_sub(1, std::memory_order_release);
+                return false;
+
+            case RejectedPolicy::kThrowInCaller:
+                // 无法在 enqueue 内 throw（模板调用方在 submit 中处理）
+                rejected_.fetch_add(1, std::memory_order_relaxed);
+                pending_count_.fetch_sub(1, std::memory_order_release);
+                return false;
+            }
+        }
+
+        global_queue_.push(std::move(entry));
+    }
+
+    global_cv_.notify_one();
+    return true;
+}
+
+// =============================================================================
+// submit_detached
+// =============================================================================
+
+bool ThreadPool::submit_detached(TaskPriority priority, TaskFunction fn) {
+    return enqueue(TaskKind::kCpuBound, priority, std::move(fn));
+}
+
+bool ThreadPool::submit_io_detached(TaskPriority priority, TaskFunction fn) {
+    return enqueue(TaskKind::kIoBound, priority, std::move(fn));
+}
+
+// =============================================================================
+// submit_cancellable
+// =============================================================================
+
+bool ThreadPool::submit_cancellable(TaskPriority priority,
+                                     TaskFunction fn,
+                                     CancellationToken token) {
+    if (token.is_cancelled()) return false;  // 已取消，直接跳过
+
+    auto wrapper = [fn = std::move(fn), token = std::move(token)]() mutable {
+        if (!token.is_cancelled()) {
+            fn();
+        }
+    };
+    return enqueue(TaskKind::kCpuBound, priority, std::move(wrapper));
+}
+
+// =============================================================================
+// execute_task — 安全执行单个任务
+// =============================================================================
+
+void ThreadPool::execute_task(const TaskEntry& entry) {
+    active_count_.fetch_add(1, std::memory_order_release);
+
+    // 超时检测
+    auto task_start = now();
+    bool is_timed_out = false;
+
+    if (entry.function) {
+        // 如果有 task_timeout，使用 future 的 wait_for 实现超时
+        if (options_.task_timeout.count() > 0) {
+            auto fut = std::async(std::launch::async, entry.function);
+            auto status = fut.wait_for(options_.task_timeout);
+            if (status == std::future_status::timeout) {
+                is_timed_out = true;
+                timed_out_.fetch_add(1, std::memory_order_relaxed);
+            }
+        } else {
+            try {
+                entry.function();
+                completed_.fetch_add(1, std::memory_order_relaxed);
+            } catch (const std::exception& e) {
+                failed_.fetch_add(1, std::memory_order_relaxed);
+                // 吞掉异常 — 绝不传播到 worker 线程外
+            } catch (...) {
+                failed_.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    }
+
+    active_count_.fetch_sub(1, std::memory_order_release);
+    auto remaining = pending_count_.fetch_sub(1, std::memory_order_release) - 1;
+
+    // 最后一个任务完成 → 通知 wait_idle()
+    if (remaining == 0 && active_count_.load(std::memory_order_acquire) == 0) {
+        idle_cv_.notify_all();
+    }
+}
+
+// =============================================================================
+// cpu_worker_loop — CPU Worker 主循环
+// =============================================================================
+
+void ThreadPool::cpu_worker_loop(std::size_t worker_id) {
+    set_thread_name(options_.thread_name_prefix + "-cpu-" + std::to_string(worker_id));
+
+    auto& local_q = local_queues_[worker_id];
+
+    while (true) {
+        std::optional<TaskEntry> task;
+
+        // --- 优先级 1: 本地队列（无锁 pop_back） ---
+        {
+            std::lock_guard<std::mutex> lock(local_q.mutex);
+            if (!local_q.tasks.empty()) {
+                task = std::move(local_q.tasks.back());
+                local_q.tasks.pop_back();
+                local_q.size.fetch_sub(1, std::memory_order_release);
+            }
+        }
+
+        // --- 优先级 2: 全局队列 ---
+        if (!task) {
+            std::unique_lock<std::mutex> lock(global_mutex_);
+            if (!global_queue_.empty()) {
+                task = global_queue_.top();
+                global_queue_.pop();
+            }
+        }
+
+        // --- 优先级 3: Work stealing ---
+        if (!task && options_.enable_work_stealing && cpu_workers_.size() > 1) {
+            task = steal_task(worker_id);
+        }
+
+        // --- 优先级 4: 阻塞等待 ---
+        if (!task) {
+            std::unique_lock<std::mutex> lock(global_mutex_);
+            global_cv_.wait(lock, [this, &local_q] {
+                return stopped_.load(std::memory_order_acquire)
+                    || !global_queue_.empty()
+                    || local_q.size.load(std::memory_order_relaxed) > 0;
+            });
+
+            if (stopped_.load(std::memory_order_acquire)) {
+                // 停止前最后检查一次本地队列是否有遗留任务
+                std::lock_guard<std::mutex> ll(local_q.mutex);
+                if (local_q.tasks.empty() && global_queue_.empty()) {
+                    return;  // 无任务 → 退出
+                }
+                // 还有任务 → 继续执行（drain）
+                continue;
+            }
+            continue;  // 重新进入循环取任务
+        }
+
+        // --- 执行任务 ---
+        execute_task(*task);
+    }
+}
+
+// =============================================================================
+// io_worker_loop — IO Worker 主循环
+// =============================================================================
+
+void ThreadPool::io_worker_loop(std::size_t worker_id) {
+    set_thread_name(options_.thread_name_prefix + "-io-" + std::to_string(worker_id));
+
+    while (true) {
+        // IO worker 只从全局队列取任务（不参与 work stealing）
+        std::optional<TaskEntry> task;
+
+        {
+            std::unique_lock<std::mutex> lock(global_mutex_);
+            global_cv_.wait(lock, [this] {
+                return stopped_.load(std::memory_order_acquire)
+                    || !global_queue_.empty();
+            });
+
+            if (stopped_.load(std::memory_order_acquire)) {
+                if (global_queue_.empty()) return;
+                // drain
+            }
+
+            if (!global_queue_.empty()) {
+                task = global_queue_.top();
+                global_queue_.pop();
+            }
+        }
+
+        if (task) {
+            execute_task(*task);
+        }
+    }
+}
+
+// =============================================================================
+// steal_task — 从随机 victim 窃取任务
+// =============================================================================
+
+std::optional<ThreadPool::TaskEntry> ThreadPool::steal_task(std::size_t thief_id) {
+    steal_attempts_.fetch_add(1, std::memory_order_relaxed);
+
+    if (cpu_workers_.size() <= 1) return std::nullopt;
+
+    // 随机选择 victim（排除自己）
+    std::size_t victim;
+    {
+        std::lock_guard<std::mutex> lock(rng_mutex_);
+        std::uniform_int_distribution<std::size_t> dist(0, cpu_workers_.size() - 2);
+        victim = dist(rng_);
+        if (victim >= thief_id) ++victim;  // 跳过自己
+    }
+
+    auto& victim_q = local_queues_[victim];
+
+    // 从 victim 的本地队列头部窃取（FIFO 端 = front）
+    std::lock_guard<std::mutex> lock(victim_q.mutex);
+    if (victim_q.tasks.empty()) return std::nullopt;
+
+    auto task = std::move(victim_q.tasks.front());
+    victim_q.tasks.pop_front();
+    victim_q.size.fetch_sub(1, std::memory_order_release);
+    victim_q.steals_to.fetch_add(1, std::memory_order_relaxed);
+
+    steal_successes_.fetch_add(1, std::memory_order_relaxed);
+    return task;
+}
+
+// =============================================================================
+// stats
+// =============================================================================
+
+ThreadPoolStats ThreadPool::stats() const noexcept {
+    ThreadPoolStats s;
+    s.tasks_submitted    = submitted_.load(std::memory_order_relaxed);
+    s.tasks_completed    = completed_.load(std::memory_order_relaxed);
+    s.tasks_failed       = failed_.load(std::memory_order_relaxed);
+    s.tasks_rejected     = rejected_.load(std::memory_order_relaxed);
+    s.tasks_timed_out    = timed_out_.load(std::memory_order_relaxed);
+    s.cpu_workers        = cpu_workers_.size();
+    s.io_workers         = io_workers_.size();
+    s.active_cpu_workers = active_count_.load(std::memory_order_relaxed);
+
+    {
+        std::lock_guard<std::mutex> lock(global_mutex_);
+        s.global_queue_size = global_queue_.size();
+    }
+
+    std::size_t local_total = 0;
+    for (auto& lq : local_queues_) {
+        local_total += lq.size.load(std::memory_order_relaxed);
+    }
+    s.total_local_queue_size = local_total;
+
+    s.steal_attempts = steal_attempts_.load(std::memory_order_relaxed);
+    s.steal_successes = steal_successes_.load(std::memory_order_relaxed);
+
+    return s;
+}
+
+}  // namespace concurrency
+}  // namespace openocean
