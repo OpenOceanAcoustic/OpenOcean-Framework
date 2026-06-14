@@ -1,72 +1,80 @@
 #pragma once
 /// @file hash_builder.hpp
-/// @brief HashBuilder — 增量哈希构建器。
+/// @brief HashBuilder — 基于 xxHash 的增量哈希构建器。
+///
+/// 后端：xxHash (https://github.com/Cyan4973/xxHash, BSD 协议)
+///   - 业界验证的哈希算法（Google/Redis/Facebook 使用）
+///   - >10 GB/s 吞吐，碰撞率 2^-64（单路）→ 2^-256（4 路并行）
+///   - header-only 模式（XXH_INLINE_ALL），零链接依赖
 ///
 /// 设计原则（来自基础设施设计评审 §11）：
-///   - 缓存指纹必须包含：输入参数 + 上游输出摘要 + 插件版本 + Schema 版本 + 环境摘要。
-///   - 字段顺序不应影响语义指纹（JSON canonicalization 在 FingerprintBuilder 层处理）。
-///   - 浮点摘要策略必须明确（直接摘要浮点二进制表示）。
-///
-/// MVP 实现：使用 std::hash 组合 + 手动雪崩混合。
-///   后续可替换为 xxHash 或 BLAKE3，接口不变。
+///   - 4 路并行 XXH64 → 256 位摘要（用于缓存指纹）
+///   - 增量更新：支持分批喂入数据
+///   - 字段顺序：由 FingerprintBuilder 层保证（JSON canonicalization）
+///   - 浮点摘要：直接摘要二进制表示
 
 #include "digest.hpp"
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <string_view>
 
 namespace openocean {
 namespace hashing {
 
-/// @brief 增量式哈希构建器。
+/// @brief 基于 xxHash 的增量哈希构建器（4 路并行 XXH64 → 256 位）。
 ///
 /// 使用方式：
 /// @code
 ///   HashBuilder hb;
 ///   hb.update("hello");
 ///   hb.update(42);
-///   hb.update(some_buffer, buf_size);
-///   Digest d = hb.finalize();
+///   hb.update(buf, size);
+///   Digest d = hb.finalize();  // 256-bit
 /// @endcode
 ///
-/// 线程安全：非线程安全（单线程使用，或外部加锁）。
+/// 线程安全：非线程安全（单线程使用）。
 class HashBuilder {
 public:
-    HashBuilder() = default;
+    HashBuilder();
+    ~HashBuilder();
+
+    // 禁止拷贝（持有 xxHash 状态指针）
+    HashBuilder(const HashBuilder&) = delete;
+    HashBuilder& operator=(const HashBuilder&) = delete;
+
+    // 允许移动
+    HashBuilder(HashBuilder&& other) noexcept;
+    HashBuilder& operator=(HashBuilder&& other) noexcept;
 
     /// @brief 喂入字符串数据。
-    void update(std::string_view data);
+    void update(std::string_view data) {
+        update(data.data(), data.size());
+    }
 
     /// @brief 喂入原始字节。
     void update(const void* data, std::size_t size_bytes);
 
-    /// @brief 喂入整数值（用于将字段 ID、枚举等纳入摘要）。
+    /// @brief 喂入整数值。
     void update(std::uint64_t value);
 
     /// @brief 喂入浮点值（直接摘要二进制表示）。
     void update(double value);
 
-    /// @brief 完成构建，返回 256 位摘要。
-    /// 调用后 HashBuilder 重置为初始状态，可复用。
+    /// @brief 完成构建，返回 256 位摘要。调用后自动重置。
     [[nodiscard]] Digest finalize();
 
-    /// @brief 重置为初始状态。
+    /// @brief 重置为初始状态（可复用）。
     void reset();
 
 private:
-    std::uint64_t a_ = 0x9ae16a3b2f90404fULL;
-    std::uint64_t b_ = 0x9ae16a3b2f90404fULL;
-    std::uint64_t c_ = 0x9ae16a3b2f90404fULL;
-    std::uint64_t d_ = 0x9ae16a3b2f90404fULL;
-    std::uint64_t length_ = 0;  ///< 累计输入字节数
+    /// @brief 4 路 XXH64 状态指针（每路不同 seed）。
+    /// 使用 void* 避免在头文件暴露 xxHash 类型。
+    void* states_[4];
+    bool initialized_ = false;
 
-    /// @brief 内部混合函数（基于 xxHash64 的雪崩混合）。
-    static std::uint64_t mix(std::uint64_t h, std::uint64_t v);
-
-    /// @brief 处理一个 8 字节块。
-    void process_block(std::uint64_t block);
+    /// @brief 初始化 4 路状态（延迟到首次 update 调用）。
+    void ensure_initialized();
 };
 
 }  // namespace hashing

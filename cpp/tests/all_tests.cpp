@@ -314,7 +314,7 @@ static void test_thread_pool() {
 
     // 停止后拒绝
     {
-        ThreadPool pool;
+        ThreadPool pool(ThreadPoolOptions{.num_workers = 2});
         pool.request_stop();
         CHECK(!pool.submit_detached(TaskPriority::kNormal, []{}), "停止后拒绝");
     }

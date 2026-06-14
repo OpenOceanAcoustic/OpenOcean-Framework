@@ -1,60 +1,61 @@
 /// @file logger.cpp
-/// @brief Logger 和 LogSink 的实现。
+/// @brief Logger 和 LogSink 的实现 — C++20 std::format。
 
 #include "openocean/logging/logger.hpp"
 #include "openocean/logging/log_sink.hpp"
 
 #include <cstdio>
 #include <ctime>
+#include <format>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
-#include <sstream>
 
 namespace openocean {
 namespace logging {
+
+namespace {
+    /// @brief 将 time_point 格式化为 "2026-06-14 23:59:59" 格式。
+    std::string format_time(const std::chrono::system_clock::time_point& tp) {
+        auto t = std::chrono::system_clock::to_time_t(tp);
+        std::tm tm_buf;
+#ifdef _WIN32
+        localtime_s(&tm_buf, &t);
+#else
+        localtime_r(&t, &tm_buf);
+#endif
+        char buf[20];
+        std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_buf);
+        return buf;
+    }
+}  // namespace
 
 // =============================================================================
 // ConsoleSink
 // =============================================================================
 
 void ConsoleSink::write(const LogEvent& event) {
-    // 格式化时间戳
-    auto t = std::chrono::system_clock::to_time_t(event.timestamp);
-    std::tm tm_buf;
-#ifdef _WIN32
-    localtime_s(&tm_buf, &t);
-#else
-    localtime_r(&t, &tm_buf);
-#endif
-
-    std::ostringstream line;
-    line << std::put_time(&tm_buf, "%Y-%m-%d %H:%M:%S");
-
     // 级别标签
+    const char* level_str = "INFO";
     switch (event.level) {
-    case LogLevel::kDebug:   line << " [DEBUG] "; break;
-    case LogLevel::kInfo:    line << " [INFO]  "; break;
-    case LogLevel::kWarning: line << " [WARN]  "; break;
-    case LogLevel::kError:   line << " [ERROR] "; break;
-    case LogLevel::kFatal:   line << " [FATAL] "; break;
+    case LogLevel::kDebug:   level_str = "DEBUG"; break;
+    case LogLevel::kInfo:    level_str = "INFO";  break;
+    case LogLevel::kWarning: level_str = "WARN";  break;
+    case LogLevel::kError:   level_str = "ERROR"; break;
+    case LogLevel::kFatal:   level_str = "FATAL"; break;
     }
 
-    if (!event.run_id.empty()) {
-        line << "[" << event.run_id << "] ";
-    }
-    if (!event.node_id.empty()) {
-        line << "[" << event.node_id << "] ";
-    }
-    line << event.message;
+    // C++20 std::format 构建日志行
+    auto line = std::format("{} [{}]", format_time(event.timestamp), level_str);
+    if (!event.run_id.empty())  line += std::format(" [{}]", event.run_id);
+    if (!event.node_id.empty()) line += std::format(" [{}]", event.node_id);
+    line += std::format(" {}", event.message);
     if (!event.source_file.empty()) {
-        line << "  (" << event.source_file << ":" << event.source_line << ")";
+        line += std::format("  ({}:{})", event.source_file, event.source_line);
     }
-    line << '\n';
+    line += '\n';
 
-    // 输出到对应流
     auto& out = (event.level >= LogLevel::kWarning) ? std::cerr : std::cout;
-    out << line.str();
+    out << line;
 }
 
 void ConsoleSink::flush() {
@@ -80,24 +81,12 @@ FileSink::~FileSink() = default;
 
 void FileSink::write(const LogEvent& event) {
     if (!impl_->file.is_open()) return;
-
-    auto t = std::chrono::system_clock::to_time_t(event.timestamp);
-    std::tm tm_buf;
-#ifdef _WIN32
-    localtime_s(&tm_buf, &t);
-#else
-    localtime_r(&t, &tm_buf);
-#endif
-
-    impl_->file << std::put_time(&tm_buf, "%Y-%m-%d %H:%M:%S");
-    impl_->file << " [" << event.run_id << "] ";
-    impl_->file << event.message << '\n';
+    impl_->file << std::format("{} [{}] {}",
+        format_time(event.timestamp), event.run_id, event.message) << '\n';
 }
 
 void FileSink::flush() {
-    if (impl_->file.is_open()) {
-        impl_->file.flush();
-    }
+    if (impl_->file.is_open()) impl_->file.flush();
 }
 
 // =============================================================================
@@ -144,21 +133,11 @@ void Logger::log(LogLevel level, const std::string& message, const std::string& 
     }
 }
 
-void Logger::debug(const std::string& message, const std::string& node_id) {
-    log(LogLevel::kDebug, message, node_id);
-}
-void Logger::info(const std::string& message, const std::string& node_id) {
-    log(LogLevel::kInfo, message, node_id);
-}
-void Logger::warning(const std::string& message, const std::string& node_id) {
-    log(LogLevel::kWarning, message, node_id);
-}
-void Logger::error(const std::string& message, const std::string& node_id) {
-    log(LogLevel::kError, message, node_id);
-}
-void Logger::fatal(const std::string& message, const std::string& node_id) {
-    log(LogLevel::kFatal, message, node_id);
-}
+void Logger::debug(const std::string& message, const std::string& node_id)   { log(LogLevel::kDebug,   message, node_id); }
+void Logger::info(const std::string& message, const std::string& node_id)    { log(LogLevel::kInfo,    message, node_id); }
+void Logger::warning(const std::string& message, const std::string& node_id) { log(LogLevel::kWarning, message, node_id); }
+void Logger::error(const std::string& message, const std::string& node_id)   { log(LogLevel::kError,   message, node_id); }
+void Logger::fatal(const std::string& message, const std::string& node_id)   { log(LogLevel::kFatal,   message, node_id); }
 
 }  // namespace logging
 }  // namespace openocean

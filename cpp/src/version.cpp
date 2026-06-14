@@ -1,38 +1,22 @@
 /// @file version.cpp
-/// @brief Version 和 BuildInfo 的实现。
+/// @brief Version 和 BuildInfo 的实现 — C++20 std::format。
 
 #include "openocean/version.hpp"
 
-#include <sstream>
+#include <format>
 
 namespace openocean {
 
-// =============================================================================
-// Version
-// =============================================================================
-
 std::string Version::to_string() const {
-    std::ostringstream oss;
-    oss << major << '.' << minor << '.' << patch;
-    return oss.str();
+    return std::format("{}.{}.{}", major, minor, patch);
 }
-
-// =============================================================================
-// BuildInfo
-// =============================================================================
 
 std::string BuildInfo::to_string() const {
-    std::ostringstream oss;
-    oss << "OpenOcean " << library_version().to_string()
-        << " | " << compiler << ' ' << compiler_version
-        << " | " << build_type
-        << " | built " << build_time;
-    return oss.str();
+    return std::format("OpenOcean {} | {} {} | {} | built {}",
+        library_version().to_string(),
+        compiler, compiler_version,
+        build_type, build_time);
 }
-
-// =============================================================================
-// 自由函数
-// =============================================================================
 
 Version library_version() noexcept {
     return Version{0, 1, 0};
@@ -42,15 +26,13 @@ BuildInfo build_info() noexcept {
     BuildInfo info;
 #if defined(__clang__)
     info.compiler = "Clang";
-    info.compiler_version = std::to_string(__clang_major__) + '.'
-                          + std::to_string(__clang_minor__);
+    info.compiler_version = std::format("{}.{}", __clang_major__, __clang_minor__);
 #elif defined(__GNUC__)
     info.compiler = "GCC";
-    info.compiler_version = std::to_string(__GNUC__) + '.'
-                          + std::to_string(__GNUC_MINOR__);
+    info.compiler_version = std::format("{}.{}", __GNUC__, __GNUC_MINOR__);
 #elif defined(_MSC_VER)
     info.compiler = "MSVC";
-    info.compiler_version = std::to_string(_MSC_VER);
+    info.compiler_version = std::format("{}", _MSC_VER);
 #else
     info.compiler = "Unknown";
     info.compiler_version = "0.0";
@@ -62,7 +44,7 @@ BuildInfo build_info() noexcept {
     info.build_type = "Debug";
 #endif
 
-    info.build_time = __DATE__ " " __TIME__;
+    info.build_time = std::format("{} {}", __DATE__, __TIME__);
     return info;
 }
 

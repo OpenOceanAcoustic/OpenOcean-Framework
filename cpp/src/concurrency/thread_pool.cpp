@@ -57,6 +57,7 @@ ThreadPool::ThreadPool(ThreadPoolOptions options)
         auto hw = std::thread::hardware_concurrency();
         options_.num_workers = std::max(hw, 2u) - 1;  // 留一个核给 OS
         if (options_.num_workers < 1) options_.num_workers = 1;
+        if (options_.num_workers > 8) options_.num_workers = 8;  // 上限保护
     }
     if (options_.num_io_workers == 0) {
         options_.num_io_workers = std::max(options_.num_workers / 4, static_cast<std::size_t>(2));

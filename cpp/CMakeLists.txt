@@ -1,32 +1,36 @@
 # =============================================================================
 # OpenOcean C++ First — 顶层 CMake 构建配置
 #
-# 命名规范：
-#   - target 名：snake_case（如 openocean_core）
-#   - CMake 变量/选项：UPPER_SNAKE_CASE，统一前缀 OPENOCEAN_
-#   - 文件命名：PascalCase 用于 CMake 模块，snake_case 用于源文件
-#
-# 依赖策略：
-#   - 基础设施层只引入 header-only 或仅测试链接的第三方库
-#   - 所有第三方库通过 FetchContent 自动拉取
-#   - 大型依赖（NetCDF/Eigen）通过 vcpkg/conan 留给上层模块
+# 第三方依赖策略（third-party/ 目录）：
+#   - include/  → header-only 库（Eigen, nlohmann, pybind11）
+#                 直接作为 include 路径，无需编译
+#   - src/      → 需编译的库（mimalloc）
+#                 通过 add_subdirectory 构建为静态库
+#   - 不再使用 FetchContent（依赖已本地化到 third-party/）
+#   - Catch2 保留 FetchContent（仅测试链接，不污染核心库）
 # =============================================================================
 cmake_minimum_required(VERSION 3.24)
 project(openocean VERSION 0.1.0 LANGUAGES CXX)
 
 # -----------------------------------------------------------------------------
+# 路径常量
+# -----------------------------------------------------------------------------
+set(OO_ROOT    "${CMAKE_CURRENT_SOURCE_DIR}")
+set(OO_3RDPARTY "${OO_ROOT}/third-party")
+set(OO_3RD_INC "${OO_3RDPARTY}/include")
+set(OO_3RD_SRC "${OO_3RDPARTY}/src")
+
+# -----------------------------------------------------------------------------
 # 构建选项与编译器设置
 # -----------------------------------------------------------------------------
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+list(APPEND CMAKE_MODULE_PATH "${OO_ROOT}/cmake")
 include(OpenOceanOptions)
 include(OpenOceanCompilerSettings)
 
 # -----------------------------------------------------------------------------
-# 第三方依赖（FetchContent，仅 header-only 或测试专用）
+# 测试框架 Catch2（FetchContent，仅测试 target 链接）
 # -----------------------------------------------------------------------------
 include(FetchContent)
-
-# Catch2 — 单元测试框架（仅链接到测试 target，不污染核心库）
 FetchContent_Declare(
     Catch2
     GIT_REPOSITORY https://github.com/catchorg/Catch2.git
@@ -34,56 +38,74 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(Catch2)
 
-# nlohmann/json — JSON 序列化（header-only，单头文件即可使用）
-FetchContent_Declare(
-    json
-    GIT_REPOSITORY https://github.com/nlohmann/json.git
-    GIT_TAG        v3.11.3
+# -----------------------------------------------------------------------------
+# header-only 第三方库（无编译，仅 include 路径）
+#   路径映射：
+#     third-party/include/eigen    → #include <Eigen/Core>
+#     third-party/include/nlohmann → #include <nlohmann/json.hpp>
+#     third-party/include/pybind11 → #include <pybind11/pybind11.h>
+# -----------------------------------------------------------------------------
+set(OO_HEADERONLY_INCLUDES
+    "${OO_3RD_INC}/eigen"
+    "${OO_3RD_INC}/nlohmann"
+    "${OO_3RD_INC}/pybind11"
+    "${OO_3RD_INC}/xxhash"
 )
-FetchContent_MakeAvailable(json)
+
+# -----------------------------------------------------------------------------
+# 需编译的第三方库 — mimalloc（MIT 协议，微软高性能内存分配器）
+# -----------------------------------------------------------------------------
+set(MIMALLOC_DIR "${OO_3RD_SRC}/mimalloc")
+set(OO_USE_MIMALLOC OFF)
+
+if(EXISTS "${MIMALLOC_DIR}/CMakeLists.txt")
+    set(MI_BUILD_SHARED OFF  CACHE BOOL "" FORCE)
+    set(MI_BUILD_OBJECT OFF  CACHE BOOL "" FORCE)
+    set(MI_BUILD_TESTS  OFF  CACHE BOOL "" FORCE)
+    set(MI_INSTALL       OFF  CACHE BOOL "" FORCE)
+    add_subdirectory("${MIMALLOC_DIR}" "${CMAKE_BINARY_DIR}/mimalloc"
+                     EXCLUDE_FROM_ALL)
+    set(OO_USE_MIMALLOC ON)
+    message(STATUS "第三方库: mimalloc (本地构建, ${MIMALLOC_DIR})")
+else()
+    message(STATUS "第三方库: mimalloc 未找到 → MemoryPool 降级 std::malloc")
+endif()
 
 # -----------------------------------------------------------------------------
 # openocean_core — 核心静态库
-#   所有基础设施模块（base/memory/concurrency/resource/diagnostics/
-#   logging/hashing/cache/runtime）统一编译到此 target 中
 # -----------------------------------------------------------------------------
 add_library(openocean_core STATIC)
 
 target_include_directories(openocean_core
     PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)
-
-target_link_libraries(openocean_core
-    PUBLIC
-        nlohmann_json::nlohmann_json
+        "${OO_ROOT}/include"
+        ${OO_HEADERONLY_INCLUDES}
 )
 
 target_compile_features(openocean_core PUBLIC cxx_std_20)
 
-# -----------------------------------------------------------------------------
-# 源文件搜集（递归包含 src/ 下所有 .cpp 文件）
-#   随着模块增加，可拆分为按模块的 file(GLOB ...) 精确控制
-# -----------------------------------------------------------------------------
-file(GLOB_RECURSE OO_SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
-)
+if(OO_USE_MIMALLOC)
+    target_link_libraries(openocean_core PUBLIC mimalloc-static)
+    target_compile_definitions(openocean_core PUBLIC OPENOCEAN_USE_MIMALLOC)
+endif()
 
+# -----------------------------------------------------------------------------
+# 源文件
+# -----------------------------------------------------------------------------
+file(GLOB_RECURSE OO_SOURCES "${OO_ROOT}/src/*.cpp")
 target_sources(openocean_core PRIVATE ${OO_SOURCES})
 
 # -----------------------------------------------------------------------------
-# 测试系统接入
+# 测试
 # -----------------------------------------------------------------------------
 include(OpenOceanTestSettings)
 
 # -----------------------------------------------------------------------------
-# 安装规则
+# 安装
 # -----------------------------------------------------------------------------
 include(GNUInstallDirs)
 install(TARGETS openocean_core
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
 )
-install(DIRECTORY include/openocean
-    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
-)
+install(DIRECTORY include/openocean DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
