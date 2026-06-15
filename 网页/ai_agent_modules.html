@@ -1,0 +1,1100 @@
+<!doctype 网页><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AI Agent 模块拆分 - OpenOcean 文档</title><link rel="stylesheet" href="style.css"></head><body id="top"><div class="site-shell"><aside class="sidebar"><h1><a href="index.html" style="color:inherit">OpenOcean 文档</a></h1><p>蓝图式海洋声学仿真框架设计资料</p><nav class="nav-list"><a href="index.html">文档入口</a><a href="sdk_design.html">SDK 设计</a>
+<a class="active" href="ai_agent_modules.html">AI Agent 模块拆分</a>
+<a href="full_process.html">完整流程技术文档</a>
+<a href="requirements.html">蓝图式需求与总体架构</a>
+<a href="engineering_principles.html">工程原理与意义</a>
+<a href="technology_stack.html">技术栈与开发流程</a>
+<a href="hot_reload_architecture.html">热更新架构</a></nav></aside><main class="content-wrap"><div class="meta-bar">源文件：openocean_blueprint_ai_agent_module_breakdown.md · 约 1318 行</div><article class="document"><h1 id="openocean-蓝图式仿真系统-ai-agent-自动化实现模块拆分">OpenOcean 蓝图式仿真系统 AI Agent 自动化实现模块拆分</h1>
+<h2 id="1-文档目标">1. 文档目标</h2>
+<p>本文档将 OpenOcean 蓝图式仿真系统的需求拆分为适合 AI agent 自动化实现的工程子模块。</p>
+<p>拆分原则：</p>
+<ol>
+<li>每个模块边界清晰。</li>
+<li>每个模块可以独立实现和测试。</li>
+<li>每个模块都有明确输入、输出、验收标准。</li>
+<li>每个模块都要求单元测试覆盖率不低于 95%。</li>
+<li>模块之间通过稳定 schema 和接口连接。</li>
+<li>先实现纯逻辑核心，再实现 UI、远程服务和分布式能力。</li>
+</ol>
+<p>本文档适合直接作为后续 agent 任务池。</p>
+<h2 id="2-总体实施策略">2. 总体实施策略</h2>
+<h3 id="2-1-推荐实现顺序">2.1 推荐实现顺序</h3>
+<pre><code class="language-text">
+M0 项目骨架与质量门禁
+M1 Schema 与标准数据模型
+M2 Plugin Manifest 与插件注册表
+M3 Blueprint Graph 数据结构
+M4 Pin 类型系统与连接校验
+M5 Graph Compiler MVP
+M6 DAG Runtime MVP
+M7 DataProvider / Adapter 基础节点
+M8 Command Runtime 与外部 exe 插件
+M9 Python Plugin Runtime
+M10 缓存与 fingerprint
+M11 Provenance 与 RunSnapshot
+M12 控制流节点
+M13 信道表示与信号链路
+M14 Bellhop Wrapper 示例链路
+M15 CLI 工具
+M16 HTML 报告导出
+M17 后端 API
+M18 React Flow 蓝图 UI
+M19 热更新与插件版本管理
+M20 端到端示例与回归测试
+</code></pre>
+<h3 id="2-2-覆盖率目标">2.2 覆盖率目标</h3>
+<p>所有核心逻辑模块要求：</p>
+<pre><code class="language-text">
+line coverage &gt;= 95%
+branch coverage &gt;= 90%
+关键路径 mutation-style case 覆盖
+</code></pre>
+<p>不强制 95% 的部分：</p>
+<ol>
+<li>自动生成代码。</li>
+<li>UI 纯样式文件。</li>
+<li>第三方 wrapper 的薄胶水层。</li>
+<li>示例数据文件。</li>
+<li>外部模型实际数值结果。</li>
+</ol>
+<p>但这些部分仍需有集成测试或快照测试。</p>
+<h3 id="2-3-测试分层">2.3 测试分层</h3>
+<pre><code class="language-text">
+unit tests
+  测纯函数、schema、校验器、编译器、runtime binding。
+
+integration tests
+  测 workflow validate、compile、run、cache、provenance。
+
+contract tests
+  测插件 manifest、DataType、Runtime 协议稳定性。
+
+golden tests
+  测固定输入输出的稳定链路。
+
+e2e tests
+  测 CLI 或 UI 从加载到输出的完整流程。
+</code></pre>
+<h2 id="3-建议仓库结构">3. 建议仓库结构</h2>
+<pre><code class="language-text">
+OpenOcean-Framework/
+  docs/
+  schemas/
+    workflow.schema.json
+    plugin.schema.json
+    datatype.schema.json
+
+  python/
+    pyproject.toml
+    openocean/
+      __init__.py
+      datatypes/
+      schema/
+      plugin/
+      blueprint/
+      compiler/
+      runtime/
+      cache/
+      provenance/
+      nodes/
+      cli/
+      report/
+      api/
+    tests/
+      unit/
+      integration/
+      contract/
+      e2e/
+
+  cpp/
+    include/
+    src/
+    tests/
+
+  examples/
+    plugins/
+    workflows/
+    data/
+</code></pre>
+<h2 id="4-全局质量门禁">4. 全局质量门禁</h2>
+<h3 id="4-1-python-质量门禁">4.1 Python 质量门禁</h3>
+<p>建议工具：</p>
+<pre><code class="language-text">
+pytest
+pytest-cov
+ruff
+mypy
+hypothesis
+</code></pre>
+<p>基础命令：</p>
+<pre><code class="language-bash">
+pytest python/tests --cov=openocean --cov-report=term-missing --cov-fail-under=95
+ruff check python/openocean python/tests
+mypy python/openocean
+</code></pre>
+<h3 id="4-2-c-质量门禁">4.2 C++ 质量门禁</h3>
+<p>建议工具：</p>
+<pre><code class="language-text">
+CMake
+Catch2 或 GoogleTest
+clang-format
+clang-tidy
+AddressSanitizer
+UndefinedBehaviorSanitizer
+</code></pre>
+<p>覆盖率：</p>
+<pre><code class="language-text">
+llvm-cov / gcovr
+line coverage &gt;= 95% for core non-wrapper libraries
+</code></pre>
+<h3 id="4-3-前端质量门禁">4.3 前端质量门禁</h3>
+<p>建议工具：</p>
+<pre><code class="language-text">
+Vitest
+React Testing Library
+Playwright
+TypeScript strict
+ESLint
+</code></pre>
+<p>覆盖率：</p>
+<pre><code class="language-text">
+核心 state/store/schema form/graph validation &gt;= 95%
+纯展示组件 &gt;= 80%
+关键蓝图交互必须有 e2e
+</code></pre>
+<h2 id="5-m0-项目骨架与质量门禁">5. M0 项目骨架与质量门禁</h2>
+<h3 id="5-1-目标">5.1 目标</h3>
+<p>建立可持续自动化实现的基础工程结构。</p>
+<h3 id="5-2-范围">5.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>Python package 骨架。</li>
+<li>测试目录。</li>
+<li>lint 配置。</li>
+<li>coverage 配置。</li>
+<li>pyproject.toml。</li>
+<li>基础 CI 脚本。</li>
+<li>示例命令。</li>
+</ol>
+<p>不包括：</p>
+<ol>
+<li>具体业务逻辑。</li>
+<li>UI。</li>
+<li>外部模型 wrapper。</li>
+</ol>
+<h3 id="5-3-建议文件">5.3 建议文件</h3>
+<pre><code class="language-text">
+python/pyproject.toml
+python/openocean/__init__.py
+python/tests/unit/test_import.py
+scripts/check_python.ps1
+scripts/check_python.sh
+</code></pre>
+<h3 id="5-4-agent-实现步骤">5.4 Agent 实现步骤</h3>
+<ol>
+<li>创建 Python package。</li>
+<li>配置 pytest、pytest-cov、ruff、mypy。</li>
+<li>添加最小 import 测试。</li>
+<li>添加 coverage fail-under 95。</li>
+<li>添加开发说明。</li>
+</ol>
+<h3 id="5-5-验收标准">5.5 验收标准</h3>
+<pre><code class="language-text">
+pytest 通过
+ruff 通过
+mypy 通过
+coverage &gt;= 95%
+</code></pre>
+<h2 id="6-m1-schema-与标准数据模型">6. M1 Schema 与标准数据模型</h2>
+<h3 id="6-1-目标">6.1 目标</h3>
+<p>实现标准数据类型、单位、坐标、维度和序列化契约。</p>
+<h3 id="6-2-范围">6.2 范围</h3>
+<p>第一批 DataType：</p>
+<pre><code class="language-text">
+TxConfig
+RxConfig
+SoundSpeedProfile1D
+BottomHalfSpace
+BathymetryProfile2D
+MultipathArrivalSet
+TransmissionLossField
+FrequencyResponse
+ImpulseResponse
+TimeSeriesSignal
+ArraySignal
+</code></pre>
+<h3 id="6-3-建议文件">6.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/datatypes/base.py
+python/openocean/datatypes/geometry.py
+python/openocean/datatypes/environment.py
+python/openocean/datatypes/channel.py
+python/openocean/datatypes/signal.py
+python/openocean/datatypes/validation.py
+python/openocean/datatypes/serialization.py
+python/tests/unit/datatypes/
+</code></pre>
+<h3 id="6-4-核心接口">6.4 核心接口</h3>
+<pre><code class="language-python">
+class DataType:
+    type_id: str
+    version: str
+
+    def validate(self) -&gt; None:
+        ...
+
+    def fingerprint(self) -&gt; str:
+        ...
+
+    def to_metadata(self) -&gt; dict:
+        ...
+</code></pre>
+<h3 id="6-5-测试要求">6.5 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>合法对象创建。</li>
+<li>缺字段报错。</li>
+<li>单位错误报错。</li>
+<li>维度不匹配报错。</li>
+<li>NaN 检测。</li>
+<li>depth 单调性。</li>
+<li>fingerprint 稳定性。</li>
+<li>metadata round-trip。</li>
+<li>边界值。</li>
+<li>错误信息可读性。</li>
+</ol>
+<p>覆盖率：</p>
+<pre><code class="language-text">
+line &gt;= 95%
+branch &gt;= 90%
+</code></pre>
+<h2 id="7-m2-plugin-manifest-与插件注册表">7. M2 Plugin Manifest 与插件注册表</h2>
+<h3 id="7-1-目标">7.1 目标</h3>
+<p>实现插件声明文件解析、校验、注册和查询。</p>
+<h3 id="7-2-范围">7.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>PluginManifest model。</li>
+<li>BlueprintNodeSpec model。</li>
+<li>ParamSpec。</li>
+<li>DataPinSpec。</li>
+<li>ExecPinSpec。</li>
+<li>CapabilitySpec。</li>
+<li>PluginRegistry。</li>
+<li>NodeRegistry。</li>
+</ol>
+<h3 id="7-3-建议文件">7.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/plugin/manifest.py
+python/openocean/plugin/registry.py
+python/openocean/plugin/validator.py
+python/openocean/schema/node.py
+python/openocean/schema/pin.py
+python/openocean/schema/param.py
+python/tests/unit/plugin/
+python/tests/contract/plugin_manifest/
+</code></pre>
+<h3 id="7-4-测试要求">7.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>合法 manifest 解析。</li>
+<li>缺少 plugin id。</li>
+<li>重复 node id。</li>
+<li>runtime 不支持。</li>
+<li>参数 schema 非法。</li>
+<li>Data Pin 类型不存在。</li>
+<li>Exec Pin 名称重复。</li>
+<li>capability 声明非法。</li>
+<li>registry 查询。</li>
+<li>多版本插件共存。</li>
+</ol>
+<h2 id="8-m3-blueprint-graph-数据结构">8. M3 Blueprint Graph 数据结构</h2>
+<h3 id="8-1-目标">8.1 目标</h3>
+<p>实现用户蓝图图的内存模型和 YAML/JSON 序列化。</p>
+<h3 id="8-2-范围">8.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>BlueprintGraphSpec。</li>
+<li>NodeInstance。</li>
+<li>DataEdge。</li>
+<li>ExecEdge。</li>
+<li>SubGraphRef。</li>
+<li>GraphLayout。</li>
+</ol>
+<h3 id="8-3-建议文件">8.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/blueprint/graph.py
+python/openocean/blueprint/edge.py
+python/openocean/blueprint/layout.py
+python/openocean/blueprint/serialization.py
+python/tests/unit/blueprint/
+</code></pre>
+<h3 id="8-4-测试要求">8.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>空图。</li>
+<li>单节点图。</li>
+<li>多节点 DataEdge。</li>
+<li>多节点 ExecEdge。</li>
+<li>重复节点实例 ID。</li>
+<li>指向不存在节点。</li>
+<li>指向不存在 pin。</li>
+<li>YAML round-trip。</li>
+<li>JSON round-trip。</li>
+<li>layout 保留。</li>
+</ol>
+<h2 id="9-m4-pin-类型系统与连接校验">9. M4 Pin 类型系统与连接校验</h2>
+<h3 id="9-1-目标">9.1 目标</h3>
+<p>实现 Data Pin / Exec Pin 连接规则。</p>
+<h3 id="9-2-范围">9.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>Data Pin 类型匹配。</li>
+<li>accepts 多类型匹配。</li>
+<li>optional input。</li>
+<li>Exec Pin 只能连 Exec Pin。</li>
+<li>Data Pin 只能连 Data Pin。</li>
+<li>单位兼容。</li>
+<li>信道保真度校验。</li>
+<li>Adapter 推荐。</li>
+</ol>
+<h3 id="9-3-建议文件">9.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/blueprint/pin_checker.py
+python/openocean/blueprint/type_system.py
+python/openocean/blueprint/diagnostics.py
+python/tests/unit/blueprint/test_pin_checker.py
+</code></pre>
+<h3 id="9-4-测试要求">9.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>同类型连接成功。</li>
+<li>accepts 类型连接成功。</li>
+<li>类型不匹配失败。</li>
+<li>Data -&gt; Exec 失败。</li>
+<li>Exec -&gt; Data 失败。</li>
+<li>缺少必填输入失败。</li>
+<li>optional 未连接成功。</li>
+<li>FrequencyResponse 满足 convolver。</li>
+<li>TransmissionLossField 不满足 convolver。</li>
+<li>推荐 ArrivalsToImpulseResponse。</li>
+</ol>
+<h2 id="10-m5-graph-compiler-mvp">10. M5 Graph Compiler MVP</h2>
+<h3 id="10-1-目标">10.1 目标</h3>
+<p>将 BlueprintGraph 编译为 ExecutionPlan。</p>
+<h3 id="10-2-范围">10.2 范围</h3>
+<p>MVP 支持：</p>
+<ol>
+<li>普通节点。</li>
+<li>DataEdge。</li>
+<li>ExecEdge。</li>
+<li>简单事件入口。</li>
+<li>DAG segment 提取。</li>
+<li>拓扑排序。</li>
+<li>诊断信息。</li>
+</ol>
+<p>不支持：</p>
+<ol>
+<li>复杂循环。</li>
+<li>嵌套子图。</li>
+<li>分布式计划。</li>
+</ol>
+<h3 id="10-3-建议文件">10.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/compiler/compiler.py
+python/openocean/compiler/plan.py
+python/openocean/compiler/diagnostics.py
+python/openocean/compiler/dag_builder.py
+python/tests/unit/compiler/
+python/tests/integration/compiler/
+</code></pre>
+<h3 id="10-4-测试要求">10.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>简单链路编译。</li>
+<li>多输入节点编译。</li>
+<li>拓扑排序。</li>
+<li>检测数据环。</li>
+<li>缺少入口事件。</li>
+<li>类型错误诊断。</li>
+<li>能力错误诊断。</li>
+<li>编译输出稳定。</li>
+<li>多个 DAG segment。</li>
+<li>错误定位到节点和 pin。</li>
+</ol>
+<h2 id="11-m6-dag-runtime-mvp">11. M6 DAG Runtime MVP</h2>
+<h3 id="11-1-目标">11.1 目标</h3>
+<p>执行 Graph Compiler 输出的 DAG task graph。</p>
+<h3 id="11-2-范围">11.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>顺序执行。</li>
+<li>节点状态。</li>
+<li>上下文传递。</li>
+<li>输出收集。</li>
+<li>错误中断。</li>
+<li>跳过依赖失败节点。</li>
+</ol>
+<h3 id="11-3-建议文件">11.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/runtime/executor.py
+python/openocean/runtime/context.py
+python/openocean/runtime/state.py
+python/openocean/runtime/result.py
+python/tests/unit/runtime/
+python/tests/integration/runtime/
+</code></pre>
+<h3 id="11-4-测试要求">11.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>单节点执行。</li>
+<li>链式执行。</li>
+<li>多输入执行。</li>
+<li>节点失败。</li>
+<li>下游跳过。</li>
+<li>输出缺失失败。</li>
+<li>context 参数读取。</li>
+<li>context 输入读取。</li>
+<li>状态转换。</li>
+<li>日志记录。</li>
+</ol>
+<h2 id="12-m7-dataprovider-adapter-基础节点">12. M7 DataProvider / Adapter 基础节点</h2>
+<h3 id="12-1-目标">12.1 目标</h3>
+<p>提供最小可运行仿真链路所需的内置节点。</p>
+<h3 id="12-2-范围">12.2 范围</h3>
+<p>内置节点：</p>
+<pre><code class="language-text">
+ManualSSPProvider
+ManualTxProvider
+ManualRxProvider
+BottomHalfSpaceProvider
+WaveformGenerator
+ArrivalsToImpulseResponse
+FrequencyResponseToImpulseResponse
+TransmissionLossToLossOnly
+ResultExporter
+</code></pre>
+<h3 id="12-3-建议文件">12.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/nodes/providers.py
+python/openocean/nodes/adapters.py
+python/openocean/nodes/signal.py
+python/openocean/nodes/exporters.py
+python/tests/unit/nodes/
+</code></pre>
+<h3 id="12-4-测试要求">12.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>每个节点 spec。</li>
+<li>每个节点正常执行。</li>
+<li>参数非法。</li>
+<li>输入非法。</li>
+<li>输出 DataType 校验。</li>
+<li>ArrivalsToIR 时延采样。</li>
+<li>WaveformGenerator 长度和采样率。</li>
+<li>Exporter 文件输出。</li>
+</ol>
+<h2 id="13-m8-command-runtime-与外部-exe-插件">13. M8 Command Runtime 与外部 exe 插件</h2>
+<h3 id="13-1-目标">13.1 目标</h3>
+<p>支持封装已有 exe、脚本和外部程序。</p>
+<h3 id="13-2-范围">13.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>input_binding。</li>
+<li>output_binding。</li>
+<li>workdir。</li>
+<li>subprocess。</li>
+<li>stdout/stderr 捕获。</li>
+<li>timeout。</li>
+<li>return code。</li>
+</ol>
+<h3 id="13-3-建议文件">13.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/runtime/command_runtime.py
+python/openocean/runtime/binding.py
+python/tests/unit/runtime/test_command_runtime.py
+python/tests/fixtures/command_plugins/
+</code></pre>
+<h3 id="13-4-测试要求">13.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>JSON input binding。</li>
+<li>file reference binding。</li>
+<li>output file binding。</li>
+<li>command success。</li>
+<li>command failure。</li>
+<li>timeout。</li>
+<li>stdout/stderr captured。</li>
+<li>missing output file。</li>
+<li>invalid binding template。</li>
+<li>workdir isolation。</li>
+</ol>
+<h2 id="14-m9-python-plugin-runtime">14. M9 Python Plugin Runtime</h2>
+<h3 id="14-1-目标">14.1 目标</h3>
+<p>支持第三方 Python 插件隔离执行。</p>
+<h3 id="14-2-范围">14.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>worker request。</li>
+<li>worker response。</li>
+<li>子进程启动。</li>
+<li>插件类加载。</li>
+<li>ctx.input / ctx.param。</li>
+<li>输出校验。</li>
+</ol>
+<p>暂不强制实现 venv 创建，可先抽象 EnvironmentResolver。</p>
+<h3 id="14-3-建议文件">14.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/runtime/python_runtime.py
+python/openocean/runtime/python_worker.py
+python/openocean/sdk/node.py
+python/openocean/sdk/context.py
+python/tests/unit/runtime/test_python_runtime.py
+python/tests/fixtures/python_plugins/
+</code></pre>
+<h3 id="14-4-测试要求">14.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>正常插件执行。</li>
+<li>插件 import 失败。</li>
+<li>run 抛异常。</li>
+<li>输出缺失。</li>
+<li>输出类型错误。</li>
+<li>参数读取。</li>
+<li>输入读取。</li>
+<li>worker response 非法。</li>
+<li>子进程失败。</li>
+<li>环境路径错误。</li>
+</ol>
+<h2 id="15-m10-缓存与-fingerprint">15. M10 缓存与 fingerprint</h2>
+<h3 id="15-1-目标">15.1 目标</h3>
+<p>实现节点级缓存和稳定 fingerprint。</p>
+<h3 id="15-2-范围">15.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>参数 hash。</li>
+<li>输入 hash。</li>
+<li>插件版本 hash。</li>
+<li>DataType 版本 hash。</li>
+<li>cache get/set。</li>
+<li>cache invalidation。</li>
+</ol>
+<h3 id="15-3-建议文件">15.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/cache/fingerprint.py
+python/openocean/cache/cache_store.py
+python/openocean/cache/policy.py
+python/tests/unit/cache/
+</code></pre>
+<h3 id="15-4-测试要求">15.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>同输入同 hash。</li>
+<li>参数变化 hash 变化。</li>
+<li>插件版本变化 hash 变化。</li>
+<li>code_hash 变化 hash 变化。</li>
+<li>cache hit。</li>
+<li>cache miss。</li>
+<li>corrupt cache。</li>
+<li>disabled cache。</li>
+<li>optional input hash。</li>
+<li>大文件引用 hash。</li>
+</ol>
+<h2 id="16-m11-provenance-与-runsnapshot">16. M11 Provenance 与 RunSnapshot</h2>
+<h3 id="16-1-目标">16.1 目标</h3>
+<p>实现运行快照和结果来源记录。</p>
+<h3 id="16-2-范围">16.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>RunSnapshot。</li>
+<li>ProvenanceRecord。</li>
+<li>workflow hash。</li>
+<li>plugin map。</li>
+<li>input source。</li>
+<li>transforms。</li>
+<li>random seed。</li>
+<li>environment info。</li>
+</ol>
+<h3 id="16-3-建议文件">16.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/provenance/snapshot.py
+python/openocean/provenance/record.py
+python/openocean/provenance/writer.py
+python/tests/unit/provenance/
+</code></pre>
+<h3 id="16-4-测试要求">16.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>snapshot 创建。</li>
+<li>snapshot 序列化。</li>
+<li>workflow hash 稳定。</li>
+<li>plugin map 记录。</li>
+<li>unit transform 记录。</li>
+<li>cache hit 记录。</li>
+<li>random seed 记录。</li>
+<li>provenance round-trip。</li>
+<li>缺少关键字段失败。</li>
+<li>复现检查函数。</li>
+</ol>
+<h2 id="17-m12-控制流节点">17. M12 控制流节点</h2>
+<h3 id="17-1-目标">17.1 目标</h3>
+<p>实现蓝图式控制流节点。</p>
+<h3 id="17-2-范围">17.2 范围</h3>
+<p>第一批：</p>
+<pre><code class="language-text">
+ForEach
+Switch
+OptimizeLoop
+</code></pre>
+<p>第二批：</p>
+<pre><code class="language-text">
+GridSearch
+MonteCarlo
+WhileUntil
+</code></pre>
+<h3 id="17-3-建议文件">17.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/blueprint/control_nodes.py
+python/openocean/runtime/control_executor.py
+python/openocean/runtime/loop_state.py
+python/tests/unit/control/
+python/tests/integration/control/
+</code></pre>
+<h3 id="17-4-测试要求">17.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>ForEach 执行次数。</li>
+<li>ForEach collect。</li>
+<li>Switch true branch。</li>
+<li>Switch false branch。</li>
+<li>OptimizeLoop max_iter。</li>
+<li>OptimizeLoop tolerance stop。</li>
+<li>OptimizeLoop history。</li>
+<li>body 失败。</li>
+<li>缺少 stop condition。</li>
+<li>loop state 序列化。</li>
+</ol>
+<h2 id="18-m13-信道表示与信号链路">18. M13 信道表示与信号链路</h2>
+<h3 id="18-1-目标">18.1 目标</h3>
+<p>实现声场模型到信号级仿真的标准桥接。</p>
+<h3 id="18-2-范围">18.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>MultipathArrivalSet。</li>
+<li>FrequencyResponse。</li>
+<li>ImpulseResponse。</li>
+<li>LossOnlyChannel。</li>
+<li>ArrivalsToImpulseResponse。</li>
+<li>FrequencyResponseToImpulseResponse。</li>
+<li>SignalConvolver。</li>
+</ol>
+<h3 id="18-3-建议文件">18.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/datatypes/channel.py
+python/openocean/nodes/channel_adapters.py
+python/openocean/nodes/signal_processing.py
+python/tests/unit/channel/
+python/tests/unit/signal/
+</code></pre>
+<h3 id="18-4-测试要求">18.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>arrivals 排序。</li>
+<li>delay 采样。</li>
+<li>phase 应用。</li>
+<li>frequency response IFFT。</li>
+<li>impulse response 长度。</li>
+<li>convolver direct mode。</li>
+<li>convolver FFT mode。</li>
+<li>TL 不能直接卷积。</li>
+<li>fidelity check。</li>
+<li>多接收点维度。</li>
+</ol>
+<h2 id="19-m14-bellhop-wrapper-示例链路">19. M14 Bellhop Wrapper 示例链路</h2>
+<h3 id="19-1-目标">19.1 目标</h3>
+<p>封装 Bellhop 作为 command runtime 示例。</p>
+<h3 id="19-2-范围">19.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>env 文件生成。</li>
+<li>Bellhop 命令调用。</li>
+<li>arr 文件解析。</li>
+<li>shd/tl 文件解析。</li>
+<li>输出标准 DataType。</li>
+</ol>
+<h3 id="19-3-建议文件">19.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/plugins/bellhop/manifest.yaml
+python/openocean/plugins/bellhop/writer.py
+python/openocean/plugins/bellhop/parser.py
+python/tests/unit/plugins/bellhop/
+python/tests/integration/test_bellhop_workflow.py
+</code></pre>
+<h3 id="19-4-测试要求">19.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>env writer。</li>
+<li>writer 单位转换。</li>
+<li>arr parser。</li>
+<li>空 arrivals。</li>
+<li>malformed arr。</li>
+<li>command binding。</li>
+<li>output DataType。</li>
+<li>example workflow validate。</li>
+<li>如果无 bellhop exe，集成测试可 skip。</li>
+<li>parser 覆盖率 &gt;= 95%。</li>
+</ol>
+<h2 id="20-m15-cli-工具">20. M15 CLI 工具</h2>
+<h3 id="20-1-目标">20.1 目标</h3>
+<p>提供命令行入口。</p>
+<h3 id="20-2-范围">20.2 范围</h3>
+<p>命令：</p>
+<pre><code class="language-text">
+openocean validate workflow.yaml
+openocean compile workflow.yaml
+openocean run workflow.yaml
+openocean inspect node &lt;node_id&gt;
+openocean plugin validate &lt;path&gt;
+openocean plugin list
+</code></pre>
+<h3 id="20-3-建议文件">20.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/cli/main.py
+python/openocean/cli/commands.py
+python/tests/unit/cli/
+python/tests/e2e/test_cli.py
+</code></pre>
+<h3 id="20-4-测试要求">20.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>validate success。</li>
+<li>validate failure exit code。</li>
+<li>compile output。</li>
+<li>run success。</li>
+<li>inspect node。</li>
+<li>plugin validate。</li>
+<li>missing file。</li>
+<li>invalid YAML。</li>
+<li>readable diagnostics。</li>
+<li>CLI help。</li>
+</ol>
+<h2 id="21-m16-网页-报告导出">21. M16 HTML 报告导出</h2>
+<h3 id="21-1-目标">21.1 目标</h3>
+<p>将运行结果导出为静态 HTML 报告。</p>
+<h3 id="21-2-范围">21.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>run summary。</li>
+<li>workflow 信息。</li>
+<li>节点状态。</li>
+<li>参数表。</li>
+<li>provenance。</li>
+<li>图表占位。</li>
+</ol>
+<h3 id="21-3-建议文件">21.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/report/网页_report.py
+python/openocean/report/templates/
+python/tests/unit/report/
+</code></pre>
+<h3 id="21-4-测试要求">21.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>HTML 生成。</li>
+<li>中文编码。</li>
+<li>HTML escape。</li>
+<li>缺图表数据。</li>
+<li>provenance 展示。</li>
+<li>节点失败展示。</li>
+<li>文件输出。</li>
+<li>模板字段缺失。</li>
+</ol>
+<h2 id="22-m17-后端-api">22. M17 后端 API</h2>
+<h3 id="22-1-目标">22.1 目标</h3>
+<p>为后续 UI 提供 API。</p>
+<h3 id="22-2-范围">22.2 范围</h3>
+<p>接口：</p>
+<pre><code class="language-text">
+GET /api/nodes
+GET /api/datatypes
+POST /api/workflows/validate
+POST /api/workflows/compile
+POST /api/runs
+GET /api/runs/{id}
+GET /api/runs/{id}/logs
+GET /api/runs/{id}/outputs
+</code></pre>
+<h3 id="22-3-建议文件">22.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/api/app.py
+python/openocean/api/routes.py
+python/openocean/api/models.py
+python/tests/unit/api/
+python/tests/integration/api/
+</code></pre>
+<h3 id="22-4-测试要求">22.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>nodes list。</li>
+<li>datatypes list。</li>
+<li>validate success。</li>
+<li>validate error。</li>
+<li>run create。</li>
+<li>run status。</li>
+<li>logs。</li>
+<li>missing run id。</li>
+<li>invalid payload。</li>
+<li>API schema。</li>
+</ol>
+<h2 id="23-m18-react-flow-蓝图-ui">23. M18 React Flow 蓝图 UI</h2>
+<h3 id="23-1-目标">23.1 目标</h3>
+<p>实现低代码蓝图编辑器原型。</p>
+<h3 id="23-2-范围">23.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>节点库。</li>
+<li>画布。</li>
+<li>Data Pin / Exec Pin 样式区分。</li>
+<li>参数面板。</li>
+<li>连线校验。</li>
+<li>保存/加载。</li>
+<li>validate 按钮。</li>
+<li>run 状态展示。</li>
+</ol>
+<h3 id="23-3-建议文件">23.3 建议文件</h3>
+<pre><code class="language-text">
+ui/src/app/
+ui/src/blueprint/
+ui/src/components/NodeLibrary.tsx
+ui/src/components/BlueprintCanvas.tsx
+ui/src/components/InspectorPanel.tsx
+ui/src/components/RunPanel.tsx
+ui/src/store/blueprintStore.ts
+ui/src/api/client.ts
+ui/src/tests/
+</code></pre>
+<h3 id="23-4-测试要求">23.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>节点库渲染。</li>
+<li>节点拖入。</li>
+<li>参数表单生成。</li>
+<li>Data Pin 连线。</li>
+<li>Exec Pin 连线。</li>
+<li>非法连线阻止。</li>
+<li>workflow 序列化。</li>
+<li>workflow 加载。</li>
+<li>validate error 展示。</li>
+<li>run status 展示。</li>
+</ol>
+<p>前端核心逻辑覆盖率：</p>
+<pre><code class="language-text">
+&gt;= 95%
+</code></pre>
+<p>UI 交互 e2e：</p>
+<pre><code class="language-text">
+至少覆盖完整创建并 validate 一个 workflow。
+</code></pre>
+<h2 id="24-m19-热更新与插件版本管理">24. M19 热更新与插件版本管理</h2>
+<h3 id="24-1-目标">24.1 目标</h3>
+<p>实现开发期热重载和生产期版本化更新基础。</p>
+<h3 id="24-2-范围">24.2 范围</h3>
+<p>包括：</p>
+<ol>
+<li>插件目录扫描。</li>
+<li>manifest 变化检测。</li>
+<li>registry reload。</li>
+<li>schema reload。</li>
+<li>版本化插件路径。</li>
+<li>run snapshot 锁定版本。</li>
+</ol>
+<h3 id="24-3-建议文件">24.3 建议文件</h3>
+<pre><code class="language-text">
+python/openocean/plugin/watcher.py
+python/openocean/plugin/versioning.py
+python/openocean/plugin/hot_reload.py
+python/tests/unit/plugin/test_hot_reload.py
+</code></pre>
+<h3 id="24-4-测试要求">24.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>新插件发现。</li>
+<li>manifest 修改。</li>
+<li>非法 manifest 不激活。</li>
+<li>多版本共存。</li>
+<li>active version 切换。</li>
+<li>run snapshot 锁定旧版本。</li>
+<li>删除插件 pending remove。</li>
+<li>schema reload 通知。</li>
+<li>cache invalidation。</li>
+<li>watcher debounce。</li>
+</ol>
+<h2 id="25-m20-端到端示例与回归测试">25. M20 端到端示例与回归测试</h2>
+<h3 id="25-1-目标">25.1 目标</h3>
+<p>建立完整示例和回归保护。</p>
+<h3 id="25-2-范围">25.2 范围</h3>
+<p>示例：</p>
+<pre><code class="language-text">
+manual_ssp_to_signal.yaml
+command_plugin_demo.yaml
+python_plugin_demo.yaml
+foreach_frequency_demo.yaml
+optimize_loop_demo.yaml
+</code></pre>
+<h3 id="25-3-建议文件">25.3 建议文件</h3>
+<pre><code class="language-text">
+examples/workflows/
+examples/plugins/
+python/tests/e2e/
+</code></pre>
+<h3 id="25-4-测试要求">25.4 测试要求</h3>
+<p>必须覆盖：</p>
+<ol>
+<li>所有 example workflow validate。</li>
+<li>不依赖外部 exe 的 example run。</li>
+<li>command plugin fake exe run。</li>
+<li>python plugin run。</li>
+<li>cache second run hit。</li>
+<li>provenance generated。</li>
+<li>report generated。</li>
+<li>control flow demo。</li>
+<li>expected outputs exist。</li>
+<li>golden snapshot。</li>
+</ol>
+<h2 id="26-ai-agent-任务模板">26. AI Agent 任务模板</h2>
+<p>每个模块交给 AI agent 时，建议使用以下任务模板。</p>
+<pre><code class="language-text">
+任务名称：
+  Mx 模块名称
+
+目标：
+  实现该模块的最小可用版本。
+
+输入文档：
+  - 本模块说明
+  - 相关 schema 文档
+  - 相关上游模块接口
+
+禁止事项：
+  - 不修改无关模块
+  - 不绕过 schema 校验
+  - 不降低 coverage 阈值
+  - 不引入未批准重型依赖
+
+输出：
+  - 代码
+  - 单元测试
+  - 集成测试，如需要
+  - 简短 README 或 docstring
+
+验收命令：
+  pytest ... --cov-fail-under=95
+  ruff check ...
+  mypy ...
+</code></pre>
+<h2 id="27-模块依赖图">27. 模块依赖图</h2>
+<pre><code class="language-text">
+M0
+ |
+M1 ----.
+ |     |
+M2     |
+ |     |
+M3 ----&#39;
+ |
+M4
+ |
+M5
+ |
+M6
+ |
+M7 ---- M13
+ |       |
+M8      |
+M9      |
+ |      |
+M10 ----&#39;
+ |
+M11
+ |
+M12
+ |
+M15
+ |
+M20
+
+M17 depends on M2, M3, M5, M6, M15
+M18 depends on M17
+M19 depends on M2, M10, M11
+M14 depends on M8, M13
+M16 depends on M11, M15
+</code></pre>
+<h2 id="28-覆盖率落地细则">28. 覆盖率落地细则</h2>
+<h3 id="28-1-覆盖率不应靠空测凑">28.1 覆盖率不应靠空测凑</h3>
+<p>禁止：</p>
+<ol>
+<li>只 import 模块。</li>
+<li>只测试 happy path。</li>
+<li>跳过错误分支。</li>
+<li>mock 掉被测核心逻辑。</li>
+</ol>
+<h3 id="28-2-必须测错误路径">28.2 必须测错误路径</h3>
+<p>每个模块至少包含：</p>
+<ol>
+<li>合法输入。</li>
+<li>缺字段。</li>
+<li>类型错误。</li>
+<li>边界值。</li>
+<li>不兼容版本。</li>
+<li>非法状态。</li>
+<li>可读错误信息。</li>
+</ol>
+<h3 id="28-3-属性测试">28.3 属性测试</h3>
+<p>适合使用 hypothesis 的模块：</p>
+<ol>
+<li>fingerprint。</li>
+<li>YAML/JSON round-trip。</li>
+<li>graph edge 校验。</li>
+<li>单位转换。</li>
+<li>DataType 数组形状校验。</li>
+</ol>
+<h2 id="29-推荐第一批-agent-任务">29. 推荐第一批 Agent 任务</h2>
+<p>最推荐先派发：</p>
+<pre><code class="language-text">
+Task 1: M0 项目骨架与质量门禁
+Task 2: M1 DataType 基础模型
+Task 3: M2 PluginManifest / NodeSpec / PinSpec
+Task 4: M3 BlueprintGraphSpec
+Task 5: M4 PinChecker
+Task 6: M5 GraphCompiler MVP
+Task 7: M6 Runtime MVP
+</code></pre>
+<p>这七个任务完成后，就有了系统内核。</p>
+<p>随后再派发：</p>
+<pre><code class="language-text">
+Task 8: M7 内置节点
+Task 9: M8 Command Runtime
+Task 10: M10 Cache
+Task 11: M11 Provenance
+Task 12: M15 CLI
+</code></pre>
+<p>这五个任务完成后，就可以跑真实 workflow 原型。</p>
+<h2 id="30-总结">30. 总结</h2>
+<p>OpenOcean 蓝图式仿真系统应按模块化方式逐步实现。</p>
+<p>核心路线：</p>
+<pre><code class="language-text">
+先 schema
+再 graph
+再 compiler
+再 runtime
+再 nodes
+再 plugin
+再 cache/provenance
+再 control flow
+最后 UI
+</code></pre>
+<p>所有核心模块必须以测试驱动方式实现，并维持：</p>
+<pre><code class="language-text">
+单元测试覆盖率 &gt;= 95%
+</code></pre>
+<p>这样 AI agent 可以逐模块自动化推进，同时避免架构被一次性复杂度压垮。</p><a class="back-top" href="#top">返回顶部</a></article></main></div></body></html>

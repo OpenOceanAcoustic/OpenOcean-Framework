@@ -1,0 +1,569 @@
+<!doctype 网页><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>工程原理与意义 - OpenOcean 文档</title><link rel="stylesheet" href="style.css"></head><body id="top"><div class="site-shell"><aside class="sidebar"><h1><a href="index.html" style="color:inherit">OpenOcean 文档</a></h1><p>蓝图式海洋声学仿真框架设计资料</p><nav class="nav-list"><a href="index.html">文档入口</a><a href="sdk_design.html">SDK 设计</a>
+<a href="ai_agent_modules.html">AI Agent 模块拆分</a>
+<a href="full_process.html">完整流程技术文档</a>
+<a href="requirements.html">蓝图式需求与总体架构</a>
+<a class="active" href="engineering_principles.html">工程原理与意义</a>
+<a href="technology_stack.html">技术栈与开发流程</a>
+<a href="hot_reload_architecture.html">热更新架构</a></nav></aside><main class="content-wrap"><div class="meta-bar">源文件：openocean_dag_plugin_framework_engineering_principles.md · 约 722 行</div><article class="document"><h1 id="openocean-蓝图式插件化框架工程原理-设计依据与建设意义">OpenOcean 蓝图式插件化框架工程原理、设计依据与建设意义</h1>
+<h2 id="1-文档目标">1. 文档目标</h2>
+<p>本文档从工程原理角度解释为什么 OpenOcean 适合采用类似 UE5 蓝图的可视化工作流系统，并结合 DAG 执行图、插件化接口、标准数据契约、SDK + CLI/exe、控制流节点和子工作流机制。</p>
+<p>本文档中的核心定位调整为：</p>
+<pre><code class="language-text">
+用户层：Blueprint Workflow Graph
+执行层：Compiled DAG Task Graph
+</code></pre>
+<p>蓝图图用于表达用户的仿真逻辑，DAG 用于表达可缓存、可并行、可恢复的执行片段。</p>
+<p>本文档回答的问题不是“具体字段怎么写”，而是：</p>
+<ol>
+<li>为什么要这样设计。</li>
+<li>这种设计解决了哪些工程问题。</li>
+<li>这种设计背后的软件工程依据是什么。</li>
+<li>对海洋声学仿真、信道仿真、信号级仿真和反演优化有什么意义。</li>
+<li>如果不这样设计，会出现哪些长期风险。</li>
+</ol>
+<p>本文档与 <code>openocean_dag_plugin_framework_requirements.md</code> 的关系：</p>
+<pre><code class="language-text">
+requirements 文档：
+  写系统要做什么、接口长什么样、MVP 如何拆。
+
+engineering_principles 文档：
+  写为什么这样做、工程依据是什么、这样做的长期价值是什么。
+</code></pre>
+<h2 id="2-总体工程判断">2. 总体工程判断</h2>
+<p>OpenOcean 的目标不应只是一个“声场模型集合”，而应逐步演化为：</p>
+<pre><code class="language-text">
+可组合、可扩展、可复现、可审计的海洋声学仿真工作流平台
+</code></pre>
+<p>这个判断来自 OpenOcean 面临的真实复杂度：</p>
+<ol>
+<li>声场模型复杂。</li>
+<li>环境参数复杂。</li>
+<li>数据来源复杂。</li>
+<li>模型能力不一致。</li>
+<li>信号级仿真链路复杂。</li>
+<li>用户扩展需求复杂。</li>
+<li>反演、寻优、参数扫描等控制逻辑复杂。</li>
+<li>科研场景要求可复现、可解释、可追踪。</li>
+</ol>
+<p>如果仍采用传统方式：</p>
+<pre><code class="language-text">
+一个大配置文件
++ 一个大模型入口
++ 一堆 if/else 判断
++ 模型内部自己读各种数据格式
++ 用户自己写脚本串联
+</code></pre>
+<p>短期可能容易启动，但长期会遇到：</p>
+<ol>
+<li>参数结构失控。</li>
+<li>模型之间难以互换。</li>
+<li>信号仿真难以复用。</li>
+<li>数据来源不可追踪。</li>
+<li>插件生态难以形成。</li>
+<li>低代码界面无法自动生成。</li>
+<li>反演和批处理逻辑难以工程化。</li>
+</ol>
+<p>因此，OpenOcean 的底层工程方向应当是：</p>
+<pre><code class="language-text">
+声明式接口
++ 标准数据对象
++ 显式数据流
++ 可插拔运行时
++ 可控控制流
++ 可追踪执行记录
+</code></pre>
+<h2 id="3-dag-工作流的工程依据">3. DAG 工作流的工程依据</h2>
+<p>严格说，OpenOcean 的用户层目标不是纯 DAG，而是蓝图式工作流图。DAG 的工程价值仍然存在，但它应被放在编译后的执行层。</p>
+<pre><code class="language-text">
+Blueprint Graph
+  用户编辑，支持 Data Pin、Exec Pin、Event、SubGraph、Loop、Branch
+
+DAG Task Graph
+  执行器调度，要求无环，用于缓存、并行、失败恢复
+</code></pre>
+<p>这与 UE5 蓝图类似：用户画的是可视化程序图，其中既有数据流，也有控制流；执行时系统再根据语义规划具体执行顺序。</p>
+<h3 id="3-1-dag-解决的是依赖关系显式化">3.1 DAG 解决的是依赖关系显式化</h3>
+<p>海洋声学仿真不是单一函数调用，而是多个依赖关系的组合。</p>
+<p>典型依赖：</p>
+<pre><code class="language-text">
+水文数据 -&gt; 声速剖面
+地形数据 -&gt; 传播剖面
+底质数据 -&gt; 边界条件
+收发位置 -&gt; 传播路径
+声场模型 -&gt; 信道表示
+信道表示 -&gt; 信号仿真
+接收信号 -&gt; 估计算法
+估计结果 -&gt; 参数更新
+</code></pre>
+<p>DAG 的工程意义是把这些依赖从隐式脚本变成显式结构。</p>
+<p>隐式脚本的问题：</p>
+<ol>
+<li>执行顺序靠人脑记忆。</li>
+<li>中间结果不清楚。</li>
+<li>缓存复用困难。</li>
+<li>错误定位困难。</li>
+<li>UI 无法理解。</li>
+<li>参数扫描时大量重复计算。</li>
+</ol>
+<p>DAG 显式化后：</p>
+<ol>
+<li>系统知道哪个节点依赖哪个节点。</li>
+<li>系统能自动拓扑排序。</li>
+<li>系统能判断哪些节点可并行。</li>
+<li>系统能缓存不变节点。</li>
+<li>系统能在运行前做类型和能力校验。</li>
+<li>系统能展示中间结果。</li>
+<li>系统能恢复失败节点。</li>
+</ol>
+<h3 id="3-2-dag-适合模块组合-不适合表达所有内部算法">3.2 DAG 适合模块组合，不适合表达所有内部算法</h3>
+<p>DAG 应表达模块间依赖，不应展开所有数值细节。</p>
+<p>合理 DAG：</p>
+<pre><code class="language-text">
+SoundSpeedProvider -&gt; Bellhop -&gt; ArrivalsToImpulseResponse -&gt; SignalConvolver
+</code></pre>
+<p>不合理 DAG：</p>
+<pre><code class="language-text">
+BellhopStep1 -&gt; BellhopStep2 -&gt; BellhopStep3 -&gt; 每条射线每一步传播
+</code></pre>
+<p>工程依据：</p>
+<ol>
+<li>模型内部算法通常由模型自身优化。</li>
+<li>内部步骤粒度过细会导致图过大。</li>
+<li>过细 DAG 会削弱性能和可读性。</li>
+<li>模型内部变化会频繁破坏工作流接口。</li>
+</ol>
+<p>因此边界应为：</p>
+<pre><code class="language-text">
+DAG 管模块组合
+模型管数值实现
+</code></pre>
+<h2 id="4-标准数据契约的工程依据">4. 标准数据契约的工程依据</h2>
+<h3 id="4-1-为什么不能让每个模型自己定义输入格式">4.1 为什么不能让每个模型自己定义输入格式</h3>
+<p>如果每个模型都自己定义输入：</p>
+<pre><code class="language-text">
+Bellhop 读 env 文件
+Kraken 读自己的层状环境格式
+RAM 读另一个输入格式
+某个用户 exe 读 JSON
+某个 Python 模型直接吃 numpy array
+</code></pre>
+<p>短期可以运行，长期会导致：</p>
+<ol>
+<li>数据源重复适配。</li>
+<li>每个模型都要懂 CSV、NetCDF、服务器 API。</li>
+<li>新数据源要改多个模型。</li>
+<li>新模型要重新适配所有数据源。</li>
+<li>低代码 UI 无法知道端口语义。</li>
+</ol>
+<p>标准数据契约的作用是建立中间层：</p>
+<pre><code class="language-text">
+原始数据源 -&gt; DataProvider/Adapter -&gt; 标准数据对象 -&gt; 模型节点
+</code></pre>
+<p>这样模型只依赖标准对象，不依赖数据来源。</p>
+<h3 id="4-2-标准化的对象不是万能大结构">4.2 标准化的对象不是万能大结构</h3>
+<p>标准化容易走向误区：</p>
+<pre><code class="language-text">
+设计一个超级 OceanEnvironment，把所有字段都塞进去
+</code></pre>
+<p>这会带来：</p>
+<ol>
+<li>optional 字段过多。</li>
+<li>模型不知道哪些字段可用。</li>
+<li>用户不知道哪些字段必填。</li>
+<li>UI 表单极度膨胀。</li>
+<li>参数语义越来越模糊。</li>
+</ol>
+<p>更稳的工程原则是：</p>
+<pre><code class="language-text">
+小语义类型
++ 明确能力声明
++ 显式适配器
+</code></pre>
+<p>例如：</p>
+<pre><code class="language-text">
+SoundSpeedProfile1D
+SoundSpeedSection2D
+SoundSpeedField3D
+BottomHalfSpace
+LayeredBottom
+BathymetryProfile2D
+BathymetryGrid
+</code></pre>
+<p>模型声明自己支持哪些类型。</p>
+<h3 id="4-3-数据契约的核心不是字段-而是语义">4.3 数据契约的核心不是字段，而是语义</h3>
+<p>真正困难的不是写结构体，而是统一语义。</p>
+<p>必须统一：</p>
+<ol>
+<li>单位。</li>
+<li>坐标系。</li>
+<li>深度正方向。</li>
+<li>维度含义。</li>
+<li>时间基准。</li>
+<li>频率采样。</li>
+<li>声学参考量。</li>
+<li>数据覆盖范围。</li>
+<li>缺失值规则。</li>
+<li>插值策略。</li>
+</ol>
+<p>例如：</p>
+<pre><code class="language-text">
+depth = 50
+</code></pre>
+<p>必须知道它是：</p>
+<pre><code class="language-text">
+50 m below sea surface
+</code></pre>
+<p>而不是：</p>
+<pre><code class="language-text">
+z = +50 m upward
+</code></pre>
+<p>这就是 DataType metadata 的意义。</p>
+<h2 id="5-插件化的工程依据">5. 插件化的工程依据</h2>
+<h3 id="5-1-插件化解决模型生态问题">5.1 插件化解决模型生态问题</h3>
+<p>OpenOcean 不可能由核心团队维护所有模型、所有数据源、所有信号算法。</p>
+<p>未来会出现：</p>
+<ol>
+<li>用户自己的声场模型。</li>
+<li>用户自己的数据源。</li>
+<li>用户自己的反演算法。</li>
+<li>用户自己的信号处理链路。</li>
+<li>单位内部闭源模型。</li>
+<li>服务器上的大规模模型。</li>
+<li>老 Fortran/exe 程序。</li>
+</ol>
+<p>插件化的意义是让外部能力接入平台，而不是把所有能力并入主代码库。</p>
+<h3 id="5-2-为什么必须有-pluginmanifest">5.2 为什么必须有 PluginManifest</h3>
+<p>仅提供代码接口不够。</p>
+<p>低代码系统和 DAG 执行器需要在不运行插件的情况下知道：</p>
+<ol>
+<li>插件有哪些节点。</li>
+<li>节点需要哪些输入。</li>
+<li>节点输出什么。</li>
+<li>参数如何生成表单。</li>
+<li>模型支持哪些环境类型。</li>
+<li>输出信道保真度是什么。</li>
+<li>是否可缓存。</li>
+<li>需要什么运行环境。</li>
+</ol>
+<p>这些信息必须由 manifest 声明。</p>
+<p>因此插件不是“一个函数”，而是：</p>
+<pre><code class="language-text">
+声明式元数据 + 可执行实现
+</code></pre>
+<h3 id="5-3-为什么支持-sdk-exe-cli">5.3 为什么支持 SDK + exe/CLI</h3>
+<p>科研工程中，大量模型不是新写的库，而是已有程序：</p>
+<ol>
+<li>Fortran exe。</li>
+<li>MATLAB 脚本。</li>
+<li>Python 脚本。</li>
+<li>C/C++ 命令行程序。</li>
+<li>商业闭源程序。</li>
+</ol>
+<p>如果只支持 SDK，用户必须重写模型。</p>
+<p>如果支持命令型插件，用户只要提供：</p>
+<pre><code class="language-text">
+输入绑定
+命令调用
+输出解析
+</code></pre>
+<p>就能接入已有程序。</p>
+<p>这对海洋声学领域尤其重要，因为很多模型具有较长历史，输入输出格式各不相同。</p>
+<h3 id="5-4-为什么第三方-python-插件要进程隔离">5.4 为什么第三方 Python 插件要进程隔离</h3>
+<p>Python 包冲突不可避免。</p>
+<p>如果所有插件共享主环境：</p>
+<pre><code class="language-text">
+插件 A 升级 numpy
+插件 B 因 ABI 不兼容崩溃
+插件 C 需要旧版 scipy
+插件 D 需要 tensorflow
+</code></pre>
+<p>系统会不可维护。</p>
+<p>工程原则：</p>
+<pre><code class="language-text">
+官方内置插件可以 shared
+第三方插件默认 venv
+复杂插件用 container
+</code></pre>
+<p>并且第三方插件通过子进程运行。</p>
+<p>好处：</p>
+<ol>
+<li>依赖隔离。</li>
+<li>插件崩溃不拖垮主 runner。</li>
+<li>环境可复现。</li>
+<li>后续可扩展到容器和远程执行。</li>
+</ol>
+<h2 id="6-信道表示分层的工程依据">6. 信道表示分层的工程依据</h2>
+<h3 id="6-1-为什么不能统一成一个-channel">6.1 为什么不能统一成一个 Channel</h3>
+<p>不同传播模型产生的信息量不同。</p>
+<p>Bellhop 可以给：</p>
+<pre><code class="language-text">
+路径级到达
+幅度
+时延
+相位
+到达角
+反射次数
+</code></pre>
+<p>Kraken/RAM/PE 常给：</p>
+<pre><code class="language-text">
+复声压
+频域传播结果
+传播损失
+</code></pre>
+<p>某些经验模型只给：</p>
+<pre><code class="language-text">
+TL 或统计衰落
+</code></pre>
+<p>如果强行统一为一个 <code>Channel</code>，会出现：</p>
+<ol>
+<li>字段大量为空。</li>
+<li>信号仿真误用低保真数据。</li>
+<li>相位、时延、路径结构语义混乱。</li>
+<li>UI 无法提示能力不足。</li>
+</ol>
+<p>因此应分层：</p>
+<pre><code class="language-text">
+PropagationOutput -&gt; ChannelRepresentation -&gt; SignalSimulation
+</code></pre>
+<h3 id="6-2-信道保真度是工程安全机制">6.2 信道保真度是工程安全机制</h3>
+<p>信道保真度用于防止错误连接。</p>
+<p>例如：</p>
+<pre><code class="language-text">
+TransmissionLossField
+</code></pre>
+<p>只能表示能量衰减，不能支撑相干波形卷积。</p>
+<p>如果用户把 TL 接到相干卷积节点，系统必须阻止或降级提示。</p>
+<p>保真度等级的意义：</p>
+<ol>
+<li>明确什么仿真可以做。</li>
+<li>防止物理意义错误。</li>
+<li>支持自动推荐转换器。</li>
+<li>让低代码用户少犯概念错误。</li>
+</ol>
+<h2 id="7-控制流与子工作流的工程依据">7. 控制流与子工作流的工程依据</h2>
+<h3 id="7-1-复杂工作流不能靠普通-dag-硬画">7.1 复杂工作流不能靠普通 DAG 硬画</h3>
+<p>真实仿真系统会有：</p>
+<ol>
+<li>参数扫描。</li>
+<li>频率扫描。</li>
+<li>多模型对比。</li>
+<li>Monte Carlo。</li>
+<li>反演优化。</li>
+<li>直到误差收敛。</li>
+<li>根据结果选择下一步。</li>
+</ol>
+<p>如果把每一次迭代、每一个频率、每一个样本都摊平成顶层 DAG：</p>
+<ol>
+<li>图会巨大。</li>
+<li>UI 无法阅读。</li>
+<li>调试困难。</li>
+<li>缓存和失败恢复复杂。</li>
+</ol>
+<p>因此应引入蓝图式控制结构：</p>
+<pre><code class="language-text">
+Exec Pin + ControlNode + EventNode + SubWorkflow
+</code></pre>
+<h3 id="7-2-controlnode-是受控循环-不是任意环">7.2 ControlNode 是受控循环，不是任意环</h3>
+<p>普通 DAG 不允许环。</p>
+<p>迭代寻优看起来是环：</p>
+<pre><code class="language-text">
+参数 -&gt; 模型 -&gt; 误差 -&gt; 优化器 -&gt; 新参数 -&gt; 模型
+</code></pre>
+<p>工程上应表示为：</p>
+<pre><code class="language-text">
+OptimizeLoop 控制节点
+  每一轮运行一个无环 SubWorkflow
+</code></pre>
+<p>好处：</p>
+<ol>
+<li>执行器始终执行无环图。</li>
+<li>每轮迭代有明确状态。</li>
+<li>可以记录历史。</li>
+<li>可以从失败轮次恢复。</li>
+<li>UI 可以显示迭代次数和收敛曲线。</li>
+</ol>
+<h3 id="7-3-子工作流是复杂度封装机制">7.3 子工作流是复杂度封装机制</h3>
+<p>没有子工作流，顶层图会很快失控。</p>
+<p>子工作流允许：</p>
+<pre><code class="language-text">
+顶层看任务结构
+内部看实现细节
+</code></pre>
+<p>例如顶层：</p>
+<pre><code class="language-text">
+Environment -&gt; ChannelSimulation -&gt; SignalSimulation -&gt; Estimation -&gt; Report
+</code></pre>
+<p>内部：</p>
+<pre><code class="language-text">
+SSPProvider -&gt; Adapter -&gt; Bellhop -&gt; ArrivalsToIR -&gt; Convolver
+</code></pre>
+<p>这类似软件工程中的模块化和函数封装。</p>
+<h2 id="8-sdk-cli-exe-先行的工程依据">8. SDK + CLI/exe 先行的工程依据</h2>
+<h3 id="8-1-为什么不先做低代码-ui">8.1 为什么不先做低代码 UI</h3>
+<p>低代码 UI 很吸引人，但它不是第一优先级。</p>
+<p>如果底层没有稳定的：</p>
+<ol>
+<li>NodeSpec。</li>
+<li>DataTypeSpec。</li>
+<li>PluginManifest。</li>
+<li>WorkflowSpec。</li>
+<li>Runner。</li>
+</ol>
+<p>UI 只能硬编码逻辑，后续会频繁推倒。</p>
+<p>正确顺序：</p>
+<pre><code class="language-text">
+先稳定机器可读接口
+再做图形化表达
+</code></pre>
+<p>CLI/exe 先行的好处：</p>
+<ol>
+<li>易测试。</li>
+<li>易批处理。</li>
+<li>易集成。</li>
+<li>易在服务器运行。</li>
+<li>易验证核心抽象。</li>
+<li>后续 UI 可以直接调用同一套 runner。</li>
+</ol>
+<h3 id="8-2-cli-是平台底座-不只是临时工具">8.2 CLI 是平台底座，不只是临时工具</h3>
+<p>CLI 可用于：</p>
+<ol>
+<li>跑 workflow。</li>
+<li>校验 workflow。</li>
+<li>验证插件。</li>
+<li>批量实验。</li>
+<li>集群作业入口。</li>
+<li>CI 测试。</li>
+<li>Web 后端调用。</li>
+</ol>
+<p>因此 CLI/exe 应被视为正式产品能力。</p>
+<h2 id="9-可复现与可审计的工程意义">9. 可复现与可审计的工程意义</h2>
+<p>科研仿真必须回答：</p>
+<ol>
+<li>结果从哪些数据来。</li>
+<li>中间做过哪些插值和转换。</li>
+<li>使用哪个模型版本。</li>
+<li>使用哪些参数。</li>
+<li>使用哪个随机种子。</li>
+<li>使用哪个插件环境。</li>
+<li>哪些节点来自缓存。</li>
+</ol>
+<p>因此 provenance 不是可选功能。</p>
+<p>每个输出应能追踪：</p>
+<pre><code class="language-text">
+workflow version
+node version
+plugin version
+input hash
+parameter snapshot
+unit transforms
+coordinate transforms
+runtime environment
+random seed
+execution log
+</code></pre>
+<p>这对论文复现、工程验收、模型对比和调试都非常关键。</p>
+<h2 id="10-对-openocean-的建设意义">10. 对 OpenOcean 的建设意义</h2>
+<h3 id="10-1-从模型程序到仿真平台">10.1 从模型程序到仿真平台</h3>
+<p>传统模式：</p>
+<pre><code class="language-text">
+用户调用某个模型，得到某个结果。
+</code></pre>
+<p>平台模式：</p>
+<pre><code class="language-text">
+用户组合数据、模型、信道、信号、估计、输出，形成可复现实验系统。
+</code></pre>
+<p>这会让 OpenOcean 从“模型集合”升级为“仿真工作流平台”。</p>
+<h3 id="10-2-支持用户生态">10.2 支持用户生态</h3>
+<p>插件化之后，用户可以贡献：</p>
+<ol>
+<li>数据源插件。</li>
+<li>环境参数生成插件。</li>
+<li>声场模型插件。</li>
+<li>信道转换插件。</li>
+<li>信号处理插件。</li>
+<li>估计算法插件。</li>
+<li>可视化插件。</li>
+<li>工作流模板。</li>
+</ol>
+<p>这比核心团队维护所有功能更可持续。</p>
+<h3 id="10-3-支持科研快速试验">10.3 支持科研快速试验</h3>
+<p>用户可以快速比较：</p>
+<ol>
+<li>不同水文数据源。</li>
+<li>不同声场模型。</li>
+<li>不同信道表示。</li>
+<li>不同信号处理算法。</li>
+<li>不同反演优化器。</li>
+<li>不同参数不确定性假设。</li>
+</ol>
+<p>这些比较可以通过同一套 workflow 结构表达。</p>
+<h3 id="10-4-支持工程规模化">10.4 支持工程规模化</h3>
+<p>当系统需要扩展到服务器、集群、远程模型时，已有抽象仍然适用：</p>
+<pre><code class="language-text">
+本地节点 -&gt; 远程服务节点
+本地 venv -&gt; 容器环境
+顺序执行 -&gt; 分布式调度
+文件缓存 -&gt; 对象存储
+</code></pre>
+<p>这就是先建立正确抽象的长期价值。</p>
+<h2 id="11-设计取舍">11. 设计取舍</h2>
+<h3 id="11-1-自由度与约束">11.1 自由度与约束</h3>
+<p>平台要自由，但不能无约束。</p>
+<p>允许用户自由组合：</p>
+<ol>
+<li>数据源。</li>
+<li>模型。</li>
+<li>参数。</li>
+<li>信号算法。</li>
+<li>控制流。</li>
+<li>输出方式。</li>
+</ol>
+<p>同时必须强制约束：</p>
+<ol>
+<li>类型匹配。</li>
+<li>单位明确。</li>
+<li>坐标系明确。</li>
+<li>模型能力匹配。</li>
+<li>信道保真度满足需求。</li>
+<li>循环必须有停止条件。</li>
+<li>随机过程必须有 seed。</li>
+<li>输出必须可序列化。</li>
+</ol>
+<p>这类约束不是限制用户，而是保证自由组合不会变成错误组合。</p>
+<h3 id="11-2-抽象与落地">11.2 抽象与落地</h3>
+<p>框架可以有长期蓝图，但实现必须从小开始。</p>
+<p>推荐落地原则：</p>
+<pre><code class="language-text">
+先跑通一条真实链路
+再扩展第二类模型
+再开放插件
+再做控制流
+再做低代码 UI
+</code></pre>
+<p>不要先设计完整平台再找模型适配。</p>
+<p>正确路线是：</p>
+<pre><code class="language-text">
+真实模型驱动抽象演化
+</code></pre>
+<h2 id="12-结论">12. 结论</h2>
+<p>OpenOcean 的复杂度来自真实科学问题，而不是软件过度设计。用户真正需要的是 UE5 蓝图式的可视化工作流表达，而不是只能顺序连接数据依赖的狭义 DAG。</p>
+<p>因此需要一个能承载复杂性的工程骨架：</p>
+<pre><code class="language-text">
+DAG 显式依赖
+Blueprint Graph 表达用户逻辑
+Data Pin / Exec Pin 分离数据流和执行流
+DataType 统一语义
+PluginManifest 支撑扩展
+Adapter 隔离格式差异
+ChannelRepresentation 区分信号保真度
+ControlNode 表达扫描和迭代
+EventNode 表达运行事件和失败处理
+SubWorkflow 封装复杂过程
+GraphCompiler 编译出可执行 DAG
+SDK + CLI/exe 作为第一阶段底座
+</code></pre>
+<p>这套设计的核心意义是：</p>
+<pre><code class="language-text">
+让 OpenOcean 可以长期吸收新模型、新数据、新算法、新用户需求，
+同时仍然保持可验证、可复现、可维护。
+</code></pre><a class="back-top" href="#top">返回顶部</a></article></main></div></body></html>

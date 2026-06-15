@@ -1,0 +1,248 @@
+<!doctype 网页>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenOcean 基础设施层 — 可视化评审</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+:root{--bg:#0d1117;--fg:#c9d1d9;--accent:#58a6ff;--green:#3fb950;--yellow:#d2991d;--red:#f85149;--border:#30363d;--card:#161b22}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,sans-serif;line-height:1.6}
+header{background:var(--card);border-bottom:1px solid var(--border);padding:24px 32px;position:sticky;top:0;z-index:10}
+header h1{font-size:22px;color:var(--accent)}
+header p{font-size:13px;opacity:.7;margin-top:4px}
+main{max-width:1200px;margin:0 auto;padding:32px}
+h2{font-size:18px;color:var(--accent);margin:40px 0 16px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:20px}
+.card h3{font-size:15px;margin-bottom:8px}
+.card .stat{font-size:32px;font-weight:700}
+.stat.green{color:var(--green)}.stat.yellow{color:var(--yellow)}.stat.red{color:var(--red)}
+.badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:12px;font-weight:600}
+.badge-ok{background:#16341a;color:var(--green)}
+.badge-warn{background:#332b00;color:var(--yellow)}
+.badge-pending{background:#1a1a2e;color:var(--accent)}
+.mermaid{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:24px;margin:16px 0;overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin:12px 0}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);font-size:13px}
+th{color:var(--accent);font-weight:600}
+footer{text-align:center;padding:24px;font-size:12px;opacity:.5}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>OpenOcean 基础设施层 — 可视化评审</h1>
+  <p>日期: 2026-06-15 &nbsp;|&nbsp; 当前里程碑: P0→P1 &nbsp;|&nbsp; 综合对齐率: 87%</p>
+</header>
+
+<main>
+
+<!-- ====== 总览卡片 ====== -->
+<div class="grid">
+  <div class="card">
+    <h3>📦 头文件</h3>
+    <div class="stat green">45</div>
+    <p>全部中文注释，覆盖 8 个基础设施模块</p>
+  </div>
+  <div class="card">
+    <h3>🔧 实现文件</h3>
+    <div class="stat green">21</div>
+    <p>GCC 14.2 + C++20, 零编译错误</p>
+  </div>
+  <div class="card">
+    <h3>🧪 测试覆盖</h3>
+    <div class="stat green">205</div>
+    <p>CHECK 断言, 100% 通过</p>
+  </div>
+  <div class="card">
+    <h3>🎯 设计对齐</h3>
+    <div class="stat yellow">87%</div>
+    <p>PM 100% / 总工 85% / 工程流 82%</p>
+  </div>
+</div>
+
+<!-- ====== 分层架构图 ====== -->
+<h2>1. 七层架构总览</h2>
+<div class="mermaid">
+graph TB
+    subgraph UI["UI Layer — 用户表达层"]
+        M18["M18 React Flow 编辑器"]
+    end
+
+    subgraph APP["Application Layer — 应用层"]
+        M15["M15 CLI 工具"]
+        M17["M17 Runner API"]
+    end
+
+    subgraph COMPILER["Compiler Layer — 编译层"]
+        M03["M03 Blueprint Graph"]
+        M04["M04 Pin Type System"]
+        M05["M05 Graph Compiler"]
+    end
+
+    subgraph RUNTIME["Runtime Layer — 运行层"]
+        M06["M06 DAG Runtime"]
+        M10["M10 Cache Fingerprint"]
+        M11["M11 RunSnapshot"]
+        M12["M12 Control Flow"]
+    end
+
+    subgraph PLUGIN["Plugin Layer — 插件层"]
+        M07["M07 Builtin Nodes"]
+        M08["M08 Command Runtime"]
+        M09["M09 Python Worker"]
+    end
+
+    subgraph DOMAIN["Domain Layer — 领域层"]
+        M01["M01 Core Datatypes"]
+        M02["M02 Schema Manifest"]
+        M13["M13 Channel Signal"]
+        M14["M14 Bellhop Wrapper"]
+    end
+
+    subgraph INFRA["Infrastructure Layer — 基础设施层(已完成)"]
+        M00["M00 Error Model"]
+        OBJ["ObjectPool"]
+        MP["MemoryPool"]
+        TP["ThreadPool"]
+        RM["ResourceMgr"]
+        LOG["Logger"]
+        DIAG["Diagnostic"]
+        CACHE["Cache"]
+        HASH["HashBuilder"]
+    end
+
+    INFRA --> DOMAIN
+    INFRA --> PLUGIN
+    INFRA --> RUNTIME
+    DOMAIN --> COMPILER
+    COMPILER --> RUNTIME
+    RUNTIME --> PLUGIN
+    RUNTIME --> APP
+    APP --> UI
+
+    style INFRA fill:#0d3320,stroke:#3fb950
+    style DOMAIN fill:#1a1a2e,stroke:#58a6ff
+    style COMPILER fill:#1a1a2e,stroke:#58a6ff
+    style RUNTIME fill:#1a1a2e,stroke:#58a6ff
+    style PLUGIN fill:#1a1a2e,stroke:#58a6ff
+    style APP fill:#1a1a2e,stroke:#58a6ff
+    style UI fill:#1a1a2e,stroke:#58a6ff
+</div>
+
+<!-- ====== 基础设施模块依赖图 ====== -->
+<h2>2. 基础设施层完成状态（全部 ✅ | 已实现）</h2>
+<div class="mermaid">
+graph TB
+    BASE["base/<br/>Status / Result / ErrorCode"]
+    DIAG["diagnostics/<br/>Diagnostic / DiagnosticSink"]
+    LOG["logging/<br/>Logger / LogSink / LogContext"]
+    MEM["memory/<br/>ObjectPool / MemoryPool / Arena / Buffer"]
+    CONC["concurrency/<br/>ThreadPool / BlockingQueue / Future / Latch"]
+    RES["resource/<br/>ResourceManager / ScopedTempDir / FileHandle"]
+    HASH["hashing/<br/>HashBuilder(xxHash) / Digest"]
+    CACHE["cache/<br/>FingerprintBuilder / FileCacheStore"]
+    RT["runtime/<br/>DagExecutor / Scheduler / RunContext / NodeContext"]
+
+    BASE --> DIAG
+    DIAG --> LOG
+    BASE --> MEM
+    BASE --> CONC
+    BASE --> RES
+    BASE --> HASH
+    BASE --> CACHE
+    HASH --> CACHE
+    BASE --> RT
+    MEM --> RT
+    CONC --> RT
+    RES --> RT
+    DIAG --> RT
+    LOG --> RT
+    CACHE --> RT
+
+    style BASE fill:#0d3320,stroke:#3fb950
+    style DIAG fill:#0d3320,stroke:#3fb950
+    style LOG fill:#0d3320,stroke:#3fb950
+    style MEM fill:#0d3320,stroke:#3fb950
+    style CONC fill:#0d3320,stroke:#3fb950
+    style RES fill:#0d3320,stroke:#3fb950
+    style HASH fill:#0d3320,stroke:#3fb950
+    style CACHE fill:#0d3320,stroke:#3fb950
+    style RT fill:#0d3320,stroke:#3fb950
+</div>
+
+<!-- ====== M0-M20 里程碑状态 ====== -->
+<h2>3. M0-M20 里程碑实现状态</h2>
+<table>
+<tr><th>模块</th><th>名称</th><th>状态</th><th>依赖</th></tr>
+<tr><td>M00</td><td>项目骨架 / 错误模型</td><td><span class="badge badge-ok">✅ 完成</span></td><td>无</td></tr>
+<tr><td>M01</td><td>核心数据类型</td><td><span class="badge badge-pending">⏳ P1</span></td><td>M00</td></tr>
+<tr><td>M02</td><td>Schema / 插件 Manifest</td><td><span class="badge badge-pending">⏳ P1</span></td><td>M00, M01</td></tr>
+<tr><td>M03</td><td>蓝图图模型</td><td><span class="badge badge-pending">⏳ P2</span></td><td>M01, M02</td></tr>
+<tr><td>M04</td><td>Pin 类型系统</td><td><span class="badge badge-pending">⏳ P2</span></td><td>M01, M02, M03</td></tr>
+<tr><td>M05</td><td>Graph Compiler</td><td><span class="badge badge-pending">⏳ P2</span></td><td>M03, M04</td></tr>
+<tr><td>M06</td><td>DAG Runtime</td><td><span class="badge badge-ok">✅ 底座就绪</span></td><td>M05, M10, M11</td></tr>
+<tr><td>M07</td><td>内置节点</td><td><span class="badge badge-pending">⏳ P4</span></td><td>M01-M06</td></tr>
+<tr><td>M08</td><td>命令型插件运行时</td><td><span class="badge badge-pending">⏳ P4</span></td><td>M06, M07</td></tr>
+<tr><td>M09</td><td>Python Worker 桥接</td><td><span class="badge badge-pending">⏳ P4</span></td><td>M06, M08</td></tr>
+<tr><td>M10</td><td>缓存与指纹</td><td><span class="badge badge-ok">✅ 底座就绪</span></td><td>M01, M02, M06</td></tr>
+<tr><td>M11</td><td>Provenance / RunSnapshot</td><td><span class="badge badge-pending">⏳ P3</span></td><td>M02, M05, M06, M10</td></tr>
+<tr><td>M12</td><td>控制流与子工作流</td><td><span class="badge badge-pending">⏳ P3</span></td><td>M05, M06</td></tr>
+<tr><td>M13</td><td>信道与信号链路</td><td><span class="badge badge-pending">⏳ P5</span></td><td>M01, M04, M07</td></tr>
+<tr><td>M14</td><td>Bellhop 包装器</td><td><span class="badge badge-pending">⏳ P5</span></td><td>M08, M13</td></tr>
+<tr><td>M15</td><td>CLI 工具</td><td><span class="badge badge-pending">⏳ P6</span></td><td>M05, M06</td></tr>
+<tr><td>M16</td><td>HTML 报告</td><td><span class="badge badge-pending">⏳ P6</span></td><td>M11</td></tr>
+<tr><td>M17</td><td>Runner API</td><td><span class="badge badge-pending">⏳ P6</span></td><td>M05, M06, M11</td></tr>
+<tr><td>M18</td><td>React Flow 集成</td><td><span class="badge badge-pending">⏳ P6</span></td><td>M03, M04, M17</td></tr>
+<tr><td>M19</td><td>热更新与版本治理</td><td><span class="badge badge-pending">⏳ P7</span></td><td>M02, M10, M11, M17</td></tr>
+<tr><td>M20</td><td>端到端回归</td><td><span class="badge badge-pending">⏳ P7</span></td><td>M00-M19</td></tr>
+</table>
+
+<!-- ====== 评审对齐评分 ====== -->
+<h2>4. 评审对齐雷达</h2>
+<div class="mermaid">
+pie title 评审对齐率 (综合 87%)
+    "对齐" : 87
+    "待后续" : 13
+</div>
+
+<table>
+<tr><th>评审维度</th><th>对齐项</th><th>总项</th><th>对齐率</th></tr>
+<tr><td>PM 评审 (01)</td><td>7</td><td>7</td><td><span class="badge badge-ok">100%</span></td></tr>
+<tr><td>总工评审 (02)</td><td>11</td><td>13</td><td><span class="badge badge-warn">85%</span></td></tr>
+<tr><td>工程流评审 (04)</td><td>9</td><td>11</td><td><span class="badge badge-warn">82%</span></td></tr>
+<tr><td>里程碑评审 (05)</td><td>—</td><td>—</td><td>P0→P1 过渡</td></tr>
+</table>
+
+<!-- ====== 决策门状态 ====== -->
+<h2>5. 决策门状态</h2>
+<table>
+<tr><th>决策门</th><th>条件</th><th>状态</th></tr>
+<tr><td>D1 进入 Runtime</td><td>Schema / Graph / PinType / Compiler 通过测试</td><td><span class="badge badge-pending">⏳ 需 M01-M05</span></td></tr>
+<tr><td>D2 接真实模型</td><td>Command Runtime + RunSnapshot 可用</td><td><span class="badge badge-pending">⏳ 需 M08+M11</span></td></tr>
+<tr><td>D3 做 UI</td><td>Runner API + 诊断格式稳定</td><td><span class="badge badge-pending">⏳ 需 M15-M17</span></td></tr>
+<tr><td>D4 做热更新</td><td>版本锁定 + 缓存指纹稳定</td><td><span class="badge badge-pending">⏳ 需 M19</span></td></tr>
+</table>
+
+<!-- ====== 代码量趋势 ====== -->
+<h2>6. 代码量趋势</h2>
+<div class="mermaid">
+xychart-beta
+    title "OpenOcean 代码量演进"
+    x-axis ["初始", "Phase 0", "Phase 0-4", "Phase Full"]
+    y-axis "头文件数" 0 --> 100
+    bar [0, 3, 45, 80]
+    line [0, 3, 45, 80]
+</div>
+
+</main>
+
+<footer>
+  OpenOcean 基础设施层可视化评审 · 2026-06-15 · P0→P1 过渡
+</footer>
+
+<script>mermaid.initialize({startOnLoad:true,theme:'dark',securityLevel:'loose'});</script>
+</body>
+</html>

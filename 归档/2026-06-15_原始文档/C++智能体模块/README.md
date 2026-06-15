@@ -1,0 +1,66 @@
+# OpenOcean C++ First M0-M20 Agent 模块文档索引
+
+本目录是 C++ First 版本的 M0-M20 实施文档集合。每个模块都按 Agent 可执行工作包编写，包含目标、依赖、边界、文件拆分、关键类、实现步骤、失败模式、测试矩阵、覆盖率要求、验收标准和评审关注点。
+
+## 1. 总体原则
+
+- C++ 是核心骨架：Core Types、Schema、Blueprint Graph、Graph Compiler、DAG Runtime、Plugin ABI、Cache、Provenance 和基础设施优先由 C++ 实现。
+- Python 是可选 Worker：用于算法桥接、实验性插件和低代码扩展，不嵌入主进程作为核心依赖。
+- UI 是表达层：用户看到类似 UE5 Blueprint 的图；执行时由 Compiler 生成 ExecutionPlan 和可调度 DAG。
+- 插件是边界：C++ 插件、EXE 插件、Python Worker 都必须通过 Manifest、Schema、PinType 和 Runtime Adapter 接入。
+- 文档是契约：Agent 实现模块时，必须遵循对应模块文档中的边界和验收标准。
+
+## 2. 推荐执行顺序
+
+`	ext
+M00 -> M01 -> M02 -> M03 -> M04 -> M05 -> M06 -> M07
+    -> M10 -> M11 -> M08 -> M09 -> M12 -> M13 -> M14
+    -> M15 -> M16 -> M17 -> M18 -> M19 -> M20
+`
+
+其中 M10/M11 可与 M08/M09 前后交错，但 Runtime 接入缓存和 Provenance 前不建议开始大规模真实模型适配。
+
+## 3. 模块索引
+
+| 模块 | 文档 | 主题 |
+| --- | --- | --- |
+| M00 | [M00_cpp_project_scaffold_quality_gate.md](M00_cpp_project_scaffold_quality_gate.md) | 项目骨架与质量门禁 |
+| M01 | [M01_cpp_core_datatypes.md](M01_cpp_core_datatypes.md) | C++ 核心数据类型 |
+| M02 | [M02_cpp_schema_plugin_manifest.md](M02_cpp_schema_plugin_manifest.md) | Schema 与插件 Manifest |
+| M03 | [M03_cpp_blueprint_graph.md](M03_cpp_blueprint_graph.md) | 蓝图图模型 |
+| M04 | [M04_cpp_pin_type_system.md](M04_cpp_pin_type_system.md) | Pin 类型系统 |
+| M05 | [M05_cpp_graph_compiler.md](M05_cpp_graph_compiler.md) | Graph Compiler |
+| M06 | [M06_cpp_dag_runtime.md](M06_cpp_dag_runtime.md) | DAG Runtime |
+| M07 | [M07_cpp_builtin_nodes.md](M07_cpp_builtin_nodes.md) | 内置节点 |
+| M08 | [M08_cpp_command_runtime.md](M08_cpp_command_runtime.md) | 命令型插件运行时 |
+| M09 | [M09_python_worker_bridge.md](M09_python_worker_bridge.md) | Python Worker 桥接 |
+| M10 | [M10_cpp_cache_fingerprint.md](M10_cpp_cache_fingerprint.md) | 缓存与指纹 |
+| M11 | [M11_cpp_provenance_runsnapshot.md](M11_cpp_provenance_runsnapshot.md) | Provenance 与 RunSnapshot |
+| M12 | [M12_cpp_control_flow.md](M12_cpp_control_flow.md) | 控制流与子工作流 |
+| M13 | [M13_cpp_channel_signal_chain.md](M13_cpp_channel_signal_chain.md) | 信道与信号链路 |
+| M14 | [M14_cpp_bellhop_wrapper.md](M14_cpp_bellhop_wrapper.md) | Bellhop 包装器 |
+| M15 | [M15_cpp_cli_tools.md](M15_cpp_cli_tools.md) | CLI 工具 |
+| M16 | [M16_cpp_网页_report.md](M16_cpp_网页_report.md) | HTML 报告 |
+| M17 | [M17_cpp_runner_api.md](M17_cpp_runner_api.md) | Runner API |
+| M18 | [M18_react_flow_cpp_integration.md](M18_react_flow_cpp_integration.md) | React Flow 与 C++ 集成 |
+| M19 | [M19_cpp_hot_reload_versioning.md](M19_cpp_hot_reload_versioning.md) | 热更新与版本治理 |
+| M20 | [M20_cpp_e2e_regression.md](M20_cpp_e2e_regression.md) | 端到端回归 |
+
+## 4. Agent 执行协议
+
+1. 读取本 README。
+2. 读取目标模块文档。
+3. 检查上游依赖是否存在。
+4. 只修改目标模块声明的文件区域，除非依赖修补是必要的。
+5. 先写测试或测试夹具，再实现核心逻辑。
+6. 更新 CMake target。
+7. 运行模块测试和相关 smoke test。
+8. 输出变更摘要、测试结果、未覆盖风险。
+
+## 5. 质量门禁
+
+- 核心逻辑覆盖率目标 95%。
+- 所有失败路径必须有测试。
+- 影响 ABI、Schema、缓存、RunSnapshot 的修改必须有回归测试。
+- 不允许为了通过测试而把跨模块逻辑塞进 util。
+- 不允许让插件直接依赖 cpp/src 内部实现。
