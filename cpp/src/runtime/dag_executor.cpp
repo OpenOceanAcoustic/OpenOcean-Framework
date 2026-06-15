@@ -1,65 +1,28 @@
 /// @file dag_executor.cpp
-/// @brief DagExecutor 的实现（Phase 4 MVP — 依赖计数 + 并行执行）。
+/// @brief DagExecutor — 完整的 DAG 依赖调度实现。
+///
+/// 使用 Scheduler 进行依赖计数调度：
+///   1. 注册所有节点及其依赖关系到 Scheduler
+///   2. 初始就绪节点（入度为 0）通过 on_ready 回调提交到 ThreadPool
+///   3. 节点完成后 mark_completed → Scheduler 递减下游入度 → 新就绪节点触发 on_ready
+///   4. 所有节点完成或取消 → 返回统计结果
 
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/runtime/scheduler.hpp"
 #include "openocean/concurrency/thread_pool.hpp"
-#include "openocean/concurrency/cancellation_token.hpp"
 
-#include <algorithm>
 #include <atomic>
+#include <functional>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 
 namespace openocean {
 namespace runtime {
 
 // =============================================================================
-// prepare_tasks — 依赖计数初始化
-// =============================================================================
-
-void DagExecutor::prepare_tasks(
-    const SimpleExecutionPlan& plan,
-    std::vector<Task*>& ready_queue,
-    RunContext& ctx)
-{
-    auto& pool = ctx.task_pool();
-    auto& logger = ctx.logger();
-
-    for (const auto& pnode : plan.nodes) {
-        auto task_ptr = pool.acquire();
-        if (!task_ptr) {
-            ctx.diagnostic_sink().emit(
-                diagnostics::Diagnostic::error("OO-RUNTIME-RES-001",
-                    "任务池耗尽: " + pnode.name));
-            continue;
-        }
-
-        task_ptr->id = pnode.id;
-        task_ptr->node_name = pnode.name;
-        task_ptr->state = TaskState::kPending;
-        task_ptr->execute = pnode.execute;
-        task_ptr->dependency_count = pnode.dependencies.size();
-
-        if (task_ptr->dependency_count == 0) {
-            task_ptr->state = TaskState::kReady;
-            ready_queue.push_back(task_ptr.get());
-        }
-
-        // Task 在离开作用域时自动归还到池？
-        // 不——需要在整个执行期间保持存活。
-        // 实际上我们手动管理 Task 的生命周期：
-        // acquire() 后不归还直到执行完成。
-        // 这里需要释放 PooledPtr 的所有权…
-        // MVP 简化：不使用对象池，直接 new/delete。
-        // TODO(Phase 4): 正确的 Task 生命周期管理
-        // 暂时获取裸指针并释放 PooledPtr（对象保留在池外）
-        task_ptr.release();  // 释放所有权，Task 对象独立存活
-    }
-}
-
-// =============================================================================
-// execute — 主执行循环
+// execute — 主入口
 // =============================================================================
 
 ExecutionResult DagExecutor::execute(
@@ -68,88 +31,103 @@ ExecutionResult DagExecutor::execute(
 {
     ExecutionResult result;
     result.total_tasks = plan.nodes.size();
+    if (plan.nodes.empty()) {
+        result.all_succeeded = true;
+        return result;
+    }
 
     ctx.logger().info("DAG 执行开始: " + plan.workflow_name);
-    ctx.diagnostic_sink().emit(
-        diagnostics::Diagnostic::info("执行开始: " + plan.workflow_name));
 
-    // 线程池（单次 Run 内使用）
-    concurrency::ThreadPool pool(
-        concurrency::ThreadPoolOptions{.num_workers = 4});
+    // --- 1. Scheduler 注册所有任务及其依赖 ---
+    Scheduler scheduler;
 
-    // 依赖计数初始化
-    std::vector<Task*> ready_queue;
-    prepare_tasks(plan, ready_queue, ctx);
+    // 保存执行回调
+    std::unordered_map<TaskId, std::function<void()>> callbacks;
+    for (const auto& pnode : plan.nodes) {
+        scheduler.register_task(pnode.id, pnode.dependencies);
+        callbacks[pnode.id] = pnode.execute;
+    }
 
-    // 使用计数跟踪完成的任务数
-    std::atomic<std::size_t> completed_count{0};
-    std::mutex mutex;
-    std::unordered_map<TaskId, bool> task_done;  // 记录已完成的任务
+    // --- 2. 执行状态 ---
+    concurrency::ThreadPool pool(concurrency::ThreadPoolOptions{.num_workers = 4});
+    std::atomic<int> running{0};
+    std::atomic<std::size_t> succeeded{0};
+    std::atomic<std::size_t> failed{0};
+    std::atomic<std::size_t> cancelled{0};
+    std::mutex mtx;
 
-    // 持续处理直至所有任务完成或取消
-    while (completed_count.load() < plan.nodes.size()
-           && !ctx.cancellation_token().is_cancelled()) {
-
-        std::vector<Task*> batch;
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            batch.swap(ready_queue);
+    // on_ready 回调：当 Scheduler 判定某个任务就绪时，提交到线程池
+    std::function<void(TaskId)> on_ready;
+    on_ready = [&](TaskId id) {
+        if (ctx.cancellation_token().is_cancelled()) {
+            cancelled.fetch_add(1);
+            scheduler.mark_cancelled(id, on_ready);
+            return;
         }
 
-        if (batch.empty()) {
-            // 没有就绪任务但还有未完成的任务：等待
-            // MVP 简化：短暂 sleep 后重试
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            continue;
-        }
-
-        for (auto* task : batch) {
-            if (task->state != TaskState::kReady) continue;
-
-            task->state = TaskState::kRunning;
-            auto* task_ptr = task;
-
-            pool.submit_detached(concurrency::TaskPriority::kNormal,
-                [task_ptr, &ctx, &completed_count, &mutex, &ready_queue, &task_done]() {
-
-                // 执行
+        running.fetch_add(1, std::memory_order_release);
+        pool.submit_detached(concurrency::TaskPriority::kNormal,
+            [&, id]() {
+                auto& fn = callbacks[id];
+                bool ok = false;
                 try {
-                    if (task_ptr->execute) {
-                        task_ptr->execute();
-                    }
-                    task_ptr->state = TaskState::kSucceeded;
+                    if (fn) fn();
+                    ok = true;
                 } catch (...) {
-                    task_ptr->state = TaskState::kFailed;
-                    ctx.diagnostic_sink().emit(
-                        diagnostics::Diagnostic::error("OO-RUNTIME-TASK-001",
-                            "任务执行失败: " + task_ptr->node_name));
+                    ok = false;
                 }
 
-                completed_count.fetch_add(1);
+                if (ok) succeeded.fetch_add(1, std::memory_order_relaxed);
+                else    failed.fetch_add(1, std::memory_order_relaxed);
 
-                // 标记完成，通知下游依赖
-                {
-                    std::lock_guard<std::mutex> lock(mutex);
-                    task_done[task_ptr->id] = true;
-
-                    // 检查是否有依赖此任务的其他任务变为就绪
-                    // 简化：在此阶段仅做计数更新
-                    // 完整实现需维护依赖图的反向边
-                }
+                // 通知 Scheduler：此任务完成 → 递减下游依赖 → 触发新 ready
+                scheduler.mark_completed(id, ok, on_ready);
+                running.fetch_sub(1, std::memory_order_release);
             });
+    };
+
+    // --- 3. 启动初始就绪任务 ---
+    auto initial = scheduler.take_ready_tasks();
+    for (auto id : initial) {
+        on_ready(id);
+    }
+
+    // --- 4. 主轮询循环：等待所有任务完成 ---
+    while (running.load(std::memory_order_acquire) > 0
+           || !scheduler.all_done())
+    {
+        // 检查取消
+        if (ctx.cancellation_token().is_cancelled()
+            && running.load(std::memory_order_acquire) == 0) {
+            break;
+        }
+
+        // 获取新就绪任务
+        auto batch = scheduler.take_ready_tasks();
+        for (auto id : batch) {
+            on_ready(id);
+        }
+
+        // 避免忙等：短暂休眠
+        if (batch.empty() && running.load(std::memory_order_acquire) > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
 
-    // 等待线程池完成
     pool.wait_idle();
 
-    // 统计
-    result.succeeded = completed_count.load();
-    result.all_succeeded = (result.succeeded == result.total_tasks);
+    // --- 5. 汇总结果 ---
+    result.succeeded  = succeeded.load();
+    result.failed     = failed.load();
+    result.cancelled  = cancelled.load();
+    result.all_succeeded = (result.failed == 0
+                         && result.cancelled == 0
+                         && result.succeeded == result.total_tasks);
 
     ctx.logger().info("DAG 执行完成: " + plan.workflow_name
-                      + " (" + std::to_string(result.succeeded) + "/"
-                      + std::to_string(result.total_tasks) + ")");
+                      + " (成功:" + std::to_string(result.succeeded)
+                      + " 失败:" + std::to_string(result.failed)
+                      + " 取消:" + std::to_string(result.cancelled) + ")");
 
     return result;
 }

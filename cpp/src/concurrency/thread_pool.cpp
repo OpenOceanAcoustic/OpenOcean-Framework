@@ -282,31 +282,19 @@ bool ThreadPool::submit_cancellable(TaskPriority priority,
 // =============================================================================
 
 void ThreadPool::execute_task(const TaskEntry& entry) {
+    // 注：硬超时不属于 ThreadPool 职责。
+    // 对于需要超时强杀的外部进程，应使用 ProcessRunner（M08 Command Runtime）。
+    // ThreadPool 仅负责 C++ callable 的安全调度，不强杀线程。
+
     active_count_.fetch_add(1, std::memory_order_release);
 
-    // 超时检测
-    auto task_start = now();
-    bool is_timed_out = false;
-
     if (entry.function) {
-        // 如果有 task_timeout，使用 future 的 wait_for 实现超时
-        if (options_.task_timeout.count() > 0) {
-            auto fut = std::async(std::launch::async, entry.function);
-            auto status = fut.wait_for(options_.task_timeout);
-            if (status == std::future_status::timeout) {
-                is_timed_out = true;
-                timed_out_.fetch_add(1, std::memory_order_relaxed);
-            }
-        } else {
-            try {
-                entry.function();
-                completed_.fetch_add(1, std::memory_order_relaxed);
-            } catch (const std::exception& e) {
-                failed_.fetch_add(1, std::memory_order_relaxed);
-                // 吞掉异常 — 绝不传播到 worker 线程外
-            } catch (...) {
-                failed_.fetch_add(1, std::memory_order_relaxed);
-            }
+        try {
+            entry.function();
+            completed_.fetch_add(1, std::memory_order_relaxed);
+        } catch (...) {
+            failed_.fetch_add(1, std::memory_order_relaxed);
+            // 吞掉异常 — 绝不传播到 worker 线程外
         }
     }
 

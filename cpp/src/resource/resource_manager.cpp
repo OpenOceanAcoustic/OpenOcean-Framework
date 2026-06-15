@@ -1,18 +1,19 @@
 /// @file resource_manager.cpp
-/// @brief ResourceManager 的实现（避免 std::filesystem 兼容性问题）。
+/// @brief ResourceManager 的实现 — 安全的资源生命周期管理。
 
 #include "openocean/resource/resource_manager.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <random>
 #include <string>
 
 #ifdef _WIN32
 #include <windows.h>
 #else
-#include <dirent.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -21,42 +22,28 @@ namespace resource {
 
 namespace {
 
-/// @brief 创建目录。
-bool create_dir(const std::string& path) {
-#ifdef _WIN32
-    return CreateDirectoryA(path.c_str(), nullptr) != 0;
-#else
-    return mkdir(path.c_str(), 0700) == 0;
-#endif
-}
+/// @brief 生成唯一临时目录名：前缀 + PID + 时间戳 + 计数器 + 随机数。
+std::string make_temp_path(const std::string& prefix) {
+    static std::atomic<int> counter{0};
+    int id = counter.fetch_add(1, std::memory_order_relaxed);
 
-/// @brief 递归删除目录。
-bool remove_dir(const std::string& dir_path) {
 #ifdef _WIN32
-    // 使用 rmdir 风格的简化实现（仅限空目录或简单内容）
-    // 对于复杂目录，在 Phase 2 的完整实现中使用 SHFileOperationW
-    RemoveDirectoryA(dir_path.c_str());
-    return true;  // 尽力清理，不报错
+    auto pid = GetCurrentProcessId();
 #else
-    // POSIX: 简单 rmdir
-    rmdir(dir_path.c_str());
-    return true;
+    auto pid = getpid();
 #endif
-}
+    auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::mt19937 rng(static_cast<unsigned>(ts));
+    std::uniform_int_distribution<> dist(0, 9999);
+    int rnd = dist(rng);
 
-/// @brief 获取临时目录路径。
-std::string temp_dir_path() {
-#ifdef _WIN32
-    char buf[MAX_PATH];
-    DWORD len = GetTempPathA(MAX_PATH, buf);
-    return std::string(buf, len);
-#else
-    const char* t = std::getenv("TMPDIR");
-    if (!t) t = "/tmp";
-    std::string s = t;
-    if (!s.empty() && s.back() != '/') s += '/';
-    return s;
-#endif
+    auto tmp = std::filesystem::temp_directory_path();
+    auto name = prefix
+              + std::to_string(pid) + "_"
+              + std::to_string(ts) + "_"
+              + std::to_string(id) + "_"
+              + std::to_string(rnd);
+    return (tmp / name).string();
 }
 
 }  // namespace
@@ -76,12 +63,10 @@ ResourceManager::~ResourceManager() {
 std::string ResourceManager::create_temp_dir(const std::string& prefix) {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    static std::atomic<int> counter{0};
-    int id = counter.fetch_add(1, std::memory_order_relaxed);
-    std::string path = temp_dir_path() + prefix + std::to_string(id);
-
-    if (!create_dir(path)) {
-        return {};  // 创建失败
+    std::string path = make_temp_path(prefix);
+    std::error_code ec;
+    if (!std::filesystem::create_directories(path, ec)) {
+        return {};
     }
 
     temp_dirs_.push_back(ManagedDir{path, false});
@@ -99,7 +84,7 @@ void ResourceManager::mark_for_cleanup(const std::string& path) {
 }
 
 // =============================================================================
-// 统计与清理
+// 清理
 // =============================================================================
 
 std::size_t ResourceManager::active_resource_count() const noexcept {
@@ -113,7 +98,9 @@ void ResourceManager::cleanup() {
     auto it = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(),
         [](const ManagedDir& dir) {
             if (dir.can_clean) {
-                remove_dir(dir.path);
+                std::error_code ec;
+                std::filesystem::remove_all(dir.path, ec);
+                // 即使删除失败也返回 true（尽力清理）
                 return true;
             }
             return false;
@@ -125,7 +112,8 @@ void ResourceManager::force_release_all() {
     std::lock_guard<std::mutex> lock(mutex_);
 
     for (const auto& dir : temp_dirs_) {
-        remove_dir(dir.path);
+        std::error_code ec;
+        std::filesystem::remove_all(dir.path, ec);
     }
     temp_dirs_.clear();
 }

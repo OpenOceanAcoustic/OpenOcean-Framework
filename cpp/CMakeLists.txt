@@ -28,15 +28,22 @@ include(OpenOceanOptions)
 include(OpenOceanCompilerSettings)
 
 # -----------------------------------------------------------------------------
-# 测试框架 Catch2（FetchContent，仅测试 target 链接）
+# 测试框架 Catch2 v3（本地构建, third-party/src/catch2/）
 # -----------------------------------------------------------------------------
-include(FetchContent)
-FetchContent_Declare(
-    Catch2
-    GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-    GIT_TAG        v3.7.1
-)
-FetchContent_MakeAvailable(Catch2)
+set(CATCH2_DIR "${OO_3RD_SRC}/catch2")
+if(EXISTS "${CATCH2_DIR}/CMakeLists.txt")
+    add_subdirectory("${CATCH2_DIR}" "${CMAKE_BINARY_DIR}/catch2"
+                     EXCLUDE_FROM_ALL)
+    message(STATUS "测试框架: Catch2 (本地构建)")
+else()
+    # 降级: FetchContent 联网拉取
+    include(FetchContent)
+    FetchContent_Declare(Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG v3.7.1)
+    FetchContent_MakeAvailable(Catch2)
+    message(STATUS "测试框架: Catch2 (FetchContent 降级)")
+endif()
 
 # -----------------------------------------------------------------------------
 # header-only 第三方库（无编译，仅 include 路径）
@@ -83,6 +90,7 @@ target_include_directories(openocean_core
 )
 
 target_compile_features(openocean_core PUBLIC cxx_std_20)
+oo_apply_compiler_warnings(openocean_core)
 
 if(OO_USE_MIMALLOC)
     target_link_libraries(openocean_core PUBLIC mimalloc-static)
@@ -92,7 +100,7 @@ endif()
 # -----------------------------------------------------------------------------
 # 源文件
 # -----------------------------------------------------------------------------
-file(GLOB_RECURSE OO_SOURCES "${OO_ROOT}/src/*.cpp")
+file(GLOB_RECURSE OO_SOURCES CONFIGURE_DEPENDS "${OO_ROOT}/src/*.cpp")
 target_sources(openocean_core PRIVATE ${OO_SOURCES})
 
 # -----------------------------------------------------------------------------

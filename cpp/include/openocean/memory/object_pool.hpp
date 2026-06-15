@@ -84,6 +84,7 @@ public:
     ObjectPool& operator=(ObjectPool&&) = delete;
 
     ~ObjectPool() {
+        trim(0);  // 释放所有空闲对象
         // Debug 模式：报告未归还对象
         // 生产模式：静默清理（对象已在 std::unique_ptr<T> 管理下安全析构）
         if (policy_.debug_checks) {

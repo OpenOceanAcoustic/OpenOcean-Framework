@@ -19,14 +19,14 @@ enable_testing()
 #
 #   每个测试可执行文件自动链接：
 #     - openocean_core（被测库）
-#     - Catch2::Catch2WithMain（自带 main 函数）
+#     - Catch2WithMain（自带 main 函数）
 # -----------------------------------------------------------------------------
 macro(oo_add_test name)
     add_executable(${name} ${ARGN})
     target_link_libraries(${name}
         PRIVATE
             openocean_core
-            Catch2::Catch2WithMain
+            Catch2WithMain
     )
     target_include_directories(${name}
         PRIVATE

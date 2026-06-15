@@ -42,12 +42,12 @@ struct SimpleExecutionPlan {
 
 /// @brief DAG 执行结果摘要。
 struct ExecutionResult {
-    std::size_t total_tasks     = 0;
-    std::size_t succeeded       = 0;
-    std::size_t failed          = 0;
-    std::size_t cancelled       = 0;
-    std::size_t skipped_by_cache = 0;
-    bool all_succeeded          = false;
+    std::size_t total_tasks       = 0;
+    std::size_t succeeded         = 0;
+    std::size_t failed            = 0;
+    std::size_t cancelled         = 0;
+    std::size_t skipped_by_cache  = 0;
+    bool all_succeeded            = false;  ///< failed==0 && cancelled==0 && succeeded==total
 };
 
 // =============================================================================
@@ -68,19 +68,13 @@ class DagExecutor {
 public:
     DagExecutor() = default;
 
-    /// @brief 执行给定的执行计划。
-    /// @param plan 简化的执行计划。
+    /// @brief 执行给定的执行计划（使用 Scheduler 进行完整依赖调度）。
+    /// @param plan 执行计划（节点列表 + 依赖关系）。
     /// @param ctx 运行上下文（聚合所有基础设施对象）。
-    /// @return 执行结果摘要。
+    /// @return 执行结果摘要（含成功/失败/取消/跳过的精确计数）。
     [[nodiscard]] ExecutionResult execute(
         const SimpleExecutionPlan& plan,
         RunContext& ctx);
-
-private:
-    /// @brief 统计未完成的依赖数，将无依赖的节点标记为 Ready。
-    void prepare_tasks(const SimpleExecutionPlan& plan,
-                       std::vector<Task*>& ready_queue,
-                       RunContext& ctx);
 };
 
 }  // namespace runtime
