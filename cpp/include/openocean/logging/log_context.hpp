@@ -32,7 +32,7 @@ public:
               const std::string& run_id,
               const std::string& node_id)
         : logger_(logger)
-        , saved_run_id_(save_current_run_id())
+        , saved_run_id_(save_current_run_id(logger))
     {
         if (!run_id.empty()) {
             logger_.set_run_id(run_id);
@@ -58,13 +58,8 @@ public:
     [[nodiscard]] const std::string& node_id() const noexcept { return current_node_id_; }
 
 private:
-    /// @brief 获取当前 Logger 的 Run ID（需要访问私有成员，用间接方式）。
-    /// 简化：我们通过 logger 的一个临时日志来捕获 run_id。
-    /// 更稳健的做法：Logger 提供 get_run_id() 方法。
-    /// 当前实现：直接保存空字符串，依赖析构恢复。
-    [[nodiscard]] static std::string save_current_run_id() {
-        // Logger 当前未暴露 get_run_id()，此方法在 Logger 扩展后可完善。
-        return {};  // 占位：需要 Logger::get_run_id()
+    [[nodiscard]] static std::string save_current_run_id(Logger& logger) {
+        return logger.get_run_id();
     }
 
     Logger& logger_;

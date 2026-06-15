@@ -101,6 +101,34 @@ target_sources(openocean_core PRIVATE ${OO_SOURCES})
 include(OpenOceanTestSettings)
 
 # -----------------------------------------------------------------------------
+# 代码覆盖率报告（仅 GCC/Clang, 需 -DOPENOCEAN_ENABLE_COVERAGE=ON）
+# -----------------------------------------------------------------------------
+if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
+    find_program(GCOV gcov)
+    find_program(LCOV lcov)
+    find_program(GENHTML genhtml)
+
+    if(LCOV AND GENHTML)
+        add_custom_target(coverage
+            COMMAND ${LCOV} --capture --directory ${CMAKE_BINARY_DIR}
+                     --output-file ${CMAKE_BINARY_DIR}/coverage.info
+                     --no-external --rc lcov_branch_coverage=1
+            COMMAND ${LCOV} --remove ${CMAKE_BINARY_DIR}/coverage.info
+                     '*/tests/*' '*/third-party/*' '/usr/*'
+                     --output-file ${CMAKE_BINARY_DIR}/coverage.info
+            COMMAND ${GENHTML} ${CMAKE_BINARY_DIR}/coverage.info
+                     --output-directory ${CMAKE_BINARY_DIR}/coverage_report
+                     --title "OpenOcean Coverage" --legend
+            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+            COMMENT "生成代码覆盖率报告 → ${CMAKE_BINARY_DIR}/coverage_report/index.html"
+        )
+        message(STATUS "覆盖率报告: cmake --build build --target coverage")
+    else()
+        message(STATUS "lcov/genhtml 未安装 — 覆盖率报告不可用")
+    endif()
+endif()
+
+# -----------------------------------------------------------------------------
 # 安装
 # -----------------------------------------------------------------------------
 include(GNUInstallDirs)

@@ -1,0 +1,114 @@
+﻿<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>产品经理视角重审 - OpenOcean 文档重审</title><link rel="stylesheet" href="style.css"></head><body id="top"><div class="site-shell"><aside class="sidebar"><h1><a href="index.html" style="color:inherit">OpenOcean 文档重审</a></h1><p>2026-06-15 产品与架构双视角审视</p><nav class="nav-list"><a href="../index.html">Docs 总入口</a><a href="overview.html">重审总览</a>
+<a class="active" href="product_manager_review.html">产品经理视角重审</a>
+<a href="chief_architect_review.html">架构设计总工程师视角重审</a>
+<a href="requirements_framework_review.html">需求与总体框架重审</a>
+<a href="engineering_flow_review.html">工程原理与开发流程重审</a>
+<a href="milestone_roadmap_review.html">里程碑节点重审</a>
+<a href="sdk_plugin_agent_review.html">SDK 插件与 Agent 重审</a>
+<a href="decision_register.html">关键决策记录</a><a href="../archive/2026-06-15_original_docs/html/index.html">原文档归档</a></nav></aside><main class="content-wrap"><div class="meta-bar">源文件：01_product_manager_review.md · Markdown 保留给 Agent，HTML 面向阅读与评审</div><article class="document"><h1>01 产品经理视角重审</h1>
+<h2>1. 产品定位判断</h2>
+<p>OpenOcean 当前文档表达的是一个“面向海洋声学仿真的蓝图式插件平台”，而不是单一算法库。这个定位有价值，但产品风险也更高，因为它同时覆盖：</p>
+<ul>
+<li>声场模型管理。</li>
+<li>多源参数接入。</li>
+<li>信号级仿真。</li>
+<li>插件 SDK。</li>
+<li>低代码工作流。</li>
+<li>可复现运行与报告。</li>
+<li>AI Agent 自动化开发任务。</li>
+</ul>
+<p>产品上必须避免一开始就做成“大而全的科研平台”。第一阶段应定义为：</p>
+<pre><code>
+让用户能够用低代码图方式，把一个声场模型、一个参数源、一个信号链路和一个报告输出串成可复现仿真。
+</code></pre>
+<h2>2. 用户角色重审</h2>
+<h3>2.1 核心用户</h3>
+<div class="table-wrap"><table><tbody>
+<tr><th>用户</th><th>目标</th><th>痛点</th><th>产品必须提供</th></tr>
+<tr><td>声学算法研究者</td><td>快速接入模型并比较结果</td><td>模型输入格式不一、结果难复现</td><td>插件 SDK、参数映射、结果报告</td></tr>
+<tr><td>仿真系统工程师</td><td>搭建批量仿真流程</td><td>参数来源复杂、流程难维护</td><td>蓝图工作流、运行快照、批处理</td></tr>
+<tr><td>信号处理研究者</td><td>基于信道输出做信号级仿真</td><td>声场输出能力不一致</td><td>输出能力声明、转换节点、信号链路</td></tr>
+<tr><td>低代码用户</td><td>不写代码完成常见仿真</td><td>算法接口复杂</td><td>节点库、表单、诊断提示</td></tr>
+<tr><td>AI Agent</td><td>自动实现模块</td><td>任务边界不清</td><td>M0-M20 任务文档、验收标准</td></tr>
+</tbody></table></div>
+<h3>2.2 非首期用户</h3>
+<p>以下用户不应作为 MVP 首期核心：</p>
+<ul>
+<li>希望完整替代商业声学软件的用户。</li>
+<li>希望实时交互 3D 可视化的用户。</li>
+<li>希望所有海洋环境数据源都开箱即用的用户。</li>
+<li>希望无代码开发复杂新模型的用户。</li>
+</ul>
+<h2>3. 产品价值闭环</h2>
+<p>首个产品闭环应是：</p>
+<pre><code>
+选择/安装模型插件
+  -&gt; 配置参数源
+  -&gt; 拖拽蓝图节点
+  -&gt; 编译校验
+  -&gt; 运行仿真
+  -&gt; 查看信道/信号结果
+  -&gt; 导出报告
+  -&gt; 保存 RunSnapshot
+</code></pre>
+<p>如果缺少报告和 RunSnapshot，科研用户难以信任结果；如果缺少参数映射，模型插件会很难接入；如果缺少低代码图，产品区别于普通算法库的价值会下降。</p>
+<h2>4. 需求文档重审</h2>
+<p>原需求文档覆盖面很完整，但产品需求层次需要拆成三层：</p>
+<h3>4.1 必须有</h3>
+<ul>
+<li>蓝图工作流基础图。</li>
+<li>节点输入输出 Pin。</li>
+<li>参数 Schema。</li>
+<li>插件 Manifest。</li>
+<li>C++ Runtime。</li>
+<li>至少一个声场模型样例。</li>
+<li>至少一个信号链路样例。</li>
+<li>运行报告。</li>
+</ul>
+<h3>4.2 应该有</h3>
+<ul>
+<li>多源参数 Provider。</li>
+<li>缓存。</li>
+<li>Provenance。</li>
+<li>CLI。</li>
+<li>子工作流。</li>
+<li>EXE 插件适配。</li>
+<li>Python Worker。</li>
+</ul>
+<h3>4.3 暂缓</h3>
+<ul>
+<li>完整热更新。</li>
+<li>大规模分布式运行。</li>
+<li>复杂协同编辑。</li>
+<li>全量 3D 可视化。</li>
+<li>完整模型市场。</li>
+</ul>
+<h2>5. 产品边界建议</h2>
+<p>MVP 不应承诺“支持所有声场模型”。更合理的说法是：</p>
+<pre><code>
+支持通过 SDK 接入具备明确输入输出契约的声场模型；首期内置/示例支持 Bellhop 类模型，并为声压场模型预留适配接口。
+</code></pre>
+<p>MVP 也不应承诺“所有参数自动统一”。更合理的说法是：</p>
+<pre><code>
+提供标准参数 Schema、参数映射工具和插件私有扩展字段；复杂模型由插件 Adapter 声明映射关系。
+</code></pre>
+<h2>6. 首期成功指标</h2>
+<div class="table-wrap"><table><tbody>
+<tr><th>指标</th><th>验收方式</th></tr>
+<tr><td>用户能完成一个端到端仿真</td><td>从蓝图到报告不写代码</td></tr>
+<tr><td>插件能被第三方接入</td><td>SDK 示例插件可编译运行</td></tr>
+<tr><td>参数能被映射</td><td>JSON/内存参数都能转标准 ParameterSet</td></tr>
+<tr><td>结果可复现</td><td>RunSnapshot 能记录图、参数、插件版本</td></tr>
+<tr><td>Agent 可开发模块</td><td>M0-M20 至少 M00-M06 可由 Agent 独立实现</td></tr>
+</tbody></table></div>
+<h2>7. 产品风险</h2>
+<div class="table-wrap"><table><tbody>
+<tr><th>风险</th><th>说明</th><th>建议</th></tr>
+<tr><td>平台过大</td><td>一开始覆盖模型、UI、SDK、热更新、AI Agent</td><td>阶段化交付</td></tr>
+<tr><td>参数统一过度</td><td>设计一个巨大参数结构</td><td>标准核心 + 插件扩展</td></tr>
+<tr><td>插件接入困难</td><td>SDK 抽象太复杂</td><td>先支持 C ABI + Command Plugin</td></tr>
+<tr><td>低代码体验不足</td><td>只有 DAG，没有产品化编辑体验</td><td>保持 UE5 Blueprint 模式</td></tr>
+<tr><td>结果不可信</td><td>没有 provenance 和报告</td><td>RunSnapshot 进入 MVP</td></tr>
+</tbody></table></div>
+<h2>8. PM 结论</h2>
+<p>OpenOcean 的产品方向可行，但首期必须从“平台愿景”收敛为“可复现仿真工作流工具”。优先让用户完成一个可信闭环，再逐步扩展模型库、数据源、控制流和热更新。</p><a class="back-top" href="#top">返回顶部</a></article></main></div></body></html>

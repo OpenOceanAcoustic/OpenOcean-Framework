@@ -24,12 +24,14 @@
 #include "pooled_ptr.hpp"
 
 #include <cassert>
+#include <cstdio>
 #include <cstddef>
 #include <memory>
 #include <mutex>
 #include <stack>
 #include <stdexcept>
 #include <type_traits>
+#include <typeinfo>
 #include <vector>
 
 namespace openocean {
@@ -87,9 +89,10 @@ public:
         if (policy_.debug_checks) {
             std::lock_guard<std::mutex> lock(mutex_);
             if (stats_.current_in_use > 0) {
-                // 注意：我们无法在此处抛出异常（析构函数），
-                // 只能通过日志或 abort 报告。
-                // 实际对象会被 unique_ptr 安全析构。
+                std::fprintf(stderr,
+                    "[OpenOcean] ObjectPool 析构: %zu 对象未归还（泄漏）\n",
+                    static_cast<std::size_t>(stats_.current_in_use));
+                assert(false && "ObjectPool 析构时存在未归还对象");
             }
         }
     }
@@ -185,6 +188,7 @@ public:
 
         // Debug 检测：重复归还
         if (policy_.debug_checks) {
+            // 将对象指针加入已归还集合（用于 Debug 检测重复归还）
             // 简单策略：维护一个归还记录 set。
             // MVP 实现：信任调用方，不做 O(n) 的归还记录扫描。
             // 完整的 use-after-return 检测依赖 AddressSanitizer。

@@ -68,6 +68,12 @@ public:
     /// @brief 设置日志级别阈值。
     void set_min_level(LogLevel level) noexcept { min_level_ = level; }
 
+    /// @brief 获取当前 Run ID（供 LogContext 在析构时恢复）。
+    [[nodiscard]] std::string get_run_id() const noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return run_id_;
+    }
+
 private:
     /// @brief 内部写入实现。
     void log(LogLevel level, const std::string& message, const std::string& node_id);
