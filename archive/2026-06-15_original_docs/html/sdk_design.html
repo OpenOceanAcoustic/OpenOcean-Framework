@@ -1,0 +1,953 @@
+﻿<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SDK 设计 - OpenOcean 文档</title><link rel="stylesheet" href="style.css"></head><body id="top"><div class="site-shell"><aside class="sidebar"><h1><a href="index.html" style="color:inherit">OpenOcean 文档</a></h1><p>蓝图式海洋声学仿真框架设计资料</p><nav class="nav-list"><a href="index.html">文档入口</a><a class="active" href="sdk_design.html">SDK 设计</a>
+<a href="ai_agent_modules.html">AI Agent 模块拆分</a>
+<a href="full_process.html">完整流程技术文档</a>
+<a href="requirements.html">蓝图式需求与总体架构</a>
+<a href="engineering_principles.html">工程原理与意义</a>
+<a href="technology_stack.html">技术栈与开发流程</a>
+<a href="hot_reload_architecture.html">热更新架构</a></nav></aside><main class="content-wrap"><div class="meta-bar">源文件：openocean_blueprint_sdk_design.md · 约 1142 行</div><article class="document"><h1 id="openocean-蓝图式仿真系统-sdk-设计文档">OpenOcean 蓝图式仿真系统 SDK 设计文档</h1>
+<h2 id="1-文档目标">1. 文档目标</h2>
+<p>本文档定义 OpenOcean 蓝图式仿真系统的 SDK 分层、接口边界、C++ 算法接入方式、内置插件包装方式、外部插件开发方式、Python 插件 SDK、命令型插件 SDK、版本兼容和测试要求。</p>
+<p>本文档重点回答：</p>
+<ol>
+<li>C++ 算法很多时 SDK 应如何设计。</li>
+<li>哪些能力应放在 core，哪些应作为插件。</li>
+<li>官方算法如何包装成蓝图节点。</li>
+<li>用户自研 C++/Python/exe 模型如何接入。</li>
+<li>SDK 如何避免过度抽象和 ABI 风险。</li>
+<li>SDK 如何支撑低代码 UI、Graph Compiler、Runtime、缓存和 provenance。</li>
+</ol>
+<h2 id="2-总体原则">2. 总体原则</h2>
+<p>OpenOcean 不应把所有算法都做成外部插件，也不应把所有模型写死在 core。</p>
+<p>推荐结构：</p>
+<pre><code class="language-text">
+Core Kernel
+  平台稳定内核。
+
+C++ Algorithm Library
+  官方 C++ 算法库。
+
+Builtin Node SDK
+  将官方算法包装成蓝图节点。
+
+External Plugin SDK
+  用户接入自定义模型、exe、Python、远程服务。
+
+Python SDK
+  低门槛开发 Provider、Adapter、实验算法。
+
+Command Plugin SDK
+  封装已有 exe、Fortran、MATLAB、脚本。
+</code></pre>
+<p>核心原则：</p>
+<pre><code class="language-text">
+算法不依赖 UI；
+算法尽量不依赖 Runtime；
+节点包装层依赖算法和 SDK；
+Runtime 只调用统一节点接口；
+UI 只读 schema，不调用算法。
+</code></pre>
+<h2 id="3-sdk-分层">3. SDK 分层</h2>
+<h3 id="3-1-分层图">3.1 分层图</h3>
+<pre><code class="language-text">
+┌──────────────────────────────────────────┐
+│ Blueprint UI / CLI / API                 │
+└─────────────────────┬────────────────────┘
+                      │
+┌─────────────────────▼────────────────────┐
+│ Blueprint Runtime / Graph Compiler        │
+└─────────────────────┬────────────────────┘
+                      │
+┌─────────────────────▼────────────────────┐
+│ Node SDK / Plugin SDK                     │
+│ BlueprintNode, PinSpec, ParamSpec         │
+└───────────────┬───────────────┬──────────┘
+                │               │
+┌───────────────▼───────┐ ┌─────▼──────────┐
+│ Builtin Node Wrappers │ │ External Plugin │
+└───────────────┬───────┘ └─────┬──────────┘
+                │               │
+┌───────────────▼───────────────▼──────────┐
+│ C++ Algorithm Library / Python Algorithms │
+└─────────────────────┬────────────────────┘
+                      │
+┌─────────────────────▼────────────────────┐
+│ Core DataTypes / IO / Units / Geometry    │
+└──────────────────────────────────────────┘
+</code></pre>
+<h3 id="3-2-core-sdk">3.2 Core SDK</h3>
+<p>Core SDK 是系统地基。</p>
+<p>应包含：</p>
+<pre><code class="language-text">
+DataType
+DataArray
+Unit
+CoordinateReference
+Validation
+Serialization
+Error / Status
+Logging interface
+Fingerprint
+Provenance hooks
+</code></pre>
+<p>不应包含：</p>
+<pre><code class="language-text">
+具体声场模型
+具体优化算法
+具体 UI 逻辑
+第三方插件加载策略
+</code></pre>
+<h3 id="3-3-algorithm-sdk">3.3 Algorithm SDK</h3>
+<p>Algorithm SDK 面向你自己的 C++ 算法。</p>
+<p>它允许算法使用标准数据类型，但不要求算法知道蓝图节点。</p>
+<p>例如：</p>
+<pre><code class="language-cpp">
+class RayModel {
+public:
+    RayModelResult run(const RayModelInput&amp; input, const RayModelOptions&amp; options);
+};
+</code></pre>
+<p>算法层不应直接处理：</p>
+<pre><code class="language-text">
+Data Pin
+Exec Pin
+PluginManifest
+UI 参数表单
+WorkflowSpec
+</code></pre>
+<h3 id="3-4-node-wrapper-sdk">3.4 Node Wrapper SDK</h3>
+<p>Node Wrapper SDK 把算法包装成蓝图节点。</p>
+<p>职责：</p>
+<pre><code class="language-text">
+声明 NodeSpec
+读取输入 DataType
+读取 ParamSpec 参数
+调用算法类
+转换输出 DataType
+返回 NodeResult
+记录 diagnostics
+</code></pre>
+<h3 id="3-5-external-plugin-sdk">3.5 External Plugin SDK</h3>
+<p>External Plugin SDK 面向外部用户。</p>
+<p>支持：</p>
+<pre><code class="language-text">
+Python plugin
+Command plugin
+C++ dynamic plugin
+Remote service plugin
+</code></pre>
+<p>第一阶段优先：</p>
+<pre><code class="language-text">
+Python plugin
+Command plugin
+</code></pre>
+<p>C++ 动态库插件建议后置，因为 ABI、编译器和热更新风险更高。</p>
+<h2 id="4-c-sdk-设计">4. C++ SDK 设计</h2>
+<h3 id="4-1-c-模块划分">4.1 C++ 模块划分</h3>
+<p>推荐：</p>
+<pre><code class="language-text">
+openocean-core
+  DataType、IO、Unit、Geometry、Error、Status。
+
+openocean-algorithms
+  官方 C++ 声场、信号、估计算法。
+
+openocean-node-sdk
+  C++ 节点包装接口。
+
+openocean-builtin-nodes
+  官方内置蓝图节点。
+
+openocean-plugin-abi
+  第三方 C++ 插件 C ABI。
+</code></pre>
+<h3 id="4-2-依赖方向">4.2 依赖方向</h3>
+<p>推荐：</p>
+<pre><code class="language-text">
+openocean-core
+  &lt;- openocean-algorithms
+  &lt;- openocean-node-sdk
+  &lt;- openocean-builtin-nodes
+</code></pre>
+<p>第三方动态插件：</p>
+<pre><code class="language-text">
+openocean-plugin-abi
+  depends on stable C ABI only
+</code></pre>
+<p>不要让：</p>
+<pre><code class="language-text">
+openocean-core 依赖具体算法
+openocean-algorithms 依赖 UI
+openocean-algorithms 依赖 Graph Compiler
+</code></pre>
+<h3 id="4-3-c-datatype-接口">4.3 C++ DataType 接口</h3>
+<p>示例：</p>
+<pre><code class="language-cpp">
+namespace oo {
+
+struct Unit {
+    std::string symbol;
+};
+
+struct Axis {
+    std::string name;
+    Unit unit;
+    std::vector&lt;double&gt; values;
+};
+
+template &lt;class T&gt;
+class DataArray {
+public:
+    std::vector&lt;T&gt; values;
+    std::vector&lt;size_t&gt; shape;
+    std::vector&lt;Axis&gt; axes;
+    std::map&lt;std::string, std::string&gt; attrs;
+
+    void validate() const;
+    std::string fingerprint() const;
+};
+
+struct SoundSpeedProfile1D {
+    DataArray&lt;double&gt; sound_speed;
+
+    void validate() const;
+    std::string fingerprint() const;
+};
+
+}
+</code></pre>
+<h3 id="4-4-c-algorithm-接口">4.4 C++ Algorithm 接口</h3>
+<p>示例：</p>
+<pre><code class="language-cpp">
+namespace oo::algorithms {
+
+struct RayModelInput {
+    TxConfig tx;
+    RxConfig rx;
+    SoundSpeedProfile1D ssp;
+    BottomHalfSpace bottom;
+};
+
+struct RayModelOptions {
+    double frequency_hz = 1000.0;
+    int beam_count = 2000;
+};
+
+struct RayModelResult {
+    MultipathArrivalSet arrivals;
+    TransmissionLossField tl;
+};
+
+class RayModel {
+public:
+    RayModelResult run(const RayModelInput&amp; input, const RayModelOptions&amp; options);
+};
+
+}
+</code></pre>
+<p>关键点：</p>
+<pre><code class="language-text">
+RayModel 不知道 BlueprintGraph。
+RayModel 不知道 PluginManifest。
+RayModel 不知道 UI。
+RayModel 只关注物理输入、数值参数和算法输出。
+</code></pre>
+<h3 id="4-5-c-builtin-node-wrapper">4.5 C++ Builtin Node Wrapper</h3>
+<p>示例：</p>
+<pre><code class="language-cpp">
+class RayModelNode final : public oo::sdk::BlueprintNode {
+public:
+    oo::sdk::NodeSpec spec() const override {
+        return oo::sdk::NodeSpec{
+            .id = &quot;model.ray&quot;,
+            .category = &quot;acoustic_model&quot;,
+            .data_inputs = {
+                {&quot;tx&quot;, &quot;TxConfig&quot;},
+                {&quot;rx&quot;, &quot;RxConfig&quot;},
+                {&quot;ssp&quot;, &quot;SoundSpeedProfile1D&quot;},
+                {&quot;bottom&quot;, &quot;BottomHalfSpace&quot;},
+            },
+            .data_outputs = {
+                {&quot;arrivals&quot;, &quot;MultipathArrivalSet&quot;},
+                {&quot;tl&quot;, &quot;TransmissionLossField&quot;},
+            },
+            .params = {
+                {&quot;frequency&quot;, oo::sdk::ParamSpec::number(&quot;Hz&quot;, 1000.0)},
+                {&quot;beam_count&quot;, oo::sdk::ParamSpec::integer(2000)},
+            },
+        };
+    }
+
+    oo::sdk::NodeResult run(oo::sdk::NodeContext&amp; ctx) override {
+        oo::algorithms::RayModelInput input{
+            .tx = ctx.input&lt;TxConfig&gt;(&quot;tx&quot;),
+            .rx = ctx.input&lt;RxConfig&gt;(&quot;rx&quot;),
+            .ssp = ctx.input&lt;SoundSpeedProfile1D&gt;(&quot;ssp&quot;),
+            .bottom = ctx.input&lt;BottomHalfSpace&gt;(&quot;bottom&quot;),
+        };
+
+        oo::algorithms::RayModelOptions options{
+            .frequency_hz = ctx.param&lt;double&gt;(&quot;frequency&quot;),
+            .beam_count = ctx.param&lt;int&gt;(&quot;beam_count&quot;),
+        };
+
+        auto result = model_.run(input, options);
+
+        return oo::sdk::NodeResult{}
+            .set(&quot;arrivals&quot;, result.arrivals)
+            .set(&quot;tl&quot;, result.tl);
+    }
+
+private:
+    oo::algorithms::RayModel model_;
+};
+</code></pre>
+<h2 id="5-c-第三方插件-abi">5. C++ 第三方插件 ABI</h2>
+<h3 id="5-1-为什么不用-c-类-abi">5.1 为什么不用 C++ 类 ABI</h3>
+<p>C++ ABI 风险：</p>
+<ol>
+<li>编译器不同。</li>
+<li>标准库不同。</li>
+<li>Debug/Release 不同。</li>
+<li>异常跨边界风险。</li>
+<li>STL 容器跨 DLL 风险。</li>
+<li>Windows DLL 热更新困难。</li>
+</ol>
+<p>因此第三方 C++ 插件应使用 C ABI。</p>
+<h3 id="5-2-c-abi-最小接口">5.2 C ABI 最小接口</h3>
+<pre><code class="language-cpp">
+extern &quot;C&quot; {
+
+OO_Status oo_plugin_get_info(OO_PluginInfo* out_info);
+
+OO_Status oo_plugin_get_node_spec(
+    const char* node_id,
+    OO_StringBuffer* out_json
+);
+
+OO_Status oo_plugin_create_node(
+    const char* node_id,
+    OO_NodeHandle* out_node
+);
+
+OO_Status oo_plugin_run_node(
+    OO_NodeHandle node,
+    const OO_RunRequest* request,
+    OO_RunResponse* response
+);
+
+void oo_plugin_destroy_node(OO_NodeHandle node);
+
+void oo_plugin_free_string(const char* value);
+
+}
+</code></pre>
+<h3 id="5-3-数据传递策略">5.3 数据传递策略</h3>
+<p>为了 ABI 稳定，第三方 C++ 插件边界不直接传 STL 对象。</p>
+<p>推荐：</p>
+<pre><code class="language-text">
+小参数：JSON
+大数据：NetCDF/HDF5/Zarr 文件引用
+结果：标准文件 + JSON metadata
+</code></pre>
+<p>request 示例：</p>
+<pre><code class="language-json">
+{
+  &quot;node_id&quot;: &quot;user.cpp_model.forward&quot;,
+  &quot;params&quot;: {
+    &quot;frequency&quot;: 1000
+  },
+  &quot;inputs&quot;: {
+    &quot;ssp&quot;: {
+      &quot;type&quot;: &quot;SoundSpeedProfile1D&quot;,
+      &quot;file&quot;: &quot;work/ssp.nc&quot;
+    }
+  },
+  &quot;outputs&quot;: {
+    &quot;tl&quot;: {
+      &quot;file&quot;: &quot;work/tl.nc&quot;
+    }
+  }
+}
+</code></pre>
+<h3 id="5-4-cpppluginhost">5.4 CppPluginHost</h3>
+<p>第三方 C++ 插件推荐通过子进程 host 执行：</p>
+<pre><code class="language-text">
+Runner -&gt; CppPluginHost -&gt; plugin.dll / plugin.so -&gt; output files -&gt; Runner
+</code></pre>
+<p>优点：</p>
+<ol>
+<li>动态库崩溃隔离。</li>
+<li>DLL 释放容易。</li>
+<li>多版本插件可并存。</li>
+<li>热更新更安全。</li>
+</ol>
+<h2 id="6-python-sdk-设计">6. Python SDK 设计</h2>
+<h3 id="6-1-目标">6.1 目标</h3>
+<p>Python SDK 面向：</p>
+<ol>
+<li>数据源插件。</li>
+<li>Adapter。</li>
+<li>快速实验模型。</li>
+<li>信号处理算法。</li>
+<li>机器学习反演节点。</li>
+</ol>
+<h3 id="6-2-python-node-接口">6.2 Python Node 接口</h3>
+<pre><code class="language-python">
+from openocean.sdk import Node, NodeContext, NodeResult
+
+
+class MyModel(Node):
+    spec = {
+        &quot;id&quot;: &quot;user.my_model.forward&quot;,
+        &quot;data_inputs&quot;: {
+            &quot;ssp&quot;: {&quot;type&quot;: &quot;SoundSpeedProfile1D&quot;},
+            &quot;tx&quot;: {&quot;type&quot;: &quot;TxConfig&quot;},
+            &quot;rx&quot;: {&quot;type&quot;: &quot;RxConfig&quot;},
+        },
+        &quot;data_outputs&quot;: {
+            &quot;tl&quot;: {&quot;type&quot;: &quot;TransmissionLossField&quot;},
+        },
+        &quot;params&quot;: {
+            &quot;frequency&quot;: {
+                &quot;type&quot;: &quot;number&quot;,
+                &quot;unit&quot;: &quot;Hz&quot;,
+                &quot;default&quot;: 1000,
+            }
+        },
+    }
+
+    def run(self, ctx: NodeContext) -&gt; NodeResult:
+        ssp = ctx.input(&quot;ssp&quot;)
+        tx = ctx.input(&quot;tx&quot;)
+        rx = ctx.input(&quot;rx&quot;)
+        frequency = ctx.param(&quot;frequency&quot;)
+
+        tl = do_model(ssp, tx, rx, frequency)
+        return {&quot;tl&quot;: tl}
+</code></pre>
+<h3 id="6-3-python-sdk-包含内容">6.3 Python SDK 包含内容</h3>
+<pre><code class="language-text">
+openocean.sdk.Node
+openocean.sdk.NodeContext
+openocean.sdk.NodeResult
+openocean.sdk.Input
+openocean.sdk.Output
+openocean.sdk.Param
+openocean.sdk.Diagnostics
+openocean.datatypes.*
+openocean.io.*
+</code></pre>
+<h3 id="6-4-python-插件隔离">6.4 Python 插件隔离</h3>
+<p>第三方 Python 插件默认：</p>
+<pre><code class="language-text">
+独立 venv
+worker 子进程
+JSON request
+标准数据文件
+</code></pre>
+<p>主 runner 不直接 import 第三方插件。</p>
+<h2 id="7-command-plugin-sdk">7. Command Plugin SDK</h2>
+<h3 id="7-1-目标">7.1 目标</h3>
+<p>封装已有外部程序，例如：</p>
+<pre><code class="language-text">
+exe
+Fortran 程序
+MATLAB 脚本
+Python 脚本
+商业闭源模型
+</code></pre>
+<h3 id="7-2-manifest-示例">7.2 Manifest 示例</h3>
+<pre><code class="language-yaml">
+id: user.external_bellhop
+version: 0.1.0
+runtime: command
+
+command: ./bin/model.exe
+args:
+  - ${workdir}/input.json
+
+nodes:
+  - id: user.external_bellhop.forward
+    data_inputs:
+      ssp:
+        type: SoundSpeedProfile1D
+      tx:
+        type: TxConfig
+      rx:
+        type: RxConfig
+    data_outputs:
+      arrivals:
+        type: MultipathArrivalSet
+    params:
+      frequency:
+        type: number
+        unit: Hz
+        default: 1000
+
+input_binding:
+  type: json_file
+  file: input.json
+  template:
+    frequency_hz: ${params.frequency}
+    ssp_file: ${inputs.ssp.file}
+    tx_depth_m: ${inputs.tx.depth}
+
+output_binding:
+  arrivals:
+    type: parser
+    file: output.arr
+    parser: parse_arrivals
+</code></pre>
+<h3 id="7-3-sdk-提供的能力">7.3 SDK 提供的能力</h3>
+<pre><code class="language-text">
+模板变量解析
+工作目录管理
+输入文件写入
+命令执行
+stdout/stderr 捕获
+输出文件检查
+输出解析
+错误诊断
+</code></pre>
+<h2 id="8-remote-plugin-sdk">8. Remote Plugin SDK</h2>
+<h3 id="8-1-目标">8.1 目标</h3>
+<p>支持远程服务模型：</p>
+<ol>
+<li>集群模型。</li>
+<li>GPU 模型。</li>
+<li>闭源模型。</li>
+<li>大规模 PE 模型。</li>
+<li>机器学习反演服务。</li>
+</ol>
+<h3 id="8-2-http-示例">8.2 HTTP 示例</h3>
+<pre><code class="language-yaml">
+runtime: http
+endpoint: https://model.example.com/run
+method: POST
+schema_version: 0.1.0
+</code></pre>
+<h3 id="8-3-grpc-示例">8.3 gRPC 示例</h3>
+<pre><code class="language-yaml">
+runtime: grpc
+endpoint: model-server:9000
+service: OpenOceanModelService
+method: RunNode
+</code></pre>
+<h3 id="8-4-数据传输">8.4 数据传输</h3>
+<p>推荐：</p>
+<pre><code class="language-text">
+小参数进 request
+大数据传文件 URL / object key / signed URL
+结果返回 metadata + output file references
+</code></pre>
+<h2 id="9-nodespec-sdk">9. NodeSpec SDK</h2>
+<h3 id="9-1-nodespec-字段">9.1 NodeSpec 字段</h3>
+<pre><code class="language-text">
+id
+name
+version
+category
+family
+data_inputs
+data_outputs
+exec_inputs
+exec_outputs
+params
+capabilities
+runtime
+cache_policy
+ui
+</code></pre>
+<h3 id="9-2-data-pin-spec">9.2 Data Pin Spec</h3>
+<pre><code class="language-yaml">
+data_inputs:
+  channel:
+    accepts:
+      - ImpulseResponse
+      - FrequencyResponse
+    fidelity_min: frequency_response
+    required: true
+</code></pre>
+<h3 id="9-3-exec-pin-spec">9.3 Exec Pin Spec</h3>
+<pre><code class="language-yaml">
+exec_inputs:
+  in:
+    type: exec
+
+exec_outputs:
+  then:
+    type: exec
+  failed:
+    type: exec
+</code></pre>
+<h3 id="9-4-paramspec">9.4 ParamSpec</h3>
+<pre><code class="language-yaml">
+params:
+  frequency:
+    type: number
+    unit: Hz
+    default: 1000
+    min: 1
+    ui:
+      widget: number_input
+</code></pre>
+<h2 id="10-nodecontext-设计">10. NodeContext 设计</h2>
+<h3 id="10-1-目标">10.1 目标</h3>
+<p><code>NodeContext</code> 是节点运行时访问输入、参数、工作目录、日志和 provenance 的统一入口。</p>
+<h3 id="10-2-接口">10.2 接口</h3>
+<p>Python 示例：</p>
+<pre><code class="language-python">
+class NodeContext:
+    def input(self, name: str):
+        ...
+
+    def param(self, name: str):
+        ...
+
+    def workdir(self) -&gt; Path:
+        ...
+
+    def log(self, level: str, message: str) -&gt; None:
+        ...
+
+    def artifact_path(self, name: str) -&gt; Path:
+        ...
+
+    def record_transform(self, description: str) -&gt; None:
+        ...
+</code></pre>
+<p>C++ 示例：</p>
+<pre><code class="language-cpp">
+class NodeContext {
+public:
+    template &lt;class T&gt;
+    T input(std::string_view name) const;
+
+    template &lt;class T&gt;
+    T param(std::string_view name) const;
+
+    std::filesystem::path workdir() const;
+
+    void log(LogLevel level, std::string_view message);
+
+    void record_transform(std::string_view description);
+};
+</code></pre>
+<h3 id="10-3-设计要求">10.3 设计要求</h3>
+<ol>
+<li>不暴露 runner 内部对象。</li>
+<li>不允许节点修改上游输入对象。</li>
+<li>大数据尽量按引用或 lazy load。</li>
+<li>参数应已通过 schema 校验。</li>
+<li>单位转换应在进入节点前完成或显式记录。</li>
+</ol>
+<h2 id="11-noderesult-设计">11. NodeResult 设计</h2>
+<h3 id="11-1-目标">11.1 目标</h3>
+<p>节点输出必须可校验、可序列化、可缓存。</p>
+<h3 id="11-2-python-示例">11.2 Python 示例</h3>
+<pre><code class="language-python">
+return NodeResult({
+    &quot;tl&quot;: tl_field,
+    &quot;arrivals&quot;: arrivals,
+})
+</code></pre>
+<p>也可以简化：</p>
+<pre><code class="language-python">
+return {
+    &quot;tl&quot;: tl_field,
+    &quot;arrivals&quot;: arrivals,
+}
+</code></pre>
+<p>Runtime 负责转换为 NodeResult。</p>
+<h3 id="11-3-c-示例">11.3 C++ 示例</h3>
+<pre><code class="language-cpp">
+return NodeResult{}
+    .set(&quot;tl&quot;, result.tl)
+    .set(&quot;arrivals&quot;, result.arrivals);
+</code></pre>
+<h3 id="11-4-校验">11.4 校验</h3>
+<p>Runner 必须检查：</p>
+<ol>
+<li>输出端口是否完整。</li>
+<li>输出类型是否匹配。</li>
+<li>输出 DataType validate 是否通过。</li>
+<li>输出是否可序列化。</li>
+<li>输出 fingerprint 是否可计算。</li>
+</ol>
+<h2 id="12-diagnostics-sdk">12. Diagnostics SDK</h2>
+<h3 id="12-1-目标">12.1 目标</h3>
+<p>插件和节点应能返回结构化诊断，而不是只返回字符串错误。</p>
+<h3 id="12-2-diagnostic-字段">12.2 Diagnostic 字段</h3>
+<pre><code class="language-text">
+severity
+code
+message
+node_id
+pin_name
+suggestion
+details
+</code></pre>
+<h3 id="12-3-示例">12.3 示例</h3>
+<pre><code class="language-json">
+{
+  &quot;severity&quot;: &quot;error&quot;,
+  &quot;code&quot;: &quot;OO_TYPE_MISMATCH&quot;,
+  &quot;message&quot;: &quot;SignalConvolver requires ImpulseResponse or FrequencyResponse.&quot;,
+  &quot;node_id&quot;: &quot;signal_convolver_1&quot;,
+  &quot;pin_name&quot;: &quot;channel&quot;,
+  &quot;suggestion&quot;: &quot;Add ArrivalsToImpulseResponse converter.&quot;
+}
+</code></pre>
+<h2 id="13-sdk-版本管理">13. SDK 版本管理</h2>
+<h3 id="13-1-版本类型">13.1 版本类型</h3>
+<p>需要区分：</p>
+<pre><code class="language-text">
+OpenOcean Core SDK version
+DataTypeSpec version
+Plugin ABI version
+NodeSpec schema version
+Plugin version
+</code></pre>
+<h3 id="13-2-兼容规则">13.2 兼容规则</h3>
+<p>兼容：</p>
+<ol>
+<li>新增可选参数。</li>
+<li>新增输出端口。</li>
+<li>新增 capability。</li>
+<li>修复错误但不改变语义。</li>
+</ol>
+<p>不兼容：</p>
+<ol>
+<li>删除输入端口。</li>
+<li>改变输出类型。</li>
+<li>改变单位语义。</li>
+<li>改变 DataType 维度。</li>
+<li>改变 C ABI 函数签名。</li>
+</ol>
+<h2 id="14-sdk-测试要求">14. SDK 测试要求</h2>
+<h3 id="14-1-core-sdk">14.1 Core SDK</h3>
+<p>覆盖：</p>
+<ol>
+<li>DataType validate。</li>
+<li>serialization。</li>
+<li>fingerprint。</li>
+<li>unit conversion。</li>
+<li>error status。</li>
+</ol>
+<p>覆盖率：</p>
+<pre><code class="language-text">
+&gt;= 95%
+</code></pre>
+<h3 id="14-2-node-sdk">14.2 Node SDK</h3>
+<p>覆盖：</p>
+<ol>
+<li>NodeSpec 构造。</li>
+<li>Data Pin。</li>
+<li>Exec Pin。</li>
+<li>ParamSpec。</li>
+<li>NodeContext。</li>
+<li>NodeResult。</li>
+<li>Diagnostics。</li>
+</ol>
+<p>覆盖率：</p>
+<pre><code class="language-text">
+&gt;= 95%
+</code></pre>
+<h3 id="14-3-plugin-sdk">14.3 Plugin SDK</h3>
+<p>覆盖：</p>
+<ol>
+<li>manifest parse。</li>
+<li>plugin validate。</li>
+<li>command binding。</li>
+<li>python worker。</li>
+<li>C ABI request/response。</li>
+<li>version compatibility。</li>
+</ol>
+<p>覆盖率：</p>
+<pre><code class="language-text">
+&gt;= 95%
+</code></pre>
+<h2 id="15-sdk-开发者体验">15. SDK 开发者体验</h2>
+<h3 id="15-1-创建插件">15.1 创建插件</h3>
+<pre><code class="language-bash">
+openocean plugin create my_model --runtime python
+</code></pre>
+<p>生成：</p>
+<pre><code class="language-text">
+my_model/
+  plugin.yaml
+  node.py
+  requirements.txt
+  examples/
+    demo.yaml
+  tests/
+</code></pre>
+<h3 id="15-2-校验插件">15.2 校验插件</h3>
+<pre><code class="language-bash">
+openocean plugin validate ./my_model
+</code></pre>
+<p>检查：</p>
+<ol>
+<li>manifest。</li>
+<li>schema。</li>
+<li>runtime。</li>
+<li>示例 workflow。</li>
+<li>输出类型。</li>
+</ol>
+<h3 id="15-3-打包插件">15.3 打包插件</h3>
+<pre><code class="language-bash">
+openocean plugin pack ./my_model
+</code></pre>
+<p>生成：</p>
+<pre><code class="language-text">
+my_model-0.1.0.ooplugin
+</code></pre>
+<h3 id="15-4-安装插件">15.4 安装插件</h3>
+<pre><code class="language-bash">
+openocean plugin install my_model-0.1.0.ooplugin
+</code></pre>
+<h2 id="16-官方-c-算法接入推荐流程">16. 官方 C++ 算法接入推荐流程</h2>
+<h3 id="16-1-第一步-写纯算法类">16.1 第一步：写纯算法类</h3>
+<pre><code class="language-text">
+不接触蓝图。
+不接触插件。
+只接收标准输入和 options。
+</code></pre>
+<h3 id="16-2-第二步-写算法单元测试">16.2 第二步：写算法单元测试</h3>
+<p>测试：</p>
+<ol>
+<li>输入合法。</li>
+<li>输入非法。</li>
+<li>数值边界。</li>
+<li>输出维度。</li>
+<li>输出物理范围。</li>
+</ol>
+<h3 id="16-3-第三步-写-node-wrapper">16.3 第三步：写 Node Wrapper</h3>
+<p>Node Wrapper 负责：</p>
+<ol>
+<li>spec。</li>
+<li>ctx.input。</li>
+<li>ctx.param。</li>
+<li>algorithm.run。</li>
+<li>result.set。</li>
+</ol>
+<h3 id="16-4-第四步-注册为-built-in-node">16.4 第四步：注册为 built-in node</h3>
+<pre><code class="language-cpp">
+registry.register_node&lt;RayModelNode&gt;();
+</code></pre>
+<h3 id="16-5-第五步-写-workflow-集成测试">16.5 第五步：写 workflow 集成测试</h3>
+<pre><code class="language-text">
+ManualSSP -&gt; RayModelNode -&gt; ArrivalsToIR -&gt; SignalConvolver
+</code></pre>
+<h2 id="17-用户-c-算法接入推荐流程">17. 用户 C++ 算法接入推荐流程</h2>
+<p>第一阶段推荐用户 C++ 算法先通过 command 插件接入：</p>
+<pre><code class="language-text">
+用户 C++ 算法 -&gt; 编译成 exe -&gt; command plugin manifest -&gt; OpenOcean
+</code></pre>
+<p>原因：</p>
+<ol>
+<li>ABI 风险低。</li>
+<li>调试简单。</li>
+<li>热更新安全。</li>
+<li>跨编译器友好。</li>
+</ol>
+<p>后期再支持：</p>
+<pre><code class="language-text">
+C++ dynamic plugin + CppPluginHost
+</code></pre>
+<h2 id="18-sdk-与-ui-的关系">18. SDK 与 UI 的关系</h2>
+<p>UI 不调用 SDK 算法。</p>
+<p>UI 只读取：</p>
+<pre><code class="language-text">
+NodeSpec
+PinSpec
+ParamSpec
+CapabilitySpec
+DataTypeSpec
+</code></pre>
+<p>UI 用这些 schema 生成：</p>
+<ol>
+<li>节点卡片。</li>
+<li>Data Pin。</li>
+<li>Exec Pin。</li>
+<li>参数表单。</li>
+<li>连线校验提示。</li>
+</ol>
+<p>真正执行由：</p>
+<pre><code class="language-text">
+Runner + Runtime + SDK Node
+</code></pre>
+<p>完成。</p>
+<h2 id="19-sdk-与-graph-compiler-的关系">19. SDK 与 Graph Compiler 的关系</h2>
+<p>Graph Compiler 使用 SDK schema，但不执行算法。</p>
+<p>它负责：</p>
+<ol>
+<li>校验节点存在。</li>
+<li>校验 pin。</li>
+<li>校验参数。</li>
+<li>校验能力。</li>
+<li>生成 ExecutionPlan。</li>
+</ol>
+<p>Runtime 执行 ExecutionPlan 时才调用 SDK Node。</p>
+<h2 id="20-sdk-与缓存-provenance-的关系">20. SDK 与缓存/provenance 的关系</h2>
+<p>SDK Node 不直接管理全局缓存。</p>
+<p>节点只需要：</p>
+<ol>
+<li>声明是否 deterministic。</li>
+<li>声明 cache policy。</li>
+<li>输出可 fingerprint 的 DataType。</li>
+<li>记录必要 transform。</li>
+</ol>
+<p>Runtime 负责：</p>
+<ol>
+<li>计算 fingerprint。</li>
+<li>查询 cache。</li>
+<li>写 cache。</li>
+<li>写 provenance。</li>
+</ol>
+<h2 id="21-最小-mvp-sdk">21. 最小 MVP SDK</h2>
+<p>MVP 只需要：</p>
+<pre><code class="language-text">
+Python:
+  Node
+  NodeContext
+  NodeResult
+  ParamSpec
+  DataPinSpec
+  ExecPinSpec
+  PluginManifest
+
+C++:
+  DataType
+  Algorithm input/output structs
+  Builtin Node wrapper interface
+
+Command:
+  input_binding
+  output_binding
+</code></pre>
+<p>暂不需要：</p>
+<pre><code class="language-text">
+C++ dynamic plugin ABI
+Remote SDK
+Container SDK
+Worker pool
+Plugin marketplace
+</code></pre>
+<h2 id="22-总结">22. 总结</h2>
+<p>OpenOcean SDK 应采用混合架构：</p>
+<pre><code class="language-text">
+Core 内部持有稳定地基；
+官方 C++ 算法放在 algorithms 库；
+官方算法通过 built-in node wrapper 暴露为蓝图节点；
+外部用户通过 Python、command、后期 C++ ABI 或 remote plugin 接入；
+UI 和 Graph Compiler 依赖 schema，不依赖算法实现。
+</code></pre>
+<p>这能同时满足：</p>
+<ol>
+<li>C++ 算法性能。</li>
+<li>蓝图式低代码体验。</li>
+<li>插件生态扩展。</li>
+<li>运行稳定性。</li>
+<li>长期版本兼容。</li>
+</ol><a class="back-top" href="#top">返回顶部</a></article></main></div></body></html>

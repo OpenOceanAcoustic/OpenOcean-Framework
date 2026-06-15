@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>C++ First 阶段开发里程碑 - OpenOcean 文档</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <div class="site-shell">
+    <aside class="sidebar">
+      <h1><a href="index.html" style="color:inherit">OpenOcean 文档</a></h1>
+      <p>蓝图式海洋声学仿真框架设计资料</p>
+      <nav class="nav-list">
+        <a href="index.html">文档入口</a>
+        <a class="active" href="cpp_first_milestones.html">C++ First 里程碑</a>
+        <a href="sdk_design.html">SDK 设计</a>
+        <a href="ai_agent_modules.html">AI Agent 模块拆分</a>
+        <a href="full_process.html">完整流程技术文档</a>
+        <a href="requirements.html">蓝图式需求与总体架构</a>
+        <a href="engineering_principles.html">工程原理与意义</a>
+        <a href="technology_stack.html">技术栈与开发流程</a>
+        <a href="hot_reload_architecture.html">热更新架构</a>
+      </nav>
+    </aside>
+    <main class="content-wrap">
+      <div class="meta-bar">恢复文档：html_blueprint_milestones · 输出日期：2026-06-13 · 形态：HTML</div>
+      <article class="document">
+        <h1 id="openocean-cpp-first-阶段开发里程碑">OpenOcean C++ First 阶段开发里程碑</h1>
+
+        <h2 id="1-文档定位">1. 文档定位</h2>
+        <p>本文档用于指导 OpenOcean 蓝图式海洋声学仿真框架的阶段开发。它把总体架构拆成可由 AI Agent 或工程人员逐步实现、逐步验收的里程碑。</p>
+        <p>当前项目方向是 C++ 骨架优先：核心数据结构、图模型、调度器、缓存、诊断、插件 ABI 和基础设施尽量由 C++ 承担；Python 只作为可选算法 Worker、脚本桥接和低代码扩展层。</p>
+
+        <h2 id="2-总目标">2. 总目标</h2>
+        <pre><code class="language-text">目标系统 =
+  UE5 Blueprint 风格的可视化工作流
+  + C++ Core 数据结构
+  + C++ Graph Compiler
+  + C++ DAG/Task Runtime
+  + C ABI 稳定插件边界
+  + C++/Python/EXE 多运行时适配
+  + 声场模型、信号算法、数据源、输出器统一插件化
+  + 可审计、可复现、可缓存、可热更新的仿真系统</code></pre>
+
+        <h2 id="3-开发原则">3. 开发原则</h2>
+        <ul>
+          <li>先做最小闭环，再扩展模型复杂度。</li>
+          <li>先定义数据契约，再接具体声场模型。</li>
+          <li>先稳定 C++ 核心 ABI，再开放第三方插件。</li>
+          <li>蓝图图用于用户表达，执行图用于调度与缓存。</li>
+          <li>所有 Agent 工作项必须有明确输入、输出、验收命令和测试覆盖要求。</li>
+          <li>核心模块单元测试目标为 95%，集成模块允许以关键路径覆盖率和回归用例补足。</li>
+        </ul>
+
+        <h2 id="4-里程碑总览">4. 里程碑总览</h2>
+        <pre><code class="language-text">P0  项目骨架与质量门禁
+P1  C++ Core 数据结构与 Schema
+P2  蓝图图模型与 Pin 类型系统
+P3  Graph Compiler 与静态校验
+P4  C++ DAG Runtime 与基础节点
+P5  插件系统、C ABI 与命令型运行时
+P6  数据源、参数统一与缓存指纹
+P7  控制流、子工作流与迭代优化
+P8  声场模型与信号级仿真链路
+P9  UI/API/CLI 集成与报告导出
+P10 热更新、版本治理与端到端回归</code></pre>
+
+        <h2 id="5-p0-项目骨架与质量门禁">5. P0 项目骨架与质量门禁</h2>
+        <h3>目标</h3>
+        <p>建立可持续开发的 C++ 工程骨架，让后续 Agent 不再自由散落文件。</p>
+        <h3>工作项</h3>
+        <ul>
+          <li>建立 `cpp/include/openocean`、`cpp/src`、`cpp/tests`、`plugins`、`examples`、`tools` 等目录。</li>
+          <li>建立 CMake 顶层构建入口。</li>
+          <li>确定 C++ 标准，建议 C++20 起步。</li>
+          <li>接入测试框架，建议 Catch2 或 GoogleTest。</li>
+          <li>建立格式化、静态检查和覆盖率入口。</li>
+        </ul>
+        <h3>验收</h3>
+        <pre><code class="language-powershell">cmake -S . -B build
+cmake --build build
+ctest --test-dir build</code></pre>
+
+        <h2 id="6-p1-cpp-core-数据结构与-schema">6. P1 C++ Core 数据结构与 Schema</h2>
+        <h3>目标</h3>
+        <p>将工程中的基础数据结构固定下来，包括参数、单位、坐标、海洋环境、声场输出、信号输出和运行快照。</p>
+        <h3>关键类</h3>
+        <ul>
+          <li>`openocean::core::Value`：统一值容器。</li>
+          <li>`openocean::core::Tensor`：数组与矩阵数据。</li>
+          <li>`openocean::core::Unit`：单位系统。</li>
+          <li>`openocean::core::Coordinate`：坐标与参考系。</li>
+          <li>`openocean::core::ParameterSet`：标准参数集。</li>
+          <li>`openocean::schema::SchemaRegistry`：Schema 注册与查询。</li>
+          <li>`openocean::schema::ValidationResult`：校验结果。</li>
+        </ul>
+        <h3>验收</h3>
+        <ul>
+          <li>可以表达发射参数、接收参数、水文、海面、海底、地形、声速剖面等核心对象。</li>
+          <li>Schema 校验能指出缺失字段、单位不匹配和类型不匹配。</li>
+          <li>所有核心类型有序列化与反序列化测试。</li>
+        </ul>
+
+        <h2 id="7-p2-蓝图图模型与-pin-类型系统">7. P2 蓝图图模型与 Pin 类型系统</h2>
+        <h3>目标</h3>
+        <p>建立类似 UE5 Blueprint 的用户图模型，而不是只暴露裸 DAG。</p>
+        <h3>关键类</h3>
+        <ul>
+          <li>`blueprint::Graph`：蓝图图。</li>
+          <li>`blueprint::Node`：节点实例。</li>
+          <li>`blueprint::Pin`：输入输出端口。</li>
+          <li>`blueprint::Edge`：连线。</li>
+          <li>`blueprint::SubGraph`：子工作流。</li>
+          <li>`blueprint::ExecPin`：执行流端口。</li>
+          <li>`blueprint::DataPin`：数据流端口。</li>
+          <li>`types::PinType`：强类型系统。</li>
+        </ul>
+        <h3>验收</h3>
+        <ul>
+          <li>支持数据流和执行流同时存在。</li>
+          <li>支持子图节点、控制节点和插件节点。</li>
+          <li>非法连接能在编译前被 UI 或编译器识别。</li>
+        </ul>
+
+        <h2 id="8-p3-graph-compiler-与静态校验">8. P3 Graph Compiler 与静态校验</h2>
+        <h3>目标</h3>
+        <p>将用户蓝图转换为可执行计划，把能静态调度的部分编译为 DAG Task Graph。</p>
+        <h3>关键类</h3>
+        <ul>
+          <li>`compiler::GraphCompiler`：主编译器。</li>
+          <li>`compiler::TypeChecker`：类型检查。</li>
+          <li>`compiler::UnitChecker`：单位检查。</li>
+          <li>`compiler::CapabilityChecker`：能力检查。</li>
+          <li>`compiler::CycleDetector`：环检测。</li>
+          <li>`compiler::ExecutionPlan`：执行计划。</li>
+          <li>`compiler::Diagnostic`：错误、警告与建议。</li>
+        </ul>
+        <h3>验收</h3>
+        <ul>
+          <li>可以把简单声场链路编译成执行计划。</li>
+          <li>能区分数据依赖、执行依赖、控制流边界。</li>
+          <li>错误信息能定位到节点、Pin、字段和建议修复动作。</li>
+        </ul>
+
+        <h2 id="9-p4-cpp-dag-runtime-与基础节点">9. P4 C++ DAG Runtime 与基础节点</h2>
+        <h3>目标</h3>
+        <p>建立 C++ 运行时，支持并行调度、任务状态、失败恢复、缓存读取和基础内置节点。</p>
+        <h3>关键类</h3>
+        <ul>
+          <li>`runtime::DagExecutor`：DAG 执行器。</li>
+          <li>`runtime::Task`：运行任务。</li>
+          <li>`runtime::TaskState`：任务状态。</li>
+          <li>`runtime::Scheduler`：调度器。</li>
+          <li>`runtime::RunContext`：运行上下文。</li>
+          <li>`runtime::CancellationToken`：取消控制。</li>
+          <li>`nodes::BuiltinNodeRegistry`：内置节点注册。</li>
+        </ul>
+        <h3>基础设施</h3>
+        <ul>
+          <li>线程池：用于任务并行。</li>
+          <li>对象池：用于高频对象复用。</li>
+          <li>内存池：用于大规模数组和临时缓冲。</li>
+          <li>日志系统：用于运行诊断。</li>
+          <li>资源管理器：用于文件句柄、插件句柄和临时目录生命周期。</li>
+        </ul>
+
+        <h2 id="10-p5-插件系统-c-abi-与命令型运行时">10. P5 插件系统、C ABI 与命令型运行时</h2>
+        <h3>目标</h3>
+        <p>让第三方 C++ 模型、外部 EXE、Python Worker 都能接入，但核心边界由稳定的 C ABI 和插件 Manifest 管理。</p>
+        <h3>关键类</h3>
+        <ul>
+          <li>`plugin::PluginManifest`：插件描述。</li>
+          <li>`plugin::PluginRegistry`：插件注册表。</li>
+          <li>`plugin::PluginLoader`：动态库加载。</li>
+          <li>`plugin::AbiBridge`：C ABI 桥接。</li>
+          <li>`plugin::CommandAdapter`：EXE 命令适配。</li>
+          <li>`plugin::PythonWorkerAdapter`：Python Worker 适配。</li>
+        </ul>
+        <h3>验收</h3>
+        <ul>
+          <li>C++ 插件能通过动态库注册节点。</li>
+          <li>EXE 插件可以通过 JSON 文件、stdin/stdout 或临时文件夹交换数据。</li>
+          <li>Python 插件运行在隔离环境中，避免包版本互相污染。</li>
+        </ul>
+
+        <h2 id="11-p6-数据源-参数统一与缓存指纹">11. P6 数据源、参数统一与缓存指纹</h2>
+        <h3>目标</h3>
+        <p>解决多源入参：数据集、服务器、机器学习反演结果、用户内存传参、JSON 配置、外部模型配置，都统一为标准 ParameterSet 或领域对象。</p>
+        <h3>关键类</h3>
+        <ul>
+          <li>`io::DataProvider`：数据源接口。</li>
+          <li>`io::DatasetProvider`：本地数据集。</li>
+          <li>`io::RemoteProvider`：服务器数据。</li>
+          <li>`io::InferenceProvider`：机器学习反演结果。</li>
+          <li>`io::ParameterMapper`：入参映射。</li>
+          <li>`cache::Fingerprint`：缓存指纹。</li>
+          <li>`cache::CacheStore`：缓存存储。</li>
+        </ul>
+        <h3>验收</h3>
+        <ul>
+          <li>同一个声场模型可以接收来自不同来源的水文参数。</li>
+          <li>模型私有字段可以通过 Adapter 映射，不污染全局标准参数。</li>
+          <li>同一输入、同一插件版本、同一环境版本能得到稳定缓存键。</li>
+        </ul>
+
+        <h2 id="12-p7-控制流-子工作流与迭代优化">12. P7 控制流、子工作流与迭代优化</h2>
+        <h3>目标</h3>
+        <p>支持复杂场景：参数扫描、优化迭代、条件终止、子工作流、模型选择、批量仿真和结果聚合。</p>
+        <h3>关键类</h3>
+        <ul>
+          <li>`control::ForEachNode`：遍历。</li>
+          <li>`control::WhileNode`：条件循环。</li>
+          <li>`control::IfNode`：条件分支。</li>
+          <li>`control::OptimizerNode`：寻优节点。</li>
+          <li>`control::SubWorkflowNode`：子工作流节点。</li>
+          <li>`control::StopCondition`：停止条件。</li>
+          <li>`control::IterationState`：迭代状态。</li>
+        </ul>
+        <h3>验收</h3>
+        <ul>
+          <li>声场模块涉及寻优时，可封装为子工作流。</li>
+          <li>UI 能显示迭代次数、当前目标函数值和终止原因。</li>
+          <li>每次迭代都有 provenance 记录，支持复现。</li>
+        </ul>
+
+        <h2 id="13-p8-声场模型与信号级仿真链路">13. P8 声场模型与信号级仿真链路</h2>
+        <h3>目标</h3>
+        <p>统一不同声场模型输出能力：Bellhop 可输出多途到达结构，Kraken/RAM 可能输出频域声压或场量。系统不强迫所有模型输出同一种结果，而是用能力声明和输出适配组织 DAG。</p>
+        <h3>关键对象</h3>
+        <ul>
+          <li>`acoustics::ArrivalSet`：多途到达结构，含幅度、时延、相位。</li>
+          <li>`acoustics::PressureField`：声压场。</li>
+          <li>`acoustics::TransferFunction`：传递函数。</li>
+          <li>`signal::NoiseModel`：噪声模型。</li>
+          <li>`signal::ReverberationModel`：混响模型。</li>
+          <li>`signal::SignalSynthesizer`：信号合成。</li>
+          <li>`signal::Estimator`：信号估计。</li>
+        </ul>
+        <h3>验收</h3>
+        <ul>
+          <li>Bellhop 输出能直接进入多途信道合成。</li>
+          <li>声压输出可通过适配节点转换为频域传递函数或统计特征。</li>
+          <li>信号级 DAG 根据模型能力自动提示缺失的转换节点。</li>
+        </ul>
+
+        <h2 id="14-p9-ui-api-cli-集成与报告导出">14. P9 UI/API/CLI 集成与报告导出</h2>
+        <h3>目标</h3>
+        <p>把核心能力暴露给低代码 UI、HTTP/本地 API、CLI 和报告导出工具。</p>
+        <h3>工作项</h3>
+        <ul>
+          <li>React Flow 或等价方案实现蓝图编辑器。</li>
+          <li>CLI 支持校验、运行、导出、列插件、列节点。</li>
+          <li>报告导出包含参数、版本、图结构、运行日志、结果摘要和 provenance。</li>
+          <li>UI 支持节点搜索、Pin 校验、运行进度、错误定位。</li>
+        </ul>
+        <h3>验收</h3>
+        <pre><code class="language-powershell">openocean graph validate examples/simple_channel.workflow.json
+openocean run examples/simple_channel.workflow.json
+openocean report runs/latest --html</code></pre>
+
+        <h2 id="15-p10-热更新-版本治理与端到端回归">15. P10 热更新、版本治理与端到端回归</h2>
+        <h3>目标</h3>
+        <p>支持插件升级、节点 Schema 变化、缓存失效、运行中版本隔离和端到端回归。</p>
+        <h3>关键机制</h3>
+        <ul>
+          <li>插件版本锁定。</li>
+          <li>节点 Schema 迁移器。</li>
+          <li>运行快照。</li>
+          <li>热更新安全点。</li>
+          <li>缓存指纹版本化。</li>
+          <li>端到端 Golden Case 回归。</li>
+        </ul>
+        <h3>验收</h3>
+        <ul>
+          <li>同一个历史 RunSnapshot 能用原插件版本复现。</li>
+          <li>插件升级后，旧工作流能提示迁移或兼容状态。</li>
+          <li>端到端示例覆盖数据源、声场、信号、输出、报告。</li>
+        </ul>
+
+        <h2 id="16-m0-m20-与阶段对应关系">16. M0-M20 与阶段对应关系</h2>
+        <pre><code class="language-text">P0  -> M00 项目骨架与质量门禁
+P1  -> M01 核心数据类型, M02 Schema 与 Plugin Manifest
+P2  -> M03 蓝图图模型, M04 Pin 类型系统
+P3  -> M05 Graph Compiler
+P4  -> M06 DAG Runtime, M07 Builtin Nodes
+P5  -> M08 Command Runtime, M09 Python Worker Bridge
+P6  -> M10 Cache Fingerprint, M11 Provenance
+P7  -> M12 Control Flow
+P8  -> M13 Channel Signal Chain, M14 Bellhop Wrapper
+P9  -> M15 CLI Tools, M16 HTML Report, M17 Runner API, M18 UI Integration
+P10 -> M19 Hot Reload Versioning, M20 E2E Regression</code></pre>
+
+        <h2 id="17-agent-工作项模板">17. Agent 工作项模板</h2>
+        <pre><code class="language-text">任务编号:
+任务名称:
+所属阶段:
+输入文档:
+需要新增的类:
+需要修改的类:
+禁止修改的模块:
+输出文件:
+测试文件:
+验收命令:
+覆盖率目标:
+人工评审点:
+风险与回滚:</code></pre>
+
+        <h2 id="18-质量门禁">18. 质量门禁</h2>
+        <ul>
+          <li>核心数据结构、编译器、运行时、缓存、插件 ABI：单元测试目标 95%。</li>
+          <li>UI 与报告：组件测试、快照测试和关键交互测试。</li>
+          <li>外部模型适配：必须有 mock 模型和至少一个真实小样例。</li>
+          <li>任何影响 ABI、Schema、缓存指纹的变更必须更新文档和迁移策略。</li>
+          <li>所有端到端用例必须输出 RunSnapshot，保证可复现。</li>
+        </ul>
+
+        <h2 id="19-推荐开发顺序">19. 推荐开发顺序</h2>
+        <ol>
+          <li>先完成 P0-P2，确保图、类型、Schema 能稳定表达需求。</li>
+          <li>再做 P3-P4，形成从蓝图到执行的最小闭环。</li>
+          <li>随后推进 P5-P6，解决插件和多源参数。</li>
+          <li>再做 P7-P8，把声场、信号、迭代优化接入。</li>
+          <li>最后做 P9-P10，完善 UI、CLI、报告、热更新和回归体系。</li>
+        </ol>
+
+        <a class="back-top" href="#top">返回顶部</a>
+      </article>
+    </main>
+  </div>
+</body>
+</html>
