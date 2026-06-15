@@ -1,6 +1,3 @@
-/// @file version.cpp
-/// @brief Version 和 BuildInfo 的实现 — C++20 std::format。
-
 #include "openocean/version.hpp"
 
 #include <format>
@@ -14,8 +11,10 @@ std::string Version::to_string() const {
 std::string BuildInfo::to_string() const {
     return std::format("OpenOcean {} | {} {} | {} | built {}",
         library_version().to_string(),
-        compiler, compiler_version,
-        build_type, build_time);
+        compiler,
+        compiler_version,
+        build_type,
+        build_time);
 }
 
 Version library_version() noexcept {

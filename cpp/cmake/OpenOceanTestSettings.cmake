@@ -33,6 +33,7 @@ macro(oo_add_test name)
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
     )
     target_compile_features(${name} PRIVATE cxx_std_20)
+    oo_apply_compiler_warnings(${name})
     add_test(NAME ${name} COMMAND ${name})
 endmacro()
 
@@ -45,5 +46,10 @@ file(GLOB_RECURSE OO_TEST_SOURCES
 
 foreach(test_src ${OO_TEST_SOURCES})
     get_filename_component(test_name ${test_src} NAME_WE)
+    if(test_name STREQUAL "all_tests"
+       OR test_name STREQUAL "manual_verify"
+       OR test_name STREQUAL "test_new_modules")
+        continue()
+    endif()
     oo_add_test(${test_name} ${test_src})
 endforeach()

@@ -76,7 +76,7 @@ void Scheduler::mark_completed(TaskId id, bool success, const ReadyCallback& on_
     }
 }
 
-void Scheduler::mark_cancelled(TaskId id, const ReadyCallback& on_ready) {
+void Scheduler::mark_cancelled(TaskId id, const ReadyCallback& /*on_ready*/) {
     std::unique_lock<std::mutex> lock(mutex_);
 
     auto it = tasks_.find(id);

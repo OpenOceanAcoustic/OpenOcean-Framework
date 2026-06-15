@@ -66,7 +66,7 @@ ExecutionResult DagExecutor::execute(
         }
 
         running.fetch_add(1, std::memory_order_release);
-        pool.submit_detached(concurrency::TaskPriority::kNormal,
+        const bool submitted = pool.submit_detached(concurrency::TaskPriority::kNormal,
             [&, id]() {
                 auto& fn = callbacks[id];
                 bool ok = false;
@@ -84,6 +84,11 @@ ExecutionResult DagExecutor::execute(
                 scheduler.mark_completed(id, ok, on_ready);
                 running.fetch_sub(1, std::memory_order_release);
             });
+        if (!submitted) {
+            failed.fetch_add(1, std::memory_order_relaxed);
+            running.fetch_sub(1, std::memory_order_release);
+            scheduler.mark_completed(id, false, on_ready);
+        }
     };
 
     // --- 3. 启动初始就绪任务 ---
@@ -114,7 +119,8 @@ ExecutionResult DagExecutor::execute(
         }
     }
 
-    pool.wait_idle();
+    const bool idle = pool.wait_idle();
+    (void)idle;
 
     // --- 5. 汇总结果 ---
     result.succeeded  = succeeded.load();

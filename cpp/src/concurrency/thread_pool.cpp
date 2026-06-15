@@ -18,6 +18,9 @@
 #include <stdexcept>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <processthreadsapi.h>
 #else
@@ -102,8 +105,8 @@ void ThreadPool::shutdown(std::chrono::milliseconds drain_timeout) {
     request_stop();
 
     // 2. 尝试 drain 所有排队任务
-    auto deadline = now() + drain_timeout;
-    bool drained = wait_idle(drain_timeout);
+    const bool drained = wait_idle(drain_timeout);
+    (void)drained;
 
     // 3. 唤醒所有等待的 worker（即使 drain 超时也要通知）
     global_cv_.notify_all();

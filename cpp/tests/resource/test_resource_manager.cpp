@@ -4,6 +4,11 @@
 #include "openocean/resource/resource_manager.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 
 using namespace openocean::resource;
 

@@ -149,7 +149,7 @@ TEST_CASE("DagExecutor: 取消运行", "[runtime]") {
         }
     };
 
-    auto result = executor.execute(plan, ctx);
+    auto result [[maybe_unused]] = executor.execute(plan, ctx);
     canceller.join();
     // 取消应在 task 完成前生效
     REQUIRE(true);  // 不挂起即可

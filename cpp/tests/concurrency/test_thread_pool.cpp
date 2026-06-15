@@ -36,7 +36,7 @@ TEST_CASE("ThreadPool: 多个任务并行执行", "[thread_pool]") {
     }
 
     for (int i = 0; i < kTasks; ++i) {
-        REQUIRE(futures[i].get() == i * 2);
+        REQUIRE(futures[static_cast<std::size_t>(i)].get() == i * 2);
     }
 }
 
@@ -72,7 +72,7 @@ TEST_CASE("ThreadPool: submit_detached 无返回值任务", "[thread_pool]") {
     });
     REQUIRE(ok);
 
-    pool.wait_idle();
+    (void)pool.wait_idle();
     REQUIRE(count.load() == 1);
 }
 
@@ -89,7 +89,7 @@ TEST_CASE("ThreadPool: 析构等待所有任务完成", "[thread_pool]") {
     {
         ThreadPool pool(ThreadPoolOptions{.num_workers = 4});
         for (int i = 0; i < 50; ++i) {
-            pool.submit_detached(TaskPriority::kNormal, [&] {
+            (void)pool.submit_detached(TaskPriority::kNormal, [&] {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 counter.fetch_add(1);
             });
@@ -102,12 +102,12 @@ TEST_CASE("ThreadPool: 异常不传播到 worker 线程外", "[thread_pool]") {
     ThreadPool pool(ThreadPoolOptions{.num_workers = 2});
     std::atomic<bool> survived{false};
 
-    pool.submit_detached(TaskPriority::kNormal, [&] {
+    (void)pool.submit_detached(TaskPriority::kNormal, [&] {
         survived.store(true);
         throw std::runtime_error("test exception");
     });
 
-    pool.wait_idle();
+    (void)pool.wait_idle();
     REQUIRE(survived.load());
 
     // 线程池仍可接受新任务
@@ -118,9 +118,9 @@ TEST_CASE("ThreadPool: 异常不传播到 worker 线程外", "[thread_pool]") {
 TEST_CASE("ThreadPool: stats 统计正确", "[thread_pool]") {
     ThreadPool pool(ThreadPoolOptions{.num_workers = 2});
     for (int i = 0; i < 20; ++i) {
-        pool.submit_detached(TaskPriority::kNormal, [] {});
+        (void)pool.submit_detached(TaskPriority::kNormal, [] {});
     }
-    pool.wait_idle();
+    (void)pool.wait_idle();
     auto s = pool.stats();
     REQUIRE(s.tasks_submitted == 20);
     REQUIRE(s.tasks_completed == 20);
@@ -130,7 +130,7 @@ TEST_CASE("ThreadPool: stats 统计正确", "[thread_pool]") {
 TEST_CASE("ThreadPool: 队列满拒绝任务", "[thread_pool]") {
     ThreadPool pool(ThreadPoolOptions{
         .num_workers = 1,
-        .max_queue_size = 2
+        .max_global_queue_size = 2
     });
     // 提交一个阻塞任务 → worker 被占用
     std::atomic<bool> running{false};
@@ -160,11 +160,11 @@ TEST_CASE("ThreadPool: wait_idle 阻塞直到所有任务完成", "[thread_pool]
     std::atomic<int> count{0};
 
     for (int i = 0; i < 100; ++i) {
-        pool.submit_detached(TaskPriority::kNormal, [&] {
+        (void)pool.submit_detached(TaskPriority::kNormal, [&] {
             count.fetch_add(1);
         });
     }
-    pool.wait_idle();
+    (void)pool.wait_idle();
     REQUIRE(count.load() == 100);
 }
 
@@ -174,11 +174,11 @@ TEST_CASE("ThreadPool: 大量小任务（压力测试）", "[thread_pool][stress
     std::atomic<int> sum{0};
 
     for (int i = 0; i < kTasks; ++i) {
-        pool.submit_detached(TaskPriority::kNormal, [&, i] {
+        (void)pool.submit_detached(TaskPriority::kNormal, [&, i] {
             sum.fetch_add(i);
         });
     }
-    pool.wait_idle();
+    (void)pool.wait_idle();
 
     // sum of 0..499 = 499*500/2 = 124750
     REQUIRE(sum.load() == (kTasks - 1) * kTasks / 2);

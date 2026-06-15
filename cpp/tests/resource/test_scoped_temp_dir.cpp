@@ -43,7 +43,7 @@ TEST_CASE("ScopedTempDir: release 放弃所有权", "[resource]") {
     {
         ScopedTempDir dir("oo_rel_");
         path = dir.path();
-        dir.release();
+        (void)dir.release();
         REQUIRE(dir.valid());  // path() 仍返回路径
     }
     // 析构后目录应仍存在（所有权已释放）

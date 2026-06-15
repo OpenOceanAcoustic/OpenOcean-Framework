@@ -93,7 +93,7 @@ BufferView Arena::allocate(std::size_t bytes, std::size_t alignment) {
         }
     }
 
-    current_offset_ = static_cast<char*>(aligned) - base + bytes;
+    current_offset_ = static_cast<std::size_t>(static_cast<char*>(aligned) - base + static_cast<std::ptrdiff_t>(bytes));
     used_ += bytes;
     if (used_ > peak_) peak_ = used_;
     ++total_allocs_;

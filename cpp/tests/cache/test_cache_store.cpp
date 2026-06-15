@@ -4,11 +4,15 @@
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/cache/cache_policy.hpp"
 #include "openocean/cache/cache_key.hpp"
+#include "openocean/cache/fingerprint.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
+#include <system_error>
 
 using namespace openocean::cache;
+using openocean::ErrorCode;
 
 namespace {
     CacheKey make_key(const std::string& name, const std::string& ver) {
@@ -79,7 +83,7 @@ TEST_CASE("FileCacheStore: Exists 检查", "[cache]") {
     auto key = make_key("test", "1.0");
     REQUIRE_FALSE(store.exists(key));
 
-    store.put(key, CacheEntry{{0x01}});
+    store.put(key, CacheEntry{{0x01}, ""});
     REQUIRE(store.exists(key));
     clean_root();
 }
@@ -89,7 +93,7 @@ TEST_CASE("FileCacheStore: Remove 删除条目", "[cache]") {
     FileCacheStore store(tmp_root());
 
     auto key = make_key("test", "1.0");
-    store.put(key, CacheEntry{{0x42}});
+    store.put(key, CacheEntry{{0x42}, ""});
     REQUIRE(store.exists(key));
 
     REQUIRE(store.remove(key).ok());

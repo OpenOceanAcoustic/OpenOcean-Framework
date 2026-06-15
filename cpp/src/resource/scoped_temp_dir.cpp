@@ -1,5 +1,5 @@
 /// @file scoped_temp_dir.cpp
-/// @brief ScopedTempDir 的实现（使用 C 标准 + 平台 API，避免 std::filesystem 兼容性问题）。
+/// @brief ScopedTempDir implementation.
 
 #include "openocean/resource/scoped_temp_dir.hpp"
 
@@ -35,7 +35,7 @@ std::string make_temp_name(const std::string& prefix) {
 
     std::string suffix(8, '\0');
     for (int i = 0; i < 8; ++i) {
-        suffix[i] = hex[dist(gen)];
+        suffix[static_cast<std::size_t>(i)] = hex[dist(gen)];
     }
 
     // 获取临时目录

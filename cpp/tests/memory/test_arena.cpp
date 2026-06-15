@@ -55,7 +55,7 @@ TEST_CASE("Arena: 分配超出 block_size 时自动扩展", "[arena]") {
 
 TEST_CASE("Arena: reset 后重用内存", "[arena]") {
     Arena arena(4096);
-    auto b1 = arena.allocate(1024, 8);
+    auto b1 [[maybe_unused]] = arena.allocate(1024, 8);
     REQUIRE(arena.used_bytes() >= 1024);
     arena.reset();
     REQUIRE(arena.used_bytes() == 0);
@@ -102,7 +102,7 @@ TEST_CASE("Arena: 多线程并发分配", "[arena][thread]") {
     for (int t = 0; t < kThreads; ++t) {
         threads.emplace_back([&arena]() {
             for (int i = 0; i < kAllocs; ++i) {
-                auto buf = arena.allocate(64 + (i % 16) * 8, 16);
+                auto buf = arena.allocate(64 + static_cast<std::size_t>(i % 16) * 8, 16);
                 REQUIRE(buf.valid());
             }
         });
@@ -114,7 +114,7 @@ TEST_CASE("Arena: 多线程并发分配", "[arena][thread]") {
 TEST_CASE("Arena: stats 统计正确", "[arena]") {
     Arena arena(4096);
     for (int i = 0; i < 50; ++i) {
-        arena.allocate(64, 8);
+        (void)arena.allocate(64, 8);
     }
     auto s = arena.stats();
     REQUIRE(s.total_allocations == 50);

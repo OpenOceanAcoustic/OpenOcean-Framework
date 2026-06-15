@@ -2,9 +2,11 @@
 /// @brief RunContext 的完整测试 — 验证所有基础设施对象聚合正确。
 
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
 #include <catch2/catch_test_macros.hpp>
 
 using namespace openocean::runtime;
+namespace diagnostics = openocean::diagnostics;
 
 TEST_CASE("RunContext: 构造", "[runtime]") {
     RunContext ctx("run-001", "test-workflow");

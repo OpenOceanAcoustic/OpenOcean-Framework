@@ -115,7 +115,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
 
         T* raw = nullptr;
-        bool from_pool = false;
+        bool from_pool [[maybe_unused]] = false;
 
         // 1. 尝试从空闲栈获取
         if (!idle_stack_.empty()) {

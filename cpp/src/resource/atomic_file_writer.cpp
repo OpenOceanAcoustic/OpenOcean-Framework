@@ -91,7 +91,9 @@ Status AtomicFileWriter::open() noexcept {
     temp_path_ = make_temp_path(target_path_);
 
 #ifdef _WIN32
-    file_ = std::fopen(temp_path_.c_str(), "wb");
+    if (fopen_s(&file_, temp_path_.c_str(), "wb") != 0) {
+        file_ = nullptr;
+    }
 #else
     file_ = std::fopen(temp_path_.c_str(), "wbe");
 #endif
