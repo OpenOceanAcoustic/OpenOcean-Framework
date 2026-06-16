@@ -1,5 +1,5 @@
 /// @file dag_executor.cpp
-/// @brief DagExecutor — 完整的 DAG 依赖调度实现。
+/// @brief DAGExecutor — 完整的 DAG 依赖调度实现。
 ///
 /// 使用 Scheduler 进行依赖计数调度：
 ///   1. 注册所有节点及其依赖关系到 Scheduler
@@ -25,7 +25,7 @@ namespace runtime {
 // execute — 主入口
 // =============================================================================
 
-ExecutionResult DagExecutor::execute(
+ExecutionResult DAGExecutor::execute(
     const SimpleExecutionPlan& plan,
     RunContext& ctx)
 {

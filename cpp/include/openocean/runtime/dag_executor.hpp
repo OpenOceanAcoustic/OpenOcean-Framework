@@ -1,6 +1,6 @@
 #pragma once
 /// @file dag_executor.hpp
-/// @brief DagExecutor — DAG 任务图执行器（Phase 4 基础设施集成）。
+/// @brief DAGExecutor — DAG 任务图执行器（Phase 4 基础设施集成）。
 ///
 /// 依赖所有基础设施模块：ThreadPool, ObjectPool, ResourceManager,
 /// CacheStore, DiagnosticSink, Logger, CancellationToken。
@@ -51,12 +51,12 @@ struct ExecutionResult {
 };
 
 // =============================================================================
-// DagExecutor — DAG 任务执行器
+// DAGExecutor — DAG 任务执行器
 // =============================================================================
 
 /// @brief 执行编译后的 DAG 任务图。
 ///
-/// 基础设施层的 DagExecutor 负责：
+/// 基础设施层的 DAGExecutor 负责：
 ///   - 依赖解析（计数法：每个 Task 记录剩余依赖数，为 0 时提交执行）
 ///   - 并行调度（通过 ThreadPool）
 ///   - 失败传播（默认：上游失败 → 下游跳过）
@@ -64,9 +64,9 @@ struct ExecutionResult {
 ///   - 事件流（通过 ExecutionEvent）
 ///
 /// 领域层 M06 可在此基础上扩展控制流、迭代等功能。
-class DagExecutor {
+class DAGExecutor {
 public:
-    DagExecutor() = default;
+    DAGExecutor() = default;
 
     /// @brief 执行给定的执行计划（使用 Scheduler 进行完整依赖调度）。
     /// @param plan 执行计划（节点列表 + 依赖关系）。

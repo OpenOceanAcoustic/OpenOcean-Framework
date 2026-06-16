@@ -2,7 +2,7 @@
 /// @file node_context.hpp
 /// @brief NodeContext — 节点执行时的上下文（输入数据、输出通道、日志）。
 ///
-/// 每个节点执行时由 DagExecutor 创建 NodeContext 并传递给节点的 execute 回调。
+/// 每个节点执行时由 DAGExecutor 创建 NodeContext 并传递给节点的 execute 回调。
 /// 节点通过 NodeContext 读取输入、写入输出、记录日志和诊断。
 ///
 /// 使用示例：
@@ -60,7 +60,7 @@ struct NodeResult {
 /// 线程安全：仅在单线程内使用（每个节点独占一个 NodeContext）。
 class NodeContext {
 public:
-    /// @brief 构造（由 DagExecutor 调用）。
+    /// @brief 构造（由 DAGExecutor 调用）。
     /// @param node_id 节点标识。
     /// @param run_id 运行标识。
     NodeContext(std::string node_id, std::string run_id)
@@ -78,7 +78,7 @@ public:
     // 输入
     // -------------------------------------------------------------------------
 
-    /// @brief 设置输入端口数据（由 DagExecutor 在节点执行前调用）。
+    /// @brief 设置输入端口数据（由 DAGExecutor 在节点执行前调用）。
     void set_input(PortValue port);
 
     /// @brief 获取输入数据（类型安全）。
@@ -109,7 +109,7 @@ public:
         });
     }
 
-    /// @brief 获取所有输出（由 DagExecutor 在节点执行后收集）。
+    /// @brief 获取所有输出（由 DAGExecutor 在节点执行后收集）。
     [[nodiscard]] std::vector<PortValue> take_outputs() {
         return std::move(outputs_);
     }
@@ -127,7 +127,7 @@ public:
     /// @brief 发出诊断消息。
     void emit_diagnostic(diagnostics::Diagnostic diag);
 
-    /// @brief 获取诊断消息（由 DagExecutor 在节点执行后收集）。
+    /// @brief 获取诊断消息（由 DAGExecutor 在节点执行后收集）。
     [[nodiscard]] std::vector<diagnostics::Diagnostic> take_diagnostics() {
         return std::move(diagnostics_);
     }

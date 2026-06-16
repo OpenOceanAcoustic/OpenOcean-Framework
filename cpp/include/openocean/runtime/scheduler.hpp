@@ -2,8 +2,8 @@
 /// @file scheduler.hpp
 /// @brief Scheduler — 独立的任务调度层。
 ///
-/// 与 DagExecutor 分离：Scheduler 负责决定"下一个执行哪个任务"，
-/// DagExecutor 负责"如何执行任务"（线程池提交、缓存检查、事件流）。
+/// 与 DAGExecutor 分离：Scheduler 负责决定"下一个执行哪个任务"，
+/// DAGExecutor 负责"如何执行任务"（线程池提交、缓存检查、事件流）。
 ///
 /// 调度策略（Phase 4 MVP）：
 ///   - 依赖计数法：每个 Task 记录剩余未完成的依赖数。
@@ -34,7 +34,7 @@ namespace runtime {
 /// 支持取消传播和失败传播。
 class Scheduler {
 public:
-    /// @brief 回调：当任务变为 Ready 时通知 DagExecutor。
+    /// @brief 回调：当任务变为 Ready 时通知 DAGExecutor。
     using ReadyCallback = std::function<void(TaskId)>;
 
     Scheduler() = default;

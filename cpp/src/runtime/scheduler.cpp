@@ -64,7 +64,7 @@ void Scheduler::mark_completed(TaskId id, bool success, const ReadyCallback& on_
         if (prev == 1) {
             // 所有依赖已满足 → Ready
             ready_list_.push_back(dep_id);
-            // 通知 DagExecutor（可在锁外调用）
+            // 通知 DAGExecutor（可在锁外调用）
             if (on_ready) {
                 // 在锁外调用回调以避免死锁
                 auto cb = on_ready;

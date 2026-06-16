@@ -730,12 +730,12 @@ static void test_run_context() {
 }
 
 static void test_dag_executor() {
-    TEST("Runtime: DagExecutor");
+    TEST("Runtime: DAGExecutor");
     using namespace runtime;
 
     // 空计划
     {
-        DagExecutor ex;
+        DAGExecutor ex;
         RunContext ctx("e", "empty");
         auto r = ex.execute(SimpleExecutionPlan{"empty", {}}, ctx);
         CHECK(r.total_tasks == 0 && r.all_succeeded, "空计划");
@@ -743,7 +743,7 @@ static void test_dag_executor() {
 
     // 单节点
     {
-        DagExecutor ex;
+        DAGExecutor ex;
         RunContext ctx("s", "single");
         std::atomic<bool> done{false};
         auto r = ex.execute({"single", {{1, "n1", {}, [&]{ done.store(true); }}}}, ctx);
@@ -753,7 +753,7 @@ static void test_dag_executor() {
 
     // 异常捕获
     {
-        DagExecutor ex;
+        DAGExecutor ex;
         RunContext ctx("f", "fail");
         auto r = ex.execute({"fail", {
             {1, "bad", {}, []{ throw std::runtime_error("boom"); }},

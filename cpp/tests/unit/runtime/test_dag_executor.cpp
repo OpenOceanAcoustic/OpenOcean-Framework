@@ -1,5 +1,5 @@
 /// @file test_dag_executor.cpp
-/// @brief DagExecutor 的完整测试。
+/// @brief DAGExecutor 的完整测试。
 
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
@@ -11,8 +11,8 @@
 
 using namespace openocean::runtime;
 
-TEST_CASE("DagExecutor: 空计划执行成功", "[runtime]") {
-    DagExecutor executor;
+TEST_CASE("DAGExecutor: 空计划执行成功", "[runtime]") {
+    DAGExecutor executor;
     RunContext ctx("run-empty", "empty");
     SimpleExecutionPlan plan{"empty", {}};
 
@@ -21,8 +21,8 @@ TEST_CASE("DagExecutor: 空计划执行成功", "[runtime]") {
     REQUIRE(result.all_succeeded);
 }
 
-TEST_CASE("DagExecutor: 单节点计划执行成功", "[runtime]") {
-    DagExecutor executor;
+TEST_CASE("DAGExecutor: 单节点计划执行成功", "[runtime]") {
+    DAGExecutor executor;
     RunContext ctx("run-single", "single");
 
     std::atomic<bool> executed{false};
@@ -39,8 +39,8 @@ TEST_CASE("DagExecutor: 单节点计划执行成功", "[runtime]") {
     REQUIRE(executed.load());
 }
 
-TEST_CASE("DagExecutor: 三节点线性 DAG 按序执行", "[runtime]") {
-    DagExecutor executor;
+TEST_CASE("DAGExecutor: 三节点线性 DAG 按序执行", "[runtime]") {
+    DAGExecutor executor;
     RunContext ctx("run-linear", "linear");
 
     std::atomic<int> counter{0};
@@ -74,8 +74,8 @@ TEST_CASE("DagExecutor: 三节点线性 DAG 按序执行", "[runtime]") {
     REQUIRE(order[2] == 3);  // C 最后
 }
 
-TEST_CASE("DagExecutor: 并行分支同时执行", "[runtime]") {
-    DagExecutor executor;
+TEST_CASE("DAGExecutor: 并行分支同时执行", "[runtime]") {
+    DAGExecutor executor;
     RunContext ctx("run-parallel", "parallel");
 
     std::atomic<int> running{0};
@@ -112,8 +112,8 @@ TEST_CASE("DagExecutor: 并行分支同时执行", "[runtime]") {
     REQUIRE(max_concurrent.load() >= 2);
 }
 
-TEST_CASE("DagExecutor: 任务执行失败被捕获", "[runtime]") {
-    DagExecutor executor;
+TEST_CASE("DAGExecutor: 任务执行失败被捕获", "[runtime]") {
+    DAGExecutor executor;
     RunContext ctx("run-fail", "fail");
 
     SimpleExecutionPlan plan{
@@ -130,8 +130,8 @@ TEST_CASE("DagExecutor: 任务执行失败被捕获", "[runtime]") {
     REQUIRE(ctx.diagnostic_sink().error_count() >= 1);
 }
 
-TEST_CASE("DagExecutor: 取消运行", "[runtime]") {
-    DagExecutor executor;
+TEST_CASE("DAGExecutor: 取消运行", "[runtime]") {
+    DAGExecutor executor;
     RunContext ctx("run-cancel", "cancel");
 
     // 在另一个线程中延迟取消
@@ -155,8 +155,8 @@ TEST_CASE("DagExecutor: 取消运行", "[runtime]") {
     REQUIRE(true);  // 不挂起即可
 }
 
-TEST_CASE("DagExecutor: 大规模 DAG 压力测试", "[runtime][stress]") {
-    DagExecutor executor;
+TEST_CASE("DAGExecutor: 大规模 DAG 压力测试", "[runtime][stress]") {
+    DAGExecutor executor;
     RunContext ctx("run-stress", "stress");
 
     constexpr int kNodes = 200;

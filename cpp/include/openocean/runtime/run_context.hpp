@@ -36,13 +36,13 @@ namespace runtime {
 /// @brief 单次运行的上下文环境。
 ///
 /// 持有所有基础设施对象的引用，线程安全。
-/// 在 DagExecutor::run() 调用开始时创建，在运行结束时销毁。
+/// 在 DAGExecutor::run() 调用开始时创建，在运行结束时销毁。
 class RunContext {
 public:
     /// @brief 用 Run ID 和工作流名构造。
     RunContext(std::string run_id, std::string workflow_name);
 
-    // 禁止拷贝和移动（被 DagExecutor 独占）
+    // 禁止拷贝和移动（被 DAGExecutor 独占）
     RunContext(const RunContext&) = delete;
     RunContext& operator=(const RunContext&) = delete;
     RunContext(RunContext&&) = delete;
