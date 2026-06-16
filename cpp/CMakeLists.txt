@@ -108,12 +108,12 @@ target_include_directories(openocean_core
 target_compile_features(openocean_core PUBLIC cxx_std_20)
 oo_apply_compiler_warnings(openocean_core)
 
-if(MINGW)
-    target_compile_definitions(mimalloc-static PRIVATE ERROR_COMMITMENT_MINIMUM=0)
-endif()
 if(OO_USE_MIMALLOC)
     target_link_libraries(openocean_core PUBLIC mimalloc-static)
     target_compile_definitions(openocean_core PUBLIC OPENOCEAN_USE_MIMALLOC)
+    if(MINGW)
+        target_compile_definitions(mimalloc-static PRIVATE ERROR_COMMITMENT_MINIMUM=0)
+    endif()
 endif()
 
 # -----------------------------------------------------------------------------

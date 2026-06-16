@@ -591,13 +591,13 @@ static void test_hashing() {
     CHECK(hb1.finalize() == hb2.finalize(), "增量 = 一次性");
 
     auto hash_u64 = [](std::uint64_t v) {
-        HashBuilder hb; hb.update(v); return hb.finalize();
+        HashBuilder hb; hb.update_canonical_u64(v); return hb.finalize();
     };
     CHECK(hash_u64(0) == hash_u64(0), "u64 0");
     CHECK(hash_u64(0) != hash_u64(1), "u64 不同");
 
     auto hash_d = [](double v) {
-        HashBuilder hb; hb.update(v); return hb.finalize();
+        HashBuilder hb; hb.update_canonical_f64(v); return hb.finalize();
     };
     CHECK(hash_d(3.14) == hash_d(3.14), "double 相同");
     CHECK(hash_d(1.0) != hash_d(2.0), "double 不同");
@@ -618,17 +618,17 @@ static void test_cache() {
     // FingerprintBuilder
     auto build_same = []() {
         FingerprintBuilder fb;
-        fb.feed_input_param("freq", 1000.0);
+        fb.feed_param("freq", 1000.0);
         fb.feed_plugin_version("bellhop", "1.0");
         return fb.finalize();
     };
     CHECK(build_same() == build_same(), "相同输入相同指纹");
 
     auto fp1 = []() {
-        FingerprintBuilder fb; fb.feed_input_param("f", 1000.0); return fb.finalize();
+        FingerprintBuilder fb; fb.feed_param("f", 1000.0); return fb.finalize();
     }();
     auto fp2 = []() {
-        FingerprintBuilder fb; fb.feed_input_param("f", 2000.0); return fb.finalize();
+        FingerprintBuilder fb; fb.feed_param("f", 2000.0); return fb.finalize();
     }();
     CHECK(!(fp1 == fp2), "不同值不同指纹");
 

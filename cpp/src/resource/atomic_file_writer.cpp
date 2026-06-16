@@ -1,6 +1,10 @@
-#include <io.h>
 /// @file atomic_file_writer.cpp
-/// @brief AtomicFileWriter 的实现。
+/// @brief AtomicFileWriter 实现 — 跨平台原子文件写入。
+///
+/// P1 修复：
+///   - <io.h> 移入 _WIN32 条件编译（POSIX 平台不 include）。
+///   - POSIX 分支使用 "wb" 替代非标准 "wbe"（fsync 在 commit 阶段完成）。
+///   - open() 移除 noexcept（make_temp_path 可能抛 bad_alloc，避免 terminate）。
 
 #include "openocean/resource/atomic_file_writer.hpp"
 
@@ -9,16 +13,16 @@
 #include <random>
 
 #ifdef _WIN32
+#include <io.h>      // _fileno, _commit
 #include <windows.h>
 #else
-#include <unistd.h>
+#include <unistd.h>  // fsync, fileno, unlink
 #endif
 
 namespace openocean {
 namespace resource {
 
 namespace {
-    /// @brief 生成随机临时文件路径。
     std::string make_temp_path(const std::string& target) {
         std::random_device rd;
         std::mt19937 gen(rd());
@@ -29,10 +33,8 @@ namespace {
         return target + ".tmp." + std::string(suffix, 8);
     }
 
-    /// @brief 跨平台 rename（原子替换）。
     bool atomic_rename(const std::string& from, const std::string& to) {
 #ifdef _WIN32
-        // Windows: MoveFileEx with MOVEFILE_REPLACE_EXISTING
         return MoveFileExA(from.c_str(), to.c_str(),
                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
@@ -40,7 +42,6 @@ namespace {
 #endif
     }
 
-    /// @brief 删除文件（忽略错误）。
     void remove_file(const std::string& path) noexcept {
 #ifdef _WIN32
         DeleteFileA(path.c_str());
@@ -85,7 +86,7 @@ AtomicFileWriter& AtomicFileWriter::operator=(AtomicFileWriter&& other) noexcept
 // 操作
 // =============================================================================
 
-Status AtomicFileWriter::open() noexcept {
+Status AtomicFileWriter::open() {  // 移除 noexcept: make_temp_path 可能抛 bad_alloc
     if (file_) return Status::Error(ErrorCode::kInternal, "AtomicFileWriter: already open");
 
     temp_path_ = make_temp_path(target_path_);
@@ -95,7 +96,7 @@ Status AtomicFileWriter::open() noexcept {
         file_ = nullptr;
     }
 #else
-    file_ = std::fopen(temp_path_.c_str(), "wbe");
+    file_ = std::fopen(temp_path_.c_str(), "wb");  // "wbe" 是非标准扩展 → "wb"
 #endif
 
     if (!file_) {
@@ -109,7 +110,7 @@ Status AtomicFileWriter::write(const void* data, std::size_t size_bytes) noexcep
         return Status::Error(ErrorCode::kInternal, "AtomicFileWriter: not open");
     }
     if (data == nullptr || size_bytes == 0) {
-        return Status::Ok();  // 空写入视为成功
+        return Status::Ok();
     }
 
     std::size_t written = std::fwrite(data, 1, size_bytes, file_);
@@ -132,7 +133,6 @@ Status AtomicFileWriter::commit() noexcept {
 
     // 2. 数据持久化（fsync / FlushFileBuffers）
 #ifdef _WIN32
-    // Windows: _commit 或 FlushFileBuffers
     int fd = _fileno(file_);
     if (_commit(fd) != 0) {
         return Status::Error(ErrorCode::kIoError, "_commit 失败");

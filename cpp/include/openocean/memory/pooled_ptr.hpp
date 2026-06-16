@@ -50,8 +50,14 @@ public:
         : ptr_(ptr), deleter_(std::move(deleter)) {}
 
     /// @brief 析构时自动归还对象。
+    /// 注意：不标记 noexcept — 归还失败时捕获异常避免 terminate。
     ~PooledPtr() {
-        reset();
+        try {
+            reset();
+        } catch (...) {
+            // 归还失败（对象状态损坏）→ 静默放弃，避免析构抛异常
+            // 对象已在 ObjectPool::release() 中被 delete
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -103,7 +109,8 @@ public:
 
     /// @brief 手动归还对象（如果持有），指针置空。
     /// 重复调用安全（第二次调用无效果）。
-    void reset() noexcept {
+    /// 注意：非 noexcept — 对象重置可能抛异常。
+    void reset() {
         if (ptr_ && deleter_) {
             deleter_(ptr_);
         }
@@ -111,14 +118,10 @@ public:
         deleter_ = nullptr;
     }
 
-    /// @brief 释放所有权，返回裸指针且不触发 deleter。
-    /// 调用方负责后续归还或删除。
-    [[nodiscard]] T* release() noexcept {
-        T* raw = ptr_;
-        ptr_ = nullptr;
-        deleter_ = nullptr;
-        return raw;
-    }
+    // 注意：PooledPtr 不提供 release() 方法。
+    // 设计原则（§5）：对象池必须明确所有权，不允许裸指针逃逸。
+    // 如果确实需要将对象传出池的生命周期范围，应使用 std::unique_ptr 或其他机制，
+    // 而非 ObjectPool。池对象的生命周期始终由 PooledPtr 或池本身管理。
 
 private:
     T* ptr_ = nullptr;

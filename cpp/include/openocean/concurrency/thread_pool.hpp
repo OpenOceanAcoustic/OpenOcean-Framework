@@ -289,12 +289,10 @@ auto ThreadPool::submit_impl(TaskKind kind, TaskPriority priority, F&& fn, Args&
     };
 
     if (!enqueue(kind, priority, std::move(wrapper))) {
-        // 入队失败 → future 带异常
-        try {
-            throw std::runtime_error("ThreadPool: task rejected");
-        } catch (...) {
-            return std::future<ReturnType>();  // 无效 future
-        }
+        // 入队失败（池满/关闭）→ 返回无效 future。
+        // 调用方应检查 future.valid() 或 try-catch future.get()。
+        // M06 将实现更细粒度的拒绝策略（BlockCaller/DiscardOldest/ThrowInCaller）。
+        return std::future<ReturnType>();  // 无效 future
     }
 
     return future;

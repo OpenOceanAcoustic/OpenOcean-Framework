@@ -173,16 +173,30 @@ public:
     /// 边界处理：
     ///   - release(nullptr) 安全忽略。
     ///   - 重复归还同一对象在 Debug 模式下 assert 触发。
-    void release(T* object) noexcept {
+    ///   - 对象重置失败（reset/构造抛异常）时，对象被 delete 而不放回池中。
+    ///
+    /// 注意：此方法不是 noexcept，因为 T 的 reset() / ~T() / new T() 可能抛异常。
+    void release(T* object) {
         if (object == nullptr) return;
 
         // 清理对象状态（调用 reset 钩子或重新构造）
-        if constexpr (has_reset_v<T>) {
-            object->reset();
-        } else {
-            // 通过重新构造来清理状态
-            object->~T();
-            new (object) T();
+        // 如果重置失败，delete 对象而非放回池中（保持池一致性）
+        try {
+            if constexpr (has_reset_v<T>) {
+                object->reset();
+            } else {
+                // 通过重新构造来清理状态
+                object->~T();
+                new (object) T();
+            }
+        } catch (...) {
+            // 对象状态已损坏，无法安全复用 → 直接释放
+            delete object;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                --stats_.current_in_use;
+            }
+            throw;  // 重新抛出，让调用方知晓
         }
 
         std::lock_guard<std::mutex> lock(mutex_);

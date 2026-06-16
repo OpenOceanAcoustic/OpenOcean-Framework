@@ -1,17 +1,15 @@
 #pragma once
 /// @file hash_builder.hpp
-/// @brief HashBuilder — 基于 xxHash 的增量哈希构建器。
+/// @brief HashBuilder — 基于 xxHash 的增量哈希构建器（跨平台语义可复现）。
 ///
 /// 后端：xxHash (https://github.com/Cyan4973/xxHash, BSD 协议)
-///   - 业界验证的哈希算法（Google/Redis/Facebook 使用）
-///   - >10 GB/s 吞吐，碰撞率 2^-64（单路）→ 2^-256（4 路并行）
-///   - header-only 模式（XXH_INLINE_ALL），零链接依赖
 ///
-/// 设计原则（来自基础设施设计评审 §11）：
+/// 设计原则（P0 修复后）：
 ///   - 4 路并行 XXH64 → 256 位摘要（用于缓存指纹）
 ///   - 增量更新：支持分批喂入数据
-///   - 字段顺序：由 FingerprintBuilder 层保证（JSON canonicalization）
-///   - 浮点摘要：直接摘要二进制表示
+///   - 跨平台可复现：整数/浮点以规范字节序喂入
+///   - update_canonical_u64(): 大端序（网络字节序）写入
+///   - update_canonical_f64(): 规范化双精度（+0.0/−0.0统一为正零，NaN统一为特定模式）
 
 #include "digest.hpp"
 
@@ -22,24 +20,12 @@
 namespace openocean {
 namespace hashing {
 
-/// @brief 基于 xxHash 的增量哈希构建器（4 路并行 XXH64 → 256 位）。
-///
-/// 使用方式：
-/// @code
-///   HashBuilder hb;
-///   hb.update("hello");
-///   hb.update(42);
-///   hb.update(buf, size);
-///   Digest d = hb.finalize();  // 256-bit
-/// @endcode
-///
-/// 线程安全：非线程安全（单线程使用）。
 class HashBuilder {
 public:
     HashBuilder();
     ~HashBuilder();
 
-    // 禁止拷贝（持有 xxHash 状态指针）
+    // 禁止拷贝
     HashBuilder(const HashBuilder&) = delete;
     HashBuilder& operator=(const HashBuilder&) = delete;
 
@@ -52,14 +38,14 @@ public:
         update(data.data(), data.size());
     }
 
-    /// @brief 喂入原始字节。
+    /// @brief 喂入原始字节（调用方保证跨平台一致性）。
     void update(const void* data, std::size_t size_bytes);
 
-    /// @brief 喂入整数值。
-    void update(std::uint64_t value);
+    /// @brief 喂入无符号64位整数（大端序，跨平台规范）。
+    void update_canonical_u64(std::uint64_t value);
 
-    /// @brief 喂入浮点值（直接摘要二进制表示）。
-    void update(double value);
+    /// @brief 喂入双精度浮点（规范化：+0.0/−0.0→正零，NaN→规范 NaN 模式）。
+    void update_canonical_f64(double value);
 
     /// @brief 完成构建，返回 256 位摘要。调用后自动重置。
     [[nodiscard]] Digest finalize();
@@ -68,13 +54,13 @@ public:
     void reset();
 
 private:
-    /// @brief 4 路 XXH64 状态指针（每路不同 seed）。
-    /// 使用 void* 避免在头文件暴露 xxHash 类型。
     void* states_[4];
     bool initialized_ = false;
 
-    /// @brief 初始化 4 路状态（延迟到首次 update 调用）。
     void ensure_initialized();
+
+    /// @brief 将 std::uint64_t 转换为大端序字节数组。
+    static void u64_to_be(std::uint64_t value, std::uint8_t out[8]);
 };
 
 }  // namespace hashing

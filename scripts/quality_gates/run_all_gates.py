@@ -51,6 +51,29 @@ PROJECT_ROOT = SCRIPT_DIR.parent.parent
 CPP_DIR = PROJECT_ROOT / "cpp"
 
 
+def find_build_dir() -> Optional[Path]:
+    """自动发现第一个已配置的构建目录。
+
+    CMake Presets 生成的构建目录在 cpp/build/<preset-name>/，
+    如 cpp/build/gcc-debug/。依次查找：
+      1. cpp/build/（无子目录的扁平构建）
+      2. cpp/build/*/CMakeCache.txt（preset 构建）
+    """
+    # 1. 检查扁平构建目录
+    flat_build = CPP_DIR / "build"
+    if (flat_build / "CMakeCache.txt").exists():
+        return flat_build
+
+    # 2. 扫描 preset 子目录
+    builds_root = CPP_DIR / "build"
+    if builds_root.is_dir():
+        for child in sorted(builds_root.iterdir()):
+            if child.is_dir() and (child / "CMakeCache.txt").exists():
+                return child
+
+    return None
+
+
 def run_gate(name: str, cmd: List[str], timeout: int = 120) -> Tuple[str, int, str]:
     """运行一个门禁检查。
     返回 (status, exit_code, output).
@@ -78,9 +101,8 @@ def gate_format_check(json_mode: bool = False) -> Tuple[str, int, str]:
     return run_gate("G1-Format", cmd, timeout=30)
 
 
-def gate_static_analysis(json_mode: bool = False) -> Tuple[str, int, str]:
+def gate_static_analysis(build_dir: Path, json_mode: bool = False) -> Tuple[str, int, str]:
     """G2: 静态分析。"""
-    build_dir = CPP_DIR / "build"
     cmd = [sys.executable, str(SCRIPT_DIR / "run_static_analysis.py"), "--cpp-dir", str(CPP_DIR), "--build-dir", str(build_dir)]
     if json_mode:
         cmd.append("--json")
@@ -95,11 +117,10 @@ def gate_boundary_check(json_mode: bool = False) -> Tuple[str, int, str]:
     return run_gate("G3-Boundary", cmd, timeout=30)
 
 
-def gate_build() -> Tuple[str, int, str]:
+def gate_build(build_dir: Path) -> Tuple[str, int, str]:
     """G4: 编译检查（cmake --build with Werror）。"""
-    build_dir = CPP_DIR / "build"
     if not (build_dir / "CMakeCache.txt").exists():
-        return "SKIP", 0, "build/ 未配置，请先运行 cmake 配置"
+        return "FAIL", 1, f"构建目录未配置: {build_dir} — 请先运行 cmake 配置（如 cmake --preset gcc-debug）"
 
     try:
         result = subprocess.run(
@@ -123,24 +144,25 @@ def gate_build() -> Tuple[str, int, str]:
         return "FAIL", 1, str(e)
 
 
-def gate_tests(include_stress: bool = False) -> Tuple[str, int, str]:
+def gate_tests(build_dir: Path, include_stress: bool = False) -> Tuple[str, int, str]:
     """G5: 单元测试。"""
-    build_dir = CPP_DIR / "build"
     if not (build_dir / "CTestTestfile.cmake").exists():
-        return "SKIP", 0, "测试未配置，请先运行 cmake 配置"
+        return "FAIL", 1, f"测试未配置: {build_dir} — 请先运行 cmake 配置"
 
     ctest_cmd = ["ctest", "--test-dir", str(build_dir), "--output-on-failure"]
 
     if not include_stress:
-        # 排除 stress 标签的测试
-        ctest_cmd.extend(["-E", "(stress)"])
+        # 按 CTest 标签排除 stress（-LE = label exclude，而非 -E name exclude）
+        ctest_cmd.extend(["-LE", "stress"])
 
     try:
         result = subprocess.run(ctest_cmd, capture_output=True, text=True, timeout=120)
         output = result.stdout.strip()
 
         if result.returncode == 0:
-            return "PASS", 0, output.split("\n")[-5:] if output else ""  # 最后 5 行摘要
+            # 返回字符串（不是 list），避免后续 output.split() 崩溃
+            lines = output.split("\n") if output else [""]
+            return "PASS", 0, "\n".join(lines[-5:])  # 最后 5 行摘要
         else:
             # 提取失败测试
             fail_lines = [l for l in output.split("\n") if "FAILED" in l or "***Failed" in l]
@@ -153,11 +175,11 @@ def gate_tests(include_stress: bool = False) -> Tuple[str, int, str]:
 
 def gate_sanitizer(sanitizer: str) -> Tuple[str, int, str]:
     """G6: Sanitizer 检查（ASan / UBSan）。"""
-    build_dir_name = f"build-{sanitizer.lower()}"
-    build_dir = CPP_DIR / build_dir_name
+    build_dir_name = f"gcc-{sanitizer.lower()}"
+    build_dir = CPP_DIR / "build" / build_dir_name
 
     if not (build_dir / "CMakeCache.txt").exists():
-        return "SKIP", 0, f"{build_dir_name}/ 未配置，请先运行 cmake --preset gcc-{sanitizer.lower()}"
+        return "FAIL", 1, f"{build_dir} 未配置 — 请先运行: cmake --preset gcc-{sanitizer.lower()}"
 
     try:
         build_result = subprocess.run(
@@ -184,14 +206,21 @@ def gate_sanitizer(sanitizer: str) -> Tuple[str, int, str]:
         return "FAIL", 1, str(e)
 
 
-def run_level(level: str, json_mode: bool = False) -> Dict[str, Any]:
+def run_level(level: str, json_mode: bool = False,
+              build_dir_override: Optional[Path] = None) -> Dict[str, Any]:
     """运行指定层级的全部门禁。"""
+    # 自动发现构建目录
+    build_dir = build_dir_override or find_build_dir()
+    if build_dir is None:
+        build_dir = CPP_DIR / "build"  # fallback for error messages
+
     results: Dict[str, Any] = {
         "meta": {
             "level": level,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "project": "OpenOcean",
             "cpp_dir": str(CPP_DIR),
+            "build_dir": str(build_dir),
         },
         "gates": {},
         "summary": {"total": 0, "pass": 0, "fail": 0, "skip": 0},
@@ -201,18 +230,18 @@ def run_level(level: str, json_mode: bool = False) -> Dict[str, Any]:
 
     # L0: 快速门禁
     if level in ("L0", "L1", "L2"):
-        gates.append(("G4-Build", "编译检查", lambda: gate_build()))
+        gates.append(("G4-Build", "编译检查", lambda bd=build_dir: gate_build(bd)))
         gates.append(("G3-Boundary", "架构边界", lambda: gate_boundary_check(json_mode)))
         gates.append(("G1-Format", "格式化检查", lambda: gate_format_check(json_mode)))
 
     # L1: 标准门禁
     if level in ("L1", "L2"):
-        gates.append(("G5-Tests", "单元测试", lambda: gate_tests(include_stress=False)))
+        gates.append(("G5-Tests", "单元测试", lambda bd=build_dir: gate_tests(bd, include_stress=False)))
 
     # L2: 全量门禁
     if level == "L2":
-        gates.append(("G2-StaticAnalysis", "静态分析", lambda: gate_static_analysis(json_mode)))
-        gates.append(("G5-Tests-Stress", "压力测试", lambda: gate_tests(include_stress=True)))
+        gates.append(("G2-StaticAnalysis", "静态分析", lambda bd=build_dir: gate_static_analysis(bd, json_mode)))
+        gates.append(("G5-Tests-Stress", "压力测试", lambda bd=build_dir: gate_tests(bd, include_stress=True)))
         gates.append(("G6-ASan", "AddressSanitizer", lambda: gate_sanitizer("ASan")))
         gates.append(("G6-UBSan", "UndefinedBehaviorSanitizer", lambda: gate_sanitizer("UBSan")))
 

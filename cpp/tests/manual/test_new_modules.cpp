@@ -206,15 +206,15 @@ static void test_scheduler() {
     auto ready = sched.take_ready_tasks();
     T(ready.size() == 1 && ready[0] == 1, "初始Ready: task1");
 
-    sched.mark_completed(1, true, nullptr);
+    sched.mark_completed(1, true);
     auto ready2 = sched.take_ready_tasks();
     T(ready2.size() == 1 && ready2[0] == 2, "task1完成→task2 Ready");
 
-    sched.mark_completed(2, true, nullptr);
+    sched.mark_completed(2, true);
     auto ready3 = sched.take_ready_tasks();
     T(ready3.size() == 1 && ready3[0] == 3, "task2完成→task3 Ready");
 
-    sched.mark_completed(3, true, nullptr);
+    sched.mark_completed(3, true);
     T(sched.all_done(), "全部完成");
 
     // 重置

@@ -62,7 +62,7 @@ def run_clang_tidy(cpp_dir: Path, build_dir: Path) -> Tuple[str, List[str], int]
     source_files = []
     for ext in [".cpp"]:
         for f in cpp_dir.rglob(f"*{ext}"):
-            rel = str(f.relative_to(cpp_dir))
+            rel = str(f.relative_to(cpp_dir)).replace("\\", "/")
             if not any(rel.startswith(p) for p in ("third-party/", "build/", "build-", "tests/")):
                 source_files.append(f)
 

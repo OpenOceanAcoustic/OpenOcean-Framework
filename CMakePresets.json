@@ -1,0 +1,134 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "gcc-debug",
+      "displayName": "GCC Debug",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
+        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
+      "name": "gcc-release",
+      "displayName": "GCC Release",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
+        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
+      "name": "gcc-ci",
+      "displayName": "GCC CI (Release + Werror + CompileDB)",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-ci",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
+        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
+      "name": "gcc-asan",
+      "displayName": "GCC Debug + AddressSanitizer",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
+        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_ENABLE_ASAN": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
+      "name": "gcc-ubsan",
+      "displayName": "GCC Debug + UndefinedBehaviorSanitizer",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-ubsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
+        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_ENABLE_UBSAN": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
+      "name": "gcc-coverage",
+      "displayName": "GCC Debug + Coverage",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-coverage",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
+        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_ENABLE_COVERAGE": "ON",
+        "OPENOCEAN_WERROR": "OFF"
+      }
+    },
+    {
+      "name": "msvc-debug",
+      "displayName": "MSVC Debug",
+      "generator": "Visual Studio 17 2022",
+      "binaryDir": "${sourceDir}/build/msvc-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "gcc-debug",    "configurePreset": "gcc-debug" },
+    { "name": "gcc-release",  "configurePreset": "gcc-release" },
+    { "name": "gcc-ci",       "configurePreset": "gcc-ci" },
+    { "name": "gcc-asan",     "configurePreset": "gcc-asan" },
+    { "name": "gcc-ubsan",    "configurePreset": "gcc-ubsan" },
+    { "name": "gcc-coverage", "configurePreset": "gcc-coverage" },
+    { "name": "msvc-debug",   "configurePreset": "msvc-debug" }
+  ],
+  "testPresets": [
+    {
+      "name": "gcc-debug",
+      "configurePreset": "gcc-debug",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "gcc-ci",
+      "configurePreset": "gcc-ci",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "gcc-asan",
+      "configurePreset": "gcc-asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "gcc-ubsan",
+      "configurePreset": "gcc-ubsan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "msvc-debug",
+      "configurePreset": "msvc-debug",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

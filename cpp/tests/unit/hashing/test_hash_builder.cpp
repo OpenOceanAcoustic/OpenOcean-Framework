@@ -57,10 +57,10 @@ TEST_CASE("HashBuilder: 增量更新与一次性更新一致", "[hashing]") {
     REQUIRE(d1 == d2);
 }
 
-TEST_CASE("HashBuilder: update(uint64_t) 正常", "[hashing]") {
+TEST_CASE("HashBuilder: update_canonical_u64 正常", "[hashing]") {
     auto hash = [](std::uint64_t v) {
         HashBuilder hb;
-        hb.update(v);
+        hb.update_canonical_u64(v);
         return hb.finalize();
     };
     REQUIRE(hash(0) == hash(0));
@@ -68,14 +68,15 @@ TEST_CASE("HashBuilder: update(uint64_t) 正常", "[hashing]") {
     REQUIRE(hash(0) != hash(1));
 }
 
-TEST_CASE("HashBuilder: update(double) 正常", "[hashing]") {
+TEST_CASE("HashBuilder: update_canonical_f64 正常", "[hashing]") {
     auto hash = [](double v) {
         HashBuilder hb;
-        hb.update(v);
+        hb.update_canonical_f64(v);
         return hb.finalize();
     };
     REQUIRE(hash(3.14) == hash(3.14));
     REQUIRE(hash(0.0) == hash(0.0));
+    REQUIRE(hash(-0.0) == hash(0.0));  // P0: −0.0 规范化为 +0.0
     REQUIRE(hash(1.0) != hash(2.0));
 }
 
@@ -113,8 +114,8 @@ TEST_CASE("HashBuilder: 多类型混合更新", "[hashing]") {
     auto mixed = []() {
         HashBuilder hb;
         hb.update(std::string_view("key"));
-        hb.update(static_cast<std::uint64_t>(42));
-        hb.update(3.14);
+        hb.update_canonical_u64(static_cast<std::uint64_t>(42));
+        hb.update_canonical_f64(3.14);
         return hb.finalize();
     };
 

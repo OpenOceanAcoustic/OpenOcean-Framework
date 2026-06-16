@@ -18,8 +18,8 @@ TEST_CASE("FingerprintBuilder: 空构建产生有效指纹", "[cache]") {
 TEST_CASE("FingerprintBuilder: 相同输入相同指纹", "[cache]") {
     auto build = []() {
         FingerprintBuilder fb;
-        fb.feed_input_param("frequency", 1000.0);
-        fb.feed_input_param("depth", 50.0);
+        fb.feed_param("frequency", 1000.0);
+        fb.feed_param("depth", 50.0);
         fb.feed_plugin_version("bellhop", "1.2.3");
         return fb.finalize();
     };
@@ -29,12 +29,12 @@ TEST_CASE("FingerprintBuilder: 相同输入相同指纹", "[cache]") {
 TEST_CASE("FingerprintBuilder: 不同参数不同指纹", "[cache]") {
     auto fp1 = []() {
         FingerprintBuilder fb;
-        fb.feed_input_param("freq", 1000.0);
+        fb.feed_param("freq", 1000.0);
         return fb.finalize();
     }();
     auto fp2 = []() {
         FingerprintBuilder fb;
-        fb.feed_input_param("freq", 2000.0);  // 不同值
+        fb.feed_param("freq", 2000.0);  // 不同值
         return fb.finalize();
     }();
     REQUIRE_FALSE(fp1 == fp2);
@@ -86,13 +86,13 @@ TEST_CASE("FingerprintBuilder: upstream digest 影响指纹", "[cache]") {
 
 TEST_CASE("FingerprintBuilder: 字符串和整数参数", "[cache]") {
     FingerprintBuilder fb1;
-    fb1.feed_input_param("mode", "coherent");
-    fb1.feed_input_param("nrays", static_cast<std::int64_t>(1000));
+    fb1.feed_param("mode", "coherent");
+    fb1.feed_param("nrays", static_cast<std::int64_t>(1000));
     auto fp1 = fb1.finalize();
 
     FingerprintBuilder fb2;
-    fb2.feed_input_param("mode", "coherent");
-    fb2.feed_input_param("nrays", static_cast<std::int64_t>(1000));
+    fb2.feed_param("mode", "coherent");
+    fb2.feed_param("nrays", static_cast<std::int64_t>(1000));
     auto fp2 = fb2.finalize();
 
     REQUIRE(fp1 == fp2);

@@ -37,8 +37,8 @@ def find_cpp_files(root: Path) -> List[Path]:
     files = []
     for ext in CPP_EXTENSIONS:
         for f in root.rglob(f"*{ext}"):
-            rel = str(f.relative_to(root))
-            # 排除第三方和构建目录
+            rel = str(f.relative_to(root)).replace("\\", "/")
+            # 排除第三方和构建目录（统一正斜杠比较，兼容 Windows 反斜杠）
             if any(rel.startswith(p) for p in ("third-party/", "build/", "build-", ".git/")):
                 continue
             files.append(f)

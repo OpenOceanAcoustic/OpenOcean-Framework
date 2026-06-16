@@ -52,7 +52,8 @@ public:
 
     /// @brief 创建临时文件并打开写入。
     /// @return Status::Ok() 成功，否则失败。
-    [[nodiscard]] Status open() noexcept;
+    /// 注意：非 noexcept，因内部可能分配临时路径字符串（std::bad_alloc）。
+    [[nodiscard]] Status open();
 
     /// @brief 写入数据到临时文件。
     /// @return Status::Ok() 成功。

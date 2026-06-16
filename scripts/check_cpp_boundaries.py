@@ -31,7 +31,7 @@ RULES = {
     "concurrency":   {"base"},
     "resource":      {"base"},
     "hashing":       {"base"},
-    "cache":         {"base", "hashing"},
+    "cache":         {"base", "hashing", "resource"},  # 需要 AtomicFileWriter
     "runtime":       {"base", "diagnostics", "logging", "memory",
                        "concurrency", "resource", "cache", "hashing"},
 }

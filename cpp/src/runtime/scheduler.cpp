@@ -1,5 +1,5 @@
 /// @file scheduler.cpp
-/// @brief Scheduler 的实现。
+/// @brief Scheduler 的实现 — 依赖计数法 + 失败传播 + 条件变量通知。
 
 #include "openocean/runtime/scheduler.hpp"
 
@@ -7,6 +7,10 @@
 
 namespace openocean {
 namespace runtime {
+
+// =============================================================================
+// 图构建
+// =============================================================================
 
 void Scheduler::register_task(TaskId id, const std::vector<TaskId>& dependencies) {
     std::unique_lock<std::mutex> lock(mutex_);
@@ -16,7 +20,7 @@ void Scheduler::register_task(TaskId id, const std::vector<TaskId>& dependencies
     info.remaining.store(static_cast<int>(dependencies.size()),
                          std::memory_order_release);
 
-    // 构建反向依赖边
+    // 构建反向依赖边（dep → 被谁依赖）
     for (auto dep_id : dependencies) {
         tasks_[dep_id].dependents.push_back(id);
     }
@@ -24,6 +28,7 @@ void Scheduler::register_task(TaskId id, const std::vector<TaskId>& dependencies
     // 如果无依赖，直接标记为 Ready
     if (dependencies.empty()) {
         ready_list_.push_back(id);
+        cv_.notify_one();
     }
 }
 
@@ -31,8 +36,13 @@ void Scheduler::clear() noexcept {
     std::unique_lock<std::mutex> lock(mutex_);
     tasks_.clear();
     ready_list_.clear();
+    cancelled_list_.clear();
     completed_count_.store(0, std::memory_order_release);
 }
+
+// =============================================================================
+// 调度接口
+// =============================================================================
 
 std::vector<TaskId> Scheduler::take_ready_tasks() {
     std::unique_lock<std::mutex> lock(mutex_);
@@ -41,7 +51,7 @@ std::vector<TaskId> Scheduler::take_ready_tasks() {
     return result;
 }
 
-void Scheduler::mark_completed(TaskId id, bool success, const ReadyCallback& on_ready) {
+void Scheduler::mark_completed(TaskId id, bool success) {
     std::unique_lock<std::mutex> lock(mutex_);
 
     auto it = tasks_.find(id);
@@ -51,10 +61,22 @@ void Scheduler::mark_completed(TaskId id, bool success, const ReadyCallback& on_
     it->second.failed = !success;
     completed_count_.fetch_add(1, std::memory_order_release);
 
-    // 失败传播：默认策略 — 不阻断下游。
-    // 完整策略见 M12 Control Flow（IfNode / ForEachNode 等处理）。
+    // -------------------------------------------------------------------------
+    // 失败传播：上游失败 → 下游递归取消
+    // 设计评审 §8 + §20.1: 上游失败不应让下游继续执行。
+    // -------------------------------------------------------------------------
+    if (!success) {
+        for (auto dep_id : it->second.dependents) {
+            cancel_downstream_locked(dep_id);
+        }
+        cv_.notify_one();
+        return;
+    }
 
-    // 遍历下游依赖，递减计数
+    // -------------------------------------------------------------------------
+    // 正常传播：递减下游依赖计数
+    // 当 remaining 降为 0 → 所有上游已完成 → 任务就绪。
+    // -------------------------------------------------------------------------
     for (auto dep_id : it->second.dependents) {
         auto dep_it = tasks_.find(dep_id);
         if (dep_it == tasks_.end()) continue;
@@ -64,40 +86,49 @@ void Scheduler::mark_completed(TaskId id, bool success, const ReadyCallback& on_
         if (prev == 1) {
             // 所有依赖已满足 → Ready
             ready_list_.push_back(dep_id);
-            // 通知 DAGExecutor（可在锁外调用）
-            if (on_ready) {
-                // 在锁外调用回调以避免死锁
-                auto cb = on_ready;
-                lock.unlock();
-                cb(dep_id);
-                lock.lock();
-            }
         }
     }
+
+    cv_.notify_one();
 }
 
-void Scheduler::mark_cancelled(TaskId id, const ReadyCallback& /*on_ready*/) {
-    std::unique_lock<std::mutex> lock(mutex_);
+// =============================================================================
+// 取消传播
+// =============================================================================
 
+void Scheduler::mark_cancelled(TaskId id) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    cancel_downstream_locked(id);
+}
+
+void Scheduler::cancel_downstream_locked(TaskId id) {
     auto it = tasks_.find(id);
     if (it == tasks_.end()) return;
+
+    // 已完成的（成功/失败）不再取消
+    if (it->second.completed) return;
 
     it->second.completed = true;
     it->second.failed = true;
     completed_count_.fetch_add(1, std::memory_order_release);
+    cancelled_list_.push_back(id);
 
-    // 取消传播：所有下游也标记为取消
+    // 递归取消下游
     for (auto dep_id : it->second.dependents) {
-        auto dep_it = tasks_.find(dep_id);
-        if (dep_it == tasks_.end() || dep_it->second.completed) continue;
-        dep_it->second.completed = true;
-        dep_it->second.failed = true;
-        completed_count_.fetch_add(1, std::memory_order_release);
-
-        // 递归取消（浅层：只取消直接下游）
-        // 深层取消需要 DAG 遍历，在 M12 中实现
+        cancel_downstream_locked(dep_id);
     }
 }
+
+std::vector<TaskId> Scheduler::take_cancelled_tasks() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    auto result = std::move(cancelled_list_);
+    cancelled_list_.clear();
+    return result;
+}
+
+// =============================================================================
+// 查询
+// =============================================================================
 
 std::size_t Scheduler::pending_count() const noexcept {
     return tasks_.size() - completed_count_.load(std::memory_order_acquire);
@@ -110,6 +141,13 @@ std::size_t Scheduler::ready_count() const noexcept {
 
 bool Scheduler::all_done() const noexcept {
     return pending_count() == 0;
+}
+
+bool Scheduler::wait_for_work(int timeout_ms) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    return cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this] {
+        return !ready_list_.empty() || !cancelled_list_.empty();
+    });
 }
 
 }  // namespace runtime

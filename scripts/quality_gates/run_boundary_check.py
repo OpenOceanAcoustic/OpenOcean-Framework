@@ -49,7 +49,7 @@ DEPENDENCY_RULES: Dict[str, Set[str]] = {
     "concurrency":   {"base"},
     "resource":      {"base"},
     "hashing":       {"base"},
-    "cache":         {"base", "hashing"},
+    "cache":         {"base", "hashing", "resource"},  # 需要 AtomicFileWriter（P0 校验和写入）
     "runtime":       {"base", "diagnostics", "logging", "memory",
                        "concurrency", "resource", "cache", "hashing"},
 }

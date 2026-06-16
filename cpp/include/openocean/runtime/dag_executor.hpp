@@ -7,7 +7,7 @@
 ///
 /// 设计原则（来自基础设施设计评审 §8 + §20）：
 ///   - Task 状态机：Pending → Ready → Running → Succeeded/Failed/Cancelled/SkippedByCache
-///   - 失败传播：上游失败 → 下游标记为 skipped
+///   - 失败传播：上游失败 → 下游递归取消（mark_cancelled）
 ///   - 缓存命中：SkippedByCache，仍记录 provenance
 ///   - 执行模型：仅执行 ExecutionPlan，不直接执行蓝图 Graph
 
@@ -57,9 +57,9 @@ struct ExecutionResult {
 /// @brief 执行编译后的 DAG 任务图。
 ///
 /// 基础设施层的 DAGExecutor 负责：
-///   - 依赖解析（计数法：每个 Task 记录剩余依赖数，为 0 时提交执行）
+///   - 依赖解析（通过 Scheduler 依赖计数法）
 ///   - 并行调度（通过 ThreadPool）
-///   - 失败传播（默认：上游失败 → 下游跳过）
+///   - 失败传播（上游失败 → 下游递归取消，计入 result.cancelled）
 ///   - 缓存集成（检查 CacheStore，命中则跳过）
 ///   - 事件流（通过 ExecutionEvent）
 ///
