@@ -157,7 +157,12 @@ public:
             stats_.peak_in_use = stats_.current_in_use;
         }
 
-        // 创建 PooledPtr，绑定归还回调
+        // 创建 PooledPtr，绑定归还回调。
+        // 合约：ObjectPool 必须比所有 PooledPtr 活得久。
+        // Deleter 捕获裸 this → 若池先析构则悬空。
+        // 保证：RunContext 持有 ObjectPool，PooledPtr 在任务回调内析构，
+        //       任务回调在 DAGExecutor::execute 返回前完成，
+        //       execute 返回前 RunContext 未销毁 → 安全。
         return PooledPtr<T>(raw, [this](T* ptr) {
             this->release(ptr);
         });

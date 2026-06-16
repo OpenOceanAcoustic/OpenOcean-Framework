@@ -9,7 +9,11 @@
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 
+#define XXH_INLINE_ALL
+#include "xxhash.h"
+
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -65,6 +69,19 @@ void FingerprintBuilder::feed_schema_version(const std::string& schema_name,
 
 void FingerprintBuilder::feed_upstream_digest(const hashing::Digest& upstream) {
     upstream_digests_.push_back(upstream);
+}
+
+void FingerprintBuilder::feed_environment(const std::string& key,
+                                           const std::string& value) {
+    environment_[key] = value;
+}
+
+void FingerprintBuilder::feed_binary_blob(const void* data, std::size_t size_bytes) {
+    // 使用 XXH64 快速摘要大块二进制，嵌入为 Digest
+    hashing::Digest blob_hash{};
+    auto h = XXH64(data, size_bytes, 0x42494E4152592100ULL);  // seed="BINARY!"
+    std::memcpy(blob_hash.bytes.data(), &h, sizeof(h));
+    binary_blobs_.push_back(blob_hash);
 }
 
 // ---------------------------------------------------------------------------
@@ -131,6 +148,23 @@ void FingerprintBuilder::feed_sorted_params(hashing::HashBuilder& builder) const
     // 4. 上游摘要（保持顺序）
     for (const auto& d : upstream_digests_) {
         builder.update(&kSepUpstream, 1);
+        builder.update(d.bytes.data(), d.bytes.size());
+    }
+
+    // 5. 环境摘要（按键排序）
+    static constexpr std::uint8_t kSepEnv = 0x06;
+    for (const auto& [key, val] : environment_) {
+        builder.update(&kSepEnv, 1);
+        builder.update(key.data(), key.size());
+        builder.update(&kSepAfterKey, 1);
+        builder.update(val.data(), val.size());
+        builder.update(&kSepAfterVal, 1);
+    }
+
+    // 6. 二进制块摘要
+    static constexpr std::uint8_t kSepBinary = 0x07;
+    for (const auto& d : binary_blobs_) {
+        builder.update(&kSepBinary, 1);
         builder.update(d.bytes.data(), d.bytes.size());
     }
 }

@@ -80,6 +80,13 @@ public:
     /// @brief 喂入上游输出的摘要。
     void feed_upstream_digest(const hashing::Digest& upstream);
 
+    /// @brief 喂入环境摘要键值对（如 OS/compiler/plugin 版本信息）。
+    /// 按键排序，确保跨环境可复现。
+    void feed_environment(const std::string& key, const std::string& value);
+
+    /// @brief 喂入大块二进制数据（数组/矩阵），使用 XXH64 快速摘要后嵌入。
+    void feed_binary_blob(const void* data, std::size_t size_bytes);
+
     /// @brief 完成构建。自动按 key 排序所有参数后计算指纹。
     [[nodiscard]] Fingerprint finalize();
 
@@ -110,6 +117,12 @@ private:
 
     // 上游摘要列表（保持插入顺序）
     std::vector<hashing::Digest> upstream_digests_;
+
+    // 环境摘要（按键排序）
+    std::map<std::string, std::string> environment_;
+
+    // 二进制块（用于数组/矩阵快速摘要，XXH64 后嵌入）
+    std::vector<hashing::Digest> binary_blobs_;
 
     /// @brief 将排序后的参数喂入 HashBuilder。
     void feed_sorted_params(hashing::HashBuilder& builder) const;

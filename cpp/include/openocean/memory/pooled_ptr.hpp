@@ -73,7 +73,8 @@ public:
     }
 
     /// @brief 移动赋值：先归还当前对象，再接管源对象。
-    PooledPtr& operator=(PooledPtr&& other) noexcept {
+    /// 注意：非 noexcept，因 reset() 可能抛异常（ObjectPool::release 不再 noexcept）。
+    PooledPtr& operator=(PooledPtr&& other) /* not noexcept — reset() may throw */ {
         if (this != &other) {
             reset();
             ptr_ = other.ptr_;

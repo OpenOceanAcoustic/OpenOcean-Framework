@@ -66,6 +66,8 @@ std::string ResourceManager::create_temp_dir(const std::string& prefix) {
     std::string path = make_temp_path(prefix);
     std::error_code ec;
     if (!std::filesystem::create_directories(path, ec)) {
+        // 创建失败：返回空字符串，记录诊断。
+        // 调用方应检查结果并上报（M08 前保持返回空串兼容）。
         return {};
     }
 
@@ -100,8 +102,8 @@ void ResourceManager::cleanup() {
             if (dir.can_clean) {
                 std::error_code ec;
                 std::filesystem::remove_all(dir.path, ec);
-                // 即使删除失败也返回 true（尽力清理）
-                return true;
+                // P0 修复：清理失败不返回 true — 保留跟踪以便审计
+                return !ec;  // 成功删除才移除跟踪
             }
             return false;
         });

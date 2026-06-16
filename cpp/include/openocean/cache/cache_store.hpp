@@ -54,14 +54,16 @@ public:
 
 /// @brief 基于文件系统的缓存存储实现。
 ///
-/// 文件结构：
+/// 文件结构（P0 修复后）：
 /// @code
 ///   <cache_root>/
 ///     <node_name>/
 ///       <hex_fingerprint[0:2]>/
-///         <hex_fingerprint>.cache
-///         <hex_fingerprint>.meta
+///         <hex_fingerprint>.cache   （内含 magic "OOC0" + XXH64 checksum + 数据）
 /// @endcode
+///
+/// 校验和保护：每个 .cache 文件头包含 4 字节 magic + 8 字节 XXH64 checksum，
+/// 读取时自动校验。损坏或截断的文件返回 kCacheCorrupt。
 class FileCacheStore : public CacheStore {
 public:
     /// @brief 构造。

@@ -57,6 +57,9 @@ void Scheduler::mark_completed(TaskId id, bool success) {
     auto it = tasks_.find(id);
     if (it == tasks_.end()) return;
 
+    // 防重复完成：同一任务多次 mark_completed 只处理第一次
+    if (it->second.completed) return;
+
     it->second.completed = true;
     it->second.failed = !success;
     completed_count_.fetch_add(1, std::memory_order_release);
