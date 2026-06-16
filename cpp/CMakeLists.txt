@@ -36,7 +36,13 @@ if(EXISTS "${CATCH2_DIR}/CMakeLists.txt")
                      EXCLUDE_FROM_ALL)
     message(STATUS "测试框架: Catch2 (本地构建)")
 else()
-    # 降级: FetchContent 联网拉取
+    # 降级: 根据 OPENOCEAN_ALLOW_NETWORK_DEPS 决定是否联网
+    if(NOT OPENOCEAN_ALLOW_NETWORK_DEPS)
+        message(FATAL_ERROR
+            "Catch2 未在 third-party/src/catch2/ 中找到，且 OPENOCEAN_ALLOW_NETWORK_DEPS=OFF。\n"
+            "请将 Catch2 v3 源码放入 cpp/third-party/src/catch2/，\n"
+            "或设置 -DOPENOCEAN_ALLOW_NETWORK_DEPS=ON 允许联网下载。")
+    endif()
     include(FetchContent)
     FetchContent_Declare(Catch2
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git
@@ -92,6 +98,9 @@ target_include_directories(openocean_core
 target_compile_features(openocean_core PUBLIC cxx_std_20)
 oo_apply_compiler_warnings(openocean_core)
 
+if(MINGW)
+    target_compile_definitions(mimalloc-static PRIVATE ERROR_COMMITMENT_MINIMUM=0)
+endif()
 if(OO_USE_MIMALLOC)
     target_link_libraries(openocean_core PUBLIC mimalloc-static)
     target_compile_definitions(openocean_core PUBLIC OPENOCEAN_USE_MIMALLOC)

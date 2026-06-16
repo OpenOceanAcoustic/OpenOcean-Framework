@@ -1,0 +1,95 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "gcc-debug",
+      "displayName": "GCC Debug",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_ENABLE_ASAN": "OFF",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
+      "name": "gcc-release",
+      "displayName": "GCC Release",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
+      "name": "gcc-asan",
+      "displayName": "GCC Debug + AddressSanitizer",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_ENABLE_ASAN": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
+      "name": "gcc-coverage",
+      "displayName": "GCC Debug + Coverage",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-coverage",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_ENABLE_COVERAGE": "ON",
+        "OPENOCEAN_WERROR": "OFF"
+      }
+    },
+    {
+      "name": "msvc-debug",
+      "displayName": "MSVC Debug",
+      "generator": "Visual Studio 17 2022",
+      "binaryDir": "${sourceDir}/build/msvc-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "gcc-debug",   "configurePreset": "gcc-debug" },
+    { "name": "gcc-release", "configurePreset": "gcc-release" },
+    { "name": "gcc-asan",    "configurePreset": "gcc-asan" },
+    { "name": "gcc-coverage","configurePreset": "gcc-coverage" },
+    { "name": "msvc-debug",  "configurePreset": "msvc-debug" }
+  ],
+  "testPresets": [
+    {
+      "name": "gcc-debug",
+      "configurePreset": "gcc-debug",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "gcc-asan",
+      "configurePreset": "gcc-asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "msvc-debug",
+      "configurePreset": "msvc-debug",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

@@ -7,6 +7,7 @@
 ///   field_path 和 suggestion 字段，用于精确定位问题和给出修复建议。
 
 #include "severity.hpp"
+#include "openocean/base/status.hpp"
 
 #include <string>
 
@@ -61,6 +62,25 @@ struct Diagnostic {
         d.message  = std::move(message);
         return d;
     }
+
+    /// @brief 从 Status 转换（绑定 RunId/NodeId/PinId）。
+    /// 用于 Runtime 失败时生成可追溯到 UI 的诊断消息。
+    [[nodiscard]] static Diagnostic from_status(const Status& s,
+                                                  const std::string& run_id = "",
+                                                  const std::string& node_id = "",
+                                                  const std::string& pin_id = "") noexcept {
+        Diagnostic d;
+        d.severity = s.ok() ? Severity::kInfo : Severity::kError;
+        d.code     = std::string(to_string(s.code()));
+        d.message  = s.message();
+        d.run_id   = run_id;
+        d.node_id  = node_id;
+        d.pin_id   = pin_id;
+        return d;
+    }
+
+    /// @brief 统一错误分类（用户/模型/系统/取消/内部）。
+    [[nodiscard]] ErrorCategory category() const noexcept;
 };
 
 }  // namespace diagnostics

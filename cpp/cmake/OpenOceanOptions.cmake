@@ -24,3 +24,9 @@ option(OPENOCEAN_ENABLE_COVERAGE "启用代码覆盖率插桩（仅 GCC/Clang）
 
 # --- 严格编译 ---
 option(OPENOCEAN_WERROR "将编译警告视为错误" ON)
+
+# --- 联网依赖 ---
+option(OPENOCEAN_ALLOW_NETWORK_DEPS "允许 CMake 配置时联网下载依赖（默认禁止）" OFF)
+
+# --- 压力测试 ---
+option(OPENOCEAN_BUILD_STRESS_TESTS "构建压力测试（默认关闭，CI 可选开启）" OFF)

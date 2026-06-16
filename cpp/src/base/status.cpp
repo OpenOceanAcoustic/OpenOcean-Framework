@@ -70,4 +70,34 @@ Status Error::to_status() const noexcept {
     return Status::Error(code, message);
 }
 
+ErrorCategory categorize(ErrorCode code) noexcept {
+    switch (code) {
+    case ErrorCode::kOk: return ErrorCategory::kNone;
+    case ErrorCode::kInvalidArgument:
+    case ErrorCode::kFieldMissing:
+    case ErrorCode::kTypeMismatch:
+    case ErrorCode::kSchemaViolation:
+    case ErrorCode::kUnitMismatch:
+    case ErrorCode::kPinTypeMismatch:
+        return ErrorCategory::kUser;
+    case ErrorCode::kPluginError:
+    case ErrorCode::kPluginNotFound:
+    case ErrorCode::kPluginVersionMismatch:
+    case ErrorCode::kTaskFailed:
+    case ErrorCode::kCapabilityMissing:
+        return ErrorCategory::kModel;
+    case ErrorCode::kIoError:
+    case ErrorCode::kFileNotFound:
+    case ErrorCode::kPermissionDenied:
+    case ErrorCode::kTimeout:
+    case ErrorCode::kResourceExhausted:
+    case ErrorCode::kCacheCorrupt:
+        return ErrorCategory::kSystem;
+    case ErrorCode::kCancelled:
+        return ErrorCategory::kCancelled;
+    default:
+        return ErrorCategory::kInternal;
+    }
+}
+
 }  // namespace openocean

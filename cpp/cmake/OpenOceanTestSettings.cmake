@@ -38,18 +38,13 @@ macro(oo_add_test name)
 endmacro()
 
 # -----------------------------------------------------------------------------
-# 自动发现并注册 cpp/tests/ 下所有 .cpp 测试文件
+# 自动发现 unit/ 目录测试（manual/ 不自动注册）
 # -----------------------------------------------------------------------------
 file(GLOB_RECURSE OO_TEST_SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/*.cpp"
 )
 
 foreach(test_src ${OO_TEST_SOURCES})
     get_filename_component(test_name ${test_src} NAME_WE)
-    if(test_name STREQUAL "all_tests"
-       OR test_name STREQUAL "manual_verify"
-       OR test_name STREQUAL "test_new_modules")
-        continue()
-    endif()
     oo_add_test(${test_name} ${test_src})
 endforeach()

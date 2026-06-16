@@ -94,4 +94,21 @@ public:
     [[nodiscard]] Status to_status() const noexcept;
 };
 
+// =============================================================================
+// ErrorCategory — 统一错误分类（用户/模型/系统/取消/内部）
+//   用于 Diagnostic、Report、RunSnapshot 聚合展示
+// =============================================================================
+
+enum class ErrorCategory : std::uint8_t {
+    kNone     = 0,  ///< 成功 / 无错误
+    kUser     = 1,  ///< 用户输入错误（参数/配置/类型不匹配）
+    kModel    = 2,  ///< 模型/插件执行错误
+    kSystem   = 3,  ///< 系统资源错误（IO/内存/超时）
+    kCancelled = 4, ///< 操作被取消
+    kInternal = 5,  ///< 框架内部错误（不应发生）
+};
+
+/// @brief 根据 ErrorCode 推断错误分类。
+[[nodiscard]] ErrorCategory categorize(ErrorCode code) noexcept;
+
 }  // namespace openocean

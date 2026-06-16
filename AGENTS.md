@@ -1,56 +1,95 @@
-# OpenOcean Framework Agent Guide
+# OpenOcean Framework Agent Contract
 
-This repository is the implementation workspace for the OpenOcean Framework.
-The adjacent documentation repository is:
+This file is the baseline contract for agents working in this repository. It
+defines durable project rules: how to read context, how to keep changes scoped,
+how to protect public contracts, and how to validate work.
+
+Task-specific instructions belong in the active AI conversation. Treat those
+instructions as an additional constraint layer on top of this file.
+
+## Constraint Order
+
+When instructions overlap, follow the most specific applicable rule in this
+order:
+
+1. User instructions in the current AI conversation.
+2. Task, issue, or work-package requirements from the documentation repository.
+3. This `AGENTS.md` baseline contract.
+4. Existing code style and local implementation patterns.
+
+Conversation instructions may narrow scope, add temporary quality gates, name
+files to avoid, or define a one-off implementation strategy. They should not be
+copied into this file unless they are meant to become long-lived project rules.
+
+## External Context
+
+The companion documentation repository is:
 
 `E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs`
 
-Agents must read the relevant execution plan and work package before changing
-code. For C++ work, start with the current post-review execution plan and the
-current C++ agent work package in the docs repository.
+Before changing implementation code, inspect the relevant execution plan,
+module work package, design note, or acceptance criteria in that repository.
 
 Useful lookup commands:
 
 ```powershell
 rg --files E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs
-rg "M00|CMake|Quality Gate" E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs
+rg "CMake|Quality Gate|acceptance|M00|C\+\+" E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs
 ```
 
-## Current Scope
+If documentation and implementation disagree, do not silently choose one. State
+the mismatch, make the smallest justified change, and preserve observable
+contracts unless the task explicitly requires a contract change.
 
-The C++ module is the core implementation path. Python is optional worker
-infrastructure and must not become a required in-process dependency for the
-core runtime. UI work is downstream of stable schema, graph, compiler, and
-runtime contracts.
+## Repository Boundaries
 
-## Repository Layout
-
-- `cpp/include/openocean`: public C++ API headers only.
-- `cpp/src`: internal C++ implementation files.
-- `cpp/tests`: unit, integration, and smoke tests.
-- `cpp/cmake`: CMake options, compiler settings, and test registration.
+- `CMakeLists.txt`: root project entry point and root quality-gate anchor.
+- `cpp/CMakeLists.txt`: C++ module build graph.
+- `cpp/include/openocean`: public C++ API and stable contracts.
+- `cpp/src`: C++ implementation details.
+- `cpp/tests`: automated and manual C++ validation.
+- `cpp/cmake`: CMake options, compiler settings, dependencies, and test setup.
 - `cpp/third-party`: vendored dependencies.
-- `examples`, `scripts`, `ui`: non-core supporting areas.
+- `examples`, `scripts`, `ui`: supporting or downstream areas.
 
-Do not let plugins include files from `cpp/src`. Public contracts must live
-under `cpp/include/openocean`.
+Public contracts belong under `cpp/include/openocean`. Internal implementation
+details belong under `cpp/src` or an explicitly internal include location.
+Downstream code must not depend on private implementation files.
 
-## Required Workflow
+## Working Rules
 
-1. Read the target module document before editing.
-2. Check upstream dependencies and use only test/example mocks when upstream
-   implementation is not available.
-3. Keep changes inside the declared module boundary unless a dependency fix is
-   required.
-4. Add or update focused tests for core logic and failure paths.
-5. Update CMake targets when files or tests are added.
-6. Run the relevant configure, build, and test commands.
-7. Report changed files, tests, validation commands, uncovered risks, and
-   whether human review is needed.
+1. Read the relevant docs before editing.
+2. Inspect existing code before designing new abstractions.
+3. Keep changes inside the requested module unless a dependency fix is required.
+4. Prefer existing patterns, helpers, and build conventions.
+5. Add abstractions only when they remove real complexity or match a local
+   pattern.
+6. Add or update tests when behavior changes.
+7. Keep generated files, build outputs, and unrelated churn out of commits.
+8. Report validation performed and remaining risks.
 
-## Quality Gates
+Do not revert user changes or unrelated local work. If unrelated files are
+dirty, leave them alone.
 
-The documented M00 acceptance commands are:
+## Contract Protection
+
+The following areas are high-sensitivity contracts. Changes require explicit
+task justification and focused tests:
+
+- Public C++ API and ABI boundaries.
+- Schema, graph, and node contracts.
+- Pin type validation.
+- Cache fingerprint, digest, and persistence semantics.
+- Runtime execution, scheduling, cancellation, and snapshot semantics.
+- Resource ownership, cleanup, and failure behavior.
+- Plugin and downstream integration boundaries.
+
+Do not bypass validation to make a failing workflow pass. Fix the caller, the
+contract, or the implementation with tests.
+
+## Build And Test Gates
+
+Use root-level commands as the default acceptance path:
 
 ```powershell
 cmake -S . -B build
@@ -58,30 +97,49 @@ cmake --build build
 ctest --test-dir build
 ```
 
-Until the root CMake entry point exists, use the C++ subproject command only as
-a diagnostic fallback:
+For multi-configuration generators such as Visual Studio, pass the built
+configuration when running tests:
 
 ```powershell
-cmake -S cpp -B build_cpp
-cmake --build build_cpp
-ctest --test-dir build_cpp
+ctest --test-dir build -C Debug --output-on-failure
 ```
 
-The root-level commands remain the project acceptance gate.
+Subdirectory builds may be used for diagnosis, but they do not replace the root
+quality gate unless the user explicitly narrows the task.
 
-## Guardrails
+## C++ Rules
 
-- Do not delete archived documentation or work-package directories.
-- Do not change C ABI, schema, pin type, cache fingerprint, or RunSnapshot
-  contracts without explicit tests and review.
-- Do not bypass schema and pin type validation.
-- Do not hide cross-module logic in a generic utility area.
-- Do not submit core logic without tests.
-- Do not add network dependency fetching when a vendored dependency is already
-  present.
-- Keep generated build output out of commits.
+- Use C++20 unless a task explicitly changes the standard.
+- Keep MSVC, Clang, and GCC portability in mind where the build supports them.
+- Keep source and documentation encoded as UTF-8.
+- Fix encoding or mojibake problems before layering logic changes on top.
+- Tests should include the headers they use directly.
+- Prefer vendored dependencies already present in `cpp/third-party`.
+- Do not introduce network dependency fetching into normal configure/build
+  paths without explicit approval.
 
-## Encoding
+## Review And Reporting
 
-Use UTF-8 for source and documentation. On Windows/MSVC, ensure C++ files with
-non-ASCII comments compile cleanly under the configured warning policy.
+For implementation work, final reports should include:
+
+- What changed.
+- Which commands were run.
+- Whether configure, build, and tests passed.
+- Any tests not run and why.
+- Remaining risks or follow-up work.
+
+For review work, report findings first, ordered by severity, with file and line
+references where available. Separate confirmed defects from assumptions.
+
+## Updating This Contract
+
+Update this file only for stable rules that should apply to future tasks. Do
+not record temporary debugging notes, one-off workarounds, or task-specific
+preferences here. Put those in the current AI conversation instead.
+
+When a new durable rule is added, keep it:
+
+- General enough to apply beyond one task.
+- Short enough for future agents to actually read.
+- Compatible with the existing documentation repository.
+- Focused on behavior, boundaries, and validation rather than personal style.
