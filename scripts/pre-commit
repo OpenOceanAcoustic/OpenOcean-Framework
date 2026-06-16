@@ -1,0 +1,140 @@
+#!/bin/bash
+# =============================================================================
+# OpenOcean Git Pre-commit Hook — L0 快速门禁
+#
+# 在每次 git commit 前自动运行：
+#   1. clang-format 格式化检查（仅检查暂存区 .hpp/.cpp 文件）
+#   2. 架构边界检查
+#   3. 编译检查（cmake --build）
+#
+# 安装方式:
+#   cp scripts/pre-commit .git/hooks/pre-commit
+#   chmod +x .git/hooks/pre-commit
+#
+# 跳过门禁（紧急情况）:
+#   git commit --no-verify -m "..."
+# =============================================================================
+
+set -euo pipefail
+
+# 颜色
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+GATE_DIR="$REPO_ROOT/scripts/quality_gates"
+CPP_DIR="$REPO_ROOT/cpp"
+
+echo ""
+echo -e "${GREEN}╔══════════════════════════════════════════════════╗${NC}"
+echo -e "${GREEN}║     OpenOcean Pre-commit 门禁 (L0)               ║${NC}"
+echo -e "${GREEN}╚══════════════════════════════════════════════════╝${NC}"
+echo ""
+
+PASS_COUNT=0
+FAIL_COUNT=0
+
+# ------------------------------------------------------------------
+# 1. clang-format — 仅检查暂存区 .hpp/.cpp 文件
+# ------------------------------------------------------------------
+echo -e "${YELLOW}[1/3] 代码格式化检查 (clang-format)...${NC}"
+
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(hpp|cpp|h|cc)$' || true)
+
+if [ -z "$STAGED_FILES" ]; then
+    echo "  ✅ 无 C++ 文件变更，跳过"
+    PASS_COUNT=$((PASS_COUNT + 1))
+else
+    CLANG_FORMAT=""
+    for cf in clang-format clang-format.exe clang-format-18 clang-format-17; do
+        if command -v "$cf" > /dev/null 2>&1; then
+            CLANG_FORMAT="$cf"
+            break
+        fi
+    done
+
+    if [ -z "$CLANG_FORMAT" ]; then
+        echo -e "  ${YELLOW}⚠️  clang-format 未安装，跳过${NC}"
+        PASS_COUNT=$((PASS_COUNT + 1))
+    else
+        FORMAT_ERRORS=0
+        for f in $STAGED_FILES; do
+            filepath="$REPO_ROOT/$f"
+            if [ -f "$filepath" ]; then
+                if ! "$CLANG_FORMAT" -style=file --dry-run --Werror "$filepath" > /dev/null 2>&1; then
+                    echo -e "  ${RED}❌ $f${NC}"
+                    FORMAT_ERRORS=$((FORMAT_ERRORS + 1))
+                fi
+            fi
+        done
+
+        if [ $FORMAT_ERRORS -eq 0 ]; then
+            echo "  ✅ 全部通过"
+            PASS_COUNT=$((PASS_COUNT + 1))
+        else
+            echo -e "  ${RED}${FORMAT_ERRORS} 个文件格式不符${NC}"
+            echo "  修复: clang-format -style=file -i <file>"
+            echo "  或: python scripts/quality_gates/run_format_check.py --fix"
+            FAIL_COUNT=$((FAIL_COUNT + 1))
+        fi
+    fi
+fi
+
+# ------------------------------------------------------------------
+# 2. 架构边界检查
+# ------------------------------------------------------------------
+echo -e "${YELLOW}[2/3] 架构边界检查...${NC}"
+
+if python3 "$GATE_DIR/run_boundary_check.py" --cpp-dir "$CPP_DIR" > /dev/null 2>&1; then
+    echo "  ✅ 边界检查通过"
+    PASS_COUNT=$((PASS_COUNT + 1))
+else
+    echo -e "  ${RED}❌ 架构边界违规${NC}"
+    python3 "$GATE_DIR/run_boundary_check.py" --cpp-dir "$CPP_DIR" 2>&1 | head -20
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+# ------------------------------------------------------------------
+# 3. 编译检查（使用已有 build 目录）
+# ------------------------------------------------------------------
+echo -e "${YELLOW}[3/3] 编译检查 (cmake --build)...${NC}"
+
+BUILD_DIR="$CPP_DIR/build"
+if [ -f "$BUILD_DIR/CMakeCache.txt" ]; then
+    # 仅编译变更影响的 target（简化：编译全部 openocean_core）
+    if cmake --build "$BUILD_DIR" --target openocean_core -j$(nproc 2>/dev/null || echo 4) > /tmp/oo_precommit_build.log 2>&1; then
+        echo "  ✅ 编译通过"
+        PASS_COUNT=$((PASS_COUNT + 1))
+    else
+        echo -e "  ${RED}❌ 编译失败${NC}"
+        grep -E "error:" /tmp/oo_precommit_build.log | head -10
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+    fi
+else
+    echo -e "  ${YELLOW}⚠️  build/ 未配置，跳过${NC}"
+    echo "  提示: cmake --preset gcc-debug"
+    PASS_COUNT=$((PASS_COUNT + 1))
+fi
+
+# ------------------------------------------------------------------
+# 汇总
+# ------------------------------------------------------------------
+echo ""
+echo -e "${GREEN}──────────────────────────────────────────────────${NC}"
+TOTAL=$((PASS_COUNT + FAIL_COUNT))
+if [ $FAIL_COUNT -eq 0 ]; then
+    echo -e "${GREEN}  ✅ 门禁全部通过 ($PASS_COUNT/$TOTAL) — 允许提交${NC}"
+    echo -e "${GREEN}──────────────────────────────────────────────────${NC}"
+    echo ""
+    exit 0
+else
+    echo -e "${RED}  ❌ $FAIL_COUNT 个门禁未通过 — 提交被阻止${NC}"
+    echo -e "${RED}──────────────────────────────────────────────────${NC}"
+    echo ""
+    echo "  跳过门禁（不推荐）: git commit --no-verify -m \"...\""
+    echo ""
+    exit 1
+fi

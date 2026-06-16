@@ -10,20 +10,21 @@
 #include <iostream>
 #if __has_include(<format>)
 #include <format>
-#define formatv std::format
+#define OO_FORMAT ::std::format
 #else
 #include <sstream>
 namespace {
-    inline std::string formatv(const char* fmt) { return fmt; }
+    inline std::string oo_format(const char* fmt) { return fmt; }
     template<typename T>
-    std::string formatv(const char* fmt, const T& a1) {
+    std::string oo_format(const char* fmt, const T& a1) {
         std::ostringstream oss; oss << a1; return oss.str();
     }
     template<typename T1, typename T2>
-    std::string formatv(const char* fmt, const T1& a1, const T2& a2) {
+    std::string oo_format(const char* fmt, const T1& a1, const T2& a2) {
         std::ostringstream oss; oss << a1 << a2; return oss.str();
     }
 }
+#define OO_FORMAT oo_format
 #endif
 
 namespace openocean {
@@ -61,12 +62,12 @@ void ConsoleSink::write(const LogEvent& event) {
     }
 
     // C++20 std::format 构建日志行
-    auto line = formatv("{} [{}]", format_time(event.timestamp), level_str);
-    if (!event.run_id.empty())  line += formatv(" [{}]", event.run_id);
-    if (!event.node_id.empty()) line += formatv(" [{}]", event.node_id);
-    line += formatv(" {}", event.message);
+    auto line = OO_FORMAT("{} [{}]", format_time(event.timestamp), level_str);
+    if (!event.run_id.empty())  line += OO_FORMAT(" [{}]", event.run_id);
+    if (!event.node_id.empty()) line += OO_FORMAT(" [{}]", event.node_id);
+    line += OO_FORMAT(" {}", event.message);
     if (!event.source_file.empty()) {
-        line += formatv("  ({}:{})", event.source_file, event.source_line);
+        line += OO_FORMAT("  ({}:{})", event.source_file, event.source_line);
     }
     line += '\n';
 
@@ -97,7 +98,7 @@ FileSink::~FileSink() = default;
 
 void FileSink::write(const LogEvent& event) {
     if (!impl_->file.is_open()) return;
-    impl_->file << formatv("{} [{}] {}",
+    impl_->file << OO_FORMAT("{} [{}] {}",
         format_time(event.timestamp), event.run_id, event.message) << '\n';
 }
 

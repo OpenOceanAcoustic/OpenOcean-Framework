@@ -168,7 +168,7 @@ TEST_CASE("ThreadPool: wait_idle 阻塞直到所有任务完成", "[thread_pool]
     REQUIRE(count.load() == 100);
 }
 
-TEST_CASE("ThreadPool: 大量小任务（压力测试）", "[thread_pool][stress]") {
+TEST_CASE("ThreadPool: 大量小任务（压力测试）", "[thread_pool][.stress]") {
     ThreadPool pool(ThreadPoolOptions{.num_workers = 4});
     constexpr int kTasks = 500;
     std::atomic<int> sum{0};

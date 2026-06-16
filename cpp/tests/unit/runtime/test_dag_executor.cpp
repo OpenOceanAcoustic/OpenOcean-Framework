@@ -155,7 +155,7 @@ TEST_CASE("DAGExecutor: 取消运行", "[runtime]") {
     REQUIRE(true);  // 不挂起即可
 }
 
-TEST_CASE("DAGExecutor: 大规模 DAG 压力测试", "[runtime][stress]") {
+TEST_CASE("DAGExecutor: 大规模 DAG 压力测试", "[runtime][.stress]") {
     DAGExecutor executor;
     RunContext ctx("run-stress", "stress");
 

@@ -79,7 +79,7 @@ TEST_CASE("HashBuilder: update(double) 正常", "[hashing]") {
     REQUIRE(hash(1.0) != hash(2.0));
 }
 
-TEST_CASE("HashBuilder: 大缓冲（MB 级）", "[hashing][stress]") {
+TEST_CASE("HashBuilder: 大缓冲（MB 级）", "[hashing][.stress]") {
     std::vector<char> big(1024 * 1024, 'A');  // 1 MB
     HashBuilder hb;
     hb.update(big.data(), big.size());

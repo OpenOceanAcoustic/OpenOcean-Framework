@@ -1,0 +1,61 @@
+# =============================================================================
+# OpenOcean 项目级 clang-tidy 静态分析配置
+#
+# 使用方式：
+#   cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+#   clang-tidy -p build <source.cpp>
+#   或使用 scripts/quality_gates/run_static_analysis.py 批量运行
+#
+# 检查策略：
+#   - 开启 clang-diagnostic-* (全部诊断)
+#   - 开启 bugprone-* (全部缺陷检测)
+#   - 选择性开启 modernize-* (不过度现代化，保持可读性)
+#   - 选择性开启 performance-* (性能相关)
+#   - 开启 portability-* (跨平台)
+#   - 不开启 readability-* (过于激进，与 -Werror 重叠)
+#   - 不开启 cppcoreguidelines-* (规则过多，M09 后按需打开)
+#   - 不开启 misc-* (噪音大)
+# =============================================================================
+
+Checks: >
+  -*,
+  clang-diagnostic-*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  modernize-use-override,
+  modernize-use-nullptr,
+  modernize-make-shared,
+  modernize-make-unique,
+  modernize-use-emplace,
+  modernize-use-noexcept,
+  modernize-use-bool-literals,
+  performance-*,
+  -performance-avoid-endl,
+  portability-*,
+  cert-*,
+  -cert-err58-cpp
+
+# -----------------------------------------------------------------------------
+# 检查选项
+# -----------------------------------------------------------------------------
+WarningsAsErrors: "*"
+
+HeaderFilterRegex: "^openocean/(base|concurrency|memory|resource|diagnostics|logging|hashing|cache|runtime)/"
+
+# 排除 third-party 和 tests 目录
+SystemHeaders: false
+
+CheckOptions:
+  # bugprone 宽松策略
+  - key: bugprone-argument-comment.StrictMode
+    value: 0
+  # modernize 配置
+  - key: modernize-use-override.FinalVirtualBaseclass
+    value: 0
+  # performance 配置
+  - key: performance-move-const-arg.CheckTriviallyCopyableMove
+    value: 0
+  # cert 配置
+  - key: cert-dcl16-c.NewSuffixes
+    value: "L;LL;U;LU;LLU"

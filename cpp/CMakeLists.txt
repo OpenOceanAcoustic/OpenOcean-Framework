@@ -53,16 +53,26 @@ endif()
 
 # -----------------------------------------------------------------------------
 # header-only 第三方库（无编译，仅 include 路径）
+#
 #   路径映射：
 #     third-party/include/eigen    → #include <Eigen/Core>
 #     third-party/include/nlohmann → #include <nlohmann/json.hpp>
-#     third-party/include/pybind11 → #include <pybind11/pybind11.h>
+#     third-party/include/xxhash   → #include <xxhash.h>
+#
+#   设计决策（P1 修复）：
+#     pybind11 不放入 PUBLIC include，因为 Python 是可选 Worker，不应通过
+#     openocean_core 公开暴露。pybind11 保留在 third-party/include/pybind11，
+#     供 M09+ Python Worker 层通过 PRIVATE include 按需使用。
 # -----------------------------------------------------------------------------
-set(OO_HEADERONLY_INCLUDES
+set(OO_PUBLIC_HEADERONLY_INCLUDES
     "${OO_3RD_INC}/eigen"
     "${OO_3RD_INC}/nlohmann"
-    "${OO_3RD_INC}/pybind11"
     "${OO_3RD_INC}/xxhash"
+)
+
+# Python Worker 依赖（仅 M09+ 使用时链接，不作为 core PUBLIC）
+set(OO_PYTHON_INCLUDES
+    "${OO_3RD_INC}/pybind11"
 )
 
 # -----------------------------------------------------------------------------
@@ -92,7 +102,7 @@ add_library(openocean_core STATIC)
 target_include_directories(openocean_core
     PUBLIC
         "${OO_ROOT}/include"
-        ${OO_HEADERONLY_INCLUDES}
+        ${OO_PUBLIC_HEADERONLY_INCLUDES}
 )
 
 target_compile_features(openocean_core PUBLIC cxx_std_20)

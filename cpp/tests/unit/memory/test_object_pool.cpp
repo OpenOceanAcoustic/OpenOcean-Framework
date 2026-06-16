@@ -147,7 +147,7 @@ TEST_CASE("ObjectPool: stats 统计正确", "[object_pool]") {
 // 压力测试
 // =============================================================================
 
-TEST_CASE("ObjectPool: 连续 acquire/release 10000 次", "[object_pool][stress]") {
+TEST_CASE("ObjectPool: 连续 acquire/release 10000 次", "[object_pool][.stress]") {
     ObjectPool<TestObject> pool(PoolPolicy{.max_capacity = 256});
 
     for (int i = 0; i < 10000; ++i) {

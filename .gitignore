@@ -1,3 +1,61 @@
+# =============================================================================
+# OpenOcean .gitignore
+# =============================================================================
+
+# --- 构建产物 ---
+build*/
 build/
 build_cpp/
+cmake-build-*/
+out/
+
+# --- IDE ---
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.sln.docstates
+*.code-workspace
+
+# --- 编译产物 ---
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+
+# --- 代码覆盖率 ---
+*.gcda
+*.gcno
+*.gcov
+coverage.info
+coverage_report/
+
+# --- 门禁报告 ---
+gate_report.json
+quality_gate_report*.json
+/tmp/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+*~
+
+# --- 第三方库（本地化，不跟踪源码）---
+# 取消注释以下行如果希望排除 third-party
+# cpp/third-party/include/
+# cpp/third-party/src/
+
+# --- 其他 ---
 *.gitkeep

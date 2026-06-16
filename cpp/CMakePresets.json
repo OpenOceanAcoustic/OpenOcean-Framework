@@ -4,6 +4,7 @@
     {
       "name": "gcc-debug",
       "displayName": "GCC Debug",
+      "description": "本地开发调试 — Debug + Werror + Tests",
       "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-debug",
       "cacheVariables": {
@@ -18,6 +19,7 @@
     {
       "name": "gcc-release",
       "displayName": "GCC Release",
+      "description": "本地release构建 — Release + Werror + Tests",
       "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-release",
       "cacheVariables": {
@@ -29,8 +31,24 @@
       }
     },
     {
+      "name": "gcc-ci",
+      "displayName": "GCC CI (Release + Werror + CompileDB)",
+      "description": "CI 标准门禁 — Release + Werror + Tests + compile_commands.json",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-ci",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
       "name": "gcc-asan",
       "displayName": "GCC Debug + AddressSanitizer",
+      "description": "运行时内存错误检测 — Debug + ASan + Werror + Tests",
       "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-asan",
       "cacheVariables": {
@@ -43,8 +61,24 @@
       }
     },
     {
+      "name": "gcc-ubsan",
+      "displayName": "GCC Debug + UndefinedBehaviorSanitizer",
+      "description": "运行时未定义行为检测 — Debug + UBSan + Werror + Tests",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build/gcc-ubsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "OPENOCEAN_BUILD_TESTS": "ON",
+        "OPENOCEAN_ENABLE_UBSAN": "ON",
+        "OPENOCEAN_WERROR": "ON"
+      }
+    },
+    {
       "name": "gcc-coverage",
       "displayName": "GCC Debug + Coverage",
+      "description": "代码覆盖率插桩 — Debug + Coverage + Tests",
       "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-coverage",
       "cacheVariables": {
@@ -59,6 +93,7 @@
     {
       "name": "msvc-debug",
       "displayName": "MSVC Debug",
+      "description": "Windows MSVC 本地开发 — Debug + Werror + Tests",
       "generator": "Visual Studio 17 2022",
       "binaryDir": "${sourceDir}/build/msvc-debug",
       "cacheVariables": {
@@ -69,11 +104,13 @@
     }
   ],
   "buildPresets": [
-    { "name": "gcc-debug",   "configurePreset": "gcc-debug" },
-    { "name": "gcc-release", "configurePreset": "gcc-release" },
-    { "name": "gcc-asan",    "configurePreset": "gcc-asan" },
-    { "name": "gcc-coverage","configurePreset": "gcc-coverage" },
-    { "name": "msvc-debug",  "configurePreset": "msvc-debug" }
+    { "name": "gcc-debug",    "configurePreset": "gcc-debug" },
+    { "name": "gcc-release",  "configurePreset": "gcc-release" },
+    { "name": "gcc-ci",       "configurePreset": "gcc-ci" },
+    { "name": "gcc-asan",     "configurePreset": "gcc-asan" },
+    { "name": "gcc-ubsan",    "configurePreset": "gcc-ubsan" },
+    { "name": "gcc-coverage", "configurePreset": "gcc-coverage" },
+    { "name": "msvc-debug",   "configurePreset": "msvc-debug" }
   ],
   "testPresets": [
     {
@@ -82,8 +119,18 @@
       "output": { "outputOnFailure": true }
     },
     {
+      "name": "gcc-ci",
+      "configurePreset": "gcc-ci",
+      "output": { "outputOnFailure": true }
+    },
+    {
       "name": "gcc-asan",
       "configurePreset": "gcc-asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "gcc-ubsan",
+      "configurePreset": "gcc-ubsan",
       "output": { "outputOnFailure": true }
     },
     {

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """
-架构边界检查：禁止 infrastructure 层反向依赖 runtime/plugin/ui。
+架构边界检查（旧版入口，已增强）。
+→ 请使用新版: python scripts/quality_gates/run_boundary_check.py
+
 设计评审 §15 规定的依赖方向:
   base <- diagnostics <- logging
   base <- memory / concurrency / resource / cache
@@ -8,6 +10,8 @@
   runtime -> memory / concurrency / resource / cache / diagnostics
 
 禁止: memory、concurrency、base 反向依赖 Runtime、Plugin 或 UI。
+
+新版增加: 循环依赖检测、文件/目录/宏命名检查。
 
 用法: python scripts/check_cpp_boundaries.py [cpp_dir]
 """
