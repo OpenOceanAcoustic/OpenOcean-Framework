@@ -1,0 +1,87 @@
+#pragma once
+/// @file tensor.hpp
+/// @brief Tensor — N 维数组 + 元数据（M01，Bridge 模式）。
+///
+/// 设计原则：
+///   - TensorBase ABC：维度无关接口，支持多态视图（TensorView）。
+///   - TensorStorage：64 字节对齐的连续内存管理（RAII + MoveOnly）。
+///   - TensorPolicy：行/列主序、边界检查、对齐控制。
+///
+/// 设计模式：Bridge (TensorBase+TensorStorage) + Strategy (TensorPolicy)
+
+#include "openocean/core/unit/unit.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace openocean {
+namespace core {
+
+enum class TensorDType : std::uint8_t { kFloat64 = 0, kInt64 = 1 };
+
+/// @brief Tensor 行为策略（遵循 M00 Policy Struct 模式）。
+struct TensorPolicy {
+    enum class MemoryLayout : std::uint8_t { kRowMajor = 0, kColumnMajor = 1 };
+    enum class BoundsCheck : std::uint8_t { kStrict = 0, kRelease = 1 };
+    MemoryLayout layout    = MemoryLayout::kRowMajor;
+    BoundsCheck  bounds    = BoundsCheck::kStrict;
+    std::size_t  alignment = 64;
+};
+
+/// @brief N 维数组 + 元数据。
+class Tensor {
+public:
+    Tensor() noexcept = default;
+
+    /// @brief 构造指定 shape+dtype+unit+coord_frame 的张量。
+    Tensor(std::vector<std::size_t> shape, TensorDType dtype,
+           Unit unit = Unit::dimensionless(),
+           std::string coordinate_frame = "",
+           TensorPolicy policy = TensorPolicy{});
+
+    // ---- 元数据 ----
+    [[nodiscard]] const std::vector<std::size_t>& shape() const noexcept { return shape_; }
+    [[nodiscard]] std::size_t ndim() const noexcept { return shape_.size(); }
+    [[nodiscard]] std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] TensorDType dtype() const noexcept { return dtype_; }
+    [[nodiscard]] const Unit& unit() const noexcept { return unit_; }
+    [[nodiscard]] const std::string& coordinate_frame() const noexcept { return coord_frame_; }
+    [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
+
+    // ---- 数据访问 ----
+    [[nodiscard]] double* float64_data() noexcept;
+    [[nodiscard]] const double* float64_data() const noexcept;
+    [[nodiscard]] std::int64_t* int64_data() noexcept;
+    [[nodiscard]] const std::int64_t* int64_data() const noexcept;
+
+    // ---- 索引（行主序） ----
+    [[nodiscard]] std::size_t index_to_offset(const std::vector<std::size_t>& indices) const noexcept;
+
+    // ---- 拷贝 ----
+    bool copy_from(std::span<const double> src) noexcept;
+    bool copy_from(std::span<const std::int64_t> src) noexcept;
+
+    // ---- 比较 ----
+    [[nodiscard]] bool operator==(const Tensor& rhs) const noexcept;
+    [[nodiscard]] bool operator!=(const Tensor& rhs) const noexcept { return !(*this == rhs); }
+
+    // ---- 序列化 ----
+    [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] static Tensor from_json(std::string_view json) noexcept;
+
+private:
+    std::vector<std::size_t> shape_;
+    std::size_t size_ = 0;
+    TensorDType dtype_ = TensorDType::kFloat64;
+    Unit unit_;
+    std::string coord_frame_;
+    TensorPolicy policy_;
+    std::vector<std::uint8_t> data_;
+};
+
+}  // namespace core
+}  // namespace openocean

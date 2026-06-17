@@ -1,0 +1,159 @@
+/// @file unit.cpp — Unit + UnitRegistry 实现（M01）。
+#include "openocean/core/unit/unit.hpp"
+#include "openocean/core/unit/unit_registry.hpp"
+#include "openocean/base/result.hpp"
+
+#include <cmath>
+#include <limits>
+#include <mutex>
+#include <sstream>
+
+namespace openocean { namespace core {
+
+// ---- Unit 工厂 ----
+Unit Unit::meters_per_second() noexcept { return custom(1, 0, -1, 0, 0); }
+Unit Unit::hertz() noexcept { return custom(0, 0, -1, 0, 0); }
+Unit Unit::kilohertz() noexcept { return custom(0, 0, -1, 0, 0, 3); }
+Unit Unit::pascals() noexcept { return custom(-1, 1, -2, 0, 0); }
+Unit Unit::micropascals() noexcept { return custom(-1, 1, -2, 0, 0, -6); }
+Unit Unit::decibels() noexcept { return Unit{}; }
+Unit Unit::degrees() noexcept { return Unit{}; }
+Unit Unit::meters_per_second_squared() noexcept { return custom(1, 0, -2, 0, 0); }
+Unit Unit::kg_per_cubic_meter() noexcept { return custom(-3, 1, 0, 0, 0); }
+Unit Unit::watts_per_square_meter() noexcept { return custom(0, 1, -3, 0, 0); }
+Unit Unit::nepers_per_meter() noexcept { return custom(-1, 0, 0, 0, 0); }
+
+std::size_t Unit::hash() const noexcept {
+    std::size_t h = 0;
+    auto mix = [&h](std::int8_t v) {
+        h ^= static_cast<std::size_t>(static_cast<unsigned char>(v)) + 0x9e3779b9 + (h << 6) + (h >> 2);
+    };
+    mix(meter_); mix(kg_); mix(second_); mix(ampere_); mix(kelvin_); mix(scale_factor_);
+    return h;
+}
+
+bool Unit::operator==(const Unit& rhs) const noexcept {
+    return meter_ == rhs.meter_ && kg_ == rhs.kg_ && second_ == rhs.second_
+        && ampere_ == rhs.ampere_ && kelvin_ == rhs.kelvin_
+        && scale_factor_ == rhs.scale_factor_;
+}
+
+Unit Unit::operator*(const Unit& rhs) const noexcept {
+    return custom(
+        static_cast<int>(meter_)  + static_cast<int>(rhs.meter_),
+        static_cast<int>(kg_)     + static_cast<int>(rhs.kg_),
+        static_cast<int>(second_) + static_cast<int>(rhs.second_),
+        static_cast<int>(ampere_) + static_cast<int>(rhs.ampere_),
+        static_cast<int>(kelvin_) + static_cast<int>(rhs.kelvin_),
+        static_cast<int>(scale_factor_) + static_cast<int>(rhs.scale_factor_));
+}
+
+Unit Unit::operator/(const Unit& rhs) const noexcept {
+    return custom(
+        static_cast<int>(meter_)  - static_cast<int>(rhs.meter_),
+        static_cast<int>(kg_)     - static_cast<int>(rhs.kg_),
+        static_cast<int>(second_) - static_cast<int>(rhs.second_),
+        static_cast<int>(ampere_) - static_cast<int>(rhs.ampere_),
+        static_cast<int>(kelvin_) - static_cast<int>(rhs.kelvin_),
+        static_cast<int>(scale_factor_) - static_cast<int>(rhs.scale_factor_));
+}
+
+double Unit::conversion_factor_to(const Unit& target) const noexcept {
+    if (meter_ != target.meter_ || kg_ != target.kg_ || second_ != target.second_
+        || ampere_ != target.ampere_ || kelvin_ != target.kelvin_)
+        return std::numeric_limits<double>::quiet_NaN();
+    return std::pow(10.0, static_cast<double>(static_cast<int>(scale_factor_) - static_cast<int>(target.scale_factor_)));
+}
+
+std::string Unit::to_string() const {
+    if (*this == meters_per_second()) return "m/s";
+    if (*this == hertz()) return "Hz";
+    if (*this == kilohertz()) return "kHz";
+    if (*this == pascals()) return "Pa";
+    if (*this == micropascals()) return "\xce\xbcPa";  // μPa UTF-8
+    if (*this == decibels()) return "dB";
+    if (*this == degrees()) return "deg";
+    if (*this == meters()) return "m";
+    if (*this == seconds()) return "s";
+    if (is_dimensionless() && scale_factor_ == 0) return "(dimensionless)";
+    std::ostringstream oss;
+    int sf = static_cast<int>(scale_factor_);
+    if (sf != 0) oss << "10^" << sf << "*";
+    if (meter_  != 0) oss << "m^"  << static_cast<int>(meter_);
+    if (kg_     != 0) oss << "kg^" << static_cast<int>(kg_);
+    if (second_ != 0) oss << "s^"  << static_cast<int>(second_);
+    return oss.str();
+}
+
+Unit Unit::from_string(std::string_view str) noexcept {
+    if (str == "m/s")   return meters_per_second();
+    if (str == "Hz")    return hertz();
+    if (str == "kHz")   return kilohertz();
+    if (str == "Pa")    return pascals();
+    if (str == "uPa" || str == "\xce\xbcPa") return micropascals();
+    if (str == "dB")    return decibels();
+    if (str == "deg")   return degrees();
+    if (str == "m/s^2") return meters_per_second_squared();
+    if (str == "kg/m^3") return kg_per_cubic_meter();
+    if (str == "m")     return meters();
+    if (str == "s")     return seconds();
+    if (str == "kg")    return kilograms();
+    return dimensionless();
+}
+
+// ---- UnitRegistry ----
+void UnitRegistry::register_unit(std::string_view name, Unit unit, std::string_view /*symbol*/) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    name_to_unit_[std::string(name)] = unit;
+    unit_to_name_[unit] = name;
+}
+
+Result<Unit> UnitRegistry::from_string(std::string_view name) const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = name_to_unit_.find(name);
+    if (it != name_to_unit_.end()) return Result<Unit>::Ok(it->second);
+    return Result<Unit>::Error(ErrorCode::kInvalidArgument,
+        std::string("Unknown unit: ") + std::string(name));
+}
+
+std::string_view UnitRegistry::to_string(const Unit& unit) const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = unit_to_name_.find(unit);
+    return (it != unit_to_name_.end()) ? std::string_view(it->second) : "(unknown)";
+}
+
+const UnitRegistry& UnitRegistry::si() noexcept {
+    static UnitRegistry si_reg;
+    static bool init = false;
+    if (!init) {
+        si_reg.register_unit("m", Unit::meters());
+        si_reg.register_unit("s", Unit::seconds());
+        si_reg.register_unit("kg", Unit::kilograms());
+        si_reg.register_unit("A", Unit::amperes());
+        si_reg.register_unit("K", Unit::kelvin());
+        init = true;
+    }
+    return si_reg;
+}
+
+const UnitRegistry& UnitRegistry::acoustics() noexcept {
+    static UnitRegistry ac;
+    static bool init = false;
+    if (!init) {
+        ac.register_unit("m/s", Unit::meters_per_second());
+        ac.register_unit("Hz", Unit::hertz());
+        ac.register_unit("kHz", Unit::kilohertz());
+        ac.register_unit("Pa", Unit::pascals());
+        ac.register_unit("\xce\xbcPa", Unit::micropascals());
+        ac.register_unit("dB", Unit::decibels());
+        ac.register_unit("deg", Unit::degrees());
+        ac.register_unit("m/s^2", Unit::meters_per_second_squared());
+        ac.register_unit("kg/m^3", Unit::kg_per_cubic_meter());
+        ac.register_unit("W/m^2", Unit::watts_per_square_meter());
+        ac.register_unit("Np/m", Unit::nepers_per_meter());
+        init = true;
+    }
+    return ac;
+}
+
+}} // namespace
