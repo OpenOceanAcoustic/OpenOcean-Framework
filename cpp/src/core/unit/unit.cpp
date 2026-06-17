@@ -1,4 +1,4 @@
-/// @file unit.cpp — Unit + UnitRegistry 实现（M01）。
+/// @file unit.cpp — Unit + UnitRegistry 实现（M01，P0 修复）。
 #include "openocean/core/unit/unit.hpp"
 #include "openocean/core/unit/unit_registry.hpp"
 #include "openocean/base/result.hpp"
@@ -10,18 +10,18 @@
 
 namespace openocean { namespace core {
 
-// ---- Unit 工厂 ----
-Unit Unit::meters_per_second() noexcept { return custom(1, 0, -1, 0, 0); }
-Unit Unit::hertz() noexcept { return custom(0, 0, -1, 0, 0); }
-Unit Unit::kilohertz() noexcept { return custom(0, 0, -1, 0, 0, 3); }
-Unit Unit::pascals() noexcept { return custom(-1, 1, -2, 0, 0); }
-Unit Unit::micropascals() noexcept { return custom(-1, 1, -2, 0, 0, -6); }
-Unit Unit::decibels() noexcept { return Unit{}; }
-Unit Unit::degrees() noexcept { return Unit{}; }
-Unit Unit::meters_per_second_squared() noexcept { return custom(1, 0, -2, 0, 0); }
-Unit Unit::kg_per_cubic_meter() noexcept { return custom(-3, 1, 0, 0, 0); }
-Unit Unit::watts_per_square_meter() noexcept { return custom(0, 1, -3, 0, 0); }
-Unit Unit::nepers_per_meter() noexcept { return custom(-1, 0, 0, 0, 0); }
+// ---- 工厂（带语义标签的 P0 修复） ----
+Unit Unit::meters_per_second() noexcept            { return custom(1, 0, -1, 0, 0); }
+Unit Unit::hertz() noexcept                         { return custom(0, 0, -1, 0, 0); }
+Unit Unit::kilohertz() noexcept                      { return custom(0, 0, -1, 0, 0, 3); }
+Unit Unit::pascals() noexcept                        { return custom(-1, 1, -2, 0, 0); }
+Unit Unit::micropascals() noexcept                   { return custom(-1, 1, -2, 0, 0, -6); }
+Unit Unit::decibels() noexcept                       { return custom(0, 0, 0, 0, 0, 0, UnitSemantic::kDecibel); }
+Unit Unit::degrees() noexcept                        { return custom(0, 0, 0, 0, 0, 0, UnitSemantic::kDegree); }
+Unit Unit::meters_per_second_squared() noexcept      { return custom(1, 0, -2, 0, 0); }
+Unit Unit::kg_per_cubic_meter() noexcept             { return custom(-3, 1, 0, 0, 0); }
+Unit Unit::watts_per_square_meter() noexcept         { return custom(0, 1, -3, 0, 0); }
+Unit Unit::nepers_per_meter() noexcept               { return custom(-1, 0, 0, 0, 0, 0, UnitSemantic::kNeper); }
 
 std::size_t Unit::hash() const noexcept {
     std::size_t h = 0;
@@ -29,13 +29,8 @@ std::size_t Unit::hash() const noexcept {
         h ^= static_cast<std::size_t>(static_cast<unsigned char>(v)) + 0x9e3779b9 + (h << 6) + (h >> 2);
     };
     mix(meter_); mix(kg_); mix(second_); mix(ampere_); mix(kelvin_); mix(scale_factor_);
+    mix(static_cast<std::int8_t>(semantic_));
     return h;
-}
-
-bool Unit::operator==(const Unit& rhs) const noexcept {
-    return meter_ == rhs.meter_ && kg_ == rhs.kg_ && second_ == rhs.second_
-        && ampere_ == rhs.ampere_ && kelvin_ == rhs.kelvin_
-        && scale_factor_ == rhs.scale_factor_;
 }
 
 Unit Unit::operator*(const Unit& rhs) const noexcept {
@@ -59,10 +54,13 @@ Unit Unit::operator/(const Unit& rhs) const noexcept {
 }
 
 double Unit::conversion_factor_to(const Unit& target) const noexcept {
+    // 语义标签不同 → 不可转换
+    if (semantic_ != target.semantic_) return std::numeric_limits<double>::quiet_NaN();
     if (meter_ != target.meter_ || kg_ != target.kg_ || second_ != target.second_
         || ampere_ != target.ampere_ || kelvin_ != target.kelvin_)
         return std::numeric_limits<double>::quiet_NaN();
-    return std::pow(10.0, static_cast<double>(static_cast<int>(scale_factor_) - static_cast<int>(target.scale_factor_)));
+    return std::pow(10.0, static_cast<double>(
+        static_cast<int>(scale_factor_) - static_cast<int>(target.scale_factor_)));
 }
 
 std::string Unit::to_string() const {
@@ -70,12 +68,13 @@ std::string Unit::to_string() const {
     if (*this == hertz()) return "Hz";
     if (*this == kilohertz()) return "kHz";
     if (*this == pascals()) return "Pa";
-    if (*this == micropascals()) return "\xce\xbcPa";  // μPa UTF-8
+    if (*this == micropascals()) return "uPa";
     if (*this == decibels()) return "dB";
     if (*this == degrees()) return "deg";
     if (*this == meters()) return "m";
     if (*this == seconds()) return "s";
-    if (is_dimensionless() && scale_factor_ == 0) return "(dimensionless)";
+    if (*this == nepers_per_meter()) return "Np/m";
+    if (*this == dimensionless()) return "(dimensionless)";
     std::ostringstream oss;
     int sf = static_cast<int>(scale_factor_);
     if (sf != 0) oss << "10^" << sf << "*";
@@ -90,11 +89,12 @@ Unit Unit::from_string(std::string_view str) noexcept {
     if (str == "Hz")    return hertz();
     if (str == "kHz")   return kilohertz();
     if (str == "Pa")    return pascals();
-    if (str == "uPa" || str == "\xce\xbcPa") return micropascals();
+    if (str == "uPa")   return micropascals();
     if (str == "dB")    return decibels();
     if (str == "deg")   return degrees();
     if (str == "m/s^2") return meters_per_second_squared();
     if (str == "kg/m^3") return kg_per_cubic_meter();
+    if (str == "Np/m")  return nepers_per_meter();
     if (str == "m")     return meters();
     if (str == "s")     return seconds();
     if (str == "kg")    return kilograms();
@@ -141,12 +141,9 @@ const UnitRegistry& UnitRegistry::acoustics() noexcept {
     static bool init = false;
     if (!init) {
         ac.register_unit("m/s", Unit::meters_per_second());
-        ac.register_unit("Hz", Unit::hertz());
-        ac.register_unit("kHz", Unit::kilohertz());
-        ac.register_unit("Pa", Unit::pascals());
-        ac.register_unit("\xce\xbcPa", Unit::micropascals());
-        ac.register_unit("dB", Unit::decibels());
-        ac.register_unit("deg", Unit::degrees());
+        ac.register_unit("Hz", Unit::hertz()); ac.register_unit("kHz", Unit::kilohertz());
+        ac.register_unit("Pa", Unit::pascals()); ac.register_unit("uPa", Unit::micropascals());
+        ac.register_unit("dB", Unit::decibels()); ac.register_unit("deg", Unit::degrees());
         ac.register_unit("m/s^2", Unit::meters_per_second_squared());
         ac.register_unit("kg/m^3", Unit::kg_per_cubic_meter());
         ac.register_unit("W/m^2", Unit::watts_per_square_meter());

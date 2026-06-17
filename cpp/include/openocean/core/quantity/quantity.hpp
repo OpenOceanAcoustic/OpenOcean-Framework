@@ -13,6 +13,8 @@
 #include "openocean/base/result.hpp"
 
 #include <cmath>
+#include <limits>
+#include <sstream>
 #include <string>
 
 namespace openocean {
@@ -56,10 +58,23 @@ public:
     }
     [[nodiscard]] bool operator!=(const BasicQuantity& rhs) const noexcept { return !(*this == rhs); }
 
-    // ---- 序列化 ----
-    [[nodiscard]] std::string to_string() const;
-    [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static BasicQuantity from_json(std::string_view json) noexcept;
+    // ---- 序列化（P0 修复：模板定义在头文件） ----
+    [[nodiscard]] std::string to_string() const {
+        std::ostringstream oss; oss << value_ << " " << unit_.to_string(); return oss.str();
+    }
+    [[nodiscard]] std::string to_json() const {
+        std::ostringstream oss;
+        oss << "{\"value\":" << value_ << ",\"unit\":\"" << unit_.to_string() << "\"}";
+        return oss.str();
+    }
+    [[nodiscard]] static BasicQuantity from_json(std::string_view json) noexcept {
+        auto vp = json.find("\"value\":"); if (vp == std::string_view::npos) return {};
+        auto up = json.find("\"unit\":\"");
+        double v = 0.0; try { v = std::stod(std::string(json.substr(vp + 8))); } catch (...) { return {}; }
+        std::string unit_str;
+        if (up != std::string_view::npos) { auto ue = json.find("\"", up + 8); if (ue != std::string_view::npos) unit_str = std::string(json.substr(up + 8, ue - up - 8)); }
+        return BasicQuantity{v, Unit::from_string(unit_str)};
+    }
 
     // ---- 工厂 ----
     [[nodiscard]] static BasicQuantity meters(double v) noexcept { return {v, Unit::meters()}; }

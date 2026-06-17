@@ -71,6 +71,15 @@ Downstream code must not depend on private implementation files.
 Do not revert user changes or unrelated local work. If unrelated files are
 dirty, leave them alone.
 
+## Commit Message Rules
+
+Feature implementation commits must start with the affected milestone module
+prefix, such as `M01 feat: add core datatypes` or `M06 fix: propagate
+cancellation`. For cross-module feature work, list the affected modules first,
+such as `M01/M02 feat: wire schema-backed values`. Use `M00` for scaffold and
+quality-gate work, and reserve non-module prefixes such as `docs:` or `chore:`
+for changes that do not implement product behavior.
+
 ## Contract Protection
 
 The following areas are high-sensitivity contracts. Changes require explicit

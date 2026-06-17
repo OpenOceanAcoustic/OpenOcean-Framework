@@ -32,12 +32,11 @@ struct TensorPolicy {
     std::size_t  alignment = 64;
 };
 
-/// @brief N 维数组 + 元数据。
+/// @brief N 维数组 + 元数据（P1 修复：对齐分配）。
 class Tensor {
 public:
     Tensor() noexcept = default;
 
-    /// @brief 构造指定 shape+dtype+unit+coord_frame 的张量。
     Tensor(std::vector<std::size_t> shape, TensorDType dtype,
            Unit unit = Unit::dimensionless(),
            std::string coordinate_frame = "",
@@ -69,18 +68,21 @@ public:
     [[nodiscard]] bool operator==(const Tensor& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const Tensor& rhs) const noexcept { return !(*this == rhs); }
 
-    // ---- 序列化 ----
+    // ---- 序列化（P0 修复：完整 round-trip） ----
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static Tensor from_json(std::string_view json) noexcept;
 
 private:
+    static void* aligned_alloc(std::size_t size, std::size_t alignment);
+    static void aligned_free(void* ptr) noexcept;
+
     std::vector<std::size_t> shape_;
     std::size_t size_ = 0;
     TensorDType dtype_ = TensorDType::kFloat64;
     Unit unit_;
     std::string coord_frame_;
     TensorPolicy policy_;
-    std::vector<std::uint8_t> data_;
+    std::unique_ptr<std::uint8_t[], decltype(&aligned_free)> data_{nullptr, aligned_free};
 };
 
 }  // namespace core

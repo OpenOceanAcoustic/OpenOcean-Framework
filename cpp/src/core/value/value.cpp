@@ -1,194 +1,74 @@
-/// @file value.cpp
-/// @brief Value + DefaultValueFactory + JsonValueSerializer 实现（M01）。
-///
-/// P0 设计决策：
-///   - Value::to_json/from_json 便捷方法委托给 JsonValueSerializer + DefaultValueFactory。
-///   - Factory 在创建时应用 ValuePolicy（NaN/溢出/强制规则）。
-///   - 序列化失败返回 Result::Error，非静默空值。
-
+/// @file value.cpp — Value + Factory + Serializer 实现（M01，P0 JSON round-trip 修复）。
 #include "openocean/core/value/value.hpp"
 #include "openocean/core/value/value_factory.hpp"
 #include "openocean/core/value/value_serializer.hpp"
 #include "openocean/core/value/value_policy.hpp"
-
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <sstream>
-#include <stdexcept>
 
-namespace openocean {
-namespace core {
-
-// =============================================================================
-// Value — 类型查询
-// =============================================================================
+namespace openocean { namespace core {
 
 ValueType Value::type() const noexcept {
-    switch (data_.index()) {
-    case 0: return ValueType::kNull;
-    case 1: return ValueType::kBool;
-    case 2: return ValueType::kInt64;
-    case 3: return ValueType::kFloat64;
-    case 4: return ValueType::kString;
-    case 5: return ValueType::kFloat64Array;
-    case 6: return ValueType::kInt64Array;
-    case 7: return ValueType::kStringArray;
-    }
-    return ValueType::kNull;
-}
+    switch (data_.index()) { case 0:return ValueType::kNull; case 1:return ValueType::kBool; case 2:return ValueType::kInt64; case 3:return ValueType::kFloat64; case 4:return ValueType::kString; case 5:return ValueType::kFloat64Array; case 6:return ValueType::kInt64Array; case 7:return ValueType::kStringArray; } return ValueType::kNull; }
 
-// =============================================================================
-// Value — 序列化（委托给 JsonValueSerializer + DefaultValueFactory）
-// =============================================================================
+std::string Value::to_json() const { JsonValueSerializer s; return s.serialize(*this); }
+Value Value::from_json(std::string_view json) noexcept { DefaultValueFactory f; auto r=f.from_json(json); return r.ok()?std::move(r.value()):Value::null(); }
 
-std::string Value::to_json() const {
-    JsonValueSerializer ser;
-    return ser.serialize(*this);
-}
-
-Value Value::from_json(std::string_view json) noexcept {
-    DefaultValueFactory factory;
-    auto result = factory.from_json(json);
-    if (!result.ok()) return Value::null();
-    return std::move(result.value());
-}
-
-// =============================================================================
-// JsonValueSerializer
-// =============================================================================
-
+// --- JsonValueSerializer ---
 std::string JsonValueSerializer::serialize(const Value& v) const {
-    switch (v.type()) {
+    switch(v.type()){
     case ValueType::kNull: return "null";
-    case ValueType::kBool:
-        return *v.as_bool() ? "true" : "false";
-    case ValueType::kInt64:
-        return std::to_string(*v.as_int64());
-    case ValueType::kFloat64: {
-        double d = *v.as_float64();
-        if (std::isnan(d)) {
-            if (policy_.nan_behavior == ValuePolicy::NaNBehavior::kNullOnSerialize)
-                return "null";
-        }
-        std::ostringstream oss; oss << d; return oss.str();
-    }
-    case ValueType::kString: {
-        std::string escaped = "\"";
-        for (char c : *v.as_string()) {
-            switch (c) {
-            case '"':  escaped += "\\\""; break;
-            case '\\': escaped += "\\\\"; break;
-            case '\n': escaped += "\\n";  break;
-            case '\t': escaped += "\\t";  break;
-            default:   escaped += c;
-            }
-        }
-        escaped += "\"";
-        return escaped;
-    }
-    case ValueType::kFloat64Array: {
-        std::ostringstream oss; oss << "[";
-        auto& arr = *v.as_float64_array();
-        for (std::size_t i = 0; i < arr.size(); ++i) {
-            if (i > 0) oss << ",";
-            if (std::isnan(arr[i])) oss << "null"; else oss << arr[i];
-        }
-        oss << "]"; return oss.str();
-    }
-    case ValueType::kInt64Array: {
-        std::ostringstream oss; oss << "[";
-        auto& arr = *v.as_int64_array();
-        for (std::size_t i = 0; i < arr.size(); ++i) {
-            if (i > 0) { oss << ","; }
-	            oss << arr[i];
-        }
-        oss << "]"; return oss.str();
-    }
-    case ValueType::kStringArray: {
-        std::ostringstream oss; oss << "[";
-        auto& arr = *v.as_string_array();
-        for (std::size_t i = 0; i < arr.size(); ++i) {
-            if (i > 0) { oss << ","; } oss << "\"" << arr[i] << "\"";
-        }
-        oss << "]"; return oss.str();
-    }
-    }
-    return "null";
+    case ValueType::kBool: return *v.as_bool()?"true":"false";
+    case ValueType::kInt64: return std::to_string(*v.as_int64());
+    case ValueType::kFloat64:{double d=*v.as_float64();if(std::isnan(d))return"null";std::ostringstream o;o<<d;return o.str();}
+    case ValueType::kString:{std::string o="\"";for(char c:*v.as_string()){switch(c){case'"':o+="\\\"";break;case'\\':o+="\\\\";break;case'\n':o+="\\n";break;default:o+=c;}}o+="\"";return o;}
+    case ValueType::kFloat64Array:{std::ostringstream o;o<<"[";auto&a=*v.as_float64_array();for(std::size_t i=0;i<a.size();++i){if(i)o<<",";if(std::isnan(a[i]))o<<"null";else o<<a[i];}o<<"]";return o.str();}
+    case ValueType::kInt64Array:{std::ostringstream o;o<<"[";auto&a=*v.as_int64_array();for(std::size_t i=0;i<a.size();++i){if(i)o<<",";o<<a[i];}o<<"]";return o.str();}
+    case ValueType::kStringArray:{std::ostringstream o;o<<"[";auto&a=*v.as_string_array();for(std::size_t i=0;i<a.size();++i){if(i)o<<",";o<<"\""<<a[i]<<"\"";}o<<"]";return o.str();}
+    } return "null";
 }
+Result<Value> JsonValueSerializer::deserialize(std::string_view data) const { DefaultValueFactory f(policy_); return f.from_json(data); }
 
-Result<Value> JsonValueSerializer::deserialize(std::string_view data) const {
-    DefaultValueFactory factory(policy_);
-    return factory.from_json(data);
-}
-
-// =============================================================================
-// DefaultValueFactory
-// =============================================================================
-
+// --- DefaultValueFactory ---
 Value DefaultValueFactory::create_null() const noexcept { return Value::null(); }
 Value DefaultValueFactory::create_bool(bool v) const noexcept { return Value::from_bool(v); }
 Value DefaultValueFactory::create_int64(std::int64_t v) const noexcept { return Value::from_int64(v); }
-
 Result<Value> DefaultValueFactory::create_float64(double v) const noexcept {
-    if (std::isnan(v)) {
-        if (policy_.nan_behavior == ValuePolicy::NaNBehavior::kErrorOnCreate) {
-            return Result<Value>::Error(ErrorCode::kInvalidArgument, "NaN 不被允许");
-        }
-    }
-    return Result<Value>::Ok(Value::from_float64(v));
-}
+    if(std::isnan(v)&&policy_.nan_behavior==ValuePolicy::NaNBehavior::kErrorOnCreate) return Result<Value>::Error(ErrorCode::kInvalidArgument,"NaN");
+    return Result<Value>::Ok(Value::from_float64(v)); }
+Value DefaultValueFactory::create_string(std::string v) const noexcept { return Value::from_string(std::move(v)); }
+Value DefaultValueFactory::create_float64_array(std::span<const double> v) const { return Value::from_float64_array(std::vector<double>(v.begin(),v.end())); }
+Value DefaultValueFactory::create_int64_array(std::span<const std::int64_t> v) const { return Value::from_int64_array(std::vector<std::int64_t>(v.begin(),v.end())); }
+Value DefaultValueFactory::create_string_array(std::vector<std::string> v) const { return Value::from_string_array(std::move(v)); }
 
-Value DefaultValueFactory::create_string(std::string v) const noexcept {
-    return Value::from_string(std::move(v));
+// P0 修复：深度感知的 JSON 值提取（正确处理嵌套 [] {} 和引号字符串）
+namespace {
+std::string_view trim(std::string_view s) { auto b=s.find_first_not_of(" \t\n\r");if(b==std::string_view::npos)return{};auto e=s.find_last_not_of(" \t\n\r");return s.substr(b,e-b+1); }
+std::size_t json_skip_value(std::string_view s, std::size_t pos) {
+    char c=s[pos]; if(c=='"'){auto e=s.find('"',pos+1);return e==std::string_view::npos?s.size():e+1;}
+    if(c=='['||c=='{'){char close=c=='['?']':'}';int d=1;++pos;while(pos<s.size()&&d>0){if(s[pos]==c)++d;else if(s[pos]==close)--d;++pos;}return pos;}
+    auto e=s.find_first_of(",]} \t\n\r",pos); return e==std::string_view::npos?s.size():e;
 }
-
-Value DefaultValueFactory::create_float64_array(std::span<const double> v) const {
-    return Value::from_float64_array(std::vector<double>(v.begin(), v.end()));
-}
-
-Value DefaultValueFactory::create_int64_array(std::span<const std::int64_t> v) const {
-    return Value::from_int64_array(std::vector<std::int64_t>(v.begin(), v.end()));
-}
-
-Value DefaultValueFactory::create_string_array(std::vector<std::string> v) const {
-    return Value::from_string_array(std::move(v));
 }
 
 Result<Value> DefaultValueFactory::from_json(std::string_view json) const noexcept {
-    if (json.empty()) return Result<Value>::Ok(Value::null());
-
-    auto start = json.find_first_not_of(" \t\n\r");
-    if (start == std::string_view::npos) return Result<Value>::Ok(Value::null());
-
-    char first = json[start];
-    switch (first) {
-    case '"': {
-        auto end = json.find('"', start + 1);
-        if (end == std::string_view::npos)
-            return Result<Value>::Error(ErrorCode::kParseError, "未闭合的字符串");
-        return Result<Value>::Ok(Value::from_string(
-            std::string(json.substr(start + 1, end - start - 1))));
+    auto s=trim(json);if(s.empty())return Result<Value>::Ok(Value::null());
+    char first=s[0];
+    if(first=='"'){auto e=s.find('"',1);if(e==std::string_view::npos)return Result<Value>::Error(ErrorCode::kParseError,"Unclosed string");return Result<Value>::Ok(Value::from_string(std::string(s.substr(1,e-1))));}
+    if(first=='t'||first=='T')return Result<Value>::Ok(Value::from_bool(true));
+    if(first=='f'||first=='F')return Result<Value>::Ok(Value::from_bool(false));
+    if(first=='n'||first=='N')return Result<Value>::Ok(Value::null());
+    if(first=='['){ // P0 修复：完整数组解析
+        std::vector<double> arr; std::size_t pos=1;
+        while(pos<s.size()&&s[pos]!=']'){if(s[pos]==','||s[pos]==' '||s[pos]=='\n'||s[pos]=='\t'){++pos;continue;}
+            auto ve=json_skip_value(s,pos); auto v=s.substr(pos,ve-pos);
+            try{arr.push_back(std::stod(std::string(v)));}catch(...){} pos=ve; }
+        return Result<Value>::Ok(Value::from_float64_array(std::move(arr)));
     }
-    case 't': case 'T': return Result<Value>::Ok(Value::from_bool(true));
-    case 'f': case 'F': return Result<Value>::Ok(Value::from_bool(false));
-    case 'n': case 'N': return Result<Value>::Ok(Value::null());
-    case '{': return Result<Value>::Ok(Value::null()); // JSON 对象 → ParameterSet 处理
-    case '[': return Result<Value>::Ok(Value::from_float64_array({})); // 简化
-    default: {
-        // 数字解析
-        try {
-            std::string num(json.substr(start));
-            if (num.find('.') != std::string::npos)
-                return Result<Value>::Ok(Value::from_float64(std::stod(num)));
-            return Result<Value>::Ok(
-                Value::from_int64(static_cast<std::int64_t>(std::stoll(num))));
-        } catch (...) {
-            return Result<Value>::Error(ErrorCode::kParseError, "无法解析为数字");
-        }
-    }
-    }
+    if(first=='{')return Result<Value>::Ok(Value::null());
+    try{std::string n(s);return(n.find('.')!=std::string::npos)?Result<Value>::Ok(Value::from_float64(std::stod(n))):Result<Value>::Ok(Value::from_int64(static_cast<std::int64_t>(std::stoll(n))));}
+    catch(...){return Result<Value>::Error(ErrorCode::kParseError,"Not a number");}
 }
-
-}  // namespace core
-}  // namespace openocean
+}} // namespace

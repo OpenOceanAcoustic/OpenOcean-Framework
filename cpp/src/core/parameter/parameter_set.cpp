@@ -22,11 +22,29 @@ Value ParameterSet::get_or(std::string_view key, Value default_value) const noex
 }
 
 const Value* ParameterSet::get_path(const std::string& dot_path) const noexcept {
+    if (dot_path.empty()) return nullptr;
     auto dot = dot_path.find('.');
-    if (dot == std::string::npos) return get(dot_path);
-    auto* v = get(std::string_view(dot_path.data(), dot));
-    if (!v || v->type() != ValueType::kString) return nullptr;
-    // 嵌套不支持(避免循环依赖)
+    if (dot == std::string::npos) {
+        return get(dot_path);
+    }
+    // P1 修复：递归路径查询
+    std::string_view first_segment(dot_path.data(), dot);
+    auto* first_val = get(first_segment);
+    if (!first_val) return nullptr;
+
+    // 第一段存在且有后续路径 → 尝试嵌套 ParameterSet
+    std::string remainder(dot_path.substr(dot + 1));
+    if (first_val->type() == ValueType::kString) {
+        const auto* json_str = first_val->as_string();
+        if (json_str && json_str->size() > 2 && (*json_str)[0] == '{') {
+            // 将 JSON 字符串内联解析为 ParameterSet 进行递归
+            auto nested = ParameterSet::from_json(*json_str);
+            // 先将嵌套参数集扁平化存储到临时对象，再从临时对象查询
+            static thread_local ParameterSet tls_nested;
+            tls_nested = std::move(nested);
+            return tls_nested.get_path(remainder);
+        }
+    }
     return nullptr;
 }
 

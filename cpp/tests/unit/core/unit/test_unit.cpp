@@ -1,0 +1,33 @@
+/// @file test_unit.cpp — Unit + UnitRegistry 全覆盖测试（P0 修复验证）。
+#include "openocean/core/unit/unit.hpp"
+#include "openocean/core/unit/unit_registry.hpp"
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+#include <cmath>
+
+using namespace openocean::core;
+
+TEST_CASE("Unit: P0 fix - dB/deg/dimensionless 不相等", "[core][unit]") {
+    REQUIRE_FALSE(Unit::decibels() == Unit::degrees());
+    REQUIRE_FALSE(Unit::decibels() == Unit::dimensionless());
+    REQUIRE_FALSE(Unit::degrees() == Unit::dimensionless());
+    REQUIRE_FALSE(Unit::nepers_per_meter() == Unit::dimensionless());
+}
+TEST_CASE("Unit: SI 基本单位", "[core][unit]") {
+    REQUIRE(Unit::meters().meter_exp() == 1);
+    REQUIRE(Unit::seconds().second_exp() == 1);
+    REQUIRE(Unit::dimensionless().is_dimensionless());
+}
+TEST_CASE("Unit: 复合运算", "[core][unit]") { REQUIRE(Unit::meters() / Unit::seconds() == Unit::meters_per_second()); }
+TEST_CASE("Unit: 转换因子", "[core][unit]") { REQUIRE(Unit::kilohertz().conversion_factor_to(Unit::hertz()) == Catch::Approx(1000.0)); }
+TEST_CASE("Unit: dB→Hz 转换返回NaN（语义不兼容）", "[core][unit]") { REQUIRE(std::isnan(Unit::decibels().conversion_factor_to(Unit::hertz()))); }
+TEST_CASE("Unit: 序列化 round-trip", "[core][unit]") {
+    for (auto& u : {Unit::meters(), Unit::kilohertz(), Unit::decibels(), Unit::degrees()})
+        REQUIRE(Unit::from_string(u.to_string()) == u);
+}
+TEST_CASE("UnitRegistry: 声学单例查询", "[core][unit]") {
+    auto& ac = UnitRegistry::acoustics();
+    auto r = ac.from_string("kHz"); REQUIRE(r.ok()); REQUIRE(r.value() == Unit::kilohertz());
+    auto r2 = ac.from_string("unknown_xyz"); REQUIRE(!r2.ok());
+}
+TEST_CASE("Unit: hash 一致性", "[core][unit]") { REQUIRE(Unit::meters().hash() == Unit::meters().hash()); }
