@@ -9,6 +9,7 @@
 - UI 是表达层：用户看到类似 UE5 Blueprint 的图；执行时由 Compiler 生成 ExecutionPlan 和可调度 DAG。
 - 插件是边界：C++ 插件、EXE 插件、Python Worker 都必须通过 Manifest、Schema、PinType 和 Runtime Adapter 接入。
 - 文档是契约：Agent 实现模块时，必须遵循对应模块文档中的边界和验收标准。
+- 领域主线围绕声纳方程：Source/SL、Environment、Propagation/TL、Noise/Reverberation/NL、Receiver/Array/DI、Signal Synthesis、Signal Processing、Detection/Inversion 都必须通过数据契约对外抽象。
 
 ## 2. 推荐执行顺序
 
@@ -49,13 +50,14 @@ M00 -> M01 -> M02 -> M03 -> M04 -> M05 -> M06 -> M07
 ## 4. Agent 执行协议
 
 1. 读取本 README。
-2. 读取目标模块文档。
-3. 检查上游依赖是否存在。
-4. 只修改目标模块声明的文件区域，除非依赖修补是必要的。
-5. 先写测试或测试夹具，再实现核心逻辑。
-6. 更新 CMake target。
-7. 运行模块测试和相关 smoke test。
-8. 输出变更摘要、测试结果、未覆盖风险。
+2. 若任务涉及声学领域契约，先读取 `评审/2026-06-17_被动声纳方程工作流系统架构审计/README.md` 与 `执行计划/2026-06-17_被动声纳方程数据契约重整计划/README.md`。
+3. 读取目标模块文档。
+4. 检查上游依赖是否存在。
+5. 只修改目标模块声明的文件区域，除非依赖修补是必要的。
+6. 先写测试或测试夹具，再实现核心逻辑。
+7. 更新 CMake target。
+8. 运行模块测试和相关 smoke test。
+9. 输出变更摘要、测试结果、未覆盖风险。
 
 ## 5. 质量门禁
 

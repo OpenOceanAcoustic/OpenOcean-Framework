@@ -113,3 +113,35 @@ Agent 开工前必须确认上游模块的公开头文件、测试夹具或 mock
 错误转换会造成物理意义失真，转换节点必须明确假设。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-17 被动声纳方程契约补充
+
+本模块应从“Channel Signal Chain”扩展为“Sonar Equation Signal Synthesis”。核心职责是根据 Source、PropagationProduct、Noise/Reverberation、Receiver 生成可处理的接收信号。
+
+必须支持的输入能力：
+
+- `SourceSignalSpec`
+- `PropagationProduct`
+- `NoiseField`
+- `ReverberationField`
+- `ReceiverState`
+- `ArrayGeometry`
+- `ReceiverDirectivityPattern`
+
+不同传播产品对应不同合成策略：
+
+| 可用传播产品 | 合成策略 |
+| --- | --- |
+| `ImpulseResponse` | 时域卷积 |
+| `ArrivalSet` | 多途延迟叠加，可含 Doppler、相位和幅度 |
+| `TransferFunction` | 频域乘法后 IFFT 或频域处理 |
+| `PressureField` | 按接收点或阵元采样，必要时插值 |
+| `ParticleVelocityField` | 支持矢量传感器或声强相关处理 |
+| `TransmissionLossField` | 只能做能量级或统计级合成 |
+
+禁止事项：
+
+- 不要求所有声场模型都输出冲激响应。
+- 不把 TLField 当作相干波形合成输入。
+- 不把 Noise 与 Reverberation 合并成一个不可解释的噪声项。
+- 不把 DOA、波束形成、匹配场放入接收机物理层；这些属于处理层。

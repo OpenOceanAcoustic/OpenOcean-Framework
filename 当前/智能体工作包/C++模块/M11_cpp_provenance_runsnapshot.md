@@ -110,3 +110,20 @@ Agent 开工前必须确认上游模块的公开头文件、测试夹具或 mock
 记录太少无法审计，记录太多可能泄露隐私或拖慢运行。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-17 被动声纳方程契约补充
+
+RunSnapshot 必须能复现声纳方程链路，而不只是记录节点日志。
+
+必须记录：
+
+- 声纳方程角色链路：Source、Environment、Propagation、Noise/Reverberation、Receiver、Synthesis、Processing。
+- 每个节点的 DomainRole、Capability、PhysicalAssumption。
+- 数据源类型：offline、live、replay、AI provider。
+- 环境状态摘要和环境数据版本。
+- 源、接收机的轨迹、姿态、速度和坐标系。
+- 传播产品类型和合成方法。
+- 随机种子、不确定度输出、缓存命中情况。
+- 输出结果流、落盘文件和可视化 artifact 的摘要。
+
+对于反演/寻优工作流，每次迭代都必须记录输入、输出、目标函数、停止条件和是否使用缓存。

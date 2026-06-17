@@ -113,3 +113,15 @@ Runtime 只执行 ExecutionPlan；任务输入输出必须通过 RunContext 管�
 并发 bug 难复现，必须有确定性测试模式。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-17 被动声纳方程契约补充
+
+Runtime 必须支持水声仿真的三类时间语义：
+
+- offline clock：离线文件和批处理。
+- realtime clock：TCP/UDP 或实时仿真输入。
+- replay clock：历史数据回放和可复现实验。
+
+Runtime 还必须支持声场模型长任务、海底/环境反演循环、参数扫描和寻优、可取消运行、局部缓存命中，以及运行进度、当前迭代、停止原因事件上报。
+
+任何实时流节点都必须声明 backpressure、frame drop policy、buffer limit 和超时策略。

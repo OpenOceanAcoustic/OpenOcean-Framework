@@ -112,3 +112,20 @@ Runner API 不暴露 Runtime 私有实现；异步运行必须可取消、可订
 API 过早稳定会限制内部演化，需版本化。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-17 被动声纳方程契约补充
+
+Runner API 必须同时支持模块单独调用和完整工作流调用。
+
+建议暴露的服务能力：
+
+- `validateContract`：校验 Schema、Manifest、DomainRole、Capability。
+- `inspectCapabilities`：查询节点能力和物理假设。
+- `validateWorkflow`：校验声纳方程链路和 PinType。
+- `compileWorkflow`：输出 ExecutionPlan。
+- `runWorkflow`：运行完整工作流。
+- `runNode`：单独运行 Source、Environment、Propagation、Synthesis、Processing 等模块。
+- `subscribeResultStream`：订阅实时结果流。
+- `cancelRun`：取消长任务、实时流或反演循环。
+
+API 不应要求调用方理解 Runtime 私有结构；UI、CLI、SDK 都应通过同一组契约对象交互。

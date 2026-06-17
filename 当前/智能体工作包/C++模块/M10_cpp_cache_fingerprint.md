@@ -110,3 +110,20 @@ Agent 开工前必须确认上游模块的公开头文件、测试夹具或 mock
 漏字段会导致错误复用结果，这是必须重点评审的模块。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-17 被动声纳方程契约补充
+
+声纳方程工作流的缓存键必须纳入物理与数据契约信息。
+
+缓存指纹至少包含：
+
+- SourceState、SourceSignalSpec、SourceTrajectory。
+- EnvironmentState 版本、时间窗、空间范围、环境数据源。
+- PropagationProvider 版本、capability、physical_assumptions。
+- ReceiverState、ArrayGeometry、ReceiverDirectivityPattern。
+- Noise/Reverberation 模型版本与随机种子。
+- SynthesisMethod、sampling_rate、time_window、signal_domain。
+- ProcessingProvider 版本与参数。
+- offline/live/replay 输入模式。
+
+禁止仅根据节点参数 JSON 生成缓存键。否则会错误复用不同物理假设或不同环境版本下的结果。

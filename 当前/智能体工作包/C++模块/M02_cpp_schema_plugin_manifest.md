@@ -116,3 +116,55 @@ Schema 描述数据结构，Manifest 描述插件包；二者不能混成一个�
 Schema 过早复杂化会拖慢实现；Manifest 不稳定会破坏插件生态。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-17 被动声纳方程契约补充
+
+Manifest 必须支持水声领域节点的可发现、可校验和可组合。每个节点至少声明：
+
+- `domain_role`
+- `capabilities`
+- `input_modes`
+- `streaming_modes`
+- `physical_assumptions`
+- `model_validity`
+- `uncertainty_output`
+
+推荐 `domain_role` 枚举：
+
+```text
+Source
+Environment
+Propagation
+Noise
+Reverberation
+Receiver
+Synthesis
+Processing
+Detection
+Inversion
+Visualization
+DataSource
+DataSink
+Control
+```
+
+推荐 capability 命名：
+
+```text
+provides.arrivals
+provides.impulse_response
+provides.coherent_pressure
+provides.incoherent_pressure
+provides.particle_velocity
+provides.transmission_loss
+provides.noise_field
+provides.reverberation_field
+provides.array_timeseries
+provides.doa_estimate
+provides.matched_field_result
+supports.streaming_input
+supports.offline_file_input
+supports.uncertainty_output
+```
+
+`physical_assumptions` 必须能表达维度、时频域、相干性、几何坐标、频带、距离范围、Doppler 支持、边界条件和运动模型。

@@ -120,3 +120,39 @@ Agent 开工前必须确认上游模块的公开头文件、测试夹具或 mock
 做成超大万能结构会僵化；完全动态 Value 又会丢失类型安全。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-17 被动声纳方程契约补充
+
+本模块必须把声纳方程核心对象提升为一等数据类型，不能只依赖 `ParameterSet` 扩展域表达。
+
+新增或预留的标准类型：
+
+- `acoustics::SourceState`
+- `acoustics::SourcePose3D`
+- `acoustics::SourceKinematics`
+- `acoustics::SourceRadiationPattern`
+- `acoustics::SourceLevelModel`
+- `acoustics::SourceSignalSpec`
+- `acoustics::EnvironmentState`
+- `acoustics::DynamicSeaSurface`
+- `acoustics::OceanCurrentField`
+- `acoustics::TemperatureSalinityDepthField`
+- `acoustics::SoundSpeedField`
+- `acoustics::SeabedGeoacousticModel`
+- `acoustics::PropagationRequest`
+- `acoustics::PropagationProduct`
+- `acoustics::ReceiverState`
+- `acoustics::ArrayGeometry`
+- `acoustics::ReceiverDirectivityPattern`
+- `signal::SignalFrame`
+- `signal::ArrayTimeSeries`
+- `signal::ProcessingResult`
+- `signal::ResultArtifact`
+
+设计约束：
+
+- `Source` 表示声源或目标辐射源，`Transmitter` 只是特化，不应成为顶层唯一抽象。
+- `Receiver` 不等于 `DT`。接收机、阵列增益/DI、检测门限/DT 必须分层表达。
+- `PropagationProduct` 必须表达 capability，例如 arrivals、impulse_response、pressure_field、particle_velocity、transfer_function、transmission_loss。
+- 所有时变对象必须携带时间戳、坐标系、单位和数据来源。
+- 环境对象必须能表示离线数据、实时流、神经网络反演结果和回放数据。

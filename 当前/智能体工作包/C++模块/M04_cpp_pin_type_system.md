@@ -113,3 +113,23 @@ Pin 类型不仅是 C++ 类型，还包括领域语义；所有隐式转换必�
 类型系统太宽会失去保护，太窄会让用户无法组合模型。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-17 被动声纳方程契约补充
+
+PinType 必须具备声纳方程领域语义，而不是只校验 C++ 类型。
+
+新增或预留的类型维度：
+
+- `PinRole`：Source、Environment、Propagation、Noise、Reverberation、Receiver、Synthesis、Processing、Detection、Inversion。
+- `PropagationProductType`：ArrivalSet、ImpulseResponse、PressureField、ParticleVelocityField、TransferFunction、TransmissionLossField。
+- `SignalDomain`：time_domain、frequency_domain、baseband、passband、complex_envelope、array_timeseries、beam_domain、feature_stream、event_stream。
+- `CoherenceMode`：coherent、incoherent、statistical。
+- `SamplingConstraint`：sampling_rate、window、frame_size、time_reference。
+- `CapabilityConstraint`：节点输入可要求上游具备特定 capability。
+
+必须拒绝的典型错误：
+
+- 只提供 `pressure_field` 的传播模型直接连接到要求 `impulse_response` 的时域卷积合成节点。
+- `TLField only` 被当作相干波形合成输入。
+- 接收机坐标系、声场坐标系、环境坐标系不一致但没有显式转换节点。
+- `ReceiverState` 被错误连接到 `DetectorOutput` 或 `DT` 类型输入。

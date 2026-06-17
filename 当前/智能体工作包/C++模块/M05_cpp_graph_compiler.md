@@ -116,3 +116,37 @@ Compiler 输入 Graph，输出 ExecutionPlan；所有错误必须带 NodeId、Pi
 编译器承担运行时职责会导致难测试。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-17 被动声纳方程契约补充
+
+Graph Compiler 必须校验声纳方程链路，而不只是校验 DAG 拓扑。
+
+新增编译期校验：
+
+- DomainRole 顺序和组合合法性。
+- PropagationProduct capability 是否满足下游 SynthesisMethod。
+- Source、Environment、Receiver 的时间轴、坐标系和单位是否一致。
+- 声场模型 physical_assumptions 是否覆盖 workflow 要求。
+- 实时输入节点是否连接到支持 streaming 的下游节点。
+- 循环/寻优工作流是否有停止条件、最大迭代次数和可取消机制。
+
+最小正向样例：
+
+```text
+ManualSource.source
+  -> StaticEnvironment.environment
+  -> RayPropagationMock.propagation_product(arrivals, impulse_response)
+  -> AmbientNoiseMock.noise_field
+  -> TowedArrayReceiver.receiver
+  -> TimeDomainSynthesizer.array_timeseries
+  -> Beamformer.doa_estimate
+```
+
+最小负向样例：
+
+```text
+PEPropagationMock.propagation_product(pressure_field, particle_velocity)
+  -> TimeDomainImpulseSynthesizer.requires(impulse_response)
+```
+
+预期诊断应包含 node、pin、required_capability、provided_capability、suggestion。
