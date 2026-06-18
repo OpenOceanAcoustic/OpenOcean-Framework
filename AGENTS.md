@@ -75,3 +75,19 @@ Agent 完成任务后，应输出：
 3. 验证结果。
 4. 未覆盖风险。
 5. 需要人工评审的问题。
+
+## Defensive Programming Gate
+
+Milestone implementation and planning work must follow
+`执行计划/2026-06-18_防御性编程开发过程约束/README.md`.
+
+When updating work packages or execution plans, preserve these requirements:
+
+- Public contracts must define required fields, stable IDs, version behavior,
+  error paths, and round-trip expectations.
+- Agents must require negative tests for malformed input, missing fields,
+  dangling references, duplicate IDs, and diagnostic precision.
+- UI, SDK, Python, Runtime, Cache, and Compiler paths must not bypass canonical
+  contracts with arbitrary JSON, kwargs, or giant ParameterSet payloads.
+- Completion reports must state which defensive checks, negative tests, and
+  validation gates were performed.
