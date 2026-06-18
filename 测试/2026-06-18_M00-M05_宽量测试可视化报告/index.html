@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenOcean M00-M05 宽量测试报告 - 2026-06-18</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --panel: #ffffff;
+      --ink: #18212f;
+      --muted: #617083;
+      --line: #dce3ec;
+      --ok: #16875a;
+      --ok-soft: #e5f6ef;
+      --warn: #a96800;
+      --warn-soft: #fff3d8;
+      --blue: #2f6fed;
+      --blue-soft: #e8f0ff;
+      --red: #b42318;
+      --red-soft: #fee4e2;
+      --shadow: 0 10px 30px rgba(24, 33, 47, 0.08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
+      line-height: 1.55;
+    }
+    header {
+      background: #172033;
+      color: #fff;
+      padding: 36px 28px 30px;
+    }
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+    h1, h2, h3 { margin: 0; letter-spacing: 0; }
+    h1 { font-size: 30px; font-weight: 750; }
+    h2 { font-size: 20px; margin-bottom: 14px; }
+    h3 { font-size: 16px; margin-bottom: 8px; }
+    .subtitle {
+      margin-top: 10px;
+      color: #c8d3e4;
+      max-width: 860px;
+    }
+    main {
+      padding: 28px;
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      margin: 0 auto 22px;
+      max-width: 1180px;
+      padding: 22px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .metric {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px;
+      background: #fbfcfe;
+    }
+    .metric strong {
+      display: block;
+      font-size: 30px;
+      line-height: 1;
+      margin-bottom: 8px;
+    }
+    .metric span { color: var(--muted); font-size: 13px; }
+    .metric.ok strong { color: var(--ok); }
+    .metric.blue strong { color: var(--blue); }
+    .metric.warn strong { color: var(--warn); }
+    .bar {
+      width: 100%;
+      height: 12px;
+      border-radius: 999px;
+      background: var(--line);
+      overflow: hidden;
+      margin-top: 14px;
+    }
+    .bar > div {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #16875a, #2f6fed);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge.ok { color: var(--ok); background: var(--ok-soft); }
+    .badge.blue { color: var(--blue); background: var(--blue-soft); }
+    .badge.warn { color: var(--warn); background: var(--warn-soft); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+    th, td {
+      border-bottom: 1px solid var(--line);
+      padding: 10px 9px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #f0f4f9;
+      color: #334155;
+      font-size: 13px;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    tr:hover td { background: #fbfdff; }
+    code {
+      background: #eef2f7;
+      border: 1px solid #d9e0ea;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: Consolas, "Cascadia Code", monospace;
+      font-size: 13px;
+    }
+    pre {
+      overflow: auto;
+      background: #101828;
+      color: #e6edf7;
+      padding: 14px;
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    .cols {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .note {
+      color: var(--muted);
+      margin: 8px 0 0;
+    }
+    .callout {
+      border-left: 4px solid var(--ok);
+      background: var(--ok-soft);
+      padding: 14px 16px;
+      border-radius: 6px;
+    }
+    .table-scroll {
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    @media (max-width: 860px) {
+      .grid, .cols { grid-template-columns: 1fr; }
+      h1 { font-size: 24px; }
+      main, header { padding-left: 16px; padding-right: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>OpenOcean M00-M05 宽量测试可视化报告</h1>
+      <p class="subtitle">报告日期：2026-06-18。范围覆盖当前 CTest 注册的 37 项测试，重点确认 M00 基础设施、M01 核心数据契约、M02 Schema/Manifest、M03 Blueprint Graph、M04 PinType、M05 Graph Compiler 的集成状态。</p>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <h2>测试总览</h2>
+      <div class="grid">
+        <div class="metric blue"><strong>37</strong><span>CTest 注册测试</span></div>
+        <div class="metric ok"><strong>37</strong><span>通过测试</span></div>
+        <div class="metric warn"><strong>0</strong><span>失败 / 超时</span></div>
+        <div class="metric blue"><strong>2.33s</strong><span>总执行耗时</span></div>
+      </div>
+      <div class="bar" aria-label="通过率 100%"><div></div></div>
+      <p class="note">通过率：100%。本报告统计测试案例覆盖与执行结果覆盖；未启用 lcov/gcov 代码行覆盖率。</p>
+    </section>
+
+    <section>
+      <h2>测试命令</h2>
+      <pre>ctest --test-dir build -C Debug --output-on-failure --timeout 60</pre>
+      <div class="callout">
+        <strong>测试结论：</strong>当前 M00-M05 宽量测试全部通过。M05 Graph Compiler 已进入全量 CTest，并成功覆盖完整被动声纳方程链路与关键负向校验。
+      </div>
+    </section>
+
+    <section>
+      <h2>模块覆盖</h2>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>模块</th>
+              <th>覆盖测试</th>
+              <th>关注点</th>
+              <th>结论</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>M00 基础设施</td><td>status、result、diagnostics、hashing、logging、memory、resource、thread_pool、runtime 基础测试</td><td>结构化诊断、并发、资源安全、基础类型、质量门禁</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td>M01 Core Datatypes</td><td>source_state、environment_state、propagation_product、receiver_state、signal_frame、processing_result</td><td>被动声纳方程固定数据契约与 JSON round-trip</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td>M02 Schema / Manifest</td><td>schema_contract、plugin_manifest、builtin_registry</td><td>Schema、DomainRole、Capability、InputMode、Manifest 验证</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td>M03 Blueprint Graph</td><td>blueprint_graph</td><td>Graph/Node/Pin/Edge 表达层、序列化、结构校验</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td>M04 Pin Type System</td><td>pin_type_system</td><td>PinType、TypeRegistry、TypeRelation、能力/单位/坐标/采样约束</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td>M05 Graph Compiler</td><td>graph_compiler</td><td>Graph 到 ExecutionPlan，类型校验，领域链路，负向诊断</td><td><span class="badge ok">通过</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>CTest 结果明细</h2>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>测试项</th>
+              <th>领域/模块</th>
+              <th>结果</th>
+              <th>耗时</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td><code>test_environment_state</code></td><td>Environment / M01</td><td><span class="badge ok">Passed</span></td><td>0.04 sec</td></tr>
+            <tr><td>2</td><td><code>test_propagation_product</code></td><td>Propagation / TL / M01</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>3</td><td><code>test_receiver_state</code></td><td>Receiver / M01</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>4</td><td><code>test_source_state</code></td><td>Source / SL / M01</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>5</td><td><code>test_result</code></td><td>Core Result / M00</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>6</td><td><code>test_status</code></td><td>Status / Diagnostics / M00</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>7</td><td><code>test_blueprint_graph</code></td><td>Blueprint Graph / M03</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>8</td><td><code>test_cache_store</code></td><td>Cache / M10 base</td><td><span class="badge ok">Passed</span></td><td>0.05 sec</td></tr>
+            <tr><td>9</td><td><code>test_fingerprint</code></td><td>Fingerprint / Cache</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>10</td><td><code>test_graph_compiler</code></td><td>Graph Compiler / M05</td><td><span class="badge ok">Passed</span></td><td>0.04 sec</td></tr>
+            <tr><td>11</td><td><code>test_cancellation_token</code></td><td>Concurrency / Cancellation</td><td><span class="badge ok">Passed</span></td><td>0.04 sec</td></tr>
+            <tr><td>12</td><td><code>test_thread_pool</code></td><td>Concurrency / ThreadPool</td><td><span class="badge ok">Passed</span></td><td>0.84 sec</td></tr>
+            <tr><td>13</td><td><code>test_parameter_set</code></td><td>Core ParameterSet</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>14</td><td><code>test_builtin_registry</code></td><td>Domain Registry / M02</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>15</td><td><code>test_registry_snapshot</code></td><td>Registry Snapshot</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>16</td><td><code>test_tensor</code></td><td>Core Tensor</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>17</td><td><code>test_unit</code></td><td>Unit System</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>18</td><td><code>test_value</code></td><td>Core Value</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>19</td><td><code>test_diagnostic_sink</code></td><td>Diagnostics / M00</td><td><span class="badge ok">Passed</span></td><td>0.05 sec</td></tr>
+            <tr><td>20</td><td><code>test_digest</code></td><td>Hashing</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>21</td><td><code>test_hash_builder</code></td><td>Hashing</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>22</td><td><code>test_logger</code></td><td>Logging</td><td><span class="badge ok">Passed</span></td><td>0.04 sec</td></tr>
+            <tr><td>23</td><td><code>test_arena</code></td><td>Memory Arena</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>24</td><td><code>test_object_pool</code></td><td>ObjectPool</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>25</td><td><code>test_plugin_manifest</code></td><td>Plugin Manifest / M02</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>26</td><td><code>test_resource_manager</code></td><td>Resource Manager</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>27</td><td><code>test_scoped_temp_dir</code></td><td>Test Utilities / Resource</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>28</td><td><code>test_dag_executor</code></td><td>DAG Runtime / M06 base</td><td><span class="badge ok">Passed</span></td><td>0.34 sec</td></tr>
+            <tr><td>29</td><td><code>test_run_context</code></td><td>Runtime Context</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>30</td><td><code>test_task</code></td><td>Runtime Task</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>31</td><td><code>test_schema_contract</code></td><td>Schema / M02</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>32</td><td><code>test_processing_result</code></td><td>Processing / M01</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>33</td><td><code>test_signal_frame</code></td><td>Signal / M01</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>34</td><td><code>smoke_test</code></td><td>Smoke Gate</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>35</td><td><code>test_namespace_structure</code></td><td>Namespace Review</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>36</td><td><code>test_version</code></td><td>Version</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+            <tr><td>37</td><td><code>test_pin_type_system</code></td><td>Pin Type System / M04</td><td><span class="badge ok">Passed</span></td><td>0.03 sec</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>M05 Graph Compiler 关键案例覆盖</h2>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>测试案例</th>
+              <th>覆盖目标</th>
+              <th>结论</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>compiles the full passive-sonar contract chain</code></td><td>Source/SL -> Environment -> TL -> NL/RL -> Receiver/DI -> Synthesis -> Processing -> Sink 正向链路</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td><code>rejects pressure-field propagation for impulse synthesis</code></td><td>TL capability 校验；pressure_field 不能冒充 impulse_response</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td><code>rejects receiver pins mislabeled as DT detection</code></td><td>Receiver 与 DT 语义拆分；Detection/DT 不可接入 Synthesis receiver pin</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td><code>rejects data and exec cycles before plan emission</code></td><td>DAG 拓扑与控制流边界；普通 cycle 不生成 ExecutionPlan</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td><code>rejects external file inputs without adapter and mapping</code></td><td>离线文件必须经 adapter + dataset mapping 转译到固定契约</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td><code>rejects TCP sources connected to non-streaming targets</code></td><td>实时 TCP/UDP 输入必须声明 streaming 输入/输出能力</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td><code>reports unregistered graph pin type with UI context</code></td><td>未注册 PinType 输出 node_id/pin_id/field_path 精确诊断</td><td><span class="badge ok">通过</span></td></tr>
+            <tr><td><code>preserves blueprint validation diagnostics</code></td><td>Graph 基础结构错误不被 Compiler 吞掉，保持 UI 可高亮诊断</td><td><span class="badge ok">通过</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>标签耗时摘要</h2>
+      <div class="cols">
+        <div>
+          <h3>里程碑相关</h3>
+          <table>
+            <tbody>
+              <tr><td>acoustics</td><td>0.13 sec</td></tr>
+              <tr><td>blueprint</td><td>0.03 sec</td></tr>
+              <tr><td>compiler</td><td>0.04 sec</td></tr>
+              <tr><td>plugin</td><td>0.03 sec</td></tr>
+              <tr><td>schema</td><td>0.03 sec</td></tr>
+              <tr><td>types</td><td>0.03 sec</td></tr>
+              <tr><td>unit</td><td>0.20 sec</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <h3>基础设施相关</h3>
+          <table>
+            <tbody>
+              <tr><td>core</td><td>0.15 sec</td></tr>
+              <tr><td>signal</td><td>0.06 sec</td></tr>
+              <tr><td>registry</td><td>0.06 sec</td></tr>
+              <tr><td>hashing</td><td>0.03 sec</td></tr>
+              <tr><td>logging</td><td>0.04 sec</td></tr>
+              <tr><td>status</td><td>0.03 sec</td></tr>
+              <tr><td>version</td><td>0.03 sec</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>测试结论</h2>
+      <ul>
+        <li>当前全量 CTest 注册测试均通过，未发现 M05 Graph Compiler 引入的回归。</li>
+        <li>M05 已覆盖被动声纳方程主链路，并对 TL capability、DT/Receiver 误用、adapter/mapping、streaming、cycle、未注册 PinType 形成防御性校验。</li>
+        <li>后续若启用代码覆盖率，应在 CMake 配置中开启 <code>OPENOCEAN_ENABLE_COVERAGE</code> 并导出 lcov/gcov HTML；本报告不宣称代码行覆盖率。</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

@@ -91,3 +91,50 @@ When updating work packages or execution plans, preserve these requirements:
   contracts with arbitrary JSON, kwargs, or giant ParameterSet payloads.
 - Completion reports must state which defensive checks, negative tests, and
   validation gates were performed.
+
+## Passive Sonar Equation Spine
+
+OpenOcean documentation and agent work must treat the passive sonar equation as
+the durable domain spine. Keep SDK, CLI, Python Worker, Blueprint Graph, DAG
+Runtime, Cache, and RunSnapshot, but describe them as adapters and execution
+layers around canonical domain contracts.
+
+The default workflow chain is:
+
+```text
+Source / SL
+  -> Environment
+  -> Propagation / TL
+  -> Noise + Reverberation / NL + RL
+  -> Receiver + Array + Directivity / DI
+  -> Signal Synthesis
+  -> Signal Processing / Detection / Classification / Inversion
+  -> Result Stream / Artifact / Visualization
+```
+
+Agent-facing interpretation:
+
+- `SL` is Source Level, not only transmitter. Source covers passive targets,
+  ship-radiated signals, pulse/CW sources, measured replay, communication
+  sources, and active transmitters.
+- `TL` is a capability-bearing propagation product, not one fixed acoustic
+  model. Ray models, normal modes, wavenumber integration, PE, and AI providers
+  expose different products; synthesis must branch by declared capability.
+- Environment is first-class: dynamic sea surface, current, 3D T/S/D data,
+  sound-speed fields, bathymetry/terrain, seabed model, boundary condition,
+  time variation, uncertainty, and AI inversion provenance.
+- Receiver is the physical platform, array, sensor, pose, motion, calibration,
+  and receive directivity layer. `DT` belongs to detection threshold and
+  downstream processing, not to the receiver module name.
+- Noise and reverberation are independent NL/RL contracts. Do not hide them as
+  generic propagation fields.
+- Offline files, TCP/UDP streams, replay, generated simulation, and AI outputs
+  must enter through declared input modes, adapters, providers, and schema
+  contracts.
+- `ParameterSet`, metadata maps, kwargs, and arbitrary JSON are extension bags
+  only. They must not replace SL/TL/NL/Receiver/Synthesis/Processing contracts.
+
+When writing or updating M00-M20 plans, reports, or work packages, state which
+sonar-equation roles are affected and whether units, coordinates, sampling,
+capabilities, diagnostics, cache fingerprints, and snapshot provenance remain
+auditable.
