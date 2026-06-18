@@ -1,8 +1,12 @@
 #include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/plugin/manifest.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -167,7 +171,7 @@ Graph full_sonar_graph() {
     auto source = node("manual_source", "ManualSource");
     source.adapter_id = "source_csv_adapter";
     source.dataset_mapping_id = "source_csv_mapping_v1";
-    source.metadata.ui["input_mode"] = "offline_file";
+    source.input_mode = "offline_file";
     source.outputs.push_back(output_pin("source", "SourceState", "acoustics.SourceState"));
 
     auto environment = node("static_environment", "StaticEnvironment");
@@ -247,6 +251,22 @@ const diagnostics::Diagnostic* find_code(const CompileResult& result, std::strin
     return it == result.diagnostics.end() ? nullptr : &(*it);
 }
 
+std::filesystem::path repo_root_from_this_file() {
+    auto path = std::filesystem::path(__FILE__);
+    for (int i = 0; i < 4; ++i) {
+        path = path.parent_path();
+    }
+    return path.parent_path();
+}
+
+std::string read_text_file(const std::filesystem::path& path) {
+    std::ifstream file(path);
+    REQUIRE(file.good());
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+}
+
 }  // namespace
 
 TEST_CASE("GraphCompiler: compiles the full passive-sonar contract chain", "[unit][compiler]") {
@@ -266,6 +286,7 @@ TEST_CASE("GraphCompiler: compiles the full passive-sonar contract chain", "[uni
     REQUIRE(plan.topological_order.back() == "result_writer");
     REQUIRE(plan.nodes.front().adapter_id == "source_csv_adapter");
     REQUIRE(plan.nodes.front().dataset_mapping_id == "source_csv_mapping_v1");
+    REQUIRE(plan.nodes.front().input_mode == "offline_file");
 
     const auto round_trip = ExecutionPlan::from_json(plan.to_json());
     REQUIRE(round_trip == plan);
@@ -346,8 +367,8 @@ TEST_CASE("GraphCompiler: rejects TCP sources connected to non-streaming targets
     auto graph = full_sonar_graph();
     auto* source = graph.find_node("manual_source");
     REQUIRE(source != nullptr);
-    source->metadata.ui["input_mode"] = "tcp";
-    source->metadata.ui["streaming_mode"] = "output";
+    source->input_mode = "tcp";
+    source->streaming_mode = "output";
 
     auto result = compiler.compile(graph);
 
@@ -384,4 +405,38 @@ TEST_CASE("GraphCompiler: preserves blueprint validation diagnostics", "[unit][c
     REQUIRE_FALSE(result.ok());
     REQUIRE_FALSE(result.plan.has_value());
     REQUIRE(has_code(result, "OO-BLUEPRINT-GRAPH-001"));
+}
+
+TEST_CASE("GraphCompiler: compiles the checked-in sonar workflow example", "[unit][compiler]") {
+    const auto repo_root = repo_root_from_this_file();
+    const auto manifest_path = repo_root / "examples" / "manifests" / "sonar_mock_manifest.json";
+    const auto workflow_path = repo_root / "examples" / "workflows" / "sonar_mock_workflow.json";
+
+    auto manifest = plugin::PluginManifest::from_json(read_text_file(manifest_path));
+    plugin::PluginManifestValidator validator;
+    auto manifest_result = validator.validate(manifest);
+    REQUIRE(manifest_result.ok());
+
+    auto graph = Graph::from_json(read_text_file(workflow_path));
+    REQUIRE(graph.validate().ok());
+    for (const auto& graph_node : graph.nodes) {
+        REQUIRE(manifest.find_node(graph_node.manifest_node_id) != nullptr);
+    }
+
+    GraphCompiler compiler(sonar_type_registry());
+    auto result = compiler.compile(graph);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.plan.has_value());
+    const auto& plan = *result.plan;
+    REQUIRE(plan.nodes.size() == 9);
+    REQUIRE(plan.edges.size() == 8);
+    REQUIRE(plan.nodes.front().input_mode == "offline_file");
+    REQUIRE(plan.nodes.front().adapter_id == "source_csv_adapter");
+    REQUIRE(plan.nodes.front().dataset_mapping_id == "source_csv_mapping_v1");
+    REQUIRE(plan.topological_order.front() == "manual_source");
+    REQUIRE(plan.topological_order.back() == "result_writer");
+
+    const auto round_trip = ExecutionPlan::from_json(plan.to_json());
+    REQUIRE(round_trip == plan);
 }

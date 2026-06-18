@@ -11,12 +11,34 @@
   ],
   "nodes": [
     {
+      "id": "ManualSource",
+      "display_name": "Manual Source",
+      "domain_role": "Source",
+      "input_schemas": [],
+      "output_schemas": ["SourceState"],
+      "provided_capabilities": [],
+      "required_capabilities": [],
+      "input_modes": ["memory", "offline_file", "replay"],
+      "streaming_modes": ["none"]
+    },
+    {
+      "id": "StaticEnvironment",
+      "display_name": "Static Environment",
+      "domain_role": "Environment",
+      "input_schemas": [],
+      "output_schemas": ["EnvironmentState"],
+      "provided_capabilities": [],
+      "required_capabilities": [],
+      "input_modes": ["memory", "generated"],
+      "streaming_modes": ["none"]
+    },
+    {
       "id": "RayPropagationMock",
       "display_name": "Ray Propagation Mock",
       "domain_role": "Propagation",
       "input_schemas": ["SourceState", "EnvironmentState"],
       "output_schemas": ["PropagationProduct"],
-      "provided_capabilities": ["arrivals", "impulse_response"],
+      "provided_capabilities": ["arrivals", "impulse_response", "coherent_pressure", "transmission_loss"],
       "required_capabilities": [],
       "input_modes": ["memory", "offline_file"],
       "streaming_modes": ["none"],
@@ -32,6 +54,70 @@
       }
     },
     {
+      "id": "AmbientNoiseMock",
+      "display_name": "Ambient Noise Mock",
+      "domain_role": "Noise",
+      "input_schemas": [],
+      "output_schemas": ["NoiseField"],
+      "provided_capabilities": ["noise_field"],
+      "required_capabilities": [],
+      "input_modes": ["memory", "generated"],
+      "streaming_modes": ["none"],
+      "physical_assumption": {
+        "dimension": "3D",
+        "domain": "time",
+        "coherence": "statistical",
+        "geometry": "cartesian_3d",
+        "boundary_model": "ambient_background",
+        "min_frequency_hz": 100.0,
+        "max_frequency_hz": 5000.0,
+        "max_range_m": 50000.0
+      }
+    },
+    {
+      "id": "BoundaryReverberationMock",
+      "display_name": "Boundary Reverberation Mock",
+      "domain_role": "Reverberation",
+      "input_schemas": [],
+      "output_schemas": ["ReverberationField"],
+      "provided_capabilities": ["reverberation_field"],
+      "required_capabilities": [],
+      "input_modes": ["memory", "generated"],
+      "streaming_modes": ["none"],
+      "physical_assumption": {
+        "dimension": "2D",
+        "domain": "time",
+        "coherence": "statistical",
+        "geometry": "range_depth",
+        "boundary_model": "surface_and_bottom",
+        "min_frequency_hz": 100.0,
+        "max_frequency_hz": 5000.0,
+        "max_range_m": 50000.0
+      }
+    },
+    {
+      "id": "TowedArrayReceiver",
+      "display_name": "Towed Array Receiver",
+      "domain_role": "Receiver",
+      "input_schemas": [],
+      "output_schemas": ["ReceiverState"],
+      "provided_capabilities": [],
+      "required_capabilities": [],
+      "input_modes": ["memory"],
+      "streaming_modes": ["none"]
+    },
+    {
+      "id": "TimeDomainImpulseSynthesizer",
+      "display_name": "Time Domain Impulse Synthesizer",
+      "domain_role": "Synthesis",
+      "input_schemas": ["PropagationProduct", "NoiseField", "ReverberationField", "ReceiverState"],
+      "output_schemas": ["ArrayTimeSeries"],
+      "provided_capabilities": ["array_timeseries"],
+      "required_capabilities": ["impulse_response", "noise_field", "reverberation_field"],
+      "input_modes": ["memory"],
+      "streaming_modes": ["input"]
+    },
+    {
       "id": "Beamformer",
       "display_name": "Beamformer",
       "domain_role": "Processing",
@@ -39,6 +125,17 @@
       "output_schemas": ["ProcessingResult"],
       "provided_capabilities": ["doa_estimate"],
       "required_capabilities": ["array_timeseries"],
+      "input_modes": ["memory"],
+      "streaming_modes": ["input"]
+    },
+    {
+      "id": "ResultWriter",
+      "display_name": "Result Writer",
+      "domain_role": "DataSink",
+      "input_schemas": ["ProcessingResult"],
+      "output_schemas": [],
+      "provided_capabilities": [],
+      "required_capabilities": ["doa_estimate"],
       "input_modes": ["memory"],
       "streaming_modes": ["input"]
     }

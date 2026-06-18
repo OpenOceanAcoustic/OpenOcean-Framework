@@ -33,6 +33,29 @@ core::Capability parse_capability_array(const nlohmann::json& j,
     return capabilities;
 }
 
+[[nodiscard]] bool requires_capability_declaration(core::DomainRole role) noexcept {
+    switch (role) {
+        case core::DomainRole::kPropagation:
+        case core::DomainRole::kNoise:
+        case core::DomainRole::kReverberation:
+        case core::DomainRole::kSynthesis:
+        case core::DomainRole::kProcessing:
+        case core::DomainRole::kDetection:
+        case core::DomainRole::kInversion:
+        case core::DomainRole::kVisualization:
+        case core::DomainRole::kDataSink:
+            return true;
+        case core::DomainRole::kSource:
+        case core::DomainRole::kEnvironment:
+        case core::DomainRole::kReceiver:
+        case core::DomainRole::kDataSource:
+        case core::DomainRole::kControl:
+        case core::DomainRole::kCustom:
+            return false;
+    }
+    return false;
+}
+
 nlohmann::json modes_to_json(const std::vector<InputMode>& modes) {
     nlohmann::json j = nlohmann::json::array();
     for (auto mode : modes) j.push_back(std::string(to_string(mode)));
@@ -287,7 +310,8 @@ ManifestValidationResult PluginManifestValidator::validate(const PluginManifest&
                              base + ".domain_role",
                              "Use a built-in DomainRole such as Source, Environment, Propagation, Receiver, or Processing.");
         }
-        if (node.provided_capabilities == core::Capability::kNone &&
+        if (requires_capability_declaration(node.domain_role) &&
+            node.provided_capabilities == core::Capability::kNone &&
             node.required_capabilities == core::Capability::kNone) {
             result.add_error("OO-PLUGIN-NODE-004", "node must declare at least one capability",
                              base + ".provided_capabilities",

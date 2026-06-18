@@ -32,6 +32,8 @@ struct PlanNode {
     std::uint32_t contract_version = 1;
     std::string adapter_id;
     std::string dataset_mapping_id;
+    std::string input_mode;
+    std::string streaming_mode;
     std::vector<PlanPinContract> inputs;
     std::vector<PlanPinContract> outputs;
 

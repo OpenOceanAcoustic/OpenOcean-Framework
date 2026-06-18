@@ -66,6 +66,7 @@ Graph sonar_mock_graph() {
     auto source = node("manual_source", "ManualSource");
     source.dataset_mapping_id = "source_csv_mapping_v1";
     source.adapter_id = "source_csv_adapter";
+    source.input_mode = "offline_file";
     source.outputs.push_back(output_pin("source", "SourceState", "acoustics.SourceState"));
 
     auto environment = node("static_environment", "StaticEnvironment");
@@ -139,6 +140,7 @@ TEST_CASE("BlueprintGraph: GraphSerializer round-trip preserves SDK and UI refer
     REQUIRE(parsed == graph);
     REQUIRE(parsed.find_node("manual_source")->adapter_id == "source_csv_adapter");
     REQUIRE(parsed.find_node("manual_source")->dataset_mapping_id == "source_csv_mapping_v1");
+    REQUIRE(parsed.find_node("manual_source")->input_mode == "offline_file");
     REQUIRE(parsed.metadata.ui.at("layout") == "react_flow");
 }
 

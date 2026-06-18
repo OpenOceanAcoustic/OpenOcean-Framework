@@ -23,6 +23,8 @@ bool PlanNode::operator==(const PlanNode& rhs) const noexcept {
            contract_version == rhs.contract_version &&
            adapter_id == rhs.adapter_id &&
            dataset_mapping_id == rhs.dataset_mapping_id &&
+           input_mode == rhs.input_mode &&
+           streaming_mode == rhs.streaming_mode &&
            inputs == rhs.inputs &&
            outputs == rhs.outputs;
 }
@@ -98,6 +100,8 @@ void to_json(nlohmann::json& j, const PlanNode& node) {
     };
     if (!node.adapter_id.empty()) j["adapter_id"] = node.adapter_id;
     if (!node.dataset_mapping_id.empty()) j["dataset_mapping_id"] = node.dataset_mapping_id;
+    if (!node.input_mode.empty()) j["input_mode"] = node.input_mode;
+    if (!node.streaming_mode.empty()) j["streaming_mode"] = node.streaming_mode;
 }
 
 void from_json(const nlohmann::json& j, PlanNode& node) {
@@ -108,6 +112,8 @@ void from_json(const nlohmann::json& j, PlanNode& node) {
     node.contract_version = j.value("contract_version", 1U);
     node.adapter_id = j.value("adapter_id", "");
     node.dataset_mapping_id = j.value("dataset_mapping_id", "");
+    node.input_mode = j.value("input_mode", "");
+    node.streaming_mode = j.value("streaming_mode", "");
     node.inputs.clear();
     node.outputs.clear();
     if (auto it = j.find("inputs"); it != j.end() && it->is_array()) {

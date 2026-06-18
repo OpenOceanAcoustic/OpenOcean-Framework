@@ -1,9 +1,9 @@
 {
-  "id": "sonar_mock_workflow",
+  "id": "passive_sonar_minimal_chain",
   "metadata": {
-    "name": "Sonar Mock Workflow",
+    "name": "Passive Sonar Minimal Chain",
     "version": 1,
-    "description": "Compile-only expression graph for M03-M05.",
+    "description": "Compile-only expression graph for the M01-M05 passive sonar contract spine.",
     "ui": {
       "layout": "react_flow"
     }
@@ -17,6 +17,7 @@
       "contract_version": 1,
       "adapter_id": "source_csv_adapter",
       "dataset_mapping_id": "source_csv_mapping_v1",
+      "input_mode": "offline_file",
       "inputs": [],
       "outputs": [
         {
@@ -30,7 +31,7 @@
         }
       ],
       "metadata": {
-        "position_x": 120.0,
+        "position_x": 80.0,
         "position_y": 80.0,
         "comment": "",
         "ui": {}
@@ -55,8 +56,8 @@
         }
       ],
       "metadata": {
-        "position_x": 120.0,
-        "position_y": 80.0,
+        "position_x": 80.0,
+        "position_y": 220.0,
         "comment": "",
         "ui": {}
       }
@@ -67,7 +68,6 @@
       "display_name": "RayPropagationMock",
       "plugin_id": "openocean.mock.sonar",
       "contract_version": 1,
-      "adapter_id": "ray_mock_adapter",
       "inputs": [
         {
           "id": "source",
@@ -96,20 +96,95 @@
           "kind": "data",
           "schema_id": "PropagationProduct",
           "contract_version": 1,
-          "type_id": "acoustics.PropagationProduct"
+          "type_id": "acoustics.PropagationProduct.impulse_response"
         }
       ],
       "metadata": {
-        "position_x": 120.0,
-        "position_y": 80.0,
+        "position_x": 360.0,
+        "position_y": 150.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "ambient_noise",
+      "manifest_node_id": "AmbientNoiseMock",
+      "display_name": "AmbientNoiseMock",
+      "plugin_id": "openocean.mock.sonar",
+      "contract_version": 1,
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "noise_field",
+          "display_name": "noise_field",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "NoiseField",
+          "contract_version": 1,
+          "type_id": "acoustics.NoiseField.ambient"
+        }
+      ],
+      "metadata": {
+        "position_x": 360.0,
+        "position_y": 330.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "boundary_reverberation",
+      "manifest_node_id": "BoundaryReverberationMock",
+      "display_name": "BoundaryReverberationMock",
+      "plugin_id": "openocean.mock.sonar",
+      "contract_version": 1,
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "reverberation_field",
+          "display_name": "reverberation_field",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "ReverberationField",
+          "contract_version": 1,
+          "type_id": "acoustics.ReverberationField.boundary"
+        }
+      ],
+      "metadata": {
+        "position_x": 360.0,
+        "position_y": 470.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "towed_array_receiver",
+      "manifest_node_id": "TowedArrayReceiver",
+      "display_name": "TowedArrayReceiver",
+      "plugin_id": "openocean.mock.sonar",
+      "contract_version": 1,
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "receiver",
+          "display_name": "receiver",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "ReceiverState",
+          "contract_version": 1,
+          "type_id": "acoustics.ReceiverState"
+        }
+      ],
+      "metadata": {
+        "position_x": 360.0,
+        "position_y": 610.0,
         "comment": "",
         "ui": {}
       }
     },
     {
       "id": "time_domain_synthesizer",
-      "manifest_node_id": "TimeDomainSynthesizer",
-      "display_name": "TimeDomainSynthesizer",
+      "manifest_node_id": "TimeDomainImpulseSynthesizer",
+      "display_name": "TimeDomainImpulseSynthesizer",
       "plugin_id": "openocean.mock.sonar",
       "contract_version": 1,
       "inputs": [
@@ -120,7 +195,34 @@
           "kind": "data",
           "schema_id": "PropagationProduct",
           "contract_version": 1,
-          "type_id": "acoustics.PropagationProduct"
+          "type_id": "synthesis.PropagationProduct.requires_impulse_response"
+        },
+        {
+          "id": "noise_field",
+          "display_name": "noise_field",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "NoiseField",
+          "contract_version": 1,
+          "type_id": "synthesis.NoiseField.required"
+        },
+        {
+          "id": "reverberation_field",
+          "display_name": "reverberation_field",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "ReverberationField",
+          "contract_version": 1,
+          "type_id": "synthesis.ReverberationField.required"
+        },
+        {
+          "id": "receiver",
+          "display_name": "receiver",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "ReceiverState",
+          "contract_version": 1,
+          "type_id": "synthesis.ReceiverState.required"
         }
       ],
       "outputs": [
@@ -135,8 +237,8 @@
         }
       ],
       "metadata": {
-        "position_x": 120.0,
-        "position_y": 80.0,
+        "position_x": 680.0,
+        "position_y": 360.0,
         "comment": "",
         "ui": {}
       }
@@ -155,7 +257,7 @@
           "kind": "data",
           "schema_id": "ArrayTimeSeries",
           "contract_version": 1,
-          "type_id": "signal.ArrayTimeSeries"
+          "type_id": "processing.ArrayTimeSeries.required"
         }
       ],
       "outputs": [
@@ -166,12 +268,37 @@
           "kind": "data",
           "schema_id": "ProcessingResult",
           "contract_version": 1,
-          "type_id": "signal.ProcessingResult"
+          "type_id": "signal.ProcessingResult.doa"
         }
       ],
       "metadata": {
-        "position_x": 120.0,
-        "position_y": 80.0,
+        "position_x": 980.0,
+        "position_y": 360.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "result_writer",
+      "manifest_node_id": "ResultWriter",
+      "display_name": "ResultWriter",
+      "plugin_id": "openocean.mock.sonar",
+      "contract_version": 1,
+      "inputs": [
+        {
+          "id": "processing_result",
+          "display_name": "processing_result",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "ProcessingResult",
+          "contract_version": 1,
+          "type_id": "sink.ProcessingResult.required"
+        }
+      ],
+      "outputs": [],
+      "metadata": {
+        "position_x": 1260.0,
+        "position_y": 360.0,
         "comment": "",
         "ui": {}
       }
@@ -179,7 +306,7 @@
   ],
   "edges": [
     {
-      "id": "e_source_to_propagation",
+      "id": "e_source_to_prop",
       "from_node_id": "manual_source",
       "from_pin_id": "source",
       "to_node_id": "ray_propagation",
@@ -187,7 +314,7 @@
       "kind": "data"
     },
     {
-      "id": "e_environment_to_propagation",
+      "id": "e_env_to_prop",
       "from_node_id": "static_environment",
       "from_pin_id": "environment",
       "to_node_id": "ray_propagation",
@@ -195,11 +322,35 @@
       "kind": "data"
     },
     {
-      "id": "e_propagation_to_synth",
+      "id": "e_prop_to_synth",
       "from_node_id": "ray_propagation",
       "from_pin_id": "propagation_product",
       "to_node_id": "time_domain_synthesizer",
       "to_pin_id": "propagation_product",
+      "kind": "data"
+    },
+    {
+      "id": "e_noise_to_synth",
+      "from_node_id": "ambient_noise",
+      "from_pin_id": "noise_field",
+      "to_node_id": "time_domain_synthesizer",
+      "to_pin_id": "noise_field",
+      "kind": "data"
+    },
+    {
+      "id": "e_reverb_to_synth",
+      "from_node_id": "boundary_reverberation",
+      "from_pin_id": "reverberation_field",
+      "to_node_id": "time_domain_synthesizer",
+      "to_pin_id": "reverberation_field",
+      "kind": "data"
+    },
+    {
+      "id": "e_receiver_to_synth",
+      "from_node_id": "towed_array_receiver",
+      "from_pin_id": "receiver",
+      "to_node_id": "time_domain_synthesizer",
+      "to_pin_id": "receiver",
       "kind": "data"
     },
     {
@@ -209,24 +360,40 @@
       "to_node_id": "beamformer",
       "to_pin_id": "array_timeseries",
       "kind": "data"
+    },
+    {
+      "id": "e_beamformer_to_writer",
+      "from_node_id": "beamformer",
+      "from_pin_id": "doa_estimate",
+      "to_node_id": "result_writer",
+      "to_pin_id": "processing_result",
+      "kind": "data"
     }
   ],
   "subgraphs": [
     {
-      "id": "sg_forward_chain",
-      "display_name": "Forward sonar chain",
+      "id": "sg_passive_sonar_chain",
+      "display_name": "Passive sonar contract spine",
       "node_ids": [
         "manual_source",
         "static_environment",
         "ray_propagation",
+        "ambient_noise",
+        "boundary_reverberation",
+        "towed_array_receiver",
         "time_domain_synthesizer",
-        "beamformer"
+        "beamformer",
+        "result_writer"
       ],
       "edge_ids": [
-        "e_source_to_propagation",
-        "e_environment_to_propagation",
-        "e_propagation_to_synth",
-        "e_synth_to_beamformer"
+        "e_source_to_prop",
+        "e_env_to_prop",
+        "e_prop_to_synth",
+        "e_noise_to_synth",
+        "e_reverb_to_synth",
+        "e_receiver_to_synth",
+        "e_synth_to_beamformer",
+        "e_beamformer_to_writer"
       ],
       "comment": "User expression layer only; runtime consumes ExecutionPlan later."
     }

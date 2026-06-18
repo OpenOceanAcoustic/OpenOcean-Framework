@@ -24,11 +24,6 @@ using core::DomainRole;
            diagnostic.severity == diagnostics::Severity::kFatal;
 }
 
-[[nodiscard]] std::string ui_value(const Node& node, std::string_view key) {
-    const auto it = node.metadata.ui.find(std::string(key));
-    return it == node.metadata.ui.end() ? std::string{} : it->second;
-}
-
 [[nodiscard]] bool is_external_input_mode(std::string_view mode) noexcept {
     return mode == "offline_file" || mode == "live_stream" || mode == "tcp" ||
            mode == "udp" || mode == "replay";
@@ -108,6 +103,8 @@ void append_diagnostics(CompileResult& result,
     plan_node.contract_version = node.contract_version;
     plan_node.adapter_id = node.adapter_id;
     plan_node.dataset_mapping_id = node.dataset_mapping_id;
+    plan_node.input_mode = node.input_mode;
+    plan_node.streaming_mode = node.streaming_mode;
     for (const auto& pin : node.inputs) plan_node.inputs.push_back(plan_pin_from_pin(pin));
     for (const auto& pin : node.outputs) plan_node.outputs.push_back(plan_pin_from_pin(pin));
     return plan_node;
@@ -213,7 +210,7 @@ void validate_pin_contracts(const Graph& graph, CompileResult& result) {
 void validate_external_inputs(const Graph& graph, CompileResult& result) {
     for (std::size_t i = 0; i < graph.nodes.size(); ++i) {
         const auto& node = graph.nodes[i];
-        const auto mode = ui_value(node, "input_mode");
+        const auto mode = node.input_mode;
         if (!is_external_input_mode(mode)) continue;
 
         if (node.adapter_id.empty()) {
@@ -234,19 +231,19 @@ void validate_streaming_edges(const Graph& graph, CompileResult& result) {
         const auto* source = graph.find_node(edge.from_node_id);
         const auto* target = graph.find_node(edge.to_node_id);
         if (source == nullptr || target == nullptr) continue;
-        const auto mode = ui_value(*source, "input_mode");
+        const auto mode = source->input_mode;
         if (!is_live_input_mode(mode)) continue;
 
-        const auto source_streaming = ui_value(*source, "streaming_mode");
+        const auto source_streaming = source->streaming_mode;
         if (!can_output_stream(source_streaming)) {
             result.add_error("OO-COMPILER-STREAM-001", "live input source does not declare output streaming",
-                             source->id, edge.from_pin_id, "nodes." + source->id + ".metadata.ui.streaming_mode",
+                             source->id, edge.from_pin_id, "nodes." + source->id + ".streaming_mode",
                              "Set streaming_mode to output or bidirectional for TCP/UDP/live sources.");
         }
-        const auto target_streaming = ui_value(*target, "streaming_mode");
+        const auto target_streaming = target->streaming_mode;
         if (!can_input_stream(target_streaming)) {
             result.add_error("OO-COMPILER-STREAM-002", "live stream target does not accept streaming input",
-                             target->id, edge.to_pin_id, "nodes." + target->id + ".metadata.ui.streaming_mode",
+                             target->id, edge.to_pin_id, "nodes." + target->id + ".streaming_mode",
                              "Set streaming_mode to input or bidirectional, or insert a buffering adapter.");
         }
     }
