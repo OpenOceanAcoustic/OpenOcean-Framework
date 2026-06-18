@@ -6,6 +6,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
+| `2026-06-18/M02_schema_plugin_manifest_开发报告.md` | 2026-06-18 M02 Schema / Plugin Manifest 开发报告 |
 | `2026-06-15/README.md` | 2026-06-15 code review 记录 |
 
 评审记录用于修复前后对照，不应替代 `当前/` 中的当前事实源。
