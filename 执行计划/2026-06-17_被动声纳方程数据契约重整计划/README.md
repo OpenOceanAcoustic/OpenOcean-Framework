@@ -27,6 +27,13 @@ SourceState + SourceSignalSpec
 - ExecutionPlan 能保存声纳方程角色、物理假设、输入模式和缓存指纹输入。
 - RunSnapshot 后续能追溯环境、声源、传播模型、接收机、信号合成方法和处理结果。
 
+
+## 1.1 数据契约落地规则
+
+- 声纳方程主链路必须使用强类型数据契约，不能以 **args、任意 JSON 或巨型 ParameterSet 作为主要对外抽象。
+- SourceState、EnvironmentState、PropagationProduct、NoiseField、ReverberationField、ReceiverState、SignalFrame、ProcessingResult、ResultArtifact 必须具备明确字段、单位/坐标/时间语义、序列化、反序列化和校验。
+- ParameterSet、metadata、model_params、extended_params 和 Python **kwargs 只用于扩展域：模型私有参数、供应商字段、AI 置信度/附加信息、实验性研究参数。
+- M02/M04/M05 必须能根据强类型主契约校验 DomainRole、Capability、InputMode、StreamingMode、PhysicalAssumption 和 SignalDomain，不能要求 UI 或 Python Worker 自行猜测参数含义。
 ## 2. P0 文档修改队列
 
 | 顺序 | 文件 | 修改目标 |
@@ -140,6 +147,7 @@ PEPropagationMock.propagation_product(pressure_field, particle_velocity)
 | D-Sonar-3 | M04/M05 修改后 | Compiler 是否能拒绝能力不匹配链路 |
 | D-Sonar-4 | M13 修改后 | 信号合成方法是否根据传播产品能力选择，而不是假设冲激响应总是存在 |
 | D-Sonar-5 | M12 修改后 | 海底反演和循环声场寻优是否能被表达、取消、缓存和复现 |
+| D-Sonar-6 | M01/M02/M04/M05 修改后 | 主链路是否为强类型契约；ParameterSet/**kwargs 是否仅用于扩展域，而不是替代 Source/Environment/Propagation/Noise/Receiver/Signal/Result 主语义 |
 
 ## 7. 禁止事项
 

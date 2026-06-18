@@ -30,6 +30,16 @@ Source / SL
 
 每个模块都应通过数据契约对外抽象。模块可以单独使用，也可以被编排成控制流、循环寻优、海底反演、实时仿真或离线批处理工作流。
 
+
+### 1.1 数据契约落实原则：强类型主契约 + 扩展参数袋
+
+本轮补充结论：声纳方程主链路的数据契约应直接落实为强类型对象，而不是用类似 Python **args、松散 JSON 或单一 ParameterSet 承载主语义。
+
+必须强类型化的主契约包括：SourceState、SourceSignalSpec、EnvironmentState、PropagationRequest、PropagationProduct、NoiseModel/NoiseField、ReverberationModel/ReverberationField、ReceiverState、SignalFrame/ArrayTimeSeries、ProcessingResult、ResultArtifact。
+
+ParameterSet、metadata、model_params、extended_params 或 Python **kwargs 只允许作为扩展参数袋，用于模型私有参数、实验参数、供应商扩展、AI 附加信息和临时研究字段；不得替代 SL/TL/NL/Receiver/Synthesis/Processing 的主契约字段。
+
+工程判断：UI、CLI、SDK、Python Worker、TCP/UDP 实时输入、缓存和 RunSnapshot 都依赖稳定 schema。若主链路使用 **args 风格，会导致 Graph Compiler 无法判断 DomainRole、Capability、PhysicalAssumption、SignalDomain 和采样/坐标/单位约束，长期会破坏可组合性与可复现性。
 ## 2. 最高优先级问题
 
 ### P0-1：DT 概念需要拆分
