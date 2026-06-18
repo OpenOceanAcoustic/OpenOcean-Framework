@@ -76,49 +76,151 @@ bool PluginManifest::operator==(const PluginManifest& rhs) const noexcept {
            nodes == rhs.nodes;
 }
 
-std::string PluginManifest::to_json() const {
-    nlohmann::json j;
-    j["plugin_id"] = plugin_id;
-    j["name"] = name;
-    j["version"] = version;
-    j["abi_version"] = abi_version;
-    j["runtime_requirements"] = nlohmann::json::array();
-    for (const auto& requirement : runtime_requirements) {
-        j["runtime_requirements"].push_back({
-            {"name", requirement.name},
-            {"version_constraint", requirement.version_constraint},
-        });
+void to_json(nlohmann::json& j, const RuntimeRequirement& requirement) {
+    j = nlohmann::json{
+        {"name", requirement.name},
+        {"version_constraint", requirement.version_constraint},
+    };
+}
+
+void from_json(const nlohmann::json& j, RuntimeRequirement& requirement) {
+    if (!j.is_object()) return;
+    requirement.name = j.value("name", "");
+    requirement.version_constraint = j.value("version_constraint", "");
+}
+
+void to_json(nlohmann::json& j, const PhysicalAssumption& assumption) {
+    j = nlohmann::json{
+        {"dimension", assumption.dimension},
+        {"domain", assumption.domain},
+        {"coherence", assumption.coherence},
+        {"geometry", assumption.geometry},
+        {"boundary_model", assumption.boundary_model},
+        {"min_frequency_hz", assumption.min_frequency_hz},
+        {"max_frequency_hz", assumption.max_frequency_hz},
+        {"max_range_m", assumption.max_range_m},
+    };
+}
+
+void from_json(const nlohmann::json& j, PhysicalAssumption& assumption) {
+    if (!j.is_object()) return;
+    assumption.dimension = j.value("dimension", "");
+    assumption.domain = j.value("domain", "");
+    assumption.coherence = j.value("coherence", "");
+    assumption.geometry = j.value("geometry", "");
+    assumption.boundary_model = j.value("boundary_model", "");
+    assumption.min_frequency_hz = j.value("min_frequency_hz", 0.0);
+    assumption.max_frequency_hz = j.value("max_frequency_hz", 0.0);
+    assumption.max_range_m = j.value("max_range_m", 0.0);
+}
+
+void to_json(nlohmann::json& j, const NodeManifest& node) {
+    j = nlohmann::json{
+        {"id", node.id},
+        {"display_name", node.display_name},
+        {"domain_role", std::string(to_string(node.domain_role))},
+        {"parameter_schemas", node.parameter_schemas},
+        {"input_schemas", node.input_schemas},
+        {"output_schemas", node.output_schemas},
+        {"provided_capabilities", capability_names(node.provided_capabilities)},
+        {"required_capabilities", capability_names(node.required_capabilities)},
+        {"input_modes", modes_to_json(node.input_modes)},
+        {"streaming_modes", streaming_modes_to_json(node.streaming_modes)},
+    };
+    if (!node.physical_assumption.empty()) {
+        j["physical_assumption"] = node.physical_assumption;
     }
+}
 
-    j["nodes"] = nlohmann::json::array();
-    for (const auto& node : nodes) {
-        nlohmann::json node_json;
-        node_json["id"] = node.id;
-        node_json["display_name"] = node.display_name;
-        node_json["domain_role"] = std::string(to_string(node.domain_role));
-        node_json["parameter_schemas"] = node.parameter_schemas;
-        node_json["input_schemas"] = node.input_schemas;
-        node_json["output_schemas"] = node.output_schemas;
-        node_json["provided_capabilities"] = capability_names(node.provided_capabilities);
-        node_json["required_capabilities"] = capability_names(node.required_capabilities);
-        node_json["input_modes"] = modes_to_json(node.input_modes);
-        node_json["streaming_modes"] = streaming_modes_to_json(node.streaming_modes);
+void from_json(const nlohmann::json& j, NodeManifest& node) {
+    if (!j.is_object()) return;
 
-        if (!node.physical_assumption.empty()) {
-            nlohmann::json physical;
-            physical["dimension"] = node.physical_assumption.dimension;
-            physical["domain"] = node.physical_assumption.domain;
-            physical["coherence"] = node.physical_assumption.coherence;
-            physical["geometry"] = node.physical_assumption.geometry;
-            physical["boundary_model"] = node.physical_assumption.boundary_model;
-            physical["min_frequency_hz"] = node.physical_assumption.min_frequency_hz;
-            physical["max_frequency_hz"] = node.physical_assumption.max_frequency_hz;
-            physical["max_range_m"] = node.physical_assumption.max_range_m;
-            node_json["physical_assumption"] = std::move(physical);
+    node.id = j.value("id", "");
+    node.display_name = j.value("display_name", "");
+    node.domain_role = domain_role_from_string(j.value("domain_role", ""));
+    node.parameter_schemas.clear();
+    node.input_schemas.clear();
+    node.output_schemas.clear();
+    node.unknown_capabilities.clear();
+    node.input_modes.clear();
+    node.streaming_modes.clear();
+    node.provided_capabilities = core::Capability::kNone;
+    node.required_capabilities = core::Capability::kNone;
+    node.physical_assumption = {};
+
+    if (auto param_it = j.find("parameter_schemas"); param_it != j.end()) {
+        node.parameter_schemas = string_array(*param_it);
+    }
+    if (auto input_it = j.find("input_schemas"); input_it != j.end()) {
+        node.input_schemas = string_array(*input_it);
+    }
+    if (auto output_it = j.find("output_schemas"); output_it != j.end()) {
+        node.output_schemas = string_array(*output_it);
+    }
+    if (auto cap_it = j.find("provided_capabilities"); cap_it != j.end()) {
+        node.provided_capabilities = parse_capability_array(*cap_it, node.unknown_capabilities);
+    }
+    if (auto req_it = j.find("required_capabilities"); req_it != j.end()) {
+        node.required_capabilities = parse_capability_array(*req_it, node.unknown_capabilities);
+    }
+    if (auto modes_it = j.find("input_modes"); modes_it != j.end() && modes_it->is_array()) {
+        for (const auto& mode : *modes_it) {
+            if (mode.is_string()) node.input_modes.push_back(input_mode_from_string(mode.get<std::string>()));
         }
-        j["nodes"].push_back(std::move(node_json));
+    }
+    if (auto modes_it = j.find("streaming_modes"); modes_it != j.end() && modes_it->is_array()) {
+        for (const auto& mode : *modes_it) {
+            if (mode.is_string()) {
+                node.streaming_modes.push_back(streaming_mode_from_string(mode.get<std::string>()));
+            }
+        }
+    }
+    if (auto physical_it = j.find("physical_assumption");
+        physical_it != j.end() && physical_it->is_object()) {
+        from_json(*physical_it, node.physical_assumption);
+    }
+}
+
+void to_json(nlohmann::json& j, const PluginManifest& manifest) {
+    j = nlohmann::json{
+        {"plugin_id", manifest.plugin_id},
+        {"name", manifest.name},
+        {"version", manifest.version},
+        {"abi_version", manifest.abi_version},
+        {"runtime_requirements", manifest.runtime_requirements},
+        {"nodes", manifest.nodes},
+    };
+}
+
+void from_json(const nlohmann::json& j, PluginManifest& manifest) {
+    if (!j.is_object()) return;
+
+    manifest.plugin_id = j.value("plugin_id", "");
+    manifest.name = j.value("name", "");
+    manifest.version = j.value("version", "");
+    manifest.abi_version = j.value("abi_version", "");
+    manifest.runtime_requirements.clear();
+    manifest.nodes.clear();
+
+    if (auto it = j.find("runtime_requirements"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            RuntimeRequirement requirement;
+            from_json(item, requirement);
+            manifest.runtime_requirements.push_back(std::move(requirement));
+        }
     }
 
+    if (auto it = j.find("nodes"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            NodeManifest node;
+            from_json(item, node);
+            manifest.nodes.push_back(std::move(node));
+        }
+    }
+}
+
+std::string PluginManifest::to_json() const {
+    nlohmann::json j = *this;
     return j.dump();
 }
 
@@ -126,71 +228,7 @@ PluginManifest PluginManifest::from_json(std::string_view json_text) noexcept {
     PluginManifest manifest;
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) return manifest;
-
-    manifest.plugin_id = j.value("plugin_id", "");
-    manifest.name = j.value("name", "");
-    manifest.version = j.value("version", "");
-    manifest.abi_version = j.value("abi_version", "");
-
-    if (auto it = j.find("runtime_requirements"); it != j.end() && it->is_array()) {
-        for (const auto& item : *it) {
-            if (!item.is_object()) continue;
-            RuntimeRequirement requirement;
-            requirement.name = item.value("name", "");
-            requirement.version_constraint = item.value("version_constraint", "");
-            manifest.runtime_requirements.push_back(std::move(requirement));
-        }
-    }
-
-    if (auto it = j.find("nodes"); it != j.end() && it->is_array()) {
-        for (const auto& item : *it) {
-            if (!item.is_object()) continue;
-            NodeManifest node;
-            node.id = item.value("id", "");
-            node.display_name = item.value("display_name", "");
-            node.domain_role = domain_role_from_string(item.value("domain_role", ""));
-            if (auto param_it = item.find("parameter_schemas"); param_it != item.end()) {
-                node.parameter_schemas = string_array(*param_it);
-            }
-            if (auto input_it = item.find("input_schemas"); input_it != item.end()) {
-                node.input_schemas = string_array(*input_it);
-            }
-            if (auto output_it = item.find("output_schemas"); output_it != item.end()) {
-                node.output_schemas = string_array(*output_it);
-            }
-            if (auto cap_it = item.find("provided_capabilities"); cap_it != item.end()) {
-                node.provided_capabilities = parse_capability_array(*cap_it, node.unknown_capabilities);
-            }
-            if (auto req_it = item.find("required_capabilities"); req_it != item.end()) {
-                node.required_capabilities = parse_capability_array(*req_it, node.unknown_capabilities);
-            }
-            if (auto modes_it = item.find("input_modes"); modes_it != item.end() && modes_it->is_array()) {
-                for (const auto& mode : *modes_it) {
-                    if (mode.is_string()) node.input_modes.push_back(input_mode_from_string(mode.get<std::string>()));
-                }
-            }
-            if (auto modes_it = item.find("streaming_modes"); modes_it != item.end() && modes_it->is_array()) {
-                for (const auto& mode : *modes_it) {
-                    if (mode.is_string()) {
-                        node.streaming_modes.push_back(streaming_mode_from_string(mode.get<std::string>()));
-                    }
-                }
-            }
-            if (auto physical_it = item.find("physical_assumption");
-                physical_it != item.end() && physical_it->is_object()) {
-                node.physical_assumption.dimension = physical_it->value("dimension", "");
-                node.physical_assumption.domain = physical_it->value("domain", "");
-                node.physical_assumption.coherence = physical_it->value("coherence", "");
-                node.physical_assumption.geometry = physical_it->value("geometry", "");
-                node.physical_assumption.boundary_model = physical_it->value("boundary_model", "");
-                node.physical_assumption.min_frequency_hz = physical_it->value("min_frequency_hz", 0.0);
-                node.physical_assumption.max_frequency_hz = physical_it->value("max_frequency_hz", 0.0);
-                node.physical_assumption.max_range_m = physical_it->value("max_range_m", 0.0);
-            }
-            manifest.nodes.push_back(std::move(node));
-        }
-    }
-
+    openocean::plugin::from_json(j, manifest);
     return manifest;
 }
 

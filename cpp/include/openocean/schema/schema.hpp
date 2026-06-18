@@ -4,6 +4,8 @@
 
 #include "field.hpp"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -26,6 +28,9 @@ struct Schema {
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static Schema from_json(std::string_view json_text) noexcept;
 };
+
+void to_json(nlohmann::json& j, const Schema& schema);
+void from_json(const nlohmann::json& j, Schema& schema);
 
 }  // namespace schema
 }  // namespace openocean

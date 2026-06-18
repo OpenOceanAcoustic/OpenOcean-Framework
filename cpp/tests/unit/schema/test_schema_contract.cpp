@@ -2,6 +2,7 @@
 #include "openocean/schema/validator.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 using namespace openocean::schema;
 
@@ -27,6 +28,14 @@ TEST_CASE("Schema: JSON round-trip preserves fields", "[unit][schema]") {
     REQUIRE(parsed == schema);
     REQUIRE(parsed.find_field("source_level_db") != nullptr);
     REQUIRE(parsed.find_field("missing") == nullptr);
+}
+
+TEST_CASE("Schema: nlohmann ADL conversion preserves fields", "[unit][schema]") {
+    auto schema = source_schema();
+    nlohmann::json json = schema;
+    auto parsed = json.get<Schema>();
+
+    REQUIRE(parsed == schema);
 }
 
 TEST_CASE("SchemaValidator: accepts matching JSON object", "[unit][schema]") {

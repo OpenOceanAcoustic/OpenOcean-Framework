@@ -1,0 +1,602 @@
+#include "openocean/blueprint/serializer.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <unordered_set>
+#include <utility>
+
+namespace openocean {
+namespace blueprint {
+
+namespace {
+
+template <typename T>
+bool contains_id(const std::vector<T>& items, std::string_view id) {
+    return std::any_of(items.begin(), items.end(), [&](const T& item) {
+        return item.id == id;
+    });
+}
+
+std::vector<std::string> string_array(const nlohmann::json& j) {
+    std::vector<std::string> values;
+    if (!j.is_array()) return values;
+    for (const auto& item : j) {
+        if (item.is_string()) values.push_back(item.get<std::string>());
+    }
+    return values;
+}
+
+bool has_duplicate_pin_ids(const Node& node) {
+    std::unordered_set<std::string> seen;
+    for (const auto& pin : node.inputs) {
+        if (!seen.insert(pin.id).second) return true;
+    }
+    for (const auto& pin : node.outputs) {
+        if (!seen.insert(pin.id).second) return true;
+    }
+    return false;
+}
+
+void validate_pins(const Node& node, std::size_t node_index, GraphValidationResult& result) {
+    for (std::size_t i = 0; i < node.inputs.size(); ++i) {
+        const auto& pin = node.inputs[i];
+        const auto field_path = "nodes[" + std::to_string(node_index) + "].inputs[" + std::to_string(i) + "]";
+        if (pin.id.empty()) {
+            result.add_error("OO-BLUEPRINT-PIN-001", "pin id is required",
+                             node.id, {}, field_path,
+                             "Provide a stable pin id so diagnostics can highlight this pin.");
+        }
+        if (pin.direction != PinDirection::kInput) {
+            result.add_error("OO-BLUEPRINT-PIN-002", "input pin must have input direction",
+                             node.id, pin.id, field_path + "." + pin.id,
+                             "Move this pin to outputs or set direction to input.");
+        }
+    }
+    for (std::size_t i = 0; i < node.outputs.size(); ++i) {
+        const auto& pin = node.outputs[i];
+        const auto field_path = "nodes[" + std::to_string(node_index) + "].outputs[" + std::to_string(i) + "]";
+        if (pin.id.empty()) {
+            result.add_error("OO-BLUEPRINT-PIN-001", "pin id is required",
+                             node.id, {}, field_path,
+                             "Provide a stable pin id so diagnostics can highlight this pin.");
+        }
+        if (pin.direction != PinDirection::kOutput) {
+            result.add_error("OO-BLUEPRINT-PIN-003", "output pin must have output direction",
+                             node.id, pin.id, field_path + "." + pin.id,
+                             "Move this pin to inputs or set direction to output.");
+        }
+    }
+    if (has_duplicate_pin_ids(node)) {
+        result.add_error("OO-BLUEPRINT-PIN-004", "duplicate pin id inside node",
+                         node.id, {}, "nodes." + node.id + ".pins",
+                         "Pin ids must be unique inside a node.");
+    }
+}
+
+}  // namespace
+
+std::string_view to_string(PinDirection direction) noexcept {
+    switch (direction) {
+        case PinDirection::kInput: return "input";
+        case PinDirection::kOutput: return "output";
+    }
+    return "input";
+}
+
+PinDirection pin_direction_from_string(std::string_view text) noexcept {
+    if (text == "output") return PinDirection::kOutput;
+    return PinDirection::kInput;
+}
+
+std::string_view to_string(PinKind kind) noexcept {
+    switch (kind) {
+        case PinKind::kData: return "data";
+        case PinKind::kExec: return "exec";
+    }
+    return "data";
+}
+
+PinKind pin_kind_from_string(std::string_view text) noexcept {
+    if (text == "exec") return PinKind::kExec;
+    return PinKind::kData;
+}
+
+std::string_view to_string(EdgeKind kind) noexcept {
+    switch (kind) {
+        case EdgeKind::kData: return "data";
+        case EdgeKind::kExec: return "exec";
+    }
+    return "data";
+}
+
+EdgeKind edge_kind_from_string(std::string_view text) noexcept {
+    if (text == "exec") return EdgeKind::kExec;
+    return EdgeKind::kData;
+}
+
+bool Pin::operator==(const Pin& rhs) const noexcept {
+    return id == rhs.id &&
+           display_name == rhs.display_name &&
+           direction == rhs.direction &&
+           kind == rhs.kind &&
+           schema_id == rhs.schema_id &&
+           contract_version == rhs.contract_version &&
+           type_id == rhs.type_id &&
+           adapter_id == rhs.adapter_id &&
+           dataset_mapping_id == rhs.dataset_mapping_id;
+}
+
+void to_json(nlohmann::json& j, const Pin& pin) {
+    j = nlohmann::json{
+        {"id", pin.id},
+        {"display_name", pin.display_name},
+        {"direction", std::string(to_string(pin.direction))},
+        {"kind", std::string(to_string(pin.kind))},
+        {"schema_id", pin.schema_id},
+        {"contract_version", pin.contract_version},
+        {"type_id", pin.type_id},
+    };
+    if (!pin.adapter_id.empty()) j["adapter_id"] = pin.adapter_id;
+    if (!pin.dataset_mapping_id.empty()) j["dataset_mapping_id"] = pin.dataset_mapping_id;
+}
+
+void from_json(const nlohmann::json& j, Pin& pin) {
+    if (!j.is_object()) return;
+    pin.id = j.value("id", "");
+    pin.display_name = j.value("display_name", "");
+    pin.direction = pin_direction_from_string(j.value("direction", "input"));
+    pin.kind = pin_kind_from_string(j.value("kind", "data"));
+    pin.schema_id = j.value("schema_id", "");
+    pin.contract_version = j.value("contract_version", 1U);
+    pin.type_id = j.value("type_id", "");
+    pin.adapter_id = j.value("adapter_id", "");
+    pin.dataset_mapping_id = j.value("dataset_mapping_id", "");
+}
+
+bool NodeMetadata::operator==(const NodeMetadata& rhs) const noexcept {
+    return position_x == rhs.position_x &&
+           position_y == rhs.position_y &&
+           comment == rhs.comment &&
+           ui == rhs.ui;
+}
+
+const Pin* Node::find_pin(std::string_view pin_id) const noexcept {
+    auto input_it = std::find_if(inputs.begin(), inputs.end(), [&](const Pin& pin) {
+        return pin.id == pin_id;
+    });
+    if (input_it != inputs.end()) return &(*input_it);
+
+    auto output_it = std::find_if(outputs.begin(), outputs.end(), [&](const Pin& pin) {
+        return pin.id == pin_id;
+    });
+    return output_it == outputs.end() ? nullptr : &(*output_it);
+}
+
+Pin* Node::find_pin(std::string_view pin_id) noexcept {
+    return const_cast<Pin*>(std::as_const(*this).find_pin(pin_id));
+}
+
+bool Node::operator==(const Node& rhs) const noexcept {
+    return id == rhs.id &&
+           manifest_node_id == rhs.manifest_node_id &&
+           display_name == rhs.display_name &&
+           plugin_id == rhs.plugin_id &&
+           contract_version == rhs.contract_version &&
+           adapter_id == rhs.adapter_id &&
+           dataset_mapping_id == rhs.dataset_mapping_id &&
+           inputs == rhs.inputs &&
+           outputs == rhs.outputs &&
+           metadata == rhs.metadata;
+}
+
+void to_json(nlohmann::json& j, const NodeMetadata& metadata) {
+    j = nlohmann::json{
+        {"position_x", metadata.position_x},
+        {"position_y", metadata.position_y},
+        {"comment", metadata.comment},
+        {"ui", metadata.ui},
+    };
+}
+
+void from_json(const nlohmann::json& j, NodeMetadata& metadata) {
+    if (!j.is_object()) return;
+    metadata.position_x = j.value("position_x", 0.0);
+    metadata.position_y = j.value("position_y", 0.0);
+    metadata.comment = j.value("comment", "");
+    metadata.ui.clear();
+    if (auto it = j.find("ui"); it != j.end() && it->is_object()) {
+        metadata.ui = it->get<std::map<std::string, std::string>>();
+    }
+}
+
+void to_json(nlohmann::json& j, const Node& node) {
+    j = nlohmann::json{
+        {"id", node.id},
+        {"manifest_node_id", node.manifest_node_id},
+        {"display_name", node.display_name},
+        {"plugin_id", node.plugin_id},
+        {"contract_version", node.contract_version},
+        {"inputs", node.inputs},
+        {"outputs", node.outputs},
+        {"metadata", node.metadata},
+    };
+    if (!node.adapter_id.empty()) j["adapter_id"] = node.adapter_id;
+    if (!node.dataset_mapping_id.empty()) j["dataset_mapping_id"] = node.dataset_mapping_id;
+}
+
+void from_json(const nlohmann::json& j, Node& node) {
+    if (!j.is_object()) return;
+    node.id = j.value("id", "");
+    node.manifest_node_id = j.value("manifest_node_id", "");
+    node.display_name = j.value("display_name", "");
+    node.plugin_id = j.value("plugin_id", "");
+    node.contract_version = j.value("contract_version", 1U);
+    node.adapter_id = j.value("adapter_id", "");
+    node.dataset_mapping_id = j.value("dataset_mapping_id", "");
+    node.inputs.clear();
+    node.outputs.clear();
+    if (auto it = j.find("inputs"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            Pin pin;
+            from_json(item, pin);
+            node.inputs.push_back(std::move(pin));
+        }
+    }
+    if (auto it = j.find("outputs"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            Pin pin;
+            from_json(item, pin);
+            node.outputs.push_back(std::move(pin));
+        }
+    }
+    if (auto it = j.find("metadata"); it != j.end()) {
+        from_json(*it, node.metadata);
+    }
+}
+
+bool Edge::operator==(const Edge& rhs) const noexcept {
+    return id == rhs.id &&
+           from_node_id == rhs.from_node_id &&
+           from_pin_id == rhs.from_pin_id &&
+           to_node_id == rhs.to_node_id &&
+           to_pin_id == rhs.to_pin_id &&
+           kind == rhs.kind;
+}
+
+void to_json(nlohmann::json& j, const Edge& edge) {
+    j = nlohmann::json{
+        {"id", edge.id},
+        {"from_node_id", edge.from_node_id},
+        {"from_pin_id", edge.from_pin_id},
+        {"to_node_id", edge.to_node_id},
+        {"to_pin_id", edge.to_pin_id},
+        {"kind", std::string(to_string(edge.kind))},
+    };
+}
+
+void from_json(const nlohmann::json& j, Edge& edge) {
+    if (!j.is_object()) return;
+    edge.id = j.value("id", "");
+    edge.from_node_id = j.value("from_node_id", "");
+    edge.from_pin_id = j.value("from_pin_id", "");
+    edge.to_node_id = j.value("to_node_id", "");
+    edge.to_pin_id = j.value("to_pin_id", "");
+    edge.kind = edge_kind_from_string(j.value("kind", "data"));
+}
+
+bool GraphMetadata::operator==(const GraphMetadata& rhs) const noexcept {
+    return name == rhs.name &&
+           version == rhs.version &&
+           description == rhs.description &&
+           ui == rhs.ui;
+}
+
+bool SubGraph::operator==(const SubGraph& rhs) const noexcept {
+    return id == rhs.id &&
+           display_name == rhs.display_name &&
+           node_ids == rhs.node_ids &&
+           edge_ids == rhs.edge_ids &&
+           comment == rhs.comment;
+}
+
+bool GraphValidationResult::ok() const noexcept {
+    for (const auto& diag : diagnostics) {
+        if (diag.severity == diagnostics::Severity::kError ||
+            diag.severity == diagnostics::Severity::kFatal) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void GraphValidationResult::add_error(std::string code,
+                                      std::string message,
+                                      std::string node_id,
+                                      std::string pin_id,
+                                      std::string field_path,
+                                      std::string suggestion) {
+    auto diag = diagnostics::Diagnostic::error(std::move(code), std::move(message));
+    diag.node_id = std::move(node_id);
+    diag.pin_id = std::move(pin_id);
+    diag.field_path = std::move(field_path);
+    diag.suggestion = std::move(suggestion);
+    diagnostics.push_back(std::move(diag));
+}
+
+const Node* Graph::find_node(std::string_view node_id) const noexcept {
+    auto it = std::find_if(nodes.begin(), nodes.end(), [&](const Node& node) {
+        return node.id == node_id;
+    });
+    return it == nodes.end() ? nullptr : &(*it);
+}
+
+Node* Graph::find_node(std::string_view node_id) noexcept {
+    return const_cast<Node*>(std::as_const(*this).find_node(node_id));
+}
+
+const Edge* Graph::find_edge(std::string_view edge_id) const noexcept {
+    auto it = std::find_if(edges.begin(), edges.end(), [&](const Edge& edge) {
+        return edge.id == edge_id;
+    });
+    return it == edges.end() ? nullptr : &(*it);
+}
+
+const Pin* Graph::find_pin(std::string_view node_id, std::string_view pin_id) const noexcept {
+    const auto* node = find_node(node_id);
+    return node == nullptr ? nullptr : node->find_pin(pin_id);
+}
+
+Pin* Graph::find_pin(std::string_view node_id, std::string_view pin_id) noexcept {
+    auto* node = find_node(node_id);
+    return node == nullptr ? nullptr : node->find_pin(pin_id);
+}
+
+bool Graph::add_node(Node node) {
+    if (node.id.empty() || find_node(node.id) != nullptr) return false;
+    nodes.push_back(std::move(node));
+    return true;
+}
+
+bool Graph::remove_node(std::string_view node_id) {
+    const auto old_size = nodes.size();
+    nodes.erase(std::remove_if(nodes.begin(), nodes.end(), [&](const Node& node) {
+        return node.id == node_id;
+    }), nodes.end());
+    if (nodes.size() == old_size) return false;
+
+    edges.erase(std::remove_if(edges.begin(), edges.end(), [&](const Edge& edge) {
+        return edge.from_node_id == node_id || edge.to_node_id == node_id;
+    }), edges.end());
+    for (auto& subgraph : subgraphs) {
+        subgraph.node_ids.erase(std::remove(subgraph.node_ids.begin(), subgraph.node_ids.end(),
+                                            std::string(node_id)),
+                                subgraph.node_ids.end());
+    }
+    return true;
+}
+
+bool Graph::add_edge(Edge edge) {
+    if (edge.id.empty() || find_edge(edge.id) != nullptr) return false;
+    edges.push_back(std::move(edge));
+    return true;
+}
+
+bool Graph::remove_edge(std::string_view edge_id) {
+    const auto old_size = edges.size();
+    edges.erase(std::remove_if(edges.begin(), edges.end(), [&](const Edge& edge) {
+        return edge.id == edge_id;
+    }), edges.end());
+    return edges.size() != old_size;
+}
+
+GraphValidationResult Graph::validate() const {
+    GraphValidationResult result;
+    if (id.empty()) {
+        result.add_error("OO-BLUEPRINT-GRAPH-001", "graph id is required", {}, {}, "id",
+                         "Provide a stable graph id for persistence and diagnostics.");
+    }
+
+    std::unordered_set<std::string> node_ids;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto& node = nodes[i];
+        const auto base = "nodes[" + std::to_string(i) + "]";
+        if (node.id.empty()) {
+            result.add_error("OO-BLUEPRINT-NODE-001", "node id is required", {}, {}, base + ".id",
+                             "Provide a stable node id.");
+        } else if (!node_ids.insert(node.id).second) {
+            result.add_error("OO-BLUEPRINT-NODE-002", "duplicate node id: " + node.id,
+                             node.id, {}, base + ".id",
+                             "Node ids must be unique inside a graph.");
+        }
+        if (node.manifest_node_id.empty()) {
+            result.add_error("OO-BLUEPRINT-NODE-003", "manifest_node_id is required",
+                             node.id, {}, base + ".manifest_node_id",
+                             "Reference a NodeManifest id instead of embedding SDK private types.");
+        }
+        validate_pins(node, i, result);
+    }
+
+    std::unordered_set<std::string> edge_ids;
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        const auto& edge = edges[i];
+        const auto base = "edges[" + std::to_string(i) + "]";
+        if (edge.id.empty()) {
+            result.add_error("OO-BLUEPRINT-EDGE-001", "edge id is required", {}, {}, base + ".id",
+                             "Provide a stable edge id.");
+        } else if (!edge_ids.insert(edge.id).second) {
+            result.add_error("OO-BLUEPRINT-EDGE-002", "duplicate edge id: " + edge.id,
+                             {}, {}, base + ".id",
+                             "Edge ids must be unique inside a graph.");
+        }
+
+        const auto* from_pin = find_pin(edge.from_node_id, edge.from_pin_id);
+        const auto* to_pin = find_pin(edge.to_node_id, edge.to_pin_id);
+        if (from_pin == nullptr) {
+            result.add_error("OO-BLUEPRINT-EDGE-003", "edge source pin does not exist",
+                             edge.from_node_id, edge.from_pin_id, base + ".from_pin_id",
+                             "Connect from an existing output pin.");
+        }
+        if (to_pin == nullptr) {
+            result.add_error("OO-BLUEPRINT-EDGE-004", "edge target pin does not exist",
+                             edge.to_node_id, edge.to_pin_id, base + ".to_pin_id",
+                             "Connect to an existing input pin.");
+        }
+        if (from_pin == nullptr || to_pin == nullptr) continue;
+
+        if (from_pin->direction != PinDirection::kOutput) {
+            result.add_error("OO-BLUEPRINT-EDGE-005", "edge source must be an output pin",
+                             edge.from_node_id, edge.from_pin_id, base + ".from_pin_id",
+                             "Reverse the edge or choose an output pin.");
+        }
+        if (to_pin->direction != PinDirection::kInput) {
+            result.add_error("OO-BLUEPRINT-EDGE-006", "edge target must be an input pin",
+                             edge.to_node_id, edge.to_pin_id, base + ".to_pin_id",
+                             "Reverse the edge or choose an input pin.");
+        }
+        const auto edge_pin_kind = edge.kind == EdgeKind::kExec ? PinKind::kExec : PinKind::kData;
+        if (from_pin->kind != edge_pin_kind || to_pin->kind != edge_pin_kind) {
+            result.add_error("OO-BLUEPRINT-EDGE-007", "edge kind does not match connected pins",
+                             edge.from_node_id, edge.from_pin_id, base + ".kind",
+                             "Use data edges for data pins and exec edges for exec pins.");
+        }
+    }
+
+    for (std::size_t i = 0; i < subgraphs.size(); ++i) {
+        const auto& subgraph = subgraphs[i];
+        const auto base = "subgraphs[" + std::to_string(i) + "]";
+        if (subgraph.id.empty()) {
+            result.add_error("OO-BLUEPRINT-SUBGRAPH-001", "subgraph id is required",
+                             {}, {}, base + ".id", "Provide a stable subgraph id.");
+        }
+        for (const auto& node_id : subgraph.node_ids) {
+            if (!contains_id(nodes, node_id)) {
+                result.add_error("OO-BLUEPRINT-SUBGRAPH-002", "subgraph references missing node: " + node_id,
+                                 node_id, {}, base + ".node_ids",
+                                 "Remove the stale reference or add the node back to the graph.");
+            }
+        }
+        for (const auto& edge_id : subgraph.edge_ids) {
+            if (!contains_id(edges, edge_id)) {
+                result.add_error("OO-BLUEPRINT-SUBGRAPH-003", "subgraph references missing edge: " + edge_id,
+                                 {}, {}, base + ".edge_ids",
+                                 "Remove the stale reference or add the edge back to the graph.");
+            }
+        }
+    }
+
+    return result;
+}
+
+bool Graph::operator==(const Graph& rhs) const noexcept {
+    return id == rhs.id &&
+           metadata == rhs.metadata &&
+           nodes == rhs.nodes &&
+           edges == rhs.edges &&
+           subgraphs == rhs.subgraphs;
+}
+
+std::string Graph::to_json() const {
+    return GraphSerializer::to_json(*this);
+}
+
+Graph Graph::from_json(std::string_view json_text) noexcept {
+    return GraphSerializer::from_json(json_text);
+}
+
+void to_json(nlohmann::json& j, const GraphMetadata& metadata) {
+    j = nlohmann::json{
+        {"name", metadata.name},
+        {"version", metadata.version},
+        {"description", metadata.description},
+        {"ui", metadata.ui},
+    };
+}
+
+void from_json(const nlohmann::json& j, GraphMetadata& metadata) {
+    if (!j.is_object()) return;
+    metadata.name = j.value("name", "");
+    metadata.version = j.value("version", 1U);
+    metadata.description = j.value("description", "");
+    metadata.ui.clear();
+    if (auto it = j.find("ui"); it != j.end() && it->is_object()) {
+        metadata.ui = it->get<std::map<std::string, std::string>>();
+    }
+}
+
+void to_json(nlohmann::json& j, const SubGraph& subgraph) {
+    j = nlohmann::json{
+        {"id", subgraph.id},
+        {"display_name", subgraph.display_name},
+        {"node_ids", subgraph.node_ids},
+        {"edge_ids", subgraph.edge_ids},
+        {"comment", subgraph.comment},
+    };
+}
+
+void from_json(const nlohmann::json& j, SubGraph& subgraph) {
+    if (!j.is_object()) return;
+    subgraph.id = j.value("id", "");
+    subgraph.display_name = j.value("display_name", "");
+    subgraph.node_ids.clear();
+    subgraph.edge_ids.clear();
+    if (auto it = j.find("node_ids"); it != j.end()) subgraph.node_ids = string_array(*it);
+    if (auto it = j.find("edge_ids"); it != j.end()) subgraph.edge_ids = string_array(*it);
+    subgraph.comment = j.value("comment", "");
+}
+
+void to_json(nlohmann::json& j, const Graph& graph) {
+    j = nlohmann::json{
+        {"id", graph.id},
+        {"metadata", graph.metadata},
+        {"nodes", graph.nodes},
+        {"edges", graph.edges},
+        {"subgraphs", graph.subgraphs},
+    };
+}
+
+void from_json(const nlohmann::json& j, Graph& graph) {
+    if (!j.is_object()) return;
+    graph.id = j.value("id", "");
+    graph.nodes.clear();
+    graph.edges.clear();
+    graph.subgraphs.clear();
+    if (auto it = j.find("metadata"); it != j.end()) from_json(*it, graph.metadata);
+    if (auto it = j.find("nodes"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            Node node;
+            from_json(item, node);
+            graph.nodes.push_back(std::move(node));
+        }
+    }
+    if (auto it = j.find("edges"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            Edge edge;
+            from_json(item, edge);
+            graph.edges.push_back(std::move(edge));
+        }
+    }
+    if (auto it = j.find("subgraphs"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            SubGraph subgraph;
+            from_json(item, subgraph);
+            graph.subgraphs.push_back(std::move(subgraph));
+        }
+    }
+}
+
+std::string GraphSerializer::to_json(const Graph& graph) {
+    nlohmann::json j = graph;
+    return j.dump();
+}
+
+Graph GraphSerializer::from_json(std::string_view json_text) noexcept {
+    Graph graph;
+    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return graph;
+    openocean::blueprint::from_json(j, graph);
+    return graph;
+}
+
+}  // namespace blueprint
+}  // namespace openocean

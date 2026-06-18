@@ -4,6 +4,8 @@
 
 #include "openocean/core/registry/builtin_registry.hpp"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -71,6 +73,11 @@ struct NodeManifest {
 
 [[nodiscard]] core::Capability capability_from_string(std::string_view text) noexcept;
 [[nodiscard]] std::vector<std::string> capability_names(core::Capability capabilities);
+
+void to_json(nlohmann::json& j, const PhysicalAssumption& assumption);
+void from_json(const nlohmann::json& j, PhysicalAssumption& assumption);
+void to_json(nlohmann::json& j, const NodeManifest& node);
+void from_json(const nlohmann::json& j, NodeManifest& node);
 
 }  // namespace plugin
 }  // namespace openocean

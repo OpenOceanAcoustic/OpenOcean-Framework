@@ -39,6 +39,31 @@ bool Field::operator==(const Field& rhs) const noexcept {
            default_value == rhs.default_value;
 }
 
+void to_json(nlohmann::json& j, const Field& field) {
+    j = nlohmann::json{
+        {"name", field.name},
+        {"type", std::string(to_string(field.type))},
+        {"required", field.required},
+    };
+    if (!field.unit.empty()) j["unit"] = field.unit;
+    if (!field.description.empty()) j["description"] = field.description;
+    if (field.has_default()) {
+        j["default"] = nlohmann::json::parse(field.default_value.to_json(), nullptr, false);
+    }
+}
+
+void from_json(const nlohmann::json& j, Field& field) {
+    if (!j.is_object()) return;
+    field.name = j.value("name", "");
+    field.type = field_type_from_string(j.value("type", "null"));
+    field.required = j.value("required", false);
+    field.unit = j.value("unit", "");
+    field.description = j.value("description", "");
+    if (auto default_it = j.find("default"); default_it != j.end()) {
+        field.default_value = core::Value::from_json(default_it->dump());
+    }
+}
+
 const Field* Schema::find_field(std::string_view field_name) const noexcept {
     auto it = std::find_if(fields.begin(), fields.end(), [&](const Field& field) {
         return field.name == field_name;
@@ -53,26 +78,34 @@ bool Schema::operator==(const Schema& rhs) const noexcept {
            fields == rhs.fields;
 }
 
-std::string Schema::to_json() const {
-    nlohmann::json j;
-    j["name"] = name;
-    j["version"] = version;
-    j["description"] = description;
-    j["fields"] = nlohmann::json::array();
+void to_json(nlohmann::json& j, const Schema& schema) {
+    j = nlohmann::json{
+        {"name", schema.name},
+        {"version", schema.version},
+        {"description", schema.description},
+        {"fields", schema.fields},
+    };
+}
 
-    for (const auto& field : fields) {
-        nlohmann::json fj;
-        fj["name"] = field.name;
-        fj["type"] = std::string(to_string(field.type));
-        fj["required"] = field.required;
-        if (!field.unit.empty()) fj["unit"] = field.unit;
-        if (!field.description.empty()) fj["description"] = field.description;
-        if (field.has_default()) {
-            fj["default"] = nlohmann::json::parse(field.default_value.to_json(), nullptr, false);
-        }
-        j["fields"].push_back(std::move(fj));
+void from_json(const nlohmann::json& j, Schema& schema) {
+    if (!j.is_object()) return;
+    schema.name = j.value("name", "");
+    schema.version = j.value("version", 1U);
+    schema.description = j.value("description", "");
+    schema.fields.clear();
+
+    auto fields_it = j.find("fields");
+    if (fields_it == j.end() || !fields_it->is_array()) return;
+
+    for (const auto& item : *fields_it) {
+        Field field;
+        from_json(item, field);
+        schema.fields.push_back(std::move(field));
     }
+}
 
+std::string Schema::to_json() const {
+    nlohmann::json j = *this;
     return j.dump();
 }
 
@@ -80,27 +113,7 @@ Schema Schema::from_json(std::string_view json_text) noexcept {
     Schema schema;
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) return schema;
-
-    schema.name = j.value("name", "");
-    schema.version = j.value("version", 1U);
-    schema.description = j.value("description", "");
-
-    auto fields_it = j.find("fields");
-    if (fields_it == j.end() || !fields_it->is_array()) return schema;
-
-    for (const auto& item : *fields_it) {
-        if (!item.is_object()) continue;
-        Field field;
-        field.name = item.value("name", "");
-        field.type = field_type_from_string(item.value("type", "null"));
-        field.required = item.value("required", false);
-        field.unit = item.value("unit", "");
-        field.description = item.value("description", "");
-        auto default_it = item.find("default");
-        if (default_it != item.end()) field.default_value = core::Value::from_json(default_it->dump());
-        schema.fields.push_back(std::move(field));
-    }
-
+    openocean::schema::from_json(j, schema);
     return schema;
 }
 

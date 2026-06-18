@@ -60,11 +60,13 @@ endif()
 #     third-party/include/xxhash   → #include <xxhash.h>
 #
 #   设计决策（P1 修复）：
-#     pybind11 不放入 PUBLIC include，因为 Python 是可选 Worker，不应通过
-#     openocean_core 公开暴露。pybind11 保留在 third-party/include/pybind11，
-#     供 M09+ Python Worker 层通过 PRIVATE include 按需使用。
+#     nlohmann 已进入 Schema/Manifest 公共 ADL 签名，因此 third-party/include
+#     需要作为 PUBLIC include 以支持 <nlohmann/json_fwd.hpp> 的内部路径。
+#     pybind11 仍不被 openocean_core 公共头引用，仅供 M09+ Python Worker
+#     层通过 PRIVATE include 按需使用。
 # -----------------------------------------------------------------------------
 set(OO_PUBLIC_HEADERONLY_INCLUDES
+    "${OO_3RD_INC}"
     "${OO_3RD_INC}/eigen"
     "${OO_3RD_INC}/nlohmann"
     "${OO_3RD_INC}/xxhash"

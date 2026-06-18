@@ -4,6 +4,8 @@
 
 #include "openocean/core/value/value.hpp"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -36,6 +38,9 @@ struct Field {
     [[nodiscard]] bool operator==(const Field& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const Field& rhs) const noexcept { return !(*this == rhs); }
 };
+
+void to_json(nlohmann::json& j, const Field& field);
+void from_json(const nlohmann::json& j, Field& field);
 
 }  // namespace schema
 }  // namespace openocean

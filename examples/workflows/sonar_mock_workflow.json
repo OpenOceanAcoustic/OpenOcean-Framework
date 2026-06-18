@@ -1,0 +1,234 @@
+{
+  "id": "sonar_mock_workflow",
+  "metadata": {
+    "name": "Sonar Mock Workflow",
+    "version": 1,
+    "description": "Compile-only expression graph for M03-M05.",
+    "ui": {
+      "layout": "react_flow"
+    }
+  },
+  "nodes": [
+    {
+      "id": "manual_source",
+      "manifest_node_id": "ManualSource",
+      "display_name": "ManualSource",
+      "plugin_id": "openocean.mock.sonar",
+      "contract_version": 1,
+      "adapter_id": "source_csv_adapter",
+      "dataset_mapping_id": "source_csv_mapping_v1",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "source",
+          "display_name": "source",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "SourceState",
+          "contract_version": 1,
+          "type_id": "acoustics.SourceState"
+        }
+      ],
+      "metadata": {
+        "position_x": 120.0,
+        "position_y": 80.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "static_environment",
+      "manifest_node_id": "StaticEnvironment",
+      "display_name": "StaticEnvironment",
+      "plugin_id": "openocean.mock.sonar",
+      "contract_version": 1,
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "environment",
+          "display_name": "environment",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "EnvironmentState",
+          "contract_version": 1,
+          "type_id": "acoustics.EnvironmentState"
+        }
+      ],
+      "metadata": {
+        "position_x": 120.0,
+        "position_y": 80.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "ray_propagation",
+      "manifest_node_id": "RayPropagationMock",
+      "display_name": "RayPropagationMock",
+      "plugin_id": "openocean.mock.sonar",
+      "contract_version": 1,
+      "adapter_id": "ray_mock_adapter",
+      "inputs": [
+        {
+          "id": "source",
+          "display_name": "source",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "SourceState",
+          "contract_version": 1,
+          "type_id": "acoustics.SourceState"
+        },
+        {
+          "id": "environment",
+          "display_name": "environment",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "EnvironmentState",
+          "contract_version": 1,
+          "type_id": "acoustics.EnvironmentState"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "propagation_product",
+          "display_name": "propagation_product",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "PropagationProduct",
+          "contract_version": 1,
+          "type_id": "acoustics.PropagationProduct"
+        }
+      ],
+      "metadata": {
+        "position_x": 120.0,
+        "position_y": 80.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "time_domain_synthesizer",
+      "manifest_node_id": "TimeDomainSynthesizer",
+      "display_name": "TimeDomainSynthesizer",
+      "plugin_id": "openocean.mock.sonar",
+      "contract_version": 1,
+      "inputs": [
+        {
+          "id": "propagation_product",
+          "display_name": "propagation_product",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "PropagationProduct",
+          "contract_version": 1,
+          "type_id": "acoustics.PropagationProduct"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "array_timeseries",
+          "display_name": "array_timeseries",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "ArrayTimeSeries",
+          "contract_version": 1,
+          "type_id": "signal.ArrayTimeSeries"
+        }
+      ],
+      "metadata": {
+        "position_x": 120.0,
+        "position_y": 80.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "beamformer",
+      "manifest_node_id": "Beamformer",
+      "display_name": "Beamformer",
+      "plugin_id": "openocean.mock.sonar",
+      "contract_version": 1,
+      "inputs": [
+        {
+          "id": "array_timeseries",
+          "display_name": "array_timeseries",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "ArrayTimeSeries",
+          "contract_version": 1,
+          "type_id": "signal.ArrayTimeSeries"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "doa_estimate",
+          "display_name": "doa_estimate",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "ProcessingResult",
+          "contract_version": 1,
+          "type_id": "signal.ProcessingResult"
+        }
+      ],
+      "metadata": {
+        "position_x": 120.0,
+        "position_y": 80.0,
+        "comment": "",
+        "ui": {}
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_source_to_propagation",
+      "from_node_id": "manual_source",
+      "from_pin_id": "source",
+      "to_node_id": "ray_propagation",
+      "to_pin_id": "source",
+      "kind": "data"
+    },
+    {
+      "id": "e_environment_to_propagation",
+      "from_node_id": "static_environment",
+      "from_pin_id": "environment",
+      "to_node_id": "ray_propagation",
+      "to_pin_id": "environment",
+      "kind": "data"
+    },
+    {
+      "id": "e_propagation_to_synth",
+      "from_node_id": "ray_propagation",
+      "from_pin_id": "propagation_product",
+      "to_node_id": "time_domain_synthesizer",
+      "to_pin_id": "propagation_product",
+      "kind": "data"
+    },
+    {
+      "id": "e_synth_to_beamformer",
+      "from_node_id": "time_domain_synthesizer",
+      "from_pin_id": "array_timeseries",
+      "to_node_id": "beamformer",
+      "to_pin_id": "array_timeseries",
+      "kind": "data"
+    }
+  ],
+  "subgraphs": [
+    {
+      "id": "sg_forward_chain",
+      "display_name": "Forward sonar chain",
+      "node_ids": [
+        "manual_source",
+        "static_environment",
+        "ray_propagation",
+        "time_domain_synthesizer",
+        "beamformer"
+      ],
+      "edge_ids": [
+        "e_source_to_propagation",
+        "e_environment_to_propagation",
+        "e_propagation_to_synth",
+        "e_synth_to_beamformer"
+      ],
+      "comment": "User expression layer only; runtime consumes ExecutionPlan later."
+    }
+  ]
+}

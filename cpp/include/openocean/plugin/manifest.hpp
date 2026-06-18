@@ -5,6 +5,8 @@
 #include "node_manifest.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +23,9 @@ struct RuntimeRequirement {
     [[nodiscard]] bool operator!=(const RuntimeRequirement& rhs) const noexcept { return !(*this == rhs); }
 };
 
+void to_json(nlohmann::json& j, const RuntimeRequirement& requirement);
+void from_json(const nlohmann::json& j, RuntimeRequirement& requirement);
+
 struct PluginManifest {
     std::string plugin_id;
     std::string name;
@@ -36,6 +41,9 @@ struct PluginManifest {
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static PluginManifest from_json(std::string_view json_text) noexcept;
 };
+
+void to_json(nlohmann::json& j, const PluginManifest& manifest);
+void from_json(const nlohmann::json& j, PluginManifest& manifest);
 
 struct ManifestValidationResult {
     std::vector<diagnostics::Diagnostic> diagnostics;

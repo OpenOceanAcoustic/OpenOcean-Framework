@@ -1,6 +1,7 @@
 #include "openocean/plugin/manifest.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 using namespace openocean;
 using namespace openocean::plugin;
@@ -76,6 +77,14 @@ TEST_CASE("PluginManifest: parses sonar mock manifest with M01 capability enum",
 TEST_CASE("PluginManifest: JSON round-trip preserves declaration semantics", "[unit][plugin]") {
     auto manifest = mock_manifest();
     auto parsed = PluginManifest::from_json(manifest.to_json());
+
+    REQUIRE(parsed == manifest);
+}
+
+TEST_CASE("PluginManifest: nlohmann ADL conversion preserves declaration semantics", "[unit][plugin]") {
+    auto manifest = mock_manifest();
+    nlohmann::json json = manifest;
+    auto parsed = json.get<PluginManifest>();
 
     REQUIRE(parsed == manifest);
 }
