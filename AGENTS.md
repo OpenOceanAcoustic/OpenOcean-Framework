@@ -110,6 +110,24 @@ task justification and focused tests:
 Do not bypass validation to make a failing workflow pass. Fix the caller, the
 contract, or the implementation with tests.
 
+## Defensive Programming Gate
+
+Milestone work must default to defensive programming. Public contracts and
+user-authored data must validate required IDs, versions, enum strings, duplicate
+IDs, dangling references, nullability, ownership assumptions, and malformed
+serialization inputs.
+
+Validation failures must be observable through structured diagnostics whenever
+the caller, UI, SDK, Compiler, Runtime, or Python Worker can act on the result.
+Do not hide invalid state behind permissive defaults, arbitrary JSON, Python
+dicts, kwargs, or giant ParameterSet payloads.
+
+For every milestone slice that changes public behavior, add negative tests as
+well as happy-path tests. At minimum cover malformed input, missing required
+fields or dependencies, serialized round-trip behavior, and diagnostic context.
+Completion reports must state which defensive checks and negative tests were
+added.
+
 ## Build And Test Gates
 
 Use root-level commands as the default acceptance path:
