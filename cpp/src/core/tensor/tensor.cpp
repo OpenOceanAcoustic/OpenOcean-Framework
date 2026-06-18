@@ -77,7 +77,7 @@ std::string Tensor::to_json() const {
 }
 Tensor Tensor::from_json(std::string_view json) noexcept {
     auto get_str=[&](const char* key,std::string& out){
-        auto p=json.find(key);if(p!=std::string_view::npos){auto s=p+strlen(key)+1;auto e=json.find('"',s);if(e!=std::string_view::npos)out=std::string(json.substr(s,e-s));}};
+        auto p=json.find(key);if(p!=std::string_view::npos){auto s=p+strlen(key);auto e=json.find('"',s);if(e!=std::string_view::npos)out=std::string(json.substr(s,e-s));}};
 
     // shape
     std::vector<std::size_t> shape; auto sp=json.find("\"shape\":["); if(sp==std::string_view::npos) return {};

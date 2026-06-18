@@ -1,6 +1,6 @@
 /// @file environment_state.cpp — EnvironmentState 实现（M01 数据契约重整）。
 #include "openocean/acoustics/environment/environment_state.hpp"
-#include <sstream>
+#include <nlohmann/json.hpp>
 
 namespace openocean { namespace acoustics {
 bool EnvironmentState::operator==(const EnvironmentState& r) const noexcept {
@@ -10,7 +10,22 @@ bool EnvironmentState::operator==(const EnvironmentState& r) const noexcept {
         && dimension==r.dimension && data_source==r.data_source && metadata==r.metadata;
 }
 std::string EnvironmentState::to_json() const {
-    std::ostringstream o; o<<"{\"dim\":"<<static_cast<int>(dimension)<<",\"wind\":"<<wind_speed_mps<<",\"roughness\":"<<sea_surface_roughness_m<<"}"; return o.str();
+    nlohmann::json j;
+    j["dim"] = static_cast<int>(dimension);
+    j["wind"] = wind_speed_mps;
+    j["roughness"] = sea_surface_roughness_m;
+    j["data_source"] = data_source;
+    return j.dump();
 }
-EnvironmentState EnvironmentState::from_json(std::string_view) noexcept { return {}; }
+EnvironmentState EnvironmentState::from_json(std::string_view json_text) noexcept {
+    EnvironmentState state;
+    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return state;
+    state.dimension = static_cast<EnvironmentDimension>(
+        j.value("dim", static_cast<int>(state.dimension)));
+    state.wind_speed_mps = j.value("wind", state.wind_speed_mps);
+    state.sea_surface_roughness_m = j.value("roughness", state.sea_surface_roughness_m);
+    state.data_source = j.value("data_source", state.data_source);
+    return state;
+}
 }} // namespace

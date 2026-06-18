@@ -166,7 +166,7 @@ public:
     // -------------------------------------------------------------------------
 
     [[nodiscard]] ThreadPoolStats stats() const noexcept;
-    [[nodiscard]] std::size_t active_workers() const noexcept { return active_count_.load(); }
+    [[nodiscard]] std::size_t active_workers() const noexcept { return cpu_workers_.size() + io_workers_.size(); }
     [[nodiscard]] bool is_stopped() const noexcept { return stopped_.load(); }
     [[nodiscard]] const ThreadPoolOptions& options() const noexcept { return options_; }
 
@@ -177,6 +177,7 @@ private:
 
     /// @brief 全局队列任务条目。
     struct TaskEntry {
+        TaskKind kind;
         TaskPriority priority;
         TaskFunction function;
         std::chrono::steady_clock::time_point enqueue_time;
@@ -220,6 +221,9 @@ private:
     /// @return 窃取到的任务（可能为空）。
     [[nodiscard]] std::optional<TaskEntry> steal_task(std::size_t thief_id);
 
+    /// @brief 从全局队列中取出指定类型的任务。调用方必须持有 global_mutex_。
+    [[nodiscard]] std::optional<TaskEntry> pop_global_task_locked(TaskKind kind);
+
     /// @brief 设置线程名称（跨平台）。
     static void set_thread_name(const std::string& name);
 
@@ -246,6 +250,8 @@ private:
 
     // 全局队列（溢出 / 初始放置）
     std::priority_queue<TaskEntry> global_queue_;
+    std::size_t global_cpu_count_ = 0;
+    std::size_t global_io_count_ = 0;
     mutable std::mutex global_mutex_;
     std::condition_variable global_cv_;
     std::condition_variable idle_cv_;

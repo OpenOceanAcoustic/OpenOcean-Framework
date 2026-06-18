@@ -125,8 +125,9 @@ TEST_CASE("DAGExecutor: 任务执行失败被捕获", "[runtime]") {
     };
 
     auto result = executor.execute(plan, ctx);
-    // 所有提交的任务都会完成
-    REQUIRE(result.succeeded == 2);  // 异常被吞掉，任务标记为完成
+    REQUIRE(result.succeeded == 1);
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
     REQUIRE(ctx.diagnostic_sink().error_count() >= 1);
 }
 

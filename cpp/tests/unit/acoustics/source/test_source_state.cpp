@@ -30,5 +30,20 @@ TEST_CASE("SourceState: equality", "[acoustics][source]") {
 }
 TEST_CASE("SourceState: JSON round-trip 基础", "[acoustics][source]") {
     SourceState s; s.source_id="test_src"; s.is_active=true;
+    s.kinematics.vx_mps = 3.0;
+    s.kinematics.vy_mps = 4.0;
+    s.radiation_pattern.steering_angle_deg = 12.5;
+    s.level_model.source_level_dB = 181.0;
+    s.signal_spec.type = SignalType::kNarrowband;
+    s.signal_spec.center_frequency_hz = 1500.0;
+    s.signal_spec.line_frequencies_hz = {1200.0, 1500.0};
+    s.signal_spec.line_levels_dB = {160.0, 155.0};
     auto j=s.to_json(); REQUIRE(j.find("test_src")!=std::string::npos); REQUIRE(j.find("active\":true")!=std::string::npos);
+    auto parsed = SourceState::from_json(j);
+    REQUIRE(parsed == s);
+}
+
+TEST_CASE("SourceSignalSpec: invalid JSON returns default", "[acoustics][source]") {
+    auto parsed = SourceSignalSpec::from_json("{bad json");
+    REQUIRE(parsed == SourceSignalSpec{});
 }

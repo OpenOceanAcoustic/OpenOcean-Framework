@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <limits>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -29,6 +30,31 @@
 
 namespace openocean {
 namespace concurrency {
+
+namespace {
+constexpr std::size_t kNoWorker = std::numeric_limits<std::size_t>::max();
+thread_local const ThreadPool* tls_current_pool = nullptr;
+thread_local std::size_t tls_current_worker_id = kNoWorker;
+
+class WorkerScope {
+public:
+    WorkerScope(const ThreadPool* pool, std::size_t worker_id) noexcept
+        : previous_pool_(tls_current_pool)
+        , previous_worker_id_(tls_current_worker_id) {
+        tls_current_pool = pool;
+        tls_current_worker_id = worker_id;
+    }
+
+    ~WorkerScope() {
+        tls_current_pool = previous_pool_;
+        tls_current_worker_id = previous_worker_id_;
+    }
+
+private:
+    const ThreadPool* previous_pool_;
+    std::size_t previous_worker_id_;
+};
+}  // namespace
 
 // =============================================================================
 // 线程命名（跨平台）
@@ -123,6 +149,8 @@ void ThreadPool::shutdown(std::chrono::milliseconds drain_timeout) {
     {
         std::lock_guard<std::mutex> lock(global_mutex_);
         while (!global_queue_.empty()) global_queue_.pop();
+        global_cpu_count_ = 0;
+        global_io_count_ = 0;
     }
     for (auto& lq : local_queues_) {
         std::lock_guard<std::mutex> lock(lq.mutex);
@@ -176,7 +204,7 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
         return false;
     }
 
-    TaskEntry entry{priority, std::move(fn), now()};
+    TaskEntry entry{kind, priority, std::move(fn), now()};
     bool is_io = (kind == TaskKind::kIoBound);
 
     // 增加待处理计数
@@ -184,12 +212,8 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
     submitted_.fetch_add(1, std::memory_order_relaxed);
 
     // --- 尝试放入本地队列（仅 CPU 任务） ---
-    if (!is_io && !cpu_workers_.empty()) {
-        // hash 当前线程 ID 选择一个 worker 的本地队列
-        auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
-        std::size_t idx = tid % cpu_workers_.size();
-
-        auto& lq = local_queues_[idx];
+    if (!is_io && tls_current_pool == this && tls_current_worker_id < cpu_workers_.size()) {
+        auto& lq = local_queues_[tls_current_worker_id];
         std::size_t cur_size = lq.size.load(std::memory_order_relaxed);
 
         if (options_.local_queue_size == 0
@@ -199,7 +223,7 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
                 lq.tasks.push_back(std::move(entry));
             }
             lq.size.fetch_add(1, std::memory_order_release);
-            global_cv_.notify_one();  // 唤醒一个可能空闲的 CPU worker
+            global_cv_.notify_all();  // 允许空闲 worker 醒来窃取本地队列任务
             return true;
         }
         // 本地队列满 → 走全局队列
@@ -244,6 +268,11 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
             }
         }
 
+        if (is_io) {
+            ++global_io_count_;
+        } else {
+            ++global_cpu_count_;
+        }
         global_queue_.push(std::move(entry));
     }
 
@@ -316,6 +345,7 @@ void ThreadPool::execute_task(const TaskEntry& entry) {
 
 void ThreadPool::cpu_worker_loop(std::size_t worker_id) {
     set_thread_name(options_.thread_name_prefix + "-cpu-" + std::to_string(worker_id));
+    WorkerScope worker_scope(this, worker_id);
 
     auto& local_q = local_queues_[worker_id];
 
@@ -335,10 +365,7 @@ void ThreadPool::cpu_worker_loop(std::size_t worker_id) {
         // --- 优先级 2: 全局队列 ---
         if (!task) {
             std::unique_lock<std::mutex> lock(global_mutex_);
-            if (!global_queue_.empty()) {
-                task = global_queue_.top();
-                global_queue_.pop();
-            }
+            task = pop_global_task_locked(TaskKind::kCpuBound);
         }
 
         // --- 优先级 3: Work stealing ---
@@ -350,15 +377,24 @@ void ThreadPool::cpu_worker_loop(std::size_t worker_id) {
         if (!task) {
             std::unique_lock<std::mutex> lock(global_mutex_);
             global_cv_.wait(lock, [this, &local_q] {
+                bool has_stealable_work = false;
+                for (const auto& candidate_q : local_queues_) {
+                    if (&candidate_q != &local_q
+                        && candidate_q.size.load(std::memory_order_relaxed) > 0) {
+                        has_stealable_work = true;
+                        break;
+                    }
+                }
                 return stopped_.load(std::memory_order_acquire)
-                    || !global_queue_.empty()
-                    || local_q.size.load(std::memory_order_relaxed) > 0;
+                    || global_cpu_count_ > 0
+                    || local_q.size.load(std::memory_order_relaxed) > 0
+                    || has_stealable_work;
             });
 
             if (stopped_.load(std::memory_order_acquire)) {
                 // 停止前最后检查一次本地队列是否有遗留任务
                 std::lock_guard<std::mutex> ll(local_q.mutex);
-                if (local_q.tasks.empty() && global_queue_.empty()) {
+                if (local_q.tasks.empty() && global_cpu_count_ == 0) {
                     return;  // 无任务 → 退出
                 }
                 // 还有任务 → 继续执行（drain）
@@ -391,14 +427,11 @@ void ThreadPool::io_worker_loop(std::size_t worker_id) {
             });
 
             if (stopped_.load(std::memory_order_acquire)) {
-                if (global_queue_.empty()) return;
+                if (global_io_count_ == 0) return;
                 // drain
             }
 
-            if (!global_queue_.empty()) {
-                task = global_queue_.top();
-                global_queue_.pop();
-            }
+            task = pop_global_task_locked(TaskKind::kIoBound);
         }
 
         if (task) {
@@ -438,6 +471,34 @@ std::optional<ThreadPool::TaskEntry> ThreadPool::steal_task(std::size_t thief_id
 
     steal_successes_.fetch_add(1, std::memory_order_relaxed);
     return task;
+}
+
+std::optional<ThreadPool::TaskEntry> ThreadPool::pop_global_task_locked(TaskKind kind) {
+    std::vector<TaskEntry> skipped;
+    std::optional<TaskEntry> selected;
+
+    while (!global_queue_.empty()) {
+        auto candidate = global_queue_.top();
+        global_queue_.pop();
+        if (candidate.kind == kind) {
+            selected = std::move(candidate);
+            if (kind == TaskKind::kIoBound) {
+                assert(global_io_count_ > 0);
+                --global_io_count_;
+            } else {
+                assert(global_cpu_count_ > 0);
+                --global_cpu_count_;
+            }
+            break;
+        }
+        skipped.push_back(std::move(candidate));
+    }
+
+    for (auto& entry : skipped) {
+        global_queue_.push(std::move(entry));
+    }
+
+    return selected;
 }
 
 // =============================================================================

@@ -5,6 +5,7 @@
 #include "openocean/core/value/value_policy.hpp"
 #include <cmath>
 #include <cstring>
+#include <iomanip>
 #include <limits>
 #include <sstream>
 
@@ -22,7 +23,15 @@ std::string JsonValueSerializer::serialize(const Value& v) const {
     case ValueType::kNull: return "null";
     case ValueType::kBool: return *v.as_bool()?"true":"false";
     case ValueType::kInt64: return std::to_string(*v.as_int64());
-    case ValueType::kFloat64:{double d=*v.as_float64();if(std::isnan(d))return"null";std::ostringstream o;o<<d;return o.str();}
+    case ValueType::kFloat64:{
+        double d=*v.as_float64();
+        if(std::isnan(d))return"null";
+        std::ostringstream o;
+        o<<std::setprecision(std::numeric_limits<double>::max_digits10)<<d;
+        auto s=o.str();
+        if(s.find_first_of(".eE")==std::string::npos) s+=".0";
+        return s;
+    }
     case ValueType::kString:{std::string o="\"";for(char c:*v.as_string()){switch(c){case'"':o+="\\\"";break;case'\\':o+="\\\\";break;case'\n':o+="\\n";break;default:o+=c;}}o+="\"";return o;}
     case ValueType::kFloat64Array:{std::ostringstream o;o<<"[";auto&a=*v.as_float64_array();for(std::size_t i=0;i<a.size();++i){if(i)o<<",";if(std::isnan(a[i]))o<<"null";else o<<a[i];}o<<"]";return o.str();}
     case ValueType::kInt64Array:{std::ostringstream o;o<<"[";auto&a=*v.as_int64_array();for(std::size_t i=0;i<a.size();++i){if(i)o<<",";o<<a[i];}o<<"]";return o.str();}

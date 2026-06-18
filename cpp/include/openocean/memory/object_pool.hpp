@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <stack>
 #include <stdexcept>
 #include <type_traits>
@@ -145,6 +146,17 @@ public:
             }
             from_pool = false;
             ++stats_.pool_misses;
+        }
+
+        if (from_pool) {
+            try {
+                raw->~T();
+                new (raw) T(std::forward<Args>(args)...);
+            } catch (...) {
+                ::operator delete(raw);
+                --stats_.pool_hits;
+                throw;
+            }
         }
 
         // 3. 如果不是从池中获取的（新建对象），尝试用 placement-new 风格重置

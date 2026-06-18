@@ -70,6 +70,10 @@ set(OO_PUBLIC_HEADERONLY_INCLUDES
     "${OO_3RD_INC}/xxhash"
 )
 
+set(OO_PRIVATE_HEADERONLY_INCLUDES
+    "${OO_3RD_INC}"
+)
+
 # Python Worker 依赖（仅 M09+ 使用时链接，不作为 core PUBLIC）
 set(OO_PYTHON_INCLUDES
     "${OO_3RD_INC}/pybind11"
@@ -102,7 +106,16 @@ add_library(openocean_core STATIC)
 target_include_directories(openocean_core
     PUBLIC
         "${OO_ROOT}/include"
+)
+
+target_include_directories(openocean_core
+    SYSTEM PUBLIC
         ${OO_PUBLIC_HEADERONLY_INCLUDES}
+)
+
+target_include_directories(openocean_core
+    SYSTEM PRIVATE
+        ${OO_PRIVATE_HEADERONLY_INCLUDES}
 )
 
 target_compile_features(openocean_core PUBLIC cxx_std_20)

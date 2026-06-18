@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <thread>
 #include <unordered_map>
 
@@ -43,12 +44,12 @@ ExecutionResult DAGExecutor::execute(
     ctx.logger().info("DAG 执行开始: " + plan.workflow_name);
 
     // 必须预先设置 thread_pool
+    std::unique_ptr<concurrency::ThreadPool> fallback_pool;
     auto* pool = ctx.thread_pool();
     if (!pool) {
-        ctx.logger().error("DAGExecutor: RunContext 未设置 thread_pool");
-        result.failed = result.total_tasks;
-        result.all_succeeded = false;
-        return result;
+        ctx.logger().warning("DAGExecutor: RunContext 未设置 thread_pool，使用本地临时线程池");
+        fallback_pool = std::make_unique<concurrency::ThreadPool>();
+        pool = fallback_pool.get();
     }
 
     auto* cache = ctx.cache_store();
