@@ -1,0 +1,376 @@
+#include "openocean/compiler/graph_compiler.hpp"
+
+#include <algorithm>
+#include <deque>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+
+namespace openocean {
+namespace compiler {
+
+namespace {
+
+using blueprint::Edge;
+using blueprint::EdgeKind;
+using blueprint::Graph;
+using blueprint::Node;
+using blueprint::Pin;
+using blueprint::PinKind;
+using core::DomainRole;
+
+[[nodiscard]] bool is_error(const diagnostics::Diagnostic& diagnostic) noexcept {
+    return diagnostic.severity == diagnostics::Severity::kError ||
+           diagnostic.severity == diagnostics::Severity::kFatal;
+}
+
+[[nodiscard]] std::string ui_value(const Node& node, std::string_view key) {
+    const auto it = node.metadata.ui.find(std::string(key));
+    return it == node.metadata.ui.end() ? std::string{} : it->second;
+}
+
+[[nodiscard]] bool is_external_input_mode(std::string_view mode) noexcept {
+    return mode == "offline_file" || mode == "live_stream" || mode == "tcp" ||
+           mode == "udp" || mode == "replay";
+}
+
+[[nodiscard]] bool requires_mapping(std::string_view mode) noexcept {
+    return mode == "offline_file" || mode == "replay";
+}
+
+[[nodiscard]] bool is_live_input_mode(std::string_view mode) noexcept {
+    return mode == "live_stream" || mode == "tcp" || mode == "udp";
+}
+
+[[nodiscard]] bool can_output_stream(std::string_view mode) noexcept {
+    return mode == "output" || mode == "bidirectional";
+}
+
+[[nodiscard]] bool can_input_stream(std::string_view mode) noexcept {
+    return mode == "input" || mode == "bidirectional";
+}
+
+[[nodiscard]] int role_rank(DomainRole role) noexcept {
+    switch (role) {
+        case DomainRole::kDataSource: return -100;
+        case DomainRole::kSource: return 0;
+        case DomainRole::kEnvironment: return 1;
+        case DomainRole::kPropagation: return 2;
+        case DomainRole::kNoise: return 3;
+        case DomainRole::kReverberation: return 4;
+        case DomainRole::kReceiver: return 5;
+        case DomainRole::kSynthesis: return 6;
+        case DomainRole::kProcessing: return 7;
+        case DomainRole::kDetection: return 8;
+        case DomainRole::kInversion: return 9;
+        case DomainRole::kVisualization: return 100;
+        case DomainRole::kDataSink: return 100;
+        case DomainRole::kControl: return 1000;
+        case DomainRole::kCustom: return 1000;
+    }
+    return 1000;
+}
+
+[[nodiscard]] bool is_domain_order_allowed(DomainRole source, DomainRole target) noexcept {
+    if (source == DomainRole::kDataSource) return true;
+    if (target == DomainRole::kDataSink || target == DomainRole::kVisualization) return true;
+    if (source == DomainRole::kControl || target == DomainRole::kControl) return true;
+    if (source == DomainRole::kCustom || target == DomainRole::kCustom) return false;
+    return role_rank(source) <= role_rank(target);
+}
+
+void append_diagnostics(CompileResult& result,
+                        std::vector<diagnostics::Diagnostic> diagnostics,
+                        const Edge& edge) {
+    for (auto& diagnostic : diagnostics) {
+        if (diagnostic.node_id.empty()) diagnostic.node_id = edge.to_node_id;
+        if (diagnostic.pin_id.empty()) diagnostic.pin_id = edge.to_pin_id;
+        result.diagnostics.push_back(std::move(diagnostic));
+    }
+}
+
+[[nodiscard]] PlanPinContract plan_pin_from_pin(const Pin& pin) {
+    return PlanPinContract{
+        .pin_id = pin.id,
+        .schema_id = pin.schema_id,
+        .contract_version = pin.contract_version,
+        .type_id = pin.type_id,
+        .adapter_id = pin.adapter_id,
+        .dataset_mapping_id = pin.dataset_mapping_id,
+    };
+}
+
+[[nodiscard]] PlanNode plan_node_from_node(const Node& node) {
+    PlanNode plan_node;
+    plan_node.node_id = node.id;
+    plan_node.manifest_node_id = node.manifest_node_id;
+    plan_node.plugin_id = node.plugin_id;
+    plan_node.contract_version = node.contract_version;
+    plan_node.adapter_id = node.adapter_id;
+    plan_node.dataset_mapping_id = node.dataset_mapping_id;
+    for (const auto& pin : node.inputs) plan_node.inputs.push_back(plan_pin_from_pin(pin));
+    for (const auto& pin : node.outputs) plan_node.outputs.push_back(plan_pin_from_pin(pin));
+    return plan_node;
+}
+
+[[nodiscard]] PlanEdge plan_edge_from_edge(const Edge& edge,
+                                           const Pin& source_pin,
+                                           const Pin& target_pin) {
+    return PlanEdge{
+        .edge_id = edge.id,
+        .from_node_id = edge.from_node_id,
+        .from_pin_id = edge.from_pin_id,
+        .to_node_id = edge.to_node_id,
+        .to_pin_id = edge.to_pin_id,
+        .kind = edge.kind,
+        .schema_id = target_pin.schema_id.empty() ? source_pin.schema_id : target_pin.schema_id,
+        .contract_version = target_pin.contract_version,
+        .from_type_id = source_pin.type_id,
+        .to_type_id = target_pin.type_id,
+    };
+}
+
+[[nodiscard]] std::vector<std::string> topological_sort(const Graph& graph, CompileResult& result) {
+    std::unordered_map<std::string, std::size_t> indegree;
+    std::unordered_map<std::string, std::vector<std::string>> outgoing;
+    for (const auto& node : graph.nodes) {
+        indegree.emplace(node.id, 0);
+    }
+    for (const auto& edge : graph.edges) {
+        if (indegree.find(edge.from_node_id) == indegree.end() ||
+            indegree.find(edge.to_node_id) == indegree.end()) {
+            continue;
+        }
+        outgoing[edge.from_node_id].push_back(edge.to_node_id);
+        ++indegree[edge.to_node_id];
+    }
+
+    std::deque<std::string> ready;
+    for (const auto& node : graph.nodes) {
+        if (indegree[node.id] == 0) ready.push_back(node.id);
+    }
+
+    std::vector<std::string> order;
+    while (!ready.empty()) {
+        const auto node_id = ready.front();
+        ready.pop_front();
+        order.push_back(node_id);
+        for (const auto& target_id : outgoing[node_id]) {
+            auto& degree = indegree[target_id];
+            if (degree == 0) continue;
+            --degree;
+            if (degree == 0) ready.push_back(target_id);
+        }
+    }
+
+    if (order.size() != graph.nodes.size()) {
+        result.add_error("OO-COMPILER-GRAPH-004",
+                         "graph contains a cycle and cannot be compiled into a DAG execution plan",
+                         {}, {}, "edges",
+                         "Break the data/exec cycle or model iteration with a Control node that has a stop condition.");
+        order.clear();
+    }
+    return order;
+}
+
+void validate_pin_contracts(const Graph& graph, CompileResult& result) {
+    for (std::size_t node_index = 0; node_index < graph.nodes.size(); ++node_index) {
+        const auto& node = graph.nodes[node_index];
+        if (node.contract_version == 0) {
+            result.add_error("OO-COMPILER-NODE-001", "node contract_version must be greater than zero",
+                             node.id, {}, "nodes[" + std::to_string(node_index) + "].contract_version",
+                             "Use the manifest contract version declared by M02.");
+        }
+        auto validate_pin = [&](const Pin& pin, std::string field_path) {
+            if (pin.kind != PinKind::kData) return;
+            if (pin.schema_id.empty()) {
+                result.add_error("OO-COMPILER-PIN-001", "data pin schema_id is required",
+                                 node.id, pin.id, field_path + ".schema_id",
+                                 "Reference the canonical schema for this data contract.");
+            }
+            if (pin.contract_version == 0) {
+                result.add_error("OO-COMPILER-PIN-002", "data pin contract_version must be greater than zero",
+                                 node.id, pin.id, field_path + ".contract_version",
+                                 "Use the schema contract version declared by M02.");
+            }
+            if (pin.type_id.empty()) {
+                result.add_error("OO-COMPILER-PIN-003", "data pin type_id is required",
+                                 node.id, pin.id, field_path + ".type_id",
+                                 "Map the Graph pin to a registered M04 PinType id.");
+            }
+        };
+        for (std::size_t i = 0; i < node.inputs.size(); ++i) {
+            validate_pin(node.inputs[i],
+                         "nodes[" + std::to_string(node_index) + "].inputs[" + std::to_string(i) + "]");
+        }
+        for (std::size_t i = 0; i < node.outputs.size(); ++i) {
+            validate_pin(node.outputs[i],
+                         "nodes[" + std::to_string(node_index) + "].outputs[" + std::to_string(i) + "]");
+        }
+    }
+}
+
+void validate_external_inputs(const Graph& graph, CompileResult& result) {
+    for (std::size_t i = 0; i < graph.nodes.size(); ++i) {
+        const auto& node = graph.nodes[i];
+        const auto mode = ui_value(node, "input_mode");
+        if (!is_external_input_mode(mode)) continue;
+
+        if (node.adapter_id.empty()) {
+            result.add_error("OO-COMPILER-ADAPTER-001", "external input node requires adapter_id",
+                             node.id, {}, "nodes[" + std::to_string(i) + "].adapter_id",
+                             "Route offline, replay, TCP, or UDP inputs through a declared adapter.");
+        }
+        if (requires_mapping(mode) && node.dataset_mapping_id.empty()) {
+            result.add_error("OO-COMPILER-ADAPTER-002", "file or replay input requires dataset_mapping_id",
+                             node.id, {}, "nodes[" + std::to_string(i) + "].dataset_mapping_id",
+                             "Declare the mapping that translates the source dataset into the canonical contract.");
+        }
+    }
+}
+
+void validate_streaming_edges(const Graph& graph, CompileResult& result) {
+    for (const auto& edge : graph.edges) {
+        const auto* source = graph.find_node(edge.from_node_id);
+        const auto* target = graph.find_node(edge.to_node_id);
+        if (source == nullptr || target == nullptr) continue;
+        const auto mode = ui_value(*source, "input_mode");
+        if (!is_live_input_mode(mode)) continue;
+
+        const auto source_streaming = ui_value(*source, "streaming_mode");
+        if (!can_output_stream(source_streaming)) {
+            result.add_error("OO-COMPILER-STREAM-001", "live input source does not declare output streaming",
+                             source->id, edge.from_pin_id, "nodes." + source->id + ".metadata.ui.streaming_mode",
+                             "Set streaming_mode to output or bidirectional for TCP/UDP/live sources.");
+        }
+        const auto target_streaming = ui_value(*target, "streaming_mode");
+        if (!can_input_stream(target_streaming)) {
+            result.add_error("OO-COMPILER-STREAM-002", "live stream target does not accept streaming input",
+                             target->id, edge.to_pin_id, "nodes." + target->id + ".metadata.ui.streaming_mode",
+                             "Set streaming_mode to input or bidirectional, or insert a buffering adapter.");
+        }
+    }
+}
+
+void validate_type_edges(const Graph& graph,
+                         const types::TypeRegistry& registry,
+                         const CompileOptions& options,
+                         CompileResult& result) {
+    for (const auto& edge : graph.edges) {
+        if (edge.kind != EdgeKind::kData) continue;
+        const auto* from_pin = graph.find_pin(edge.from_node_id, edge.from_pin_id);
+        const auto* to_pin = graph.find_pin(edge.to_node_id, edge.to_pin_id);
+        if (from_pin == nullptr || to_pin == nullptr) continue;
+
+        if (!options.require_registered_pin_types) continue;
+
+        types::TypeCheckContext context{
+            .from_node_id = edge.from_node_id,
+            .from_pin_id = edge.from_pin_id,
+            .to_node_id = edge.to_node_id,
+            .to_pin_id = edge.to_pin_id,
+            .adapter_id = to_pin->adapter_id,
+        };
+        auto type_result = registry.check_connection(from_pin->type_id, to_pin->type_id, context);
+        if (!type_result.ok()) {
+            append_diagnostics(result, std::move(type_result.diagnostics), edge);
+            continue;
+        }
+
+        if (!options.enforce_domain_order) continue;
+        const auto* source_type = registry.find_type(from_pin->type_id);
+        const auto* target_type = registry.find_type(to_pin->type_id);
+        if (source_type == nullptr || target_type == nullptr) continue;
+        if (!is_domain_order_allowed(source_type->role, target_type->role)) {
+            result.add_error("OO-COMPILER-DOMAIN-001",
+                             "sonar equation role order is invalid for this connection",
+                             edge.to_node_id, edge.to_pin_id, "edges." + edge.id,
+                             "Connect Receiver to Synthesis and keep Detection/DT in downstream processing.");
+        }
+    }
+}
+
+[[nodiscard]] ExecutionPlan build_plan(const Graph& graph, const std::vector<std::string>& order,
+                                       const CompileOptions& options) {
+    ExecutionPlan plan;
+    plan.id = options.plan_id_prefix.empty() ? graph.id + ".plan.v0" : options.plan_id_prefix + "." + graph.id;
+    plan.graph_id = graph.id;
+    plan.version = 0;
+    plan.topological_order = order;
+
+    for (const auto& node_id : order) {
+        const auto* node = graph.find_node(node_id);
+        if (node != nullptr) plan.nodes.push_back(plan_node_from_node(*node));
+    }
+    for (const auto& edge : graph.edges) {
+        const auto* source_pin = graph.find_pin(edge.from_node_id, edge.from_pin_id);
+        const auto* target_pin = graph.find_pin(edge.to_node_id, edge.to_pin_id);
+        if (source_pin != nullptr && target_pin != nullptr) {
+            plan.edges.push_back(plan_edge_from_edge(edge, *source_pin, *target_pin));
+        }
+    }
+    return plan;
+}
+
+}  // namespace
+
+bool CompileResult::ok() const noexcept {
+    if (!plan.has_value()) return false;
+    return std::none_of(diagnostics.begin(), diagnostics.end(), is_error);
+}
+
+void CompileResult::add_error(std::string code,
+                              std::string message,
+                              std::string node_id,
+                              std::string pin_id,
+                              std::string field_path,
+                              std::string suggestion) {
+    auto diagnostic = diagnostics::Diagnostic::error(std::move(code), std::move(message));
+    diagnostic.node_id = std::move(node_id);
+    diagnostic.pin_id = std::move(pin_id);
+    diagnostic.field_path = std::move(field_path);
+    diagnostic.suggestion = std::move(suggestion);
+    diagnostics.push_back(std::move(diagnostic));
+}
+
+GraphCompiler::GraphCompiler(types::TypeRegistry registry)
+    : registry_(std::move(registry)) {}
+
+const types::TypeRegistry& GraphCompiler::type_registry() const noexcept {
+    return registry_;
+}
+
+void GraphCompiler::set_type_registry(types::TypeRegistry registry) {
+    registry_ = std::move(registry);
+}
+
+CompileResult GraphCompiler::compile(const blueprint::Graph& graph,
+                                     const CompileOptions& options) const {
+    CompileResult result;
+
+    auto graph_validation = graph.validate();
+    for (auto& diagnostic : graph_validation.diagnostics) {
+        result.diagnostics.push_back(std::move(diagnostic));
+    }
+    if (!graph_validation.ok()) return result;
+
+    if (graph.nodes.empty()) {
+        result.add_error("OO-COMPILER-GRAPH-001", "graph must contain at least one node",
+                         {}, {}, "nodes", "Add Source/Environment/Propagation nodes before compiling.");
+        return result;
+    }
+
+    validate_pin_contracts(graph, result);
+    if (options.require_external_input_adapters) validate_external_inputs(graph, result);
+    if (options.enforce_streaming_contracts) validate_streaming_edges(graph, result);
+    validate_type_edges(graph, registry_, options, result);
+
+    auto order = topological_sort(graph, result);
+    if (std::any_of(result.diagnostics.begin(), result.diagnostics.end(), is_error)) return result;
+
+    result.plan = build_plan(graph, order, options);
+    return result;
+}
+
+}  // namespace compiler
+}  // namespace openocean

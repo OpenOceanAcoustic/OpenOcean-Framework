@@ -1,0 +1,387 @@
+#include "openocean/compiler/graph_compiler.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <string>
+#include <utility>
+
+using namespace openocean;
+using namespace openocean::blueprint;
+using namespace openocean::compiler;
+using namespace openocean::core;
+using namespace openocean::types;
+
+namespace {
+
+Pin input_pin(std::string id, std::string schema_id, std::string type_id) {
+    Pin pin;
+    pin.id = std::move(id);
+    pin.display_name = pin.id;
+    pin.direction = PinDirection::kInput;
+    pin.kind = PinKind::kData;
+    pin.schema_id = std::move(schema_id);
+    pin.type_id = std::move(type_id);
+    return pin;
+}
+
+Pin output_pin(std::string id, std::string schema_id, std::string type_id) {
+    Pin pin;
+    pin.id = std::move(id);
+    pin.display_name = pin.id;
+    pin.direction = PinDirection::kOutput;
+    pin.kind = PinKind::kData;
+    pin.schema_id = std::move(schema_id);
+    pin.type_id = std::move(type_id);
+    return pin;
+}
+
+Pin exec_pin(std::string id, PinDirection direction) {
+    Pin pin;
+    pin.id = std::move(id);
+    pin.display_name = pin.id;
+    pin.direction = direction;
+    pin.kind = PinKind::kExec;
+    return pin;
+}
+
+Node node(std::string id, std::string manifest_node_id) {
+    Node n;
+    n.id = std::move(id);
+    n.manifest_node_id = std::move(manifest_node_id);
+    n.display_name = n.manifest_node_id;
+    n.plugin_id = "openocean.mock.sonar";
+    n.contract_version = 1;
+    return n;
+}
+
+Edge edge(std::string id,
+          std::string from_node_id,
+          std::string from_pin_id,
+          std::string to_node_id,
+          std::string to_pin_id,
+          EdgeKind kind = EdgeKind::kData) {
+    Edge e;
+    e.id = std::move(id);
+    e.from_node_id = std::move(from_node_id);
+    e.from_pin_id = std::move(from_pin_id);
+    e.to_node_id = std::move(to_node_id);
+    e.to_pin_id = std::move(to_pin_id);
+    e.kind = kind;
+    return e;
+}
+
+PinType pin_type(std::string id,
+                 std::string schema_id,
+                 DomainRole role,
+                 Capability provided = Capability::kNone,
+                 Capability required = Capability::kNone) {
+    PinType type;
+    type.id = std::move(id);
+    type.schema_id = std::move(schema_id);
+    type.contract_version = 1;
+    type.role = role;
+    type.provided_capabilities = provided;
+    type.required_capabilities = required;
+    type.coordinate_frame = "ENU";
+    return type;
+}
+
+TypeRegistry sonar_type_registry() {
+    TypeRegistry registry;
+    auto add = [&](PinType type) {
+        auto result = registry.register_type(std::move(type));
+        REQUIRE(result.ok());
+    };
+
+    add(pin_type("acoustics.SourceState", "SourceState", DomainRole::kSource));
+    add(pin_type("acoustics.EnvironmentState", "EnvironmentState", DomainRole::kEnvironment));
+
+    auto impulse = pin_type("acoustics.PropagationProduct.impulse_response",
+                            "PropagationProduct",
+                            DomainRole::kPropagation,
+                            Capability::kArrivals | Capability::kImpulseResponse |
+                                Capability::kCoherentPressure | Capability::kTransmissionLoss);
+    impulse.propagation_product = PropagationProductType::kImpulseResponse;
+    impulse.coherence = CoherenceMode::kCoherent;
+    add(std::move(impulse));
+
+    auto pressure = pin_type("acoustics.PropagationProduct.pressure_field",
+                             "PropagationProduct",
+                             DomainRole::kPropagation,
+                             Capability::kCoherentPressure | Capability::kParticleVelocity);
+    pressure.propagation_product = PropagationProductType::kPressureField;
+    pressure.coherence = CoherenceMode::kCoherent;
+    add(std::move(pressure));
+
+    auto synth_prop = pin_type("synthesis.PropagationProduct.requires_impulse_response",
+                               "PropagationProduct",
+                               DomainRole::kSynthesis,
+                               Capability::kNone,
+                               Capability::kImpulseResponse);
+    synth_prop.propagation_product = PropagationProductType::kImpulseResponse;
+    synth_prop.coherence = CoherenceMode::kCoherent;
+    add(std::move(synth_prop));
+
+    add(pin_type("acoustics.NoiseField.ambient", "NoiseField", DomainRole::kNoise,
+                 Capability::kNoiseField));
+    add(pin_type("synthesis.NoiseField.required", "NoiseField", DomainRole::kSynthesis,
+                 Capability::kNone, Capability::kNoiseField));
+    add(pin_type("acoustics.ReverberationField.boundary", "ReverberationField",
+                 DomainRole::kReverberation, Capability::kReverberationField));
+    add(pin_type("synthesis.ReverberationField.required", "ReverberationField",
+                 DomainRole::kSynthesis, Capability::kNone, Capability::kReverberationField));
+    add(pin_type("acoustics.ReceiverState", "ReceiverState", DomainRole::kReceiver));
+    add(pin_type("synthesis.ReceiverState.required", "ReceiverState", DomainRole::kSynthesis));
+
+    auto array = pin_type("signal.ArrayTimeSeries", "ArrayTimeSeries", DomainRole::kSynthesis,
+                          Capability::kArrayTimeSeries);
+    array.has_signal_domain = true;
+    array.signal_domain = SignalDomain::kTimeDomain;
+    array.sampling.sample_rate_hz = 48000.0;
+    add(std::move(array));
+
+    auto processing_array = pin_type("processing.ArrayTimeSeries.required", "ArrayTimeSeries",
+                                     DomainRole::kProcessing, Capability::kNone,
+                                     Capability::kArrayTimeSeries);
+    processing_array.has_signal_domain = true;
+    processing_array.signal_domain = SignalDomain::kTimeDomain;
+    processing_array.sampling.sample_rate_hz = 48000.0;
+    add(std::move(processing_array));
+
+    add(pin_type("signal.ProcessingResult.doa", "ProcessingResult", DomainRole::kProcessing,
+                 Capability::kDOAEstimate));
+    add(pin_type("sink.ProcessingResult.required", "ProcessingResult", DomainRole::kDataSink,
+                 Capability::kNone, Capability::kDOAEstimate));
+
+    add(pin_type("acoustics.ReceiverState.mislabeled_dt", "ReceiverState", DomainRole::kDetection));
+    return registry;
+}
+
+Graph full_sonar_graph() {
+    Graph graph;
+    graph.id = "passive_sonar_minimal_chain";
+    graph.metadata.name = "Passive sonar minimal chain";
+    graph.metadata.version = 1;
+
+    auto source = node("manual_source", "ManualSource");
+    source.adapter_id = "source_csv_adapter";
+    source.dataset_mapping_id = "source_csv_mapping_v1";
+    source.metadata.ui["input_mode"] = "offline_file";
+    source.outputs.push_back(output_pin("source", "SourceState", "acoustics.SourceState"));
+
+    auto environment = node("static_environment", "StaticEnvironment");
+    environment.outputs.push_back(output_pin("environment", "EnvironmentState", "acoustics.EnvironmentState"));
+
+    auto propagation = node("ray_propagation", "RayPropagationMock");
+    propagation.inputs.push_back(input_pin("source", "SourceState", "acoustics.SourceState"));
+    propagation.inputs.push_back(input_pin("environment", "EnvironmentState", "acoustics.EnvironmentState"));
+    propagation.outputs.push_back(output_pin("propagation_product", "PropagationProduct",
+                                             "acoustics.PropagationProduct.impulse_response"));
+
+    auto noise = node("ambient_noise", "AmbientNoiseMock");
+    noise.outputs.push_back(output_pin("noise_field", "NoiseField", "acoustics.NoiseField.ambient"));
+
+    auto reverberation = node("boundary_reverberation", "BoundaryReverberationMock");
+    reverberation.outputs.push_back(output_pin("reverberation_field", "ReverberationField",
+                                               "acoustics.ReverberationField.boundary"));
+
+    auto receiver = node("towed_array_receiver", "TowedArrayReceiver");
+    receiver.outputs.push_back(output_pin("receiver", "ReceiverState", "acoustics.ReceiverState"));
+
+    auto synthesis = node("time_domain_synthesizer", "TimeDomainImpulseSynthesizer");
+    synthesis.inputs.push_back(input_pin("propagation_product", "PropagationProduct",
+                                         "synthesis.PropagationProduct.requires_impulse_response"));
+    synthesis.inputs.push_back(input_pin("noise_field", "NoiseField", "synthesis.NoiseField.required"));
+    synthesis.inputs.push_back(input_pin("reverberation_field", "ReverberationField",
+                                         "synthesis.ReverberationField.required"));
+    synthesis.inputs.push_back(input_pin("receiver", "ReceiverState", "synthesis.ReceiverState.required"));
+    synthesis.outputs.push_back(output_pin("array_timeseries", "ArrayTimeSeries", "signal.ArrayTimeSeries"));
+
+    auto beamformer = node("beamformer", "Beamformer");
+    beamformer.inputs.push_back(input_pin("array_timeseries", "ArrayTimeSeries",
+                                          "processing.ArrayTimeSeries.required"));
+    beamformer.outputs.push_back(output_pin("doa_estimate", "ProcessingResult", "signal.ProcessingResult.doa"));
+
+    auto writer = node("result_writer", "ResultWriter");
+    writer.inputs.push_back(input_pin("processing_result", "ProcessingResult", "sink.ProcessingResult.required"));
+
+    REQUIRE(graph.add_node(std::move(source)));
+    REQUIRE(graph.add_node(std::move(environment)));
+    REQUIRE(graph.add_node(std::move(propagation)));
+    REQUIRE(graph.add_node(std::move(noise)));
+    REQUIRE(graph.add_node(std::move(reverberation)));
+    REQUIRE(graph.add_node(std::move(receiver)));
+    REQUIRE(graph.add_node(std::move(synthesis)));
+    REQUIRE(graph.add_node(std::move(beamformer)));
+    REQUIRE(graph.add_node(std::move(writer)));
+
+    REQUIRE(graph.add_edge(edge("e_source_to_prop", "manual_source", "source", "ray_propagation", "source")));
+    REQUIRE(graph.add_edge(edge("e_env_to_prop", "static_environment", "environment",
+                                "ray_propagation", "environment")));
+    REQUIRE(graph.add_edge(edge("e_prop_to_synth", "ray_propagation", "propagation_product",
+                                "time_domain_synthesizer", "propagation_product")));
+    REQUIRE(graph.add_edge(edge("e_noise_to_synth", "ambient_noise", "noise_field",
+                                "time_domain_synthesizer", "noise_field")));
+    REQUIRE(graph.add_edge(edge("e_reverb_to_synth", "boundary_reverberation", "reverberation_field",
+                                "time_domain_synthesizer", "reverberation_field")));
+    REQUIRE(graph.add_edge(edge("e_receiver_to_synth", "towed_array_receiver", "receiver",
+                                "time_domain_synthesizer", "receiver")));
+    REQUIRE(graph.add_edge(edge("e_synth_to_beamformer", "time_domain_synthesizer", "array_timeseries",
+                                "beamformer", "array_timeseries")));
+    REQUIRE(graph.add_edge(edge("e_beamformer_to_writer", "beamformer", "doa_estimate",
+                                "result_writer", "processing_result")));
+    return graph;
+}
+
+bool has_code(const CompileResult& result, std::string_view code) {
+    return std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [&](const auto& diagnostic) {
+        return diagnostic.code == code;
+    });
+}
+
+const diagnostics::Diagnostic* find_code(const CompileResult& result, std::string_view code) {
+    const auto it = std::find_if(result.diagnostics.begin(), result.diagnostics.end(), [&](const auto& diagnostic) {
+        return diagnostic.code == code;
+    });
+    return it == result.diagnostics.end() ? nullptr : &(*it);
+}
+
+}  // namespace
+
+TEST_CASE("GraphCompiler: compiles the full passive-sonar contract chain", "[unit][compiler]") {
+    GraphCompiler compiler(sonar_type_registry());
+    const auto graph = full_sonar_graph();
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.plan.has_value());
+    const auto& plan = *result.plan;
+    REQUIRE(plan.version == 0);
+    REQUIRE(plan.graph_id == graph.id);
+    REQUIRE(plan.nodes.size() == 9);
+    REQUIRE(plan.edges.size() == 8);
+    REQUIRE(plan.topological_order.front() == "manual_source");
+    REQUIRE(plan.topological_order.back() == "result_writer");
+    REQUIRE(plan.nodes.front().adapter_id == "source_csv_adapter");
+    REQUIRE(plan.nodes.front().dataset_mapping_id == "source_csv_mapping_v1");
+
+    const auto round_trip = ExecutionPlan::from_json(plan.to_json());
+    REQUIRE(round_trip == plan);
+}
+
+TEST_CASE("GraphCompiler: rejects pressure-field propagation for impulse synthesis", "[unit][compiler]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto graph = full_sonar_graph();
+    auto* pin = graph.find_pin("ray_propagation", "propagation_product");
+    REQUIRE(pin != nullptr);
+    pin->type_id = "acoustics.PropagationProduct.pressure_field";
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE_FALSE(result.ok());
+    const auto* diagnostic = find_code(result, "OO-TYPES-REL-003");
+    REQUIRE(diagnostic != nullptr);
+    REQUIRE(diagnostic->node_id == "time_domain_synthesizer");
+    REQUIRE(diagnostic->pin_id == "propagation_product");
+    REQUIRE(diagnostic->field_path == "required_capabilities");
+}
+
+TEST_CASE("GraphCompiler: rejects receiver pins mislabeled as DT detection", "[unit][compiler]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto graph = full_sonar_graph();
+    auto* pin = graph.find_pin("towed_array_receiver", "receiver");
+    REQUIRE(pin != nullptr);
+    pin->type_id = "acoustics.ReceiverState.mislabeled_dt";
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE_FALSE(result.ok());
+    const auto* diagnostic = find_code(result, "OO-COMPILER-DOMAIN-001");
+    REQUIRE(diagnostic != nullptr);
+    REQUIRE(diagnostic->node_id == "time_domain_synthesizer");
+    REQUIRE(diagnostic->pin_id == "receiver");
+}
+
+TEST_CASE("GraphCompiler: rejects data and exec cycles before plan emission", "[unit][compiler]") {
+    Graph graph;
+    graph.id = "cyclic_control";
+    auto a = node("a", "ControlA");
+    a.outputs.push_back(exec_pin("out", PinDirection::kOutput));
+    a.inputs.push_back(exec_pin("in", PinDirection::kInput));
+    auto b = node("b", "ControlB");
+    b.outputs.push_back(exec_pin("out", PinDirection::kOutput));
+    b.inputs.push_back(exec_pin("in", PinDirection::kInput));
+    REQUIRE(graph.add_node(std::move(a)));
+    REQUIRE(graph.add_node(std::move(b)));
+    REQUIRE(graph.add_edge(edge("a_to_b", "a", "out", "b", "in", EdgeKind::kExec)));
+    REQUIRE(graph.add_edge(edge("b_to_a", "b", "out", "a", "in", EdgeKind::kExec)));
+
+    GraphCompiler compiler(sonar_type_registry());
+    auto result = compiler.compile(graph);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE_FALSE(result.plan.has_value());
+    REQUIRE(has_code(result, "OO-COMPILER-GRAPH-004"));
+}
+
+TEST_CASE("GraphCompiler: rejects external file inputs without adapter and mapping", "[unit][compiler]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto graph = full_sonar_graph();
+    auto* source = graph.find_node("manual_source");
+    REQUIRE(source != nullptr);
+    source->adapter_id.clear();
+    source->dataset_mapping_id.clear();
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(has_code(result, "OO-COMPILER-ADAPTER-001"));
+    REQUIRE(has_code(result, "OO-COMPILER-ADAPTER-002"));
+}
+
+TEST_CASE("GraphCompiler: rejects TCP sources connected to non-streaming targets", "[unit][compiler]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto graph = full_sonar_graph();
+    auto* source = graph.find_node("manual_source");
+    REQUIRE(source != nullptr);
+    source->metadata.ui["input_mode"] = "tcp";
+    source->metadata.ui["streaming_mode"] = "output";
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE_FALSE(result.ok());
+    const auto* diagnostic = find_code(result, "OO-COMPILER-STREAM-002");
+    REQUIRE(diagnostic != nullptr);
+    REQUIRE(diagnostic->node_id == "ray_propagation");
+    REQUIRE(diagnostic->pin_id == "source");
+}
+
+TEST_CASE("GraphCompiler: reports unregistered graph pin type with UI context", "[unit][compiler]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto graph = full_sonar_graph();
+    auto* pin = graph.find_pin("ambient_noise", "noise_field");
+    REQUIRE(pin != nullptr);
+    pin->type_id = "acoustics.NoiseField.unregistered";
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE_FALSE(result.ok());
+    const auto* diagnostic = find_code(result, "OO-TYPES-REG-002");
+    REQUIRE(diagnostic != nullptr);
+    REQUIRE(diagnostic->node_id == "time_domain_synthesizer");
+    REQUIRE(diagnostic->pin_id == "noise_field");
+}
+
+TEST_CASE("GraphCompiler: preserves blueprint validation diagnostics", "[unit][compiler]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto graph = full_sonar_graph();
+    graph.id.clear();
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE_FALSE(result.plan.has_value());
+    REQUIRE(has_code(result, "OO-BLUEPRINT-GRAPH-001"));
+}

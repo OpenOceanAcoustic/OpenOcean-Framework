@@ -1,0 +1,197 @@
+#include "openocean/compiler/execution_plan.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <utility>
+
+namespace openocean {
+namespace compiler {
+
+bool PlanPinContract::operator==(const PlanPinContract& rhs) const noexcept {
+    return pin_id == rhs.pin_id &&
+           schema_id == rhs.schema_id &&
+           contract_version == rhs.contract_version &&
+           type_id == rhs.type_id &&
+           adapter_id == rhs.adapter_id &&
+           dataset_mapping_id == rhs.dataset_mapping_id;
+}
+
+bool PlanNode::operator==(const PlanNode& rhs) const noexcept {
+    return node_id == rhs.node_id &&
+           manifest_node_id == rhs.manifest_node_id &&
+           plugin_id == rhs.plugin_id &&
+           contract_version == rhs.contract_version &&
+           adapter_id == rhs.adapter_id &&
+           dataset_mapping_id == rhs.dataset_mapping_id &&
+           inputs == rhs.inputs &&
+           outputs == rhs.outputs;
+}
+
+bool PlanEdge::operator==(const PlanEdge& rhs) const noexcept {
+    return edge_id == rhs.edge_id &&
+           from_node_id == rhs.from_node_id &&
+           from_pin_id == rhs.from_pin_id &&
+           to_node_id == rhs.to_node_id &&
+           to_pin_id == rhs.to_pin_id &&
+           kind == rhs.kind &&
+           schema_id == rhs.schema_id &&
+           contract_version == rhs.contract_version &&
+           from_type_id == rhs.from_type_id &&
+           to_type_id == rhs.to_type_id;
+}
+
+bool ExecutionPlan::empty() const noexcept {
+    return id.empty() && graph_id.empty() && nodes.empty() && edges.empty() && topological_order.empty();
+}
+
+bool ExecutionPlan::operator==(const ExecutionPlan& rhs) const noexcept {
+    return id == rhs.id &&
+           graph_id == rhs.graph_id &&
+           version == rhs.version &&
+           nodes == rhs.nodes &&
+           edges == rhs.edges &&
+           topological_order == rhs.topological_order;
+}
+
+std::string ExecutionPlan::to_json() const {
+    nlohmann::json j = *this;
+    return j.dump();
+}
+
+ExecutionPlan ExecutionPlan::from_json(std::string_view json_text) noexcept {
+    ExecutionPlan plan;
+    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return plan;
+    openocean::compiler::from_json(j, plan);
+    return plan;
+}
+
+void to_json(nlohmann::json& j, const PlanPinContract& pin) {
+    j = nlohmann::json{
+        {"pin_id", pin.pin_id},
+        {"schema_id", pin.schema_id},
+        {"contract_version", pin.contract_version},
+        {"type_id", pin.type_id},
+    };
+    if (!pin.adapter_id.empty()) j["adapter_id"] = pin.adapter_id;
+    if (!pin.dataset_mapping_id.empty()) j["dataset_mapping_id"] = pin.dataset_mapping_id;
+}
+
+void from_json(const nlohmann::json& j, PlanPinContract& pin) {
+    if (!j.is_object()) return;
+    pin.pin_id = j.value("pin_id", "");
+    pin.schema_id = j.value("schema_id", "");
+    pin.contract_version = j.value("contract_version", 1U);
+    pin.type_id = j.value("type_id", "");
+    pin.adapter_id = j.value("adapter_id", "");
+    pin.dataset_mapping_id = j.value("dataset_mapping_id", "");
+}
+
+void to_json(nlohmann::json& j, const PlanNode& node) {
+    j = nlohmann::json{
+        {"node_id", node.node_id},
+        {"manifest_node_id", node.manifest_node_id},
+        {"plugin_id", node.plugin_id},
+        {"contract_version", node.contract_version},
+        {"inputs", node.inputs},
+        {"outputs", node.outputs},
+    };
+    if (!node.adapter_id.empty()) j["adapter_id"] = node.adapter_id;
+    if (!node.dataset_mapping_id.empty()) j["dataset_mapping_id"] = node.dataset_mapping_id;
+}
+
+void from_json(const nlohmann::json& j, PlanNode& node) {
+    if (!j.is_object()) return;
+    node.node_id = j.value("node_id", "");
+    node.manifest_node_id = j.value("manifest_node_id", "");
+    node.plugin_id = j.value("plugin_id", "");
+    node.contract_version = j.value("contract_version", 1U);
+    node.adapter_id = j.value("adapter_id", "");
+    node.dataset_mapping_id = j.value("dataset_mapping_id", "");
+    node.inputs.clear();
+    node.outputs.clear();
+    if (auto it = j.find("inputs"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            PlanPinContract pin;
+            from_json(item, pin);
+            node.inputs.push_back(std::move(pin));
+        }
+    }
+    if (auto it = j.find("outputs"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            PlanPinContract pin;
+            from_json(item, pin);
+            node.outputs.push_back(std::move(pin));
+        }
+    }
+}
+
+void to_json(nlohmann::json& j, const PlanEdge& edge) {
+    j = nlohmann::json{
+        {"edge_id", edge.edge_id},
+        {"from_node_id", edge.from_node_id},
+        {"from_pin_id", edge.from_pin_id},
+        {"to_node_id", edge.to_node_id},
+        {"to_pin_id", edge.to_pin_id},
+        {"kind", std::string(blueprint::to_string(edge.kind))},
+        {"schema_id", edge.schema_id},
+        {"contract_version", edge.contract_version},
+        {"from_type_id", edge.from_type_id},
+        {"to_type_id", edge.to_type_id},
+    };
+}
+
+void from_json(const nlohmann::json& j, PlanEdge& edge) {
+    if (!j.is_object()) return;
+    edge.edge_id = j.value("edge_id", "");
+    edge.from_node_id = j.value("from_node_id", "");
+    edge.from_pin_id = j.value("from_pin_id", "");
+    edge.to_node_id = j.value("to_node_id", "");
+    edge.to_pin_id = j.value("to_pin_id", "");
+    edge.kind = blueprint::edge_kind_from_string(j.value("kind", "data"));
+    edge.schema_id = j.value("schema_id", "");
+    edge.contract_version = j.value("contract_version", 1U);
+    edge.from_type_id = j.value("from_type_id", "");
+    edge.to_type_id = j.value("to_type_id", "");
+}
+
+void to_json(nlohmann::json& j, const ExecutionPlan& plan) {
+    j = nlohmann::json{
+        {"id", plan.id},
+        {"graph_id", plan.graph_id},
+        {"version", plan.version},
+        {"nodes", plan.nodes},
+        {"edges", plan.edges},
+        {"topological_order", plan.topological_order},
+    };
+}
+
+void from_json(const nlohmann::json& j, ExecutionPlan& plan) {
+    if (!j.is_object()) return;
+    plan.id = j.value("id", "");
+    plan.graph_id = j.value("graph_id", "");
+    plan.version = j.value("version", 0U);
+    plan.nodes.clear();
+    plan.edges.clear();
+    plan.topological_order.clear();
+    if (auto it = j.find("nodes"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            PlanNode node;
+            from_json(item, node);
+            plan.nodes.push_back(std::move(node));
+        }
+    }
+    if (auto it = j.find("edges"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            PlanEdge edge;
+            from_json(item, edge);
+            plan.edges.push_back(std::move(edge));
+        }
+    }
+    if (auto it = j.find("topological_order"); it != j.end() && it->is_array()) {
+        plan.topological_order = it->get<std::vector<std::string>>();
+    }
+}
+
+}  // namespace compiler
+}  // namespace openocean

@@ -110,6 +110,65 @@ task justification and focused tests:
 Do not bypass validation to make a failing workflow pass. Fix the caller, the
 contract, or the implementation with tests.
 
+## Passive Sonar Equation Spine
+
+OpenOcean is a low-code underwater acoustics workflow system organized around
+the passive sonar equation. Preserve the existing SDK, CLI, Python Worker,
+Blueprint Graph, DAG Runtime, Cache, and RunSnapshot architecture, but treat
+them as adapters around the canonical domain contracts, not as substitutes for
+those contracts.
+
+The default domain chain is:
+
+```text
+Source / SL
+  -> Environment
+  -> Propagation / TL
+  -> Noise + Reverberation / NL + RL
+  -> Receiver + Array + Directivity / DI
+  -> Signal Synthesis
+  -> Signal Processing / Detection / Classification / Inversion
+  -> Result Stream / Artifact / Visualization
+```
+
+For passive-sonar semantics, `SL` means source level. A Source may be a passive
+target, ship-radiated source, pulse source, continuous source, communication
+source, measured replay, or active transmitter. Do not collapse the public
+contract to "Transmitter". Source contracts must preserve position, 3D pose,
+kinematics, heading or trajectory, radiation/directivity, signal specification,
+source-level model, and provenance.
+
+`TL` is not Bellhop and not always an impulse response. Model providers expose
+capabilities through `PropagationProduct`: ray models may provide arrivals,
+delays, impulse responses, coherent/incoherent pressure, and TL; normal-mode,
+wavenumber-integration, and PE models may provide pressure, particle velocity,
+transfer functions, and TL; AI providers may provide predicted fields,
+inversion outputs, and uncertainty. Signal synthesis must select a method from
+declared capabilities and must not assume an impulse response exists.
+
+Environment is a first-class shared state, not just SSP plus bathymetry. It must
+be able to represent dynamic sea surface, currents, 3D temperature/salinity/depth
+data, sound-speed fields, bathymetry or terrain, seabed geoacoustics, boundary
+conditions, time variation, data quality, and AI-inversion provenance.
+
+Receiver is the physical receiving platform, array, sensor, pose, motion,
+calibration, and directivity layer. `DT` means detector threshold or downstream
+detection logic; do not name the receiver module `DT`. Noise and reverberation
+are separate first-class NL/RL contracts and should not be hidden inside
+PropagationProduct.
+
+Offline files, TCP/UDP streams, replay data, generated simulations, and AI
+outputs must enter through declared input modes, adapters, providers, and schema
+contracts. `ParameterSet`, metadata maps, Python kwargs, and arbitrary JSON are
+allowed only as extension bags for model-private parameters or experimental
+fields. They must not carry the main SL/TL/NL/Receiver/Synthesis/Processing
+semantics.
+
+Whenever touching M00-M20 code, state which sonar-equation role is affected and
+whether the change preserves contract round-trips, capability declarations,
+units, coordinates, sampling constraints, diagnostics, cache fingerprints, and
+snapshot provenance.
+
 ## Defensive Programming Gate
 
 Milestone work must default to defensive programming. Public contracts and
