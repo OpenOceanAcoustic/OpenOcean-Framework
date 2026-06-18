@@ -25,7 +25,7 @@ copied into this file unless they are meant to become long-lived project rules.
 
 The companion documentation repository is:
 
-`E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs`
+`E:\phD_sysu\Framework\OpenOcean-Framework-docs`
 
 Before changing implementation code, inspect the relevant execution plan,
 module work package, design note, or acceptance criteria in that repository.
@@ -33,13 +33,27 @@ module work package, design note, or acceptance criteria in that repository.
 Useful lookup commands:
 
 ```powershell
-rg --files E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs
-rg "CMake|Quality Gate|acceptance|M00|C\+\+" E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs
+rg --files E:\phD_sysu\Framework\OpenOcean-Framework-docs
+rg "CMake|Quality Gate|acceptance|M00|M01|M02|M03|M04|M05|C\+\+" E:\phD_sysu\Framework\OpenOcean-Framework-docs
 ```
 
 If documentation and implementation disagree, do not silently choose one. State
 the mismatch, make the smallest justified change, and preserve observable
 contracts unless the task explicitly requires a contract change.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and PRDs are tracked in GitHub for this repository. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the default five-role triage label vocabulary. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use a single-context layout; the companion docs repository is the primary domain and planning source for implementation work. See `docs/agents/domain.md`.
 
 ## Repository Boundaries
 

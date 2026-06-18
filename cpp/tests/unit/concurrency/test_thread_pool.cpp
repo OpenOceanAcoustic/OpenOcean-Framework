@@ -42,11 +42,23 @@ TEST_CASE("ThreadPool: 多个任务并行执行", "[thread_pool]") {
 
 TEST_CASE("ThreadPool: 任务优先级排序", "[thread_pool][priority]") {
     ThreadPool pool(ThreadPoolOptions{.num_workers = 1});  // 单线程便于观察顺序
-    std::atomic<int> counter{0};
     std::vector<int> order;
     std::mutex mtx;
+    std::atomic<bool> blocker_started{false};
+    std::atomic<bool> release_blocker{false};
 
-    // 先提交低优先级，再提交高优先级
+    auto blocker = pool.submit(TaskPriority::kNormal, [&] {
+        blocker_started.store(true);
+        while (!release_blocker.load()) {
+            std::this_thread::yield();
+        }
+    });
+
+    while (!blocker_started.load()) {
+        std::this_thread::yield();
+    }
+
+    // worker 被占用时先提交低优先级，再提交高优先级，验证队列出队顺序。
     auto f1 = pool.submit(TaskPriority::kLow, [&] {
         std::lock_guard<std::mutex> lk(mtx);
         order.push_back(1);
@@ -56,8 +68,10 @@ TEST_CASE("ThreadPool: 任务优先级排序", "[thread_pool][priority]") {
         order.push_back(2);
     });
 
+    release_blocker.store(true);
+    blocker.wait();
     f2.wait(); f1.wait();
-    // 高优先级应先执行（在单线程下确定性）
+    // 高优先级应先从等待队列出队；已运行任务不会被抢占。
     REQUIRE(order.size() == 2);
     REQUIRE(order[0] == 2);  // 高优先级先出队
     REQUIRE(order[1] == 1);

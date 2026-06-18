@@ -1,0 +1,46 @@
+{
+  "plugin_id": "openocean.mock.sonar",
+  "name": "OpenOcean Mock Sonar Nodes",
+  "version": "0.1.0",
+  "abi_version": "1",
+  "runtime_requirements": [
+    {
+      "name": "openocean_core",
+      "version_constraint": ">=0.1.0"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "RayPropagationMock",
+      "display_name": "Ray Propagation Mock",
+      "domain_role": "Propagation",
+      "input_schemas": ["SourceState", "EnvironmentState"],
+      "output_schemas": ["PropagationProduct"],
+      "provided_capabilities": ["arrivals", "impulse_response"],
+      "required_capabilities": [],
+      "input_modes": ["memory", "offline_file"],
+      "streaming_modes": ["none"],
+      "physical_assumption": {
+        "dimension": "2D",
+        "domain": "time",
+        "coherence": "coherent",
+        "geometry": "range_depth",
+        "boundary_model": "flat_surface",
+        "min_frequency_hz": 100.0,
+        "max_frequency_hz": 5000.0,
+        "max_range_m": 50000.0
+      }
+    },
+    {
+      "id": "Beamformer",
+      "display_name": "Beamformer",
+      "domain_role": "Processing",
+      "input_schemas": ["ArrayTimeSeries"],
+      "output_schemas": ["ProcessingResult"],
+      "provided_capabilities": ["doa_estimate"],
+      "required_capabilities": ["array_timeseries"],
+      "input_modes": ["memory"],
+      "streaming_modes": ["input"]
+    }
+  ]
+}
