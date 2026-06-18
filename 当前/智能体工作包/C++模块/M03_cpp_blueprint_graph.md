@@ -113,3 +113,17 @@ Blueprint Graph 是用户表达层，必须保留 UI 坐标和注释；Runtime �
 把 UI 状态和执行状态混在一起会让编译器复杂化。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-18 固定数据契约与 SDK/UI 转译补充
+
+M03 必须按照 `执行计划/2026-06-18_固定数据契约与SDK_UI转译方案/README.md` 继续开发。
+
+新增约束：
+
+- Blueprint Graph 只保存用户表达层，不保存 Runtime 私有对象或 SDK 私有类型。
+- Node 必须引用 `NodeManifest::id`；Pin 必须引用 schema id、pin id 和后续 M04 的 PinType 信息。
+- Graph 可以预留 `adapter_id`、`dataset_mapping_id`、`contract_version`，供 SDK/UI 转译层使用。
+- UI metadata、布局坐标、注释与 execution contract 必须分离保存。
+- GraphSerializer round-trip 必须保留 adapter/mapping 引用，但不得把 adapter 脚本正文混入执行计划。
+
+Agent 下一步实现 M03 时，优先建立这些字段的稳定模型和 JSON round-trip 测试。

@@ -150,3 +150,15 @@ PEPropagationMock.propagation_product(pressure_field, particle_velocity)
 ```
 
 预期诊断应包含 node、pin、required_capability、provided_capability、suggestion。
+
+## 15. 2026-06-18 固定数据契约与 SDK/UI 转译补充
+
+M05 Compiler 必须以 Canonical Data Contract 为唯一执行边界。
+
+新增约束：
+
+- `ExecutionPlan v0` 不得引用开发者 C++ 类型或 Python 类。
+- `ExecutionPlan v0` 应记录 `schema_id`、`contract_version`、`adapter_id`、plugin version 和 ABI version。
+- Compiler 必须校验 Graph 中的 mapping/adapter 引用是否满足输入输出 PinType。
+- 缺少 adapter、adapter 输出 schema 不匹配、字段映射缺失、单位或坐标系不匹配时必须拒绝编译。
+- 诊断必须定位到 node、pin、field_path 或 adapter_id，并给出可执行 suggestion。

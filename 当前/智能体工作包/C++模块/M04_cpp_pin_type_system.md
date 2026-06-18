@@ -133,3 +133,15 @@ PinType 必须具备声纳方程领域语义，而不是只校验 C++ 类型。
 - `TLField only` 被当作相干波形合成输入。
 - 接收机坐标系、声场坐标系、环境坐标系不一致但没有显式转换节点。
 - `ReceiverState` 被错误连接到 `DetectorOutput` 或 `DT` 类型输入。
+
+## 15. 2026-06-18 固定数据契约与 SDK/UI 转译补充
+
+M04 必须把 Canonical Data Contract 作为 PinType 根，不得把开发者 C++ 类型名、Python 类名或任意 JSON shape 当作可连接类型。
+
+新增约束：
+
+- SDK 自定义类型必须先经 adapter/translator 转成 canonical contract，才能参与 PinType 校验。
+- PinType 需要表达 `schema_id`、`contract_version`、capability、unit、coordinate frame、signal domain 和 sampling constraint。
+- 简单安全转换可以作为隐式规则；复杂转换必须要求显式 conversion node 或 adapter node。
+- TypeCheckResult 的诊断必须能指向 `node_id`、`pin_id`、`adapter_id` 或 `field_path`。
+- UI 只能展示后端 TypeRegistry/Compiler 返回的结果，不得复制 PinType 规则。

@@ -135,3 +135,15 @@ UI 节点库必须按声纳方程角色组织，而不是按底层 C++ 类或声
 每个节点卡片应展示 DomainRole、输入输出 Pin 类型、Capability、offline/live/replay 支持、PhysicalAssumption、适用频带、维度、坐标系、是否可缓存、是否可流式运行。
 
 前端只能展示后端返回的类型和诊断，不应复制 PinType、Capability 或物理假设规则。
+
+## 15. 2026-06-18 固定数据契约与 SDK/UI 转译补充
+
+UI 可以提供 C++/Python 编辑器模块，但定位必须是 Mapping/Adapter Editor，而不是核心契约定义器。
+
+新增约束：
+
+- UI 可编辑数据集字段映射、单位映射、坐标系映射、采样率映射和轻量转译脚本。
+- UI 保存的是 `dataset_mapping_id`、`adapter_id`、脚本版本和预览结果；核心类型规则来自后端。
+- UI 必须调用后端 validate/compile API 展示 Schema、PinType、Compiler 诊断。
+- UI 不得让任意 JSON、Python dict 或 kwargs 绕过 SchemaValidator、TypeRegistry 和 GraphCompiler。
+- UI 节点库展示的能力、物理假设、输入输出 Pin 类型必须来自 Manifest/Schema/PinType。

@@ -319,3 +319,20 @@ M01-M05 Contract Spine complete -> ready for M06 Runtime alignment
 ```
 
 这一步完成后，M03/M04/M05 才有稳定声明输入，后续 Runtime、Cache、RunSnapshot 才不会继续被迫猜测工作流语义。
+
+## 13. 2026-06-18 数据契约补充决议
+
+M02 已进入可用骨架后，M03-M05 的后续 agent 必须同时遵守：
+
+```text
+执行计划/2026-06-18_固定数据契约与SDK_UI转译方案/README.md
+```
+
+该补充决议明确：
+
+- Core/Runtime 只接受固定、版本化、可校验的 Canonical Data Contract。
+- SDK 可以提供 C++ wrapper、Python dataclass 或插件本地类型，但必须经 adapter/translator 转成 canonical contract。
+- UI 可以提供 Dataset Mapping Editor 或 Adapter Script Editor，但不能定义或复制核心类型规则。
+- M03 Graph 预留 `adapter_id`、`dataset_mapping_id`、`schema_id`、`contract_version`。
+- M04 PinType 只校验 canonical contract，复杂转换必须显式表达。
+- M05 ExecutionPlan 不引用开发者私有类型，只引用 schema、version、adapter、manifest 和 capability。

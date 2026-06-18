@@ -109,3 +109,15 @@ Python 不嵌入主进程；每个插件声明环境；通信协议必须版本�
 Python 环境管理是高风险点，应把失败信息做得非常清楚。
 
 评审时应优先看失败路径、所有权、线程安全、版本兼容、测试覆盖和跨模块耦合。任何为了快速通过测试而破坏公共接口边界的实现都应退回。
+
+## 14. 2026-06-18 固定数据契约与 SDK/UI 转译补充
+
+Python Worker 可以使用 Python dataclass、pydantic model 或 dict 作为开发者体验层，但跨进程协议和 Runtime 边界必须落到 Canonical Data Contract。
+
+新增约束：
+
+- Python 插件输入输出必须声明 schema id、contract version 和 adapter id。
+- Python 私有类型必须由 worker adapter 转成 canonical contract 后再返回 C++ Runtime。
+- 大数组可走临时文件、共享内存或二进制块协议，但元数据仍必须通过 Schema/PinType 校验。
+- Python dict、kwargs 只能作为扩展域或 adapter 内部实现，不得替代 Source/Environment/PropagationProduct/Receiver/Signal/Result 主契约。
+- Worker 错误必须映射为结构化 Diagnostic，并保留 node、pin、field_path 或 adapter_id。
