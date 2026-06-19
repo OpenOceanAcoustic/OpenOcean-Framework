@@ -6,6 +6,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
+| `2026-06-19_M11_RunSnapshot第一切片执行方案/` | M11 Provenance / RunSnapshot 第一切片执行方案，新增可审计运行快照、Runtime 事件/诊断/cache 事实源、JSON round-trip 与原子写入 |
 | `2026-06-19_M10缓存指纹收口执行方案/` | M10 Cache Fingerprint 收口切片，补第一次运行写 cache、第二次运行自动命中并恢复输出、总量策略和刷新驱逐 |
 | `2026-06-19_M10缓存指纹第二切片开发日志/` | M10 Cache Fingerprint 第二切片开发日志，补 Runtime cache hit、metadata、policy 和并发安全 |
 | `2026-06-19_M10缓存指纹第一切片实施方案/` | M10 Cache Fingerprint 第一切片实施方案，补齐稳定指纹、ExecutionPlan 语义摘要、CacheStore 防腐与覆盖率门禁 |
