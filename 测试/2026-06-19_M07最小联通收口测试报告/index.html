@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenOcean M07 最小联通收口测试报告 - 2026-06-19</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --panel: #ffffff;
+      --text: #172033;
+      --muted: #5e6b7c;
+      --line: #d8dee8;
+      --green: #117a58;
+      --blue: #225ea8;
+      --amber: #a16207;
+      --red: #b42318;
+      --ink: #0f172a;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
+      line-height: 1.65;
+    }
+
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 34px 24px 56px;
+    }
+
+    header {
+      margin-bottom: 22px;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 18px;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      color: var(--ink);
+      font-size: 32px;
+      line-height: 1.25;
+      letter-spacing: 0;
+    }
+
+    h2 {
+      margin: 0 0 14px;
+      color: var(--ink);
+      font-size: 21px;
+      letter-spacing: 0;
+    }
+
+    h3 {
+      margin: 18px 0 8px;
+      color: var(--ink);
+      font-size: 16px;
+      letter-spacing: 0;
+    }
+
+    p {
+      margin: 0 0 10px;
+    }
+
+    .subtitle {
+      margin: 0;
+      max-width: 860px;
+      color: var(--muted);
+    }
+
+    .grid {
+      display: grid;
+      gap: 14px;
+    }
+
+    .metrics {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      margin: 18px 0;
+    }
+
+    .metric,
+    .section {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+
+    .metric {
+      padding: 18px;
+    }
+
+    .metric strong {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 30px;
+      line-height: 1;
+      color: var(--green);
+    }
+
+    .metric span {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .metric.blue strong {
+      color: var(--blue);
+    }
+
+    .metric.amber strong {
+      color: var(--amber);
+    }
+
+    .section {
+      margin-top: 16px;
+      padding: 22px;
+    }
+
+    .callout {
+      margin-top: 12px;
+      padding: 14px 16px;
+      border: 1px solid #bdd7cb;
+      border-left: 4px solid var(--green);
+      border-radius: 8px;
+      background: #f2fbf7;
+    }
+
+    .warn {
+      border-color: #ead7a4;
+      border-left-color: var(--amber);
+      background: #fff9eb;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      overflow-wrap: anywhere;
+    }
+
+    th,
+    td {
+      border-bottom: 1px solid var(--line);
+      padding: 10px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: none;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    code {
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: #edf1f7;
+      font-family: Consolas, "SFMono-Regular", monospace;
+      font-size: 0.95em;
+    }
+
+    pre {
+      margin: 10px 0 0;
+      padding: 14px;
+      border-radius: 8px;
+      background: #101827;
+      color: #e6edf7;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+
+    .badge {
+      display: inline-block;
+      min-width: 52px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      color: #fff;
+      background: var(--green);
+      text-align: center;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .badge.warn {
+      background: var(--amber);
+    }
+
+    .two {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    ul {
+      margin: 8px 0 0;
+      padding-left: 20px;
+    }
+
+    li {
+      margin: 5px 0;
+    }
+
+    a {
+      color: var(--blue);
+      font-weight: 700;
+      text-decoration: none;
+    }
+
+    footer {
+      margin-top: 20px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    @media (max-width: 860px) {
+      main {
+        padding: 24px 14px 36px;
+      }
+
+      h1 {
+        font-size: 25px;
+      }
+
+      .metrics,
+      .two {
+        grid-template-columns: 1fr;
+      }
+
+      .section {
+        padding: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>OpenOcean M07 最小联通收口测试报告</h1>
+      <p class="subtitle">报告日期：2026-06-19。范围覆盖 M07 Builtin Nodes 最小联通门禁、Runtime schema 白名单守卫、M06/M07 相关回归测试，以及线程池活性回归确认。</p>
+    </header>
+
+    <section class="grid metrics" aria-label="测试总览">
+      <div class="metric"><strong>39/39</strong><span>GCC Release 全量 CTest</span></div>
+      <div class="metric"><strong>39/39</strong><span>MSVC Debug 全量 CTest</span></div>
+      <div class="metric blue"><strong>2/2</strong><span>M07 定向门禁双工具链通过</span></div>
+      <div class="metric amber"><strong>0</strong><span>本轮失败测试</span></div>
+    </section>
+
+    <section class="section">
+      <h2>测试结论</h2>
+      <div class="callout">
+        <p><strong>结论：</strong>M07 最小联通收口测试通过。GCC Release 与 MSVC Debug 全量 CTest 均为 39/39 passed，定向 builtin/runtime 门禁均通过。</p>
+      </div>
+      <div class="callout warn">
+        <p><strong>覆盖率说明：</strong>本机未生成 lcov/gcov/HTML coverage 数字报告，因此本报告不宣称已经产出 95% 代码行覆盖率报告。</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>功能覆盖</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>能力</th>
+            <th>覆盖方式</th>
+            <th>结果</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>最小联通 E2E</td>
+            <td><code>Constant -> ParameterMap -> UnitConvert -> DataSave</code></td>
+            <td><span class="badge">通过</span></td>
+          </tr>
+          <tr>
+            <td>Runtime provenance</td>
+            <td>断言 <code>run_id</code>、<code>graph_id</code>、<code>plan_id</code>、<code>manifest_node_id</code>、<code>schema_id</code>、<code>type_id</code></td>
+            <td><span class="badge">通过</span></td>
+          </tr>
+          <tr>
+            <td>Missing executor 负例</td>
+            <td>不安装 builtin executor，确认 Runtime 失败并产生 <code>OO-RUNTIME-EXECUTOR-001</code></td>
+            <td><span class="badge">通过</span></td>
+          </tr>
+          <tr>
+            <td>Manifest round-trip</td>
+            <td><code>PluginManifest::to_json()</code> / <code>from_json()</code> 保持等价</td>
+            <td><span class="badge">通过</span></td>
+          </tr>
+          <tr>
+            <td>Schema/PinType 覆盖</td>
+            <td>覆盖 <code>BuiltinValue</code>、<code>BuiltinParameters</code>、<code>BuiltinData</code>、<code>BuiltinUnitValue</code> 与单位类型</td>
+            <td><span class="badge">通过</span></td>
+          </tr>
+          <tr>
+            <td>Runtime schema 白名单</td>
+            <td>非法 schema 触发 <code>OO-NODES-CONTRACT-005</code></td>
+            <td><span class="badge">通过</span></td>
+          </tr>
+          <tr>
+            <td>ThreadPool 活性回归</td>
+            <td>全量测试中执行 <code>test_thread_pool</code></td>
+            <td><span class="badge">通过</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="grid two">
+      <div class="section">
+        <h2>GCC Release</h2>
+        <h3>定向门禁</h3>
+        <pre>cmake --build --preset gcc-release --target test_builtin_nodes
+ctest --test-dir build/gcc-release -R "test_builtin_nodes|test_execution_plan_runtime" --output-on-failure --timeout 120</pre>
+        <table>
+          <tbody>
+            <tr><td>定向测试</td><td>2/2 passed</td></tr>
+            <tr><td>失败</td><td>0</td></tr>
+          </tbody>
+        </table>
+        <h3>全量回归</h3>
+        <pre>cmake --build --preset gcc-release
+ctest --test-dir build/gcc-release --output-on-failure --timeout 300</pre>
+        <table>
+          <tbody>
+            <tr><td>全量 CTest</td><td>39/39 passed</td></tr>
+            <tr><td>总耗时</td><td>约 4.04 秒</td></tr>
+            <tr><td><code>test_thread_pool</code></td><td>Passed，约 1.40 秒</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="section">
+        <h2>MSVC Debug</h2>
+        <h3>定向门禁</h3>
+        <pre>cmake --build --preset msvc-debug --config Debug --target test_builtin_nodes
+ctest --test-dir build/msvc-debug -C Debug -R "test_builtin_nodes|test_execution_plan_runtime" --output-on-failure --timeout 120</pre>
+        <table>
+          <tbody>
+            <tr><td>定向测试</td><td>2/2 passed</td></tr>
+            <tr><td>失败</td><td>0</td></tr>
+          </tbody>
+        </table>
+        <h3>全量回归</h3>
+        <pre>cmake --build --preset msvc-debug --config Debug
+ctest --test-dir build/msvc-debug -C Debug --output-on-failure --timeout 300</pre>
+        <table>
+          <tbody>
+            <tr><td>全量 CTest</td><td>39/39 passed</td></tr>
+            <tr><td>总耗时</td><td>约 3.71 秒</td></tr>
+            <tr><td><code>test_thread_pool</code></td><td>Passed，约 1.42 秒</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>生产安全结论</h2>
+      <ul>
+        <li>Runtime 仍只执行 <code>ExecutionPlan</code>，没有把 Blueprint Graph 读取逻辑塞入 <code>DAGExecutor</code>。</li>
+        <li>Builtin 节点通过 <code>NodeExecutorRegistry</code> 安装，没有在 Runtime 中按 manifest id 特判。</li>
+        <li><code>DataSave</code> 继续依赖显式 <code>save_paths</code>，默认禁止覆盖，继续保留路径穿越防线。</li>
+        <li>输入输出 payload 继续受 <code>BuiltinRuntimeOptions::max_payload_bytes</code> 限制。</li>
+        <li>每个 builtin 节点在读写 payload 或文件副作用前，先校验 pin contract 与 schema 白名单。</li>
+        <li>非法 schema 会以结构化诊断 <code>OO-NODES-CONTRACT-005</code> 失败，不允许手写/恢复的 plan 越权写出节点未声明支持的 schema。</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <h2>未完成与不宣称</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>项目</th>
+            <th>状态</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>代码行覆盖率报告</td>
+            <td><span class="badge warn">未生成</span></td>
+            <td>未产出 lcov/gcov/HTML coverage 数字报告，不宣称 95% 数字覆盖率。</td>
+          </tr>
+          <tr>
+            <td>M08/M09</td>
+            <td><span class="badge warn">未实现</span></td>
+            <td>外部命令与 Python Worker 继续后移。</td>
+          </tr>
+          <tr>
+            <td>M10/M11</td>
+            <td><span class="badge warn">未实现</span></td>
+            <td>cache fingerprint 与 RunSnapshot 继续后移。</td>
+          </tr>
+          <tr>
+            <td>M12/M17/M18</td>
+            <td><span class="badge warn">未实现</span></td>
+            <td>UE5 Blueprint-like 调试 UI 与 Runner API 继续后移。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section">
+      <h2>关联文档</h2>
+      <ul>
+        <li><a href="../../执行计划/2026-06-19_M07最小联通收口执行方案/README.md">M07 最小联通收口执行方案</a></li>
+        <li><a href="../../执行计划/2026-06-19_M07_BuiltinNodes_95完成度实施方案/README.md">M07 Builtin Nodes 95% 完成度实施方案</a></li>
+        <li><a href="../../执行计划/2026-06-19_里程碑提交完成与未完成标记/README.md">里程碑提交完成与未完成标记</a></li>
+      </ul>
+    </section>
+
+    <footer>
+      OpenOcean Framework Docs · 2026-06-19 · 本报告是人工审计与阶段验收用，不替代后续 CI 自动产物。
+    </footer>
+  </main>
+</body>
+</html>

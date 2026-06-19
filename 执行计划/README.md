@@ -6,6 +6,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
+| `2026-06-19_M07最小联通收口执行方案/` | M07 Builtin Nodes 最小联通门禁收口方案，补齐 E2E、provenance、missing executor 和 round-trip |
 | `2026-06-19_里程碑提交完成与未完成标记/` | 本次 M06/M07/ThreadPool 提交的完成项、未完成项、验证结果和后移边界 |
 | `2026-06-19_M07_BuiltinNodes_95完成度实施方案/` | M07 Builtin Nodes 95% 完成候选实施方案，要求内置节点走完整契约链路并拉满防御性编程 |
 | `2026-06-19_M06_Runtime收尾修复执行方案/` | M06 Runtime 第一切片审计后的 P1 收尾修复方案，并校准 UE5 Blueprint 式低代码图系统目标 |
