@@ -13,23 +13,35 @@
 #include "openocean/runtime/scheduler.hpp"
 #include "openocean/concurrency/thread_pool.hpp"
 #include "openocean/cache/cache_store.hpp"
+#include "openocean/cache/fingerprint.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/base/status.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace openocean {
 namespace runtime {
 
 namespace {
+
+static constexpr std::string_view kRuntimeNodeCacheContentType =
+    "application/vnd.openocean.runtime-node-cache.v1";
+static constexpr std::uint32_t kRuntimeNodeCacheSchemaVersion = 1;
+static constexpr std::array<std::uint8_t, 4> kRuntimeNodeCacheMagic = {'O', 'O', 'N', '1'};
 
 void emit_runtime_diagnostic(RunContext& ctx,
                              std::string code,
@@ -40,6 +52,25 @@ void emit_runtime_diagnostic(RunContext& ctx,
                              std::string suggestion) {
     diagnostics::Diagnostic diagnostic;
     diagnostic.severity = diagnostics::Severity::kError;
+    diagnostic.code = std::move(code);
+    diagnostic.message = std::move(message);
+    diagnostic.run_id = ctx.run_id();
+    diagnostic.node_id = std::move(node_id);
+    diagnostic.pin_id = std::move(pin_id);
+    diagnostic.field_path = std::move(field_path);
+    diagnostic.suggestion = std::move(suggestion);
+    ctx.diagnostic_sink().emit(std::move(diagnostic));
+}
+
+void emit_runtime_warning(RunContext& ctx,
+                          std::string code,
+                          std::string message,
+                          std::string node_id,
+                          std::string pin_id,
+                          std::string field_path,
+                          std::string suggestion) {
+    diagnostics::Diagnostic diagnostic;
+    diagnostic.severity = diagnostics::Severity::kWarning;
     diagnostic.code = std::move(code);
     diagnostic.message = std::move(message);
     diagnostic.run_id = ctx.run_id();
@@ -72,6 +103,306 @@ ExecutionResult reject_plan(RunContext& ctx,
     emit_runtime_diagnostic(ctx, std::move(code), std::move(message), std::move(node_id),
                             std::move(pin_id), std::move(field_path), std::move(suggestion));
     return result;
+}
+
+void append_u64_le(std::vector<std::uint8_t>& out, std::uint64_t value) {
+    for (int i = 0; i < 8; ++i) {
+        out.push_back(static_cast<std::uint8_t>((value >> (i * 8)) & 0xFF));
+    }
+}
+
+bool read_u64_le(const std::vector<std::uint8_t>& bytes,
+                 std::size_t& offset,
+                 std::uint64_t& value) {
+    if (offset > bytes.size() || bytes.size() - offset < 8) return false;
+    value = 0;
+    for (int i = 0; i < 8; ++i) {
+        value |= static_cast<std::uint64_t>(bytes[offset + static_cast<std::size_t>(i)]) << (i * 8);
+    }
+    offset += 8;
+    return true;
+}
+
+void append_bytes(std::vector<std::uint8_t>& out, const std::string& text) {
+    append_u64_le(out, static_cast<std::uint64_t>(text.size()));
+    out.insert(out.end(), text.begin(), text.end());
+}
+
+void append_bytes(std::vector<std::uint8_t>& out, const RunContext::DataPayload& data) {
+    append_u64_le(out, static_cast<std::uint64_t>(data.size()));
+    out.insert(out.end(), data.begin(), data.end());
+}
+
+bool read_string(const std::vector<std::uint8_t>& bytes,
+                 std::size_t& offset,
+                 std::string& value) {
+    std::uint64_t size = 0;
+    if (!read_u64_le(bytes, offset, size)) return false;
+    if (size > bytes.size() - offset) return false;
+    value.assign(reinterpret_cast<const char*>(bytes.data() + offset),
+                 static_cast<std::size_t>(size));
+    offset += static_cast<std::size_t>(size);
+    return true;
+}
+
+bool read_payload(const std::vector<std::uint8_t>& bytes,
+                  std::size_t& offset,
+                  RunContext::DataPayload& value) {
+    std::uint64_t size = 0;
+    if (!read_u64_le(bytes, offset, size)) return false;
+    if (size > bytes.size() - offset) return false;
+    value.assign(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+                 bytes.begin() + static_cast<std::ptrdiff_t>(offset + static_cast<std::size_t>(size)));
+    offset += static_cast<std::size_t>(size);
+    return true;
+}
+
+std::vector<compiler::PlanPinContract> sorted_pins(std::vector<compiler::PlanPinContract> pins) {
+    std::sort(pins.begin(), pins.end(), [](const auto& lhs, const auto& rhs) {
+        return lhs.pin_id < rhs.pin_id;
+    });
+    return pins;
+}
+
+std::vector<DataInputBinding> sorted_bindings(std::vector<DataInputBinding> bindings) {
+    std::sort(bindings.begin(), bindings.end(), [](const auto& lhs, const auto& rhs) {
+        return std::tie(lhs.target_pin_id, lhs.source_node_id, lhs.source_pin_id,
+                        lhs.schema_id, lhs.source_type_id, lhs.target_type_id)
+             < std::tie(rhs.target_pin_id, rhs.source_node_id, rhs.source_pin_id,
+                        rhs.schema_id, rhs.source_type_id, rhs.target_type_id);
+    });
+    return bindings;
+}
+
+void feed_pin_contract(cache::FingerprintBuilder& builder,
+                       const std::string& prefix,
+                       const compiler::PlanPinContract& pin) {
+    builder.feed_param(prefix + ".pin_id", pin.pin_id);
+    builder.feed_param(prefix + ".schema_id", pin.schema_id);
+    builder.feed_schema_version(prefix + "." + pin.schema_id,
+                                static_cast<int>(pin.contract_version));
+    builder.feed_param(prefix + ".type_id", pin.type_id);
+    builder.feed_param(prefix + ".adapter_id", pin.adapter_id);
+    builder.feed_param(prefix + ".dataset_mapping_id", pin.dataset_mapping_id);
+}
+
+Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPlan& plan,
+                                                     const compiler::PlanNode& node,
+                                                     RunContext& ctx) {
+    cache::FingerprintBuilder builder;
+    builder.feed_param("runtime_cache.kind", "execution_plan_node_output");
+    builder.feed_param("plan.graph_id", plan.graph_id);
+    builder.feed_param("plan.version", static_cast<std::int64_t>(plan.version));
+    builder.feed_param("node.node_id", node.node_id);
+    builder.feed_param("node.manifest_node_id", node.manifest_node_id);
+    builder.feed_param("node.plugin_id", node.plugin_id);
+    builder.feed_schema_version("node.contract." + node.manifest_node_id,
+                                static_cast<int>(node.contract_version));
+    builder.feed_param("node.adapter_id", node.adapter_id);
+    builder.feed_param("node.dataset_mapping_id", node.dataset_mapping_id);
+    builder.feed_param("node.input_mode", node.input_mode);
+    builder.feed_param("node.streaming_mode", node.streaming_mode);
+
+    for (const auto& pin : sorted_pins(node.inputs)) {
+        feed_pin_contract(builder, "inputs." + pin.pin_id, pin);
+    }
+    for (const auto& pin : sorted_pins(node.outputs)) {
+        feed_pin_contract(builder, "outputs." + pin.pin_id, pin);
+    }
+
+    auto bindings = sorted_bindings(ctx.data_input_bindings(node.node_id));
+    for (std::size_t index = 0; index < bindings.size(); ++index) {
+        const auto& binding = bindings[index];
+        const auto prefix = "bindings." + std::to_string(index);
+        builder.feed_param(prefix + ".target_pin_id", binding.target_pin_id);
+        builder.feed_param(prefix + ".source_node_id", binding.source_node_id);
+        builder.feed_param(prefix + ".source_pin_id", binding.source_pin_id);
+        builder.feed_param(prefix + ".schema_id", binding.schema_id);
+        builder.feed_param(prefix + ".source_type_id", binding.source_type_id);
+        builder.feed_param(prefix + ".target_type_id", binding.target_type_id);
+        if (!ctx.has_data(binding.source_node_id, binding.source_pin_id,
+                          binding.schema_id, binding.source_type_id)) {
+            return Result<cache::CacheKey>::Error(Status::Error(
+                ErrorCode::kMissingDependency,
+                "Cannot build cache key before upstream payload is available",
+                "runtime",
+                node.node_id,
+                binding.target_pin_id,
+                "cache.inputs." + binding.source_node_id + "." + binding.source_pin_id,
+                "Execute or restore upstream nodes before evaluating cache for this node."));
+        }
+        auto payload = ctx.get_data(binding.source_node_id, binding.source_pin_id,
+                                    binding.schema_id, binding.source_type_id);
+        builder.feed_param(prefix + ".payload_size", static_cast<std::int64_t>(payload.size()));
+        builder.feed_binary_blob(payload.data(), payload.size());
+    }
+
+    auto fingerprint = builder.finalize_checked();
+    if (fingerprint.is_error()) return Result<cache::CacheKey>::Error(fingerprint.status());
+
+    auto version = node.plugin_id;
+    if (!version.empty()) version += "@";
+    version += std::to_string(node.contract_version);
+    return Result<cache::CacheKey>::Ok(cache::CacheKey{
+        fingerprint.value().digest,
+        node.node_id,
+        std::move(version),
+    });
+}
+
+Result<cache::CacheEntry> build_runtime_node_cache_entry(const compiler::PlanNode& node,
+                                                         RunContext& ctx) {
+    if (node.outputs.empty()) {
+        return Result<cache::CacheEntry>::Error(Status::Error(
+            ErrorCode::kCacheError,
+            "Node has no declared outputs to cache",
+            "runtime",
+            node.node_id,
+            {},
+            "nodes." + node.node_id + ".outputs",
+            "Only nodes with declared output contracts are written to runtime cache."));
+    }
+
+    std::vector<std::uint8_t> bytes;
+    bytes.insert(bytes.end(), kRuntimeNodeCacheMagic.begin(), kRuntimeNodeCacheMagic.end());
+    const auto outputs = sorted_pins(node.outputs);
+    append_u64_le(bytes, static_cast<std::uint64_t>(outputs.size()));
+    for (const auto& output : outputs) {
+        if (!ctx.has_data(node.node_id, output.pin_id, output.schema_id, output.type_id)) {
+            return Result<cache::CacheEntry>::Error(Status::Error(
+                ErrorCode::kCacheError,
+                "Node executor succeeded but did not publish a declared output",
+                "runtime",
+                node.node_id,
+                output.pin_id,
+                "nodes." + node.node_id + ".outputs." + output.pin_id,
+                "Publish every declared output before the executor returns success."));
+        }
+        const auto payload = ctx.get_data(node.node_id, output.pin_id, output.schema_id, output.type_id);
+        append_bytes(bytes, output.pin_id);
+        append_bytes(bytes, output.schema_id);
+        append_u64_le(bytes, static_cast<std::uint64_t>(output.contract_version));
+        append_bytes(bytes, output.type_id);
+        append_bytes(bytes, payload);
+    }
+
+    cache::CacheEntry entry;
+    entry.data = std::move(bytes);
+    entry.content_type = std::string(kRuntimeNodeCacheContentType);
+    entry.producer = "runtime:" + node.manifest_node_id + ":" + node.node_id;
+    entry.schema_version = kRuntimeNodeCacheSchemaVersion;
+    return Result<cache::CacheEntry>::Ok(std::move(entry));
+}
+
+Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
+                                        const cache::CacheEntry& entry,
+                                        RunContext& ctx) {
+    if (entry.content_type != kRuntimeNodeCacheContentType) {
+        return Status::Error(ErrorCode::kCacheCorrupt,
+                             "Runtime node cache content_type mismatch",
+                             "runtime",
+                             node.node_id,
+                             {},
+                             "cache.content_type",
+                             "Discard this entry and recompute the node.");
+    }
+    if (entry.schema_version != kRuntimeNodeCacheSchemaVersion) {
+        return Status::Error(ErrorCode::kCacheCorrupt,
+                             "Runtime node cache schema_version mismatch",
+                             "runtime",
+                             node.node_id,
+                             {},
+                             "cache.schema_version",
+                             "Discard this entry and rebuild it with the current runtime cache schema.");
+    }
+    if (entry.data.size() < kRuntimeNodeCacheMagic.size() ||
+        !std::equal(kRuntimeNodeCacheMagic.begin(), kRuntimeNodeCacheMagic.end(), entry.data.begin())) {
+        return Status::Error(ErrorCode::kCacheCorrupt,
+                             "Runtime node cache payload magic mismatch",
+                             "runtime",
+                             node.node_id,
+                             {},
+                             "cache.data.magic",
+                             "Discard this entry and recompute the node.");
+    }
+
+    std::size_t offset = kRuntimeNodeCacheMagic.size();
+    std::uint64_t output_count = 0;
+    if (!read_u64_le(entry.data, offset, output_count)) {
+        return Status::Error(ErrorCode::kCacheCorrupt,
+                             "Runtime node cache payload is truncated",
+                             "runtime",
+                             node.node_id,
+                             {},
+                             "cache.data.output_count",
+                             "Discard this entry and recompute the node.");
+    }
+    if (output_count != node.outputs.size()) {
+        return Status::Error(ErrorCode::kCacheCorrupt,
+                             "Runtime node cache output count does not match node contract",
+                             "runtime",
+                             node.node_id,
+                             {},
+                             "cache.data.output_count",
+                             "Discard this entry and recompute the node.");
+    }
+
+    std::unordered_map<std::string, compiler::PlanPinContract> outputs;
+    outputs.reserve(node.outputs.size());
+    for (const auto& output : node.outputs) outputs.emplace(output.pin_id, output);
+
+    std::unordered_set<std::string> seen;
+    std::vector<std::tuple<std::string, std::string, std::string, RunContext::DataPayload>> restored;
+    restored.reserve(node.outputs.size());
+    for (std::uint64_t index = 0; index < output_count; ++index) {
+        std::string pin_id;
+        std::string schema_id;
+        std::string type_id;
+        std::uint64_t contract_version = 0;
+        RunContext::DataPayload payload;
+        if (!read_string(entry.data, offset, pin_id) ||
+            !read_string(entry.data, offset, schema_id) ||
+            !read_u64_le(entry.data, offset, contract_version) ||
+            !read_string(entry.data, offset, type_id) ||
+            !read_payload(entry.data, offset, payload)) {
+            return Status::Error(ErrorCode::kCacheCorrupt,
+                                 "Runtime node cache output record is truncated",
+                                 "runtime",
+                                 node.node_id,
+                                 pin_id,
+                                 "cache.data.outputs",
+                                 "Discard this entry and recompute the node.");
+        }
+        const auto it = outputs.find(pin_id);
+        if (it == outputs.end() || !seen.insert(pin_id).second ||
+            it->second.schema_id != schema_id ||
+            it->second.type_id != type_id ||
+            it->second.contract_version != contract_version) {
+            return Status::Error(ErrorCode::kCacheCorrupt,
+                                 "Runtime node cache output contract does not match current node",
+                                 "runtime",
+                                 node.node_id,
+                                 pin_id,
+                                 "cache.data.outputs." + pin_id,
+                                 "Discard this entry and recompute the node.");
+        }
+        restored.emplace_back(std::move(pin_id), std::move(schema_id),
+                              std::move(type_id), std::move(payload));
+    }
+    if (offset != entry.data.size()) {
+        return Status::Error(ErrorCode::kCacheCorrupt,
+                             "Runtime node cache payload has trailing bytes",
+                             "runtime",
+                             node.node_id,
+                             {},
+                             "cache.data",
+                             "Discard this entry and recompute the node.");
+    }
+
+    for (auto& [pin_id, schema_id, type_id, payload] : restored) {
+        ctx.put_data(node.node_id, pin_id, schema_id, type_id, std::move(payload));
+    }
+    return Status::Ok();
 }
 
 }  // namespace
@@ -449,14 +780,50 @@ ExecutionResult DAGExecutor::execute(
             return;
         }
 
-        auto injected_cache_key = ctx.cache_key_for_node(node->node_id);
-        auto* injected_cache_store = ctx.cache_store();
-        if (injected_cache_key.has_value() && injected_cache_store != nullptr &&
-            injected_cache_store->exists(*injected_cache_key)) {
-            skipped.fetch_add(1, std::memory_order_relaxed);
-            emit(ExecutionEvent::Type::kTaskSkippedByCache, id, injected_cache_key->to_string());
-            scheduler.mark_completed(id, true);
-            return;
+        std::optional<cache::CacheKey> runtime_cache_key = ctx.cache_key_for_node(node->node_id);
+        auto* runtime_cache_store = ctx.cache_store();
+        if (runtime_cache_store != nullptr && !runtime_cache_key.has_value()) {
+            auto built_key = build_runtime_node_cache_key(plan, *node, ctx);
+            if (built_key.ok()) {
+                runtime_cache_key = std::move(built_key).value();
+                ctx.set_cache_key(node->node_id, *runtime_cache_key);
+            } else {
+                const auto status = built_key.status();
+                emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-KEY-001",
+                                     status.message(),
+                                     node->node_id,
+                                     status.pin_id(),
+                                     status.field_path(),
+                                     "Runtime will execute the node without using cache for this task.");
+            }
+        }
+        if (runtime_cache_key.has_value() && runtime_cache_store != nullptr) {
+            auto cached = runtime_cache_store->get(*runtime_cache_key);
+            if (cached.ok()) {
+                auto restored = restore_runtime_node_cache_entry(*node, cached.value(), ctx);
+                if (restored.ok()) {
+                    skipped.fetch_add(1, std::memory_order_relaxed);
+                    emit(ExecutionEvent::Type::kTaskSkippedByCache, id, runtime_cache_key->to_string());
+                    scheduler.mark_completed(id, true);
+                    return;
+                }
+                emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-RESTORE-001",
+                                     restored.message(),
+                                     node->node_id,
+                                     restored.pin_id(),
+                                     restored.field_path(),
+                                     "Runtime will recompute the node and overwrite the invalid cache entry if execution succeeds.");
+            } else {
+                const auto status = cached.status();
+                if (status.code() != ErrorCode::kFileNotFound) {
+                    emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-READ-001",
+                                         status.message(),
+                                         node->node_id,
+                                         status.pin_id(),
+                                         status.field_path(),
+                                         "Runtime will recompute the node because the cache entry is unavailable.");
+                }
+            }
         }
 
         if (ctx.is_cached_node(node->node_id)) {
@@ -483,8 +850,10 @@ ExecutionResult DAGExecutor::execute(
 
         emit(ExecutionEvent::Type::kTaskStarted, id);
         running.fetch_add(1, std::memory_order_release);
+        const auto cache_key_for_write = runtime_cache_key;
+        auto* cache_store_for_write = runtime_cache_store;
         const bool submitted = pool->submit_detached(concurrency::TaskPriority::kNormal,
-            [&, id, node, node_executor]() {
+            [&, id, node, node_executor, cache_key_for_write, cache_store_for_write]() {
                 bool ok = false;
                 std::string error_msg;
                 try {
@@ -497,6 +866,29 @@ ExecutionResult DAGExecutor::execute(
                 }
 
                 if (ok) {
+                    if (cache_store_for_write != nullptr && cache_key_for_write.has_value()
+                        && !node->outputs.empty()) {
+                        auto entry = build_runtime_node_cache_entry(*node, ctx);
+                        if (entry.ok()) {
+                            auto status = cache_store_for_write->put(*cache_key_for_write, entry.value());
+                            if (!status.ok()) {
+                                emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-WRITE-001",
+                                                     status.message(),
+                                                     node->node_id,
+                                                     status.pin_id(),
+                                                     status.field_path(),
+                                                     "Execution result remains valid, but this node will not be reusable from cache until the write succeeds.");
+                            }
+                        } else {
+                            const auto status = entry.status();
+                            emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-PACK-001",
+                                                 status.message(),
+                                                 node->node_id,
+                                                 status.pin_id(),
+                                                 status.field_path(),
+                                                 "Execution result remains valid, but Runtime will not cache incomplete node outputs.");
+                        }
+                    }
                     succeeded.fetch_add(1, std::memory_order_relaxed);
                     emit(ExecutionEvent::Type::kTaskCompleted, id);
                 } else {

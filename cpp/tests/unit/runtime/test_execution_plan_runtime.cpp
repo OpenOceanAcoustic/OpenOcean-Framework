@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -335,6 +336,92 @@ ExecutionPlan independent_sources_plan() {
     return plan;
 }
 
+ExecutionPlan source_sink_plan() {
+    ExecutionPlan plan;
+    plan.id = "plan-source-sink";
+    plan.graph_id = "graph-cache-roundtrip";
+
+    auto source = node("manual_source", "ManualSource");
+    source.adapter_id = "source_csv_adapter";
+    source.dataset_mapping_id = "source_csv_mapping_v1";
+    source.input_mode = "offline_file";
+    source.outputs.push_back(pin("source", "SourceState", "acoustics.SourceState"));
+
+    auto writer = node("result_writer", "ResultWriter");
+    writer.inputs.push_back(pin("source", "SourceState", "acoustics.SourceState"));
+
+    PlanEdge source_to_writer;
+    source_to_writer.edge_id = "e_source_to_writer";
+    source_to_writer.from_node_id = "manual_source";
+    source_to_writer.from_pin_id = "source";
+    source_to_writer.to_node_id = "result_writer";
+    source_to_writer.to_pin_id = "source";
+    source_to_writer.schema_id = "SourceState";
+    source_to_writer.contract_version = 1;
+    source_to_writer.from_type_id = "acoustics.SourceState";
+    source_to_writer.to_type_id = "acoustics.SourceState";
+
+    plan.nodes = {source, writer};
+    plan.edges = {source_to_writer};
+    plan.topological_order = {"manual_source", "result_writer"};
+    return plan;
+}
+
+ExecutionPlan source_synth_writer_plan(std::string source_adapter) {
+    ExecutionPlan plan;
+    plan.id = "plan-source-synth-writer";
+    plan.graph_id = "graph-cache-upstream";
+
+    auto source = node("manual_source", "ManualSource");
+    source.adapter_id = std::move(source_adapter);
+    source.dataset_mapping_id = "source_csv_mapping_v1";
+    source.input_mode = "offline_file";
+    source.outputs.push_back(pin("source", "SourceState", "acoustics.SourceState"));
+
+    auto synth = node("time_domain_synthesizer", "TimeDomainImpulseSynthesizer");
+    synth.inputs.push_back(pin("source", "SourceState", "acoustics.SourceState"));
+    synth.outputs.push_back(pin("array_timeseries", "ArrayTimeSeries", "signal.ArrayTimeSeries"));
+
+    auto writer = node("result_writer", "ResultWriter");
+    writer.inputs.push_back(pin("array_timeseries", "ArrayTimeSeries", "signal.ArrayTimeSeries"));
+
+    PlanEdge source_to_synth;
+    source_to_synth.edge_id = "e_source_to_synth";
+    source_to_synth.from_node_id = "manual_source";
+    source_to_synth.from_pin_id = "source";
+    source_to_synth.to_node_id = "time_domain_synthesizer";
+    source_to_synth.to_pin_id = "source";
+    source_to_synth.schema_id = "SourceState";
+    source_to_synth.contract_version = 1;
+    source_to_synth.from_type_id = "acoustics.SourceState";
+    source_to_synth.to_type_id = "acoustics.SourceState";
+
+    PlanEdge synth_to_writer;
+    synth_to_writer.edge_id = "e_synth_to_writer";
+    synth_to_writer.from_node_id = "time_domain_synthesizer";
+    synth_to_writer.from_pin_id = "array_timeseries";
+    synth_to_writer.to_node_id = "result_writer";
+    synth_to_writer.to_pin_id = "array_timeseries";
+    synth_to_writer.schema_id = "ArrayTimeSeries";
+    synth_to_writer.contract_version = 1;
+    synth_to_writer.from_type_id = "signal.ArrayTimeSeries";
+    synth_to_writer.to_type_id = "signal.ArrayTimeSeries";
+
+    plan.nodes = {source, synth, writer};
+    plan.edges = {source_to_synth, synth_to_writer};
+    plan.topological_order = {"manual_source", "time_domain_synthesizer", "result_writer"};
+    return plan;
+}
+
+std::filesystem::path only_runtime_cache_file(const std::filesystem::path& root) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".cache") {
+            return entry.path();
+        }
+    }
+    return {};
+}
+
 bool has_event(const std::vector<ExecutionEvent>& events,
                ExecutionEvent::Type type,
                std::string_view node_id) {
@@ -641,7 +728,8 @@ TEST_CASE("DAGExecutor: skips cached ExecutionPlan node without executor", "[run
     REQUIRE(result.all_succeeded);
 }
 
-TEST_CASE("DAGExecutor: skips node when injected CacheStore has its CacheKey", "[runtime][unit][cache]") {
+TEST_CASE("DAGExecutor: injected CacheKey does not skip without restorable runtime artifact",
+          "[runtime][unit][cache]") {
     TempCacheRoot temp;
     cache::FileCacheStore store(temp.path.string());
     const auto key = cache_key_for_node("manual_source");
@@ -668,15 +756,15 @@ TEST_CASE("DAGExecutor: skips node when injected CacheStore has its CacheKey", "
 
     REQUIRE(result.total_tasks == 1);
     REQUIRE(result.succeeded == 0);
-    REQUIRE(result.failed == 0);
-    REQUIRE(result.skipped_by_cache == 1);
-    REQUIRE(result.all_succeeded);
+    REQUIRE(result.failed == 1);
+    REQUIRE(result.skipped_by_cache == 0);
+    REQUIRE_FALSE(result.all_succeeded);
 
-    const auto* skipped = find_event(events,
-                                     ExecutionEvent::Type::kTaskSkippedByCache,
-                                     "manual_source");
-    REQUIRE(skipped != nullptr);
-    REQUIRE(skipped->message.find("runtime-test@1") != std::string::npos);
+    REQUIRE_FALSE(has_event(events, ExecutionEvent::Type::kTaskSkippedByCache, "manual_source"));
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const diagnostics::Diagnostic& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CACHE-RESTORE-001";
+    }));
 }
 
 TEST_CASE("DAGExecutor: cache miss still requires a runtime executor", "[runtime][unit][cache]") {
@@ -703,6 +791,171 @@ TEST_CASE("DAGExecutor: cache miss still requires a runtime executor", "[runtime
     REQUIRE_FALSE(result.all_succeeded);
     REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const diagnostics::Diagnostic& diagnostic) {
         return diagnostic.code == "OO-RUNTIME-EXECUTOR-001";
+    }));
+}
+
+TEST_CASE("DAGExecutor: second run restores cached node output for downstream nodes",
+          "[runtime][unit][cache]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    const auto plan = source_sink_plan();
+
+    DAGExecutor executor;
+    NodeExecutorRegistry first_registry;
+    std::atomic<int> source_runs{0};
+    std::vector<std::vector<std::uint8_t>> writer_payloads;
+    REQUIRE(first_registry.register_executor("ManualSource", [&](const PlanNode& n, RunContext& ctx) {
+        source_runs.fetch_add(1, std::memory_order_relaxed);
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {0x10, 0x20});
+    }));
+    REQUIRE(first_registry.register_executor("ResultWriter", [&](const PlanNode&, RunContext& ctx) {
+        if (!ctx.has_data("manual_source", "source", "SourceState", "acoustics.SourceState")) {
+            throw std::runtime_error("missing restored source payload");
+        }
+        writer_payloads.push_back(ctx.get_data("manual_source", "source", "SourceState",
+                                               "acoustics.SourceState"));
+    }));
+    executor.set_node_executor_registry(&first_registry);
+
+    RunContext first_ctx("run-cache-fill", "cache-fill");
+    first_ctx.set_cache_store(&store);
+    auto first = executor.execute(plan, first_ctx);
+    REQUIRE(first.all_succeeded);
+    REQUIRE(first.succeeded == 2);
+    REQUIRE(first.skipped_by_cache == 0);
+    REQUIRE(source_runs.load(std::memory_order_relaxed) == 1);
+    REQUIRE(writer_payloads.size() == 1);
+    REQUIRE(writer_payloads.back() == std::vector<std::uint8_t>{0x10, 0x20});
+
+    NodeExecutorRegistry second_registry;
+    REQUIRE(second_registry.register_executor("ResultWriter", [&](const PlanNode&, RunContext& ctx) {
+        if (!ctx.has_data("manual_source", "source", "SourceState", "acoustics.SourceState")) {
+            throw std::runtime_error("missing restored source payload");
+        }
+        writer_payloads.push_back(ctx.get_data("manual_source", "source", "SourceState",
+                                               "acoustics.SourceState"));
+    }));
+    executor.set_node_executor_registry(&second_registry);
+
+    std::vector<ExecutionEvent> events;
+    RunContext second_ctx("run-cache-hit", "cache-hit");
+    second_ctx.set_cache_store(&store);
+    second_ctx.set_event_sink([&](const ExecutionEvent& event) { events.push_back(event); });
+
+    auto second = executor.execute(plan, second_ctx);
+
+    REQUIRE(second.total_tasks == 2);
+    REQUIRE(second.succeeded == 1);
+    REQUIRE(second.skipped_by_cache == 1);
+    REQUIRE(second.failed == 0);
+    REQUIRE(second.all_succeeded);
+    REQUIRE(source_runs.load(std::memory_order_relaxed) == 1);
+    REQUIRE(writer_payloads.size() == 2);
+    REQUIRE(writer_payloads.back() == std::vector<std::uint8_t>{0x10, 0x20});
+    REQUIRE(has_event(events, ExecutionEvent::Type::kTaskSkippedByCache, "manual_source"));
+}
+
+TEST_CASE("DAGExecutor: upstream payload changes invalidate downstream node cache",
+          "[runtime][unit][cache]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    std::atomic<int> source_runs{0};
+    std::atomic<int> synth_runs{0};
+    std::uint8_t source_value = 0x11;
+    std::vector<std::vector<std::uint8_t>> writer_payloads;
+
+    REQUIRE(registry.register_executor("ManualSource", [&](const PlanNode& n, RunContext& ctx) {
+        source_runs.fetch_add(1, std::memory_order_relaxed);
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {source_value});
+    }));
+    REQUIRE(registry.register_executor("TimeDomainImpulseSynthesizer", [&](const PlanNode& n, RunContext& ctx) {
+        synth_runs.fetch_add(1, std::memory_order_relaxed);
+        auto source = ctx.get_data("manual_source", "source", "SourceState", "acoustics.SourceState");
+        if (source.empty()) throw std::runtime_error("missing source");
+        ctx.put_data(n.node_id, "array_timeseries", "ArrayTimeSeries", "signal.ArrayTimeSeries",
+                     {static_cast<std::uint8_t>(source.front() + 1)});
+    }));
+    REQUIRE(registry.register_executor("ResultWriter", [&](const PlanNode&, RunContext& ctx) {
+        if (!ctx.has_data("time_domain_synthesizer", "array_timeseries",
+                          "ArrayTimeSeries", "signal.ArrayTimeSeries")) {
+            throw std::runtime_error("missing synthesized payload");
+        }
+        writer_payloads.push_back(ctx.get_data("time_domain_synthesizer", "array_timeseries",
+                                               "ArrayTimeSeries", "signal.ArrayTimeSeries"));
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext first_ctx("run-cache-upstream-a", "cache-upstream-a");
+    first_ctx.set_cache_store(&store);
+    auto first = executor.execute(source_synth_writer_plan("source_csv_adapter_a"), first_ctx);
+    REQUIRE(first.all_succeeded);
+    REQUIRE(writer_payloads.back() == std::vector<std::uint8_t>{0x12});
+
+    source_value = 0x21;
+    RunContext second_ctx("run-cache-upstream-b", "cache-upstream-b");
+    second_ctx.set_cache_store(&store);
+    auto second = executor.execute(source_synth_writer_plan("source_csv_adapter_b"), second_ctx);
+
+    REQUIRE(second.all_succeeded);
+    REQUIRE(source_runs.load(std::memory_order_relaxed) == 2);
+    REQUIRE(synth_runs.load(std::memory_order_relaxed) == 2);
+    REQUIRE(writer_payloads.size() == 2);
+    REQUIRE(writer_payloads.back() == std::vector<std::uint8_t>{0x22});
+}
+
+TEST_CASE("DAGExecutor: corrupt runtime cache falls back to executor with diagnostic",
+          "[runtime][unit][cache]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    const auto plan = source_sink_plan();
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    std::atomic<int> source_runs{0};
+    std::vector<std::vector<std::uint8_t>> writer_payloads;
+
+    REQUIRE(registry.register_executor("ManualSource", [&](const PlanNode& n, RunContext& ctx) {
+        source_runs.fetch_add(1, std::memory_order_relaxed);
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {0x44});
+    }));
+    REQUIRE(registry.register_executor("ResultWriter", [&](const PlanNode&, RunContext& ctx) {
+        if (!ctx.has_data("manual_source", "source", "SourceState", "acoustics.SourceState")) {
+            throw std::runtime_error("missing source payload");
+        }
+        writer_payloads.push_back(ctx.get_data("manual_source", "source", "SourceState",
+                                               "acoustics.SourceState"));
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext first_ctx("run-cache-corrupt-fill", "cache-corrupt-fill");
+    first_ctx.set_cache_store(&store);
+    auto first = executor.execute(plan, first_ctx);
+    REQUIRE(first.all_succeeded);
+    REQUIRE(source_runs.load(std::memory_order_relaxed) == 1);
+
+    const auto cache_file = only_runtime_cache_file(temp.path);
+    REQUIRE_FALSE(cache_file.empty());
+    {
+        std::fstream file(cache_file, std::ios::binary | std::ios::in | std::ios::out);
+        REQUIRE(file.good());
+        file.seekp(-1, std::ios::end);
+        const char corrupt = static_cast<char>(0x7F);
+        file.write(&corrupt, 1);
+    }
+
+    RunContext second_ctx("run-cache-corrupt-recompute", "cache-corrupt-recompute");
+    second_ctx.set_cache_store(&store);
+    auto second = executor.execute(plan, second_ctx);
+    const auto diagnostics = second_ctx.diagnostic_sink().collect_all();
+
+    REQUIRE(second.all_succeeded);
+    REQUIRE(second.succeeded == 2);
+    REQUIRE(second.skipped_by_cache == 0);
+    REQUIRE(source_runs.load(std::memory_order_relaxed) == 2);
+    REQUIRE(writer_payloads.back() == std::vector<std::uint8_t>{0x44});
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const diagnostics::Diagnostic& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CACHE-READ-001";
     }));
 }
 

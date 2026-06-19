@@ -10,6 +10,7 @@
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -20,6 +21,7 @@
 #include <mutex>
 #include <sstream>
 #include <system_error>
+#include <vector>
 
 #define XXH_INLINE_ALL
 #include "xxhash.h"
@@ -65,18 +67,121 @@ std::int64_t now_unix_millis() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
 }
 
-std::uint64_t cache_payload_size(const CacheEntry& entry) {
-    return static_cast<std::uint64_t>(entry.data.size() + entry.content_type.size() + entry.producer.size());
+struct CacheFileInfo {
+    std::filesystem::path path;
+    std::uintmax_t size = 0;
+    std::filesystem::file_time_type last_write_time{};
+};
+
+std::vector<CacheFileInfo> list_cache_files(const std::string& root_dir) {
+    std::vector<CacheFileInfo> files;
+    std::error_code ec;
+    if (!std::filesystem::exists(root_dir, ec) || ec) return files;
+    for (std::filesystem::recursive_directory_iterator it(root_dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code file_ec;
+        if (!it->is_regular_file(file_ec) || file_ec || it->path().extension() != ".cache") continue;
+        CacheFileInfo info;
+        info.path = it->path();
+        info.size = it->file_size(file_ec);
+        if (file_ec) info.size = 0;
+        info.last_write_time = it->last_write_time(file_ec);
+        files.push_back(std::move(info));
+    }
+    return files;
 }
 
-std::size_t count_cache_files(const std::string& root_dir) {
-    std::error_code ec;
-    if (!std::filesystem::exists(root_dir, ec) || ec) return 0;
-    std::size_t count = 0;
-    for (std::filesystem::recursive_directory_iterator it(root_dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->is_regular_file(ec) && it->path().extension() == ".cache") ++count;
+bool same_path(const std::filesystem::path& lhs, const std::filesystem::path& rhs) {
+    return lhs.lexically_normal().generic_string() == rhs.lexically_normal().generic_string();
+}
+
+void sort_oldest_first(std::vector<CacheFileInfo>& files) {
+    std::sort(files.begin(), files.end(), [](const auto& lhs, const auto& rhs) {
+        if (lhs.last_write_time == rhs.last_write_time) {
+            return lhs.path.generic_string() < rhs.path.generic_string();
+        }
+        return lhs.last_write_time < rhs.last_write_time;
+    });
+}
+
+Status enforce_capacity_policy(const std::string& root_dir,
+                               const std::filesystem::path& target_path,
+                               std::uintmax_t incoming_size,
+                               const CachePolicy& policy) {
+    if (policy.max_bytes > 0 && incoming_size > policy.max_bytes) {
+        return Status::Error(ErrorCode::kResourceExhausted,
+                             "缓存条目超过 max_bytes 策略限制",
+                             "cache",
+                             {},
+                             {},
+                             "policy.max_bytes",
+                             "Reduce payload size or raise CachePolicy::max_bytes.");
     }
-    return count;
+
+    auto files = list_cache_files(root_dir);
+    std::uintmax_t total_size = 0;
+    std::size_t entry_count = 0;
+    for (const auto& file : files) {
+        if (same_path(file.path, target_path)) continue;
+        total_size += file.size;
+        ++entry_count;
+    }
+
+    sort_oldest_first(files);
+    auto evict_one = [&]() -> bool {
+        for (const auto& file : files) {
+            if (same_path(file.path, target_path)) continue;
+            if (!std::filesystem::exists(file.path)) continue;
+            std::error_code ec;
+            std::filesystem::remove(file.path, ec);
+            if (ec) continue;
+            if (entry_count > 0) --entry_count;
+            if (total_size >= file.size) {
+                total_size -= file.size;
+            } else {
+                total_size = 0;
+            }
+            return true;
+        }
+        return false;
+    };
+
+    while (policy.max_entries > 0 && entry_count + 1 > policy.max_entries) {
+        if (!evict_one()) {
+            return Status::Error(ErrorCode::kResourceExhausted,
+                                 "无法驱逐足够缓存条目以满足 max_entries",
+                                 "cache",
+                                 {},
+                                 {},
+                                 "policy.max_entries",
+                                 "Check cache directory permissions or raise CachePolicy::max_entries.");
+        }
+        files = list_cache_files(root_dir);
+        sort_oldest_first(files);
+    }
+
+    while (policy.max_bytes > 0 && total_size + incoming_size > policy.max_bytes) {
+        if (!evict_one()) {
+            return Status::Error(ErrorCode::kResourceExhausted,
+                                 "无法驱逐足够缓存条目以满足 max_bytes",
+                                 "cache",
+                                 {},
+                                 {},
+                                 "policy.max_bytes",
+                                 "Check cache directory permissions or raise CachePolicy::max_bytes.");
+        }
+        files = list_cache_files(root_dir);
+        sort_oldest_first(files);
+    }
+
+    return Status::Ok();
+}
+
+void touch_file(const std::string& path) {
+    std::error_code ec;
+    std::filesystem::last_write_time(
+        path,
+        std::filesystem::file_time_type::clock::now() + std::chrono::seconds(1),
+        ec);
 }
 
 void append_u64_le(std::vector<std::uint8_t>& buffer, std::uint64_t value) {
@@ -233,24 +338,6 @@ Status FileCacheStore::put(const CacheKey& key, const CacheEntry& entry) {
                              "Use a positive cache entry schema version.");
     }
     if (stored.created_unix_millis <= 0) stored.created_unix_millis = now_unix_millis();
-    if (policy_.max_bytes > 0 && cache_payload_size(stored) > policy_.max_bytes) {
-        return Status::Error(ErrorCode::kResourceExhausted,
-                             "缓存条目超过 max_bytes 策略限制",
-                             "cache",
-                             {},
-                             {},
-                             "policy.max_bytes",
-                             "Reduce payload size or raise CachePolicy::max_bytes.");
-    }
-    if (policy_.max_entries > 0 && !file_exists(path) && count_cache_files(root_dir_) >= policy_.max_entries) {
-        return Status::Error(ErrorCode::kResourceExhausted,
-                             "缓存条目数超过 max_entries 策略限制",
-                             "cache",
-                             {},
-                             {},
-                             "policy.max_entries",
-                             "Remove old cache entries or raise CachePolicy::max_entries.");
-    }
 
     // 创建父目录
     const auto dir = std::filesystem::path(path).parent_path();
@@ -284,6 +371,12 @@ Status FileCacheStore::put(const CacheKey& key, const CacheEntry& entry) {
     append_u64_le(buffer, checksum);
     buffer.insert(buffer.end(), payload.begin(), payload.end());
 
+    auto policy_status = enforce_capacity_policy(root_dir_,
+                                                 std::filesystem::path(path),
+                                                 static_cast<std::uintmax_t>(buffer.size()),
+                                                 policy_);
+    if (!policy_status.ok()) return policy_status;
+
     // 使用 AtomicFileWriter 原子写入（temp → fsync → rename）
     resource::AtomicFileWriter writer(path);
     auto open_st = writer.open();
@@ -304,7 +397,10 @@ Status FileCacheStore::put(const CacheKey& key, const CacheEntry& entry) {
 
 Result<CacheEntry> FileCacheStore::get(const CacheKey& key) {
     std::lock_guard<std::mutex> lock(mutex_);
-    return read_cache_file(key_to_path(key), key, policy_);
+    const auto path = key_to_path(key);
+    auto result = read_cache_file(path, key, policy_);
+    if (result.ok() && policy_.refresh_on_hit) touch_file(path);
+    return result;
 }
 
 Status FileCacheStore::remove(const CacheKey& key) {
@@ -317,7 +413,9 @@ bool FileCacheStore::exists(const CacheKey& key) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto path = key_to_path(key);
     if (!file_exists(path)) return false;
-    return read_cache_file(path, key, policy_).ok();
+    auto result = read_cache_file(path, key, policy_);
+    if (result.ok() && policy_.refresh_on_hit) touch_file(path);
+    return result.ok();
 }
 
 }  // namespace cache

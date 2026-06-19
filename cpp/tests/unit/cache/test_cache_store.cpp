@@ -220,7 +220,7 @@ TEST_CASE("FileCacheStore: max_bytes policy rejects oversized entries", "[cache]
     REQUIRE_FALSE(store.exists(key));
 }
 
-TEST_CASE("FileCacheStore: max_entries policy rejects new keys after limit", "[cache]") {
+TEST_CASE("FileCacheStore: max_entries policy evicts oldest entry after limit", "[cache]") {
     TempCacheRoot temp;
     CachePolicy policy;
     policy.max_entries = 1;
@@ -229,12 +229,58 @@ TEST_CASE("FileCacheStore: max_entries policy rejects new keys after limit", "[c
     auto first = make_key("first", "1.0");
     auto second = make_key("second", "1.0");
     REQUIRE(store.put(first, cache_entry({0x01}, "application/octet-stream")).ok());
-    REQUIRE(store.put(first, cache_entry({0x02}, "application/octet-stream")).ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
 
     auto status = store.put(second, cache_entry({0x03}, "application/octet-stream"));
-    REQUIRE(status.is_error());
-    REQUIRE(status.code() == ErrorCode::kResourceExhausted);
+    REQUIRE(status.ok());
+    REQUIRE_FALSE(store.exists(first));
+    REQUIRE(store.exists(second));
+}
+
+TEST_CASE("FileCacheStore: max_bytes policy evicts oldest entries by total size", "[cache]") {
+    TempCacheRoot temp;
+    CachePolicy policy;
+    policy.max_bytes = 300;
+    FileCacheStore store(temp.path.string(), policy);
+
+    auto first = make_key("bytes-first", "1.0");
+    auto second = make_key("bytes-second", "1.0");
+
+    CacheEntry first_entry;
+    first_entry.data.assign(120, 0x01);
+    CacheEntry second_entry;
+    second_entry.data.assign(120, 0x02);
+
+    REQUIRE(store.put(first, first_entry).ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    REQUIRE(store.put(second, second_entry).ok());
+
+    REQUIRE_FALSE(store.exists(first));
+    REQUIRE(store.exists(second));
+}
+
+TEST_CASE("FileCacheStore: refresh_on_hit protects recently used entry from eviction", "[cache]") {
+    TempCacheRoot temp;
+    CachePolicy policy;
+    policy.max_entries = 2;
+    policy.refresh_on_hit = true;
+    FileCacheStore store(temp.path.string(), policy);
+
+    auto first = make_key("lru-first", "1.0");
+    auto second = make_key("lru-second", "1.0");
+    auto third = make_key("lru-third", "1.0");
+
+    REQUIRE(store.put(first, cache_entry({0x01}, "")).ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    REQUIRE(store.put(second, cache_entry({0x02}, "")).ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    REQUIRE(store.get(first).ok());
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    REQUIRE(store.put(third, cache_entry({0x03}, "")).ok());
+
+    REQUIRE(store.exists(first));
     REQUIRE_FALSE(store.exists(second));
+    REQUIRE(store.exists(third));
 }
 
 TEST_CASE("FileCacheStore: 二进制数据往返（包含零字节）", "[cache]") {
