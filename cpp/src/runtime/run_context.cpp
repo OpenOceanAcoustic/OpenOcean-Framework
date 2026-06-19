@@ -4,8 +4,21 @@
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/memory/pool_policy.hpp"
 
+#include <utility>
+
 namespace openocean {
 namespace runtime {
+
+namespace {
+
+std::string data_key(const std::string& node_id,
+                     const std::string& pin_id,
+                     const std::string& schema_id,
+                     const std::string& type_id) {
+    return node_id + '\x1f' + pin_id + '\x1f' + schema_id + '\x1f' + type_id;
+}
+
+}  // namespace
 
 RunContext::RunContext(std::string run_id, std::string workflow_name)
     : run_id_(std::move(run_id))
@@ -36,6 +49,43 @@ diagnostics::DiagnosticSink& RunContext::diagnostic_sink() {
 
 logging::Logger& RunContext::logger() {
     return logger_;
+}
+
+void RunContext::put_data(const std::string& node_id,
+                          const std::string& pin_id,
+                          const std::string& schema_id,
+                          const std::string& type_id,
+                          DataPayload payload) {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    data_store_[data_key(node_id, pin_id, schema_id, type_id)] = std::move(payload);
+}
+
+bool RunContext::has_data(const std::string& node_id,
+                          const std::string& pin_id,
+                          const std::string& schema_id,
+                          const std::string& type_id) const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    return data_store_.find(data_key(node_id, pin_id, schema_id, type_id)) != data_store_.end();
+}
+
+RunContext::DataPayload RunContext::get_data(const std::string& node_id,
+                                             const std::string& pin_id,
+                                             const std::string& schema_id,
+                                             const std::string& type_id) const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    const auto it = data_store_.find(data_key(node_id, pin_id, schema_id, type_id));
+    if (it == data_store_.end()) return {};
+    return it->second;
+}
+
+void RunContext::mark_cached_node(std::string node_id) {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+    cached_nodes_.insert(std::move(node_id));
+}
+
+bool RunContext::is_cached_node(const std::string& node_id) const {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+    return cached_nodes_.find(node_id) != cached_nodes_.end();
 }
 
 }  // namespace runtime

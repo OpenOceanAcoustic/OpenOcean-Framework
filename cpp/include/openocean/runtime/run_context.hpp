@@ -26,9 +26,13 @@
 #include "openocean/runtime/task.hpp"
 #include "openocean/runtime/execution_event.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // 前向声明
@@ -45,6 +49,7 @@ class RunContext {
 public:
     /// @brief EventSink：DAGExecutor 在任务生命周期变更时回调。
     using EventSink = std::function<void(const ExecutionEvent&)>;
+    using DataPayload = std::vector<std::uint8_t>;
 
     /// @brief 用 Run ID 和工作流名构造。
     RunContext(std::string run_id, std::string workflow_name);
@@ -88,6 +93,25 @@ public:
         if (event_sink_) event_sink_(event);
     }
 
+    // -- 运行期 canonical 数据通道 --
+    void put_data(const std::string& node_id,
+                  const std::string& pin_id,
+                  const std::string& schema_id,
+                  const std::string& type_id,
+                  DataPayload payload);
+    [[nodiscard]] bool has_data(const std::string& node_id,
+                                const std::string& pin_id,
+                                const std::string& schema_id,
+                                const std::string& type_id) const;
+    [[nodiscard]] DataPayload get_data(const std::string& node_id,
+                                       const std::string& pin_id,
+                                       const std::string& schema_id,
+                                       const std::string& type_id) const;
+
+    // -- M10 cache hook 占位：M06 可用 fake cache 决策验证事件/统计语义 --
+    void mark_cached_node(std::string node_id);
+    [[nodiscard]] bool is_cached_node(const std::string& node_id) const;
+
     // -------------------------------------------------------------------------
     // 运行控制
     // -------------------------------------------------------------------------
@@ -121,6 +145,12 @@ private:
 
     // 取消控制
     concurrency::CancellationTokenSource cancel_source_;
+
+    mutable std::mutex data_mutex_;
+    std::unordered_map<std::string, DataPayload> data_store_;
+
+    mutable std::mutex cache_mutex_;
+    std::unordered_set<std::string> cached_nodes_;
 };
 
 }  // namespace runtime

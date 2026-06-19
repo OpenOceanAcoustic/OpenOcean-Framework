@@ -25,6 +25,16 @@ struct ExecutionEvent {
 
     Type type;
     TaskId task_id;
+    std::string run_id;
+    std::string graph_id;
+    std::string plan_id;
+    std::string node_id;
+    std::string manifest_node_id;
+    std::string plugin_id;
+    std::string schema_id;
+    std::string type_id;
+    std::string adapter_id;
+    std::string dataset_mapping_id;
     std::string node_name;
     std::string message;
     std::chrono::system_clock::time_point timestamp;

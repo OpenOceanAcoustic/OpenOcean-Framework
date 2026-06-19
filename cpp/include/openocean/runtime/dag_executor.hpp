@@ -12,10 +12,14 @@
 ///   - 执行模型：仅执行 ExecutionPlan，不直接执行蓝图 Graph
 
 #include "openocean/base/status.hpp"
+#include "openocean/compiler/execution_plan.hpp"
 #include "task.hpp"
 #include "execution_event.hpp"
 
 #include <functional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace openocean {
@@ -50,6 +54,19 @@ struct ExecutionResult {
     bool all_succeeded            = false;  ///< failed==0 && cancelled==0 && succeeded==total
 };
 
+using NodeExecutor = std::function<void(const compiler::PlanNode&, RunContext&)>;
+
+class NodeExecutorRegistry {
+public:
+    [[nodiscard]] bool register_executor(std::string manifest_node_id, NodeExecutor executor);
+    [[nodiscard]] const NodeExecutor* find_executor(std::string_view manifest_node_id) const noexcept;
+    void clear() noexcept;
+    [[nodiscard]] std::size_t size() const noexcept { return executors_.size(); }
+
+private:
+    std::unordered_map<std::string, NodeExecutor> executors_;
+};
+
 // =============================================================================
 // DAGExecutor — DAG 任务执行器
 // =============================================================================
@@ -68,6 +85,10 @@ class DAGExecutor {
 public:
     DAGExecutor() = default;
 
+    void set_node_executor_registry(const NodeExecutorRegistry* registry) noexcept {
+        node_executor_registry_ = registry;
+    }
+
     /// @brief 执行给定的执行计划（使用 Scheduler 进行完整依赖调度）。
     /// @param plan 执行计划（节点列表 + 依赖关系）。
     /// @param ctx 运行上下文（聚合所有基础设施对象）。
@@ -75,6 +96,14 @@ public:
     [[nodiscard]] ExecutionResult execute(
         const SimpleExecutionPlan& plan,
         RunContext& ctx);
+
+    /// @brief 执行 M05 GraphCompiler 生成的正式 ExecutionPlan v0。
+    [[nodiscard]] ExecutionResult execute(
+        const compiler::ExecutionPlan& plan,
+        RunContext& ctx);
+
+private:
+    const NodeExecutorRegistry* node_executor_registry_ = nullptr;
 };
 
 }  // namespace runtime
