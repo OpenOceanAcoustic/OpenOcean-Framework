@@ -449,6 +449,16 @@ ExecutionResult DAGExecutor::execute(
             return;
         }
 
+        auto injected_cache_key = ctx.cache_key_for_node(node->node_id);
+        auto* injected_cache_store = ctx.cache_store();
+        if (injected_cache_key.has_value() && injected_cache_store != nullptr &&
+            injected_cache_store->exists(*injected_cache_key)) {
+            skipped.fetch_add(1, std::memory_order_relaxed);
+            emit(ExecutionEvent::Type::kTaskSkippedByCache, id, injected_cache_key->to_string());
+            scheduler.mark_completed(id, true);
+            return;
+        }
+
         if (ctx.is_cached_node(node->node_id)) {
             skipped.fetch_add(1, std::memory_order_relaxed);
             emit(ExecutionEvent::Type::kTaskSkippedByCache, id);

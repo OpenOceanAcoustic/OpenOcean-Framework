@@ -3,10 +3,60 @@
 
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/cache/cache_key.hpp"
+#include "openocean/compiler/execution_plan.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <limits>
 
 using namespace openocean::cache;
+using namespace openocean::compiler;
 using namespace openocean::hashing;
+
+namespace {
+
+ExecutionPlan cache_plan() {
+    ExecutionPlan plan;
+    plan.id = "plan-cache-v0";
+    plan.graph_id = "graph-cache";
+    plan.version = 0;
+
+    PlanNode source;
+    source.node_id = "source";
+    source.manifest_node_id = "Builtin.Constant";
+    source.plugin_id = "openocean.builtin";
+    source.contract_version = 1;
+    source.outputs.push_back({"value", "BuiltinParameters", 1, "builtin.parameters", "", ""});
+
+    PlanNode sink;
+    sink.node_id = "sink";
+    sink.manifest_node_id = "Builtin.DataSave";
+    sink.plugin_id = "openocean.builtin";
+    sink.contract_version = 1;
+    sink.adapter_id = "file_adapter";
+    sink.dataset_mapping_id = "mapping_v1";
+    sink.input_mode = "memory";
+    sink.inputs.push_back({"data", "BuiltinParameters", 1, "builtin.parameters", "", ""});
+
+    PlanEdge edge;
+    edge.edge_id = "e_source_sink";
+    edge.from_node_id = "source";
+    edge.from_pin_id = "value";
+    edge.to_node_id = "sink";
+    edge.to_pin_id = "data";
+    edge.schema_id = "BuiltinParameters";
+    edge.contract_version = 1;
+    edge.from_type_id = "builtin.parameters";
+    edge.to_type_id = "builtin.parameters";
+
+    plan.nodes = {source, sink};
+    plan.edges = {edge};
+    plan.topological_order = {"source", "sink"};
+    return plan;
+}
+
+}  // namespace
 
 TEST_CASE("FingerprintBuilder: 空构建产生有效指纹", "[cache]") {
     FingerprintBuilder fb;
@@ -24,6 +74,22 @@ TEST_CASE("FingerprintBuilder: 相同输入相同指纹", "[cache]") {
         return fb.finalize();
     };
     REQUIRE(build() == build());
+}
+
+TEST_CASE("FingerprintBuilder: 参数字段顺序不影响指纹", "[cache]") {
+    FingerprintBuilder first;
+    first.feed_param("frequency", 1000.0);
+    first.feed_param("depth", 50.0);
+    first.feed_plugin_version("builtin", "0.7.0");
+
+    FingerprintBuilder second;
+    second.feed_plugin_version("builtin", "0.7.0");
+    second.feed_param("depth", 50.0);
+    second.feed_param("frequency", 1000.0);
+
+    REQUIRE(first.finalize_checked().ok());
+    REQUIRE(second.finalize_checked().ok());
+    REQUIRE(first.finalize_checked().value() == second.finalize_checked().value());
 }
 
 TEST_CASE("FingerprintBuilder: 不同参数不同指纹", "[cache]") {
@@ -96,6 +162,101 @@ TEST_CASE("FingerprintBuilder: 字符串和整数参数", "[cache]") {
     auto fp2 = fb2.finalize();
 
     REQUIRE(fp1 == fp2);
+}
+
+TEST_CASE("FingerprintBuilder: checked finalize rejects unsafe semantic inputs", "[cache]") {
+    {
+        FingerprintBuilder fb;
+        fb.feed_param("", "missing-key");
+        auto result = fb.finalize_checked();
+        REQUIRE(result.is_error());
+        REQUIRE(result.status().code() == openocean::ErrorCode::kInvalidArgument);
+    }
+    {
+        FingerprintBuilder fb;
+        fb.feed_param("nan", std::numeric_limits<double>::quiet_NaN());
+        auto result = fb.finalize_checked();
+        REQUIRE(result.is_error());
+        REQUIRE(result.status().code() == openocean::ErrorCode::kInvalidArgument);
+    }
+    {
+        FingerprintBuilder fb;
+        fb.feed_schema_version("BuiltinParameters", -1);
+        auto result = fb.finalize_checked();
+        REQUIRE(result.is_error());
+        REQUIRE(result.status().field_path() == "schema_versions.BuiltinParameters");
+    }
+}
+
+TEST_CASE("FingerprintBuilder: JSON canonicalization is object-order independent", "[cache]") {
+    nlohmann::json left = {
+        {"range_m", 1500.0},
+        {"source", {{"id", "ship-1"}, {"sl_db", 180}}},
+        {"bands", nlohmann::json::array({100, 200, 400})},
+    };
+    nlohmann::json right = {
+        {"bands", nlohmann::json::array({100, 200, 400})},
+        {"source", {{"sl_db", 180}, {"id", "ship-1"}}},
+        {"range_m", 1500.0},
+    };
+
+    FingerprintBuilder a;
+    REQUIRE(a.feed_json("payload", left).ok());
+    FingerprintBuilder b;
+    REQUIRE(b.feed_json("payload", right).ok());
+
+    REQUIRE(a.finalize_checked().ok());
+    REQUIRE(b.finalize_checked().ok());
+    REQUIRE(a.finalize_checked().value() == b.finalize_checked().value());
+
+    right["bands"] = nlohmann::json::array({100, 400, 200});
+    FingerprintBuilder c;
+    REQUIRE(c.feed_json("payload", right).ok());
+    REQUIRE(a.finalize_checked().value() != c.finalize_checked().value());
+}
+
+TEST_CASE("FingerprintBuilder: JSON rejects empty domains and non-finite floats", "[cache]") {
+    FingerprintBuilder empty_domain;
+    REQUIRE(empty_domain.feed_json("", nlohmann::json::object()).is_error());
+
+    FingerprintBuilder non_finite;
+    nlohmann::json payload;
+    payload["bad"] = std::numeric_limits<double>::infinity();
+    REQUIRE(non_finite.feed_json("payload", payload).is_error());
+}
+
+TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint covers semantic plan fields", "[cache]") {
+    auto plan = cache_plan();
+    auto shuffled = plan;
+    std::reverse(shuffled.nodes.begin(), shuffled.nodes.end());
+
+    auto fp = fingerprint_execution_plan(plan);
+    auto shuffled_fp = fingerprint_execution_plan(shuffled);
+    REQUIRE(fp.ok());
+    REQUIRE(shuffled_fp.ok());
+    REQUIRE(fp.value() == shuffled_fp.value());
+
+    auto changed_type = plan;
+    changed_type.nodes[1].inputs[0].type_id = "builtin.value";
+    auto changed_type_fp = fingerprint_execution_plan(changed_type);
+    REQUIRE(changed_type_fp.ok());
+    REQUIRE(fp.value() != changed_type_fp.value());
+
+    auto changed_adapter = plan;
+    changed_adapter.nodes[1].adapter_id = "different_adapter";
+    auto changed_adapter_fp = fingerprint_execution_plan(changed_adapter);
+    REQUIRE(changed_adapter_fp.ok());
+    REQUIRE(fp.value() != changed_adapter_fp.value());
+}
+
+TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint rejects incomplete contracts", "[cache]") {
+    auto plan = cache_plan();
+    plan.nodes[0].outputs[0].schema_id.clear();
+
+    auto result = fingerprint_execution_plan(plan);
+    REQUIRE(result.is_error());
+    REQUIRE(result.status().code() == openocean::ErrorCode::kInvalidArgument);
+    REQUIRE(result.status().field_path() == "nodes.source.outputs.value.schema_id");
 }
 
 TEST_CASE("CacheKey: to_string 格式", "[cache]") {

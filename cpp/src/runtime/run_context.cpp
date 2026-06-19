@@ -106,5 +106,22 @@ bool RunContext::is_cached_node(const std::string& node_id) const {
     return cached_nodes_.find(node_id) != cached_nodes_.end();
 }
 
+void RunContext::set_cache_key(std::string node_id, cache::CacheKey key) {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+    cache_keys_[std::move(node_id)] = std::move(key);
+}
+
+std::optional<cache::CacheKey> RunContext::cache_key_for_node(const std::string& node_id) const {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+    const auto it = cache_keys_.find(node_id);
+    if (it == cache_keys_.end()) return std::nullopt;
+    return it->second;
+}
+
+void RunContext::clear_cache_keys() {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+    cache_keys_.clear();
+}
+
 }  // namespace runtime
 }  // namespace openocean

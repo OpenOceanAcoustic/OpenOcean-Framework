@@ -217,6 +217,23 @@ fields or dependencies, serialized round-trip behavior, and diagnostic context.
 Completion reports must state which defensive checks and negative tests were
 added.
 
+## Coverage And Test Completeness Gate
+
+Implementation work must separate feature coverage, test pass rate, and line
+coverage.
+
+- A 95% feature coverage claim requires an explicit feature matrix in the docs
+  or final report, with covered and uncovered items named.
+- A 100% test claim means every test in the declared gate passed. Failing tests
+  must be fixed or reported as blockers; do not relabel partial test results as
+  complete.
+- Numeric line coverage requires a generated coverage artifact from the active
+  toolchain. If no lcov/gcov/genhtml or equivalent report was produced, say that
+  line coverage was not generated.
+- Public behavior changes in Cache, Runtime, Compiler, Schema, Plugin, SDK,
+  Python Worker, and UI areas must include happy-path, negative, round-trip, and
+  diagnostic tests.
+
 ## Build And Test Gates
 
 Use root-level commands as the default acceptance path:

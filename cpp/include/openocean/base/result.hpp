@@ -24,6 +24,14 @@ public:
         return Result(Status::Error(code, std::move(message)));
     }
 
+    [[nodiscard]] static Result Error(Status status) noexcept {
+        if (status.ok()) {
+            status = Status::Error(ErrorCode::kUnknown,
+                                   "Result::Error received an OK status");
+        }
+        return Result(std::move(status));
+    }
+
     [[nodiscard]] bool ok() const noexcept { return std::holds_alternative<T>(data_); }
     [[nodiscard]] bool is_error() const noexcept { return !ok(); }
 

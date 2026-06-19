@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,9 @@ namespace cache {
 struct CacheEntry {
     std::vector<std::uint8_t> data;  ///< 缓存数据
     std::string content_type;         ///< MIME 类型或自定义标签
+    std::string producer;             ///< 生成该缓存条目的节点/插件/运行器标识
+    std::uint32_t schema_version = 1;  ///< 缓存文件载荷语义版本
+    std::int64_t created_unix_millis = 0;  ///< Unix epoch 毫秒；0 表示 put() 时填充
 };
 
 /// @brief 缓存存储抽象接口。
@@ -83,6 +87,7 @@ private:
 
     std::string root_dir_;
     CachePolicy policy_;
+    mutable std::mutex mutex_;
 };
 
 }  // namespace cache

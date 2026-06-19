@@ -18,8 +18,13 @@
 ///   Fingerprint fp = fb.finalize();
 /// @endcode
 
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/compiler/execution_plan.hpp"
 #include "openocean/hashing/digest.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+
+#include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
 #include <map>
@@ -87,8 +92,17 @@ public:
     /// @brief 喂入大块二进制数据（数组/矩阵），使用 XXH64 快速摘要后嵌入。
     void feed_binary_blob(const void* data, std::size_t size_bytes);
 
+    /// @brief 喂入 JSON 值，object 字段按 key 排序 canonicalize。
+    [[nodiscard]] Status feed_json(const std::string& domain, const nlohmann::json& value);
+
+    /// @brief 校验所有已喂入的语义字段是否可安全生成缓存指纹。
+    [[nodiscard]] Status validate() const;
+
     /// @brief 完成构建。自动按 key 排序所有参数后计算指纹。
-    [[nodiscard]] Fingerprint finalize();
+    [[nodiscard]] Fingerprint finalize() const;
+
+    /// @brief 校验成功后完成构建；失败时返回可诊断 Status。
+    [[nodiscard]] Result<Fingerprint> finalize_checked() const;
 
 private:
     /// @brief 参数值类型（字符串 / 整数 / 双精度浮点 / 二进制摘要）。
@@ -127,6 +141,10 @@ private:
     /// @brief 将排序后的参数喂入 HashBuilder。
     void feed_sorted_params(hashing::HashBuilder& builder) const;
 };
+
+/// @brief 为编译后的 ExecutionPlan 生成语义指纹。
+[[nodiscard]] Result<Fingerprint> fingerprint_execution_plan(
+    const compiler::ExecutionPlan& plan);
 
 }  // namespace cache
 }  // namespace openocean

@@ -18,6 +18,7 @@
 /// @endcode
 
 #include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/cache/cache_key.hpp"
 #include "openocean/diagnostics/diagnostic_sink.hpp"
 #include "openocean/logging/logger.hpp"
 #include "openocean/memory/object_pool.hpp"
@@ -30,6 +31,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -137,6 +139,10 @@ public:
     // -- M10 cache hook 占位：M06 可用 fake cache 决策验证事件/统计语义 --
     void mark_cached_node(std::string node_id);
     [[nodiscard]] bool is_cached_node(const std::string& node_id) const;
+    void set_cache_key(std::string node_id, cache::CacheKey key);
+    [[nodiscard]] std::optional<cache::CacheKey> cache_key_for_node(
+        const std::string& node_id) const;
+    void clear_cache_keys();
 
     // -------------------------------------------------------------------------
     // 运行控制
@@ -179,6 +185,7 @@ private:
 
     mutable std::mutex cache_mutex_;
     std::unordered_set<std::string> cached_nodes_;
+    std::unordered_map<std::string, cache::CacheKey> cache_keys_;
 };
 
 }  // namespace runtime

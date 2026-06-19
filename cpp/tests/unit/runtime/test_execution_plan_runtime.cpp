@@ -3,6 +3,8 @@
 
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/cache/cache_store.hpp"
+#include "openocean/cache/fingerprint.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 
@@ -12,8 +14,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -22,6 +26,29 @@ using namespace openocean::compiler;
 using namespace openocean::runtime;
 
 namespace {
+
+struct TempCacheRoot {
+    TempCacheRoot() {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() /
+               ("openocean_runtime_cache_" + std::to_string(stamp));
+        std::filesystem::create_directories(path);
+    }
+
+    ~TempCacheRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+
+    std::filesystem::path path;
+};
+
+cache::CacheKey cache_key_for_node(std::string node_id) {
+    cache::FingerprintBuilder builder;
+    builder.feed_param("node_id", node_id);
+    auto fingerprint = builder.finalize();
+    return cache::CacheKey{fingerprint.digest, std::move(node_id), "runtime-test@1"};
+}
 
 PlanPinContract pin(std::string id, std::string schema, std::string type) {
     PlanPinContract p;
@@ -612,6 +639,71 @@ TEST_CASE("DAGExecutor: skips cached ExecutionPlan node without executor", "[run
     REQUIRE(result.succeeded == 0);
     REQUIRE(result.skipped_by_cache == 1);
     REQUIRE(result.all_succeeded);
+}
+
+TEST_CASE("DAGExecutor: skips node when injected CacheStore has its CacheKey", "[runtime][unit][cache]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    const auto key = cache_key_for_node("manual_source");
+    cache::CacheEntry entry;
+    entry.data = {0xCA, 0xCE};
+    entry.content_type = "application/vnd.openocean.runtime-cache";
+    entry.producer = "test_execution_plan_runtime";
+    REQUIRE(store.put(key, entry).ok());
+
+    DAGExecutor executor;
+    RunContext ctx("run-cache-store", "cache store");
+    ctx.set_cache_store(&store);
+    ctx.set_cache_key("manual_source", key);
+
+    std::vector<ExecutionEvent> events;
+    ctx.set_event_sink([&](const ExecutionEvent& event) { events.push_back(event); });
+
+    auto plan = linear_plan();
+    plan.nodes.resize(1);
+    plan.edges.clear();
+    plan.topological_order = {"manual_source"};
+
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.total_tasks == 1);
+    REQUIRE(result.succeeded == 0);
+    REQUIRE(result.failed == 0);
+    REQUIRE(result.skipped_by_cache == 1);
+    REQUIRE(result.all_succeeded);
+
+    const auto* skipped = find_event(events,
+                                     ExecutionEvent::Type::kTaskSkippedByCache,
+                                     "manual_source");
+    REQUIRE(skipped != nullptr);
+    REQUIRE(skipped->message.find("runtime-test@1") != std::string::npos);
+}
+
+TEST_CASE("DAGExecutor: cache miss still requires a runtime executor", "[runtime][unit][cache]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    const auto key = cache_key_for_node("manual_source");
+
+    DAGExecutor executor;
+    RunContext ctx("run-cache-miss", "cache miss");
+    ctx.set_cache_store(&store);
+    ctx.set_cache_key("manual_source", key);
+
+    auto plan = linear_plan();
+    plan.nodes.resize(1);
+    plan.edges.clear();
+    plan.topological_order = {"manual_source"};
+
+    auto result = executor.execute(plan, ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE(result.total_tasks == 1);
+    REQUIRE(result.skipped_by_cache == 0);
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const diagnostics::Diagnostic& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-EXECUTOR-001";
+    }));
 }
 
 TEST_CASE("DAGExecutor: cancels ExecutionPlan before scheduling executors", "[runtime][unit]") {

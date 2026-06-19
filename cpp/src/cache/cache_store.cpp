@@ -3,23 +3,23 @@
 ///
 /// P0 修复：
 ///   - put() 使用 AtomicFileWriter 原子写入（避免中断留坏缓存）。
-///   - 文件格式：4 字节 magic "OOC0" + 8 字节 XXH64 checksum + data。
+///   - 文件格式：4 字节 magic "OOC2" + 8 字节 XXH64 checksum + metadata + data。
 ///   - get() 读取时校验 magic + checksum，损坏返回 kCacheCorrupt。
 ///   - 路径组件消毒、无命令注入、exists/remove 无副作用保持不变。
 
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 
+#include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <limits>
+#include <mutex>
 #include <sstream>
-
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <sys/stat.h>
-#endif
+#include <system_error>
 
 #define XXH_INLINE_ALL
 #include "xxhash.h"
@@ -30,7 +30,7 @@ namespace cache {
 namespace {
 
 // 文件头
-static constexpr std::uint8_t kMagic[4] = {'O', 'O', 'C', '0'};  // OpenOcean Cache v0
+static constexpr std::uint8_t kMagic[4] = {'O', 'O', 'C', '2'};  // OpenOcean Cache v2
 
 /// @brief 消毒路径组件：替换危险字符为 '_'。
 std::string sanitize_component(const std::string& input) {
@@ -45,49 +45,142 @@ std::string sanitize_component(const std::string& input) {
     return result;
 }
 
-bool create_directories(const std::string& path) {
-#ifdef _WIN32
-    std::string current;
-    for (char ch : path) {
-        current += ch;
-        if (ch == '\\' || ch == '/') {
-            if (!current.empty()) CreateDirectoryA(current.c_str(), nullptr);
-        }
-    }
-    return CreateDirectoryA(path.c_str(), nullptr) != 0;
-#else
-    std::string current;
-    for (char ch : path) {
-        current += ch;
-        if (ch == '/') {
-            if (!current.empty()) mkdir(current.c_str(), 0755);
-        }
-    }
-    return mkdir(path.c_str(), 0755) == 0;
-#endif
-}
-
 bool file_exists(const std::string& path) {
-#ifdef _WIN32
-    DWORD attr = GetFileAttributesA(path.c_str());
-    return (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY));
-#else
-    struct stat st;
-    return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-#endif
+    std::error_code ec;
+    return std::filesystem::is_regular_file(path, ec) && !ec;
 }
 
 bool remove_file(const std::string& path) {
-#ifdef _WIN32
-    return DeleteFileA(path.c_str()) != 0;
-#else
-    return remove(path.c_str()) == 0;
-#endif
+    std::error_code ec;
+    return std::filesystem::remove(path, ec) && !ec;
 }
 
 /// @brief 计算数据的 XXH64 校验和。
 std::uint64_t compute_checksum(const void* data, std::size_t size) {
     return XXH64(data, size, 0x4F50454E4F434541ULL);  // seed = "OpenOcean" ASCII
+}
+
+std::int64_t now_unix_millis() {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+}
+
+std::uint64_t cache_payload_size(const CacheEntry& entry) {
+    return static_cast<std::uint64_t>(entry.data.size() + entry.content_type.size() + entry.producer.size());
+}
+
+std::size_t count_cache_files(const std::string& root_dir) {
+    std::error_code ec;
+    if (!std::filesystem::exists(root_dir, ec) || ec) return 0;
+    std::size_t count = 0;
+    for (std::filesystem::recursive_directory_iterator it(root_dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->is_regular_file(ec) && it->path().extension() == ".cache") ++count;
+    }
+    return count;
+}
+
+void append_u64_le(std::vector<std::uint8_t>& buffer, std::uint64_t value) {
+    std::array<std::uint8_t, 8> bytes{};
+    for (int i = 0; i < 8; ++i) {
+        bytes[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>((value >> (i * 8)) & 0xFF);
+    }
+    buffer.insert(buffer.end(), bytes.begin(), bytes.end());
+}
+
+std::uint64_t read_u64_le(const std::uint8_t* data) {
+    std::uint64_t value = 0;
+    for (int i = 0; i < 8; ++i) {
+        value |= static_cast<std::uint64_t>(data[i]) << (i * 8);
+    }
+    return value;
+}
+
+bool is_expired(const CacheEntry& entry, const CachePolicy& policy) {
+    if (policy.ttl <= std::chrono::seconds::zero()) return false;
+    if (entry.created_unix_millis <= 0) return true;
+    const auto age = now_unix_millis() - entry.created_unix_millis;
+    return age < 0 ? false : age > std::chrono::duration_cast<std::chrono::milliseconds>(policy.ttl).count();
+}
+
+Result<CacheEntry> read_cache_file(const std::string& path,
+                                   const CacheKey& key,
+                                   const CachePolicy& policy) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        return Result<CacheEntry>::Error(ErrorCode::kFileNotFound,
+                                          "缓存未命中: " + key.to_string());
+    }
+
+    const auto end_pos = file.tellg();
+    if (end_pos < 0) {
+        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
+                                          "无法读取缓存文件大小: " + path);
+    }
+    const auto file_size = static_cast<std::size_t>(end_pos);
+    file.seekg(0, std::ios::beg);
+
+    // v2: magic(4) + checksum(8) + schema_version(8) + created_ms(8)
+    //     + content_type_len(8) + producer_len(8) + content_type + producer + data
+    if (file_size < 44) {
+        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
+                                          "缓存文件过短（可能损坏）: " + path);
+    }
+
+    std::vector<std::uint8_t> bytes(file_size);
+    file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!file.good() && !file.eof()) {
+        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
+                                          "缓存文件读取失败: " + path);
+    }
+
+    if (std::memcmp(bytes.data(), kMagic, 4) != 0) {
+        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
+                                          "缓存文件 magic 不匹配: " + path);
+    }
+
+    const auto stored_checksum = read_u64_le(bytes.data() + 4);
+    const auto schema_version = read_u64_le(bytes.data() + 12);
+    const auto created_unix_millis = read_u64_le(bytes.data() + 20);
+    const auto content_type_size = read_u64_le(bytes.data() + 28);
+    const auto producer_size = read_u64_le(bytes.data() + 36);
+    const auto payload_size = static_cast<std::uint64_t>(file_size - 44);
+    if (content_type_size > payload_size || producer_size > payload_size - content_type_size) {
+        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
+                                          "缓存 metadata 长度越界: " + path);
+    }
+    if (schema_version == 0 || schema_version > std::numeric_limits<std::uint32_t>::max()) {
+        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
+                                          "缓存 schema_version 非法: " + path);
+    }
+    if (created_unix_millis > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
+                                          "缓存 created_unix_millis 非法: " + path);
+    }
+
+    const auto* payload_begin = bytes.data() + 12;
+    const auto payload_with_length_size = file_size - 12;
+    const auto actual_checksum = compute_checksum(payload_begin, payload_with_length_size);
+    if (actual_checksum != stored_checksum) {
+        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
+                                          "缓存校验和失败: " + key.to_string());
+    }
+
+    CacheEntry entry;
+    entry.schema_version = static_cast<std::uint32_t>(schema_version);
+    entry.created_unix_millis = static_cast<std::int64_t>(created_unix_millis);
+    const auto content_begin = bytes.data() + 44;
+    entry.content_type.assign(reinterpret_cast<const char*>(content_begin),
+                              static_cast<std::size_t>(content_type_size));
+    const auto producer_begin = content_begin + content_type_size;
+    entry.producer.assign(reinterpret_cast<const char*>(producer_begin),
+                          static_cast<std::size_t>(producer_size));
+    const auto data_begin = producer_begin + producer_size;
+    entry.data.assign(data_begin, bytes.data() + bytes.size());
+    if (is_expired(entry, policy)) {
+        return Result<CacheEntry>::Error(ErrorCode::kFileNotFound,
+                                          "缓存条目已过期: " + key.to_string());
+    }
+    return Result<CacheEntry>::Ok(std::move(entry));
 }
 
 }  // namespace
@@ -111,7 +204,8 @@ FileCacheStore::FileCacheStore(std::string root_dir, CachePolicy policy)
     : root_dir_(std::move(root_dir))
     , policy_(std::move(policy))
 {
-    create_directories(root_dir_);
+    std::error_code ec;
+    std::filesystem::create_directories(root_dir_, ec);
 }
 
 std::string FileCacheStore::key_to_path(const CacheKey& key) const {
@@ -125,21 +219,70 @@ std::string FileCacheStore::key_to_path(const CacheKey& key) const {
 // ---------------------------------------------------------------------------
 
 Status FileCacheStore::put(const CacheKey& key, const CacheEntry& entry) {
+    std::lock_guard<std::mutex> lock(mutex_);
     auto path = key_to_path(key);
 
-    // 创建父目录
-    std::string dir = path.substr(0, path.find_last_of("/\\"));
-    create_directories(dir);
-
-    // 构建文件内容：magic(4) + checksum(8) + data
-    std::uint64_t checksum = compute_checksum(entry.data.data(), entry.data.size());
-    std::vector<std::uint8_t> buffer;
-    buffer.reserve(4 + 8 + entry.data.size());
-    buffer.insert(buffer.end(), kMagic, kMagic + 4);
-    for (int i = 0; i < 8; ++i) {
-        buffer.push_back(static_cast<std::uint8_t>((checksum >> (i * 8)) & 0xFF));
+    CacheEntry stored = entry;
+    if (stored.schema_version == 0) {
+        return Status::Error(ErrorCode::kInvalidArgument,
+                             "缓存 schema_version 必须为正数",
+                             "cache",
+                             {},
+                             {},
+                             "entry.schema_version",
+                             "Use a positive cache entry schema version.");
     }
-    buffer.insert(buffer.end(), entry.data.begin(), entry.data.end());
+    if (stored.created_unix_millis <= 0) stored.created_unix_millis = now_unix_millis();
+    if (policy_.max_bytes > 0 && cache_payload_size(stored) > policy_.max_bytes) {
+        return Status::Error(ErrorCode::kResourceExhausted,
+                             "缓存条目超过 max_bytes 策略限制",
+                             "cache",
+                             {},
+                             {},
+                             "policy.max_bytes",
+                             "Reduce payload size or raise CachePolicy::max_bytes.");
+    }
+    if (policy_.max_entries > 0 && !file_exists(path) && count_cache_files(root_dir_) >= policy_.max_entries) {
+        return Status::Error(ErrorCode::kResourceExhausted,
+                             "缓存条目数超过 max_entries 策略限制",
+                             "cache",
+                             {},
+                             {},
+                             "policy.max_entries",
+                             "Remove old cache entries or raise CachePolicy::max_entries.");
+    }
+
+    // 创建父目录
+    const auto dir = std::filesystem::path(path).parent_path();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec) {
+        return Status::Error(ErrorCode::kIoError,
+                             "无法创建缓存目录: " + dir.string(),
+                             "cache",
+                             {},
+                             {},
+                             "root_dir",
+                             "Check cache root permissions and path validity.");
+    }
+
+    // 构建文件内容：
+    // magic(4) + checksum(8) + schema_version(8) + created_ms(8)
+    // + content_type_len(8) + producer_len(8) + content_type + producer + data
+    std::vector<std::uint8_t> buffer;
+    std::vector<std::uint8_t> payload;
+    append_u64_le(payload, static_cast<std::uint64_t>(stored.schema_version));
+    append_u64_le(payload, static_cast<std::uint64_t>(stored.created_unix_millis));
+    append_u64_le(payload, static_cast<std::uint64_t>(stored.content_type.size()));
+    append_u64_le(payload, static_cast<std::uint64_t>(stored.producer.size()));
+    payload.insert(payload.end(), stored.content_type.begin(), stored.content_type.end());
+    payload.insert(payload.end(), stored.producer.begin(), stored.producer.end());
+    payload.insert(payload.end(), stored.data.begin(), stored.data.end());
+
+    const auto checksum = compute_checksum(payload.data(), payload.size());
+    buffer.insert(buffer.end(), kMagic, kMagic + 4);
+    append_u64_le(buffer, checksum);
+    buffer.insert(buffer.end(), payload.begin(), payload.end());
 
     // 使用 AtomicFileWriter 原子写入（temp → fsync → rename）
     resource::AtomicFileWriter writer(path);
@@ -160,72 +303,21 @@ Status FileCacheStore::put(const CacheKey& key, const CacheEntry& entry) {
 // ---------------------------------------------------------------------------
 
 Result<CacheEntry> FileCacheStore::get(const CacheKey& key) {
-    auto path = key_to_path(key);
-
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        return Result<CacheEntry>::Error(ErrorCode::kFileNotFound,
-                                          "缓存未命中: " + key.to_string());
-    }
-
-    auto file_size = static_cast<std::size_t>(file.tellg());
-    file.seekg(0, std::ios::beg);
-
-    // 至少需要 12 字节（4 magic + 8 checksum）
-    if (file_size < 12) {
-        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
-                                          "缓存文件过短（可能损坏）: " + path);
-    }
-
-    // 读取头部
-    std::uint8_t header[12];
-    file.read(reinterpret_cast<char*>(header), 12);
-    if (!file) {
-        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
-                                          "无法读取缓存头部: " + path);
-    }
-
-    // 验证 magic
-    if (std::memcmp(header, kMagic, 4) != 0) {
-        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
-                                          "缓存文件 magic 不匹配: " + path);
-    }
-
-    // 读取存储的 checksum (little-endian)
-    std::uint64_t stored_checksum = 0;
-    for (int i = 0; i < 8; ++i) {
-        stored_checksum |= static_cast<std::uint64_t>(header[4 + i]) << (i * 8);
-    }
-
-    // 读取数据
-    std::size_t data_size = file_size - 12;
-    CacheEntry entry;
-    entry.data.resize(data_size);
-    file.read(reinterpret_cast<char*>(entry.data.data()),
-              static_cast<std::streamsize>(data_size));
-
-    if (!file.good() && !file.eof()) {
-        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
-                                          "缓存数据读取失败: " + path);
-    }
-
-    // 验证 checksum
-    std::uint64_t actual_checksum = compute_checksum(entry.data.data(), entry.data.size());
-    if (actual_checksum != stored_checksum) {
-        return Result<CacheEntry>::Error(ErrorCode::kCacheCorrupt,
-                                          "缓存校验和失败: " + key.to_string());
-    }
-
-    return Result<CacheEntry>::Ok(std::move(entry));
+    std::lock_guard<std::mutex> lock(mutex_);
+    return read_cache_file(key_to_path(key), key, policy_);
 }
 
 Status FileCacheStore::remove(const CacheKey& key) {
+    std::lock_guard<std::mutex> lock(mutex_);
     remove_file(key_to_path(key));
     return Status::Ok();
 }
 
 bool FileCacheStore::exists(const CacheKey& key) const {
-    return file_exists(key_to_path(key));
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto path = key_to_path(key);
+    if (!file_exists(path)) return false;
+    return read_cache_file(path, key, policy_).ok();
 }
 
 }  // namespace cache

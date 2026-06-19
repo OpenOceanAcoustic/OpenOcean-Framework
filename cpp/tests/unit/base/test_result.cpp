@@ -50,6 +50,34 @@ TEST_CASE("Result Error stores status", "[result]") {
     REQUIRE(s.message() == "out of memory");
 }
 
+TEST_CASE("Result Error preserves full status context", "[result]") {
+    auto status = Status::Error(ErrorCode::kInvalidArgument,
+                                "bad cache key",
+                                "cache",
+                                "node_a",
+                                "pin_b",
+                                "fingerprint.params",
+                                "Use a stable non-empty key.");
+    auto r = Result<int>::Error(std::move(status));
+    REQUIRE(r.is_error());
+
+    Status stored = r.status();
+    REQUIRE(stored.code() == ErrorCode::kInvalidArgument);
+    REQUIRE(stored.message() == "bad cache key");
+    REQUIRE(stored.location() == "cache");
+    REQUIRE(stored.node_id() == "node_a");
+    REQUIRE(stored.pin_id() == "pin_b");
+    REQUIRE(stored.field_path() == "fingerprint.params");
+    REQUIRE(stored.suggestion() == "Use a stable non-empty key.");
+}
+
+TEST_CASE("Result Error rejects accidental OK status", "[result]") {
+    auto r = Result<int>::Error(Status::Ok());
+    REQUIRE(r.is_error());
+    REQUIRE(r.status().code() == ErrorCode::kUnknown);
+    REQUIRE(r.status().message() == "Result::Error received an OK status");
+}
+
 TEST_CASE("Result value_or returns the held value on success", "[result]") {
     auto r = Result<int>::Ok(10);
     REQUIRE(r.value_or(0) == 10);
