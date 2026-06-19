@@ -182,3 +182,23 @@ M06 ExecutionPlan Runtime
   -> M12 Control Flow / Inversion Loop
   -> M07 Builtin Nodes / M13 Signal Synthesis
 ```
+
+## 9. 2026-06-19 收尾修复链接
+
+本计划的第一切片实现后，新增一轮完成度审计。审计结论：M06 Runtime 第一切片已通过基础执行测试，但仍需先修复 P1 风险，才能进入端到端集成门禁。
+
+收尾修复方案见：
+
+`执行计划/2026-06-19_M06_Runtime收尾修复执行方案/README.md`
+
+本轮已执行：
+
+- 拒绝重复 `topological_order` 节点。
+- 拒绝数据边 source 出现在 target 之后的非法拓扑。
+- 增加调度器无 ready/no running 的保护诊断。
+- 串行化 Runtime `EventSink` 回调，保护 UI/CLI/provenance 订阅。
+- 补齐 `GraphCompiler -> ExecutionPlan v0 -> DAGExecutor` 端到端门禁：M05 passive sonar fixture 编译为 9 节点、8 边计划，并由 mock `NodeExecutorRegistry` 完成 Runtime 执行和 provenance 断言。
+
+这轮修复服务于新增思想钢印：OpenOcean 的长期使用体验应接近 UE5 Blueprint 式低代码图系统；ComfyUI 式数据流体验可以作为早期子集参考，但可执行语义必须保持 `Blueprint Graph -> GraphCompiler -> ExecutionPlan -> DAG Runtime` 的强契约链路。
+
+当前状态：M06 可标记为 Runtime 第一切片完成候选；完整 CacheStore/fingerprint、RunSnapshot、真实内置节点、Command/Python 节点和 UE5 Blueprint-like 控制流/调试能力仍分别由后续 M10、M11、M07、M08/M09、M12/M17 承接。

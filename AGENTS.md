@@ -138,3 +138,33 @@ When writing or updating M00-M20 plans, reports, or work packages, state which
 sonar-equation roles are affected and whether units, coordinates, sampling,
 capabilities, diagnostics, cache fingerprints, and snapshot provenance remain
 auditable.
+
+## UE5 Blueprint-Style Workflow Intent
+
+OpenOcean should be built toward a UE5 Blueprint-style low-code graph system:
+users compose, save, share, replay, debug, and inspect underwater-acoustics
+workflows as typed visual graphs. ComfyUI-like dataflow is a useful subset, but
+the durable product target is broader: typed pins, data flow, execution flow,
+events, control nodes, subgraphs, exposed parameters, graph debugging, and
+runtime provenance.
+
+Keep this chain durable:
+
+```text
+Blueprint Graph
+  -> GraphCompiler
+  -> ExecutionPlan
+  -> DAG Runtime
+  -> ExecutionEvent / Cache / RunSnapshot
+```
+
+UI, CLI, SDK, Python Worker, command plugins, AI providers, offline files, and
+real-time streams are adapters into that chain. They must not directly feed
+Runtime with UI-private state, arbitrary JSON, kwargs, or giant ParameterSet
+payloads. Every executable node must remain traceable through Manifest, Schema,
+PinType, Capability, Adapter, provenance, diagnostics, cache keys, and snapshots.
+
+Milestones should still land this incrementally: M06 may execute a DAG-first
+ExecutionPlan slice, but its interfaces must leave room for UE5 Blueprint-like
+execution pins, events, control flow, breakpoints, node state, and subgraph
+execution in later milestones.
