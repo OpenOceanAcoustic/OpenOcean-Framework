@@ -50,6 +50,22 @@ bool has_code(const std::vector<diagnostics::Diagnostic>& diagnostics, std::stri
     });
 }
 
+template <typename Range>
+bool contains_text(const Range& values, std::string_view expected) {
+    return std::any_of(values.begin(), values.end(), [&](const auto& value) {
+        return value == expected;
+    });
+}
+
+const runtime::ExecutionEvent* find_event(const std::vector<runtime::ExecutionEvent>& events,
+                                          runtime::ExecutionEvent::Type type,
+                                          std::string_view node_id) {
+    const auto it = std::find_if(events.begin(), events.end(), [&](const runtime::ExecutionEvent& event) {
+        return event.type == type && event.node_id == node_id;
+    });
+    return it == events.end() ? nullptr : &(*it);
+}
+
 struct TempDir {
     TempDir() {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -155,6 +171,33 @@ blueprint::Graph unit_convert_save_graph() {
     return graph;
 }
 
+blueprint::Graph builtin_min_connectivity_graph() {
+    blueprint::Graph graph;
+    graph.id = "builtin_min_connectivity";
+
+    auto constant = graph_node("raw_range", "Builtin.Constant");
+    constant.outputs.push_back(output_pin("value", "BuiltinParameters", "builtin.parameters"));
+
+    auto map = graph_node("map_to_unit_value", "Builtin.ParameterMap");
+    map.inputs.push_back(input_pin("input", "BuiltinParameters", "builtin.parameters"));
+    map.outputs.push_back(output_pin("output", "BuiltinUnitValue", "builtin.unit_value.m"));
+
+    auto convert = graph_node("meters_to_km", "Builtin.UnitConvert");
+    convert.inputs.push_back(input_pin("input", "BuiltinUnitValue", "builtin.unit_value.m"));
+    convert.outputs.push_back(output_pin("output", "BuiltinUnitValue", "builtin.unit_value.km"));
+
+    auto save = graph_node("save", "Builtin.DataSave");
+    save.inputs.push_back(input_pin("data", "BuiltinUnitValue", "builtin.unit_value.km"));
+
+    graph.nodes = {constant, map, convert, save};
+    graph.edges = {
+        edge("e_constant_map", "raw_range", "value", "map_to_unit_value", "input"),
+        edge("e_map_convert", "map_to_unit_value", "output", "meters_to_km", "input"),
+        edge("e_convert_save", "meters_to_km", "output", "save", "data"),
+    };
+    return graph;
+}
+
 blueprint::Graph parameter_merge_graph() {
     blueprint::Graph graph;
     graph.id = "builtin_parameter_merge";
@@ -188,6 +231,22 @@ blueprint::Graph parameter_map_graph() {
     auto map = graph_node("map", "Builtin.ParameterMap");
     map.inputs.push_back(input_pin("input", "BuiltinParameters", "builtin.parameters"));
     map.outputs.push_back(output_pin("output", "BuiltinParameters", "builtin.parameters"));
+
+    graph.nodes = {source, map};
+    graph.edges = {edge("e_source_map", "source", "value", "map", "input")};
+    return graph;
+}
+
+blueprint::Graph parameter_map_unsupported_output_schema_graph() {
+    blueprint::Graph graph;
+    graph.id = "builtin_parameter_map_bad_output_schema";
+
+    auto source = graph_node("source", "Builtin.Constant");
+    source.outputs.push_back(output_pin("value", "BuiltinParameters", "builtin.parameters"));
+
+    auto map = graph_node("map", "Builtin.ParameterMap");
+    map.inputs.push_back(input_pin("input", "BuiltinParameters", "builtin.parameters"));
+    map.outputs.push_back(output_pin("output", "BuiltinData", "builtin.data"));
 
     graph.nodes = {source, map};
     graph.edges = {edge("e_source_map", "source", "value", "map", "input")};
@@ -237,9 +296,25 @@ TEST_CASE("BuiltinNodeRegistry exposes validated builtin contracts", "[unit][nod
     REQUIRE(registry.find_node("Builtin.Unknown") == nullptr);
 
     plugin::PluginManifestValidator validator;
-    auto validation = validator.validate(nodes::builtin_plugin_manifest());
+    auto manifest = nodes::builtin_plugin_manifest();
+    auto validation = validator.validate(manifest);
     INFO(diagnostics_text(validation.diagnostics));
     REQUIRE(validation.ok());
+    const auto manifest_round_trip = plugin::PluginManifest::from_json(manifest.to_json());
+    REQUIRE(manifest_round_trip == manifest);
+
+    const auto* constant = manifest.find_node("Builtin.Constant");
+    REQUIRE(constant != nullptr);
+    REQUIRE(contains_text(constant->output_schemas, "BuiltinValue"));
+    REQUIRE(contains_text(constant->output_schemas, "BuiltinParameters"));
+    REQUIRE(contains_text(constant->output_schemas, "BuiltinData"));
+    REQUIRE(contains_text(constant->output_schemas, "BuiltinUnitValue"));
+
+    const auto* parameter_map = manifest.find_node("Builtin.ParameterMap");
+    REQUIRE(parameter_map != nullptr);
+    REQUIRE(contains_text(parameter_map->input_schemas, "BuiltinParameters"));
+    REQUIRE(contains_text(parameter_map->output_schemas, "BuiltinParameters"));
+    REQUIRE(contains_text(parameter_map->output_schemas, "BuiltinUnitValue"));
 
     auto type_registry = nodes::builtin_type_registry();
     REQUIRE(type_registry.find_type("builtin.parameters") != nullptr);
@@ -249,6 +324,34 @@ TEST_CASE("BuiltinNodeRegistry exposes validated builtin contracts", "[unit][nod
     auto direct_unit_connection = type_registry.check_connection("builtin.unit_value.m",
                                                                  "builtin.unit_value.km");
     REQUIRE_FALSE(direct_unit_connection.ok());
+
+    const auto schemas = nodes::builtin_schemas();
+    const auto has_schema = [&](std::string_view name) {
+        return std::any_of(schemas.begin(), schemas.end(), [&](const schema::Schema& candidate) {
+            return candidate.name == name;
+        });
+    };
+    REQUIRE(has_schema("BuiltinValue"));
+    REQUIRE(has_schema("BuiltinParameters"));
+    REQUIRE(has_schema("BuiltinData"));
+    REQUIRE(has_schema("BuiltinUnitValue"));
+    REQUIRE(std::any_of(schemas.begin(), schemas.end(), [](const schema::Schema& candidate) {
+        return candidate.name == "BuiltinUnitValue" &&
+               candidate.find_field("value") != nullptr &&
+               candidate.find_field("unit") != nullptr &&
+               schema::Schema::from_json(candidate.to_json()) == candidate;
+    }));
+
+    const auto pin_types = nodes::builtin_pin_types();
+    REQUIRE(std::any_of(pin_types.begin(), pin_types.end(), [](const types::PinType& candidate) {
+        return candidate.id == "builtin.data" && candidate.schema_id == "BuiltinData";
+    }));
+    REQUIRE(std::any_of(pin_types.begin(), pin_types.end(), [](const types::PinType& candidate) {
+        return candidate.id == "builtin.unit_value.km" &&
+               candidate.schema_id == "BuiltinUnitValue" &&
+               candidate.unit.unit_id == "km" &&
+               candidate.unit.required;
+    }));
 }
 
 TEST_CASE("BuiltinNodeRegistry rejects empty and duplicate node ids", "[unit][nodes]") {
@@ -276,6 +379,107 @@ TEST_CASE("Builtin nodes run a compiled Constant -> UnitConvert -> DataSave work
     const auto saved = nlohmann::json::parse(file_text(output_path));
     REQUIRE(saved["value"].get<double>() == Catch::Approx(1.5));
     REQUIRE(saved["unit"].get<std::string>() == "km");
+}
+
+TEST_CASE("Builtin nodes pass the minimum connectivity gate with provenance", "[unit][nodes][connectivity]") {
+    TempDir temp;
+    const auto output_path = temp.root / "minimum_connectivity.json";
+    auto plan = compile_or_fail(builtin_min_connectivity_graph());
+
+    nodes::BuiltinRuntimeOptions options;
+    options.constant_payloads["raw_range"] = bytes(R"({"distance":1500.0,"distance_unit":"m"})");
+    options.parameter_maps["map_to_unit_value"] = {
+        {"distance", "value"},
+        {"distance_unit", "unit"},
+    };
+    options.unit_targets["meters_to_km"] = "km";
+    options.save_paths["save"] = output_path;
+
+    std::vector<runtime::ExecutionEvent> events;
+    runtime::RunContext context("run_builtin_min_connectivity", "builtin min connectivity");
+    context.set_event_sink([&](const runtime::ExecutionEvent& event) {
+        events.push_back(event);
+    });
+
+    const auto result = execute_or_collect(plan, options, context);
+    INFO(diagnostics_text(context.diagnostic_sink().collect_all()));
+    REQUIRE(result.all_succeeded);
+
+    const auto saved = nlohmann::json::parse(file_text(output_path));
+    REQUIRE(saved["value"].get<double>() == Catch::Approx(1.5));
+    REQUIRE(saved["unit"].get<std::string>() == "km");
+
+    auto mapped_payload = context.get_data("map_to_unit_value",
+                                           "output",
+                                           "BuiltinUnitValue",
+                                           "builtin.unit_value.m");
+    const auto mapped = nlohmann::json::parse(text(mapped_payload));
+    REQUIRE(mapped["value"].get<double>() == Catch::Approx(1500.0));
+    REQUIRE(mapped["unit"].get<std::string>() == "m");
+
+    const auto* map_completed = find_event(events,
+                                           runtime::ExecutionEvent::Type::kTaskCompleted,
+                                           "map_to_unit_value");
+    REQUIRE(map_completed != nullptr);
+    REQUIRE(map_completed->run_id == "run_builtin_min_connectivity");
+    REQUIRE(map_completed->graph_id == "builtin_min_connectivity");
+    REQUIRE(map_completed->plan_id == plan.id);
+    REQUIRE(map_completed->manifest_node_id == "Builtin.ParameterMap");
+    REQUIRE(map_completed->schema_id == "BuiltinUnitValue");
+    REQUIRE(map_completed->type_id == "builtin.unit_value.m");
+    REQUIRE(map_completed->adapter_id.empty());
+    REQUIRE(map_completed->dataset_mapping_id.empty());
+
+    const auto* save_completed = find_event(events,
+                                            runtime::ExecutionEvent::Type::kTaskCompleted,
+                                            "save");
+    REQUIRE(save_completed != nullptr);
+    REQUIRE(save_completed->manifest_node_id == "Builtin.DataSave");
+    REQUIRE(save_completed->schema_id == "BuiltinUnitValue");
+    REQUIRE(save_completed->type_id == "builtin.unit_value.km");
+}
+
+TEST_CASE("Builtin workflow reports missing runtime executor without compiler failure", "[unit][nodes]") {
+    auto plan = compile_or_fail(builtin_min_connectivity_graph());
+
+    runtime::NodeExecutorRegistry empty_registry;
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&empty_registry);
+
+    std::vector<runtime::ExecutionEvent> events;
+    runtime::RunContext context("run_builtin_missing_executor", "builtin missing executor");
+    context.set_event_sink([&](const runtime::ExecutionEvent& event) {
+        events.push_back(event);
+    });
+
+    const auto result = executor.execute(plan, context);
+    const auto diagnostics = context.diagnostic_sink().collect_all();
+
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(result.failed >= 1);
+    REQUIRE(has_code(diagnostics, "OO-RUNTIME-EXECUTOR-001"));
+
+    const auto* failed = find_event(events,
+                                    runtime::ExecutionEvent::Type::kTaskFailed,
+                                    "raw_range");
+    REQUIRE(failed != nullptr);
+    REQUIRE(failed->manifest_node_id == "Builtin.Constant");
+    REQUIRE(failed->graph_id == "builtin_min_connectivity");
+    REQUIRE(failed->plan_id == plan.id);
+}
+
+TEST_CASE("Builtin nodes reject pin schemas outside manifest contracts", "[unit][nodes]") {
+    auto plan = compile_or_fail(parameter_map_unsupported_output_schema_graph());
+
+    nodes::BuiltinRuntimeOptions options;
+    options.constant_payloads["source"] = bytes(R"({"range_m":2500.0})");
+
+    runtime::RunContext context("run_builtin_bad_schema", "builtin bad schema");
+    const auto result = execute_or_collect(plan, options, context);
+
+    const auto diagnostics = context.diagnostic_sink().collect_all();
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(diagnostics, "OO-NODES-CONTRACT-005"));
 }
 
 TEST_CASE("Constant fails with a diagnostic when payload is not configured", "[unit][nodes]") {

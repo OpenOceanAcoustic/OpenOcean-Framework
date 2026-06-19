@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -67,6 +68,13 @@ constexpr auto kDataSaveId = "Builtin.DataSave";
            pin.contract_version > 0;
 }
 
+[[nodiscard]] bool schema_is_allowed(std::string_view schema_id,
+                                     std::initializer_list<std::string_view> allowed) noexcept {
+    return std::any_of(allowed.begin(), allowed.end(), [&](std::string_view candidate) {
+        return schema_id == candidate;
+    });
+}
+
 [[nodiscard]] BuiltinNodeResult invalid_contract(const compiler::PlanNode& node,
                                                  std::string pin_id,
                                                  std::string field_path) {
@@ -77,6 +85,21 @@ constexpr auto kDataSaveId = "Builtin.DataSave";
         std::move(pin_id),
         std::move(field_path),
         "Regenerate the ExecutionPlan from GraphCompiler with canonical Schema and PinType ids.");
+}
+
+[[nodiscard]] BuiltinNodeResult require_allowed_schema(
+    const compiler::PlanNode& node,
+    const compiler::PlanPinContract& pin,
+    std::string field_path,
+    std::initializer_list<std::string_view> allowed) {
+    if (schema_is_allowed(pin.schema_id, allowed)) return BuiltinNodeResult::success();
+    return BuiltinNodeResult::failure(
+        "OO-NODES-CONTRACT-005",
+        "pin schema is not allowed for this builtin node",
+        node.node_id,
+        pin.pin_id,
+        std::move(field_path),
+        "Use a schema declared by the builtin node manifest for this node kind.");
 }
 
 [[nodiscard]] BuiltinNodeResult require_output(const compiler::PlanNode& node,
@@ -358,6 +381,15 @@ public:
     [[nodiscard]] BuiltinNodeResult execute(const compiler::PlanNode& node,
                                             runtime::RunContext& context,
                                             const BuiltinRuntimeOptions& options) const override {
+        const compiler::PlanPinContract* output = nullptr;
+        auto status = require_output(node, "value", output);
+        if (!status.ok) return status;
+        status = require_allowed_schema(node,
+                                        *output,
+                                        "outputs.value.schema_id",
+                                        {kSchemaValue, kSchemaParameters, kSchemaData, kSchemaUnitValue});
+        if (!status.ok) return status;
+
         const auto payload_it = options.constant_payloads.find(node.node_id);
         if (payload_it == options.constant_payloads.end()) {
             return BuiltinNodeResult::failure("OO-NODES-CONSTANT-001",
@@ -391,9 +423,14 @@ public:
             if (!valid_contract(input)) {
                 return invalid_contract(node, input.pin_id, "inputs." + input.pin_id);
             }
+            auto status = require_allowed_schema(node,
+                                                 input,
+                                                 "inputs." + input.pin_id + ".schema_id",
+                                                 {kSchemaParameters});
+            if (!status.ok) return status;
 
             DataPayload payload;
-            auto status = read_input_payload(context, node, input.pin_id, options, payload);
+            status = read_input_payload(context, node, input.pin_id, options, payload);
             if (!status.ok) return status;
 
             nlohmann::json object;
@@ -419,6 +456,15 @@ public:
                 merged[it.key()] = it.value();
             }
         }
+
+        const compiler::PlanPinContract* output = nullptr;
+        auto status = require_output(node, "parameters", output);
+        if (!status.ok) return status;
+        status = require_allowed_schema(node,
+                                        *output,
+                                        "outputs.parameters.schema_id",
+                                        {kSchemaParameters});
+        if (!status.ok) return status;
         return write_output(context, node, "parameters", options, payload_bytes(merged.dump()));
     }
 
@@ -438,8 +484,23 @@ public:
     [[nodiscard]] BuiltinNodeResult execute(const compiler::PlanNode& node,
                                             runtime::RunContext& context,
                                             const BuiltinRuntimeOptions& options) const override {
+        const compiler::PlanPinContract* input = nullptr;
+        auto status = require_input(node, "input", input);
+        if (!status.ok) return status;
+        status = require_allowed_schema(node, *input, "inputs.input.schema_id", {kSchemaParameters});
+        if (!status.ok) return status;
+
+        const compiler::PlanPinContract* output = nullptr;
+        status = require_output(node, "output", output);
+        if (!status.ok) return status;
+        status = require_allowed_schema(node,
+                                        *output,
+                                        "outputs.output.schema_id",
+                                        {kSchemaParameters, kSchemaUnitValue});
+        if (!status.ok) return status;
+
         DataPayload payload;
-        auto status = read_input_payload(context, node, "input", options, payload);
+        status = read_input_payload(context, node, "input", options, payload);
         if (!status.ok) return status;
 
         nlohmann::json object;
@@ -499,8 +560,14 @@ public:
     [[nodiscard]] BuiltinNodeResult execute(const compiler::PlanNode& node,
                                             runtime::RunContext& context,
                                             const BuiltinRuntimeOptions& options) const override {
+        const compiler::PlanPinContract* input = nullptr;
+        auto status = require_input(node, "input", input);
+        if (!status.ok) return status;
+        status = require_allowed_schema(node, *input, "inputs.input.schema_id", {kSchemaUnitValue});
+        if (!status.ok) return status;
+
         DataPayload payload;
-        auto status = read_input_payload(context, node, "input", options, payload);
+        status = read_input_payload(context, node, "input", options, payload);
         if (!status.ok) return status;
 
         nlohmann::json object;
@@ -571,6 +638,8 @@ public:
         const compiler::PlanPinContract* output = nullptr;
         status = require_output(node, "output", output);
         if (!status.ok) return status;
+        status = require_allowed_schema(node, *output, "outputs.output.schema_id", {kSchemaUnitValue});
+        if (!status.ok) return status;
         const auto expected_type = type_id_for_unit(target->canonical);
         if (!expected_type.empty() && output->type_id != expected_type) {
             return BuiltinNodeResult::failure("OO-NODES-UNIT-009",
@@ -601,6 +670,15 @@ public:
     [[nodiscard]] BuiltinNodeResult execute(const compiler::PlanNode& node,
                                             runtime::RunContext& context,
                                             const BuiltinRuntimeOptions& options) const override {
+        const compiler::PlanPinContract* output = nullptr;
+        auto status = require_output(node, "data", output);
+        if (!status.ok) return status;
+        status = require_allowed_schema(node,
+                                        *output,
+                                        "outputs.data.schema_id",
+                                        {kSchemaData, kSchemaParameters, kSchemaUnitValue});
+        if (!status.ok) return status;
+
         const auto path_it = options.load_paths.find(node.node_id);
         if (path_it == options.load_paths.end()) {
             return BuiltinNodeResult::failure("OO-NODES-LOAD-001",
@@ -610,7 +688,7 @@ public:
                                               "load_paths",
                                               "Set BuiltinRuntimeOptions::load_paths for this node id.");
         }
-        auto status = validate_path(node, path_it->second, "OO-NODES-LOAD-002", "load_paths", options);
+        status = validate_path(node, path_it->second, "OO-NODES-LOAD-002", "load_paths", options);
         if (!status.ok) return status;
 
         std::error_code ec;
@@ -691,8 +769,17 @@ public:
     [[nodiscard]] BuiltinNodeResult execute(const compiler::PlanNode& node,
                                             runtime::RunContext& context,
                                             const BuiltinRuntimeOptions& options) const override {
+        const compiler::PlanPinContract* input = nullptr;
+        auto status = require_input(node, "data", input);
+        if (!status.ok) return status;
+        status = require_allowed_schema(node,
+                                        *input,
+                                        "inputs.data.schema_id",
+                                        {kSchemaData, kSchemaParameters, kSchemaUnitValue});
+        if (!status.ok) return status;
+
         DataPayload payload;
-        auto status = read_input_payload(context, node, "data", options, payload);
+        status = read_input_payload(context, node, "data", options, payload);
         if (!status.ok) return status;
 
         const auto path_it = options.save_paths.find(node.node_id);
@@ -895,7 +982,7 @@ plugin::PluginManifest builtin_plugin_manifest() {
                       "Constant",
                       core::DomainRole::kDataSource,
                       {},
-                      {kSchemaValue, kSchemaParameters, kSchemaUnitValue}),
+                      {kSchemaValue, kSchemaParameters, kSchemaData, kSchemaUnitValue}),
         node_manifest(kParameterMergeId,
                       "Parameter Merge",
                       core::DomainRole::kControl,
@@ -905,7 +992,7 @@ plugin::PluginManifest builtin_plugin_manifest() {
                       "Parameter Map",
                       core::DomainRole::kControl,
                       {kSchemaParameters},
-                      {kSchemaParameters}),
+                      {kSchemaParameters, kSchemaUnitValue}),
         node_manifest(kUnitConvertId,
                       "Unit Convert",
                       core::DomainRole::kControl,
