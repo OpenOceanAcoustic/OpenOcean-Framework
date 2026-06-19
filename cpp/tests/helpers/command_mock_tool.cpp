@@ -1,0 +1,63 @@
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <thread>
+
+namespace {
+
+int success(const char* input_path, const char* output_path) {
+    std::ifstream input(input_path, std::ios::binary);
+    if (!input) {
+        std::cerr << "missing input";
+        return 31;
+    }
+    std::string payload((std::istreambuf_iterator<char>(input)),
+                        std::istreambuf_iterator<char>());
+    std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "cannot open output";
+        return 32;
+    }
+    output << "{\"ok\":true,\"echo\":" << payload << "}";
+    std::cout << "mock command completed";
+    return 0;
+}
+
+int stderr_success(const char* input_path, const char* output_path) {
+    std::cerr << "non fatal warning";
+    return success(input_path, output_path);
+}
+
+int fail() {
+    std::cerr << "mock command failed";
+    return 7;
+}
+
+int missing_output() {
+    std::cout << "mock command skipped output";
+    return 0;
+}
+
+int sleep_for_ms(const char* millis_text) {
+    const auto millis = std::stoi(millis_text);
+    std::this_thread::sleep_for(std::chrono::milliseconds(millis));
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        std::cerr << "missing mode";
+        return 2;
+    }
+    const std::string mode = argv[1];
+    if (mode == "success" && argc == 4) return success(argv[2], argv[3]);
+    if (mode == "stderr-success" && argc == 4) return stderr_success(argv[2], argv[3]);
+    if (mode == "fail") return fail();
+    if (mode == "missing-output") return missing_output();
+    if (mode == "sleep" && argc == 3) return sleep_for_ms(argv[2]);
+    std::cerr << "bad mode";
+    return 3;
+}

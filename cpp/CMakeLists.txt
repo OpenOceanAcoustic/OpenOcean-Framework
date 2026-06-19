@@ -142,6 +142,21 @@ target_sources(openocean_core PRIVATE ${OO_SOURCES})
 # -----------------------------------------------------------------------------
 include(OpenOceanTestSettings)
 
+if(OPENOCEAN_BUILD_TESTS)
+    add_executable(oo_command_mock_tool
+        "${OO_ROOT}/tests/helpers/command_mock_tool.cpp"
+    )
+    target_compile_features(oo_command_mock_tool PRIVATE cxx_std_20)
+    oo_apply_compiler_warnings(oo_command_mock_tool)
+
+    if(TARGET test_command_runtime)
+        add_dependencies(test_command_runtime oo_command_mock_tool)
+        target_compile_definitions(test_command_runtime PRIVATE
+            "OO_COMMAND_MOCK_TOOL_PATH=\"$<TARGET_FILE:oo_command_mock_tool>\""
+        )
+    endif()
+endif()
+
 # -----------------------------------------------------------------------------
 # 代码覆盖率报告（仅 GCC/Clang, 需 -DOPENOCEAN_ENABLE_COVERAGE=ON）
 # -----------------------------------------------------------------------------

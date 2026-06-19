@@ -1,0 +1,122 @@
+#pragma once
+
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/compiler/execution_plan.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+
+#include <nlohmann/json_fwd.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace openocean::command {
+
+using DataPayload = runtime::RunContext::DataPayload;
+
+struct CommandSpec {
+    std::filesystem::path executable;
+    std::vector<std::string> arguments;
+    std::filesystem::path staging_root;
+    std::string input_file = "input.json";
+    std::string output_file = "output.json";
+    std::string output_pin_id = "output";
+    std::string cache_identity;
+    std::chrono::milliseconds timeout{30000};
+    int expected_exit_code = 0;
+    std::size_t max_stdout_bytes = 64U * 1024U;
+    std::size_t max_stderr_bytes = 64U * 1024U;
+    std::size_t max_output_bytes = 1024U * 1024U;
+    bool require_json_input = true;
+    bool require_json_output = true;
+    bool keep_staging_on_failure = false;
+    bool keep_staging_on_success = false;
+    bool allow_path_traversal = false;
+};
+
+struct ProcessRunRequest {
+    std::filesystem::path executable;
+    std::vector<std::string> arguments;
+    std::filesystem::path working_directory;
+    std::chrono::milliseconds timeout{30000};
+    std::size_t max_stdout_bytes = 64U * 1024U;
+    std::size_t max_stderr_bytes = 64U * 1024U;
+};
+
+struct ProcessResult {
+    int exit_code = -1;
+    bool timed_out = false;
+    bool stdout_truncated = false;
+    bool stderr_truncated = false;
+    std::string stdout_text;
+    std::string stderr_text;
+};
+
+struct StagingArea {
+    std::filesystem::path directory;
+    std::filesystem::path input_path;
+    std::filesystem::path output_path;
+};
+
+struct CommandResult {
+    Status status = Status::Ok();
+    int exit_code = -1;
+    bool timed_out = false;
+    bool stdout_truncated = false;
+    bool stderr_truncated = false;
+    bool kept_staging = false;
+    std::string stdout_text;
+    std::string stderr_text;
+    std::filesystem::path staging_directory;
+    DataPayload output_payload;
+
+    [[nodiscard]] bool ok() const noexcept { return status.ok(); }
+};
+
+class FileStaging {
+public:
+    [[nodiscard]] Result<StagingArea> prepare(const CommandSpec& spec,
+                                              const DataPayload& input_payload) const;
+    [[nodiscard]] Result<DataPayload> read_output(const CommandSpec& spec,
+                                                  const StagingArea& area) const;
+    [[nodiscard]] Status cleanup(const StagingArea& area) const;
+};
+
+class ProcessRunner {
+public:
+    [[nodiscard]] Result<ProcessResult> run(const ProcessRunRequest& request) const;
+};
+
+class CommandRuntime {
+public:
+    [[nodiscard]] CommandResult run(const CommandSpec& spec,
+                                    const DataPayload& input_payload) const;
+};
+
+struct CommandRuntimeOptions {
+    std::unordered_map<std::string, CommandSpec> specs_by_node_id;
+    std::unordered_map<std::string, CommandSpec> specs_by_manifest_node_id;
+    std::unordered_map<std::string, DataPayload> default_inputs_by_node_id;
+    DataPayload default_input_payload = DataPayload{'{', '}'};
+    std::string default_manifest_node_id = "Command.External";
+    bool require_cache_identity = true;
+};
+
+[[nodiscard]] Status validate_command_spec(const CommandSpec& spec);
+[[nodiscard]] std::string command_spec_to_json(const CommandSpec& spec);
+[[nodiscard]] Result<CommandSpec> command_spec_from_json(std::string_view json_text);
+
+void to_json(nlohmann::json& j, const CommandSpec& spec);
+void from_json(const nlohmann::json& j, CommandSpec& spec);
+
+[[nodiscard]] Status install_command_node_executor(runtime::NodeExecutorRegistry& registry,
+                                                   CommandRuntimeOptions options);
+
+}  // namespace openocean::command
