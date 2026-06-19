@@ -92,6 +92,23 @@ When updating work packages or execution plans, preserve these requirements:
 - Completion reports must state which defensive checks, negative tests, and
   validation gates were performed.
 
+## Coverage And Test Completeness Gate
+
+Milestone plans and completion reports must distinguish feature coverage from
+line coverage.
+
+- Feature coverage targets are accepted only when backed by an explicit feature
+  matrix. A milestone slice marked 95% feature-complete must cover at least 95%
+  of that matrix or list the missing items as unfinished.
+- Test completeness means all tests in the declared gate pass 100%. Do not use
+  "100% tests" to mean every possible behavior has been tested.
+- Line coverage percentages require an actual coverage artifact, such as
+  lcov/gcov/genhtml or another named tool output. If no artifact was generated,
+  reports must say so and must not claim numeric line coverage.
+- Cache, Runtime, Compiler, Schema, Plugin, SDK, Python Worker, and UI changes
+  must include happy-path, negative, round-trip, and diagnostic tests for every
+  public behavior they add or change.
+
 ## Passive Sonar Equation Spine
 
 OpenOcean documentation and agent work must treat the passive sonar equation as

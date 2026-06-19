@@ -6,6 +6,8 @@
 
 | 路径 | 内容 |
 | --- | --- |
+| `2026-06-19_M10缓存指纹第二切片开发日志/` | M10 Cache Fingerprint 第二切片开发日志，补 Runtime cache hit、metadata、policy 和并发安全 |
+| `2026-06-19_M10缓存指纹第一切片实施方案/` | M10 Cache Fingerprint 第一切片实施方案，补齐稳定指纹、ExecutionPlan 语义摘要、CacheStore 防腐与覆盖率门禁 |
 | `2026-06-19_M07最小联通收口执行方案/` | M07 Builtin Nodes 最小联通门禁收口方案，补齐 E2E、provenance、missing executor 和 round-trip |
 | `2026-06-19_里程碑提交完成与未完成标记/` | 本次 M06/M07/ThreadPool 提交的完成项、未完成项、验证结果和后移边界 |
 | `2026-06-19_M07_BuiltinNodes_95完成度实施方案/` | M07 Builtin Nodes 95% 完成候选实施方案，要求内置节点走完整契约链路并拉满防御性编程 |
