@@ -19,6 +19,7 @@
 
 #include "openocean/concurrency/cancellation_token.hpp"
 #include "openocean/cache/cache_key.hpp"
+#include "openocean/base/status.hpp"
 #include "openocean/diagnostics/diagnostic_sink.hpp"
 #include "openocean/logging/logger.hpp"
 #include "openocean/memory/object_pool.hpp"
@@ -28,6 +29,7 @@
 #include "openocean/runtime/execution_event.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -144,6 +146,19 @@ public:
         const std::string& node_id) const;
     void clear_cache_keys();
 
+    // -- M11 provenance / RunSnapshot --
+    void set_run_snapshot_path(std::filesystem::path path);
+    [[nodiscard]] const std::filesystem::path& run_snapshot_path() const noexcept {
+        return run_snapshot_path_;
+    }
+    [[nodiscard]] bool run_snapshot_enabled() const noexcept {
+        return !run_snapshot_path_.empty();
+    }
+    [[nodiscard]] const Status& last_run_snapshot_status() const noexcept {
+        return last_run_snapshot_status_;
+    }
+    void set_last_run_snapshot_status(Status status) noexcept;
+
     // -------------------------------------------------------------------------
     // 运行控制
     // -------------------------------------------------------------------------
@@ -186,6 +201,9 @@ private:
     mutable std::mutex cache_mutex_;
     std::unordered_set<std::string> cached_nodes_;
     std::unordered_map<std::string, cache::CacheKey> cache_keys_;
+
+    std::filesystem::path run_snapshot_path_;
+    Status last_run_snapshot_status_ = Status::Ok();
 };
 
 }  // namespace runtime

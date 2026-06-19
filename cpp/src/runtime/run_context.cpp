@@ -123,5 +123,14 @@ void RunContext::clear_cache_keys() {
     cache_keys_.clear();
 }
 
+void RunContext::set_run_snapshot_path(std::filesystem::path path) {
+    run_snapshot_path_ = std::move(path);
+    last_run_snapshot_status_ = Status::Ok();
+}
+
+void RunContext::set_last_run_snapshot_status(Status status) noexcept {
+    last_run_snapshot_status_ = std::move(status);
+}
+
 }  // namespace runtime
 }  // namespace openocean

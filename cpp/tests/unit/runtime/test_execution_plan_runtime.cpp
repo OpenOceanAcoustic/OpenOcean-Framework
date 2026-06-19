@@ -5,6 +5,7 @@
 #include "openocean/compiler/graph_compiler.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/cache/fingerprint.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 
@@ -439,6 +440,24 @@ const ExecutionEvent* find_event(const std::vector<ExecutionEvent>& events,
     return it == events.end() ? nullptr : &(*it);
 }
 
+const provenance::OutputDigest* find_output_digest(const provenance::RunSnapshot& snapshot,
+                                                   std::string_view node_id,
+                                                   std::string_view pin_id) {
+    const auto it = std::find_if(snapshot.outputs.begin(), snapshot.outputs.end(), [&](const auto& digest) {
+        return digest.node_id == node_id && digest.pin_id == pin_id;
+    });
+    return it == snapshot.outputs.end() ? nullptr : &(*it);
+}
+
+const provenance::InputDigest* find_input_digest(const provenance::RunSnapshot& snapshot,
+                                                 std::string_view node_id,
+                                                 std::string_view pin_id) {
+    const auto it = std::find_if(snapshot.inputs.begin(), snapshot.inputs.end(), [&](const auto& digest) {
+        return digest.node_id == node_id && digest.pin_id == pin_id;
+    });
+    return it == snapshot.inputs.end() ? nullptr : &(*it);
+}
+
 }  // namespace
 
 TEST_CASE("DAGExecutor: runs GraphCompiler passive-sonar plan end to end", "[runtime][unit]") {
@@ -543,6 +562,167 @@ TEST_CASE("DAGExecutor: runs GraphCompiler passive-sonar plan end to end", "[run
     REQUIRE(writer_completed != nullptr);
     REQUIRE(writer_completed->schema_id == "ProcessingResult");
     REQUIRE(writer_completed->type_id == "sink.ProcessingResult.required");
+}
+
+TEST_CASE("DAGExecutor: automatically writes RunSnapshot for successful ExecutionPlan",
+          "[runtime][unit][provenance]") {
+    TempCacheRoot temp;
+    const auto snapshot_path = temp.path / "run_snapshot.json";
+
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("ManualSource", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {1, 2, 3});
+    }));
+    REQUIRE(registry.register_executor("ResultWriter", [](const PlanNode&, RunContext& ctx) {
+        if (!ctx.has_data("manual_source", "source", "SourceState", "acoustics.SourceState")) {
+            throw std::runtime_error("missing source");
+        }
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    std::vector<ExecutionEvent> user_events;
+    RunContext ctx("run-auto-snapshot", "passive-sonar");
+    ctx.set_event_sink([&](const ExecutionEvent& event) { user_events.push_back(event); });
+    ctx.set_run_snapshot_path(snapshot_path);
+
+    const auto plan = source_sink_plan();
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+    REQUIRE(std::filesystem::exists(snapshot_path));
+    REQUIRE(has_event(user_events, ExecutionEvent::Type::kTaskCompleted, "result_writer"));
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    auto snapshot = std::move(read).value();
+
+    REQUIRE(snapshot.metadata.run_id == "run-auto-snapshot");
+    REQUIRE(snapshot.metadata.graph_id == plan.graph_id);
+    REQUIRE(snapshot.metadata.plan_id == plan.id);
+    REQUIRE(snapshot.metadata.workflow_name == ctx.workflow_name());
+    REQUIRE(snapshot.metadata.outcome == provenance::RunOutcome::kSucceeded);
+    REQUIRE(snapshot.attributes.at("plan_digest").size() == 64);
+    REQUIRE(snapshot.attributes.at("plan_version") == "0");
+
+    const auto* source_output = find_output_digest(snapshot, "manual_source", "source");
+    REQUIRE(source_output != nullptr);
+    REQUIRE(source_output->schema_id == "SourceState");
+    REQUIRE(source_output->content_type == "application/octet-stream");
+    REQUIRE(source_output->size_bytes == 3);
+    REQUIRE(source_output->digest.size() == 64);
+
+    const auto* writer_input = find_input_digest(snapshot, "result_writer", "source");
+    REQUIRE(writer_input != nullptr);
+    REQUIRE(writer_input->schema_id == "SourceState");
+    REQUIRE(writer_input->size_bytes == 3);
+    REQUIRE(writer_input->digest == source_output->digest);
+}
+
+TEST_CASE("DAGExecutor: automatically writes failed RunSnapshot with diagnostics",
+          "[runtime][unit][provenance]") {
+    TempCacheRoot temp;
+    const auto snapshot_path = temp.path / "failed_snapshot.json";
+
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("ManualSource", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {1});
+    }));
+    REQUIRE(registry.register_executor("TimeDomainImpulseSynthesizer", [](const PlanNode&, RunContext&) {
+        throw std::runtime_error("synthesis failed for snapshot");
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext ctx("run-auto-snapshot-fail", "passive-sonar");
+    ctx.set_run_snapshot_path(snapshot_path);
+    const auto result = executor.execute(linear_plan(), ctx);
+
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    auto snapshot = std::move(read).value();
+
+    REQUIRE(snapshot.metadata.outcome == provenance::RunOutcome::kFailed);
+    REQUIRE(std::any_of(snapshot.diagnostics.begin(), snapshot.diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-TASK-001" &&
+               diagnostic.node_id == "time_domain_synthesizer";
+    }));
+    const auto failed_node = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const auto& node) {
+        return node.node_id == "time_domain_synthesizer";
+    });
+    REQUIRE(failed_node != snapshot.nodes.end());
+    REQUIRE(failed_node->failed);
+    REQUIRE(failed_node->message == "synthesis failed for snapshot");
+}
+
+TEST_CASE("DAGExecutor: writes RunSnapshot when ExecutionPlan is rejected before scheduling",
+          "[runtime][unit][provenance]") {
+    TempCacheRoot temp;
+    const auto snapshot_path = temp.path / "rejected_snapshot.json";
+
+    DAGExecutor executor;
+    RunContext ctx("run-auto-snapshot-reject", "bad-plan");
+    ctx.set_run_snapshot_path(snapshot_path);
+
+    auto plan = linear_plan();
+    plan.topological_order.clear();
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    auto snapshot = std::move(read).value();
+
+    REQUIRE(snapshot.metadata.outcome == provenance::RunOutcome::kFailed);
+    REQUIRE(snapshot.metadata.run_id == "run-auto-snapshot-reject");
+    REQUIRE(snapshot.metadata.graph_id == plan.graph_id);
+    REQUIRE(snapshot.metadata.plan_id == plan.id);
+    REQUIRE(std::any_of(snapshot.diagnostics.begin(), snapshot.diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-PLAN-002";
+    }));
+    REQUIRE(snapshot.attributes.find("plan_digest_error") != snapshot.attributes.end());
+}
+
+TEST_CASE("DAGExecutor: reports RunSnapshot write failure without changing ExecutionResult",
+          "[runtime][unit][provenance]") {
+    TempCacheRoot temp;
+    const auto snapshot_path = temp.path / "missing-parent" / "run_snapshot.json";
+
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("ManualSource", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {1, 2, 3});
+    }));
+    REQUIRE(registry.register_executor("ResultWriter", [](const PlanNode&, RunContext& ctx) {
+        if (!ctx.has_data("manual_source", "source", "SourceState", "acoustics.SourceState")) {
+            throw std::runtime_error("missing source");
+        }
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext ctx("run-auto-snapshot-bad-path", "bad-snapshot-path");
+    ctx.set_run_snapshot_path(snapshot_path);
+
+    const auto result = executor.execute(source_sink_plan(), ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(ctx.last_run_snapshot_status().is_error());
+    REQUIRE_FALSE(std::filesystem::exists(snapshot_path));
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-SNAPSHOT-WRITE-001";
+    }));
 }
 
 TEST_CASE("DAGExecutor: executes M05 ExecutionPlan with registered executors", "[runtime][unit]") {
@@ -841,6 +1021,8 @@ TEST_CASE("DAGExecutor: second run restores cached node output for downstream no
     RunContext second_ctx("run-cache-hit", "cache-hit");
     second_ctx.set_cache_store(&store);
     second_ctx.set_event_sink([&](const ExecutionEvent& event) { events.push_back(event); });
+    const auto snapshot_path = temp.path / "cache_hit_snapshot.json";
+    second_ctx.set_run_snapshot_path(snapshot_path);
 
     auto second = executor.execute(plan, second_ctx);
 
@@ -853,6 +1035,18 @@ TEST_CASE("DAGExecutor: second run restores cached node output for downstream no
     REQUIRE(writer_payloads.size() == 2);
     REQUIRE(writer_payloads.back() == std::vector<std::uint8_t>{0x10, 0x20});
     REQUIRE(has_event(events, ExecutionEvent::Type::kTaskSkippedByCache, "manual_source"));
+    REQUIRE(second_ctx.last_run_snapshot_status().ok());
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    auto snapshot = std::move(read).value();
+    REQUIRE(snapshot.metadata.outcome == provenance::RunOutcome::kSucceeded);
+    REQUIRE(std::any_of(snapshot.cache_records.begin(), snapshot.cache_records.end(), [](const auto& record) {
+        return record.node_id == "manual_source" &&
+               record.outcome == "hit" &&
+               !record.cache_key.empty();
+    }));
 }
 
 TEST_CASE("DAGExecutor: upstream payload changes invalidate downstream node cache",
@@ -960,6 +1154,7 @@ TEST_CASE("DAGExecutor: corrupt runtime cache falls back to executor with diagno
 }
 
 TEST_CASE("DAGExecutor: cancels ExecutionPlan before scheduling executors", "[runtime][unit]") {
+    TempCacheRoot temp;
     DAGExecutor executor;
     NodeExecutorRegistry registry;
     std::atomic<int> executed{0};
@@ -970,6 +1165,8 @@ TEST_CASE("DAGExecutor: cancels ExecutionPlan before scheduling executors", "[ru
     executor.set_node_executor_registry(&registry);
 
     RunContext ctx("run-pre-cancel", "cancel");
+    const auto snapshot_path = temp.path / "cancelled_snapshot.json";
+    ctx.set_run_snapshot_path(snapshot_path);
     ctx.request_cancel();
     auto plan = linear_plan();
 
@@ -981,6 +1178,16 @@ TEST_CASE("DAGExecutor: cancels ExecutionPlan before scheduling executors", "[ru
     REQUIRE(result.cancelled == 3);
     REQUIRE_FALSE(result.all_succeeded);
     REQUIRE(executed.load() == 0);
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    auto snapshot = std::move(read).value();
+    REQUIRE(snapshot.metadata.outcome == provenance::RunOutcome::kCancelled);
+    REQUIRE(std::any_of(snapshot.nodes.begin(), snapshot.nodes.end(), [](const auto& node) {
+        return node.node_id == "manual_source" && node.cancelled;
+    }));
 }
 
 TEST_CASE("DAGExecutor: serializes EventSink callbacks from parallel ExecutionPlan nodes", "[runtime][unit]") {

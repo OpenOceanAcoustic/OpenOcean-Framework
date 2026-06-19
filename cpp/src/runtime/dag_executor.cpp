@@ -16,6 +16,7 @@
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/base/status.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,6 +26,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <filesystem>
 #include <string_view>
 #include <thread>
 #include <tuple>
@@ -42,6 +44,133 @@ static constexpr std::string_view kRuntimeNodeCacheContentType =
     "application/vnd.openocean.runtime-node-cache.v1";
 static constexpr std::uint32_t kRuntimeNodeCacheSchemaVersion = 1;
 static constexpr std::array<std::uint8_t, 4> kRuntimeNodeCacheMagic = {'O', 'O', 'N', '1'};
+static constexpr std::string_view kRuntimeSnapshotPayloadContentType = "application/octet-stream";
+
+provenance::RunOutcome outcome_from_result(const ExecutionResult& result) noexcept {
+    if (result.failed > 0) return provenance::RunOutcome::kFailed;
+    if (result.cancelled > 0) return provenance::RunOutcome::kCancelled;
+    if (result.all_succeeded) return provenance::RunOutcome::kSucceeded;
+    return provenance::RunOutcome::kUnknown;
+}
+
+std::string payload_digest_hex(const RunContext::DataPayload& payload) {
+    cache::FingerprintBuilder builder;
+    builder.feed_param("payload.size", static_cast<std::int64_t>(payload.size()));
+    if (!payload.empty()) {
+        builder.feed_binary_blob(payload.data(), payload.size());
+    }
+    return builder.finalize().digest.to_hex();
+}
+
+void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
+                                    RunContext& ctx,
+                                    provenance::RunSnapshot& snapshot) {
+    for (const auto& node : plan.nodes) {
+        for (const auto& binding : ctx.data_input_bindings(node.node_id)) {
+            if (!ctx.has_data(binding.source_node_id, binding.source_pin_id,
+                              binding.schema_id, binding.source_type_id)) {
+                continue;
+            }
+            const auto payload = ctx.get_data(binding.source_node_id, binding.source_pin_id,
+                                              binding.schema_id, binding.source_type_id);
+            provenance::InputDigest digest;
+            digest.id = node.node_id + "." + binding.target_pin_id;
+            digest.node_id = node.node_id;
+            digest.pin_id = binding.target_pin_id;
+            digest.digest = payload_digest_hex(payload);
+            digest.content_type = std::string(kRuntimeSnapshotPayloadContentType);
+            digest.schema_id = binding.schema_id;
+            digest.size_bytes = static_cast<std::uint64_t>(payload.size());
+            snapshot.inputs.push_back(std::move(digest));
+        }
+
+        for (const auto& output : node.outputs) {
+            if (!ctx.has_data(node.node_id, output.pin_id, output.schema_id, output.type_id)) {
+                continue;
+            }
+            const auto payload = ctx.get_data(node.node_id, output.pin_id,
+                                              output.schema_id, output.type_id);
+            provenance::OutputDigest digest;
+            digest.id = node.node_id + "." + output.pin_id;
+            digest.node_id = node.node_id;
+            digest.pin_id = output.pin_id;
+            digest.digest = payload_digest_hex(payload);
+            digest.content_type = std::string(kRuntimeSnapshotPayloadContentType);
+            digest.schema_id = output.schema_id;
+            digest.size_bytes = static_cast<std::uint64_t>(payload.size());
+            snapshot.outputs.push_back(std::move(digest));
+        }
+    }
+}
+
+void emit_snapshot_write_diagnostic(RunContext& ctx, const Status& status) {
+    if (status.ok()) return;
+    diagnostics::Diagnostic diagnostic;
+    diagnostic.severity = diagnostics::Severity::kWarning;
+    diagnostic.code = "OO-RUNTIME-SNAPSHOT-WRITE-001";
+    diagnostic.message = status.message();
+    diagnostic.run_id = ctx.run_id();
+    diagnostic.field_path = status.field_path().empty() ? "run_snapshot_path" : status.field_path();
+    diagnostic.suggestion = "Fix the RunSnapshot output path; Runtime result is preserved.";
+    ctx.diagnostic_sink().emit(std::move(diagnostic));
+}
+
+class RuntimeSnapshotSession {
+public:
+    RuntimeSnapshotSession(RunContext& ctx, const compiler::ExecutionPlan& plan)
+        : ctx_(ctx)
+        , plan_(plan)
+        , enabled_(ctx.run_snapshot_enabled()) {
+        if (!enabled_) return;
+
+        original_sink_ = ctx_.event_sink();
+        builder_ = std::make_unique<provenance::RunSnapshotBuilder>(
+            ctx_.run_id(), plan_.graph_id, plan_.id);
+        builder_->set_workflow_name(ctx_.workflow_name());
+        ctx_.set_event_sink([this](const ExecutionEvent& event) {
+            if (builder_) builder_->record_event(event);
+            if (original_sink_) original_sink_(event);
+        });
+    }
+
+    RuntimeSnapshotSession(const RuntimeSnapshotSession&) = delete;
+    RuntimeSnapshotSession& operator=(const RuntimeSnapshotSession&) = delete;
+
+    ~RuntimeSnapshotSession() {
+        if (enabled_) {
+            ctx_.set_event_sink(std::move(original_sink_));
+        }
+    }
+
+    void write(const ExecutionResult& result) {
+        if (!enabled_ || !builder_) return;
+
+        builder_->record_diagnostics(ctx_.diagnostic_sink());
+        auto snapshot = builder_->finish(outcome_from_result(result));
+        snapshot.metadata.workflow_name = ctx_.workflow_name();
+        snapshot.attributes["plan_version"] = std::to_string(plan_.version);
+        auto plan_fingerprint = cache::fingerprint_execution_plan(plan_);
+        if (plan_fingerprint.ok()) {
+            snapshot.attributes["plan_digest"] = plan_fingerprint.value().to_hex();
+        } else {
+            const auto status = plan_fingerprint.status();
+            snapshot.attributes["plan_digest_error"] = status.message();
+        }
+        append_runtime_payload_digests(plan_, ctx_, snapshot);
+
+        provenance::ProvenanceWriter writer;
+        auto status = writer.write_json(snapshot, ctx_.run_snapshot_path());
+        ctx_.set_last_run_snapshot_status(status);
+        emit_snapshot_write_diagnostic(ctx_, status);
+    }
+
+private:
+    RunContext& ctx_;
+    const compiler::ExecutionPlan& plan_;
+    bool enabled_ = false;
+    RunContext::EventSink original_sink_;
+    std::unique_ptr<provenance::RunSnapshotBuilder> builder_;
+};
 
 void emit_runtime_diagnostic(RunContext& ctx,
                              std::string code,
@@ -611,26 +740,40 @@ ExecutionResult DAGExecutor::execute(
     const compiler::ExecutionPlan& plan,
     RunContext& ctx)
 {
+    RuntimeSnapshotSession snapshot_session(ctx, plan);
+    auto reject = [&](std::string code,
+                      std::string message,
+                      std::string node_id = {},
+                      std::string pin_id = {},
+                      std::string field_path = {},
+                      std::string suggestion = {}) {
+        auto result = reject_plan(ctx, plan, std::move(code), std::move(message),
+                                  std::move(node_id), std::move(pin_id),
+                                  std::move(field_path), std::move(suggestion));
+        snapshot_session.write(result);
+        return result;
+    };
+
     if (plan.nodes.empty()) {
-        return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-001", "ExecutionPlan has no nodes",
-                           {}, {}, "nodes", "Compile a non-empty graph before runtime execution.");
+        return reject("OO-RUNTIME-PLAN-001", "ExecutionPlan has no nodes",
+                      {}, {}, "nodes", "Compile a non-empty graph before runtime execution.");
     }
     if (plan.topological_order.empty()) {
-        return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-002", "ExecutionPlan missing topological_order",
-                           {}, {}, "topological_order", "Run GraphCompiler and preserve topological_order.");
+        return reject("OO-RUNTIME-PLAN-002", "ExecutionPlan missing topological_order",
+                      {}, {}, "topological_order", "Run GraphCompiler and preserve topological_order.");
     }
 
     std::unordered_map<std::string, const compiler::PlanNode*> nodes;
     nodes.reserve(plan.nodes.size());
     for (const auto& node : plan.nodes) {
         if (node.node_id.empty()) {
-            return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-003", "ExecutionPlan node has empty node_id",
-                               {}, {}, "nodes[].node_id", "Every PlanNode must keep its graph node_id.");
+            return reject("OO-RUNTIME-PLAN-003", "ExecutionPlan node has empty node_id",
+                          {}, {}, "nodes[].node_id", "Every PlanNode must keep its graph node_id.");
         }
         auto inserted = nodes.emplace(node.node_id, &node);
         if (!inserted.second) {
-            return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-004", "ExecutionPlan has duplicate node_id",
-                               node.node_id, {}, "nodes[].node_id", "Ensure GraphCompiler emits unique node ids.");
+            return reject("OO-RUNTIME-PLAN-004", "ExecutionPlan has duplicate node_id",
+                          node.node_id, {}, "nodes[].node_id", "Ensure GraphCompiler emits unique node ids.");
         }
     }
 
@@ -641,22 +784,22 @@ ExecutionResult DAGExecutor::execute(
     for (std::size_t index = 0; index < plan.topological_order.size(); ++index) {
         const auto& node_id = plan.topological_order[index];
         if (nodes.find(node_id) == nodes.end()) {
-            return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-005",
-                               "topological_order references missing node", node_id, {},
-                               "topological_order", "Regenerate the ExecutionPlan from GraphCompiler.");
+            return reject("OO-RUNTIME-PLAN-005",
+                          "topological_order references missing node", node_id, {},
+                          "topological_order", "Regenerate the ExecutionPlan from GraphCompiler.");
         }
         const auto inserted = topo_seen.insert(node_id);
         if (!inserted.second) {
-            return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-010",
-                               "topological_order contains duplicate node", node_id, {},
-                               "topological_order", "Ensure every PlanNode appears exactly once in topological_order.");
+            return reject("OO-RUNTIME-PLAN-010",
+                          "topological_order contains duplicate node", node_id, {},
+                          "topological_order", "Ensure every PlanNode appears exactly once in topological_order.");
         }
         topo_index.emplace(node_id, index);
     }
     if (topo_seen.size() != nodes.size()) {
-        return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-006",
-                           "topological_order does not cover every node", {}, {}, "topological_order",
-                           "Ensure every PlanNode appears exactly once in topological_order.");
+        return reject("OO-RUNTIME-PLAN-006",
+                      "topological_order does not cover every node", {}, {}, "topological_order",
+                      "Ensure every PlanNode appears exactly once in topological_order.");
     }
 
     ctx.clear_data_input_bindings();
@@ -666,31 +809,31 @@ ExecutionResult DAGExecutor::execute(
         const auto from_it = nodes.find(edge.from_node_id);
         const auto to_it = nodes.find(edge.to_node_id);
         if (from_it == nodes.end() || to_it == nodes.end()) {
-            return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-007",
-                               "ExecutionPlan edge references missing node",
-                               to_it == nodes.end() ? edge.to_node_id : edge.from_node_id,
-                               {}, "edges[].node_id", "Regenerate the ExecutionPlan from GraphCompiler.");
+            return reject("OO-RUNTIME-PLAN-007",
+                          "ExecutionPlan edge references missing node",
+                          to_it == nodes.end() ? edge.to_node_id : edge.from_node_id,
+                          {}, "edges[].node_id", "Regenerate the ExecutionPlan from GraphCompiler.");
         }
         if (!has_pin(*from_it->second, edge.from_pin_id)) {
-            return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-008",
-                               "ExecutionPlan edge references missing source pin",
-                               edge.from_node_id, edge.from_pin_id, "edges[].from_pin_id",
-                               "Regenerate the ExecutionPlan from GraphCompiler.");
+            return reject("OO-RUNTIME-PLAN-008",
+                          "ExecutionPlan edge references missing source pin",
+                          edge.from_node_id, edge.from_pin_id, "edges[].from_pin_id",
+                          "Regenerate the ExecutionPlan from GraphCompiler.");
         }
         if (!has_pin(*to_it->second, edge.to_pin_id)) {
-            return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-009",
-                               "ExecutionPlan edge references missing target pin",
-                               edge.to_node_id, edge.to_pin_id, "edges[].to_pin_id",
-                               "Regenerate the ExecutionPlan from GraphCompiler.");
+            return reject("OO-RUNTIME-PLAN-009",
+                          "ExecutionPlan edge references missing target pin",
+                          edge.to_node_id, edge.to_pin_id, "edges[].to_pin_id",
+                          "Regenerate the ExecutionPlan from GraphCompiler.");
         }
         if (edge.kind == blueprint::EdgeKind::kData) {
             const auto from_order = topo_index.at(edge.from_node_id);
             const auto to_order = topo_index.at(edge.to_node_id);
             if (from_order >= to_order) {
-                return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-011",
-                                   "ExecutionPlan data edge violates topological_order",
-                                   edge.to_node_id, edge.to_pin_id, "topological_order",
-                                   "Regenerate the ExecutionPlan so every data edge source appears before its target.");
+                return reject("OO-RUNTIME-PLAN-011",
+                              "ExecutionPlan data edge violates topological_order",
+                              edge.to_node_id, edge.to_pin_id, "topological_order",
+                              "Regenerate the ExecutionPlan so every data edge source appears before its target.");
             }
             dependencies[edge.to_node_id].push_back(edge.from_node_id);
             DataInputBinding binding;
@@ -966,6 +1109,7 @@ ExecutionResult DAGExecutor::execute(
 
     emit(ExecutionEvent::Type::kRunCompleted, 0);
     ctx.logger().info("ExecutionPlan 执行完成: " + plan.id);
+    snapshot_session.write(result);
     return result;
 }
 
