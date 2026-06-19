@@ -4,18 +4,30 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <string>
+#include <utility>
+
 using namespace openocean::schema;
 
 namespace {
+
+Field field(std::string name, FieldType type, bool required, std::string unit = {}) {
+    Field f;
+    f.name = std::move(name);
+    f.type = type;
+    f.required = required;
+    f.unit = std::move(unit);
+    return f;
+}
 
 Schema source_schema() {
     Schema schema;
     schema.name = "SourceState";
     schema.version = 1;
     schema.description = "Minimal source contract";
-    schema.fields.push_back(Field{.name = "source_id", .type = FieldType::kString, .required = true});
-    schema.fields.push_back(Field{.name = "active", .type = FieldType::kBool, .required = true});
-    schema.fields.push_back(Field{.name = "source_level_db", .type = FieldType::kFloat64, .required = true, .unit = "dB"});
+    schema.fields.push_back(field("source_id", FieldType::kString, true));
+    schema.fields.push_back(field("active", FieldType::kBool, true));
+    schema.fields.push_back(field("source_level_db", FieldType::kFloat64, true, "dB"));
     return schema;
 }
 
@@ -82,8 +94,8 @@ TEST_CASE("SchemaRegistry: rejects duplicate names", "[unit][schema]") {
 
 TEST_CASE("SchemaValidator: rejects invalid schema shape", "[unit][schema]") {
     Schema invalid;
-    invalid.fields.push_back(Field{.name = "dup", .type = FieldType::kString, .required = true});
-    invalid.fields.push_back(Field{.name = "dup", .type = FieldType::kFloat64, .required = true});
+    invalid.fields.push_back(field("dup", FieldType::kString, true));
+    invalid.fields.push_back(field("dup", FieldType::kFloat64, true));
 
     SchemaValidator validator;
     auto result = validator.validate_schema(invalid);

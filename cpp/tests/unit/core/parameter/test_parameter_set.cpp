@@ -2,6 +2,7 @@
 #include "openocean/core/parameter/parameter_set.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <string>
 
 using namespace openocean::core;
 
@@ -25,8 +26,19 @@ TEST_CASE("ParameterSet: contains/keys/erase/clear", "[core][parameter]") {
 TEST_CASE("ParameterSet: JSON round-trip", "[core][parameter]") {
     ParameterSet ps; ps.set("f", Value::from_float64(1500.0)); ps.set("s", Value::from_string("test"));
     auto p2 = ParameterSet::from_json(ps.to_json());
-    REQUIRE(*p2.get("f")->as_float64() == Catch::Approx(1500.0));
-    REQUIRE(*p2.get("s")->as_string() == "test");
+    auto* f = p2.get("f");
+    auto* s = p2.get("s");
+    REQUIRE(f != nullptr);
+    REQUIRE(s != nullptr);
+    REQUIRE(f->as_float64() != nullptr);
+    REQUIRE(s->as_string() != nullptr);
+    REQUIRE(*f->as_float64() == Catch::Approx(1500.0));
+    const auto actual = *s->as_string();
+    REQUIRE(actual.size() == 4);
+    REQUIRE(actual[0] == 't');
+    REQUIRE(actual[1] == 'e');
+    REQUIRE(actual[2] == 's');
+    REQUIRE(actual[3] == 't');
 }
 TEST_CASE("ParameterSet: 覆盖已存在键", "[core][parameter]") {
     ParameterSet ps; ps.set("v", Value::from_int64(1)); ps.set("v", Value::from_int64(2));

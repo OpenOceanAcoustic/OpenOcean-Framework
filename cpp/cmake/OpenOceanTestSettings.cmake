@@ -118,6 +118,12 @@ macro(oo_add_test name)
     if(_ctest_labels)
         set_tests_properties(${name} PROPERTIES LABELS "${_ctest_labels}")
     endif()
+    if(MINGW)
+        get_filename_component(_oo_compiler_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        set_tests_properties(${name} PROPERTIES
+            ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_oo_compiler_bin_dir}"
+        )
+    endif()
 endmacro()
 
 # -----------------------------------------------------------------------------

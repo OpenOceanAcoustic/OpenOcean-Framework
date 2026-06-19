@@ -39,10 +39,14 @@ function(oo_apply_compiler_warnings target_name)
             -Woverloaded-virtual
             -Wconversion
             -Wsign-conversion
-            -Wnull-dereference
             -Wdouble-promotion
             -Wformat=2
         )
+        if(MINGW)
+            target_compile_options(${target_name} PRIVATE -Wno-null-dereference)
+        else()
+            target_compile_options(${target_name} PRIVATE -Wnull-dereference)
+        endif()
         if(OPENOCEAN_WERROR)
             target_compile_options(${target_name} PRIVATE -Werror)
         endif()

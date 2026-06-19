@@ -4,12 +4,12 @@
     {
       "name": "gcc-debug",
       "displayName": "GCC Debug",
-      "generator": "Unix Makefiles",
+      "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
-        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_WERROR": "ON"
       }
@@ -17,12 +17,12 @@
     {
       "name": "gcc-release",
       "displayName": "GCC Release",
-      "generator": "Unix Makefiles",
+      "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
-        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_WERROR": "ON"
       }
@@ -30,12 +30,12 @@
     {
       "name": "gcc-ci",
       "displayName": "GCC CI (Release + Werror + CompileDB)",
-      "generator": "Unix Makefiles",
+      "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-ci",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
-        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_WERROR": "ON"
@@ -44,12 +44,12 @@
     {
       "name": "gcc-asan",
       "displayName": "GCC Debug + AddressSanitizer",
-      "generator": "Unix Makefiles",
+      "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-asan",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
-        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_ENABLE_ASAN": "ON",
         "OPENOCEAN_WERROR": "ON"
@@ -58,12 +58,12 @@
     {
       "name": "gcc-ubsan",
       "displayName": "GCC Debug + UndefinedBehaviorSanitizer",
-      "generator": "Unix Makefiles",
+      "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-ubsan",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
-        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_ENABLE_UBSAN": "ON",
         "OPENOCEAN_WERROR": "ON"
@@ -72,12 +72,12 @@
     {
       "name": "gcc-coverage",
       "displayName": "GCC Debug + Coverage",
-      "generator": "Unix Makefiles",
+      "generator": "MinGW Makefiles",
       "binaryDir": "${sourceDir}/build/gcc-coverage",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "$env{OO_C_COMPILER}",
-        "CMAKE_CXX_COMPILER": "$env{OO_CXX_COMPILER}",
+        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_ENABLE_COVERAGE": "ON",
         "OPENOCEAN_WERROR": "OFF"

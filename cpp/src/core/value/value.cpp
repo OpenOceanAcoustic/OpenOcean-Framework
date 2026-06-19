@@ -33,9 +33,9 @@ std::string JsonValueSerializer::serialize(const Value& v) const {
         return s;
     }
     case ValueType::kString:{std::string o="\"";for(char c:*v.as_string()){switch(c){case'"':o+="\\\"";break;case'\\':o+="\\\\";break;case'\n':o+="\\n";break;default:o+=c;}}o+="\"";return o;}
-    case ValueType::kFloat64Array:{std::ostringstream o;o<<"[";auto&a=*v.as_float64_array();for(std::size_t i=0;i<a.size();++i){if(i)o<<",";if(std::isnan(a[i]))o<<"null";else o<<a[i];}o<<"]";return o.str();}
-    case ValueType::kInt64Array:{std::ostringstream o;o<<"[";auto&a=*v.as_int64_array();for(std::size_t i=0;i<a.size();++i){if(i)o<<",";o<<a[i];}o<<"]";return o.str();}
-    case ValueType::kStringArray:{std::ostringstream o;o<<"[";auto&a=*v.as_string_array();for(std::size_t i=0;i<a.size();++i){if(i)o<<",";o<<"\""<<a[i]<<"\"";}o<<"]";return o.str();}
+    case ValueType::kFloat64Array:{auto* p=v.as_float64_array();if(p==nullptr)return"null";std::ostringstream o;o<<"[";auto&a=*p;for(std::size_t i=0;i<a.size();++i){if(i)o<<",";if(std::isnan(a[i]))o<<"null";else o<<a[i];}o<<"]";return o.str();}
+    case ValueType::kInt64Array:{auto* p=v.as_int64_array();if(p==nullptr)return"null";std::ostringstream o;o<<"[";auto&a=*p;for(std::size_t i=0;i<a.size();++i){if(i)o<<",";o<<a[i];}o<<"]";return o.str();}
+    case ValueType::kStringArray:{auto* p=v.as_string_array();if(p==nullptr)return"null";std::ostringstream o;o<<"[";auto&a=*p;for(std::size_t i=0;i<a.size();++i){if(i)o<<",";o<<"\""<<a[i]<<"\"";}o<<"]";return o.str();}
     } return "null";
 }
 Result<Value> JsonValueSerializer::deserialize(std::string_view data) const { DefaultValueFactory f(policy_); return f.from_json(data); }
