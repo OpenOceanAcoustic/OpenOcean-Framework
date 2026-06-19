@@ -2,6 +2,7 @@
 /// @brief M06 Runtime tests for executing M05 ExecutionPlan v0.
 
 #include "openocean/compiler/execution_plan.hpp"
+#include "openocean/compiler/graph_compiler.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 
@@ -9,9 +10,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace openocean;
@@ -26,6 +29,212 @@ PlanPinContract pin(std::string id, std::string schema, std::string type) {
     p.schema_id = std::move(schema);
     p.type_id = std::move(type);
     return p;
+}
+
+blueprint::Pin graph_input_pin(std::string id, std::string schema_id, std::string type_id) {
+    blueprint::Pin pin;
+    pin.id = std::move(id);
+    pin.display_name = pin.id;
+    pin.direction = blueprint::PinDirection::kInput;
+    pin.kind = blueprint::PinKind::kData;
+    pin.schema_id = std::move(schema_id);
+    pin.type_id = std::move(type_id);
+    return pin;
+}
+
+blueprint::Pin graph_output_pin(std::string id, std::string schema_id, std::string type_id) {
+    blueprint::Pin pin;
+    pin.id = std::move(id);
+    pin.display_name = pin.id;
+    pin.direction = blueprint::PinDirection::kOutput;
+    pin.kind = blueprint::PinKind::kData;
+    pin.schema_id = std::move(schema_id);
+    pin.type_id = std::move(type_id);
+    return pin;
+}
+
+blueprint::Node graph_node(std::string id, std::string manifest_node_id) {
+    blueprint::Node node;
+    node.id = std::move(id);
+    node.manifest_node_id = std::move(manifest_node_id);
+    node.display_name = node.manifest_node_id;
+    node.plugin_id = "openocean.mock.sonar";
+    node.contract_version = 1;
+    return node;
+}
+
+blueprint::Edge graph_edge(std::string id,
+                           std::string from_node_id,
+                           std::string from_pin_id,
+                           std::string to_node_id,
+                           std::string to_pin_id) {
+    blueprint::Edge edge;
+    edge.id = std::move(id);
+    edge.from_node_id = std::move(from_node_id);
+    edge.from_pin_id = std::move(from_pin_id);
+    edge.to_node_id = std::move(to_node_id);
+    edge.to_pin_id = std::move(to_pin_id);
+    return edge;
+}
+
+types::PinType pin_type(std::string id,
+                        std::string schema_id,
+                        core::DomainRole role,
+                        core::Capability provided = core::Capability::kNone,
+                        core::Capability required = core::Capability::kNone) {
+    types::PinType type;
+    type.id = std::move(id);
+    type.schema_id = std::move(schema_id);
+    type.contract_version = 1;
+    type.role = role;
+    type.provided_capabilities = provided;
+    type.required_capabilities = required;
+    type.coordinate_frame = "ENU";
+    return type;
+}
+
+types::TypeRegistry sonar_type_registry() {
+    types::TypeRegistry registry;
+    auto add = [&](types::PinType type) {
+        auto result = registry.register_type(std::move(type));
+        REQUIRE(result.ok());
+    };
+
+    add(pin_type("acoustics.SourceState", "SourceState", core::DomainRole::kSource));
+    add(pin_type("acoustics.EnvironmentState", "EnvironmentState", core::DomainRole::kEnvironment));
+
+    auto impulse = pin_type("acoustics.PropagationProduct.impulse_response",
+                            "PropagationProduct",
+                            core::DomainRole::kPropagation,
+                            core::Capability::kArrivals | core::Capability::kImpulseResponse |
+                                core::Capability::kCoherentPressure | core::Capability::kTransmissionLoss);
+    impulse.propagation_product = types::PropagationProductType::kImpulseResponse;
+    impulse.coherence = types::CoherenceMode::kCoherent;
+    add(std::move(impulse));
+
+    auto synth_prop = pin_type("synthesis.PropagationProduct.requires_impulse_response",
+                               "PropagationProduct",
+                               core::DomainRole::kSynthesis,
+                               core::Capability::kNone,
+                               core::Capability::kImpulseResponse);
+    synth_prop.propagation_product = types::PropagationProductType::kImpulseResponse;
+    synth_prop.coherence = types::CoherenceMode::kCoherent;
+    add(std::move(synth_prop));
+
+    add(pin_type("acoustics.NoiseField.ambient", "NoiseField", core::DomainRole::kNoise,
+                 core::Capability::kNoiseField));
+    add(pin_type("synthesis.NoiseField.required", "NoiseField", core::DomainRole::kSynthesis,
+                 core::Capability::kNone, core::Capability::kNoiseField));
+    add(pin_type("acoustics.ReverberationField.boundary", "ReverberationField",
+                 core::DomainRole::kReverberation, core::Capability::kReverberationField));
+    add(pin_type("synthesis.ReverberationField.required", "ReverberationField",
+                 core::DomainRole::kSynthesis, core::Capability::kNone,
+                 core::Capability::kReverberationField));
+    add(pin_type("acoustics.ReceiverState", "ReceiverState", core::DomainRole::kReceiver));
+    add(pin_type("synthesis.ReceiverState.required", "ReceiverState", core::DomainRole::kSynthesis));
+
+    auto array = pin_type("signal.ArrayTimeSeries", "ArrayTimeSeries", core::DomainRole::kSynthesis,
+                          core::Capability::kArrayTimeSeries);
+    array.has_signal_domain = true;
+    array.signal_domain = core::SignalDomain::kTimeDomain;
+    array.sampling.sample_rate_hz = 48000.0;
+    add(std::move(array));
+
+    auto processing_array = pin_type("processing.ArrayTimeSeries.required", "ArrayTimeSeries",
+                                     core::DomainRole::kProcessing, core::Capability::kNone,
+                                     core::Capability::kArrayTimeSeries);
+    processing_array.has_signal_domain = true;
+    processing_array.signal_domain = core::SignalDomain::kTimeDomain;
+    processing_array.sampling.sample_rate_hz = 48000.0;
+    add(std::move(processing_array));
+
+    add(pin_type("signal.ProcessingResult.doa", "ProcessingResult", core::DomainRole::kProcessing,
+                 core::Capability::kDOAEstimate));
+    add(pin_type("sink.ProcessingResult.required", "ProcessingResult", core::DomainRole::kDataSink,
+                 core::Capability::kNone, core::Capability::kDOAEstimate));
+    return registry;
+}
+
+blueprint::Graph full_sonar_graph() {
+    blueprint::Graph graph;
+    graph.id = "passive_sonar_minimal_chain";
+    graph.metadata.name = "Passive sonar minimal chain";
+    graph.metadata.version = 1;
+
+    auto source = graph_node("manual_source", "ManualSource");
+    source.adapter_id = "source_csv_adapter";
+    source.dataset_mapping_id = "source_csv_mapping_v1";
+    source.input_mode = "offline_file";
+    source.outputs.push_back(graph_output_pin("source", "SourceState", "acoustics.SourceState"));
+
+    auto environment = graph_node("static_environment", "StaticEnvironment");
+    environment.outputs.push_back(graph_output_pin("environment", "EnvironmentState",
+                                                   "acoustics.EnvironmentState"));
+
+    auto propagation = graph_node("ray_propagation", "RayPropagationMock");
+    propagation.inputs.push_back(graph_input_pin("source", "SourceState", "acoustics.SourceState"));
+    propagation.inputs.push_back(graph_input_pin("environment", "EnvironmentState",
+                                                 "acoustics.EnvironmentState"));
+    propagation.outputs.push_back(graph_output_pin("propagation_product", "PropagationProduct",
+                                                   "acoustics.PropagationProduct.impulse_response"));
+
+    auto noise = graph_node("ambient_noise", "AmbientNoiseMock");
+    noise.outputs.push_back(graph_output_pin("noise_field", "NoiseField", "acoustics.NoiseField.ambient"));
+
+    auto reverberation = graph_node("boundary_reverberation", "BoundaryReverberationMock");
+    reverberation.outputs.push_back(graph_output_pin("reverberation_field", "ReverberationField",
+                                                     "acoustics.ReverberationField.boundary"));
+
+    auto receiver = graph_node("towed_array_receiver", "TowedArrayReceiver");
+    receiver.outputs.push_back(graph_output_pin("receiver", "ReceiverState", "acoustics.ReceiverState"));
+
+    auto synthesis = graph_node("time_domain_synthesizer", "TimeDomainImpulseSynthesizer");
+    synthesis.inputs.push_back(graph_input_pin("propagation_product", "PropagationProduct",
+                                               "synthesis.PropagationProduct.requires_impulse_response"));
+    synthesis.inputs.push_back(graph_input_pin("noise_field", "NoiseField", "synthesis.NoiseField.required"));
+    synthesis.inputs.push_back(graph_input_pin("reverberation_field", "ReverberationField",
+                                               "synthesis.ReverberationField.required"));
+    synthesis.inputs.push_back(graph_input_pin("receiver", "ReceiverState", "synthesis.ReceiverState.required"));
+    synthesis.outputs.push_back(graph_output_pin("array_timeseries", "ArrayTimeSeries", "signal.ArrayTimeSeries"));
+
+    auto beamformer = graph_node("beamformer", "Beamformer");
+    beamformer.inputs.push_back(graph_input_pin("array_timeseries", "ArrayTimeSeries",
+                                                "processing.ArrayTimeSeries.required"));
+    beamformer.outputs.push_back(graph_output_pin("doa_estimate", "ProcessingResult",
+                                                  "signal.ProcessingResult.doa"));
+
+    auto writer = graph_node("result_writer", "ResultWriter");
+    writer.inputs.push_back(graph_input_pin("processing_result", "ProcessingResult",
+                                            "sink.ProcessingResult.required"));
+
+    REQUIRE(graph.add_node(std::move(source)));
+    REQUIRE(graph.add_node(std::move(environment)));
+    REQUIRE(graph.add_node(std::move(propagation)));
+    REQUIRE(graph.add_node(std::move(noise)));
+    REQUIRE(graph.add_node(std::move(reverberation)));
+    REQUIRE(graph.add_node(std::move(receiver)));
+    REQUIRE(graph.add_node(std::move(synthesis)));
+    REQUIRE(graph.add_node(std::move(beamformer)));
+    REQUIRE(graph.add_node(std::move(writer)));
+
+    REQUIRE(graph.add_edge(graph_edge("e_source_to_prop", "manual_source", "source",
+                                      "ray_propagation", "source")));
+    REQUIRE(graph.add_edge(graph_edge("e_env_to_prop", "static_environment", "environment",
+                                      "ray_propagation", "environment")));
+    REQUIRE(graph.add_edge(graph_edge("e_prop_to_synth", "ray_propagation", "propagation_product",
+                                      "time_domain_synthesizer", "propagation_product")));
+    REQUIRE(graph.add_edge(graph_edge("e_noise_to_synth", "ambient_noise", "noise_field",
+                                      "time_domain_synthesizer", "noise_field")));
+    REQUIRE(graph.add_edge(graph_edge("e_reverb_to_synth", "boundary_reverberation",
+                                      "reverberation_field", "time_domain_synthesizer",
+                                      "reverberation_field")));
+    REQUIRE(graph.add_edge(graph_edge("e_receiver_to_synth", "towed_array_receiver", "receiver",
+                                      "time_domain_synthesizer", "receiver")));
+    REQUIRE(graph.add_edge(graph_edge("e_synth_to_beamformer", "time_domain_synthesizer",
+                                      "array_timeseries", "beamformer", "array_timeseries")));
+    REQUIRE(graph.add_edge(graph_edge("e_beamformer_to_writer", "beamformer", "doa_estimate",
+                                      "result_writer", "processing_result")));
+    return graph;
 }
 
 PlanNode node(std::string id, std::string manifest_id) {
@@ -83,6 +292,22 @@ ExecutionPlan linear_plan() {
     return plan;
 }
 
+ExecutionPlan independent_sources_plan() {
+    ExecutionPlan plan;
+    plan.id = "plan-independent-sources";
+    plan.graph_id = "graph-parallel-runtime";
+
+    auto left = node("source_left", "ManualSource");
+    left.outputs.push_back(pin("source", "SourceState", "acoustics.SourceState"));
+
+    auto right = node("source_right", "ManualSource");
+    right.outputs.push_back(pin("source", "SourceState", "acoustics.SourceState"));
+
+    plan.nodes = {left, right};
+    plan.topological_order = {"source_left", "source_right"};
+    return plan;
+}
+
 bool has_event(const std::vector<ExecutionEvent>& events,
                ExecutionEvent::Type type,
                std::string_view node_id) {
@@ -91,7 +316,120 @@ bool has_event(const std::vector<ExecutionEvent>& events,
     });
 }
 
+const ExecutionEvent* find_event(const std::vector<ExecutionEvent>& events,
+                                 ExecutionEvent::Type type,
+                                 std::string_view node_id) {
+    const auto it = std::find_if(events.begin(), events.end(), [&](const auto& event) {
+        return event.type == type && event.node_id == node_id;
+    });
+    return it == events.end() ? nullptr : &(*it);
+}
+
 }  // namespace
+
+TEST_CASE("DAGExecutor: runs GraphCompiler passive-sonar plan end to end", "[runtime][unit]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto compile_result = compiler.compile(full_sonar_graph());
+    REQUIRE(compile_result.ok());
+    REQUIRE(compile_result.plan.has_value());
+    const auto& plan = *compile_result.plan;
+    REQUIRE(plan.nodes.size() == 9);
+    REQUIRE(plan.edges.size() == 8);
+
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    std::atomic<bool> propagation_saw_inputs{false};
+    std::atomic<bool> synthesis_saw_inputs{false};
+    std::atomic<bool> beamformer_saw_signal{false};
+    std::atomic<bool> writer_saw_result{false};
+
+    REQUIRE(registry.register_executor("ManualSource", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {1});
+    }));
+    REQUIRE(registry.register_executor("StaticEnvironment", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "environment", "EnvironmentState", "acoustics.EnvironmentState", {2});
+    }));
+    REQUIRE(registry.register_executor("AmbientNoiseMock", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "noise_field", "NoiseField", "acoustics.NoiseField.ambient", {3});
+    }));
+    REQUIRE(registry.register_executor("BoundaryReverberationMock", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "reverberation_field", "ReverberationField",
+                     "acoustics.ReverberationField.boundary", {4});
+    }));
+    REQUIRE(registry.register_executor("TowedArrayReceiver", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "receiver", "ReceiverState", "acoustics.ReceiverState", {5});
+    }));
+    REQUIRE(registry.register_executor("RayPropagationMock", [&](const PlanNode& n, RunContext& ctx) {
+        const bool saw_source = ctx.has_data("manual_source", "source", "SourceState", "acoustics.SourceState");
+        const bool saw_environment = ctx.has_data("static_environment", "environment", "EnvironmentState",
+                                                  "acoustics.EnvironmentState");
+        propagation_saw_inputs.store(saw_source && saw_environment, std::memory_order_release);
+        if (!saw_source || !saw_environment) throw std::runtime_error("missing propagation inputs");
+        ctx.put_data(n.node_id, "propagation_product", "PropagationProduct",
+                     "acoustics.PropagationProduct.impulse_response", {6});
+    }));
+    REQUIRE(registry.register_executor("TimeDomainImpulseSynthesizer", [&](const PlanNode& n, RunContext& ctx) {
+        const bool saw_propagation = ctx.has_data("ray_propagation", "propagation_product",
+                                                  "PropagationProduct",
+                                                  "acoustics.PropagationProduct.impulse_response");
+        const bool saw_noise = ctx.has_data("ambient_noise", "noise_field", "NoiseField",
+                                            "acoustics.NoiseField.ambient");
+        const bool saw_reverb = ctx.has_data("boundary_reverberation", "reverberation_field",
+                                             "ReverberationField",
+                                             "acoustics.ReverberationField.boundary");
+        const bool saw_receiver = ctx.has_data("towed_array_receiver", "receiver", "ReceiverState",
+                                               "acoustics.ReceiverState");
+        synthesis_saw_inputs.store(saw_propagation && saw_noise && saw_reverb && saw_receiver,
+                                   std::memory_order_release);
+        if (!saw_propagation || !saw_noise || !saw_reverb || !saw_receiver) {
+            throw std::runtime_error("missing synthesis inputs");
+        }
+        ctx.put_data(n.node_id, "array_timeseries", "ArrayTimeSeries", "signal.ArrayTimeSeries", {7});
+    }));
+    REQUIRE(registry.register_executor("Beamformer", [&](const PlanNode& n, RunContext& ctx) {
+        const bool saw_signal = ctx.has_data("time_domain_synthesizer", "array_timeseries",
+                                             "ArrayTimeSeries", "signal.ArrayTimeSeries");
+        beamformer_saw_signal.store(saw_signal, std::memory_order_release);
+        if (!saw_signal) throw std::runtime_error("missing array_timeseries");
+        ctx.put_data(n.node_id, "doa_estimate", "ProcessingResult", "signal.ProcessingResult.doa", {8});
+    }));
+    REQUIRE(registry.register_executor("ResultWriter", [&](const PlanNode&, RunContext& ctx) {
+        const bool saw_result = ctx.has_data("beamformer", "doa_estimate", "ProcessingResult",
+                                             "signal.ProcessingResult.doa");
+        writer_saw_result.store(saw_result, std::memory_order_release);
+        if (!saw_result) throw std::runtime_error("missing processing result");
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    std::vector<ExecutionEvent> events;
+    RunContext ctx("run-compiler-runtime-e2e", "passive-sonar-e2e");
+    ctx.set_event_sink([&](const ExecutionEvent& event) { events.push_back(event); });
+
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.total_tasks == 9);
+    REQUIRE(result.succeeded == 9);
+    REQUIRE(result.failed == 0);
+    REQUIRE(result.cancelled == 0);
+    REQUIRE(result.all_succeeded);
+    REQUIRE(propagation_saw_inputs.load(std::memory_order_acquire));
+    REQUIRE(synthesis_saw_inputs.load(std::memory_order_acquire));
+    REQUIRE(beamformer_saw_signal.load(std::memory_order_acquire));
+    REQUIRE(writer_saw_result.load(std::memory_order_acquire));
+    REQUIRE(has_event(events, ExecutionEvent::Type::kTaskCompleted, "result_writer"));
+    const auto* source_started = find_event(events, ExecutionEvent::Type::kTaskStarted, "manual_source");
+    REQUIRE(source_started != nullptr);
+    REQUIRE(source_started->run_id == "run-compiler-runtime-e2e");
+    REQUIRE(source_started->graph_id == "passive_sonar_minimal_chain");
+    REQUIRE(source_started->plan_id == plan.id);
+    REQUIRE(source_started->manifest_node_id == "ManualSource");
+    REQUIRE(source_started->adapter_id == "source_csv_adapter");
+    REQUIRE(source_started->dataset_mapping_id == "source_csv_mapping_v1");
+    const auto* writer_completed = find_event(events, ExecutionEvent::Type::kTaskCompleted, "result_writer");
+    REQUIRE(writer_completed != nullptr);
+    REQUIRE(writer_completed->schema_id == "ProcessingResult");
+    REQUIRE(writer_completed->type_id == "sink.ProcessingResult.required");
+}
 
 TEST_CASE("DAGExecutor: executes M05 ExecutionPlan with registered executors", "[runtime][unit]") {
     DAGExecutor executor;
@@ -201,6 +539,28 @@ TEST_CASE("DAGExecutor: rejects malformed ExecutionPlan before scheduling", "[ru
         REQUIRE(diagnostics.size() == 1);
         REQUIRE(diagnostics[0].code == "OO-RUNTIME-PLAN-008");
     }
+
+    SECTION("topological order contains duplicate node") {
+        RunContext ctx("run-duplicate-order", "bad");
+        auto plan = linear_plan();
+        plan.topological_order.push_back("beamformer");
+        auto result = executor.execute(plan, ctx);
+        REQUIRE(result.failed == 1);
+        auto diagnostics = ctx.diagnostic_sink().collect_for_node("beamformer");
+        REQUIRE(diagnostics.size() == 1);
+        REQUIRE(diagnostics[0].code == "OO-RUNTIME-PLAN-010");
+    }
+
+    SECTION("data edge source appears after target") {
+        RunContext ctx("run-reversed-order", "bad");
+        auto plan = linear_plan();
+        plan.topological_order = {"time_domain_synthesizer", "manual_source", "beamformer"};
+        auto result = executor.execute(plan, ctx);
+        REQUIRE(result.failed == 1);
+        auto diagnostics = ctx.diagnostic_sink().collect_for_node("time_domain_synthesizer");
+        REQUIRE(diagnostics.size() == 1);
+        REQUIRE(diagnostics[0].code == "OO-RUNTIME-PLAN-011");
+    }
 }
 
 TEST_CASE("DAGExecutor: propagates ExecutionPlan node failure to downstream nodes", "[runtime][unit]") {
@@ -276,6 +636,41 @@ TEST_CASE("DAGExecutor: cancels ExecutionPlan before scheduling executors", "[ru
     REQUIRE(result.cancelled == 3);
     REQUIRE_FALSE(result.all_succeeded);
     REQUIRE(executed.load() == 0);
+}
+
+TEST_CASE("DAGExecutor: serializes EventSink callbacks from parallel ExecutionPlan nodes", "[runtime][unit]") {
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    const bool registered = registry.register_executor("ManualSource", [](const PlanNode&, RunContext&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    });
+    REQUIRE(registered);
+    executor.set_node_executor_registry(&registry);
+
+    std::atomic<int> active_callbacks{0};
+    std::atomic<int> max_active_callbacks{0};
+    std::atomic<int> event_count{0};
+    RunContext ctx("run-event-serialization", "parallel-events");
+    ctx.set_event_sink([&](const ExecutionEvent&) {
+        const int current = active_callbacks.fetch_add(1, std::memory_order_acq_rel) + 1;
+        int previous = max_active_callbacks.load(std::memory_order_acquire);
+        while (current > previous
+               && !max_active_callbacks.compare_exchange_weak(previous, current,
+                                                              std::memory_order_acq_rel)) {
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        event_count.fetch_add(1, std::memory_order_relaxed);
+        active_callbacks.fetch_sub(1, std::memory_order_acq_rel);
+    });
+
+    auto result = executor.execute(independent_sources_plan(), ctx);
+
+    REQUIRE(result.total_tasks == 2);
+    REQUIRE(result.succeeded == 2);
+    REQUIRE(result.failed == 0);
+    REQUIRE(result.all_succeeded);
+    REQUIRE(event_count.load(std::memory_order_acquire) >= 6);
+    REQUIRE(max_active_callbacks.load(std::memory_order_acquire) == 1);
 }
 
 TEST_CASE("NodeExecutorRegistry: rejects duplicate executors and can clear", "[runtime][unit]") {

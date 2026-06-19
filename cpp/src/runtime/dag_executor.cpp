@@ -304,14 +304,23 @@ ExecutionResult DAGExecutor::execute(
     }
 
     std::unordered_set<std::string> topo_seen;
+    std::unordered_map<std::string, std::size_t> topo_index;
     topo_seen.reserve(plan.topological_order.size());
-    for (const auto& node_id : plan.topological_order) {
+    topo_index.reserve(plan.topological_order.size());
+    for (std::size_t index = 0; index < plan.topological_order.size(); ++index) {
+        const auto& node_id = plan.topological_order[index];
         if (nodes.find(node_id) == nodes.end()) {
             return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-005",
                                "topological_order references missing node", node_id, {},
                                "topological_order", "Regenerate the ExecutionPlan from GraphCompiler.");
         }
-        topo_seen.insert(node_id);
+        const auto inserted = topo_seen.insert(node_id);
+        if (!inserted.second) {
+            return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-010",
+                               "topological_order contains duplicate node", node_id, {},
+                               "topological_order", "Ensure every PlanNode appears exactly once in topological_order.");
+        }
+        topo_index.emplace(node_id, index);
     }
     if (topo_seen.size() != nodes.size()) {
         return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-006",
@@ -319,7 +328,9 @@ ExecutionResult DAGExecutor::execute(
                            "Ensure every PlanNode appears exactly once in topological_order.");
     }
 
+    ctx.clear_data_input_bindings();
     std::unordered_map<std::string, std::vector<std::string>> dependencies;
+    std::unordered_map<std::string, std::vector<DataInputBinding>> data_bindings;
     for (const auto& edge : plan.edges) {
         const auto from_it = nodes.find(edge.from_node_id);
         const auto to_it = nodes.find(edge.to_node_id);
@@ -342,8 +353,27 @@ ExecutionResult DAGExecutor::execute(
                                "Regenerate the ExecutionPlan from GraphCompiler.");
         }
         if (edge.kind == blueprint::EdgeKind::kData) {
+            const auto from_order = topo_index.at(edge.from_node_id);
+            const auto to_order = topo_index.at(edge.to_node_id);
+            if (from_order >= to_order) {
+                return reject_plan(ctx, plan, "OO-RUNTIME-PLAN-011",
+                                   "ExecutionPlan data edge violates topological_order",
+                                   edge.to_node_id, edge.to_pin_id, "topological_order",
+                                   "Regenerate the ExecutionPlan so every data edge source appears before its target.");
+            }
             dependencies[edge.to_node_id].push_back(edge.from_node_id);
+            DataInputBinding binding;
+            binding.target_pin_id = edge.to_pin_id;
+            binding.source_node_id = edge.from_node_id;
+            binding.source_pin_id = edge.from_pin_id;
+            binding.schema_id = edge.schema_id;
+            binding.source_type_id = edge.from_type_id;
+            binding.target_type_id = edge.to_type_id;
+            data_bindings[edge.to_node_id].push_back(std::move(binding));
         }
+    }
+    for (auto& entry : data_bindings) {
+        ctx.set_data_input_bindings(entry.first, std::move(entry.second));
     }
 
     ExecutionResult result;
@@ -505,6 +535,16 @@ ExecutionResult DAGExecutor::execute(
         if (batch.empty() && cancel_batch.empty()
             && running.load(std::memory_order_acquire) > 0) {
             scheduler.wait_for_work(10);
+        } else if (batch.empty() && cancel_batch.empty()
+                   && running.load(std::memory_order_acquire) == 0
+                   && !scheduler.all_done()) {
+            const auto stranded = scheduler.pending_count();
+            failed.fetch_add(stranded == 0 ? 1 : stranded, std::memory_order_relaxed);
+            emit_runtime_diagnostic(ctx, "OO-RUNTIME-SCHEDULER-001",
+                                    "Scheduler has pending tasks but no ready or running work",
+                                    {}, {}, "topological_order",
+                                    "Validate ExecutionPlan dependencies before runtime execution.");
+            break;
         }
     }
 

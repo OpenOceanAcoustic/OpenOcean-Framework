@@ -239,6 +239,11 @@ private:
     // 成员变量
     // =========================================================================
 
+    [[nodiscard]] bool has_stealable_cpu_work(std::size_t thief_id) const noexcept;
+    [[nodiscard]] std::size_t discard_queued_tasks();
+    void rollback_pending_submission() noexcept;
+    void notify_idle_if_idle() noexcept;
+
     ThreadPoolOptions options_;
 
     // CPU workers
@@ -253,12 +258,16 @@ private:
     std::size_t global_cpu_count_ = 0;
     std::size_t global_io_count_ = 0;
     mutable std::mutex global_mutex_;
-    std::condition_variable global_cv_;
+    std::condition_variable cpu_cv_;
+    std::condition_variable io_cv_;
     std::condition_variable idle_cv_;
 
     // 控制标志
     std::atomic<bool> stopped_{false};
+    std::atomic<bool> drain_aborted_{false};
     std::atomic<std::size_t> active_count_{0};
+    std::atomic<std::size_t> active_cpu_count_{0};
+    std::atomic<std::size_t> active_io_count_{0};
     std::atomic<std::size_t> pending_count_{0};  ///< 全局队列 + 所有本地队列中未完成的任务数
 
     // 统计

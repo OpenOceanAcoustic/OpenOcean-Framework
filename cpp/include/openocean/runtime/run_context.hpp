@@ -33,6 +33,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // 前向声明
@@ -43,6 +44,15 @@ namespace cache     { class CacheStore; }
 
 namespace openocean {
 namespace runtime {
+
+struct DataInputBinding {
+    std::string target_pin_id;
+    std::string source_node_id;
+    std::string source_pin_id;
+    std::string schema_id;
+    std::string source_type_id;
+    std::string target_type_id;
+};
 
 /// @brief 单次运行的上下文环境。
 class RunContext {
@@ -86,11 +96,22 @@ public:
 
     // -- 事件 --
     [[nodiscard]] const EventSink& event_sink() const noexcept { return event_sink_; }
-    void set_event_sink(EventSink sink) noexcept { event_sink_ = std::move(sink); }
+    void set_event_sink(EventSink sink) noexcept {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        event_sink_ = std::move(sink);
+    }
 
     /// @brief 便捷：发出一个执行事件（如果已设置 event_sink）。
-    void emit_event(const ExecutionEvent& event) const {
-        if (event_sink_) event_sink_(event);
+    ///
+    /// EventSink 由 Runtime 串行调用，避免并行 DAG 分支同时写入 UI/CLI/provenance
+    /// 收集器。sink 异常不会传播回调度线程，否则可能导致任务无法 mark_completed。
+    void emit_event(const ExecutionEvent& event) const noexcept {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        if (!event_sink_) return;
+        try {
+            event_sink_(event);
+        } catch (...) {
+        }
     }
 
     // -- 运行期 canonical 数据通道 --
@@ -107,6 +128,11 @@ public:
                                        const std::string& pin_id,
                                        const std::string& schema_id,
                                        const std::string& type_id) const;
+    void set_data_input_bindings(const std::string& node_id,
+                                 std::vector<DataInputBinding> bindings);
+    [[nodiscard]] std::vector<DataInputBinding> data_input_bindings(
+        const std::string& node_id) const;
+    void clear_data_input_bindings();
 
     // -- M10 cache hook 占位：M06 可用 fake cache 决策验证事件/统计语义 --
     void mark_cached_node(std::string node_id);
@@ -141,6 +167,7 @@ private:
     cache::CacheStore* cache_store_ = nullptr;
 
     // 事件回调
+    mutable std::mutex event_mutex_;
     EventSink event_sink_;
 
     // 取消控制
@@ -148,6 +175,7 @@ private:
 
     mutable std::mutex data_mutex_;
     std::unordered_map<std::string, DataPayload> data_store_;
+    std::unordered_map<std::string, std::vector<DataInputBinding>> input_bindings_;
 
     mutable std::mutex cache_mutex_;
     std::unordered_set<std::string> cached_nodes_;

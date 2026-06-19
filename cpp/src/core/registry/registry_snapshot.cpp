@@ -29,7 +29,7 @@ void PluginOverlay::register_or_replace(RegistryEntry entry) {
 }
 const RegistryEntry* PluginOverlay::find(std::string_view name) const noexcept {
     std::shared_lock lock(mutex_);
-    auto it = entries_.find(name);
+    auto it = entries_.find(std::string(name));
     return (it != entries_.end()) ? &it->second : nullptr;
 }
 std::vector<RegistryEntry> PluginOverlay::snapshot(const BuiltinRegistry& builtin) const {

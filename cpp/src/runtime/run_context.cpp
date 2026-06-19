@@ -78,6 +78,24 @@ RunContext::DataPayload RunContext::get_data(const std::string& node_id,
     return it->second;
 }
 
+void RunContext::set_data_input_bindings(const std::string& node_id,
+                                         std::vector<DataInputBinding> bindings) {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    input_bindings_[node_id] = std::move(bindings);
+}
+
+std::vector<DataInputBinding> RunContext::data_input_bindings(const std::string& node_id) const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    const auto it = input_bindings_.find(node_id);
+    if (it == input_bindings_.end()) return {};
+    return it->second;
+}
+
+void RunContext::clear_data_input_bindings() {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    input_bindings_.clear();
+}
+
 void RunContext::mark_cached_node(std::string node_id) {
     std::lock_guard<std::mutex> lock(cache_mutex_);
     cached_nodes_.insert(std::move(node_id));
