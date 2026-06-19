@@ -3,8 +3,11 @@
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
+#include "openocean/plugin/manifest.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/schema/schema.hpp"
+#include "openocean/types/type_registry.hpp"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -20,6 +23,14 @@
 namespace openocean::command {
 
 using DataPayload = runtime::RunContext::DataPayload;
+
+inline constexpr std::string_view kCommandPluginId = "openocean.command";
+inline constexpr std::string_view kCommandExternalNodeId = "Command.External";
+inline constexpr std::string_view kCommandJsonSchemaId = "CommandJson";
+inline constexpr std::string_view kCommandSpecSchemaId = "CommandSpec";
+inline constexpr std::string_view kCommandJsonTypeId = "command.json";
+inline constexpr std::string_view kCommandInputPinId = "input";
+inline constexpr std::string_view kCommandOutputPinId = "output";
 
 struct CommandSpec {
     std::filesystem::path executable;
@@ -112,6 +123,10 @@ struct CommandRuntimeOptions {
 [[nodiscard]] Status validate_command_spec(const CommandSpec& spec);
 [[nodiscard]] std::string command_spec_to_json(const CommandSpec& spec);
 [[nodiscard]] Result<CommandSpec> command_spec_from_json(std::string_view json_text);
+[[nodiscard]] plugin::PluginManifest command_plugin_manifest();
+[[nodiscard]] std::vector<schema::Schema> command_schemas();
+[[nodiscard]] std::vector<types::PinType> command_pin_types();
+[[nodiscard]] types::TypeRegistry command_type_registry();
 
 void to_json(nlohmann::json& j, const CommandSpec& spec);
 void from_json(const nlohmann::json& j, CommandSpec& spec);

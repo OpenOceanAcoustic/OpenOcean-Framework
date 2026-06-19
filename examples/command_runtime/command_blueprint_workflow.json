@@ -1,0 +1,98 @@
+{
+  "id": "command_runtime_demo",
+  "metadata": {
+    "name": "Command Runtime Demo",
+    "version": 1,
+    "description": "Two Command.External nodes connected through the canonical M08 CommandJson contract.",
+    "ui": {
+      "layout": "react_flow"
+    }
+  },
+  "nodes": [
+    {
+      "id": "source_command",
+      "manifest_node_id": "Command.External",
+      "display_name": "External Command Source",
+      "plugin_id": "openocean.command",
+      "contract_version": 1,
+      "adapter_id": "demo-command-success-v1",
+      "input_mode": "memory",
+      "streaming_mode": "none",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "output",
+          "display_name": "output",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "CommandJson",
+          "contract_version": 1,
+          "type_id": "command.json"
+        }
+      ],
+      "metadata": {
+        "position_x": 80.0,
+        "position_y": 120.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "sink_command",
+      "manifest_node_id": "Command.External",
+      "display_name": "External Command Sink",
+      "plugin_id": "openocean.command",
+      "contract_version": 1,
+      "adapter_id": "demo-command-success-v1",
+      "input_mode": "memory",
+      "streaming_mode": "none",
+      "inputs": [
+        {
+          "id": "input",
+          "display_name": "input",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "CommandJson",
+          "contract_version": 1,
+          "type_id": "command.json"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "display_name": "output",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "CommandJson",
+          "contract_version": 1,
+          "type_id": "command.json"
+        }
+      ],
+      "metadata": {
+        "position_x": 420.0,
+        "position_y": 120.0,
+        "comment": "",
+        "ui": {}
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_source_to_sink",
+      "from_node_id": "source_command",
+      "from_pin_id": "output",
+      "to_node_id": "sink_command",
+      "to_pin_id": "input",
+      "kind": "data"
+    }
+  ],
+  "subgraphs": [
+    {
+      "id": "sg_command_runtime_demo",
+      "display_name": "Command runtime demo",
+      "node_ids": ["source_command", "sink_command"],
+      "edge_ids": ["e_source_to_sink"],
+      "comment": "M08 external command nodes connected by CommandJson."
+    }
+  ]
+}

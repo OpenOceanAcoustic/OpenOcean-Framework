@@ -38,6 +38,44 @@ namespace {
 
 constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 
+[[nodiscard]] std::string owned(std::string_view value) {
+    return std::string(value);
+}
+
+[[nodiscard]] plugin::NodeManifest command_node_manifest() {
+    plugin::NodeManifest manifest;
+    manifest.id = owned(kCommandExternalNodeId);
+    manifest.display_name = "External Command";
+    manifest.domain_role = core::DomainRole::kControl;
+    manifest.parameter_schemas = {owned(kCommandSpecSchemaId)};
+    manifest.input_schemas = {owned(kCommandJsonSchemaId)};
+    manifest.output_schemas = {owned(kCommandJsonSchemaId)};
+    manifest.input_modes = {plugin::InputMode::kMemory, plugin::InputMode::kOfflineFile};
+    manifest.streaming_modes = {plugin::StreamingMode::kNone};
+    return manifest;
+}
+
+[[nodiscard]] schema::Field command_field(std::string name,
+                                          schema::FieldType type,
+                                          bool required,
+                                          std::string description) {
+    schema::Field field;
+    field.name = std::move(name);
+    field.type = type;
+    field.required = required;
+    field.description = std::move(description);
+    return field;
+}
+
+[[nodiscard]] types::PinType command_pin_type() {
+    types::PinType type;
+    type.id = owned(kCommandJsonTypeId);
+    type.schema_id = owned(kCommandJsonSchemaId);
+    type.contract_version = 1;
+    type.role = core::DomainRole::kControl;
+    return type;
+}
+
 [[nodiscard]] Status command_error(ErrorCode code,
                                    std::string message,
                                    std::string field_path,
@@ -360,6 +398,71 @@ void emit_command_diagnostic(runtime::RunContext& context,
 #endif
 
 }  // namespace
+
+plugin::PluginManifest command_plugin_manifest() {
+    plugin::PluginManifest manifest;
+    manifest.plugin_id = owned(kCommandPluginId);
+    manifest.name = "OpenOcean Command Runtime";
+    manifest.version = "0.8.0";
+    manifest.abi_version = "m08";
+    manifest.runtime_requirements = {plugin::RuntimeRequirement{"openocean.runtime", ">=0.8"}};
+    manifest.nodes = {command_node_manifest()};
+    return manifest;
+}
+
+std::vector<schema::Schema> command_schemas() {
+    schema::Schema json_payload;
+    json_payload.name = owned(kCommandJsonSchemaId);
+    json_payload.version = 1;
+    json_payload.description =
+        "Generic JSON payload exchanged between Blueprint nodes and external commands.";
+    json_payload.fields = {
+        command_field("payload",
+                      schema::FieldType::kObject,
+                      false,
+                      "Optional envelope for arbitrary command input or output JSON."),
+    };
+
+    schema::Schema spec;
+    spec.name = owned(kCommandSpecSchemaId);
+    spec.version = 1;
+    spec.description =
+        "External command launch, staging, timeout, output, and cache contract.";
+    spec.fields = {
+        command_field("executable", schema::FieldType::kString, true, "Trusted executable path."),
+        command_field("arguments", schema::FieldType::kArray, false, "Process arguments with staging tokens."),
+        command_field("staging_root", schema::FieldType::kString, false, "Writable staging root directory."),
+        command_field("input_file", schema::FieldType::kString, false, "Relative staged input file name."),
+        command_field("output_file", schema::FieldType::kString, false, "Relative staged output file name."),
+        command_field("output_pin_id", schema::FieldType::kString, false, "Plan output pin that receives JSON."),
+        command_field("cache_identity", schema::FieldType::kString, true, "Stable command contract identity."),
+        command_field("timeout_millis", schema::FieldType::kInt64, false, "Process timeout in milliseconds."),
+        command_field("expected_exit_code", schema::FieldType::kInt64, false, "Expected process exit code."),
+        command_field("max_stdout_bytes", schema::FieldType::kInt64, false, "Maximum captured stdout bytes."),
+        command_field("max_stderr_bytes", schema::FieldType::kInt64, false, "Maximum captured stderr bytes."),
+        command_field("max_output_bytes", schema::FieldType::kInt64, false, "Maximum output payload bytes."),
+        command_field("require_json_input", schema::FieldType::kBool, false, "Require staged input to be JSON."),
+        command_field("require_json_output", schema::FieldType::kBool, false, "Require staged output to be JSON."),
+        command_field("keep_staging_on_failure", schema::FieldType::kBool, false, "Retain staging after failure."),
+        command_field("keep_staging_on_success", schema::FieldType::kBool, false, "Retain staging after success."),
+        command_field("allow_path_traversal", schema::FieldType::kBool, false, "Allow trusted tests to escape staging."),
+    };
+
+    return {json_payload, spec};
+}
+
+std::vector<types::PinType> command_pin_types() {
+    return {command_pin_type()};
+}
+
+types::TypeRegistry command_type_registry() {
+    types::TypeRegistry registry;
+    for (auto type : command_pin_types()) {
+        const auto result = registry.register_type(std::move(type));
+        if (!result.ok()) throw std::logic_error("command PinType registration failed");
+    }
+    return registry;
+}
 
 Status validate_command_spec(const CommandSpec& spec) {
     if (spec.executable.empty()) {

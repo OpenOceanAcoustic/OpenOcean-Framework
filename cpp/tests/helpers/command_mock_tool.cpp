@@ -1,6 +1,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <thread>
 
@@ -39,6 +40,29 @@ int missing_output() {
     return 0;
 }
 
+int malformed_output(const char*, const char* output_path) {
+    std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "cannot open output";
+        return 32;
+    }
+    output << "{not-json";
+    std::cout << "mock command wrote malformed output";
+    return 0;
+}
+
+int large_streams(const char*, const char* output_path) {
+    std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "cannot open output";
+        return 32;
+    }
+    std::cout << std::string(4096, 'o');
+    std::cerr << std::string(4096, 'e');
+    output << "{\"ok\":true}";
+    return 0;
+}
+
 int sleep_for_ms(const char* millis_text) {
     const auto millis = std::stoi(millis_text);
     std::this_thread::sleep_for(std::chrono::milliseconds(millis));
@@ -57,6 +81,8 @@ int main(int argc, char** argv) {
     if (mode == "stderr-success" && argc == 4) return stderr_success(argv[2], argv[3]);
     if (mode == "fail") return fail();
     if (mode == "missing-output") return missing_output();
+    if (mode == "malformed-output" && argc == 4) return malformed_output(argv[2], argv[3]);
+    if (mode == "large-streams" && argc == 4) return large_streams(argv[2], argv[3]);
     if (mode == "sleep" && argc == 3) return sleep_for_ms(argv[2]);
     std::cerr << "bad mode";
     return 3;
