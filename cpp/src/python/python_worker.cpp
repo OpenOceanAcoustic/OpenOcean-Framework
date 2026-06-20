@@ -263,6 +263,136 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     return contract;
 }
 
+[[nodiscard]] PythonEnvironmentSpec effective_environment_spec(const PythonWorkerSpec& spec) {
+    auto environment = spec.environment_spec;
+    if (environment.environment_id.empty()) environment.environment_id = "default";
+    if (!spec.python_executable.empty()) {
+        environment.python_executable = spec.python_executable;
+    }
+    for (const auto& [key, value] : spec.environment) {
+        environment.environment[key] = value;
+    }
+    return environment;
+}
+
+[[nodiscard]] char path_list_separator() noexcept {
+#ifdef _WIN32
+    return ';';
+#else
+    return ':';
+#endif
+}
+
+void hash_text(std::uint64_t& hash, std::string_view text) noexcept {
+    constexpr std::uint64_t kPrime = 1099511628211ULL;
+    for (const char ch : text) {
+        hash ^= static_cast<unsigned char>(ch);
+        hash *= kPrime;
+    }
+    hash ^= 0xFFU;
+    hash *= kPrime;
+}
+
+[[nodiscard]] std::string hex64(std::uint64_t value) {
+    constexpr std::string_view digits = "0123456789abcdef";
+    std::string out(16U, '0');
+    for (std::size_t index = 0; index < out.size(); ++index) {
+        const auto shift = static_cast<unsigned>((out.size() - index - 1U) * 4U);
+        out[index] = digits[(value >> shift) & 0x0FULL];
+    }
+    return out;
+}
+
+[[nodiscard]] std::filesystem::path canonical_existing_path(const std::filesystem::path& path) {
+    std::error_code ec;
+    auto canonical = std::filesystem::canonical(path, ec);
+    if (ec) return normalized_absolute(path);
+    return canonical.lexically_normal();
+}
+
+[[nodiscard]] std::string join_path_entries(
+    const std::vector<std::filesystem::path>& paths) {
+    std::string joined;
+    for (const auto& path : paths) {
+        if (!joined.empty()) joined.push_back(path_list_separator());
+        joined += canonical_existing_path(path).string();
+    }
+    return joined;
+}
+
+void prepend_environment_path(std::unordered_map<std::string, std::string>& environment,
+                              std::string key,
+                              const std::vector<std::filesystem::path>& paths) {
+    if (paths.empty()) return;
+    auto prefix = join_path_entries(paths);
+    if (prefix.empty()) return;
+    const auto it = environment.find(key);
+    if (it != environment.end() && !it->second.empty()) {
+        prefix.push_back(path_list_separator());
+        prefix += it->second;
+    }
+    environment[std::move(key)] = std::move(prefix);
+}
+
+[[nodiscard]] std::string environment_fingerprint(
+    const PythonResolvedEnvironment& environment) {
+    constexpr std::uint64_t kOffset = 14695981039346656037ULL;
+    std::uint64_t hash = kOffset;
+
+    hash_text(hash, "python-env-v1");
+    hash_text(hash, environment.environment_id);
+    hash_text(hash, canonical_existing_path(environment.python_executable).string());
+
+    std::vector<std::pair<std::string, std::string>> entries;
+    entries.reserve(environment.environment.size());
+    for (const auto& entry : environment.environment) entries.push_back(entry);
+    std::sort(entries.begin(), entries.end());
+    for (const auto& [key, value] : entries) {
+        hash_text(hash, key);
+        hash_text(hash, value);
+    }
+
+    return "python-env-v1:" + hex64(hash);
+}
+
+[[nodiscard]] Status validate_environment_map(
+    const std::unordered_map<std::string, std::string>& environment,
+    std::string_view field_path) {
+    for (const auto& [key, value] : environment) {
+        if (key.empty() || contains_nul(key) || contains_nul(value) ||
+            key.find('=') != std::string::npos) {
+            return python_error(ErrorCode::kInvalidArgument,
+                                "Python worker environment entry is invalid",
+                                std::string(field_path) + "." + key,
+                                "Use non-empty environment keys without '=' or embedded NUL bytes.");
+        }
+    }
+    return Status::Ok();
+}
+
+[[nodiscard]] Status validate_environment_path_entries(
+    const std::vector<std::filesystem::path>& entries,
+    std::string_view field_path) {
+    std::error_code ec;
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& path = entries[index];
+        const auto indexed = std::string(field_path) + "." + std::to_string(index);
+        if (path.empty() || path_has_nul(path)) {
+            return python_error(ErrorCode::kInvalidArgument,
+                                "Python environment path entry is invalid",
+                                indexed,
+                                "Use non-empty path entries without embedded NUL bytes.");
+        }
+        if (!std::filesystem::exists(path, ec) || !std::filesystem::is_directory(path, ec)) {
+            return python_error(ErrorCode::kFileNotFound,
+                                "Python environment path entry does not exist",
+                                indexed,
+                                "Provide an existing directory for PATH/PYTHONPATH injection.");
+        }
+    }
+    return Status::Ok();
+}
+
 [[nodiscard]] Status validate_data_ref_basic(const PythonDataRef& ref,
                                              std::string_view field_path) {
     if (ref.schema_id.empty()) {
@@ -448,6 +578,17 @@ void emit_worker_diagnostics(runtime::RunContext& context,
                          binding_it->source_type_id)));
 }
 
+[[nodiscard]] Result<DataPayload> runtime_payload_for_data_ref(const PythonDataRef& ref,
+                                                               std::string_view field_path) {
+    if (ref.encoding == "json") {
+        return Result<DataPayload>::Ok(ref.payload);
+    }
+
+    auto encoded = data_ref_to_json_checked(ref, field_path);
+    if (encoded.is_error()) return Result<DataPayload>::Error(encoded.status());
+    return Result<DataPayload>::Ok(string_to_payload(encoded.value().dump()));
+}
+
 #ifdef _WIN32
 class UniqueHandle {
 public:
@@ -505,8 +646,10 @@ private:
     return result;
 }
 
-[[nodiscard]] std::string build_windows_command_line(const PythonWorkerSpec& spec) {
-    std::string command_line = quote_windows_arg(spec.python_executable.string());
+[[nodiscard]] std::string build_windows_command_line(
+    const std::filesystem::path& python_executable,
+    const PythonWorkerSpec& spec) {
+    std::string command_line = quote_windows_arg(python_executable.string());
     command_line.push_back(' ');
     command_line += quote_windows_arg(spec.worker_script.string());
     for (const auto& arg : spec.arguments) {
@@ -695,6 +838,7 @@ std::vector<schema::Schema> python_schemas() {
         python_field("staging_root", schema::FieldType::kString, false, "Writable staging root directory."),
         python_field("allowed_artifact_roots", schema::FieldType::kArray, false, "Allowed artifact roots."),
         python_field("environment", schema::FieldType::kObject, false, "Worker environment overrides."),
+        python_field("environment_spec", schema::FieldType::kObject, false, "Resolved Python environment contract."),
         python_field("pipe_contract", schema::FieldType::kObject, false, "Explicit stdio pipe transport contract."),
         python_field("protocol_version", schema::FieldType::kString, true, "Protocol version."),
         python_field("output_pin_id", schema::FieldType::kString, false, "Output pin receiving worker result."),
@@ -795,7 +939,19 @@ Status validate_python_pipe_contract(const PythonPipeContract& contract) {
     return Status::Ok();
 }
 
-Status validate_python_worker_spec(const PythonWorkerSpec& spec) {
+Status validate_python_environment_spec(const PythonEnvironmentSpec& spec) {
+    if (spec.environment_id.empty()) {
+        return python_error(ErrorCode::kInvalidArgument,
+                            "Python environment_id is empty",
+                            "environment_spec.environment_id",
+                            "Use a stable environment id for audit and cache identity.");
+    }
+    if (contains_nul(spec.environment_id)) {
+        return python_error(ErrorCode::kInvalidArgument,
+                            "Python environment_id contains a NUL byte",
+                            "environment_spec.environment_id",
+                            "Remove embedded NUL bytes from environment_id.");
+    }
     if (spec.python_executable.empty()) {
         return python_error(ErrorCode::kInvalidArgument,
                             "Python executable is empty",
@@ -808,6 +964,7 @@ Status validate_python_worker_spec(const PythonWorkerSpec& spec) {
                             "python_executable",
                             "Remove embedded NUL bytes from the interpreter path.");
     }
+
     std::error_code ec;
     if (!std::filesystem::exists(spec.python_executable, ec) ||
         !std::filesystem::is_regular_file(spec.python_executable, ec)) {
@@ -816,6 +973,44 @@ Status validate_python_worker_spec(const PythonWorkerSpec& spec) {
                             "python_executable",
                             "Provide an existing Python interpreter file path.");
     }
+
+    auto status = validate_environment_map(spec.environment, "environment_spec.environment");
+    if (!status.ok()) return status;
+    status = validate_environment_path_entries(spec.path_entries,
+                                               "environment_spec.path_entries");
+    if (!status.ok()) return status;
+    return validate_environment_path_entries(spec.python_path_entries,
+                                             "environment_spec.python_path_entries");
+}
+
+Result<PythonResolvedEnvironment> PythonEnvResolver::resolve(
+    const PythonEnvironmentSpec& spec) const {
+    auto status = validate_python_environment_spec(spec);
+    if (!status.ok()) return Result<PythonResolvedEnvironment>::Error(std::move(status));
+
+    PythonResolvedEnvironment resolved;
+    resolved.environment_id = spec.environment_id;
+    resolved.python_executable = canonical_existing_path(spec.python_executable);
+    resolved.environment = spec.environment;
+    prepend_environment_path(resolved.environment, "PATH", spec.path_entries);
+    prepend_environment_path(resolved.environment, "PYTHONPATH", spec.python_path_entries);
+    resolved.fingerprint = environment_fingerprint(resolved);
+    return Result<PythonResolvedEnvironment>::Ok(std::move(resolved));
+}
+
+Result<PythonResolvedEnvironment> PythonEnvResolver::resolve_worker_environment(
+    const PythonWorkerSpec& spec) const {
+    return resolve(effective_environment_spec(spec));
+}
+
+Status validate_python_worker_spec(const PythonWorkerSpec& spec) {
+    auto environment_status = validate_environment_map(spec.environment, "environment");
+    if (!environment_status.ok()) return environment_status;
+
+    auto resolved_environment = PythonEnvResolver{}.resolve_worker_environment(spec);
+    if (resolved_environment.is_error()) return resolved_environment.status();
+
+    std::error_code ec;
     if (spec.worker_script.empty()) {
         return python_error(ErrorCode::kInvalidArgument,
                             "Python worker_script is empty",
@@ -883,15 +1078,6 @@ Status validate_python_worker_spec(const PythonWorkerSpec& spec) {
                                 "Python worker argument contains a NUL byte",
                                 "arguments." + std::to_string(index),
                                 "Remove embedded NUL bytes from worker arguments.");
-        }
-    }
-    for (const auto& [key, value] : spec.environment) {
-        if (key.empty() || contains_nul(key) || contains_nul(value) ||
-            key.find('=') != std::string::npos) {
-            return python_error(ErrorCode::kInvalidArgument,
-                                "Python worker environment entry is invalid",
-                                "environment." + key,
-                                "Use non-empty environment keys without '=' or embedded NUL bytes.");
         }
     }
     if (!spec.allow_path_traversal) {
@@ -1022,7 +1208,50 @@ Status validate_python_data_ref(const PythonDataRef& ref,
                                 "Place artifacts under staging_root or an allowed_artifact_roots entry.");
         }
     }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(candidate, ec) ||
+        !std::filesystem::is_regular_file(candidate, ec)) {
+        return python_error(ErrorCode::kFileNotFound,
+                            "Python artifact file does not exist",
+                            std::string(field_path) + ".path",
+                            "Write the artifact file before returning its DataRef descriptor.");
+    }
     return Status::Ok();
+}
+
+void to_json(nlohmann::json& j, const PythonEnvironmentSpec& spec) {
+    std::vector<std::string> path_entries;
+    path_entries.reserve(spec.path_entries.size());
+    for (const auto& path : spec.path_entries) path_entries.push_back(path.string());
+
+    std::vector<std::string> python_path_entries;
+    python_path_entries.reserve(spec.python_path_entries.size());
+    for (const auto& path : spec.python_path_entries) {
+        python_path_entries.push_back(path.string());
+    }
+
+    j = nlohmann::json{
+        {"environment_id", spec.environment_id},
+        {"python_executable", spec.python_executable.string()},
+        {"environment", spec.environment},
+        {"path_entries", path_entries},
+        {"python_path_entries", python_path_entries},
+    };
+}
+
+void from_json(const nlohmann::json& j, PythonEnvironmentSpec& spec) {
+    spec.environment_id = j.value("environment_id", "default");
+    spec.python_executable = std::filesystem::path(j.value("python_executable", ""));
+    spec.environment = j.value("environment", std::unordered_map<std::string, std::string>{});
+    spec.path_entries.clear();
+    for (const auto& path : j.value("path_entries", std::vector<std::string>{})) {
+        spec.path_entries.emplace_back(path);
+    }
+    spec.python_path_entries.clear();
+    for (const auto& path : j.value("python_path_entries", std::vector<std::string>{})) {
+        spec.python_path_entries.emplace_back(path);
+    }
 }
 
 void to_json(nlohmann::json& j, const PythonWorkerSpec& spec) {
@@ -1037,6 +1266,7 @@ void to_json(nlohmann::json& j, const PythonWorkerSpec& spec) {
         {"staging_root", spec.staging_root.string()},
         {"allowed_artifact_roots", artifact_roots},
         {"environment", spec.environment},
+        {"environment_spec", effective_environment_spec(spec)},
         {"pipe_contract", effective_pipe_contract(spec)},
         {"protocol_version", spec.protocol_version},
         {"output_pin_id", spec.output_pin_id},
@@ -1059,6 +1289,7 @@ void from_json(const nlohmann::json& j, PythonWorkerSpec& spec) {
         spec.allowed_artifact_roots.emplace_back(root);
     }
     spec.environment = j.value("environment", std::unordered_map<std::string, std::string>{});
+    spec.environment_spec = j.value("environment_spec", PythonEnvironmentSpec{});
     spec.pipe_contract = j.value("pipe_contract", PythonPipeContract{});
     spec.protocol_version = j.value("protocol_version", owned(kPythonProtocolVersion));
     spec.output_pin_id = j.value("output_pin_id", owned(kPythonOutputPinId));
@@ -1073,6 +1304,9 @@ void from_json(const nlohmann::json& j, PythonWorkerSpec& spec) {
     }
     if (!j.contains("max_message_bytes") && j.contains("pipe_contract")) {
         spec.max_message_bytes = spec.pipe_contract.max_message_bytes;
+    }
+    if (spec.python_executable.empty() && !spec.environment_spec.python_executable.empty()) {
+        spec.python_executable = spec.environment_spec.python_executable;
     }
     spec.pipe_contract.protocol_version = spec.protocol_version;
     spec.pipe_contract.max_message_bytes = spec.max_message_bytes;
@@ -1319,6 +1553,13 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
         result.status = std::move(status);
         return result;
     }
+    auto resolved_environment_result = PythonEnvResolver{}.resolve_worker_environment(spec);
+    if (resolved_environment_result.is_error()) {
+        result.status = resolved_environment_result.status();
+        return result;
+    }
+    auto resolved_environment = std::move(resolved_environment_result).value();
+
     const auto pipe_contract = effective_pipe_contract(spec);
     auto request_json = python_worker_request_to_json(request);
     if (request_json.is_error()) {
@@ -1393,11 +1634,11 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
     startup_info.hStdError = stderr_write.get();
 
     PROCESS_INFORMATION process_info{};
-    auto command_line = build_windows_command_line(spec);
+    auto command_line = build_windows_command_line(resolved_environment.python_executable, spec);
     std::vector<char> command_buffer(command_line.begin(), command_line.end());
     command_buffer.push_back('\0');
-    auto environment_block = build_windows_environment_block(spec.environment);
-    std::string executable = spec.python_executable.string();
+    auto environment_block = build_windows_environment_block(resolved_environment.environment);
+    std::string executable = resolved_environment.python_executable.string();
     std::string working_directory_text = working_directory.string();
 
     const BOOL created = CreateProcessA(executable.c_str(),
@@ -1509,7 +1750,7 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
 
         std::vector<std::string> owned_args;
         owned_args.reserve(spec.arguments.size() + 2U);
-        owned_args.push_back(spec.python_executable.string());
+        owned_args.push_back(resolved_environment.python_executable.string());
         owned_args.push_back(spec.worker_script.string());
         owned_args.insert(owned_args.end(), spec.arguments.begin(), spec.arguments.end());
         std::vector<char*> argv;
@@ -1517,13 +1758,13 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
         for (auto& arg : owned_args) argv.push_back(arg.data());
         argv.push_back(nullptr);
 
-        auto owned_env = build_posix_environment(spec.environment);
+        auto owned_env = build_posix_environment(resolved_environment.environment);
         std::vector<char*> envp;
         envp.reserve(owned_env.size() + 1U);
         for (auto& entry : owned_env) envp.push_back(entry.data());
         envp.push_back(nullptr);
 
-        ::execve(spec.python_executable.c_str(), argv.data(), envp.data());
+        ::execve(resolved_environment.python_executable.c_str(), argv.data(), envp.data());
         _exit(127);
     }
 
@@ -1738,11 +1979,19 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             throw std::runtime_error(status.message());
         }
 
+        auto runtime_payload = runtime_payload_for_data_ref(output_it->second,
+                                                            "outputs." + spec->output_pin_id);
+        if (runtime_payload.is_error()) {
+            auto status = runtime_payload.status();
+            emit_python_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+
         context.put_data(node.node_id,
                          output->pin_id,
                          output->schema_id,
                          output->type_id,
-                         output_it->second.payload);
+                         std::move(runtime_payload).value());
     };
 
     for (const auto& manifest_id : python_manifest_ids(*executor_options)) {

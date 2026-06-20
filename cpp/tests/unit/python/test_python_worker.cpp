@@ -11,9 +11,11 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #ifndef OO_PYTHON_EXECUTABLE_PATH
@@ -283,6 +285,10 @@ TEST_CASE("PythonWorkerSpec: round trips through JSON and validates decoded spec
     auto spec = success_spec(temp.root);
     spec.arguments.push_back("--flag");
     spec.environment["OO_MOCK_ENV"] = "alpha";
+    spec.environment_spec.environment_id = "lab-python";
+    spec.environment_spec.python_executable = spec.python_executable;
+    spec.environment_spec.environment["OO_ENV_A"] = "resolver-alpha";
+    spec.environment_spec.python_path_entries = {temp.root};
 
     const auto encoded = python::python_worker_spec_to_json(spec);
     auto decoded = python::python_worker_spec_from_json(encoded);
@@ -292,9 +298,52 @@ TEST_CASE("PythonWorkerSpec: round trips through JSON and validates decoded spec
     REQUIRE(decoded.value().worker_script == spec.worker_script);
     REQUIRE(decoded.value().arguments == spec.arguments);
     REQUIRE(decoded.value().environment.at("OO_MOCK_ENV") == "alpha");
+    REQUIRE(decoded.value().environment_spec.environment_id == "lab-python");
+    REQUIRE(decoded.value().environment_spec.environment.at("OO_ENV_A") == "resolver-alpha");
+    REQUIRE(decoded.value().environment_spec.environment.at("OO_MOCK_ENV") == "alpha");
     REQUIRE(decoded.value().pipe_contract.transport == python::kPythonPipeTransport);
     REQUIRE(decoded.value().pipe_contract.framing == python::kPythonPipeFraming);
     REQUIRE(decoded.value().cache_identity == spec.cache_identity);
+}
+
+TEST_CASE("PythonEnvResolver: resolves worker environment with stable fingerprint",
+          "[python][unit][contract]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.environment_spec.environment_id = "env-a";
+    spec.environment_spec.python_executable = spec.python_executable;
+    spec.environment_spec.environment["OO_ENV_A"] = "alpha";
+    spec.environment_spec.python_path_entries = {temp.root};
+    spec.environment["OO_MOCK_ENV"] = "worker-override";
+
+    python::PythonEnvResolver resolver;
+    auto resolved = resolver.resolve_worker_environment(spec);
+    auto second = resolver.resolve_worker_environment(spec);
+
+    REQUIRE(resolved.ok());
+    REQUIRE(second.ok());
+    REQUIRE(resolved.value().environment_id == "env-a");
+    REQUIRE(resolved.value().python_executable.is_absolute());
+    REQUIRE(resolved.value().environment.at("OO_ENV_A") == "alpha");
+    REQUIRE(resolved.value().environment.at("OO_MOCK_ENV") == "worker-override");
+    REQUIRE(resolved.value().environment.at("PYTHONPATH").find(temp.root.filename().string()) !=
+            std::string::npos);
+    REQUIRE_FALSE(resolved.value().fingerprint.empty());
+    REQUIRE(resolved.value().fingerprint == second.value().fingerprint);
+}
+
+TEST_CASE("PythonEnvResolver: rejects missing interpreter",
+          "[python][unit][defensive]") {
+    TempDir temp;
+    python::PythonEnvironmentSpec spec;
+    spec.environment_id = "missing-python";
+    spec.python_executable = temp.root / "missing-python.exe";
+
+    auto resolved = python::PythonEnvResolver{}.resolve(spec);
+
+    REQUIRE_FALSE(resolved.ok());
+    REQUIRE(resolved.status().code() == ErrorCode::kFileNotFound);
+    REQUIRE(resolved.status().field_path() == "python_executable");
 }
 
 TEST_CASE("PythonWorkerSpec: rejects missing required fields", "[python][unit][defensive]") {
@@ -372,6 +421,10 @@ TEST_CASE("PythonWorkerProtocol: validates artifact references and path roots",
     ref.dtype = "float64";
     ref.shape = {128, 256};
     ref.sha256 = std::string(64, 'a');
+    {
+        std::ofstream artifact(temp.root / ref.path, std::ios::binary);
+        artifact << "mock-npy";
+    }
     REQUIRE(python::validate_python_data_ref(ref, spec, "inputs.pressure").ok());
 
     ref.path = "../escape.npy";
@@ -397,6 +450,42 @@ TEST_CASE("PythonProcess: runs mock worker and reads one NDJSON response",
     const auto parsed = nlohmann::json::parse(text(payload));
     REQUIRE(parsed.at("echo").at("range_m").get<int>() == 1200);
     REQUIRE(parsed.at("env").get<std::string>() == "isolated-a");
+}
+
+TEST_CASE("PythonProcess: isolates conflicting worker environments in parallel",
+          "[python][unit][runtime][defensive]") {
+    TempDir alpha;
+    TempDir beta;
+    auto spec_alpha = success_spec(alpha.root);
+    auto spec_beta = success_spec(beta.root);
+    spec_alpha.environment["OO_MOCK_ENV"] = "alpha";
+    spec_beta.environment["OO_MOCK_ENV"] = "beta";
+    spec_alpha.environment_spec.environment_id = "python-env-alpha";
+    spec_beta.environment_spec.environment_id = "python-env-beta";
+
+    python::PythonProcess process;
+    python::PythonProcessResult result_alpha;
+    python::PythonProcessResult result_beta;
+    auto request_alpha = request_with_input("run-alpha");
+    auto request_beta = request_with_input("run-beta");
+
+    std::thread thread_alpha([&]() {
+        result_alpha = process.run(spec_alpha, request_alpha);
+    });
+    std::thread thread_beta([&]() {
+        result_beta = process.run(spec_beta, request_beta);
+    });
+    thread_alpha.join();
+    thread_beta.join();
+
+    REQUIRE(result_alpha.ok());
+    REQUIRE(result_beta.ok());
+    REQUIRE(nlohmann::json::parse(text(result_alpha.response.outputs.at("output").payload))
+                .at("env")
+                .get<std::string>() == "alpha");
+    REQUIRE(nlohmann::json::parse(text(result_beta.response.outputs.at("output").payload))
+                .at("env")
+                .get<std::string>() == "beta");
 }
 
 TEST_CASE("PythonProcess: terminates timed out worker", "[python][unit][defensive]") {
@@ -559,6 +648,56 @@ TEST_CASE("PythonWorkerBridge: installs Runtime executor and writes RunContext o
                                       std::string(python::kPythonJsonSchemaId),
                                       std::string(python::kPythonJsonTypeId));
     REQUIRE(nlohmann::json::parse(text(payload)).at("echo").at("bearing_deg").get<int>() == 42);
+}
+
+TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContext",
+          "[python][unit][runtime][artifact]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root, {"artifact"});
+    python::PythonWorkerOptions options;
+    options.specs_by_node_id["artifact_python"] = spec;
+    options.default_inputs_by_node_id["artifact_python"] = bytes(R"({"bearing_deg":12})");
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+
+    compiler::PlanNode node;
+    node.node_id = "artifact_python";
+    node.manifest_node_id = std::string(python::kPythonExternalNodeId);
+    node.plugin_id = std::string(python::kPythonPluginId);
+    node.adapter_id = spec.cache_identity;
+    node.outputs.push_back({std::string(python::kPythonOutputPinId),
+                            "PressureField",
+                            1,
+                            "acoustics.pressure_field",
+                            {},
+                            {}});
+    compiler::ExecutionPlan plan;
+    plan.id = "python_artifact_plan";
+    plan.graph_id = "python_artifact_graph";
+    plan.nodes = {node};
+    plan.topological_order = {node.node_id};
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext ctx("run-python-artifact", "python-worker");
+    auto result = executor.execute(plan, ctx);
+
+    INFO(diagnostics_text(ctx.diagnostic_sink().collect_all()));
+    REQUIRE(result.all_succeeded);
+    REQUIRE(std::filesystem::is_regular_file(temp.root / "artifact_output.npy"));
+    const auto payload = ctx.get_data("artifact_python",
+                                      std::string(python::kPythonOutputPinId),
+                                      "PressureField",
+                                      "acoustics.pressure_field");
+    const auto descriptor = nlohmann::json::parse(text(payload));
+    REQUIRE(descriptor.at("schema_id").get<std::string>() == "PressureField");
+    REQUIRE(descriptor.at("type_id").get<std::string>() == "acoustics.pressure_field");
+    REQUIRE(descriptor.at("encoding").get<std::string>() == "npy_file");
+    REQUIRE(descriptor.at("path").get<std::string>() == "artifact_output.npy");
+    REQUIRE(descriptor.at("dtype").get<std::string>() == "float64");
+    REQUIRE(descriptor.at("shape").at(0).get<int>() == 2);
+    REQUIRE(descriptor.at("shape").at(1).get<int>() == 3);
 }
 
 TEST_CASE("PythonWorker smoke: compiles and runs connected Blueprint Python.External nodes",

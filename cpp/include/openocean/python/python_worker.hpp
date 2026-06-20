@@ -65,6 +65,21 @@ struct PythonDataRef {
     std::string sha256;
 };
 
+struct PythonEnvironmentSpec {
+    std::string environment_id = "default";
+    std::filesystem::path python_executable;
+    std::unordered_map<std::string, std::string> environment;
+    std::vector<std::filesystem::path> path_entries;
+    std::vector<std::filesystem::path> python_path_entries;
+};
+
+struct PythonResolvedEnvironment {
+    std::string environment_id;
+    std::filesystem::path python_executable;
+    std::unordered_map<std::string, std::string> environment;
+    std::string fingerprint;
+};
+
 struct PythonWorkerSpec {
     std::filesystem::path python_executable;
     std::filesystem::path worker_script;
@@ -72,6 +87,7 @@ struct PythonWorkerSpec {
     std::filesystem::path staging_root;
     std::vector<std::filesystem::path> allowed_artifact_roots;
     std::unordered_map<std::string, std::string> environment;
+    PythonEnvironmentSpec environment_spec;
     PythonPipeContract pipe_contract;
     std::string protocol_version = std::string(kPythonProtocolVersion);
     std::string output_pin_id = std::string(kPythonOutputPinId);
@@ -121,6 +137,14 @@ public:
                                           const PythonWorkerRequest& request) const;
 };
 
+class PythonEnvResolver {
+public:
+    [[nodiscard]] Result<PythonResolvedEnvironment> resolve(
+        const PythonEnvironmentSpec& spec) const;
+    [[nodiscard]] Result<PythonResolvedEnvironment> resolve_worker_environment(
+        const PythonWorkerSpec& spec) const;
+};
+
 struct PythonWorkerOptions {
     std::unordered_map<std::string, PythonWorkerSpec> specs_by_node_id;
     std::unordered_map<std::string, PythonWorkerSpec> specs_by_manifest_node_id;
@@ -131,6 +155,7 @@ struct PythonWorkerOptions {
 };
 
 [[nodiscard]] Status validate_python_pipe_contract(const PythonPipeContract& contract);
+[[nodiscard]] Status validate_python_environment_spec(const PythonEnvironmentSpec& spec);
 [[nodiscard]] Status validate_python_worker_spec(const PythonWorkerSpec& spec);
 [[nodiscard]] Status validate_python_data_ref(const PythonDataRef& ref,
                                               const PythonWorkerSpec& spec,
@@ -152,6 +177,8 @@ struct PythonWorkerOptions {
 
 void to_json(nlohmann::json& j, const PythonWorkerSpec& spec);
 void from_json(const nlohmann::json& j, PythonWorkerSpec& spec);
+void to_json(nlohmann::json& j, const PythonEnvironmentSpec& spec);
+void from_json(const nlohmann::json& j, PythonEnvironmentSpec& spec);
 void to_json(nlohmann::json& j, const PythonPipeContract& contract);
 void from_json(const nlohmann::json& j, PythonPipeContract& contract);
 

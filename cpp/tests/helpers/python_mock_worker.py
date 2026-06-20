@@ -57,10 +57,37 @@ def main() -> int:
     if "input" in inputs:
         input_payload = inputs["input"].get("payload", {})
 
+    if mode == "artifact":
+        artifact_path = "artifact_output.npy"
+        with open(artifact_path, "wb") as artifact:
+            artifact.write(b"OPENOCEAN-MOCK-NPY")
+        response = {
+            "protocol": "openocean.python_worker.v1",
+            "kind": "result",
+            "request_id": request.get("request_id", ""),
+            "ok": True,
+            "outputs": {
+                "output": {
+                    "schema_id": "PressureField",
+                    "type_id": "acoustics.pressure_field",
+                    "contract_version": 1,
+                    "encoding": "npy_file",
+                    "path": artifact_path,
+                    "dtype": "float64",
+                    "shape": [2, 3],
+                    "sha256": "b" * 64
+                }
+            },
+            "diagnostics": []
+        }
+        print(json.dumps(response, separators=(",", ":")), flush=True)
+        return 0
+
     payload = {
         "ok": True,
         "echo": input_payload,
-        "env": os.environ.get("OO_MOCK_ENV", "")
+        "env": os.environ.get("OO_MOCK_ENV", ""),
+        "pythonpath": os.environ.get("PYTHONPATH", "")
     }
     response = {
         "protocol": "openocean.python_worker.v1",
