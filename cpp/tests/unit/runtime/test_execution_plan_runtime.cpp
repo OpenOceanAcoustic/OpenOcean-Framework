@@ -414,6 +414,32 @@ ExecutionPlan source_synth_writer_plan(std::string source_adapter) {
     return plan;
 }
 
+ExecutionPlan single_control_plan(std::string node_id,
+                                  std::string manifest_id,
+                                  blueprint::ControlNodeKind kind) {
+    ExecutionPlan plan;
+    plan.id = "plan-" + node_id;
+    plan.graph_id = "graph-control-runtime";
+    auto control_node = node(std::move(node_id), std::move(manifest_id));
+    control_node.control.kind = kind;
+    control_node.control.max_iterations = 8;
+    control_node.control.max_elapsed_ms = 5000;
+    control_node.control.parameter_pin_id = "value";
+    control_node.control.subworkflow_id = "child-plan";
+    plan.nodes = {std::move(control_node)};
+    plan.topological_order = {plan.nodes.front().node_id};
+    return plan;
+}
+
+ExecutionPlan body_step_plan(std::string id = "body_step") {
+    ExecutionPlan plan;
+    plan.id = "plan-" + id;
+    plan.graph_id = "graph-control-body";
+    plan.nodes = {node(std::move(id), "BodyStep")};
+    plan.topological_order = {plan.nodes.front().node_id};
+    return plan;
+}
+
 std::filesystem::path only_runtime_cache_file(const std::filesystem::path& root) {
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
         if (entry.is_regular_file() && entry.path().extension() == ".cache") {
@@ -666,6 +692,432 @@ TEST_CASE("DAGExecutor: RunSnapshot includes control attributes from ExecutionPl
     REQUIRE(node_it->attributes.at("control.max_elapsed_ms") == "2000");
     REQUIRE(node_it->attributes.at("control.parameter_pin_id") == "source");
     REQUIRE(node_it->attributes.at("control.attr.scan") == "range_m");
+}
+
+TEST_CASE("DAGExecutor: if control executes then branch when condition is true",
+          "[runtime][unit][control]") {
+    auto plan = single_control_plan("if_node", "ControlIf", blueprint::ControlNodeKind::kIf);
+
+    ControlRuntimeOptions control_options;
+    control_options.if_conditions_by_node_id["if_node"] = true;
+    control_options.if_then_plans_by_node_id["if_node"] = body_step_plan("then_step");
+    control_options.if_else_plans_by_node_id["if_node"] = body_step_plan("else_step");
+
+    std::vector<std::string> executed_nodes;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [&](const PlanNode& n, RunContext& child_ctx) {
+        executed_nodes.push_back(n.node_id);
+        const auto attrs = child_ctx.node_provenance_attributes("if_node");
+        if (attrs.at("control.branch.selected") != "then") {
+            throw std::runtime_error("expected then branch provenance");
+        }
+    }));
+
+    std::vector<ExecutionEvent> events;
+    RunContext ctx("run-if-then-control", "control-flow");
+    ctx.set_event_sink([&](const ExecutionEvent& event) { events.push_back(event); });
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(executed_nodes == std::vector<std::string>{"then_step"});
+    const auto attrs = ctx.node_provenance_attributes("if_node");
+    REQUIRE(attrs.at("control.runtime.status") == "completed");
+    REQUIRE(attrs.at("control.branch.selected") == "then");
+    REQUIRE(attrs.at("control.branch.plan_id") == "plan-then_step");
+    REQUIRE(has_event(events, ExecutionEvent::Type::kTaskCompleted, "if_node"));
+    REQUIRE(has_event(events, ExecutionEvent::Type::kTaskCompleted, "then_step"));
+    REQUIRE_FALSE(has_event(events, ExecutionEvent::Type::kTaskCompleted, "else_step"));
+}
+
+TEST_CASE("DAGExecutor: if control executes else branch when condition is false",
+          "[runtime][unit][control]") {
+    auto plan = single_control_plan("if_node", "ControlIf", blueprint::ControlNodeKind::kIf);
+
+    ControlRuntimeOptions control_options;
+    control_options.if_conditions_by_node_id["if_node"] = false;
+    control_options.if_then_plans_by_node_id["if_node"] = body_step_plan("then_step");
+    control_options.if_else_plans_by_node_id["if_node"] = body_step_plan("else_step");
+
+    std::vector<std::string> executed_nodes;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [&](const PlanNode& n, RunContext& child_ctx) {
+        executed_nodes.push_back(n.node_id);
+        const auto attrs = child_ctx.node_provenance_attributes("if_node");
+        if (attrs.at("control.branch.selected") != "else") {
+            throw std::runtime_error("expected else branch provenance");
+        }
+    }));
+
+    RunContext ctx("run-if-else-control", "control-flow");
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(executed_nodes == std::vector<std::string>{"else_step"});
+    const auto attrs = ctx.node_provenance_attributes("if_node");
+    REQUIRE(attrs.at("control.runtime.status") == "completed");
+    REQUIRE(attrs.at("control.branch.selected") == "else");
+    REQUIRE(attrs.at("control.branch.plan_id") == "plan-else_step");
+}
+
+TEST_CASE("DAGExecutor: missing if condition fails defensively",
+          "[runtime][unit][control][defensive]") {
+    auto plan = single_control_plan("missing_if_condition", "ControlIf", blueprint::ControlNodeKind::kIf);
+
+    ControlRuntimeOptions control_options;
+    control_options.if_then_plans_by_node_id["missing_if_condition"] = body_step_plan("then_step");
+    control_options.if_else_plans_by_node_id["missing_if_condition"] = body_step_plan("else_step");
+
+    RunContext ctx("run-missing-if-condition", "control-flow");
+    DAGExecutor executor;
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CONTROL-009" &&
+               diagnostic.node_id == "missing_if_condition";
+    }));
+}
+
+TEST_CASE("DAGExecutor: missing selected if branch plan fails defensively",
+          "[runtime][unit][control][defensive]") {
+    auto plan = single_control_plan("missing_if_branch", "ControlIf", blueprint::ControlNodeKind::kIf);
+
+    ControlRuntimeOptions control_options;
+    control_options.if_conditions_by_node_id["missing_if_branch"] = false;
+    control_options.if_then_plans_by_node_id["missing_if_branch"] = body_step_plan("then_step");
+
+    RunContext ctx("run-missing-if-branch", "control-flow");
+    DAGExecutor executor;
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CONTROL-010" &&
+               diagnostic.node_id == "missing_if_branch";
+    }));
+}
+
+TEST_CASE("DAGExecutor: failing if branch propagates parent diagnostic",
+          "[runtime][unit][control][defensive]") {
+    auto plan = single_control_plan("bad_if", "ControlIf", blueprint::ControlNodeKind::kIf);
+
+    ControlRuntimeOptions control_options;
+    control_options.if_conditions_by_node_id["bad_if"] = true;
+    control_options.if_then_plans_by_node_id["bad_if"] = body_step_plan("failing_then");
+    control_options.if_else_plans_by_node_id["bad_if"] = body_step_plan("else_step");
+
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [](const PlanNode&, RunContext&) {
+        throw std::runtime_error("then branch failed");
+    }));
+
+    RunContext ctx("run-bad-if", "control-flow");
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CONTROL-006" &&
+               diagnostic.node_id == "bad_if" &&
+               diagnostic.message.find("plan-failing_then") != std::string::npos;
+    }));
+}
+
+TEST_CASE("DAGExecutor: optimizer control fails with explicit unsupported diagnostic",
+          "[runtime][unit][control][defensive]") {
+    auto plan = single_control_plan("optimizer_node",
+                                    "ControlOptimizer",
+                                    blueprint::ControlNodeKind::kOptimizer);
+
+    RunContext ctx("run-optimizer-control", "control-flow");
+    DAGExecutor executor;
+
+    const auto result = executor.execute(plan, ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CONTROL-008" &&
+               diagnostic.node_id == "optimizer_node";
+    }));
+}
+
+TEST_CASE("DAGExecutor: foreach control executes body plan for each value",
+          "[runtime][unit][control]") {
+    auto plan = single_control_plan("foreach_node", "ControlForEach", blueprint::ControlNodeKind::kForEach);
+    ControlRuntimeOptions control_options;
+    control_options.foreach_values_by_node_id["foreach_node"] = {
+        control::ControlValue::from_string("a"),
+        control::ControlValue::from_string("b"),
+        control::ControlValue::from_string("c"),
+    };
+    control_options.body_plans_by_node_id["foreach_node"] = body_step_plan();
+
+    std::vector<std::string> body_values;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [&](const PlanNode&, RunContext& child_ctx) {
+        body_values.push_back(child_ctx.node_provenance_attributes("foreach_node")
+                                  .at("control.iteration.value"));
+    }));
+
+    std::vector<ExecutionEvent> events;
+    RunContext ctx("run-foreach-control", "control-flow");
+    ctx.set_event_sink([&](const ExecutionEvent& event) { events.push_back(event); });
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(body_values == std::vector<std::string>{"a", "b", "c"});
+    const auto attrs = ctx.node_provenance_attributes("foreach_node");
+    REQUIRE(attrs.at("control.runtime.status") == "completed");
+    REQUIRE(attrs.at("control.iteration.count") == "3");
+    REQUIRE(attrs.at("control.iteration.2.value") == "c");
+    REQUIRE(has_event(events, ExecutionEvent::Type::kTaskCompleted, "foreach_node"));
+    REQUIRE(has_event(events, ExecutionEvent::Type::kTaskCompleted, "body_step"));
+}
+
+TEST_CASE("DAGExecutor: while control stops on predicate false", "[runtime][unit][control]") {
+    auto plan = single_control_plan("while_node", "ControlWhile", blueprint::ControlNodeKind::kWhile);
+    plan.nodes.front().control.max_iterations = 5;
+
+    ControlRuntimeOptions control_options;
+    control_options.body_plans_by_node_id["while_node"] = body_step_plan();
+    control_options.while_predicates_by_node_id["while_node"] = [](const control::IterationState& state) {
+        return control::ControlResult<bool>::Ok(state.iterations() < 2);
+    };
+
+    int body_calls = 0;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [&](const PlanNode&, RunContext&) {
+        ++body_calls;
+    }));
+
+    RunContext ctx("run-while-control", "control-flow");
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(body_calls == 2);
+    const auto attrs = ctx.node_provenance_attributes("while_node");
+    REQUIRE(attrs.at("control.runtime.status") == "completed");
+    REQUIRE(attrs.at("control.stop_reason") == std::string(control::kStopReasonPredicateFalse));
+    REQUIRE(attrs.at("control.iteration.count") == "2");
+}
+
+TEST_CASE("DAGExecutor: while control obeys max iteration guard",
+          "[runtime][unit][control][defensive]") {
+    auto plan = single_control_plan("guarded_while", "ControlWhile", blueprint::ControlNodeKind::kWhile);
+    plan.nodes.front().control.max_iterations = 2;
+    plan.nodes.front().control.max_elapsed_ms = 0;
+
+    ControlRuntimeOptions control_options;
+    control_options.body_plans_by_node_id["guarded_while"] = body_step_plan();
+    control_options.while_predicates_by_node_id["guarded_while"] = [](const control::IterationState&) {
+        return control::ControlResult<bool>::Ok(true);
+    };
+
+    int body_calls = 0;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [&](const PlanNode&, RunContext&) {
+        ++body_calls;
+    }));
+
+    RunContext ctx("run-while-guard", "control-flow");
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(body_calls == 2);
+    const auto attrs = ctx.node_provenance_attributes("guarded_while");
+    REQUIRE(attrs.at("control.runtime.status") == "stopped");
+    REQUIRE(attrs.at("control.stop_reason") == std::string(control::kStopReasonMaxIterations));
+    REQUIRE(attrs.at("control.iteration.count") == "2");
+}
+
+TEST_CASE("DAGExecutor: foreach exact max iteration bound completes on input exhaustion",
+          "[runtime][unit][control][defensive]") {
+    auto plan = single_control_plan("bounded_foreach", "ControlForEach", blueprint::ControlNodeKind::kForEach);
+    plan.nodes.front().control.max_iterations = 2;
+
+    ControlRuntimeOptions control_options;
+    control_options.foreach_values_by_node_id["bounded_foreach"] = {
+        control::ControlValue::from_string("first"),
+        control::ControlValue::from_string("second"),
+    };
+    control_options.body_plans_by_node_id["bounded_foreach"] = body_step_plan();
+
+    int body_calls = 0;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [&](const PlanNode&, RunContext&) {
+        ++body_calls;
+    }));
+
+    RunContext ctx("run-foreach-exact-bound", "control-flow");
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(body_calls == 2);
+    const auto attrs = ctx.node_provenance_attributes("bounded_foreach");
+    REQUIRE(attrs.at("control.runtime.status") == "completed");
+    REQUIRE(attrs.at("control.stop_reason") == std::string(control::kStopReasonInputExhausted));
+    REQUIRE(attrs.at("control.iteration.count") == "2");
+}
+
+TEST_CASE("DAGExecutor: control flow cancellation stops before next iteration",
+          "[runtime][unit][control][defensive]") {
+    auto plan = single_control_plan("cancelled_foreach", "ControlForEach", blueprint::ControlNodeKind::kForEach);
+    ControlRuntimeOptions control_options;
+    control_options.foreach_values_by_node_id["cancelled_foreach"] = {
+        control::ControlValue::from_string("a"),
+        control::ControlValue::from_string("b"),
+    };
+    control_options.body_plans_by_node_id["cancelled_foreach"] = body_step_plan();
+
+    int body_calls = 0;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [&](const PlanNode&, RunContext& child_ctx) {
+        ++body_calls;
+        child_ctx.request_cancel();
+    }));
+
+    RunContext ctx("run-cancel-control", "control-flow");
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.cancelled == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(body_calls == 1);
+    const auto attrs = ctx.node_provenance_attributes("cancelled_foreach");
+    REQUIRE(attrs.at("control.runtime.status") == "cancelled");
+    REQUIRE(attrs.at("control.stop_reason") == std::string(control::kStopReasonCancelled));
+}
+
+TEST_CASE("DAGExecutor: subworkflow control executes child plan and records provenance",
+          "[runtime][unit][control][provenance]") {
+    TempCacheRoot temp;
+    auto plan = single_control_plan("subworkflow_node",
+                                    "ControlSubWorkflow",
+                                    blueprint::ControlNodeKind::kSubWorkflow);
+    ControlRuntimeOptions control_options;
+    control_options.subworkflow_plans_by_node_id["subworkflow_node"] = body_step_plan("child_step");
+
+    int child_calls = 0;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [&](const PlanNode&, RunContext&) {
+        ++child_calls;
+    }));
+
+    const auto snapshot_path = temp.path / "subworkflow_snapshot.json";
+    RunContext ctx("run-subworkflow-control", "control-flow");
+    ctx.set_run_snapshot_path(snapshot_path);
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(child_calls == 1);
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    auto snapshot = std::move(read).value();
+    const auto node_it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const auto& record) {
+        return record.node_id == "subworkflow_node";
+    });
+    REQUIRE(node_it != snapshot.nodes.end());
+    REQUIRE(node_it->attributes.at("control.runtime.status") == "completed");
+    REQUIRE(node_it->attributes.at("control.subworkflow.plan_id") == "plan-child_step");
+}
+
+TEST_CASE("DAGExecutor: missing control body plan fails defensively",
+          "[runtime][unit][control][defensive]") {
+    auto plan = single_control_plan("missing_body", "ControlForEach", blueprint::ControlNodeKind::kForEach);
+    ControlRuntimeOptions control_options;
+    control_options.foreach_values_by_node_id["missing_body"] = {control::ControlValue::from_string("a")};
+
+    RunContext ctx("run-missing-control-body", "control-flow");
+    DAGExecutor executor;
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CONTROL-002" &&
+               diagnostic.node_id == "missing_body";
+    }));
+}
+
+TEST_CASE("DAGExecutor: failing subworkflow propagates parent diagnostic",
+          "[runtime][unit][control][defensive]") {
+    auto plan = single_control_plan("bad_subworkflow",
+                                    "ControlSubWorkflow",
+                                    blueprint::ControlNodeKind::kSubWorkflow);
+    ControlRuntimeOptions control_options;
+    control_options.subworkflow_plans_by_node_id["bad_subworkflow"] = body_step_plan("failing_child");
+
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [](const PlanNode&, RunContext&) {
+        throw std::runtime_error("child failed");
+    }));
+
+    RunContext ctx("run-bad-subworkflow", "control-flow");
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CONTROL-006" &&
+               diagnostic.node_id == "bad_subworkflow" &&
+               diagnostic.message.find("plan-failing_child") != std::string::npos;
+    }));
 }
 
 TEST_CASE("DAGExecutor: automatically writes failed RunSnapshot with diagnostics",

@@ -13,10 +13,12 @@
 
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
+#include "openocean/control/control_flow.hpp"
 #include "task.hpp"
 #include "execution_event.hpp"
 
 #include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -67,6 +69,20 @@ private:
     std::unordered_map<std::string, NodeExecutor> executors_;
 };
 
+struct ControlRuntimeOptions {
+    using ControlValues = std::vector<control::ControlValue>;
+    using WhilePredicate = std::function<control::ControlResult<bool>(
+        const control::IterationState&)>;
+
+    std::map<std::string, ControlValues> foreach_values_by_node_id;
+    std::map<std::string, bool> if_conditions_by_node_id;
+    std::map<std::string, compiler::ExecutionPlan> if_then_plans_by_node_id;
+    std::map<std::string, compiler::ExecutionPlan> if_else_plans_by_node_id;
+    std::map<std::string, WhilePredicate> while_predicates_by_node_id;
+    std::map<std::string, compiler::ExecutionPlan> body_plans_by_node_id;
+    std::map<std::string, compiler::ExecutionPlan> subworkflow_plans_by_node_id;
+};
+
 // =============================================================================
 // DAGExecutor — DAG 任务执行器
 // =============================================================================
@@ -89,6 +105,10 @@ public:
         node_executor_registry_ = registry;
     }
 
+    void set_control_runtime_options(const ControlRuntimeOptions* options) noexcept {
+        control_runtime_options_ = options;
+    }
+
     /// @brief 执行给定的执行计划（使用 Scheduler 进行完整依赖调度）。
     /// @param plan 执行计划（节点列表 + 依赖关系）。
     /// @param ctx 运行上下文（聚合所有基础设施对象）。
@@ -104,6 +124,7 @@ public:
 
 private:
     const NodeExecutorRegistry* node_executor_registry_ = nullptr;
+    const ControlRuntimeOptions* control_runtime_options_ = nullptr;
 };
 
 }  // namespace runtime
