@@ -6,6 +6,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
+| `2026-06-20_M12.2_ControlFlow编译与快照接入方案/` | M12.2 Control Flow 编译与快照接入，把控制语义纳入 Blueprint Graph、ExecutionPlan 和 RunSnapshot 节点 attributes |
 | `2026-06-20_M12_ControlFlow第一切片实施方案/` | M12 Control Flow 第一切片，建立 If/ForEach/While/SubWorkflow/StopCondition/IterationState 控制流核心，为 UE5 Blueprint-like 控制节点打底 |
 | `2026-06-20_M09.4_PythonRunSnapshot同步方案/` | M09.4 Python Worker 与 RunSnapshot/cache provenance 同步，补环境指纹、pipe contract、artifact descriptor 和 cache hit 事实恢复 |
 | `2026-06-20_M09.3_PythonEnvResolver与Artifact闭环方案/` | M09.3 Python Worker 环境解析器与 artifact 数据面闭环，补并行环境隔离、文件型 DataRef descriptor 回写和防御性校验 |
