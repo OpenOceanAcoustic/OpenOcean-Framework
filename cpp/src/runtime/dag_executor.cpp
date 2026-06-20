@@ -18,12 +18,15 @@
 #include "openocean/base/status.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <filesystem>
@@ -42,9 +45,11 @@ namespace {
 
 static constexpr std::string_view kRuntimeNodeCacheContentType =
     "application/vnd.openocean.runtime-node-cache.v1";
-static constexpr std::uint32_t kRuntimeNodeCacheSchemaVersion = 1;
+static constexpr std::uint32_t kRuntimeNodeCacheSchemaVersion = 2;
 static constexpr std::array<std::uint8_t, 4> kRuntimeNodeCacheMagic = {'O', 'O', 'N', '1'};
 static constexpr std::string_view kRuntimeSnapshotPayloadContentType = "application/octet-stream";
+static constexpr std::string_view kRuntimeSnapshotDataRefContentType =
+    "application/vnd.openocean.data-ref+json";
 
 provenance::RunOutcome outcome_from_result(const ExecutionResult& result) noexcept {
     if (result.failed > 0) return provenance::RunOutcome::kFailed;
@@ -60,6 +65,25 @@ std::string payload_digest_hex(const RunContext::DataPayload& payload) {
         builder.feed_binary_blob(payload.data(), payload.size());
     }
     return builder.finalize().digest.to_hex();
+}
+
+std::optional<std::string> artifact_uri_from_data_ref_descriptor(
+    const RunContext::DataPayload& payload) {
+    if (payload.empty()) return std::nullopt;
+    const auto text = std::string(payload.begin(), payload.end());
+    const auto parsed = nlohmann::json::parse(text, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) return std::nullopt;
+    const auto encoding_it = parsed.find("encoding");
+    const auto path_it = parsed.find("path");
+    if (encoding_it == parsed.end() || path_it == parsed.end() ||
+        !encoding_it->is_string() || !path_it->is_string()) {
+        return std::nullopt;
+    }
+    const auto encoding = encoding_it->get<std::string>();
+    if (encoding.empty() || encoding == "json") return std::nullopt;
+    const auto path = path_it->get<std::string>();
+    if (path.empty()) return std::nullopt;
+    return path;
 }
 
 void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
@@ -98,7 +122,51 @@ void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
             digest.content_type = std::string(kRuntimeSnapshotPayloadContentType);
             digest.schema_id = output.schema_id;
             digest.size_bytes = static_cast<std::uint64_t>(payload.size());
+            if (auto artifact_uri = artifact_uri_from_data_ref_descriptor(payload);
+                artifact_uri.has_value()) {
+                digest.content_type = std::string(kRuntimeSnapshotDataRefContentType);
+                digest.artifact_uri = std::move(*artifact_uri);
+            }
             snapshot.outputs.push_back(std::move(digest));
+        }
+    }
+}
+
+void append_node_provenance_attributes(const compiler::ExecutionPlan& plan,
+                                       RunContext& ctx,
+                                       provenance::RunSnapshot& snapshot) {
+    const auto all_attributes = ctx.all_node_provenance_attributes();
+    for (const auto& [node_id, attributes] : all_attributes) {
+        if (attributes.empty()) continue;
+        auto node_it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+                                    [&](const auto& record) {
+                                        return record.node_id == node_id;
+                                    });
+        if (node_it == snapshot.nodes.end()) {
+            provenance::NodeExecutionRecord record;
+            record.node_id = node_id;
+            if (const auto plan_it = std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                                                  [&](const auto& node) {
+                                                      return node.node_id == node_id;
+                                                  });
+                plan_it != plan.nodes.end()) {
+                record.manifest_node_id = plan_it->manifest_node_id;
+                record.plugin_id = plan_it->plugin_id;
+                record.adapter_id = plan_it->adapter_id;
+                record.dataset_mapping_id = plan_it->dataset_mapping_id;
+                if (!plan_it->outputs.empty()) {
+                    record.schema_id = plan_it->outputs.front().schema_id;
+                    record.type_id = plan_it->outputs.front().type_id;
+                } else if (!plan_it->inputs.empty()) {
+                    record.schema_id = plan_it->inputs.front().schema_id;
+                    record.type_id = plan_it->inputs.front().type_id;
+                }
+            }
+            snapshot.nodes.push_back(std::move(record));
+            node_it = std::prev(snapshot.nodes.end());
+        }
+        for (const auto& [key, value] : attributes) {
+            if (!key.empty()) node_it->attributes[key] = value;
         }
     }
 }
@@ -156,6 +224,7 @@ public:
             const auto status = plan_fingerprint.status();
             snapshot.attributes["plan_digest_error"] = status.message();
         }
+        append_node_provenance_attributes(plan_, ctx_, snapshot);
         append_runtime_payload_digests(plan_, ctx_, snapshot);
 
         provenance::ProvenanceWriter writer;
@@ -415,6 +484,13 @@ Result<cache::CacheEntry> build_runtime_node_cache_entry(const compiler::PlanNod
         append_bytes(bytes, payload);
     }
 
+    const auto attributes = ctx.node_provenance_attributes(node.node_id);
+    append_u64_le(bytes, static_cast<std::uint64_t>(attributes.size()));
+    for (const auto& [key, value] : attributes) {
+        append_bytes(bytes, key);
+        append_bytes(bytes, value);
+    }
+
     cache::CacheEntry entry;
     entry.data = std::move(bytes);
     entry.content_type = std::string(kRuntimeNodeCacheContentType);
@@ -435,7 +511,7 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
                              "cache.content_type",
                              "Discard this entry and recompute the node.");
     }
-    if (entry.schema_version != kRuntimeNodeCacheSchemaVersion) {
+    if (entry.schema_version != 1U && entry.schema_version != kRuntimeNodeCacheSchemaVersion) {
         return Status::Error(ErrorCode::kCacheCorrupt,
                              "Runtime node cache schema_version mismatch",
                              "runtime",
@@ -518,6 +594,35 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
         restored.emplace_back(std::move(pin_id), std::move(schema_id),
                               std::move(type_id), std::move(payload));
     }
+    std::map<std::string, std::string> provenance_attributes;
+    if (entry.schema_version >= 2U) {
+        std::uint64_t attribute_count = 0;
+        if (!read_u64_le(entry.data, offset, attribute_count)) {
+            return Status::Error(ErrorCode::kCacheCorrupt,
+                                 "Runtime node cache provenance attributes are truncated",
+                                 "runtime",
+                                 node.node_id,
+                                 {},
+                                 "cache.data.attributes",
+                                 "Discard this entry and recompute the node.");
+        }
+        for (std::uint64_t index = 0; index < attribute_count; ++index) {
+            std::string key;
+            std::string value;
+            if (!read_string(entry.data, offset, key) ||
+                !read_string(entry.data, offset, value) ||
+                key.empty()) {
+                return Status::Error(ErrorCode::kCacheCorrupt,
+                                     "Runtime node cache provenance attribute is invalid",
+                                     "runtime",
+                                     node.node_id,
+                                     {},
+                                     "cache.data.attributes",
+                                     "Discard this entry and recompute the node.");
+            }
+            provenance_attributes[std::move(key)] = std::move(value);
+        }
+    }
     if (offset != entry.data.size()) {
         return Status::Error(ErrorCode::kCacheCorrupt,
                              "Runtime node cache payload has trailing bytes",
@@ -531,6 +636,7 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
     for (auto& [pin_id, schema_id, type_id, payload] : restored) {
         ctx.put_data(node.node_id, pin_id, schema_id, type_id, std::move(payload));
     }
+    ctx.merge_node_provenance_attributes(node.node_id, std::move(provenance_attributes));
     return Status::Ok();
 }
 
@@ -803,6 +909,7 @@ ExecutionResult DAGExecutor::execute(
     }
 
     ctx.clear_data_input_bindings();
+    ctx.clear_node_provenance_attributes();
     std::unordered_map<std::string, std::vector<std::string>> dependencies;
     std::unordered_map<std::string, std::vector<DataInputBinding>> data_bindings;
     for (const auto& edge : plan.edges) {

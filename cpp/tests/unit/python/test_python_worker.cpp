@@ -1,6 +1,9 @@
 #include "openocean/blueprint/graph.hpp"
+#include "openocean/cache/cache_store.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
 #include "openocean/plugin/manifest.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/provenance/run_snapshot.hpp"
 #include "openocean/python/python_worker.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
@@ -115,6 +118,15 @@ bool has_diagnostic_code(const std::vector<diagnostics::Diagnostic>& diagnostics
     return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
         return diagnostic.code == code;
     });
+}
+
+const provenance::NodeExecutionRecord* find_snapshot_node(
+    const provenance::RunSnapshot& snapshot,
+    std::string_view node_id) {
+    const auto it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [&](const auto& node) {
+        return node.node_id == node_id;
+    });
+    return it == snapshot.nodes.end() ? nullptr : &(*it);
 }
 
 blueprint::Pin graph_input_pin() {
@@ -344,6 +356,27 @@ TEST_CASE("PythonEnvResolver: rejects missing interpreter",
     REQUIRE_FALSE(resolved.ok());
     REQUIRE(resolved.status().code() == ErrorCode::kFileNotFound);
     REQUIRE(resolved.status().field_path() == "python_executable");
+}
+
+TEST_CASE("PythonWorkerSpec: effective cache identity includes environment facts",
+          "[python][unit][cache][contract]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.environment_spec.environment_id = "env-a";
+    spec.environment["OO_MOCK_ENV"] = "alpha";
+
+    auto first = python::python_worker_effective_cache_identity(spec);
+    auto second = python::python_worker_effective_cache_identity(spec);
+    REQUIRE(first.ok());
+    REQUIRE(second.ok());
+    REQUIRE(first.value() == second.value());
+    REQUIRE(first.value().find(spec.cache_identity + ":python-worker:") == 0);
+
+    auto changed = spec;
+    changed.environment_spec.environment_id = "env-b";
+    auto changed_identity = python::python_worker_effective_cache_identity(changed);
+    REQUIRE(changed_identity.ok());
+    REQUIRE(changed_identity.value() != first.value());
 }
 
 TEST_CASE("PythonWorkerSpec: rejects missing required fields", "[python][unit][defensive]") {
@@ -651,7 +684,7 @@ TEST_CASE("PythonWorkerBridge: installs Runtime executor and writes RunContext o
 }
 
 TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContext",
-          "[python][unit][runtime][artifact]") {
+          "[python][unit][runtime][artifact][provenance]") {
     TempDir temp;
     auto spec = success_spec(temp.root, {"artifact"});
     python::PythonWorkerOptions options;
@@ -681,6 +714,8 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
     runtime::DAGExecutor executor;
     executor.set_node_executor_registry(&registry);
     runtime::RunContext ctx("run-python-artifact", "python-worker");
+    const auto snapshot_path = temp.root / "python_artifact_snapshot.json";
+    ctx.set_run_snapshot_path(snapshot_path);
     auto result = executor.execute(plan, ctx);
 
     INFO(diagnostics_text(ctx.diagnostic_sink().collect_all()));
@@ -698,6 +733,84 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
     REQUIRE(descriptor.at("dtype").get<std::string>() == "float64");
     REQUIRE(descriptor.at("shape").at(0).get<int>() == 2);
     REQUIRE(descriptor.at("shape").at(1).get<int>() == 3);
+
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    const auto snapshot = std::move(read).value();
+    const auto* node_record = find_snapshot_node(snapshot, "artifact_python");
+    REQUIRE(node_record != nullptr);
+    REQUIRE(node_record->attributes.at("python.environment_id") == "default");
+    REQUIRE_FALSE(node_record->attributes.at("python.environment_fingerprint").empty());
+    REQUIRE(node_record->attributes.at("python.worker_script").find("python_mock_worker.py") !=
+            std::string::npos);
+    REQUIRE(node_record->attributes.at("python.pipe.transport") == python::kPythonPipeTransport);
+    REQUIRE(node_record->attributes.at("python.output.output.encoding") == "npy_file");
+    REQUIRE(node_record->attributes.at("python.output.output.path") == "artifact_output.npy");
+    REQUIRE(std::any_of(snapshot.outputs.begin(), snapshot.outputs.end(), [](const auto& output) {
+        return output.node_id == "artifact_python" &&
+               output.pin_id == "output" &&
+               output.content_type == "application/vnd.openocean.data-ref+json" &&
+               output.artifact_uri == "artifact_output.npy";
+    }));
+}
+
+TEST_CASE("PythonWorkerBridge: cache hit restores Python provenance facts into RunSnapshot",
+          "[python][unit][runtime][cache][provenance]") {
+    TempDir temp;
+    cache::FileCacheStore store((temp.root / "cache").string());
+
+    auto spec = success_spec(temp.root);
+    spec.environment_spec.environment_id = "env-cache-a";
+    spec.environment["OO_MOCK_ENV"] = "cache-alpha";
+    auto identity = python::python_worker_effective_cache_identity(spec);
+    REQUIRE(identity.ok());
+    auto plan = single_python_plan("python_cache_snapshot_plan",
+                                   "external_python",
+                                   identity.value());
+
+    python::PythonWorkerOptions first_options;
+    first_options.specs_by_node_id["external_python"] = spec;
+    first_options.default_inputs_by_node_id["external_python"] = bytes(R"({"seed":99})");
+
+    runtime::NodeExecutorRegistry first_registry;
+    REQUIRE(python::install_python_worker_node_executor(first_registry, first_options).ok());
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&first_registry);
+    runtime::RunContext first_ctx("run-python-cache-write", "python-worker");
+    first_ctx.set_cache_store(&store);
+    auto first = executor.execute(plan, first_ctx);
+    REQUIRE(first.all_succeeded);
+
+    python::PythonWorkerOptions second_options;
+    second_options.specs_by_node_id["external_python"] = success_spec(temp.root, {"crash"});
+    runtime::NodeExecutorRegistry second_registry;
+    REQUIRE(python::install_python_worker_node_executor(second_registry, second_options).ok());
+    executor.set_node_executor_registry(&second_registry);
+    runtime::RunContext second_ctx("run-python-cache-hit", "python-worker");
+    second_ctx.set_cache_store(&store);
+    const auto snapshot_path = temp.root / "python_cache_hit_snapshot.json";
+    second_ctx.set_run_snapshot_path(snapshot_path);
+    auto second = executor.execute(plan, second_ctx);
+
+    REQUIRE(second.all_succeeded);
+    REQUIRE(second.skipped_by_cache == 1);
+    REQUIRE(second_ctx.last_run_snapshot_status().ok());
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    const auto snapshot = std::move(read).value();
+    REQUIRE(std::any_of(snapshot.cache_records.begin(), snapshot.cache_records.end(), [](const auto& record) {
+        return record.node_id == "external_python" && record.outcome == "hit";
+    }));
+    const auto* node_record = find_snapshot_node(snapshot, "external_python");
+    REQUIRE(node_record != nullptr);
+    REQUIRE(node_record->skipped_by_cache);
+    REQUIRE(node_record->attributes.at("python.environment_id") == "env-cache-a");
+    REQUIRE(node_record->attributes.at("python.effective_cache_identity") == identity.value());
+    REQUIRE(node_record->attributes.at("python.output.output.encoding") == "json");
 }
 
 TEST_CASE("PythonWorker smoke: compiles and runs connected Blueprint Python.External nodes",

@@ -1,5 +1,6 @@
 #include "openocean/python/python_worker.hpp"
 
+#include "openocean/cache/fingerprint.hpp"
 #include "openocean/diagnostics/severity.hpp"
 
 #include <nlohmann/json.hpp>
@@ -355,6 +356,15 @@ void prepend_environment_path(std::unordered_map<std::string, std::string>& envi
     return "python-env-v1:" + hex64(hash);
 }
 
+[[nodiscard]] std::string join_u64_vector(const std::vector<std::uint64_t>& values) {
+    std::string out;
+    for (const auto value : values) {
+        if (!out.empty()) out.push_back(',');
+        out += std::to_string(value);
+    }
+    return out;
+}
+
 [[nodiscard]] Status validate_environment_map(
     const std::unordered_map<std::string, std::string>& environment,
     std::string_view field_path) {
@@ -587,6 +597,51 @@ void emit_worker_diagnostics(runtime::RunContext& context,
     auto encoded = data_ref_to_json_checked(ref, field_path);
     if (encoded.is_error()) return Result<DataPayload>::Error(encoded.status());
     return Result<DataPayload>::Ok(string_to_payload(encoded.value().dump()));
+}
+
+[[nodiscard]] std::map<std::string, std::string> python_node_provenance_attributes(
+    const PythonWorkerSpec& spec,
+    const PythonResolvedEnvironment& resolved_environment,
+    std::string_view effective_cache_identity) {
+    const auto pipe = effective_pipe_contract(spec);
+    std::map<std::string, std::string> attributes;
+    attributes["python.protocol"] = std::string(kPythonProtocolVersion);
+    attributes["python.cache_identity"] = spec.cache_identity;
+    attributes["python.effective_cache_identity"] = std::string(effective_cache_identity);
+    attributes["python.environment_id"] = resolved_environment.environment_id;
+    attributes["python.environment_fingerprint"] = resolved_environment.fingerprint;
+    attributes["python.python_executable"] = resolved_environment.python_executable.string();
+    attributes["python.worker_script"] = canonical_existing_path(spec.worker_script).string();
+    attributes["python.argument_count"] = std::to_string(spec.arguments.size());
+    attributes["python.output_pin_id"] = spec.output_pin_id;
+    attributes["python.pipe.transport"] = pipe.transport;
+    attributes["python.pipe.request_stream"] = pipe.request_stream;
+    attributes["python.pipe.response_stream"] = pipe.response_stream;
+    attributes["python.pipe.error_stream"] = pipe.error_stream;
+    attributes["python.pipe.framing"] = pipe.framing;
+    attributes["python.pipe.encoding"] = pipe.encoding;
+    attributes["python.pipe.stderr_policy"] = pipe.stderr_policy;
+    attributes["python.pipe.protocol_version"] = pipe.protocol_version;
+    attributes["python.pipe.max_message_bytes"] = std::to_string(pipe.max_message_bytes);
+    return attributes;
+}
+
+[[nodiscard]] std::map<std::string, std::string> python_output_provenance_attributes(
+    const std::string& pin_id,
+    const PythonDataRef& ref) {
+    std::map<std::string, std::string> attributes;
+    const auto prefix = "python.output." + pin_id + ".";
+    attributes[prefix + "schema_id"] = ref.schema_id;
+    attributes[prefix + "type_id"] = ref.type_id;
+    attributes[prefix + "contract_version"] = std::to_string(ref.contract_version);
+    attributes[prefix + "encoding"] = ref.encoding;
+    if (ref.encoding != "json") {
+        attributes[prefix + "path"] = ref.path.string();
+        attributes[prefix + "dtype"] = ref.dtype;
+        attributes[prefix + "shape"] = join_u64_vector(ref.shape);
+        if (!ref.sha256.empty()) attributes[prefix + "sha256"] = ref.sha256;
+    }
+    return attributes;
 }
 
 #ifdef _WIN32
@@ -981,6 +1036,40 @@ Status validate_python_environment_spec(const PythonEnvironmentSpec& spec) {
     if (!status.ok()) return status;
     return validate_environment_path_entries(spec.python_path_entries,
                                              "environment_spec.python_path_entries");
+}
+
+Result<std::string> python_worker_effective_cache_identity(const PythonWorkerSpec& spec) {
+    auto resolved_environment = PythonEnvResolver{}.resolve_worker_environment(spec);
+    if (resolved_environment.is_error()) {
+        return Result<std::string>::Error(resolved_environment.status());
+    }
+    auto pipe_status = validate_python_pipe_contract(effective_pipe_contract(spec));
+    if (!pipe_status.ok()) return Result<std::string>::Error(std::move(pipe_status));
+
+    const auto& resolved = resolved_environment.value();
+    const auto pipe = effective_pipe_contract(spec);
+    cache::FingerprintBuilder builder;
+    builder.feed_param("kind", "python_worker_effective_cache_identity.v1");
+    builder.feed_param("base_cache_identity", spec.cache_identity);
+    builder.feed_param("environment_id", resolved.environment_id);
+    builder.feed_param("environment_fingerprint", resolved.fingerprint);
+    builder.feed_param("python_executable", resolved.python_executable.string());
+    builder.feed_param("worker_script", canonical_existing_path(spec.worker_script).string());
+    builder.feed_param("output_pin_id", spec.output_pin_id);
+    builder.feed_param("protocol_version", spec.protocol_version);
+    builder.feed_param("pipe.transport", pipe.transport);
+    builder.feed_param("pipe.framing", pipe.framing);
+    builder.feed_param("pipe.encoding", pipe.encoding);
+    builder.feed_param("pipe.stderr_policy", pipe.stderr_policy);
+    builder.feed_param("pipe.max_message_bytes", static_cast<std::int64_t>(pipe.max_message_bytes));
+    for (std::size_t index = 0; index < spec.arguments.size(); ++index) {
+        builder.feed_param("arguments." + std::to_string(index), spec.arguments[index]);
+    }
+
+    auto fingerprint = builder.finalize_checked();
+    if (fingerprint.is_error()) return Result<std::string>::Error(fingerprint.status());
+    return Result<std::string>::Ok(
+        spec.cache_identity + ":python-worker:" + fingerprint.value().to_hex());
 }
 
 Result<PythonResolvedEnvironment> PythonEnvResolver::resolve(
@@ -1891,6 +1980,24 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             throw std::runtime_error(spec_status.message());
         }
 
+        auto resolved_environment = PythonEnvResolver{}.resolve_worker_environment(*spec);
+        if (resolved_environment.is_error()) {
+            auto status = resolved_environment.status();
+            emit_python_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+        auto effective_cache_identity = python_worker_effective_cache_identity(*spec);
+        if (effective_cache_identity.is_error()) {
+            auto status = effective_cache_identity.status();
+            emit_python_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+        context.merge_node_provenance_attributes(
+            node.node_id,
+            python_node_provenance_attributes(*spec,
+                                              resolved_environment.value(),
+                                              effective_cache_identity.value()));
+
         const auto* output = find_output_pin(node, spec->output_pin_id);
         if (output == nullptr) {
             auto status = python_error(ErrorCode::kInvalidArgument,
@@ -1901,13 +2008,16 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             throw std::runtime_error(status.message());
         }
 
+        const bool cache_identity_matches =
+            node.adapter_id == spec->cache_identity ||
+            node.adapter_id == effective_cache_identity.value();
         if (executor_options->require_cache_identity &&
-            (spec->cache_identity.empty() || node.adapter_id != spec->cache_identity)) {
+            (spec->cache_identity.empty() || !cache_identity_matches)) {
             auto status = python_error(
                 ErrorCode::kInvalidArgument,
                 "Python worker cache_identity must match PlanNode adapter_id",
                 "adapter_id",
-                "Put a stable Python worker spec digest or version in PlanNode::adapter_id so Runtime cache keys change when the external worker contract changes.");
+                "Use python_worker_effective_cache_identity(spec) or another stable worker spec digest in PlanNode::adapter_id so Runtime cache keys change when the external worker contract changes.");
             emit_python_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
@@ -1986,6 +2096,9 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             emit_python_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
+        context.merge_node_provenance_attributes(
+            node.node_id,
+            python_output_provenance_attributes(spec->output_pin_id, output_it->second));
 
         context.put_data(node.node_id,
                          output->pin_id,

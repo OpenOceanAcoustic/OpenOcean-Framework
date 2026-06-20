@@ -132,5 +132,43 @@ void RunContext::set_last_run_snapshot_status(Status status) noexcept {
     last_run_snapshot_status_ = std::move(status);
 }
 
+void RunContext::set_node_provenance_attribute(std::string node_id,
+                                               std::string key,
+                                               std::string value) {
+    if (node_id.empty() || key.empty()) return;
+    std::lock_guard<std::mutex> lock(provenance_mutex_);
+    node_provenance_attributes_[std::move(node_id)][std::move(key)] = std::move(value);
+}
+
+void RunContext::merge_node_provenance_attributes(
+    std::string node_id,
+    std::map<std::string, std::string> attributes) {
+    if (node_id.empty() || attributes.empty()) return;
+    std::lock_guard<std::mutex> lock(provenance_mutex_);
+    auto& target = node_provenance_attributes_[std::move(node_id)];
+    for (auto& [key, value] : attributes) {
+        if (!key.empty()) target[std::move(key)] = std::move(value);
+    }
+}
+
+std::map<std::string, std::string> RunContext::node_provenance_attributes(
+    const std::string& node_id) const {
+    std::lock_guard<std::mutex> lock(provenance_mutex_);
+    const auto it = node_provenance_attributes_.find(node_id);
+    if (it == node_provenance_attributes_.end()) return {};
+    return it->second;
+}
+
+std::map<std::string, std::map<std::string, std::string>>
+RunContext::all_node_provenance_attributes() const {
+    std::lock_guard<std::mutex> lock(provenance_mutex_);
+    return node_provenance_attributes_;
+}
+
+void RunContext::clear_node_provenance_attributes() {
+    std::lock_guard<std::mutex> lock(provenance_mutex_);
+    node_provenance_attributes_.clear();
+}
+
 }  // namespace runtime
 }  // namespace openocean

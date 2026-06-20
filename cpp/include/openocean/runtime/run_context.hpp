@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -159,6 +160,18 @@ public:
     }
     void set_last_run_snapshot_status(Status status) noexcept;
 
+    // -- Adapter-specific provenance facts --
+    void set_node_provenance_attribute(std::string node_id,
+                                       std::string key,
+                                       std::string value);
+    void merge_node_provenance_attributes(std::string node_id,
+                                          std::map<std::string, std::string> attributes);
+    [[nodiscard]] std::map<std::string, std::string> node_provenance_attributes(
+        const std::string& node_id) const;
+    [[nodiscard]] std::map<std::string, std::map<std::string, std::string>>
+    all_node_provenance_attributes() const;
+    void clear_node_provenance_attributes();
+
     // -------------------------------------------------------------------------
     // 运行控制
     // -------------------------------------------------------------------------
@@ -204,6 +217,9 @@ private:
 
     std::filesystem::path run_snapshot_path_;
     Status last_run_snapshot_status_ = Status::Ok();
+
+    mutable std::mutex provenance_mutex_;
+    std::map<std::string, std::map<std::string, std::string>> node_provenance_attributes_;
 };
 
 }  // namespace runtime

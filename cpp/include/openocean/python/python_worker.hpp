@@ -160,6 +160,8 @@ struct PythonWorkerOptions {
 [[nodiscard]] Status validate_python_data_ref(const PythonDataRef& ref,
                                               const PythonWorkerSpec& spec,
                                               std::string_view field_path);
+[[nodiscard]] Result<std::string> python_worker_effective_cache_identity(
+    const PythonWorkerSpec& spec);
 
 [[nodiscard]] std::string python_pipe_contract_to_json(const PythonPipeContract& contract);
 [[nodiscard]] Result<PythonPipeContract> python_pipe_contract_from_json(std::string_view json_text);
