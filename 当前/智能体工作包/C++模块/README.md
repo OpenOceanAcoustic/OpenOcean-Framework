@@ -9,7 +9,7 @@
 - UI 是表达层：用户看到类似 UE5 Blueprint 的图；执行时由 Compiler 生成 ExecutionPlan 和可调度 DAG。
 - 插件是边界：C++ 插件、EXE 插件、Python Worker 都必须通过 Manifest、Schema、PinType 和 Runtime Adapter 接入。
 - 文档是契约：Agent 实现模块时，必须遵循对应模块文档中的边界和验收标准。
-- 领域主线围绕声纳方程：Source/SL、Environment、Propagation/TL、Noise/Reverberation/NL、Receiver/Array/DI、Signal Synthesis、Signal Processing、Detection/Inversion 都必须通过数据契约对外抽象。
+- 领域主线围绕声纳方程：Source/SL、Environment、Propagation/TL、Noise/Reverberation/NL、Receiver/Array/DI、Signal Synthesis、Signal Processing、Detection/Inversion 都必须通过可解释的节点契约对外抽象；不要求异构模型输出同一个统一物理数据本体。
 
 ## 2. 推荐执行顺序
 
@@ -38,7 +38,7 @@ M00 -> M01 -> M02 -> M03 -> M04 -> M05 -> M06 -> M07
 | M10 | [M10_cpp_cache_fingerprint.md](M10_cpp_cache_fingerprint.md) | 缓存与指纹 |
 | M11 | [M11_cpp_provenance_runsnapshot.md](M11_cpp_provenance_runsnapshot.md) | Provenance 与 RunSnapshot |
 | M12 | [M12_cpp_control_flow.md](M12_cpp_control_flow.md) | 控制流与子工作流 |
-| M13 | [M13_cpp_channel_signal_chain.md](M13_cpp_channel_signal_chain.md) | 信道与信号链路 |
+| M13 | [M13_cpp_channel_signal_chain.md](M13_cpp_channel_signal_chain.md) | 节点契约解释器 |
 | M14 | [M14_cpp_bellhop_wrapper.md](M14_cpp_bellhop_wrapper.md) | Bellhop 包装器 |
 | M15 | [M15_cpp_cli_tools.md](M15_cpp_cli_tools.md) | CLI 工具 |
 | M16 | [M16_cpp_网页_report.md](M16_cpp_网页_report.md) | HTML 报告 |

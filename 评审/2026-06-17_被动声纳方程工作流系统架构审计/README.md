@@ -9,7 +9,7 @@
 
 当前文档的工程骨架是成立的：C++ First、Schema、Manifest、PinType、Blueprint Graph、Graph Compiler、DAG Runtime、Cache、RunSnapshot、SDK、CLI、Python Worker 这些方向都应该保留。
 
-但当前文档的领域主线还不够准。现有 M13/M14 把重点放在“声场模型输出如何进入信号链路”，这只是中后段能力；真正需要做的是围绕声纳方程建立可组合、可校验、可复现的数据契约层：
+但当前文档的领域主线还不够准。现有 M13/M14 把重点放在“声场模型输出如何进入信号链路”，这只是中后段能力；真正需要做的是围绕声纳方程建立可组合、可解释、可校验、可复现的节点契约层：
 
 ```text
 Source / SL
@@ -28,18 +28,22 @@ Source / SL
 面向声纳方程的低代码水声仿真与处理工作流系统
 ```
 
-每个模块都应通过数据契约对外抽象。模块可以单独使用，也可以被编排成控制流、循环寻优、海底反演、实时仿真或离线批处理工作流。
+每个模块都应通过节点契约对外抽象。模块可以单独使用，也可以被编排成控制流、循环寻优、海底反演、实时仿真或离线批处理工作流。
 
 
-### 1.1 数据契约落实原则：强类型主契约 + 扩展参数袋
+### 1.1 节点契约落实原则：稳定对象 + 多态数据产品 + 扩展参数袋
 
-本轮补充结论：声纳方程主链路的数据契约应直接落实为强类型对象，而不是用类似 Python **args、松散 JSON 或单一 ParameterSet 承载主语义。
+本轮补充结论：声纳方程主链路必须可解释、可校验，而不是用类似 Python **args、松散 JSON 或单一 ParameterSet 承载主语义。
 
-必须强类型化的主契约包括：SourceState、SourceSignalSpec、EnvironmentState、PropagationRequest、PropagationProduct、NoiseModel/NoiseField、ReverberationModel/ReverberationField、ReceiverState、SignalFrame/ArrayTimeSeries、ProcessingResult、ResultArtifact。
+稳定对象仍应强类型化：SourceState、SourceSignalSpec、EnvironmentState、PropagationRequest、PropagationProduct、NoiseModel/NoiseField、ReverberationModel/ReverberationField、ReceiverState、SignalFrame/ArrayTimeSeries、ProcessingResult、ResultArtifact。
+
+但 M13/M14 不应把所有模型输出压成一个统一物理数据本体。Bellhop、RAM、Kraken、PE、AI provider、文件回放和自研模型可以输出不同数据产品。它们必须声明 `DataProductDescriptor`：产品种类、能力、单位、坐标、采样、物理假设、可转换目标和是否有损。
+
+算法节点也不应被要求吃同一种输入类。它们必须声明 `InputRequirementDescriptor`：所需能力、禁止能力、单位/坐标/采样要求、相干性要求、是否允许有损转换，以及缺能力时的诊断建议。
 
 ParameterSet、metadata、model_params、extended_params 或 Python **kwargs 只允许作为扩展参数袋，用于模型私有参数、实验参数、供应商扩展、AI 附加信息和临时研究字段；不得替代 SL/TL/NL/Receiver/Synthesis/Processing 的主契约字段。
 
-工程判断：UI、CLI、SDK、Python Worker、TCP/UDP 实时输入、缓存和 RunSnapshot 都依赖稳定 schema。若主链路使用 **args 风格，会导致 Graph Compiler 无法判断 DomainRole、Capability、PhysicalAssumption、SignalDomain 和采样/坐标/单位约束，长期会破坏可组合性与可复现性。
+工程判断：UI、CLI、SDK、Python Worker、TCP/UDP 实时输入、缓存和 RunSnapshot 都依赖稳定解释规则。若主链路使用 **args 风格，会导致 Graph Compiler 无法判断 DomainRole、Capability、PhysicalAssumption、SignalDomain 和采样/坐标/单位约束；若强行统一物理数据本体，又会抹平异构模型与异构算法的真实语义。正确边界是强类型稳定对象 + 多态 DataProduct + 节点解释器。
 ## 2. 最高优先级问题
 
 ### P0-1：DT 概念需要拆分
@@ -159,6 +163,8 @@ IncoherentPressure
 
 `PropagationProduct` 必须带 capability 标记。信号合成节点不能假设一定有冲激响应。
 
+2026-06-20 修正：`ArrivalSet`、`ImpulseResponse`、`PressureField`、`TransferFunction` 等不应在 M13.0 被当成必须完整冻结的统一物理字段。它们应先作为 DataProductDescriptor 的产品种类或能力声明进入解释器；具体字段等对应模型/算法接入时再做精细审计。
+
 ### 3.5 Noise / Reverberation / NL 层
 
 建议契约：
@@ -198,11 +204,17 @@ DirectivityIndex
 
 ### 3.7 Signal Synthesis 层
 
-这是现有文档最需要补强的层。不同传播产品决定不同信号合成方法。
+这是现有文档最需要补强的层。但第一步不应直接实现信号合成算法，而应先建立节点契约解释器。不同传播产品决定不同信号合成方法；解释器负责判断某个模型输出能否被某个算法输入消费。
 
 建议契约：
 
 ```text
+DataProductDescriptor
+InputRequirementDescriptor
+NodeContractInterpreter
+NodeContractValidator
+ConversionRule
+AdapterSuggestion
 SynthesisRequest
 SynthesisMethod
 SynthesisInputSet
@@ -214,14 +226,15 @@ SamplingSpec
 TimeFrequencyFrame
 ```
 
-| 可用传播产品 | 合成策略 |
+| 可用传播产品或能力 | 解释器结论 |
 | --- | --- |
-| ImpulseResponse | 时域卷积 |
-| ArrivalSet | 多途延迟叠加，可含 Doppler、相位和幅度 |
-| TransferFunction | 频域乘法后 IFFT 或频域处理 |
-| PressureField | 按接收点/阵元采样，必要时插值 |
-| ParticleVelocityField | 支持矢量传感器或强度相关处理 |
-| TLField only | 只能做能量级或统计级合成，不能假装生成相干波形 |
+| ImpulseResponse | 可满足时域卷积类算法 |
+| ArrivalSet | 可建议多途叠加或转换到 impulse response，需保留相位/幅度/多普勒假设 |
+| TransferFunction | 可满足频域算法，或建议 IFFT adapter |
+| PressureField | 需检查接收点/阵元采样、插值和坐标约束 |
+| ParticleVelocityField | 可满足矢量传感器或声强相关算法 |
+| TLField only | 只能满足能量级或统计级算法，不能假装生成相干波形 |
+| custom artifact | 必须有 schema、adapter 或明确拒绝 |
 
 ### 3.8 Signal Processing / AI Processing 层
 
@@ -241,7 +254,7 @@ ResultArtifact
 VisualizationSpec
 ```
 
-AI 方法应作为 `ProcessingProvider` 或 `EnvironmentProvider` 的一种实现，不应破坏统一数据契约。
+AI 方法应作为 `ProcessingProvider`、`EnvironmentProvider`、`PropagationProvider` 或 adapter 的一种实现，不应破坏节点契约解释规则。
 
 ## 4. 对现有 M00-M20 的审计结论
 
@@ -260,7 +273,7 @@ AI 方法应作为 `ProcessingProvider` 或 `EnvironmentProvider` 的一种实�
 | M10 Cache | 必须增强 | 缓存指纹必须包含环境版本、模型能力、物理假设、坐标系、时间窗、采样配置 |
 | M11 RunSnapshot | 必须增强 | 快照必须记录声纳方程链路、数据源、模型版本、环境状态、随机种子、不确定度 |
 | M12 Control Flow | 关键模块 | 海底反演、环境寻优、声场循环计算、参数扫描都依赖它，应提前设计契约 |
-| M13 Channel Signal Chain | 需要改名或扩展 | 应从 Channel Signal Chain 扩展为 Sonar Equation Signal Synthesis |
+| M13 Node Contract Interpreter | 需要改名 | 应从 Channel Signal Chain 改为 Node Contract Interpreter / Validator，先解释和校验异构模型输出与算法输入 |
 | M14 Bellhop Wrapper | 保留但降级 | Bellhop 是第一个 PropagationProvider，不是 TL 抽象本身 |
 | M15 CLI | 保留 | CLI 增加 contract validate、capability inspect、workflow dry-run |
 | M16 HTML Report | 保留 | 报告应展示声纳方程链路、能力缺口、假设和复现信息 |
@@ -381,11 +394,11 @@ TCP/UDP DataSource
 
 ### 6.3 多模型能力降级
 
-当传播模型只提供 TLField 而没有 ImpulseResponse 时，系统不能继续走相干波形合成路径。Compiler 应给出诊断：
+当传播模型只提供 TLField 而没有 ImpulseResponse 时，系统不能继续走相干波形合成路径。Compiler/Interpreter 应给出诊断：
 
 ```text
-当前链路需要 impulse_response，但节点 RAMProvider 只提供 pressure_field / particle_velocity。
-建议：使用 PressureFieldSampler，或改用 energy-level synthesis，或更换支持 arrivals/impulse_response 的传播模型。
+当前链路需要 coherent_time_domain 或 impulse_response，但节点 RAMProvider 只声明 pressure_field / particle_velocity。
+建议：插入已声明的 PressureFieldSampler adapter，改用 energy-level algorithm，或更换支持 arrival_set/impulse_response 的传播模型。
 ```
 
 ## 7. 对 UI 接入的审计结论
@@ -440,7 +453,7 @@ UI 未来不应该展示一堆底层 C++ 类，而应该按声纳方程角色组
 | P0 | `当前/智能体工作包/C++模块/M02_cpp_schema_plugin_manifest.md` | 增加 DomainRole、Capability、PhysicalAssumption、InputMode |
 | P0 | `当前/智能体工作包/C++模块/M04_cpp_pin_type_system.md` | 增加传播产品、信号域、声纳方程角色 Pin 类型 |
 | P0 | `当前/智能体工作包/C++模块/M05_cpp_graph_compiler.md` | 增加链路能力校验和物理假设校验 |
-| P0 | `当前/智能体工作包/C++模块/M13_cpp_channel_signal_chain.md` | 扩展为声纳方程信号合成契约 |
+| P0 | `当前/智能体工作包/C++模块/M13_cpp_channel_signal_chain.md` | 改为节点契约解释器与校验器 |
 | P1 | `当前/智能体工作包/C++模块/M12_cpp_control_flow.md` | 增加反演、寻优、实时流、回放时钟控制流 |
 | P1 | `当前/智能体工作包/C++模块/M17_cpp_runner_api.md` | 支持模块单独调用与工作流调用 |
 | P1 | `当前/智能体工作包/C++模块/M18_react_flow_cpp_integration.md` | UI 节点按声纳方程角色组织 |
@@ -448,14 +461,19 @@ UI 未来不应该展示一堆底层 C++ 类，而应该按声纳方程角色组
 
 ## 10. 审计结论
 
-OpenOcean 当前工程骨架可以承载目标，但文档必须尽快把“声纳方程领域契约”升到第一层。
+OpenOcean 当前工程骨架可以承载目标，但文档必须尽快把“声纳方程节点契约解释”升到第一层。
 
-下一步不是改 SDK/CLI/Python Worker 的方向，而是先冻结：
+下一步不是改 SDK/CLI/Python Worker 的方向，也不是直接冻结所有具体算法物理字段，而是先冻结：
 
 ```text
 DomainRole
 Capability
 PhysicalAssumption
+DataProductDescriptor
+InputRequirementDescriptor
+NodeContractInterpreter
+NodeContractValidator
+ConversionRule / AdapterSuggestion
 DataSourceSpec
 EnvironmentState
 SourceState
@@ -466,4 +484,4 @@ SynthesisRequest
 ProcessingResult
 ```
 
-这些契约冻结后，UI、CLI、SDK、Python Worker、实时 TCP/UDP、神经网络反演、外部声场模型才能稳定接入。
+这些解释规则和稳定对象冻结后，UI、CLI、SDK、Python Worker、实时 TCP/UDP、神经网络反演、外部声场模型才能稳定接入。

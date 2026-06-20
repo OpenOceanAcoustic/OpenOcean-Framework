@@ -23,7 +23,7 @@ Issues、PRD 和可执行任务默认进入 GitHub Issues。详见 `docs/agents/
 3. [当前/里程碑状态/2026-06-17_M00_D0.5_基础设施底座里程碑状态.md](当前/里程碑状态/2026-06-17_M00_D0.5_基础设施底座里程碑状态.md)：需要回看 M00/D0.5 遗留项时阅读。
 4. [当前/智能体工作包/C++模块/README.md](当前/智能体工作包/C++模块/README.md)：确认 M00-M20 模块主线、依赖顺序和 agent 执行协议。
 5. [评审/2026-06-17_被动声纳方程工作流系统架构审计/README.md](评审/2026-06-17_被动声纳方程工作流系统架构审计/README.md)：涉及 SL/TL/NL/Receiver/Signal Processing/Environment/AI provider 时必须阅读。
-6. [执行计划/2026-06-17_被动声纳方程数据契约重整计划/README.md](执行计划/2026-06-17_被动声纳方程数据契约重整计划/README.md)：确认声纳方程数据契约重整队列。
+6. [执行计划/2026-06-17_被动声纳方程数据契约重整计划/README.md](执行计划/2026-06-17_被动声纳方程数据契约重整计划/README.md)：确认声纳方程节点契约解释与校验队列。
 7. [执行计划/2026-06-15_评审后执行计划/README.md](执行计划/2026-06-15_评审后执行计划/README.md)：确认历史优先级、执行队列、风险和人工评审门禁。
 8. [评审/2026-06-15_产品架构评审/README.md](评审/2026-06-15_产品架构评审/README.md)：需要理解产品和架构评审背景时阅读。
 
@@ -51,7 +51,8 @@ C++ First 基础设施
 -> Blueprint Graph / Graph Compiler
 -> DAG Runtime / Cache / RunSnapshot
 -> Plugin SDK 最小闭环
--> Bellhop-like 声场示例和信号链路
+-> Node Contract Interpreter / Validator
+-> 异构模型与算法的能力协商
 ```
 
 如果任务没有特别说明，优先按 `当前/智能体工作包/C++模块/README.md` 的 M00-M20 顺序推进。
@@ -114,7 +115,7 @@ line coverage.
 OpenOcean documentation and agent work must treat the passive sonar equation as
 the durable domain spine. Keep SDK, CLI, Python Worker, Blueprint Graph, DAG
 Runtime, Cache, and RunSnapshot, but describe them as adapters and execution
-layers around canonical domain contracts.
+layers around interpretable node contracts.
 
 The default workflow chain is:
 
@@ -137,6 +138,11 @@ Agent-facing interpretation:
 - `TL` is a capability-bearing propagation product, not one fixed acoustic
   model. Ray models, normal modes, wavenumber integration, PE, and AI providers
   expose different products; synthesis must branch by declared capability.
+- Do not force all acoustic model outputs into one universal physical data
+  object. M13 is a Node Contract Interpreter / Validator first: model nodes
+  declare `DataProductDescriptor`, algorithm nodes declare
+  `InputRequirementDescriptor`, and Compiler/Runner decide direct match,
+  adapter suggestion, lossy conversion, or structured refusal.
 - Environment is first-class: dynamic sea surface, current, 3D T/S/D data,
   sound-speed fields, bathymetry/terrain, seabed model, boundary condition,
   time variation, uncertainty, and AI inversion provenance.
@@ -155,6 +161,41 @@ When writing or updating M00-M20 plans, reports, or work packages, state which
 sonar-equation roles are affected and whether units, coordinates, sampling,
 capabilities, diagnostics, cache fingerprints, and snapshot provenance remain
 auditable.
+
+## Payload Schema And Adapter Module Rule
+
+Plugin authors define their own payload schemas for algorithm-specific inputs
+and outputs. The plugin editor or SDK may generate typed payload interfaces,
+validators, serializers, UI forms, C++ stubs, Python Pydantic models, and test
+fixtures from those schemas. Core must not guess or globally standardize every
+physical field used by Bellhop, RAM, Kraken, PE, AI providers, waveguide
+invariant workflows, Green function workflows, or other niche algorithms.
+
+Runtime-visible payloads must cross node boundaries through `ArtifactRef`
+and schema identifiers. Large or private payload contents may be JSON, HDF5,
+NPY, MAT, binary, vendor formats, or AI tensor artifacts, but the framework
+must at least track schema id/version, media type, URI, digest, size, producer,
+plugin version, cache participation, and RunSnapshot provenance.
+
+Connections between plugins should be resolved in this order:
+
+```text
+Direct field binding
+  -> Declarative mapping
+  -> Registered adapter module
+  -> Custom adapter module
+  -> Structured refusal
+```
+
+Field values may come from upstream artifact fields, UI fixed values, graph
+parameters, runtime context, or adapter output. Binding and mapping choices
+must be compiled into ExecutionPlan, included in cache keys where relevant,
+and recorded in RunSnapshot.
+
+Adapters are first-class modules, not hidden code paths. Official, community,
+and vendor adapters must use the same `AdapterManifest`, registry, validation,
+execution, cache, diagnostic, and RunSnapshot rules. Core must not contain
+special-case physical conversion branches such as `if plugin == bellhop`.
 
 ## UE5 Blueprint-Style Workflow Intent
 

@@ -108,7 +108,7 @@ ctest --test-dir build
 - 一个外部 EXE mock 模型可作为节点运行。
 - 插件错误能被 Runtime 捕获。
 
-## P5 声场与信号链路
+## P5 节点契约解释与声场接入
 
 ### 对应模块
 
@@ -117,16 +117,17 @@ ctest --test-dir build
 
 ### 工作项
 
-- 定义 ArrivalSet。
-- 定义 PressureField。
-- 定义 TransferFunction。
-- 实现 Bellhop-like wrapper。
-- 接入信号合成链路。
+- 定义 DataProductDescriptor。
+- 定义 InputRequirementDescriptor。
+- 定义 ConversionRule / AdapterSuggestion。
+- 实现 Node Contract Interpreter / Validator。
+- Bellhop-like wrapper 后置到 M14，并通过描述器声明输出能力。
+- 信号合成链路必须等待解释器能校验 provide/require 后再接入。
 
 ### 验收
 
-- Bellhop-like 输出可进入信号合成。
-- 不同声场输出能力有诊断提示。
+- Bellhop-like、RAM/Kraken/PE/AI mock 输出可被解释为不同 DataProduct。
+- 算法节点输入需求可被校验，能力缺口有结构化诊断。
 
 ## P6 CLI/Report/Runner API
 
