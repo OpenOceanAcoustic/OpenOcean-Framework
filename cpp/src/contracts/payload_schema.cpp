@@ -1,0 +1,175 @@
+#include "openocean/contracts/payload_schema.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <set>
+
+namespace openocean::contracts {
+
+std::string_view to_string(PayloadValueType type) noexcept {
+    switch (type) {
+        case PayloadValueType::kString: return "string";
+        case PayloadValueType::kFloat64: return "float64";
+        case PayloadValueType::kInt64: return "int64";
+        case PayloadValueType::kBool: return "bool";
+        case PayloadValueType::kJson: return "json";
+        case PayloadValueType::kArrayFloat64: return "array<float64>";
+        case PayloadValueType::kTensorFloat64: return "tensor<float64>";
+        case PayloadValueType::kArtifactRef: return "artifact_ref";
+        case PayloadValueType::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+PayloadValueType payload_value_type_from_string(std::string_view text) noexcept {
+    if (text == "string") return PayloadValueType::kString;
+    if (text == "float64") return PayloadValueType::kFloat64;
+    if (text == "int64") return PayloadValueType::kInt64;
+    if (text == "bool") return PayloadValueType::kBool;
+    if (text == "json") return PayloadValueType::kJson;
+    if (text == "array<float64>") return PayloadValueType::kArrayFloat64;
+    if (text == "tensor<float64>") return PayloadValueType::kTensorFloat64;
+    if (text == "artifact_ref") return PayloadValueType::kArtifactRef;
+    return PayloadValueType::kUnknown;
+}
+
+bool FieldSchema::operator==(const FieldSchema& rhs) const noexcept {
+    return id == rhs.id
+        && type == rhs.type
+        && required == rhs.required
+        && default_value == rhs.default_value
+        && unit == rhs.unit
+        && min == rhs.min
+        && max == rhs.max
+        && enum_values == rhs.enum_values
+        && shape == rhs.shape
+        && semantic_tags == rhs.semantic_tags
+        && description == rhs.description;
+}
+
+const FieldSchema* PayloadSchema::field(std::string_view id) const noexcept {
+    for (const auto& candidate : fields) {
+        if (candidate.id == id) return &candidate;
+    }
+    return nullptr;
+}
+
+ContractValidationResult PayloadSchema::validate() const {
+    ContractValidationResult result;
+    if (schema_id.empty()) {
+        result.add_error("OO-CONTRACT-SCHEMA-001",
+                         "payload schema requires schema_id",
+                         "schema_id",
+                         "Assign a stable, versioned schema id before cross-node use.");
+    }
+    if (schema_version.empty()) {
+        result.add_error("OO-CONTRACT-SCHEMA-002",
+                         "payload schema requires schema_version",
+                         "schema_version",
+                         "Version schema changes so cache and snapshot facts remain auditable.");
+    }
+
+    std::set<std::string> seen;
+    for (const auto& field_schema : fields) {
+        if (field_schema.id.empty()) {
+            result.add_error("OO-CONTRACT-SCHEMA-003",
+                             "payload field requires id",
+                             "fields[].id",
+                             "Give every field a stable id.");
+        } else if (!seen.insert(field_schema.id).second) {
+            result.add_error("OO-CONTRACT-SCHEMA-004",
+                             "payload schema contains duplicate field id",
+                             "fields." + field_schema.id,
+                             "Rename duplicate payload fields.");
+        }
+        if (field_schema.type == PayloadValueType::kUnknown) {
+            result.add_error("OO-CONTRACT-SCHEMA-005",
+                             "payload field has unknown type",
+                             "fields." + field_schema.id + ".type",
+                             "Use a supported payload field type.");
+        }
+        if (field_schema.min && field_schema.max && *field_schema.min > *field_schema.max) {
+            result.add_error("OO-CONTRACT-SCHEMA-006",
+                             "payload field min is greater than max",
+                             "fields." + field_schema.id,
+                             "Fix the field range.");
+        }
+    }
+    return result;
+}
+
+std::string PayloadSchema::to_json() const {
+    nlohmann::json j;
+    j["schema_id"] = schema_id;
+    j["schema_version"] = schema_version;
+    j["description"] = description;
+    j["fields"] = nlohmann::json::array();
+    for (const auto& field_schema : fields) {
+        nlohmann::json f;
+        f["id"] = field_schema.id;
+        f["type"] = std::string(to_string(field_schema.type));
+        f["required"] = field_schema.required;
+        f["default_value"] = field_schema.default_value;
+        f["unit"] = field_schema.unit;
+        if (field_schema.min) f["min"] = *field_schema.min;
+        if (field_schema.max) f["max"] = *field_schema.max;
+        f["enum_values"] = field_schema.enum_values;
+        f["shape"] = field_schema.shape;
+        f["semantic_tags"] = field_schema.semantic_tags;
+        f["description"] = field_schema.description;
+        j["fields"].push_back(std::move(f));
+    }
+    return j.dump();
+}
+
+Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexcept {
+    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+    if (j.is_discarded() || !j.is_object()) {
+        return Result<PayloadSchema>::Error(ErrorCode::kParseError,
+                                            "payload schema json is invalid");
+    }
+
+    PayloadSchema schema;
+    schema.schema_id = j.value("schema_id", "");
+    schema.schema_version = j.value("schema_version", "");
+    schema.description = j.value("description", "");
+    const auto fields_it = j.find("fields");
+    if (fields_it != j.end() && fields_it->is_array()) {
+        for (const auto& item : *fields_it) {
+            if (!item.is_object()) continue;
+            FieldSchema field_schema;
+            field_schema.id = item.value("id", "");
+            field_schema.type = payload_value_type_from_string(item.value("type", ""));
+            field_schema.required = item.value("required", false);
+            field_schema.default_value = item.value("default_value", "");
+            field_schema.unit = item.value("unit", "");
+            if (auto it = item.find("min"); it != item.end() && it->is_number()) {
+                field_schema.min = it->get<double>();
+            }
+            if (auto it = item.find("max"); it != item.end() && it->is_number()) {
+                field_schema.max = it->get<double>();
+            }
+            if (auto it = item.find("enum_values"); it != item.end() && it->is_array()) {
+                field_schema.enum_values = it->get<std::vector<std::string>>();
+            }
+            if (auto it = item.find("shape"); it != item.end() && it->is_array()) {
+                field_schema.shape = it->get<std::vector<int>>();
+            }
+            if (auto it = item.find("semantic_tags"); it != item.end() && it->is_array()) {
+                field_schema.semantic_tags = it->get<std::vector<std::string>>();
+            }
+            field_schema.description = item.value("description", "");
+            schema.fields.push_back(std::move(field_schema));
+        }
+    }
+    return Result<PayloadSchema>::Ok(std::move(schema));
+}
+
+bool PayloadSchema::operator==(const PayloadSchema& rhs) const noexcept {
+    return schema_id == rhs.schema_id
+        && schema_version == rhs.schema_version
+        && description == rhs.description
+        && fields == rhs.fields;
+}
+
+}  // namespace openocean::contracts

@@ -1,0 +1,248 @@
+#include "openocean/contracts/field_binding.hpp"
+
+#include <nlohmann/json.hpp>
+
+namespace openocean::contracts {
+
+std::string_view to_string(BindingSourceType type) noexcept {
+    switch (type) {
+        case BindingSourceType::kUpstreamField: return "upstream_field";
+        case BindingSourceType::kFixedValue: return "fixed_value";
+        case BindingSourceType::kGraphParam: return "graph_param";
+        case BindingSourceType::kRuntimeParam: return "runtime_param";
+        case BindingSourceType::kAdapterOutput: return "adapter_output";
+        case BindingSourceType::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+BindingSourceType binding_source_type_from_string(std::string_view text) noexcept {
+    if (text == "upstream_field") return BindingSourceType::kUpstreamField;
+    if (text == "fixed_value") return BindingSourceType::kFixedValue;
+    if (text == "graph_param") return BindingSourceType::kGraphParam;
+    if (text == "runtime_param") return BindingSourceType::kRuntimeParam;
+    if (text == "adapter_output") return BindingSourceType::kAdapterOutput;
+    return BindingSourceType::kUnknown;
+}
+
+BindingSource BindingSource::upstream_field(std::string node_id, std::string field_path) {
+    BindingSource source;
+    source.type = BindingSourceType::kUpstreamField;
+    source.node_id = std::move(node_id);
+    source.field_path = std::move(field_path);
+    return source;
+}
+
+BindingSource BindingSource::fixed_value(std::string value) {
+    BindingSource source;
+    source.type = BindingSourceType::kFixedValue;
+    source.value = std::move(value);
+    return source;
+}
+
+BindingSource BindingSource::graph_param(std::string name) {
+    BindingSource source;
+    source.type = BindingSourceType::kGraphParam;
+    source.parameter_name = std::move(name);
+    return source;
+}
+
+BindingSource BindingSource::runtime_param(std::string name) {
+    BindingSource source;
+    source.type = BindingSourceType::kRuntimeParam;
+    source.parameter_name = std::move(name);
+    return source;
+}
+
+BindingSource BindingSource::adapter_output(std::string field_path) {
+    BindingSource source;
+    source.type = BindingSourceType::kAdapterOutput;
+    source.field_path = std::move(field_path);
+    return source;
+}
+
+bool BindingSource::operator==(const BindingSource& rhs) const noexcept {
+    return type == rhs.type
+        && node_id == rhs.node_id
+        && field_path == rhs.field_path
+        && value == rhs.value
+        && parameter_name == rhs.parameter_name;
+}
+
+std::string_view to_string(MappingOperationKind kind) noexcept {
+    switch (kind) {
+        case MappingOperationKind::kRename: return "rename";
+        case MappingOperationKind::kSelect: return "select";
+        case MappingOperationKind::kSlice: return "slice";
+        case MappingOperationKind::kReshape: return "reshape";
+        case MappingOperationKind::kUnitConvert: return "unit_convert";
+        case MappingOperationKind::kScale: return "scale";
+        case MappingOperationKind::kOffset: return "offset";
+        case MappingOperationKind::kDefaultValue: return "default_value";
+        case MappingOperationKind::kMerge: return "merge";
+        case MappingOperationKind::kSplit: return "split";
+        case MappingOperationKind::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+MappingOperationKind mapping_operation_kind_from_string(std::string_view text) noexcept {
+    if (text == "rename") return MappingOperationKind::kRename;
+    if (text == "select") return MappingOperationKind::kSelect;
+    if (text == "slice") return MappingOperationKind::kSlice;
+    if (text == "reshape") return MappingOperationKind::kReshape;
+    if (text == "unit_convert") return MappingOperationKind::kUnitConvert;
+    if (text == "scale") return MappingOperationKind::kScale;
+    if (text == "offset") return MappingOperationKind::kOffset;
+    if (text == "default_value") return MappingOperationKind::kDefaultValue;
+    if (text == "merge") return MappingOperationKind::kMerge;
+    if (text == "split") return MappingOperationKind::kSplit;
+    return MappingOperationKind::kUnknown;
+}
+
+bool MappingOperation::operator==(const MappingOperation& rhs) const noexcept {
+    return kind == rhs.kind && argument == rhs.argument;
+}
+
+ContractValidationResult MappingExpression::validate() const {
+    ContractValidationResult result;
+    for (const auto& op : operations) {
+        if (op.kind == MappingOperationKind::kUnknown) {
+            result.add_error("OO-CONTRACT-MAPPING-001",
+                             "mapping operation kind is unknown",
+                             "mapping.operations.kind",
+                             "Use a supported declarative mapping operation.");
+        }
+    }
+    return result;
+}
+
+bool MappingExpression::operator==(const MappingExpression& rhs) const noexcept {
+    return operations == rhs.operations;
+}
+
+namespace {
+
+std::string snapshot_bool(bool value) {
+    return value ? "true" : "false";
+}
+
+}  // namespace
+
+ContractValidationResult FieldBinding::validate(const PayloadSchema& target_schema) const {
+    ContractValidationResult result;
+    if (target_field.empty()) {
+        result.add_error("OO-CONTRACT-BINDING-001",
+                         "field binding requires target field",
+                         "target_field",
+                         "Bind a specific downstream payload field.");
+    } else if (target_schema.field(target_field) == nullptr) {
+        result.add_error("OO-CONTRACT-BINDING-002",
+                         "field binding target does not exist in target schema",
+                         "target_field",
+                         "Choose a field declared by the downstream payload schema.");
+    }
+    if (source.type == BindingSourceType::kUnknown) {
+        result.add_error("OO-CONTRACT-BINDING-003",
+                         "field binding source type is unknown",
+                         "source.type",
+                         "Use upstream field, fixed value, graph param, runtime param, or adapter output.");
+    }
+    if (source.type == BindingSourceType::kUpstreamField && (source.node_id.empty() || source.field_path.empty())) {
+        result.add_error("OO-CONTRACT-BINDING-004",
+                         "upstream field binding requires node_id and field_path",
+                         "source",
+                         "Reference the upstream node and field.");
+    }
+    if ((source.type == BindingSourceType::kGraphParam || source.type == BindingSourceType::kRuntimeParam)
+        && source.parameter_name.empty()) {
+        result.add_error("OO-CONTRACT-BINDING-005",
+                         "parameter binding requires parameter name",
+                         "source.parameter_name",
+                         "Declare the graph or runtime parameter name.");
+    }
+    if (source.type == BindingSourceType::kAdapterOutput && source.field_path.empty()) {
+        result.add_error("OO-CONTRACT-BINDING-006",
+                         "adapter output binding requires field_path",
+                         "source.field_path",
+                         "Reference a field from the selected adapter output.");
+    }
+    result.merge(mapping.validate());
+    return result;
+}
+
+std::map<std::string, std::string> FieldBinding::to_snapshot_attributes(std::string_view prefix) const {
+    const std::string p(prefix);
+    std::map<std::string, std::string> attrs;
+    attrs[p + ".target_field"] = target_field;
+    attrs[p + ".source_type"] = std::string(to_string(source.type));
+    attrs[p + ".source_node_id"] = source.node_id;
+    attrs[p + ".source_field_path"] = source.field_path;
+    attrs[p + ".fixed_value"] = source.value;
+    attrs[p + ".parameter_name"] = source.parameter_name;
+    attrs[p + ".mapping_operation_count"] = std::to_string(mapping.operations.size());
+    attrs[p + ".has_mapping"] = snapshot_bool(!mapping.operations.empty());
+
+    for (std::size_t i = 0; i < mapping.operations.size(); ++i) {
+        const auto& op = mapping.operations[i];
+        const auto op_prefix = p + ".mapping." + std::to_string(i);
+        attrs[op_prefix + ".kind"] = std::string(to_string(op.kind));
+        attrs[op_prefix + ".argument"] = op.argument;
+    }
+    return attrs;
+}
+
+std::string FieldBinding::to_json() const {
+    nlohmann::json j;
+    j["target_field"] = target_field;
+    j["source"] = {
+        {"type", std::string(to_string(source.type))},
+        {"node_id", source.node_id},
+        {"field_path", source.field_path},
+        {"value", source.value},
+        {"parameter_name", source.parameter_name},
+    };
+    j["mapping"] = nlohmann::json::array();
+    for (const auto& op : mapping.operations) {
+        j["mapping"].push_back({
+            {"kind", std::string(to_string(op.kind))},
+            {"argument", op.argument},
+        });
+    }
+    return j.dump();
+}
+
+Result<FieldBinding> FieldBinding::from_json(std::string_view json_text) noexcept {
+    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+    if (j.is_discarded() || !j.is_object()) {
+        return Result<FieldBinding>::Error(ErrorCode::kParseError,
+                                           "field binding json is invalid");
+    }
+    FieldBinding binding;
+    binding.target_field = j.value("target_field", "");
+    if (auto it = j.find("source"); it != j.end() && it->is_object()) {
+        binding.source.type = binding_source_type_from_string(it->value("type", ""));
+        binding.source.node_id = it->value("node_id", "");
+        binding.source.field_path = it->value("field_path", "");
+        binding.source.value = it->value("value", "");
+        binding.source.parameter_name = it->value("parameter_name", "");
+    }
+    if (auto it = j.find("mapping"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            if (!item.is_object()) continue;
+            binding.mapping.operations.push_back(MappingOperation{
+                .kind = mapping_operation_kind_from_string(item.value("kind", "")),
+                .argument = item.value("argument", ""),
+            });
+        }
+    }
+    return Result<FieldBinding>::Ok(std::move(binding));
+}
+
+bool FieldBinding::operator==(const FieldBinding& rhs) const noexcept {
+    return target_field == rhs.target_field
+        && source == rhs.source
+        && mapping == rhs.mapping;
+}
+
+}  // namespace openocean::contracts

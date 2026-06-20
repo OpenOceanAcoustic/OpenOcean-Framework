@@ -115,7 +115,7 @@ contract, or the implementation with tests.
 OpenOcean is a low-code underwater acoustics workflow system organized around
 the passive sonar equation. Preserve the existing SDK, CLI, Python Worker,
 Blueprint Graph, DAG Runtime, Cache, and RunSnapshot architecture, but treat
-them as adapters around the canonical domain contracts, not as substitutes for
+them as adapters around interpretable node contracts, not as substitutes for
 those contracts.
 
 The default domain chain is:
@@ -146,6 +146,15 @@ transfer functions, and TL; AI providers may provide predicted fields,
 inversion outputs, and uncertainty. Signal synthesis must select a method from
 declared capabilities and must not assume an impulse response exists.
 
+Do not force all acoustic model outputs into one universal physical data
+object. M13 is a Node Contract Interpreter / Validator first: model nodes
+declare `DataProductDescriptor`, algorithm nodes declare
+`InputRequirementDescriptor`, and Compiler/Runner decide direct match, adapter
+suggestion, lossy conversion, or structured refusal. Concrete fields for
+ArrivalSet, PressureField, TransferFunction, TLField, AI artifacts, or custom
+provider outputs should be refined when the corresponding model or algorithm is
+introduced, not guessed globally in advance.
+
 Environment is a first-class shared state, not just SSP plus bathymetry. It must
 be able to represent dynamic sea surface, currents, 3D temperature/salinity/depth
 data, sound-speed fields, bathymetry or terrain, seabed geoacoustics, boundary
@@ -168,6 +177,41 @@ Whenever touching M00-M20 code, state which sonar-equation role is affected and
 whether the change preserves contract round-trips, capability declarations,
 units, coordinates, sampling constraints, diagnostics, cache fingerprints, and
 snapshot provenance.
+
+## Payload Schema And Adapter Module Rule
+
+Plugin authors define their own payload schemas for algorithm-specific inputs
+and outputs. The plugin editor or SDK may generate typed payload interfaces,
+validators, serializers, UI forms, C++ stubs, Python Pydantic models, and test
+fixtures from those schemas. Core must not guess or globally standardize every
+physical field used by Bellhop, RAM, Kraken, PE, AI providers, waveguide
+invariant workflows, Green function workflows, or other niche algorithms.
+
+Runtime-visible payloads must cross node boundaries through `ArtifactRef`
+and schema identifiers. Large or private payload contents may be JSON, HDF5,
+NPY, MAT, binary, vendor formats, or AI tensor artifacts, but the framework
+must at least track schema id/version, media type, URI, digest, size, producer,
+plugin version, cache participation, and RunSnapshot provenance.
+
+Connections between plugins should be resolved in this order:
+
+```text
+Direct field binding
+  -> Declarative mapping
+  -> Registered adapter module
+  -> Custom adapter module
+  -> Structured refusal
+```
+
+Field values may come from upstream artifact fields, UI fixed values, graph
+parameters, runtime context, or adapter output. Binding and mapping choices
+must be compiled into ExecutionPlan, included in cache keys where relevant,
+and recorded in RunSnapshot.
+
+Adapters are first-class modules, not hidden code paths. Official, community,
+and vendor adapters must use the same `AdapterManifest`, registry, validation,
+execution, cache, diagnostic, and RunSnapshot rules. Core must not contain
+special-case physical conversion branches such as `if plugin == bellhop`.
 
 ## UE5 Blueprint-Style Workflow Intent
 
