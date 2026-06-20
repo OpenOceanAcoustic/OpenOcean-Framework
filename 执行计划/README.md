@@ -6,6 +6,8 @@
 
 | 路径 | 内容 |
 | --- | --- |
+| `2026-06-20_M12.4_ControlFlowRuntime收口方案/` | M12.4 Control Flow Runtime 收口，补 If Runtime 分支执行、Optimizer 明确不支持诊断，并保持控制节点审计事实完整 |
+| `2026-06-20_M12.3_ControlFlowRuntime调度实施方案/` | M12.3 Control Flow Runtime 调度，让 ForEach/While/SubWorkflow 在正式 DAGExecutor 中执行受控子计划并记录迭代 provenance |
 | `2026-06-20_M12.2_ControlFlow编译与快照接入方案/` | M12.2 Control Flow 编译与快照接入，把控制语义纳入 Blueprint Graph、ExecutionPlan 和 RunSnapshot 节点 attributes |
 | `2026-06-20_M12_ControlFlow第一切片实施方案/` | M12 Control Flow 第一切片，建立 If/ForEach/While/SubWorkflow/StopCondition/IterationState 控制流核心，为 UE5 Blueprint-like 控制节点打底 |
 | `2026-06-20_M09.4_PythonRunSnapshot同步方案/` | M09.4 Python Worker 与 RunSnapshot/cache provenance 同步，补环境指纹、pipe contract、artifact descriptor 和 cache hit 事实恢复 |
