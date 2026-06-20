@@ -6,6 +6,8 @@
 
 | 路径 | 内容 |
 | --- | --- |
+| `2026-06-20_M09_PythonPipeContract收口方案/` | M09 Python Worker 管道契约收口，显式建模 stdin/stdout/stderr pipe、NDJSON framing、UTF-8 JSON encoding 与 artifact 数据面 |
+| `2026-06-20_M09_PythonWorker第一切片实施方案/` | M09 Python Worker 第一切片，采用进程隔离、NDJSON 控制面、artifact 数据面，明确功能覆盖率 95% 与测试 100% 门禁 |
 | `2026-06-20_M08_CommandRuntime验收收口方案/` | M08 Command Runtime 验收收口，补 Command Manifest/Schema/PinType、Blueprint E2E smoke、示例目录和防御性负例 |
 | `2026-06-20_M08_CommandRuntime第一切片实施方案/` | M08 Command Runtime 第一切片，建立 mock EXE 命令节点运行闭环、staging、stdout/stderr、exit code、timeout 与 Runtime adapter |
 | `2026-06-19_M11_Runtime自动快照收口方案/` | M11.2 Runtime 自动快照收口方案，补正式 ExecutionPlan 每次运行自动生成并落盘 RunSnapshot、plan/input/output digest 与诊断闭环 |
