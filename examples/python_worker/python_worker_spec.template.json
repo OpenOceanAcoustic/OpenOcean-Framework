@@ -1,0 +1,29 @@
+{
+  "python_executable": "D:/Python/python.exe",
+  "worker_script": "E:/phD_sysu/Framework/OpenOcean-Framework/examples/python_worker/worker.py",
+  "arguments": [],
+  "staging_root": "E:/phD_sysu/Framework/OpenOcean-Framework/build/python-worker-staging",
+  "allowed_artifact_roots": [
+    "E:/phD_sysu/Framework/OpenOcean-Framework/build/python-worker-staging"
+  ],
+  "environment": {},
+  "pipe_contract": {
+    "transport": "stdio_pipe",
+    "request_stream": "stdin",
+    "response_stream": "stdout",
+    "error_stream": "stderr",
+    "framing": "ndjson_line",
+    "encoding": "utf8_json",
+    "stderr_policy": "diagnostic_log_only",
+    "protocol_version": "openocean.python_worker.v1",
+    "max_message_bytes": 1048576
+  },
+  "protocol_version": "openocean.python_worker.v1",
+  "output_pin_id": "output",
+  "cache_identity": "python-worker-spec-v1",
+  "timeout_millis": 30000,
+  "max_stdout_bytes": 1048576,
+  "max_stderr_bytes": 65536,
+  "max_message_bytes": 1048576,
+  "allow_path_traversal": false
+}

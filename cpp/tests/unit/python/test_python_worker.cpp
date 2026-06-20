@@ -1,0 +1,595 @@
+#include "openocean/blueprint/graph.hpp"
+#include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/plugin/manifest.hpp"
+#include "openocean/python/python_worker.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#ifndef OO_PYTHON_EXECUTABLE_PATH
+#define OO_PYTHON_EXECUTABLE_PATH ""
+#endif
+
+#ifndef OO_PYTHON_MOCK_WORKER_PATH
+#define OO_PYTHON_MOCK_WORKER_PATH ""
+#endif
+
+using namespace openocean;
+
+namespace {
+
+struct TempDir {
+    TempDir() {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = std::filesystem::temp_directory_path() /
+               ("openocean_python_worker_" + std::to_string(stamp));
+        std::filesystem::create_directories(root);
+    }
+
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+
+    std::filesystem::path root;
+};
+
+python::DataPayload bytes(std::string_view text) {
+    return python::DataPayload(text.begin(), text.end());
+}
+
+std::string text(const python::DataPayload& payload) {
+    return std::string(payload.begin(), payload.end());
+}
+
+std::filesystem::path python_executable() {
+    return std::filesystem::path(OO_PYTHON_EXECUTABLE_PATH);
+}
+
+std::filesystem::path mock_worker_script() {
+    return std::filesystem::path(OO_PYTHON_MOCK_WORKER_PATH);
+}
+
+void require_python_available() {
+    if (python_executable().empty() || mock_worker_script().empty()) {
+        SKIP("Python interpreter was not found by CMake; M09 worker integration tests skipped with diagnostic.");
+    }
+}
+
+python::PythonWorkerSpec success_spec(const std::filesystem::path& staging_root,
+                                      std::vector<std::string> arguments = {"echo"}) {
+    require_python_available();
+    python::PythonWorkerSpec spec;
+    spec.python_executable = python_executable();
+    spec.worker_script = mock_worker_script();
+    spec.arguments = std::move(arguments);
+    spec.staging_root = staging_root;
+    spec.allowed_artifact_roots = {staging_root};
+    spec.cache_identity = "mock-python-v1";
+    spec.timeout = std::chrono::milliseconds(5000);
+    return spec;
+}
+
+python::PythonDataRef json_ref(std::string_view payload = R"({"range_m":1200})") {
+    python::PythonDataRef ref;
+    ref.schema_id = std::string(python::kPythonJsonSchemaId);
+    ref.type_id = std::string(python::kPythonJsonTypeId);
+    ref.contract_version = 1;
+    ref.encoding = "json";
+    ref.payload = bytes(payload);
+    return ref;
+}
+
+python::PythonWorkerRequest request_with_input(std::string request_id = "run-001") {
+    python::PythonWorkerRequest request;
+    request.request_id = std::move(request_id);
+    request.node_id = "python_node";
+    request.manifest_node_id = std::string(python::kPythonExternalNodeId);
+    request.adapter_id = "mock-python-v1";
+    request.inputs.emplace(std::string(python::kPythonInputPinId), json_ref());
+    return request;
+}
+
+std::string diagnostics_text(const std::vector<diagnostics::Diagnostic>& diagnostics) {
+    std::ostringstream out;
+    for (const auto& diagnostic : diagnostics) {
+        out << diagnostic.code << ':' << diagnostic.message << ';';
+    }
+    return out.str();
+}
+
+bool has_diagnostic_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
+                         std::string_view code) {
+    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
+        return diagnostic.code == code;
+    });
+}
+
+blueprint::Pin graph_input_pin() {
+    blueprint::Pin pin;
+    pin.id = std::string(python::kPythonInputPinId);
+    pin.display_name = "Input";
+    pin.direction = blueprint::PinDirection::kInput;
+    pin.kind = blueprint::PinKind::kData;
+    pin.schema_id = std::string(python::kPythonJsonSchemaId);
+    pin.type_id = std::string(python::kPythonJsonTypeId);
+    pin.contract_version = 1;
+    return pin;
+}
+
+blueprint::Pin graph_output_pin() {
+    blueprint::Pin pin;
+    pin.id = std::string(python::kPythonOutputPinId);
+    pin.display_name = "Output";
+    pin.direction = blueprint::PinDirection::kOutput;
+    pin.kind = blueprint::PinKind::kData;
+    pin.schema_id = std::string(python::kPythonJsonSchemaId);
+    pin.type_id = std::string(python::kPythonJsonTypeId);
+    pin.contract_version = 1;
+    return pin;
+}
+
+blueprint::Node graph_python_node(std::string id, std::string adapter_id) {
+    blueprint::Node node;
+    node.id = std::move(id);
+    node.manifest_node_id = std::string(python::kPythonExternalNodeId);
+    node.display_name = "Python Worker";
+    node.plugin_id = std::string(python::kPythonPluginId);
+    node.contract_version = 1;
+    node.adapter_id = std::move(adapter_id);
+    node.input_mode = "memory";
+    node.streaming_mode = "none";
+    return node;
+}
+
+blueprint::Edge graph_edge(std::string id,
+                           std::string from_node_id,
+                           std::string from_pin_id,
+                           std::string to_node_id,
+                           std::string to_pin_id) {
+    blueprint::Edge edge;
+    edge.id = std::move(id);
+    edge.from_node_id = std::move(from_node_id);
+    edge.from_pin_id = std::move(from_pin_id);
+    edge.to_node_id = std::move(to_node_id);
+    edge.to_pin_id = std::move(to_pin_id);
+    return edge;
+}
+
+blueprint::Graph python_blueprint_graph() {
+    blueprint::Graph graph;
+    graph.id = "python_worker_blueprint_e2e";
+
+    auto source = graph_python_node("source_python", "mock-python-v1");
+    source.outputs.push_back(graph_output_pin());
+
+    auto sink = graph_python_node("sink_python", "mock-python-v1");
+    sink.inputs.push_back(graph_input_pin());
+    sink.outputs.push_back(graph_output_pin());
+
+    graph.nodes = {source, sink};
+    graph.edges = {graph_edge("e_source_sink",
+                              "source_python",
+                              std::string(python::kPythonOutputPinId),
+                              "sink_python",
+                              std::string(python::kPythonInputPinId))};
+    return graph;
+}
+
+compiler::ExecutionPlan single_python_plan(std::string plan_id,
+                                           std::string node_id,
+                                           std::string adapter_id) {
+    compiler::PlanNode node;
+    node.node_id = std::move(node_id);
+    node.manifest_node_id = std::string(python::kPythonExternalNodeId);
+    node.plugin_id = std::string(python::kPythonPluginId);
+    node.adapter_id = std::move(adapter_id);
+    node.outputs.push_back({std::string(python::kPythonOutputPinId),
+                            std::string(python::kPythonJsonSchemaId),
+                            1,
+                            std::string(python::kPythonJsonTypeId),
+                            {},
+                            {}});
+
+    compiler::ExecutionPlan plan;
+    plan.id = std::move(plan_id);
+    plan.graph_id = plan.id + "_graph";
+    plan.nodes = {node};
+    plan.topological_order = {node.node_id};
+    return plan;
+}
+
+}  // namespace
+
+TEST_CASE("PythonWorker contracts expose manifest schemas and pin types", "[python][unit][contract]") {
+    plugin::PluginManifestValidator validator;
+    const auto manifest = python::python_plugin_manifest();
+    const auto validation = validator.validate(manifest);
+    INFO(diagnostics_text(validation.diagnostics));
+    REQUIRE(validation.ok());
+    REQUIRE(manifest.plugin_id == python::kPythonPluginId);
+    REQUIRE(plugin::PluginManifest::from_json(manifest.to_json()) == manifest);
+
+    const auto* node = manifest.find_node(python::kPythonExternalNodeId);
+    REQUIRE(node != nullptr);
+    REQUIRE(node->domain_role == core::DomainRole::kControl);
+    REQUIRE(std::find(node->input_schemas.begin(),
+                      node->input_schemas.end(),
+                      python::kPythonJsonSchemaId) != node->input_schemas.end());
+
+    const auto schemas = python::python_schemas();
+    REQUIRE(std::any_of(schemas.begin(), schemas.end(), [](const auto& schema) {
+        return schema.name == python::kPythonJsonSchemaId &&
+               schema::Schema::from_json(schema.to_json()) == schema;
+    }));
+    REQUIRE(std::any_of(schemas.begin(), schemas.end(), [](const auto& schema) {
+        return schema.name == python::kPythonWorkerSpecSchemaId &&
+               schema.find_field("python_executable") != nullptr &&
+               schema.find_field("worker_script") != nullptr &&
+               schema.find_field("cache_identity") != nullptr;
+    }));
+
+    auto registry = python::python_type_registry();
+    REQUIRE(registry.find_type(python::kPythonJsonTypeId) != nullptr);
+    REQUIRE(registry.check_connection(python::kPythonJsonTypeId,
+                                      python::kPythonJsonTypeId).ok());
+}
+
+TEST_CASE("PythonPipeContract: round trips explicit stdio pipe contract",
+          "[python][unit][contract]") {
+    python::PythonPipeContract contract;
+    contract.max_message_bytes = 4096;
+
+    const auto encoded = python::python_pipe_contract_to_json(contract);
+    auto decoded = python::python_pipe_contract_from_json(encoded);
+
+    REQUIRE(decoded.ok());
+    REQUIRE(decoded.value().transport == python::kPythonPipeTransport);
+    REQUIRE(decoded.value().request_stream == python::kPythonPipeRequestStream);
+    REQUIRE(decoded.value().response_stream == python::kPythonPipeResponseStream);
+    REQUIRE(decoded.value().error_stream == python::kPythonPipeErrorStream);
+    REQUIRE(decoded.value().framing == python::kPythonPipeFraming);
+    REQUIRE(decoded.value().encoding == python::kPythonPipeEncoding);
+    REQUIRE(decoded.value().stderr_policy == python::kPythonPipeStderrPolicy);
+    REQUIRE(decoded.value().protocol_version == python::kPythonProtocolVersion);
+    REQUIRE(decoded.value().max_message_bytes == 4096);
+}
+
+TEST_CASE("PythonPipeContract: rejects unsupported transport",
+          "[python][unit][defensive]") {
+    python::PythonPipeContract contract;
+    contract.transport = "argv";
+
+    auto status = python::validate_python_pipe_contract(contract);
+
+    REQUIRE_FALSE(status.ok());
+    REQUIRE(status.code() == ErrorCode::kInvalidArgument);
+    REQUIRE(status.field_path() == "pipe_contract.transport");
+}
+
+TEST_CASE("PythonWorkerSpec: round trips through JSON and validates decoded spec",
+          "[python][unit][contract]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.arguments.push_back("--flag");
+    spec.environment["OO_MOCK_ENV"] = "alpha";
+
+    const auto encoded = python::python_worker_spec_to_json(spec);
+    auto decoded = python::python_worker_spec_from_json(encoded);
+
+    REQUIRE(decoded.ok());
+    REQUIRE(decoded.value().python_executable == spec.python_executable);
+    REQUIRE(decoded.value().worker_script == spec.worker_script);
+    REQUIRE(decoded.value().arguments == spec.arguments);
+    REQUIRE(decoded.value().environment.at("OO_MOCK_ENV") == "alpha");
+    REQUIRE(decoded.value().pipe_contract.transport == python::kPythonPipeTransport);
+    REQUIRE(decoded.value().pipe_contract.framing == python::kPythonPipeFraming);
+    REQUIRE(decoded.value().cache_identity == spec.cache_identity);
+}
+
+TEST_CASE("PythonWorkerSpec: rejects missing required fields", "[python][unit][defensive]") {
+    python::PythonWorkerSpec spec;
+    auto status = python::validate_python_worker_spec(spec);
+
+    REQUIRE_FALSE(status.ok());
+    REQUIRE(status.code() == ErrorCode::kInvalidArgument);
+    REQUIRE(status.field_path() == "python_executable");
+}
+
+TEST_CASE("PythonWorkerSpec: rejects invalid nested pipe protocol",
+          "[python][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.pipe_contract.protocol_version = "openocean.python_worker.v0";
+
+    auto status = python::validate_python_worker_spec(spec);
+
+    REQUIRE_FALSE(status.ok());
+    REQUIRE(status.code() == ErrorCode::kPluginVersionMismatch);
+    REQUIRE(status.field_path() == "pipe_contract.protocol_version");
+}
+
+TEST_CASE("PythonWorkerProtocol: round trips request and response envelopes",
+          "[python][unit][contract]") {
+    auto request = request_with_input();
+    auto encoded_request = python::python_worker_request_to_json(request);
+    REQUIRE(encoded_request.ok());
+    auto decoded_request = python::python_worker_request_from_json(encoded_request.value());
+    REQUIRE(decoded_request.ok());
+    REQUIRE(decoded_request.value().request_id == request.request_id);
+    REQUIRE(decoded_request.value().inputs.at("input").schema_id == python::kPythonJsonSchemaId);
+    REQUIRE(nlohmann::json::parse(text(decoded_request.value().inputs.at("input").payload))
+                .at("range_m").get<int>() == 1200);
+
+    python::PythonWorkerResponse response;
+    response.request_id = request.request_id;
+    response.ok = true;
+    response.outputs.emplace(std::string(python::kPythonOutputPinId), json_ref(R"({"ok":true})"));
+    auto encoded_response = python::python_worker_response_to_json(response);
+    REQUIRE(encoded_response.ok());
+    auto decoded_response = python::python_worker_response_from_json(encoded_response.value());
+    REQUIRE(decoded_response.ok());
+    REQUIRE(decoded_response.value().ok);
+    REQUIRE(decoded_response.value().outputs.at("output").type_id == python::kPythonJsonTypeId);
+}
+
+TEST_CASE("PythonWorkerProtocol: rejects unsupported protocol version",
+          "[python][unit][defensive]") {
+    auto request = request_with_input();
+    auto encoded = python::python_worker_request_to_json(request);
+    REQUIRE(encoded.ok());
+    auto object = nlohmann::json::parse(encoded.value());
+    object["protocol"] = "openocean.python_worker.v0";
+
+    auto decoded = python::python_worker_request_from_json(object.dump());
+
+    REQUIRE_FALSE(decoded.ok());
+    REQUIRE(decoded.status().code() == ErrorCode::kPluginVersionMismatch);
+    REQUIRE(decoded.status().field_path() == "protocol");
+}
+
+TEST_CASE("PythonWorkerProtocol: validates artifact references and path roots",
+          "[python][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+
+    python::PythonDataRef ref;
+    ref.schema_id = "PressureField";
+    ref.type_id = "acoustics.pressure_field";
+    ref.contract_version = 1;
+    ref.encoding = "npy_file";
+    ref.path = "input_pressure.npy";
+    ref.dtype = "float64";
+    ref.shape = {128, 256};
+    ref.sha256 = std::string(64, 'a');
+    REQUIRE(python::validate_python_data_ref(ref, spec, "inputs.pressure").ok());
+
+    ref.path = "../escape.npy";
+    auto status = python::validate_python_data_ref(ref, spec, "inputs.pressure");
+    REQUIRE_FALSE(status.ok());
+    REQUIRE(status.code() == ErrorCode::kInvalidArgument);
+    REQUIRE(status.field_path() == "inputs.pressure.path");
+}
+
+TEST_CASE("PythonProcess: runs mock worker and reads one NDJSON response",
+          "[python][unit][runtime]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.environment["OO_MOCK_ENV"] = "isolated-a";
+
+    python::PythonProcess process;
+    auto result = process.run(spec, request_with_input());
+
+    REQUIRE(result.ok());
+    REQUIRE(result.exit_code == 0);
+    REQUIRE(result.response.ok);
+    const auto payload = result.response.outputs.at("output").payload;
+    const auto parsed = nlohmann::json::parse(text(payload));
+    REQUIRE(parsed.at("echo").at("range_m").get<int>() == 1200);
+    REQUIRE(parsed.at("env").get<std::string>() == "isolated-a");
+}
+
+TEST_CASE("PythonProcess: terminates timed out worker", "[python][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root, {"sleep", "2000"});
+    spec.timeout = std::chrono::milliseconds(100);
+
+    python::PythonProcess process;
+    auto result = process.run(spec, request_with_input());
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status.code() == ErrorCode::kTimeout);
+    REQUIRE(result.timed_out);
+}
+
+TEST_CASE("PythonProcess: reports crashed worker with stderr", "[python][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root, {"crash"});
+
+    python::PythonProcess process;
+    auto result = process.run(spec, request_with_input());
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status.code() == ErrorCode::kPluginError);
+    REQUIRE(result.stderr_text.find("mock python worker crashed") != std::string::npos);
+}
+
+TEST_CASE("PythonProcess: captures stderr without failing successful worker",
+          "[python][unit][runtime]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root, {"stderr-success"});
+
+    python::PythonProcess process;
+    auto result = process.run(spec, request_with_input());
+
+    REQUIRE(result.ok());
+    REQUIRE(result.response.ok);
+    REQUIRE(result.stderr_text.find("non fatal python warning") != std::string::npos);
+}
+
+TEST_CASE("PythonWorkerBridge: rejects malformed worker response", "[python][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root, {"malformed"});
+    python::PythonWorkerOptions options;
+    options.specs_by_node_id["external_python"] = spec;
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+
+    compiler::PlanNode node;
+    node.node_id = "external_python";
+    node.manifest_node_id = std::string(python::kPythonExternalNodeId);
+    node.plugin_id = std::string(python::kPythonPluginId);
+    node.adapter_id = spec.cache_identity;
+    node.outputs.push_back({std::string(python::kPythonOutputPinId),
+                            std::string(python::kPythonJsonSchemaId),
+                            1,
+                            std::string(python::kPythonJsonTypeId),
+                            {},
+                            {}});
+    compiler::ExecutionPlan plan;
+    plan.id = "python_malformed_plan";
+    plan.graph_id = "python_malformed_graph";
+    plan.nodes = {node};
+    plan.topological_order = {node.node_id};
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext ctx("run-python-malformed", "python-worker");
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-PROTOCOL-002"));
+}
+
+TEST_CASE("PythonWorkerBridge: rejects oversized response", "[python][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root, {"oversized"});
+    spec.max_stdout_bytes = 128;
+    spec.max_message_bytes = 128;
+    python::PythonWorkerOptions options;
+    options.specs_by_node_id["external_python"] = spec;
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+
+    auto plan = single_python_plan("python_oversized_plan",
+                                   "external_python",
+                                   spec.cache_identity);
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext ctx("run-python-oversized", "python-worker");
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-RESOURCE-001"));
+}
+
+TEST_CASE("PythonWorkerBridge: rejects cache identity mismatch", "[python][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    python::PythonWorkerOptions options;
+    options.specs_by_node_id["external_python"] = spec;
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+
+    auto plan = single_python_plan("python_cache_identity_plan",
+                                   "external_python",
+                                   "different-python-worker");
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext ctx("run-python-cache-identity", "python-worker");
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-SPEC-001"));
+}
+
+TEST_CASE("PythonWorkerBridge: installs Runtime executor and writes RunContext output",
+          "[python][unit][runtime]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    python::PythonWorkerOptions options;
+    options.specs_by_node_id["external_python"] = spec;
+    options.default_inputs_by_node_id["external_python"] = bytes(R"({"bearing_deg":42})");
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+
+    compiler::PlanNode node;
+    node.node_id = "external_python";
+    node.manifest_node_id = std::string(python::kPythonExternalNodeId);
+    node.plugin_id = std::string(python::kPythonPluginId);
+    node.adapter_id = spec.cache_identity;
+    node.outputs.push_back({std::string(python::kPythonOutputPinId),
+                            std::string(python::kPythonJsonSchemaId),
+                            1,
+                            std::string(python::kPythonJsonTypeId),
+                            {},
+                            {}});
+    compiler::ExecutionPlan plan;
+    plan.id = "python_plan";
+    plan.graph_id = "python_graph";
+    plan.nodes = {node};
+    plan.topological_order = {node.node_id};
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext ctx("run-python-adapter", "python-worker");
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(ctx.has_data("external_python",
+                         std::string(python::kPythonOutputPinId),
+                         std::string(python::kPythonJsonSchemaId),
+                         std::string(python::kPythonJsonTypeId)));
+    const auto payload = ctx.get_data("external_python",
+                                      std::string(python::kPythonOutputPinId),
+                                      std::string(python::kPythonJsonSchemaId),
+                                      std::string(python::kPythonJsonTypeId));
+    REQUIRE(nlohmann::json::parse(text(payload)).at("echo").at("bearing_deg").get<int>() == 42);
+}
+
+TEST_CASE("PythonWorker smoke: compiles and runs connected Blueprint Python.External nodes",
+          "[python][unit][blueprint][runtime][smoke]") {
+    TempDir temp;
+    auto graph = python_blueprint_graph();
+    compiler::GraphCompiler compiler(python::python_type_registry());
+    auto compiled = compiler.compile(graph);
+    INFO(diagnostics_text(compiled.diagnostics));
+    REQUIRE(compiled.ok());
+    REQUIRE(compiled.plan.has_value());
+
+    python::PythonWorkerOptions options;
+    options.specs_by_node_id["source_python"] = success_spec(temp.root);
+    options.specs_by_node_id["sink_python"] = success_spec(temp.root);
+    options.default_inputs_by_node_id["source_python"] = bytes(R"({"seed":7})");
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext ctx("run-python-blueprint-smoke", graph.id);
+    auto result = executor.execute(*compiled.plan, ctx);
+
+    INFO(diagnostics_text(ctx.diagnostic_sink().collect_all()));
+    REQUIRE(result.all_succeeded);
+    const auto payload = ctx.get_data("sink_python",
+                                      std::string(python::kPythonOutputPinId),
+                                      std::string(python::kPythonJsonSchemaId),
+                                      std::string(python::kPythonJsonTypeId));
+    const auto parsed = nlohmann::json::parse(text(payload));
+    REQUIRE(parsed.at("echo").at("echo").at("seed").get<int>() == 7);
+}

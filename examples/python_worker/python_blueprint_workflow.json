@@ -1,0 +1,55 @@
+{
+  "id": "python_worker_blueprint_example",
+  "nodes": [
+    {
+      "id": "load_or_generate",
+      "manifest_node_id": "Python.External",
+      "plugin_id": "openocean.python",
+      "adapter_id": "python-worker-spec-v1",
+      "input_mode": "memory",
+      "streaming_mode": "none",
+      "outputs": [
+        {
+          "id": "output",
+          "schema_id": "PythonJson",
+          "type_id": "python.json",
+          "contract_version": 1
+        }
+      ]
+    },
+    {
+      "id": "postprocess",
+      "manifest_node_id": "Python.External",
+      "plugin_id": "openocean.python",
+      "adapter_id": "python-worker-spec-v1",
+      "input_mode": "memory",
+      "streaming_mode": "none",
+      "inputs": [
+        {
+          "id": "input",
+          "schema_id": "PythonJson",
+          "type_id": "python.json",
+          "contract_version": 1
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "schema_id": "PythonJson",
+          "type_id": "python.json",
+          "contract_version": 1
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_load_postprocess",
+      "from_node_id": "load_or_generate",
+      "from_pin_id": "output",
+      "to_node_id": "postprocess",
+      "to_pin_id": "input",
+      "kind": "data"
+    }
+  ]
+}

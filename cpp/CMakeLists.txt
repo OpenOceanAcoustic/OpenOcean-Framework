@@ -143,6 +143,15 @@ target_sources(openocean_core PRIVATE ${OO_SOURCES})
 include(OpenOceanTestSettings)
 
 if(OPENOCEAN_BUILD_TESTS)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    set(OO_TEST_PYTHON_EXECUTABLE "")
+    if(Python3_Interpreter_FOUND)
+        file(TO_CMAKE_PATH "${Python3_EXECUTABLE}" OO_TEST_PYTHON_EXECUTABLE)
+        message(STATUS "Python Worker tests: ${OO_TEST_PYTHON_EXECUTABLE}")
+    else()
+        message(STATUS "Python Worker tests: Python3 interpreter not found; tests will skip")
+    endif()
+
     add_executable(oo_command_mock_tool
         "${OO_ROOT}/tests/helpers/command_mock_tool.cpp"
     )
@@ -153,6 +162,13 @@ if(OPENOCEAN_BUILD_TESTS)
         add_dependencies(test_command_runtime oo_command_mock_tool)
         target_compile_definitions(test_command_runtime PRIVATE
             "OO_COMMAND_MOCK_TOOL_PATH=\"$<TARGET_FILE:oo_command_mock_tool>\""
+        )
+    endif()
+
+    if(TARGET test_python_worker)
+        target_compile_definitions(test_python_worker PRIVATE
+            "OO_PYTHON_EXECUTABLE_PATH=\"${OO_TEST_PYTHON_EXECUTABLE}\""
+            "OO_PYTHON_MOCK_WORKER_PATH=\"${OO_ROOT}/tests/helpers/python_mock_worker.py\""
         )
     endif()
 endif()
