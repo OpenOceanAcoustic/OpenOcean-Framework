@@ -3,6 +3,7 @@
 /// @brief Compile-only execution plan emitted from a Blueprint Graph.
 
 #include "openocean/blueprint/edge.hpp"
+#include "openocean/blueprint/node.hpp"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -36,6 +37,7 @@ struct PlanNode {
     std::string streaming_mode;
     std::vector<PlanPinContract> inputs;
     std::vector<PlanPinContract> outputs;
+    blueprint::ControlSpec control;
 
     [[nodiscard]] bool operator==(const PlanNode& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PlanNode& rhs) const noexcept { return !(*this == rhs); }

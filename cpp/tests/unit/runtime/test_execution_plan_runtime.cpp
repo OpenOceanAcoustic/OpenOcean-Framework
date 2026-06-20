@@ -621,6 +621,53 @@ TEST_CASE("DAGExecutor: automatically writes RunSnapshot for successful Executio
     REQUIRE(writer_input->digest == source_output->digest);
 }
 
+TEST_CASE("DAGExecutor: RunSnapshot includes control attributes from ExecutionPlan",
+          "[runtime][unit][provenance][control]") {
+    TempCacheRoot temp;
+    const auto snapshot_path = temp.path / "control_snapshot.json";
+    auto plan = source_sink_plan();
+    auto& source = plan.nodes.front();
+    source.control.kind = blueprint::ControlNodeKind::kForEach;
+    source.control.max_iterations = 4;
+    source.control.max_elapsed_ms = 2000;
+    source.control.parameter_pin_id = "source";
+    source.control.attributes["scan"] = "range_m";
+
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("ManualSource", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {1, 2, 3});
+    }));
+    REQUIRE(registry.register_executor("ResultWriter", [](const PlanNode&, RunContext& ctx) {
+        if (!ctx.has_data("manual_source", "source", "SourceState", "acoustics.SourceState")) {
+            throw std::runtime_error("missing source");
+        }
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext ctx("run-control-snapshot", "control-flow");
+    ctx.set_run_snapshot_path(snapshot_path);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    auto snapshot = std::move(read).value();
+    const auto node_it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const auto& record) {
+        return record.node_id == "manual_source";
+    });
+    REQUIRE(node_it != snapshot.nodes.end());
+    REQUIRE(node_it->attributes.at("control.kind") == "foreach");
+    REQUIRE(node_it->attributes.at("control.max_iterations") == "4");
+    REQUIRE(node_it->attributes.at("control.max_elapsed_ms") == "2000");
+    REQUIRE(node_it->attributes.at("control.parameter_pin_id") == "source");
+    REQUIRE(node_it->attributes.at("control.attr.scan") == "range_m");
+}
+
 TEST_CASE("DAGExecutor: automatically writes failed RunSnapshot with diagnostics",
           "[runtime][unit][provenance]") {
     TempCacheRoot temp;

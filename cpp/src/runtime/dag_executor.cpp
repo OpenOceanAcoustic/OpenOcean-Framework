@@ -132,41 +132,92 @@ void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
     }
 }
 
+provenance::NodeExecutionRecord& node_record_for_plan_node(
+    const compiler::ExecutionPlan& plan,
+    std::string_view node_id,
+    provenance::RunSnapshot& snapshot) {
+    auto node_it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+                                [&](const auto& record) {
+                                    return record.node_id == node_id;
+                                });
+    if (node_it == snapshot.nodes.end()) {
+        provenance::NodeExecutionRecord record;
+        record.node_id = std::string(node_id);
+        if (const auto plan_it = std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                                              [&](const auto& node) {
+                                                  return node.node_id == node_id;
+                                              });
+            plan_it != plan.nodes.end()) {
+            record.manifest_node_id = plan_it->manifest_node_id;
+            record.plugin_id = plan_it->plugin_id;
+            record.adapter_id = plan_it->adapter_id;
+            record.dataset_mapping_id = plan_it->dataset_mapping_id;
+            if (!plan_it->outputs.empty()) {
+                record.schema_id = plan_it->outputs.front().schema_id;
+                record.type_id = plan_it->outputs.front().type_id;
+            } else if (!plan_it->inputs.empty()) {
+                record.schema_id = plan_it->inputs.front().schema_id;
+                record.type_id = plan_it->inputs.front().type_id;
+            }
+        }
+        snapshot.nodes.push_back(std::move(record));
+        node_it = std::prev(snapshot.nodes.end());
+    }
+    return *node_it;
+}
+
+std::map<std::string, std::string> control_provenance_attributes(
+    const blueprint::ControlSpec& control) {
+    std::map<std::string, std::string> attributes;
+    if (control.empty()) return attributes;
+
+    attributes["control.kind"] = std::string(blueprint::to_string(control.kind));
+    attributes["control.version"] = std::to_string(control.version);
+    if (control.max_iterations > 0) {
+        attributes["control.max_iterations"] = std::to_string(control.max_iterations);
+    }
+    if (control.max_elapsed_ms > 0) {
+        attributes["control.max_elapsed_ms"] = std::to_string(control.max_elapsed_ms);
+    }
+    if (!control.subworkflow_id.empty()) {
+        attributes["control.subworkflow_id"] = control.subworkflow_id;
+    }
+    if (!control.parameter_pin_id.empty()) {
+        attributes["control.parameter_pin_id"] = control.parameter_pin_id;
+    }
+    if (!control.condition_pin_id.empty()) {
+        attributes["control.condition_pin_id"] = control.condition_pin_id;
+    }
+    if (!control.body_entry_pin_id.empty()) {
+        attributes["control.body_entry_pin_id"] = control.body_entry_pin_id;
+    }
+    for (const auto& [key, value] : control.attributes) {
+        if (!key.empty()) attributes["control.attr." + key] = value;
+    }
+    return attributes;
+}
+
+void append_plan_control_attributes(const compiler::ExecutionPlan& plan,
+                                    provenance::RunSnapshot& snapshot) {
+    for (const auto& node : plan.nodes) {
+        auto attributes = control_provenance_attributes(node.control);
+        if (attributes.empty()) continue;
+        auto& record = node_record_for_plan_node(plan, node.node_id, snapshot);
+        for (const auto& [key, value] : attributes) {
+            record.attributes[key] = value;
+        }
+    }
+}
+
 void append_node_provenance_attributes(const compiler::ExecutionPlan& plan,
                                        RunContext& ctx,
                                        provenance::RunSnapshot& snapshot) {
     const auto all_attributes = ctx.all_node_provenance_attributes();
     for (const auto& [node_id, attributes] : all_attributes) {
         if (attributes.empty()) continue;
-        auto node_it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
-                                    [&](const auto& record) {
-                                        return record.node_id == node_id;
-                                    });
-        if (node_it == snapshot.nodes.end()) {
-            provenance::NodeExecutionRecord record;
-            record.node_id = node_id;
-            if (const auto plan_it = std::find_if(plan.nodes.begin(), plan.nodes.end(),
-                                                  [&](const auto& node) {
-                                                      return node.node_id == node_id;
-                                                  });
-                plan_it != plan.nodes.end()) {
-                record.manifest_node_id = plan_it->manifest_node_id;
-                record.plugin_id = plan_it->plugin_id;
-                record.adapter_id = plan_it->adapter_id;
-                record.dataset_mapping_id = plan_it->dataset_mapping_id;
-                if (!plan_it->outputs.empty()) {
-                    record.schema_id = plan_it->outputs.front().schema_id;
-                    record.type_id = plan_it->outputs.front().type_id;
-                } else if (!plan_it->inputs.empty()) {
-                    record.schema_id = plan_it->inputs.front().schema_id;
-                    record.type_id = plan_it->inputs.front().type_id;
-                }
-            }
-            snapshot.nodes.push_back(std::move(record));
-            node_it = std::prev(snapshot.nodes.end());
-        }
+        auto& record = node_record_for_plan_node(plan, node_id, snapshot);
         for (const auto& [key, value] : attributes) {
-            if (!key.empty()) node_it->attributes[key] = value;
+            if (!key.empty()) record.attributes[key] = value;
         }
     }
 }
@@ -224,6 +275,7 @@ public:
             const auto status = plan_fingerprint.status();
             snapshot.attributes["plan_digest_error"] = status.message();
         }
+        append_plan_control_attributes(plan_, snapshot);
         append_node_provenance_attributes(plan_, ctx_, snapshot);
         append_runtime_payload_digests(plan_, ctx_, snapshot);
 

@@ -110,6 +110,29 @@ std::string_view to_string(EdgeKind kind) noexcept {
     return "data";
 }
 
+std::string_view to_string(ControlNodeKind kind) noexcept {
+    switch (kind) {
+        case ControlNodeKind::kNone: return "none";
+        case ControlNodeKind::kIf: return "if";
+        case ControlNodeKind::kForEach: return "foreach";
+        case ControlNodeKind::kWhile: return "while";
+        case ControlNodeKind::kSubWorkflow: return "subworkflow";
+        case ControlNodeKind::kOptimizer: return "optimizer";
+        case ControlNodeKind::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+ControlNodeKind control_node_kind_from_string(std::string_view text) noexcept {
+    if (text == "none" || text.empty()) return ControlNodeKind::kNone;
+    if (text == "if") return ControlNodeKind::kIf;
+    if (text == "foreach" || text == "for_each") return ControlNodeKind::kForEach;
+    if (text == "while") return ControlNodeKind::kWhile;
+    if (text == "subworkflow" || text == "sub_workflow") return ControlNodeKind::kSubWorkflow;
+    if (text == "optimizer") return ControlNodeKind::kOptimizer;
+    return ControlNodeKind::kUnknown;
+}
+
 EdgeKind edge_kind_from_string(std::string_view text) noexcept {
     if (text == "exec") return EdgeKind::kExec;
     return EdgeKind::kData;
@@ -161,6 +184,30 @@ bool NodeMetadata::operator==(const NodeMetadata& rhs) const noexcept {
            ui == rhs.ui;
 }
 
+bool ControlSpec::empty() const noexcept {
+    return kind == ControlNodeKind::kNone &&
+           version == 1 &&
+           max_iterations == 0 &&
+           max_elapsed_ms == 0 &&
+           subworkflow_id.empty() &&
+           parameter_pin_id.empty() &&
+           condition_pin_id.empty() &&
+           body_entry_pin_id.empty() &&
+           attributes.empty();
+}
+
+bool ControlSpec::operator==(const ControlSpec& rhs) const noexcept {
+    return kind == rhs.kind &&
+           version == rhs.version &&
+           max_iterations == rhs.max_iterations &&
+           max_elapsed_ms == rhs.max_elapsed_ms &&
+           subworkflow_id == rhs.subworkflow_id &&
+           parameter_pin_id == rhs.parameter_pin_id &&
+           condition_pin_id == rhs.condition_pin_id &&
+           body_entry_pin_id == rhs.body_entry_pin_id &&
+           attributes == rhs.attributes;
+}
+
 const Pin* Node::find_pin(std::string_view pin_id) const noexcept {
     auto input_it = std::find_if(inputs.begin(), inputs.end(), [&](const Pin& pin) {
         return pin.id == pin_id;
@@ -189,7 +236,8 @@ bool Node::operator==(const Node& rhs) const noexcept {
            streaming_mode == rhs.streaming_mode &&
            inputs == rhs.inputs &&
            outputs == rhs.outputs &&
-           metadata == rhs.metadata;
+           metadata == rhs.metadata &&
+           control == rhs.control;
 }
 
 void to_json(nlohmann::json& j, const NodeMetadata& metadata) {
@@ -212,6 +260,36 @@ void from_json(const nlohmann::json& j, NodeMetadata& metadata) {
     }
 }
 
+void to_json(nlohmann::json& j, const ControlSpec& control) {
+    j = nlohmann::json{
+        {"kind", std::string(to_string(control.kind))},
+        {"version", control.version},
+    };
+    if (control.max_iterations > 0) j["max_iterations"] = control.max_iterations;
+    if (control.max_elapsed_ms > 0) j["max_elapsed_ms"] = control.max_elapsed_ms;
+    if (!control.subworkflow_id.empty()) j["subworkflow_id"] = control.subworkflow_id;
+    if (!control.parameter_pin_id.empty()) j["parameter_pin_id"] = control.parameter_pin_id;
+    if (!control.condition_pin_id.empty()) j["condition_pin_id"] = control.condition_pin_id;
+    if (!control.body_entry_pin_id.empty()) j["body_entry_pin_id"] = control.body_entry_pin_id;
+    if (!control.attributes.empty()) j["attributes"] = control.attributes;
+}
+
+void from_json(const nlohmann::json& j, ControlSpec& control) {
+    control = ControlSpec{};
+    if (!j.is_object()) return;
+    control.kind = control_node_kind_from_string(j.value("kind", "none"));
+    control.version = j.value("version", 1U);
+    control.max_iterations = j.value("max_iterations", std::uint64_t{0});
+    control.max_elapsed_ms = j.value("max_elapsed_ms", std::uint64_t{0});
+    control.subworkflow_id = j.value("subworkflow_id", "");
+    control.parameter_pin_id = j.value("parameter_pin_id", "");
+    control.condition_pin_id = j.value("condition_pin_id", "");
+    control.body_entry_pin_id = j.value("body_entry_pin_id", "");
+    if (auto it = j.find("attributes"); it != j.end() && it->is_object()) {
+        control.attributes = it->get<std::map<std::string, std::string>>();
+    }
+}
+
 void to_json(nlohmann::json& j, const Node& node) {
     j = nlohmann::json{
         {"id", node.id},
@@ -227,6 +305,7 @@ void to_json(nlohmann::json& j, const Node& node) {
     if (!node.dataset_mapping_id.empty()) j["dataset_mapping_id"] = node.dataset_mapping_id;
     if (!node.input_mode.empty()) j["input_mode"] = node.input_mode;
     if (!node.streaming_mode.empty()) j["streaming_mode"] = node.streaming_mode;
+    if (!node.control.empty()) j["control"] = node.control;
 }
 
 void from_json(const nlohmann::json& j, Node& node) {
@@ -258,6 +337,9 @@ void from_json(const nlohmann::json& j, Node& node) {
     }
     if (auto it = j.find("metadata"); it != j.end()) {
         from_json(*it, node.metadata);
+    }
+    if (auto it = j.find("control"); it != j.end()) {
+        from_json(*it, node.control);
     }
 }
 

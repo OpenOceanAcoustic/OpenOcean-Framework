@@ -292,6 +292,75 @@ TEST_CASE("GraphCompiler: compiles the full passive-sonar contract chain", "[uni
     REQUIRE(round_trip == plan);
 }
 
+TEST_CASE("GraphCompiler: preserves control spec in ExecutionPlan",
+          "[unit][compiler][control]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto graph = full_sonar_graph();
+    auto* control_node = graph.find_node("ray_propagation");
+    REQUIRE(control_node != nullptr);
+    control_node->control.kind = ControlNodeKind::kForEach;
+    control_node->control.max_iterations = 8;
+    control_node->control.max_elapsed_ms = 5000;
+    control_node->control.parameter_pin_id = "source";
+    control_node->control.attributes["scan"] = "range_m";
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.plan.has_value());
+    const auto node_it = std::find_if(result.plan->nodes.begin(),
+                                      result.plan->nodes.end(),
+                                      [](const PlanNode& candidate) {
+                                          return candidate.node_id == "ray_propagation";
+                                      });
+    REQUIRE(node_it != result.plan->nodes.end());
+    REQUIRE(node_it->control.kind == ControlNodeKind::kForEach);
+    REQUIRE(node_it->control.max_iterations == 8);
+    REQUIRE(node_it->control.max_elapsed_ms == 5000);
+    REQUIRE(node_it->control.parameter_pin_id == "source");
+    REQUIRE(node_it->control.attributes.at("scan") == "range_m");
+
+    const auto round_trip = ExecutionPlan::from_json(result.plan->to_json());
+    REQUIRE(round_trip == *result.plan);
+}
+
+TEST_CASE("GraphCompiler: rejects unbounded while control node", "[unit][compiler][control][defensive]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto graph = full_sonar_graph();
+    auto* control_node = graph.find_node("ray_propagation");
+    REQUIRE(control_node != nullptr);
+    control_node->control.kind = ControlNodeKind::kWhile;
+    control_node->control.max_iterations = 0;
+    control_node->control.max_elapsed_ms = 0;
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE_FALSE(result.ok());
+    const auto* diagnostic = find_code(result, "OO-COMPILER-CONTROL-002");
+    REQUIRE(diagnostic != nullptr);
+    REQUIRE(diagnostic->node_id == "ray_propagation");
+    REQUIRE(diagnostic->field_path.find("control") != std::string::npos);
+}
+
+TEST_CASE("GraphCompiler: rejects subworkflow control without subworkflow id",
+          "[unit][compiler][control][defensive]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto graph = full_sonar_graph();
+    auto* control_node = graph.find_node("time_domain_synthesizer");
+    REQUIRE(control_node != nullptr);
+    control_node->control.kind = ControlNodeKind::kSubWorkflow;
+    control_node->control.subworkflow_id.clear();
+    control_node->control.max_iterations = 1;
+
+    auto result = compiler.compile(graph);
+
+    REQUIRE_FALSE(result.ok());
+    const auto* diagnostic = find_code(result, "OO-COMPILER-CONTROL-003");
+    REQUIRE(diagnostic != nullptr);
+    REQUIRE(diagnostic->node_id == "time_domain_synthesizer");
+    REQUIRE(diagnostic->field_path.find("subworkflow_id") != std::string::npos);
+}
+
 TEST_CASE("GraphCompiler: rejects pressure-field propagation for impulse synthesis", "[unit][compiler]") {
     GraphCompiler compiler(sonar_type_registry());
     auto graph = full_sonar_graph();

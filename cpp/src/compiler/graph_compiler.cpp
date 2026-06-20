@@ -17,6 +17,7 @@ using blueprint::Graph;
 using blueprint::Node;
 using blueprint::Pin;
 using blueprint::PinKind;
+using blueprint::ControlNodeKind;
 using core::DomainRole;
 
 [[nodiscard]] bool is_error(const diagnostics::Diagnostic& diagnostic) noexcept {
@@ -105,6 +106,7 @@ void append_diagnostics(CompileResult& result,
     plan_node.dataset_mapping_id = node.dataset_mapping_id;
     plan_node.input_mode = node.input_mode;
     plan_node.streaming_mode = node.streaming_mode;
+    plan_node.control = node.control;
     for (const auto& pin : node.inputs) plan_node.inputs.push_back(plan_pin_from_pin(pin));
     for (const auto& pin : node.outputs) plan_node.outputs.push_back(plan_pin_from_pin(pin));
     return plan_node;
@@ -203,6 +205,52 @@ void validate_pin_contracts(const Graph& graph, CompileResult& result) {
         for (std::size_t i = 0; i < node.outputs.size(); ++i) {
             validate_pin(node.outputs[i],
                          "nodes[" + std::to_string(node_index) + "].outputs[" + std::to_string(i) + "]");
+        }
+    }
+}
+
+void validate_control_specs(const Graph& graph, CompileResult& result) {
+    for (std::size_t i = 0; i < graph.nodes.size(); ++i) {
+        const auto& node = graph.nodes[i];
+        const auto& control = node.control;
+        if (control.empty()) continue;
+        const auto base = "nodes[" + std::to_string(i) + "].control";
+
+        if (control.version == 0) {
+            result.add_error("OO-COMPILER-CONTROL-001",
+                             "control spec version must be greater than zero",
+                             node.id,
+                             {},
+                             base + ".version",
+                             "Use a positive version so control semantics can be migrated.");
+        }
+        if (control.kind == ControlNodeKind::kUnknown) {
+            result.add_error("OO-COMPILER-CONTROL-004",
+                             "control kind is not recognized",
+                             node.id,
+                             {},
+                             base + ".kind",
+                             "Use none, if, foreach, while, subworkflow, or optimizer.");
+        }
+        if ((control.kind == ControlNodeKind::kForEach ||
+             control.kind == ControlNodeKind::kWhile ||
+             control.kind == ControlNodeKind::kOptimizer) &&
+            control.max_iterations == 0 &&
+            control.max_elapsed_ms == 0) {
+            result.add_error("OO-COMPILER-CONTROL-002",
+                             "loop-like control node requires a finite stop guard",
+                             node.id,
+                             {},
+                             base,
+                             "Set max_iterations or max_elapsed_ms to prevent unbounded execution.");
+        }
+        if (control.kind == ControlNodeKind::kSubWorkflow && control.subworkflow_id.empty()) {
+            result.add_error("OO-COMPILER-CONTROL-003",
+                             "subworkflow control node requires subworkflow_id",
+                             node.id,
+                             {},
+                             base + ".subworkflow_id",
+                             "Reference a stable compiled subworkflow id.");
         }
     }
 }
@@ -358,6 +406,7 @@ CompileResult GraphCompiler::compile(const blueprint::Graph& graph,
     }
 
     validate_pin_contracts(graph, result);
+    validate_control_specs(graph, result);
     if (options.require_external_input_adapters) validate_external_inputs(graph, result);
     if (options.enforce_streaming_contracts) validate_streaming_edges(graph, result);
     validate_type_edges(graph, registry_, options, result);

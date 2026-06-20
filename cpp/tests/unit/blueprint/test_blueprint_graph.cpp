@@ -144,6 +144,31 @@ TEST_CASE("BlueprintGraph: GraphSerializer round-trip preserves SDK and UI refer
     REQUIRE(parsed.metadata.ui.at("layout") == "react_flow");
 }
 
+TEST_CASE("BlueprintGraph: control spec round-trip preserves UE5-like control semantics",
+          "[unit][blueprint][control]") {
+    auto graph = sonar_mock_graph();
+    auto* control_node = graph.find_node("ray_propagation");
+    REQUIRE(control_node != nullptr);
+    control_node->control.kind = ControlNodeKind::kForEach;
+    control_node->control.max_iterations = 16;
+    control_node->control.max_elapsed_ms = 2500;
+    control_node->control.parameter_pin_id = "source";
+    control_node->control.body_entry_pin_id = "exec_in";
+    control_node->control.attributes["sweep"] = "range_m";
+
+    auto parsed = GraphSerializer::from_json(GraphSerializer::to_json(graph));
+
+    REQUIRE(parsed == graph);
+    const auto* parsed_node = parsed.find_node("ray_propagation");
+    REQUIRE(parsed_node != nullptr);
+    REQUIRE(parsed_node->control.kind == ControlNodeKind::kForEach);
+    REQUIRE(parsed_node->control.max_iterations == 16);
+    REQUIRE(parsed_node->control.max_elapsed_ms == 2500);
+    REQUIRE(parsed_node->control.parameter_pin_id == "source");
+    REQUIRE(parsed_node->control.body_entry_pin_id == "exec_in");
+    REQUIRE(parsed_node->control.attributes.at("sweep") == "range_m");
+}
+
 TEST_CASE("BlueprintGraph: nlohmann ADL conversion preserves graph semantics", "[unit][blueprint]") {
     auto graph = sonar_mock_graph();
     nlohmann::json json = graph;

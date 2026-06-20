@@ -26,7 +26,8 @@ bool PlanNode::operator==(const PlanNode& rhs) const noexcept {
            input_mode == rhs.input_mode &&
            streaming_mode == rhs.streaming_mode &&
            inputs == rhs.inputs &&
-           outputs == rhs.outputs;
+           outputs == rhs.outputs &&
+           control == rhs.control;
 }
 
 bool PlanEdge::operator==(const PlanEdge& rhs) const noexcept {
@@ -102,6 +103,7 @@ void to_json(nlohmann::json& j, const PlanNode& node) {
     if (!node.dataset_mapping_id.empty()) j["dataset_mapping_id"] = node.dataset_mapping_id;
     if (!node.input_mode.empty()) j["input_mode"] = node.input_mode;
     if (!node.streaming_mode.empty()) j["streaming_mode"] = node.streaming_mode;
+    if (!node.control.empty()) j["control"] = node.control;
 }
 
 void from_json(const nlohmann::json& j, PlanNode& node) {
@@ -129,6 +131,9 @@ void from_json(const nlohmann::json& j, PlanNode& node) {
             from_json(item, pin);
             node.outputs.push_back(std::move(pin));
         }
+    }
+    if (auto it = j.find("control"); it != j.end()) {
+        blueprint::from_json(*it, node.control);
     }
 }
 
