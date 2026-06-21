@@ -4,6 +4,7 @@
 #include <deque>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace openocean {
@@ -19,6 +20,7 @@ using blueprint::Pin;
 using blueprint::PinKind;
 using blueprint::ControlNodeKind;
 using core::DomainRole;
+using ConnectionMap = std::unordered_map<std::string, PlanConnectionContract>;
 
 [[nodiscard]] bool is_error(const diagnostics::Diagnostic& diagnostic) noexcept {
     return diagnostic.severity == diagnostics::Severity::kError ||
@@ -85,6 +87,16 @@ void append_diagnostics(CompileResult& result,
     }
 }
 
+void append_contract_diagnostics(CompileResult& result,
+                                 const contracts::ContractValidationResult& validation,
+                                 const Edge& edge) {
+    for (auto diagnostic : validation.diagnostics) {
+        if (diagnostic.node_id.empty()) diagnostic.node_id = edge.to_node_id;
+        if (diagnostic.pin_id.empty()) diagnostic.pin_id = edge.to_pin_id;
+        result.diagnostics.push_back(std::move(diagnostic));
+    }
+}
+
 [[nodiscard]] PlanPinContract plan_pin_from_pin(const Pin& pin) {
     return PlanPinContract{
         .pin_id = pin.id,
@@ -114,19 +126,23 @@ void append_diagnostics(CompileResult& result,
 
 [[nodiscard]] PlanEdge plan_edge_from_edge(const Edge& edge,
                                            const Pin& source_pin,
-                                           const Pin& target_pin) {
-    return PlanEdge{
-        .edge_id = edge.id,
-        .from_node_id = edge.from_node_id,
-        .from_pin_id = edge.from_pin_id,
-        .to_node_id = edge.to_node_id,
-        .to_pin_id = edge.to_pin_id,
-        .kind = edge.kind,
-        .schema_id = target_pin.schema_id.empty() ? source_pin.schema_id : target_pin.schema_id,
-        .contract_version = target_pin.contract_version,
-        .from_type_id = source_pin.type_id,
-        .to_type_id = target_pin.type_id,
-    };
+                                           const Pin& target_pin,
+                                           const ConnectionMap& connections) {
+    PlanEdge plan_edge;
+    plan_edge.edge_id = edge.id;
+    plan_edge.from_node_id = edge.from_node_id;
+    plan_edge.from_pin_id = edge.from_pin_id;
+    plan_edge.to_node_id = edge.to_node_id;
+    plan_edge.to_pin_id = edge.to_pin_id;
+    plan_edge.kind = edge.kind;
+    plan_edge.schema_id = target_pin.schema_id.empty() ? source_pin.schema_id : target_pin.schema_id;
+    plan_edge.contract_version = target_pin.contract_version;
+    plan_edge.from_type_id = source_pin.type_id;
+    plan_edge.to_type_id = target_pin.type_id;
+    if (auto it = connections.find(edge.id); it != connections.end()) {
+        plan_edge.connection = it->second;
+    }
+    return plan_edge;
 }
 
 [[nodiscard]] std::vector<std::string> topological_sort(const Graph& graph, CompileResult& result) {
@@ -335,8 +351,241 @@ void validate_type_edges(const Graph& graph,
     }
 }
 
+[[nodiscard]] const contracts::PayloadSchema* find_payload_schema(
+    const CompileOptions& options,
+    std::string_view schema_id) noexcept {
+    for (const auto& schema : options.payload_schemas) {
+        if (schema.schema_id == schema_id) return &schema;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] std::vector<contracts::FieldBinding> field_bindings_for_edge(
+    const CompileOptions& options,
+    std::string_view edge_id) {
+    std::vector<contracts::FieldBinding> bindings;
+    for (const auto& spec : options.field_bindings) {
+        if (spec.edge_id == edge_id) bindings.push_back(spec.binding);
+    }
+    return bindings;
+}
+
+void add_connection_error(CompileResult& result,
+                          const Edge& edge,
+                          std::string code,
+                          std::string message,
+                          std::string field_path,
+                          std::string suggestion) {
+    result.add_error(std::move(code),
+                     std::move(message),
+                     edge.to_node_id,
+                     edge.to_pin_id,
+                     std::move(field_path),
+                     std::move(suggestion));
+}
+
+[[nodiscard]] bool validate_payload_schema_catalog(const CompileOptions& options,
+                                                   CompileResult& result) {
+    bool ok = true;
+    std::unordered_set<std::string> seen;
+    for (const auto& schema : options.payload_schemas) {
+        auto validation = schema.validate();
+        if (!validation.ok()) {
+            ok = false;
+            for (auto diagnostic : validation.diagnostics) {
+                if (diagnostic.field_path.empty()) diagnostic.field_path = "payload_schemas";
+                result.diagnostics.push_back(std::move(diagnostic));
+            }
+        }
+        if (!schema.schema_id.empty() && !seen.insert(schema.schema_id).second) {
+            ok = false;
+            result.add_error("OO-COMPILER-CONTRACT-002",
+                             "duplicate payload schema id in compile options",
+                             {}, {},
+                             "payload_schemas." + schema.schema_id,
+                             "Provide each payload schema id only once.");
+        }
+    }
+    return ok;
+}
+
+[[nodiscard]] contracts::AdapterRegistry build_adapter_registry(
+    const CompileOptions& options,
+    CompileResult& result) {
+    contracts::AdapterRegistry registry;
+    for (const auto& adapter : options.adapters) {
+        auto validation = registry.register_adapter(adapter);
+        if (!validation.ok()) {
+            for (auto diagnostic : validation.diagnostics) {
+                if (diagnostic.field_path.empty()) diagnostic.field_path = "adapters";
+                result.diagnostics.push_back(std::move(diagnostic));
+            }
+        }
+    }
+    return registry;
+}
+
+[[nodiscard]] bool validate_mapping_bindings(const Edge& edge,
+                                             const contracts::PayloadSchema& target_schema,
+                                             const std::vector<contracts::FieldBinding>& bindings,
+                                             CompileResult& result) {
+    bool ok = true;
+    std::unordered_set<std::string> targets;
+    for (const auto& binding : bindings) {
+        auto validation = binding.validate(target_schema);
+        if (!validation.ok()) {
+            ok = false;
+            append_contract_diagnostics(result, validation, edge);
+        }
+        if (!binding.target_field.empty() && !targets.insert(binding.target_field).second) {
+            ok = false;
+            add_connection_error(result,
+                                 edge,
+                                 "OO-COMPILER-CONTRACT-004",
+                                 "field binding target is duplicated on the same edge",
+                                 "field_bindings." + binding.target_field,
+                                 "Bind each downstream required field once.");
+        }
+    }
+
+    for (const auto& field : target_schema.fields) {
+        if (!field.required) continue;
+        if (targets.find(field.id) == targets.end()) {
+            ok = false;
+            add_connection_error(result,
+                                 edge,
+                                 "OO-COMPILER-CONTRACT-004",
+                                 "required target payload field is not bound",
+                                 "field_bindings." + field.id,
+                                 "Add a field binding, fixed value, graph param, runtime param, or adapter.");
+        }
+    }
+    return ok;
+}
+
+[[nodiscard]] CompileConnectionResult connection_result_for_edge(const Edge& edge) {
+    CompileConnectionResult connection;
+    connection.edge_id = edge.id;
+    connection.from_node_id = edge.from_node_id;
+    connection.from_pin_id = edge.from_pin_id;
+    connection.to_node_id = edge.to_node_id;
+    connection.to_pin_id = edge.to_pin_id;
+    connection.resolution = PlanConnectionResolution::kRejected;
+    return connection;
+}
+
+[[nodiscard]] ConnectionMap validate_payload_connections(const Graph& graph,
+                                                         const CompileOptions& options,
+                                                         CompileResult& result) {
+    ConnectionMap connections;
+    const bool catalog_ok = validate_payload_schema_catalog(options, result);
+    auto adapter_registry = build_adapter_registry(options, result);
+    if (!catalog_ok) return connections;
+
+    for (const auto& edge : graph.edges) {
+        if (edge.kind != EdgeKind::kData) continue;
+        auto connection_result = connection_result_for_edge(edge);
+
+        const auto* source_pin = graph.find_pin(edge.from_node_id, edge.from_pin_id);
+        const auto* target_pin = graph.find_pin(edge.to_node_id, edge.to_pin_id);
+        if (source_pin == nullptr || target_pin == nullptr) {
+            result.connections.push_back(std::move(connection_result));
+            continue;
+        }
+
+        const auto* source_schema = find_payload_schema(options, source_pin->schema_id);
+        const auto* target_schema = find_payload_schema(options, target_pin->schema_id);
+        if (source_schema == nullptr || target_schema == nullptr) {
+            if (source_schema == nullptr) {
+                add_connection_error(result,
+                                     edge,
+                                     "OO-COMPILER-CONTRACT-003",
+                                     "source payload schema is not registered",
+                                     "source.schema_id",
+                                     "Register the upstream PayloadSchema before compiling strict M13 contracts.");
+            }
+            if (target_schema == nullptr) {
+                add_connection_error(result,
+                                     edge,
+                                     "OO-COMPILER-CONTRACT-003",
+                                     "target payload schema is not registered",
+                                     "target.schema_id",
+                                     "Register the downstream PayloadSchema before compiling strict M13 contracts.");
+            }
+            result.connections.push_back(std::move(connection_result));
+            continue;
+        }
+
+        PlanConnectionContract connection;
+        connection.upstream_schema_id = source_schema->schema_id;
+        connection.downstream_schema_id = target_schema->schema_id;
+
+        if (source_schema->schema_id == target_schema->schema_id) {
+            connection.resolution = PlanConnectionResolution::kDirectBinding;
+            connection_result.resolution = PlanConnectionResolution::kDirectBinding;
+            connections.emplace(edge.id, std::move(connection));
+            result.connections.push_back(std::move(connection_result));
+            continue;
+        }
+
+        auto bindings = field_bindings_for_edge(options, edge.id);
+        if (!bindings.empty()) {
+            if (!validate_mapping_bindings(edge, *target_schema, bindings, result)) {
+                result.connections.push_back(std::move(connection_result));
+                continue;
+            }
+            connection.resolution = PlanConnectionResolution::kDeclarativeMapping;
+            connection.field_bindings = std::move(bindings);
+            connection_result.resolution = PlanConnectionResolution::kDeclarativeMapping;
+            connections.emplace(edge.id, std::move(connection));
+            result.connections.push_back(std::move(connection_result));
+            continue;
+        }
+
+        auto dry_run = contracts::dry_run_connection(source_schema->schema_id,
+                                                     target_schema->schema_id,
+                                                     adapter_registry,
+                                                     options.lossy_adapter_confirmed);
+        if (dry_run.status == contracts::ContractDryRunStatus::kAdapterAvailable &&
+            dry_run.adapter != nullptr) {
+            connection.resolution = PlanConnectionResolution::kAdapter;
+            connection.adapter_id = dry_run.adapter->adapter_id;
+            connection.adapter_version = dry_run.adapter->version;
+            connection.adapter_lossy = dry_run.adapter->lossy;
+            connection.adapter_requires_confirmation = dry_run.adapter->requires_confirmation;
+            connection_result.resolution = PlanConnectionResolution::kAdapter;
+            connection_result.adapter_id = dry_run.adapter->adapter_id;
+            connections.emplace(edge.id, std::move(connection));
+            result.connections.push_back(std::move(connection_result));
+            continue;
+        }
+
+        if (dry_run.status == contracts::ContractDryRunStatus::kLossyNeedsConfirmation) {
+            add_connection_error(result,
+                                 edge,
+                                 "OO-COMPILER-CONTRACT-006",
+                                 "lossy adapter requires explicit confirmation",
+                                 "adapters.lossy",
+                                 "Confirm this lossy conversion in the graph or choose a non-lossy adapter.");
+            result.connections.push_back(std::move(connection_result));
+            continue;
+        }
+
+        add_connection_error(result,
+                             edge,
+                             "OO-COMPILER-CONTRACT-005",
+                             "no direct binding, declarative mapping, or registered adapter is available",
+                             "edges." + edge.id,
+                             "Add field bindings, register an adapter, or connect compatible payload schemas.");
+        if (!dry_run.validation.ok()) append_contract_diagnostics(result, dry_run.validation, edge);
+        result.connections.push_back(std::move(connection_result));
+    }
+    return connections;
+}
+
 [[nodiscard]] ExecutionPlan build_plan(const Graph& graph, const std::vector<std::string>& order,
-                                       const CompileOptions& options) {
+                                       const CompileOptions& options,
+                                       const ConnectionMap& connections) {
     ExecutionPlan plan;
     plan.id = options.plan_id_prefix.empty() ? graph.id + ".plan.v0" : options.plan_id_prefix + "." + graph.id;
     plan.graph_id = graph.id;
@@ -351,7 +600,7 @@ void validate_type_edges(const Graph& graph,
         const auto* source_pin = graph.find_pin(edge.from_node_id, edge.from_pin_id);
         const auto* target_pin = graph.find_pin(edge.to_node_id, edge.to_pin_id);
         if (source_pin != nullptr && target_pin != nullptr) {
-            plan.edges.push_back(plan_edge_from_edge(edge, *source_pin, *target_pin));
+            plan.edges.push_back(plan_edge_from_edge(edge, *source_pin, *target_pin, connections));
         }
     }
     return plan;
@@ -410,11 +659,15 @@ CompileResult GraphCompiler::compile(const blueprint::Graph& graph,
     if (options.require_external_input_adapters) validate_external_inputs(graph, result);
     if (options.enforce_streaming_contracts) validate_streaming_edges(graph, result);
     validate_type_edges(graph, registry_, options, result);
+    ConnectionMap payload_connections;
+    if (options.enforce_payload_contracts) {
+        payload_connections = validate_payload_connections(graph, options, result);
+    }
 
     auto order = topological_sort(graph, result);
     if (std::any_of(result.diagnostics.begin(), result.diagnostics.end(), is_error)) return result;
 
-    result.plan = build_plan(graph, order, options);
+    result.plan = build_plan(graph, order, options, payload_connections);
     return result;
 }
 

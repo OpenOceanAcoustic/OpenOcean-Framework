@@ -7,6 +7,25 @@
 namespace openocean {
 namespace compiler {
 
+std::string_view to_string(PlanConnectionResolution resolution) noexcept {
+    switch (resolution) {
+        case PlanConnectionResolution::kDirectBinding: return "direct_binding";
+        case PlanConnectionResolution::kDeclarativeMapping: return "declarative_mapping";
+        case PlanConnectionResolution::kAdapter: return "adapter";
+        case PlanConnectionResolution::kRejected: return "rejected";
+        case PlanConnectionResolution::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+PlanConnectionResolution plan_connection_resolution_from_string(std::string_view text) noexcept {
+    if (text == "direct_binding") return PlanConnectionResolution::kDirectBinding;
+    if (text == "declarative_mapping") return PlanConnectionResolution::kDeclarativeMapping;
+    if (text == "adapter") return PlanConnectionResolution::kAdapter;
+    if (text == "rejected") return PlanConnectionResolution::kRejected;
+    return PlanConnectionResolution::kUnknown;
+}
+
 bool PlanPinContract::operator==(const PlanPinContract& rhs) const noexcept {
     return pin_id == rhs.pin_id &&
            schema_id == rhs.schema_id &&
@@ -14,6 +33,17 @@ bool PlanPinContract::operator==(const PlanPinContract& rhs) const noexcept {
            type_id == rhs.type_id &&
            adapter_id == rhs.adapter_id &&
            dataset_mapping_id == rhs.dataset_mapping_id;
+}
+
+bool PlanConnectionContract::operator==(const PlanConnectionContract& rhs) const noexcept {
+    return resolution == rhs.resolution &&
+           upstream_schema_id == rhs.upstream_schema_id &&
+           downstream_schema_id == rhs.downstream_schema_id &&
+           field_bindings == rhs.field_bindings &&
+           adapter_id == rhs.adapter_id &&
+           adapter_version == rhs.adapter_version &&
+           adapter_lossy == rhs.adapter_lossy &&
+           adapter_requires_confirmation == rhs.adapter_requires_confirmation;
 }
 
 bool PlanNode::operator==(const PlanNode& rhs) const noexcept {
@@ -40,7 +70,8 @@ bool PlanEdge::operator==(const PlanEdge& rhs) const noexcept {
            schema_id == rhs.schema_id &&
            contract_version == rhs.contract_version &&
            from_type_id == rhs.from_type_id &&
-           to_type_id == rhs.to_type_id;
+           to_type_id == rhs.to_type_id &&
+           connection == rhs.connection;
 }
 
 bool ExecutionPlan::empty() const noexcept {
@@ -88,6 +119,43 @@ void from_json(const nlohmann::json& j, PlanPinContract& pin) {
     pin.type_id = j.value("type_id", "");
     pin.adapter_id = j.value("adapter_id", "");
     pin.dataset_mapping_id = j.value("dataset_mapping_id", "");
+}
+
+void to_json(nlohmann::json& j, const PlanConnectionContract& connection) {
+    j = nlohmann::json{
+        {"resolution", std::string(to_string(connection.resolution))},
+        {"upstream_schema_id", connection.upstream_schema_id},
+        {"downstream_schema_id", connection.downstream_schema_id},
+        {"adapter_lossy", connection.adapter_lossy},
+        {"adapter_requires_confirmation", connection.adapter_requires_confirmation},
+    };
+    if (!connection.adapter_id.empty()) j["adapter_id"] = connection.adapter_id;
+    if (!connection.adapter_version.empty()) j["adapter_version"] = connection.adapter_version;
+    if (!connection.field_bindings.empty()) {
+        j["field_bindings"] = nlohmann::json::array();
+        for (const auto& binding : connection.field_bindings) {
+            auto binding_json = nlohmann::json::parse(binding.to_json(), nullptr, false);
+            if (!binding_json.is_discarded()) j["field_bindings"].push_back(std::move(binding_json));
+        }
+    }
+}
+
+void from_json(const nlohmann::json& j, PlanConnectionContract& connection) {
+    if (!j.is_object()) return;
+    connection.resolution = plan_connection_resolution_from_string(j.value("resolution", ""));
+    connection.upstream_schema_id = j.value("upstream_schema_id", "");
+    connection.downstream_schema_id = j.value("downstream_schema_id", "");
+    connection.adapter_id = j.value("adapter_id", "");
+    connection.adapter_version = j.value("adapter_version", "");
+    connection.adapter_lossy = j.value("adapter_lossy", false);
+    connection.adapter_requires_confirmation = j.value("adapter_requires_confirmation", false);
+    connection.field_bindings.clear();
+    if (auto it = j.find("field_bindings"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            auto binding = contracts::FieldBinding::from_json(item.dump());
+            if (binding.ok()) connection.field_bindings.push_back(std::move(binding).value());
+        }
+    }
 }
 
 void to_json(nlohmann::json& j, const PlanNode& node) {
@@ -150,6 +218,9 @@ void to_json(nlohmann::json& j, const PlanEdge& edge) {
         {"from_type_id", edge.from_type_id},
         {"to_type_id", edge.to_type_id},
     };
+    if (edge.connection.resolution != PlanConnectionResolution::kUnknown) {
+        j["connection"] = edge.connection;
+    }
 }
 
 void from_json(const nlohmann::json& j, PlanEdge& edge) {
@@ -164,6 +235,9 @@ void from_json(const nlohmann::json& j, PlanEdge& edge) {
     edge.contract_version = j.value("contract_version", 1U);
     edge.from_type_id = j.value("from_type_id", "");
     edge.to_type_id = j.value("to_type_id", "");
+    if (auto it = j.find("connection"); it != j.end()) {
+        from_json(*it, edge.connection);
+    }
 }
 
 void to_json(nlohmann::json& j, const ExecutionPlan& plan) {

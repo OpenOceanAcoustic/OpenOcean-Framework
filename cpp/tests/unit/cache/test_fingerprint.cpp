@@ -247,6 +247,22 @@ TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint covers semantic plan fi
     auto changed_adapter_fp = fingerprint_execution_plan(changed_adapter);
     REQUIRE(changed_adapter_fp.ok());
     REQUIRE(fp.value() != changed_adapter_fp.value());
+
+    auto changed_connection_adapter = plan;
+    changed_connection_adapter.edges[0].connection.resolution = PlanConnectionResolution::kAdapter;
+    changed_connection_adapter.edges[0].connection.upstream_schema_id = "BuiltinParameters";
+    changed_connection_adapter.edges[0].connection.downstream_schema_id = "BuiltinParameters";
+    changed_connection_adapter.edges[0].connection.adapter_id = "edge_adapter_a";
+    changed_connection_adapter.edges[0].connection.adapter_version = "1.0.0";
+    auto changed_connection_adapter_fp = fingerprint_execution_plan(changed_connection_adapter);
+    REQUIRE(changed_connection_adapter_fp.ok());
+    REQUIRE(fp.value() != changed_connection_adapter_fp.value());
+
+    auto changed_connection_version = changed_connection_adapter;
+    changed_connection_version.edges[0].connection.adapter_version = "2.0.0";
+    auto changed_connection_version_fp = fingerprint_execution_plan(changed_connection_version);
+    REQUIRE(changed_connection_version_fp.ok());
+    REQUIRE(changed_connection_adapter_fp.value() != changed_connection_version_fp.value());
 }
 
 TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint rejects incomplete contracts", "[cache]") {

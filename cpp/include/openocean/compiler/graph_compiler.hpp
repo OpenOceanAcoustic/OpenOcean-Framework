@@ -4,6 +4,9 @@
 
 #include "execution_plan.hpp"
 #include "openocean/blueprint/graph.hpp"
+#include "openocean/contracts/adapter_contract.hpp"
+#include "openocean/contracts/field_binding.hpp"
+#include "openocean/contracts/payload_schema.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/types/type_registry.hpp"
 
@@ -14,17 +17,38 @@
 namespace openocean {
 namespace compiler {
 
+struct CompileFieldBindingSpec {
+    std::string edge_id;
+    contracts::FieldBinding binding;
+};
+
 struct CompileOptions {
     bool require_registered_pin_types = true;
     bool enforce_domain_order = true;
     bool require_external_input_adapters = true;
     bool enforce_streaming_contracts = true;
+    bool enforce_payload_contracts = false;
+    bool lossy_adapter_confirmed = false;
     std::string plan_id_prefix = "plan";
+    std::vector<contracts::PayloadSchema> payload_schemas;
+    std::vector<contracts::AdapterManifest> adapters;
+    std::vector<CompileFieldBindingSpec> field_bindings;
+};
+
+struct CompileConnectionResult {
+    std::string edge_id;
+    std::string from_node_id;
+    std::string from_pin_id;
+    std::string to_node_id;
+    std::string to_pin_id;
+    PlanConnectionResolution resolution = PlanConnectionResolution::kUnknown;
+    std::string adapter_id;
 };
 
 struct CompileResult {
     std::optional<ExecutionPlan> plan;
     std::vector<diagnostics::Diagnostic> diagnostics;
+    std::vector<CompileConnectionResult> connections;
 
     [[nodiscard]] bool ok() const noexcept;
     void add_error(std::string code,

@@ -1,4 +1,7 @@
 #include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/contracts/adapter_contract.hpp"
+#include "openocean/contracts/field_binding.hpp"
+#include "openocean/contracts/payload_schema.hpp"
 #include "openocean/plugin/manifest.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -238,6 +241,64 @@ Graph full_sonar_graph() {
     return graph;
 }
 
+Graph m13_single_edge_graph(std::string source_schema_id, std::string target_schema_id) {
+    Graph graph;
+    graph.id = "m13_contract_graph";
+    graph.metadata.name = "M13 contract graph";
+    graph.metadata.version = 1;
+
+    auto producer = node("producer", "PayloadProducer");
+    producer.outputs.push_back(output_pin("out", std::move(source_schema_id), "m13.any"));
+
+    auto consumer = node("consumer", "PayloadConsumer");
+    consumer.inputs.push_back(input_pin("in", std::move(target_schema_id), "m13.any"));
+
+    REQUIRE(graph.add_node(std::move(producer)));
+    REQUIRE(graph.add_node(std::move(consumer)));
+    REQUIRE(graph.add_edge(edge("e_payload", "producer", "out", "consumer", "in")));
+    return graph;
+}
+
+contracts::PayloadSchema m13_schema(std::string schema_id, std::vector<contracts::FieldSchema> fields) {
+    contracts::PayloadSchema schema;
+    schema.schema_id = std::move(schema_id);
+    schema.schema_version = "1.0.0";
+    schema.fields = std::move(fields);
+    return schema;
+}
+
+contracts::FieldSchema m13_field(std::string id,
+                                 contracts::PayloadValueType type,
+                                 bool required = true) {
+    contracts::FieldSchema field;
+    field.id = std::move(id);
+    field.type = type;
+    field.required = required;
+    return field;
+}
+
+contracts::PayloadSchema pressure_grid_schema() {
+    return m13_schema("vendor.pe.pressure_grid.v1", {
+        m13_field("pressure_grid", contracts::PayloadValueType::kTensorFloat64),
+        m13_field("sample_rate_hz", contracts::PayloadValueType::kFloat64, false),
+    });
+}
+
+contracts::PayloadSchema detector_payload_schema() {
+    return m13_schema("vendor.detector.input.v1", {
+        m13_field("pressure_samples", contracts::PayloadValueType::kTensorFloat64),
+        m13_field("sample_rate_hz", contracts::PayloadValueType::kFloat64),
+    });
+}
+
+CompileOptions m13_options(std::vector<contracts::PayloadSchema> schemas) {
+    CompileOptions options;
+    options.require_registered_pin_types = false;
+    options.enforce_payload_contracts = true;
+    options.payload_schemas = std::move(schemas);
+    return options;
+}
+
 bool has_code(const CompileResult& result, std::string_view code) {
     return std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [&](const auto& diagnostic) {
         return diagnostic.code == code;
@@ -290,6 +351,160 @@ TEST_CASE("GraphCompiler: compiles the full passive-sonar contract chain", "[uni
 
     const auto round_trip = ExecutionPlan::from_json(plan.to_json());
     REQUIRE(round_trip == plan);
+}
+
+TEST_CASE("GraphCompiler: writes M13 direct payload connection into ExecutionPlan",
+          "[unit][compiler][m13]") {
+    GraphCompiler compiler;
+    const auto graph = m13_single_edge_graph("vendor.detector.input.v1",
+                                             "vendor.detector.input.v1");
+    auto options = m13_options({detector_payload_schema()});
+
+    auto result = compiler.compile(graph, options);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.connections.size() == 1);
+    REQUIRE(result.connections[0].edge_id == "e_payload");
+    REQUIRE(result.connections[0].resolution == PlanConnectionResolution::kDirectBinding);
+    REQUIRE(result.plan.has_value());
+    REQUIRE(result.plan->edges.size() == 1);
+    const auto& connection = result.plan->edges[0].connection;
+    REQUIRE(connection.resolution == PlanConnectionResolution::kDirectBinding);
+    REQUIRE(connection.upstream_schema_id == "vendor.detector.input.v1");
+    REQUIRE(connection.downstream_schema_id == "vendor.detector.input.v1");
+
+    const auto round_trip = ExecutionPlan::from_json(result.plan->to_json());
+    REQUIRE(round_trip == *result.plan);
+}
+
+TEST_CASE("GraphCompiler: writes M13 declarative field binding into ExecutionPlan",
+          "[unit][compiler][m13]") {
+    GraphCompiler compiler;
+    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+                                             "vendor.detector.input.v1");
+    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+
+    contracts::FieldBinding samples;
+    samples.target_field = "pressure_samples";
+    samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+    contracts::MappingOperation select_receiver;
+    select_receiver.kind = contracts::MappingOperationKind::kSelect;
+    select_receiver.argument = "receiver_index=0";
+    samples.mapping.operations.push_back(select_receiver);
+
+    contracts::FieldBinding sample_rate;
+    sample_rate.target_field = "sample_rate_hz";
+    sample_rate.source = contracts::BindingSource::fixed_value("48000");
+
+    CompileFieldBindingSpec samples_spec;
+    samples_spec.edge_id = "e_payload";
+    samples_spec.binding = samples;
+    CompileFieldBindingSpec rate_spec;
+    rate_spec.edge_id = "e_payload";
+    rate_spec.binding = sample_rate;
+    options.field_bindings = {samples_spec, rate_spec};
+
+    auto result = compiler.compile(graph, options);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.connections.size() == 1);
+    REQUIRE(result.connections[0].resolution == PlanConnectionResolution::kDeclarativeMapping);
+    const auto& connection = result.plan->edges[0].connection;
+    REQUIRE(connection.resolution == PlanConnectionResolution::kDeclarativeMapping);
+    REQUIRE(connection.field_bindings.size() == 2);
+    REQUIRE(connection.field_bindings[0].target_field == "pressure_samples");
+
+    const auto round_trip = ExecutionPlan::from_json(result.plan->to_json());
+    REQUIRE(round_trip == *result.plan);
+}
+
+TEST_CASE("GraphCompiler: writes M13 adapter choice into ExecutionPlan",
+          "[unit][compiler][m13]") {
+    GraphCompiler compiler;
+    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+                                             "vendor.detector.input.v1");
+    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+    options.lossy_adapter_confirmed = true;
+
+    contracts::AdapterManifest adapter;
+    adapter.adapter_id = "community.pressure_grid_to_samples";
+    adapter.version = "1.1.0";
+    adapter.input_schema_id = "vendor.pe.pressure_grid.v1";
+    adapter.output_schema_id = "vendor.detector.input.v1";
+    adapter.lossy = true;
+    adapter.requires_confirmation = true;
+    options.adapters.push_back(adapter);
+
+    auto result = compiler.compile(graph, options);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.connections.size() == 1);
+    REQUIRE(result.connections[0].resolution == PlanConnectionResolution::kAdapter);
+    REQUIRE(result.connections[0].adapter_id == "community.pressure_grid_to_samples");
+    const auto& connection = result.plan->edges[0].connection;
+    REQUIRE(connection.resolution == PlanConnectionResolution::kAdapter);
+    REQUIRE(connection.adapter_id == "community.pressure_grid_to_samples");
+    REQUIRE(connection.adapter_version == "1.1.0");
+    REQUIRE(connection.adapter_lossy);
+    REQUIRE(connection.adapter_requires_confirmation);
+
+    const auto round_trip = ExecutionPlan::from_json(result.plan->to_json());
+    REQUIRE(round_trip == *result.plan);
+}
+
+TEST_CASE("GraphCompiler: rejects M13 lossy adapter without explicit confirmation",
+          "[unit][compiler][m13][defensive]") {
+    GraphCompiler compiler;
+    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+                                             "vendor.detector.input.v1");
+    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+
+    contracts::AdapterManifest adapter;
+    adapter.adapter_id = "community.lossy.pressure_grid_to_samples";
+    adapter.version = "1.0.0";
+    adapter.input_schema_id = "vendor.pe.pressure_grid.v1";
+    adapter.output_schema_id = "vendor.detector.input.v1";
+    adapter.lossy = true;
+    adapter.requires_confirmation = true;
+    options.adapters.push_back(adapter);
+
+    auto result = compiler.compile(graph, options);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE_FALSE(result.plan.has_value());
+    REQUIRE(result.connections.size() == 1);
+    REQUIRE(result.connections[0].resolution == PlanConnectionResolution::kRejected);
+    REQUIRE(has_code(result, "OO-COMPILER-CONTRACT-006"));
+}
+
+TEST_CASE("GraphCompiler: rejects M13 cross-schema edge without binding or adapter",
+          "[unit][compiler][m13][defensive]") {
+    GraphCompiler compiler;
+    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+                                             "vendor.detector.input.v1");
+    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+
+    auto result = compiler.compile(graph, options);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE_FALSE(result.plan.has_value());
+    REQUIRE(result.connections.size() == 1);
+    REQUIRE(result.connections[0].resolution == PlanConnectionResolution::kRejected);
+    REQUIRE(has_code(result, "OO-COMPILER-CONTRACT-005"));
+}
+
+TEST_CASE("GraphCompiler: rejects M13 edge with unregistered payload schema",
+          "[unit][compiler][m13][defensive]") {
+    GraphCompiler compiler;
+    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+                                             "vendor.detector.input.v1");
+    auto options = m13_options({detector_payload_schema()});
+
+    auto result = compiler.compile(graph, options);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE_FALSE(result.plan.has_value());
+    REQUIRE(has_code(result, "OO-COMPILER-CONTRACT-003"));
 }
 
 TEST_CASE("GraphCompiler: preserves control spec in ExecutionPlan",

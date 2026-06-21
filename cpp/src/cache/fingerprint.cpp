@@ -358,6 +358,45 @@ void feed_pin(FingerprintBuilder& builder,
     builder.feed_param(prefix + ".dataset_mapping_id", pin.dataset_mapping_id);
 }
 
+void feed_field_binding(FingerprintBuilder& builder,
+                        const std::string& prefix,
+                        const contracts::FieldBinding& binding) {
+    builder.feed_param(prefix + ".target_field", binding.target_field);
+    builder.feed_param(prefix + ".source.type", std::string(contracts::to_string(binding.source.type)));
+    builder.feed_param(prefix + ".source.node_id", binding.source.node_id);
+    builder.feed_param(prefix + ".source.field_path", binding.source.field_path);
+    builder.feed_param(prefix + ".source.value", binding.source.value);
+    builder.feed_param(prefix + ".source.parameter_name", binding.source.parameter_name);
+    builder.feed_param(prefix + ".mapping.count",
+                       static_cast<std::int64_t>(binding.mapping.operations.size()));
+    for (std::size_t i = 0; i < binding.mapping.operations.size(); ++i) {
+        const auto& op = binding.mapping.operations[i];
+        const auto op_prefix = prefix + ".mapping." + std::to_string(i);
+        builder.feed_param(op_prefix + ".kind", std::string(contracts::to_string(op.kind)));
+        builder.feed_param(op_prefix + ".argument", op.argument);
+    }
+}
+
+void feed_connection(FingerprintBuilder& builder,
+                     const std::string& prefix,
+                     const compiler::PlanConnectionContract& connection) {
+    builder.feed_param(prefix + ".resolution", std::string(compiler::to_string(connection.resolution)));
+    builder.feed_param(prefix + ".upstream_schema_id", connection.upstream_schema_id);
+    builder.feed_param(prefix + ".downstream_schema_id", connection.downstream_schema_id);
+    builder.feed_param(prefix + ".adapter_id", connection.adapter_id);
+    builder.feed_param(prefix + ".adapter_version", connection.adapter_version);
+    builder.feed_param(prefix + ".adapter_lossy", connection.adapter_lossy ? "true" : "false");
+    builder.feed_param(prefix + ".adapter_requires_confirmation",
+                       connection.adapter_requires_confirmation ? "true" : "false");
+    builder.feed_param(prefix + ".field_binding_count",
+                       static_cast<std::int64_t>(connection.field_bindings.size()));
+    for (std::size_t i = 0; i < connection.field_bindings.size(); ++i) {
+        feed_field_binding(builder,
+                           prefix + ".field_bindings." + std::to_string(i),
+                           connection.field_bindings[i]);
+    }
+}
+
 Status validate_pin(const compiler::PlanPinContract& pin, const std::string& prefix) {
     auto status = require_text(pin.pin_id, prefix + ".pin_id", "plan pin id is empty");
     if (!status.ok()) return status;
@@ -481,6 +520,9 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
                            static_cast<std::int64_t>(edge.contract_version));
         builder.feed_param(edge_prefix + ".from_type_id", edge.from_type_id);
         builder.feed_param(edge_prefix + ".to_type_id", edge.to_type_id);
+        if (edge.connection.resolution != compiler::PlanConnectionResolution::kUnknown) {
+            feed_connection(builder, edge_prefix + ".connection", edge.connection);
+        }
     }
 
     for (std::size_t i = 0; i < plan.topological_order.size(); ++i) {
