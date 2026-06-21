@@ -476,13 +476,13 @@ PayloadSchema + ArtifactRef + Role Contract
 | F05 | Declarative Mapping | 完成 |
 | F06 | Adapter Manifest | 完成 |
 | F07 | Adapter Registry | 完成 |
-| F08 | Compiler Dry-run 契约结果 | 完成 contracts 层 dry-run；GraphCompiler 深度集成留到 M13.3 |
+| F08 | Compiler Dry-run 契约结果 | 完成；GraphCompiler 严格模式已输出 direct/mapping/adapter/reject 并写入 ExecutionPlan |
 | F09 | Audit | 完成 trace/semantic 状态与 JSON round-trip |
 | F10 | RunSnapshot | 完成契约级 attributes；Runtime 自动写入留到 M13.4 |
 
 覆盖结论：
 
-- 本轮 M13 核心契约切片功能覆盖达到 95% 候选口径：F01-F07、F09 完整完成；F08/F10 完成 contracts 层能力，运行时深度接入明确后移。
+- M13.0-M13.3 核心契约与编译器切片已完成：F01-F09 完整完成；F10 完成契约级 attributes，Runtime 自动写入留到 M13.4。
 - 单元测试覆盖率口径为“新增 M13 contracts 公共 API 100% 行为覆盖”：所有新增类型均有 round-trip 或校验测试，所有核心拒绝路径均有诊断码断言。
 - 未使用 `lcov/genhtml` 生成行覆盖率 HTML；当前机器暂未安装这两个工具，本轮以 CTest 全量通过作为测试凭据。
 
@@ -508,5 +508,5 @@ ctest --test-dir E:\phD_sysu\Framework\OpenOcean-Framework\build\gcc-debug --out
 - 本轮没有定义 `pressure_field`、`arrival_set`、`green_function` 等具体水声物理字段为核心公共契约。
 - 本轮没有实现真实 adapter 执行器、插件市场、插件编辑器 UI、Python Pydantic SDK stub、EXE 协议 runner。
 - 本轮没有把官方 adapter 写进 Core 的隐藏分支；adapter 继续作为独立模块通过 registry 暴露。
-- M13.3 应继续做 GraphCompiler 与 ExecutionPlan 集成：把 binding、mapping、adapter choice 编译进执行计划，并输出结构化诊断。
+- M13.3 已完成 GraphCompiler 与 ExecutionPlan 集成：binding、mapping、adapter choice 已编译进执行计划，并输出结构化诊断。
 - M13.4 应继续做 Runtime 集成：显式执行 adapter、写 Cache Key、RunSnapshot provenance、artifact lineage。
