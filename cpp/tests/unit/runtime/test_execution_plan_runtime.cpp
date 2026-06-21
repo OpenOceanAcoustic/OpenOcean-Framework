@@ -3,6 +3,8 @@
 
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/contracts/payload_schema.hpp"
+#include "openocean/contracts/role_contract.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
@@ -10,6 +12,7 @@
 #include "openocean/runtime/run_context.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -45,11 +48,29 @@ struct TempCacheRoot {
     std::filesystem::path path;
 };
 
+static constexpr std::string_view kArithmeticRequestSchemaId =
+    "example.arithmetic.sum_request.v1";
+static constexpr std::string_view kArithmeticResultSchemaId =
+    "example.arithmetic.sum_result.v1";
+static constexpr std::string_view kArithmeticRequestTypeId =
+    "example.arithmetic.SumRequest";
+static constexpr std::string_view kArithmeticResultTypeId =
+    "example.arithmetic.SumResult";
+
 cache::CacheKey cache_key_for_node(std::string node_id) {
     cache::FingerprintBuilder builder;
     builder.feed_param("node_id", node_id);
     auto fingerprint = builder.finalize();
     return cache::CacheKey{fingerprint.digest, std::move(node_id), "runtime-test@1"};
+}
+
+RunContext::DataPayload json_payload(const nlohmann::json& json) {
+    const auto text = json.dump();
+    return RunContext::DataPayload(text.begin(), text.end());
+}
+
+std::string payload_text(const RunContext::DataPayload& payload) {
+    return std::string(payload.begin(), payload.end());
 }
 
 PlanPinContract pin(std::string id, std::string schema, std::string type) {
@@ -365,6 +386,134 @@ ExecutionPlan source_sink_plan() {
     plan.nodes = {source, writer};
     plan.edges = {source_to_writer};
     plan.topological_order = {"manual_source", "result_writer"};
+    return plan;
+}
+
+ExecutionPlan m13_contract_plan(PlanConnectionResolution resolution) {
+    ExecutionPlan plan;
+    plan.id = "plan-m13-runtime-contract";
+    plan.graph_id = "graph-m13-runtime-contract";
+
+    auto source = node("producer", "PayloadProducer");
+    source.outputs.push_back(pin("out", "vendor.source.v1", "m13.source"));
+
+    auto consumer = node("consumer", "PayloadConsumer");
+    consumer.inputs.push_back(pin("in", "vendor.consumer.v1", "m13.consumer"));
+    consumer.outputs.push_back(pin("out", "vendor.consumer.output.v1", "m13.consumer.output"));
+
+    PlanEdge payload_edge;
+    payload_edge.edge_id = "e_payload";
+    payload_edge.from_node_id = "producer";
+    payload_edge.from_pin_id = "out";
+    payload_edge.to_node_id = "consumer";
+    payload_edge.to_pin_id = "in";
+    payload_edge.schema_id = "vendor.consumer.v1";
+    payload_edge.contract_version = 1;
+    payload_edge.from_type_id = "m13.source";
+    payload_edge.to_type_id = "m13.consumer";
+    payload_edge.connection.resolution = resolution;
+    payload_edge.connection.upstream_schema_id = "vendor.source.v1";
+    payload_edge.connection.downstream_schema_id = "vendor.consumer.v1";
+
+    plan.nodes = {source, consumer};
+    plan.edges = {payload_edge};
+    plan.topological_order = {"producer", "consumer"};
+    return plan;
+}
+
+ExecutionPlan m13_direct_contract_plan() {
+    auto plan = m13_contract_plan(PlanConnectionResolution::kDirectBinding);
+    plan.nodes[0].outputs[0].schema_id = "vendor.shared.v1";
+    plan.nodes[1].inputs[0].schema_id = "vendor.shared.v1";
+    plan.edges[0].schema_id = "vendor.shared.v1";
+    plan.edges[0].connection.upstream_schema_id = "vendor.shared.v1";
+    plan.edges[0].connection.downstream_schema_id = "vendor.shared.v1";
+    return plan;
+}
+
+ExecutionPlan m13_adapter_contract_plan(std::string adapter_version = "1.0.0") {
+    auto plan = m13_contract_plan(PlanConnectionResolution::kAdapter);
+    plan.edges[0].connection.adapter_id = "community.source_to_consumer";
+    plan.edges[0].connection.adapter_version = std::move(adapter_version);
+    plan.edges[0].connection.adapter_lossy = true;
+    plan.edges[0].connection.adapter_requires_confirmation = true;
+    return plan;
+}
+
+contracts::PayloadSchema arithmetic_sum_request_schema() {
+    contracts::PayloadSchema schema;
+    schema.schema_id = std::string(kArithmeticRequestSchemaId);
+    schema.schema_version = "1.0.0";
+    schema.description = "Example plugin payload carrying two integer operands.";
+
+    contracts::FieldSchema lhs;
+    lhs.id = "lhs";
+    lhs.type = contracts::PayloadValueType::kInt64;
+    lhs.required = true;
+    lhs.description = "Left operand.";
+    schema.fields.push_back(std::move(lhs));
+
+    contracts::FieldSchema rhs;
+    rhs.id = "rhs";
+    rhs.type = contracts::PayloadValueType::kInt64;
+    rhs.required = true;
+    rhs.description = "Right operand.";
+    schema.fields.push_back(std::move(rhs));
+    return schema;
+}
+
+contracts::PayloadSchema arithmetic_sum_result_schema() {
+    contracts::PayloadSchema schema;
+    schema.schema_id = std::string(kArithmeticResultSchemaId);
+    schema.schema_version = "1.0.0";
+    schema.description = "Example plugin payload carrying an integer sum.";
+
+    contracts::FieldSchema sum;
+    sum.id = "sum";
+    sum.type = contracts::PayloadValueType::kInt64;
+    sum.required = true;
+    sum.description = "Sum of lhs and rhs.";
+    schema.fields.push_back(std::move(sum));
+    return schema;
+}
+
+ExecutionPlan arithmetic_plugin_payload_plan() {
+    ExecutionPlan plan;
+    plan.id = "plan-example-arithmetic";
+    plan.graph_id = "graph-example-arithmetic";
+
+    auto literal = node("literal_pair", "ExampleLiteralPair");
+    literal.plugin_id = "example.arithmetic";
+    literal.outputs.push_back(pin("out",
+                                  std::string(kArithmeticRequestSchemaId),
+                                  std::string(kArithmeticRequestTypeId)));
+
+    auto adder = node("adder", "ExampleAdder");
+    adder.plugin_id = "example.arithmetic";
+    adder.inputs.push_back(pin("in",
+                               std::string(kArithmeticRequestSchemaId),
+                               std::string(kArithmeticRequestTypeId)));
+    adder.outputs.push_back(pin("out",
+                                std::string(kArithmeticResultSchemaId),
+                                std::string(kArithmeticResultTypeId)));
+
+    PlanEdge request;
+    request.edge_id = "e_request";
+    request.from_node_id = "literal_pair";
+    request.from_pin_id = "out";
+    request.to_node_id = "adder";
+    request.to_pin_id = "in";
+    request.schema_id = std::string(kArithmeticRequestSchemaId);
+    request.contract_version = 1;
+    request.from_type_id = std::string(kArithmeticRequestTypeId);
+    request.to_type_id = std::string(kArithmeticRequestTypeId);
+    request.connection.resolution = PlanConnectionResolution::kDirectBinding;
+    request.connection.upstream_schema_id = std::string(kArithmeticRequestSchemaId);
+    request.connection.downstream_schema_id = std::string(kArithmeticRequestSchemaId);
+
+    plan.nodes = {literal, adder};
+    plan.edges = {request};
+    plan.topological_order = {"literal_pair", "adder"};
     return plan;
 }
 
@@ -692,6 +841,395 @@ TEST_CASE("DAGExecutor: RunSnapshot includes control attributes from ExecutionPl
     REQUIRE(node_it->attributes.at("control.max_elapsed_ms") == "2000");
     REQUIRE(node_it->attributes.at("control.parameter_pin_id") == "source");
     REQUIRE(node_it->attributes.at("control.attr.scan") == "range_m");
+}
+
+TEST_CASE("DAGExecutor: plugin payload contract executes arithmetic 1 plus 1 end-to-end",
+          "[runtime][unit][m13][plugin]") {
+    const auto request_schema = arithmetic_sum_request_schema();
+    const auto result_schema = arithmetic_sum_result_schema();
+    REQUIRE(request_schema.validate().ok());
+    REQUIRE(result_schema.validate().ok());
+    auto parsed_request_schema = contracts::PayloadSchema::from_json(request_schema.to_json());
+    auto parsed_result_schema = contracts::PayloadSchema::from_json(result_schema.to_json());
+    REQUIRE(parsed_request_schema.ok());
+    REQUIRE(parsed_result_schema.ok());
+    REQUIRE(parsed_request_schema.value().field("lhs") != nullptr);
+    REQUIRE(parsed_request_schema.value().field("rhs") != nullptr);
+    REQUIRE(parsed_result_schema.value().field("sum") != nullptr);
+
+    contracts::NodePayloadContract literal_contract;
+    literal_contract.node_id = "literal_pair";
+    literal_contract.role = contracts::SonarRole::kCustom;
+    literal_contract.output_schema_ids = {std::string(kArithmeticRequestSchemaId)};
+    REQUIRE(literal_contract.validate().ok());
+
+    contracts::NodePayloadContract adder_contract;
+    adder_contract.node_id = "adder";
+    adder_contract.role = contracts::SonarRole::kProcessing;
+    adder_contract.input_schema_ids = {std::string(kArithmeticRequestSchemaId)};
+    adder_contract.output_schema_ids = {std::string(kArithmeticResultSchemaId)};
+    REQUIRE(adder_contract.validate().ok());
+    auto parsed_adder_contract = contracts::NodePayloadContract::from_json(adder_contract.to_json());
+    REQUIRE(parsed_adder_contract.ok());
+    REQUIRE(parsed_adder_contract.value() == adder_contract);
+
+    TempCacheRoot temp;
+    const auto snapshot_path = temp.path / "arithmetic_payload_snapshot.json";
+    auto plan = arithmetic_plugin_payload_plan();
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    std::int64_t observed_sum = 0;
+
+    REQUIRE(registry.register_executor("ExampleLiteralPair", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id,
+                     "out",
+                     std::string(kArithmeticRequestSchemaId),
+                     std::string(kArithmeticRequestTypeId),
+                     json_payload({{"lhs", 1}, {"rhs", 1}}));
+    }));
+    REQUIRE(registry.register_executor("ExampleAdder", [&](const PlanNode& n, RunContext& ctx) {
+        if (!ctx.has_data(n.node_id,
+                          "in",
+                          std::string(kArithmeticRequestSchemaId),
+                          std::string(kArithmeticRequestTypeId))) {
+            throw std::runtime_error("missing arithmetic request payload");
+        }
+        const auto input_payload = ctx.get_data(n.node_id,
+                                                "in",
+                                                std::string(kArithmeticRequestSchemaId),
+                                                std::string(kArithmeticRequestTypeId));
+        const auto input = nlohmann::json::parse(payload_text(input_payload));
+        observed_sum = input.at("lhs").get<std::int64_t>() + input.at("rhs").get<std::int64_t>();
+        ctx.put_data(n.node_id,
+                     "out",
+                     std::string(kArithmeticResultSchemaId),
+                     std::string(kArithmeticResultTypeId),
+                     json_payload({{"sum", observed_sum}}));
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext ctx("run-arithmetic-payload", "m13-plugin-payload");
+    ctx.set_run_snapshot_path(snapshot_path);
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(observed_sum == 2);
+    REQUIRE(ctx.has_data("adder",
+                         "out",
+                         std::string(kArithmeticResultSchemaId),
+                         std::string(kArithmeticResultTypeId)));
+    const auto output_payload = ctx.get_data("adder",
+                                             "out",
+                                             std::string(kArithmeticResultSchemaId),
+                                             std::string(kArithmeticResultTypeId));
+    const auto output = nlohmann::json::parse(payload_text(output_payload));
+    REQUIRE(output.at("sum").get<std::int64_t>() == 2);
+
+    const auto attrs = ctx.node_provenance_attributes("adder");
+    REQUIRE(attrs.at("connection.e_request.resolution") == "direct_binding");
+    REQUIRE(attrs.at("connection.e_request.materialized") == "true");
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot_read = writer.read_json(snapshot_path);
+    REQUIRE(snapshot_read.ok());
+    const auto snapshot = std::move(snapshot_read).value();
+    REQUIRE(std::any_of(snapshot.outputs.begin(), snapshot.outputs.end(), [](const auto& output_digest) {
+        return output_digest.node_id == "adder" &&
+               output_digest.pin_id == "out" &&
+               output_digest.schema_id == std::string(kArithmeticResultSchemaId);
+    }));
+}
+
+TEST_CASE("DAGExecutor: M13 direct connection materializes downstream canonical input",
+          "[runtime][unit][m13]") {
+    auto plan = m13_direct_contract_plan();
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    std::vector<std::uint8_t> consumer_input;
+
+    REQUIRE(registry.register_executor("PayloadProducer", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "out", "vendor.shared.v1", "m13.source", {0x41, 0x42});
+    }));
+    REQUIRE(registry.register_executor("PayloadConsumer", [&](const PlanNode& n, RunContext& ctx) {
+        if (!ctx.has_data(n.node_id, "in", "vendor.shared.v1", "m13.consumer")) {
+            throw std::runtime_error("missing materialized direct input");
+        }
+        consumer_input = ctx.get_data(n.node_id, "in", "vendor.shared.v1", "m13.consumer");
+        ctx.put_data(n.node_id, "out", "vendor.consumer.output.v1", "m13.consumer.output", {0x90});
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext ctx("run-m13-direct", "m13-direct");
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(consumer_input == std::vector<std::uint8_t>{0x41, 0x42});
+    const auto attrs = ctx.node_provenance_attributes("consumer");
+    REQUIRE(attrs.at("connection.e_payload.resolution") == "direct_binding");
+    REQUIRE(attrs.at("connection.e_payload.upstream_schema_id") == "vendor.shared.v1");
+    REQUIRE(attrs.at("connection.e_payload.downstream_schema_id") == "vendor.shared.v1");
+}
+
+TEST_CASE("DAGExecutor: M13 adapter executor materializes downstream canonical input",
+          "[runtime][unit][m13]") {
+    auto plan = m13_adapter_contract_plan();
+    DAGExecutor executor;
+    NodeExecutorRegistry node_registry;
+    ContractAdapterExecutorRegistry adapter_registry;
+    bool adapter_called = false;
+    std::vector<std::uint8_t> consumer_input;
+
+    REQUIRE(node_registry.register_executor("PayloadProducer", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "out", "vendor.source.v1", "m13.source", {0x10});
+    }));
+    REQUIRE(node_registry.register_executor("PayloadConsumer", [&](const PlanNode& n, RunContext& ctx) {
+        if (!ctx.has_data(n.node_id, "in", "vendor.consumer.v1", "m13.consumer")) {
+            throw std::runtime_error("missing adapter output");
+        }
+        consumer_input = ctx.get_data(n.node_id, "in", "vendor.consumer.v1", "m13.consumer");
+        ctx.put_data(n.node_id, "out", "vendor.consumer.output.v1", "m13.consumer.output", {0x20});
+    }));
+    REQUIRE(adapter_registry.register_executor(
+        "community.source_to_consumer",
+        [&](const PlanEdge& edge, RunContext& ctx) {
+            adapter_called = true;
+            auto input = ctx.get_data(edge.from_node_id, edge.from_pin_id,
+                                      edge.connection.upstream_schema_id, edge.from_type_id);
+            if (input.empty()) {
+                return Status::Error(ErrorCode::kMissingDependency,
+                                     "missing adapter input",
+                                     "runtime",
+                                     edge.to_node_id,
+                                     edge.to_pin_id,
+                                     "edge.input",
+                                     "Execute upstream node first.");
+            }
+            input.push_back(0x11);
+            ctx.put_data(edge.to_node_id, edge.to_pin_id,
+                         edge.connection.downstream_schema_id, edge.to_type_id,
+                         std::move(input));
+            return Status::Ok();
+        }));
+    executor.set_node_executor_registry(&node_registry);
+    executor.set_contract_adapter_executor_registry(&adapter_registry);
+
+    RunContext ctx("run-m13-adapter", "m13-adapter");
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(adapter_called);
+    REQUIRE(consumer_input == std::vector<std::uint8_t>{0x10, 0x11});
+    const auto attrs = ctx.node_provenance_attributes("consumer");
+    REQUIRE(attrs.at("connection.e_payload.resolution") == "adapter");
+    REQUIRE(attrs.at("connection.e_payload.adapter_id") == "community.source_to_consumer");
+    REQUIRE(attrs.at("connection.e_payload.adapter_version") == "1.0.0");
+    REQUIRE(attrs.at("connection.e_payload.adapter_lossy") == "true");
+}
+
+TEST_CASE("DAGExecutor: M13 adapter connection rejects missing adapter executor",
+          "[runtime][unit][m13][defensive]") {
+    auto plan = m13_adapter_contract_plan();
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("PayloadProducer", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "out", "vendor.source.v1", "m13.source", {0x10});
+    }));
+    REQUIRE(registry.register_executor("PayloadConsumer", [](const PlanNode&, RunContext&) {
+        throw std::runtime_error("consumer must not run");
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext ctx("run-m13-missing-adapter", "m13-missing-adapter");
+    auto result = executor.execute(plan, ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(result.failed == 1);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const diagnostics::Diagnostic& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CONTRACT-004";
+    }));
+}
+
+TEST_CASE("DAGExecutor: M13 adapter output schema mismatch is rejected",
+          "[runtime][unit][m13][defensive]") {
+    auto plan = m13_adapter_contract_plan();
+    DAGExecutor executor;
+    NodeExecutorRegistry node_registry;
+    ContractAdapterExecutorRegistry adapter_registry;
+
+    REQUIRE(node_registry.register_executor("PayloadProducer", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "out", "vendor.source.v1", "m13.source", {0x10});
+    }));
+    REQUIRE(node_registry.register_executor("PayloadConsumer", [](const PlanNode&, RunContext&) {
+        throw std::runtime_error("consumer must not run after bad adapter output");
+    }));
+    REQUIRE(adapter_registry.register_executor(
+        "community.source_to_consumer",
+        [](const PlanEdge& edge, RunContext& ctx) {
+            ctx.put_data(edge.to_node_id, edge.to_pin_id,
+                         "vendor.wrong.v1", edge.to_type_id, {0xFF});
+            return Status::Ok();
+        }));
+    executor.set_node_executor_registry(&node_registry);
+    executor.set_contract_adapter_executor_registry(&adapter_registry);
+
+    RunContext ctx("run-m13-schema-mismatch", "m13-schema-mismatch");
+    auto result = executor.execute(plan, ctx);
+    const auto diagnostics = ctx.diagnostic_sink().collect_all();
+
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(result.failed == 1);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const diagnostics::Diagnostic& diagnostic) {
+        return diagnostic.code == "OO-RUNTIME-CONTRACT-006";
+    }));
+}
+
+TEST_CASE("DAGExecutor: M13 adapter provenance is written to RunSnapshot",
+          "[runtime][unit][m13][provenance]") {
+    TempCacheRoot temp;
+    const auto snapshot_path = temp.path / "m13_adapter_snapshot.json";
+    auto plan = m13_adapter_contract_plan("2.0.0");
+    DAGExecutor executor;
+    NodeExecutorRegistry node_registry;
+    ContractAdapterExecutorRegistry adapter_registry;
+
+    REQUIRE(node_registry.register_executor("PayloadProducer", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "out", "vendor.source.v1", "m13.source", {0x10});
+    }));
+    REQUIRE(node_registry.register_executor("PayloadConsumer", [](const PlanNode& n, RunContext& ctx) {
+        if (!ctx.has_data(n.node_id, "in", "vendor.consumer.v1", "m13.consumer")) {
+            throw std::runtime_error("missing adapter input");
+        }
+        ctx.put_data(n.node_id, "out", "vendor.consumer.output.v1", "m13.consumer.output", {0x20});
+    }));
+    REQUIRE(adapter_registry.register_executor(
+        "community.source_to_consumer",
+        [](const PlanEdge& edge, RunContext& ctx) {
+            auto input = ctx.get_data(edge.from_node_id, edge.from_pin_id,
+                                      edge.connection.upstream_schema_id, edge.from_type_id);
+            input.push_back(0x22);
+            ctx.put_data(edge.to_node_id, edge.to_pin_id,
+                         edge.connection.downstream_schema_id, edge.to_type_id,
+                         std::move(input));
+            return Status::Ok();
+        }));
+    executor.set_node_executor_registry(&node_registry);
+    executor.set_contract_adapter_executor_registry(&adapter_registry);
+
+    RunContext ctx("run-m13-snapshot", "m13-snapshot");
+    ctx.set_run_snapshot_path(snapshot_path);
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    auto snapshot = std::move(read).value();
+    const auto node_it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const auto& record) {
+        return record.node_id == "consumer";
+    });
+    REQUIRE(node_it != snapshot.nodes.end());
+    REQUIRE(node_it->attributes.at("connection.e_payload.resolution") == "adapter");
+    REQUIRE(node_it->attributes.at("connection.e_payload.adapter_id") == "community.source_to_consumer");
+    REQUIRE(node_it->attributes.at("connection.e_payload.adapter_version") == "2.0.0");
+    REQUIRE(node_it->attributes.at("connection.e_payload.adapter_executed") == "true");
+}
+
+TEST_CASE("DAGExecutor: M13 connection contract participates in runtime node cache key",
+          "[runtime][unit][m13][cache]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    auto run_once = [&](std::string adapter_version) {
+        auto plan = m13_adapter_contract_plan(std::move(adapter_version));
+        DAGExecutor executor;
+        NodeExecutorRegistry node_registry;
+        ContractAdapterExecutorRegistry adapter_registry;
+        REQUIRE(node_registry.register_executor("PayloadProducer", [](const PlanNode& n, RunContext& ctx) {
+            ctx.put_data(n.node_id, "out", "vendor.source.v1", "m13.source", {0x10});
+        }));
+        REQUIRE(node_registry.register_executor("PayloadConsumer", [](const PlanNode& n, RunContext& ctx) {
+            if (!ctx.has_data(n.node_id, "in", "vendor.consumer.v1", "m13.consumer")) {
+                throw std::runtime_error("missing adapter input");
+            }
+            ctx.put_data(n.node_id, "out", "vendor.consumer.output.v1", "m13.consumer.output", {0x20});
+        }));
+        REQUIRE(adapter_registry.register_executor(
+            "community.source_to_consumer",
+            [](const PlanEdge& edge, RunContext& ctx) {
+                auto input = ctx.get_data(edge.from_node_id, edge.from_pin_id,
+                                          edge.connection.upstream_schema_id, edge.from_type_id);
+                input.push_back(0x33);
+                ctx.put_data(edge.to_node_id, edge.to_pin_id,
+                             edge.connection.downstream_schema_id, edge.to_type_id,
+                             std::move(input));
+                return Status::Ok();
+            }));
+        executor.set_node_executor_registry(&node_registry);
+        executor.set_contract_adapter_executor_registry(&adapter_registry);
+        RunContext ctx("run-cache-" + plan.edges[0].connection.adapter_version, "m13-cache");
+        ctx.set_cache_store(&store);
+        auto result = executor.execute(plan, ctx);
+        REQUIRE(result.all_succeeded);
+        auto key = ctx.cache_key_for_node("consumer");
+        REQUIRE(key.has_value());
+        return key->fingerprint.to_hex();
+    };
+
+    const auto key_v1 = run_once("1.0.0");
+    const auto key_v2 = run_once("2.0.0");
+
+    REQUIRE(key_v1 != key_v2);
+}
+
+TEST_CASE("DAGExecutor: M13 adapter is not executed when downstream cache hits",
+          "[runtime][unit][m13][cache]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    int adapter_calls = 0;
+
+    auto run_once = [&]() {
+        auto plan = m13_adapter_contract_plan("1.0.0");
+        DAGExecutor executor;
+        NodeExecutorRegistry node_registry;
+        ContractAdapterExecutorRegistry adapter_registry;
+        REQUIRE(node_registry.register_executor("PayloadProducer", [](const PlanNode& n, RunContext& ctx) {
+            ctx.put_data(n.node_id, "out", "vendor.source.v1", "m13.source", {0x10});
+        }));
+        REQUIRE(node_registry.register_executor("PayloadConsumer", [](const PlanNode& n, RunContext& ctx) {
+            if (!ctx.has_data(n.node_id, "in", "vendor.consumer.v1", "m13.consumer")) {
+                throw std::runtime_error("missing adapter input");
+            }
+            ctx.put_data(n.node_id, "out", "vendor.consumer.output.v1", "m13.consumer.output", {0x20});
+        }));
+        REQUIRE(adapter_registry.register_executor(
+            "community.source_to_consumer",
+            [&](const PlanEdge& edge, RunContext& ctx) {
+                ++adapter_calls;
+                auto input = ctx.get_data(edge.from_node_id, edge.from_pin_id,
+                                          edge.connection.upstream_schema_id, edge.from_type_id);
+                input.push_back(0x44);
+                ctx.put_data(edge.to_node_id, edge.to_pin_id,
+                             edge.connection.downstream_schema_id, edge.to_type_id,
+                             std::move(input));
+                return Status::Ok();
+            }));
+        executor.set_node_executor_registry(&node_registry);
+        executor.set_contract_adapter_executor_registry(&adapter_registry);
+        RunContext ctx("run-cache-hit-" + std::to_string(adapter_calls), "m13-cache-hit");
+        ctx.set_cache_store(&store);
+        auto result = executor.execute(plan, ctx);
+        REQUIRE(result.all_succeeded);
+        return result;
+    };
+
+    const auto first = run_once();
+    const auto second = run_once();
+
+    REQUIRE(first.skipped_by_cache == 0);
+    REQUIRE(second.skipped_by_cache >= 1);
+    REQUIRE(adapter_calls == 1);
 }
 
 TEST_CASE("DAGExecutor: if control executes then branch when condition is true",

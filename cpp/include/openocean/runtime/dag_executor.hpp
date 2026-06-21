@@ -57,6 +57,7 @@ struct ExecutionResult {
 };
 
 using NodeExecutor = std::function<void(const compiler::PlanNode&, RunContext&)>;
+using ContractAdapterExecutor = std::function<Status(const compiler::PlanEdge&, RunContext&)>;
 
 class NodeExecutorRegistry {
 public:
@@ -67,6 +68,17 @@ public:
 
 private:
     std::unordered_map<std::string, NodeExecutor> executors_;
+};
+
+class ContractAdapterExecutorRegistry {
+public:
+    [[nodiscard]] bool register_executor(std::string adapter_id, ContractAdapterExecutor executor);
+    [[nodiscard]] const ContractAdapterExecutor* find_executor(std::string_view adapter_id) const noexcept;
+    void clear() noexcept;
+    [[nodiscard]] std::size_t size() const noexcept { return executors_.size(); }
+
+private:
+    std::unordered_map<std::string, ContractAdapterExecutor> executors_;
 };
 
 struct ControlRuntimeOptions {
@@ -105,6 +117,11 @@ public:
         node_executor_registry_ = registry;
     }
 
+    void set_contract_adapter_executor_registry(
+        const ContractAdapterExecutorRegistry* registry) noexcept {
+        contract_adapter_executor_registry_ = registry;
+    }
+
     void set_control_runtime_options(const ControlRuntimeOptions* options) noexcept {
         control_runtime_options_ = options;
     }
@@ -124,6 +141,7 @@ public:
 
 private:
     const NodeExecutorRegistry* node_executor_registry_ = nullptr;
+    const ContractAdapterExecutorRegistry* contract_adapter_executor_registry_ = nullptr;
     const ControlRuntimeOptions* control_runtime_options_ = nullptr;
 };
 

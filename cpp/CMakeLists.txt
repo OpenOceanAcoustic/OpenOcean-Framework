@@ -177,20 +177,57 @@ endif()
 # 代码覆盖率报告（仅 GCC/Clang, 需 -DOPENOCEAN_ENABLE_COVERAGE=ON）
 # -----------------------------------------------------------------------------
 if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
+    find_package(Perl QUIET)
     find_program(GCOV gcov)
     find_program(LCOV lcov)
     find_program(GENHTML genhtml)
+    set(OO_COVERAGE_TOOLS_AVAILABLE OFF)
 
-    if(LCOV AND GENHTML)
+    if(LCOV AND GENHTML AND GCOV)
+        set(OO_LCOV_COMMAND "${LCOV}")
+        set(OO_GENHTML_COMMAND "${GENHTML}")
+        set(OO_COVERAGE_CAPTURE_DIR "${CMAKE_BINARY_DIR}/cpp/CMakeFiles/openocean_core.dir")
+        set(OO_COVERAGE_ENV_PATH "$ENV{PATH}")
+        set(OO_COVERAGE_TOOLS_AVAILABLE ON)
+        get_filename_component(OO_LCOV_EXT "${LCOV}" LAST_EXT)
+        get_filename_component(OO_GENHTML_EXT "${GENHTML}" LAST_EXT)
+        string(TOLOWER "${OO_LCOV_EXT}" OO_LCOV_EXT)
+        string(TOLOWER "${OO_GENHTML_EXT}" OO_GENHTML_EXT)
+
+        if(OO_LCOV_EXT STREQUAL "" OR OO_GENHTML_EXT STREQUAL "")
+            if(PERL_FOUND)
+                set(OO_LCOV_COMMAND "${PERL_EXECUTABLE}" "${LCOV}")
+                set(OO_GENHTML_COMMAND "${PERL_EXECUTABLE}" "${GENHTML}")
+            else()
+                set(OO_COVERAGE_TOOLS_AVAILABLE OFF)
+                message(STATUS "lcov/genhtml are Perl scripts, but Perl was not found")
+            endif()
+        endif()
+
+        if(PERL_FOUND)
+            get_filename_component(OO_PERL_BIN_DIR "${PERL_EXECUTABLE}" DIRECTORY)
+            get_filename_component(OO_MSYS_ROOT "${OO_PERL_BIN_DIR}/../.." ABSOLUTE)
+            if(EXISTS "${OO_MSYS_ROOT}/usr/bin")
+                cmake_path(CONVERT "${OO_MSYS_ROOT}/usr/bin;${OO_PERL_BIN_DIR};$ENV{PATH}"
+                           TO_NATIVE_PATH_LIST OO_COVERAGE_ENV_PATH NORMALIZE)
+            endif()
+        endif()
+    endif()
+
+    if(OO_COVERAGE_TOOLS_AVAILABLE)
         add_custom_target(coverage
-            COMMAND ${LCOV} --capture --directory ${CMAKE_BINARY_DIR}
-                     --output-file ${CMAKE_BINARY_DIR}/coverage.info
-                     --no-external --rc lcov_branch_coverage=1
-            COMMAND ${LCOV} --remove ${CMAKE_BINARY_DIR}/coverage.info
+            COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
+                    ${OO_LCOV_COMMAND} --capture --directory ${OO_COVERAGE_CAPTURE_DIR}
+                     --output-file coverage.info
+                     --rc lcov_branch_coverage=1
+                     --gcov-tool ${GCOV}
+            COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
+                    ${OO_LCOV_COMMAND} --remove coverage.info
                      '*/tests/*' '*/third-party/*' '/usr/*'
-                     --output-file ${CMAKE_BINARY_DIR}/coverage.info
-            COMMAND ${GENHTML} ${CMAKE_BINARY_DIR}/coverage.info
-                     --output-directory ${CMAKE_BINARY_DIR}/coverage_report
+                     --output-file coverage.info
+            COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
+                    ${OO_GENHTML_COMMAND} coverage.info
+                     --output-directory coverage_report
                      --title "OpenOcean Coverage" --legend
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             COMMENT "生成代码覆盖率报告 → ${CMAKE_BINARY_DIR}/coverage_report/index.html"

@@ -23,9 +23,12 @@ copied into this file unless they are meant to become long-lived project rules.
 
 ## External Context
 
-The companion documentation repository is:
+The current companion documentation repository is:
 
-`E:\phD_sysu\Framework\OpenOcean-Framework-docs`
+`E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs`
+
+The older `E:\phD_sysu\Framework\OpenOcean-Framework-docs` path is not the
+current source of truth unless a task explicitly asks to inspect it.
 
 Before changing implementation code, inspect the relevant execution plan,
 module work package, design note, or acceptance criteria in that repository.
@@ -33,8 +36,8 @@ module work package, design note, or acceptance criteria in that repository.
 Useful lookup commands:
 
 ```powershell
-rg --files E:\phD_sysu\Framework\OpenOcean-Framework-docs
-rg "CMake|Quality Gate|acceptance|M00|M01|M02|M03|M04|M05|C\+\+" E:\phD_sysu\Framework\OpenOcean-Framework-docs
+rg --files E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs
+rg "CMake|Quality Gate|acceptance|M00|M01|M02|M03|M04|M05|C\+\+" E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs
 ```
 
 If documentation and implementation disagree, do not silently choose one. State
@@ -112,11 +115,17 @@ contract, or the implementation with tests.
 
 ## Passive Sonar Equation Spine
 
-OpenOcean is a low-code underwater acoustics workflow system organized around
-the passive sonar equation. Preserve the existing SDK, CLI, Python Worker,
-Blueprint Graph, DAG Runtime, Cache, and RunSnapshot architecture, but treat
-them as adapters around interpretable node contracts, not as substitutes for
-those contracts.
+OpenOcean's long-term first domain package is a low-code underwater acoustics
+workflow system organized around the passive sonar equation. M00-M20 remains a
+generic Blueprint-style simulation framework; M20+N brings the passive-sonar
+domain back as domain plugin packs, adapters, validators, and examples.
+
+Preserve the existing SDK, CLI, Python Worker, Blueprint Graph, DAG Runtime,
+Cache, and RunSnapshot architecture, but treat them as adapters around
+interpretable node contracts, not as substitutes for those contracts. The
+current domain design source is:
+
+`E:\phD_sysu\OpenOcean\OpenOcean-Framework-docs\当前\M20+N_被动声纳方程领域契约审计设计.md`
 
 The default domain chain is:
 

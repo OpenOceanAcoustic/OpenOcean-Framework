@@ -43,7 +43,9 @@ namespace {
 constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 
 [[nodiscard]] std::string owned(std::string_view value) {
-    return std::string(value);
+    std::string out;
+    out.assign(value.data(), value.size());
+    return out;
 }
 
 [[nodiscard]] Status python_error(ErrorCode code,
@@ -192,7 +194,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
             return Result<nlohmann::json>::Error(python_error(
                 ErrorCode::kJsonSyntax,
                 "PythonDataRef JSON payload is malformed",
-                std::string(field_path) + ".payload",
+                owned(field_path) + ".payload",
                 "Provide a UTF-8 JSON payload for encoding=json."));
         }
         j["payload"] = parsed;
@@ -211,7 +213,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
         return Result<PythonDataRef>::Error(python_error(
             ErrorCode::kTypeMismatch,
             "PythonDataRef must be a JSON object",
-            std::string(field_path),
+            owned(field_path),
             "Use an object with schema_id, type_id, contract_version, encoding, and payload/path."));
     }
 
@@ -226,7 +228,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
                 return Result<PythonDataRef>::Error(python_error(
                     ErrorCode::kFieldMissing,
                     "PythonDataRef JSON payload is missing",
-                    std::string(field_path) + ".payload",
+                    owned(field_path) + ".payload",
                     "Provide payload for encoding=json."));
             }
             ref.payload = string_to_payload(j.at("payload").dump());
@@ -240,7 +242,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
         return Result<PythonDataRef>::Error(python_error(
             ErrorCode::kParseError,
             std::string("PythonDataRef cannot be decoded: ") + e.what(),
-            std::string(field_path),
+            owned(field_path),
             "Check PythonDataRef field types."));
     }
     return Result<PythonDataRef>::Ok(std::move(ref));
@@ -251,7 +253,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     if (protocol != kPythonProtocolVersion) {
         return python_error(ErrorCode::kPluginVersionMismatch,
                             "unsupported Python Worker protocol version",
-                            std::string(field_path),
+                            owned(field_path),
                             "Use protocol " + owned(kPythonProtocolVersion) + ".");
     }
     return Status::Ok();
@@ -373,7 +375,7 @@ void prepend_environment_path(std::unordered_map<std::string, std::string>& envi
             key.find('=') != std::string::npos) {
             return python_error(ErrorCode::kInvalidArgument,
                                 "Python worker environment entry is invalid",
-                                std::string(field_path) + "." + key,
+                                owned(field_path) + "." + key,
                                 "Use non-empty environment keys without '=' or embedded NUL bytes.");
         }
     }
@@ -386,7 +388,7 @@ void prepend_environment_path(std::unordered_map<std::string, std::string>& envi
     std::error_code ec;
     for (std::size_t index = 0; index < entries.size(); ++index) {
         const auto& path = entries[index];
-        const auto indexed = std::string(field_path) + "." + std::to_string(index);
+        const auto indexed = owned(field_path) + "." + std::to_string(index);
         if (path.empty() || path_has_nul(path)) {
             return python_error(ErrorCode::kInvalidArgument,
                                 "Python environment path entry is invalid",
@@ -408,25 +410,25 @@ void prepend_environment_path(std::unordered_map<std::string, std::string>& envi
     if (ref.schema_id.empty()) {
         return python_error(ErrorCode::kInvalidArgument,
                             "PythonDataRef schema_id is empty",
-                            std::string(field_path) + ".schema_id",
+                            owned(field_path) + ".schema_id",
                             "Bind every worker payload to a schema contract.");
     }
     if (ref.type_id.empty()) {
         return python_error(ErrorCode::kInvalidArgument,
                             "PythonDataRef type_id is empty",
-                            std::string(field_path) + ".type_id",
+                            owned(field_path) + ".type_id",
                             "Bind every worker payload to a canonical PinType.");
     }
     if (ref.contract_version == 0U) {
         return python_error(ErrorCode::kInvalidArgument,
                             "PythonDataRef contract_version must be greater than zero",
-                            std::string(field_path) + ".contract_version",
+                            owned(field_path) + ".contract_version",
                             "Use the schema contract version declared by the graph compiler.");
     }
     if (ref.encoding.empty()) {
         return python_error(ErrorCode::kInvalidArgument,
                             "PythonDataRef encoding is empty",
-                            std::string(field_path) + ".encoding",
+                            owned(field_path) + ".encoding",
                             "Use encoding=json for inline payloads or an explicit artifact encoding.");
     }
     if (contains_nul(ref.schema_id) || contains_nul(ref.type_id) ||
@@ -434,19 +436,19 @@ void prepend_environment_path(std::unordered_map<std::string, std::string>& envi
         contains_nul(ref.sha256)) {
         return python_error(ErrorCode::kInvalidArgument,
                             "PythonDataRef contains a NUL byte",
-                            std::string(field_path),
+                            owned(field_path),
                             "Remove embedded NUL bytes from protocol fields.");
     }
     if (ref.encoding == "json" && !parse_json_payload(ref.payload)) {
         return python_error(ErrorCode::kJsonSyntax,
                             "PythonDataRef payload is not valid JSON",
-                            std::string(field_path) + ".payload",
+                            owned(field_path) + ".payload",
                             "Provide a UTF-8 JSON value for encoding=json.");
     }
     if (ref.encoding != "json" && ref.encoding != "npy_file" && ref.encoding != "file_ref") {
         return python_error(ErrorCode::kInvalidArgument,
                             "PythonDataRef encoding is unsupported",
-                            std::string(field_path) + ".encoding",
+                            owned(field_path) + ".encoding",
                             "Use json, npy_file, or file_ref in the M09 worker bridge.");
     }
     return Status::Ok();
@@ -1248,32 +1250,32 @@ Status validate_python_data_ref(const PythonDataRef& ref,
     if (ref.path.empty()) {
         return python_error(ErrorCode::kInvalidArgument,
                             "Python artifact path is empty",
-                            std::string(field_path) + ".path",
+                            owned(field_path) + ".path",
                             "Provide a file path for artifact-backed DataRef values.");
     }
     if (path_has_nul(ref.path)) {
         return python_error(ErrorCode::kInvalidArgument,
                             "Python artifact path contains a NUL byte",
-                            std::string(field_path) + ".path",
+                            owned(field_path) + ".path",
                             "Remove embedded NUL bytes from artifact paths.");
     }
     if (ref.dtype.empty()) {
         return python_error(ErrorCode::kInvalidArgument,
                             "Python artifact dtype is empty",
-                            std::string(field_path) + ".dtype",
+                            owned(field_path) + ".dtype",
                             "Carry dtype metadata for file-backed scientific arrays.");
     }
     if (ref.shape.empty()) {
         return python_error(ErrorCode::kInvalidArgument,
                             "Python artifact shape is empty",
-                            std::string(field_path) + ".shape",
+                            owned(field_path) + ".shape",
                             "Carry shape metadata for file-backed scientific arrays.");
     }
     if (!spec.allow_path_traversal &&
         (ref.path.is_absolute() || path_has_parent_ref(ref.path))) {
         return python_error(ErrorCode::kInvalidArgument,
                             "Python artifact path escapes the staging directory",
-                            std::string(field_path) + ".path",
+                            owned(field_path) + ".path",
                             "Use a relative artifact path or explicitly allow traversal for trusted tests.");
     }
 
@@ -1293,7 +1295,7 @@ Status validate_python_data_ref(const PythonDataRef& ref,
         if (!allowed) {
             return python_error(ErrorCode::kInvalidArgument,
                                 "Python artifact path is outside allowed roots",
-                                std::string(field_path) + ".path",
+                                owned(field_path) + ".path",
                                 "Place artifacts under staging_root or an allowed_artifact_roots entry.");
         }
     }
@@ -1303,7 +1305,7 @@ Status validate_python_data_ref(const PythonDataRef& ref,
         !std::filesystem::is_regular_file(candidate, ec)) {
         return python_error(ErrorCode::kFileNotFound,
                             "Python artifact file does not exist",
-                            std::string(field_path) + ".path",
+                            owned(field_path) + ".path",
                             "Write the artifact file before returning its DataRef descriptor.");
     }
     return Status::Ok();

@@ -3,39 +3,51 @@
   "configurePresets": [
     {
       "name": "gcc-debug",
-      "displayName": "GCC Debug",
-      "generator": "MinGW Makefiles",
+      "displayName": "UCRT GCC Debug",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-debug",
+      "environment": {
+        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_WERROR": "ON"
       }
     },
     {
       "name": "gcc-release",
-      "displayName": "GCC Release",
-      "generator": "MinGW Makefiles",
+      "displayName": "UCRT GCC Release",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-release",
+      "environment": {
+        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_WERROR": "ON"
       }
     },
     {
       "name": "gcc-ci",
-      "displayName": "GCC CI (Release + Werror + CompileDB)",
-      "generator": "MinGW Makefiles",
+      "displayName": "UCRT GCC CI (Release + Werror + CompileDB)",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-ci",
+      "environment": {
+        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_WERROR": "ON"
@@ -43,13 +55,17 @@
     },
     {
       "name": "gcc-asan",
-      "displayName": "GCC Debug + AddressSanitizer",
-      "generator": "MinGW Makefiles",
+      "displayName": "UCRT GCC Debug + AddressSanitizer",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-asan",
+      "environment": {
+        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_ENABLE_ASAN": "ON",
         "OPENOCEAN_WERROR": "ON"
@@ -57,13 +73,17 @@
     },
     {
       "name": "gcc-ubsan",
-      "displayName": "GCC Debug + UndefinedBehaviorSanitizer",
-      "generator": "MinGW Makefiles",
+      "displayName": "UCRT GCC Debug + UndefinedBehaviorSanitizer",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-ubsan",
+      "environment": {
+        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_ENABLE_UBSAN": "ON",
         "OPENOCEAN_WERROR": "ON"
@@ -71,13 +91,17 @@
     },
     {
       "name": "gcc-coverage",
-      "displayName": "GCC Debug + Coverage",
-      "generator": "MinGW Makefiles",
+      "displayName": "UCRT GCC Debug + Coverage",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-coverage",
+      "environment": {
+        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
+      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "D:/mingw64_14.2.0/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/mingw64_14.2.0/bin/g++.exe",
+        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
+        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_ENABLE_COVERAGE": "ON",
         "OPENOCEAN_WERROR": "OFF"

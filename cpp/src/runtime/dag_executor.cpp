@@ -51,6 +51,12 @@ static constexpr std::array<std::uint8_t, 4> kRuntimeNodeCacheMagic = {'O', 'O',
 static constexpr std::string_view kRuntimeSnapshotPayloadContentType = "application/octet-stream";
 static constexpr std::string_view kRuntimeSnapshotDataRefContentType =
     "application/vnd.openocean.data-ref+json";
+using IncomingEdgeMap = std::unordered_map<std::string, std::vector<const compiler::PlanEdge*>>;
+
+enum class AdapterMaterializationMode {
+    kSkipAdapters,
+    kExecuteAdapters,
+};
 
 provenance::RunOutcome outcome_from_result(const ExecutionResult& result) noexcept {
     if (result.failed > 0) return provenance::RunOutcome::kFailed;
@@ -332,6 +338,32 @@ void emit_runtime_warning(RunContext& ctx,
     ctx.diagnostic_sink().emit(std::move(diagnostic));
 }
 
+std::string runtime_contract_diagnostic_code(const Status& status) {
+    if (status.code() == ErrorCode::kMissingDependency) {
+        return "OO-RUNTIME-CONTRACT-003";
+    }
+    if (status.field_path().find("adapter_output") != std::string::npos) {
+        return "OO-RUNTIME-CONTRACT-006";
+    }
+    if (status.field_path().find("adapters.") != std::string::npos ||
+        status.field_path() == "contract_adapter_executor_registry") {
+        return "OO-RUNTIME-CONTRACT-004";
+    }
+    return "OO-RUNTIME-CONTRACT-001";
+}
+
+void emit_runtime_contract_diagnostic(RunContext& ctx,
+                                      const compiler::PlanNode& node,
+                                      const Status& status) {
+    emit_runtime_diagnostic(ctx,
+                            runtime_contract_diagnostic_code(status),
+                            status.message(),
+                            status.node_id().empty() ? node.node_id : status.node_id(),
+                            status.pin_id(),
+                            status.field_path(),
+                            status.suggestion());
+}
+
 bool has_pin(const compiler::PlanNode& node, const std::string& pin_id) {
     auto matches = [&](const compiler::PlanPinContract& pin) {
         return pin.pin_id == pin_id;
@@ -437,6 +469,45 @@ void feed_pin_contract(cache::FingerprintBuilder& builder,
     builder.feed_param(prefix + ".dataset_mapping_id", pin.dataset_mapping_id);
 }
 
+void feed_runtime_field_binding(cache::FingerprintBuilder& builder,
+                                const std::string& prefix,
+                                const contracts::FieldBinding& binding) {
+    builder.feed_param(prefix + ".target_field", binding.target_field);
+    builder.feed_param(prefix + ".source.type", std::string(contracts::to_string(binding.source.type)));
+    builder.feed_param(prefix + ".source.node_id", binding.source.node_id);
+    builder.feed_param(prefix + ".source.field_path", binding.source.field_path);
+    builder.feed_param(prefix + ".source.value", binding.source.value);
+    builder.feed_param(prefix + ".source.parameter_name", binding.source.parameter_name);
+    builder.feed_param(prefix + ".mapping.count",
+                       static_cast<std::int64_t>(binding.mapping.operations.size()));
+    for (std::size_t i = 0; i < binding.mapping.operations.size(); ++i) {
+        const auto& op = binding.mapping.operations[i];
+        const auto op_prefix = prefix + ".mapping." + std::to_string(i);
+        builder.feed_param(op_prefix + ".kind", std::string(contracts::to_string(op.kind)));
+        builder.feed_param(op_prefix + ".argument", op.argument);
+    }
+}
+
+void feed_runtime_connection_contract(cache::FingerprintBuilder& builder,
+                                      const std::string& prefix,
+                                      const compiler::PlanConnectionContract& connection) {
+    builder.feed_param(prefix + ".resolution", std::string(compiler::to_string(connection.resolution)));
+    builder.feed_param(prefix + ".upstream_schema_id", connection.upstream_schema_id);
+    builder.feed_param(prefix + ".downstream_schema_id", connection.downstream_schema_id);
+    builder.feed_param(prefix + ".adapter_id", connection.adapter_id);
+    builder.feed_param(prefix + ".adapter_version", connection.adapter_version);
+    builder.feed_param(prefix + ".adapter_lossy", connection.adapter_lossy ? "true" : "false");
+    builder.feed_param(prefix + ".adapter_requires_confirmation",
+                       connection.adapter_requires_confirmation ? "true" : "false");
+    builder.feed_param(prefix + ".field_binding_count",
+                       static_cast<std::int64_t>(connection.field_bindings.size()));
+    for (std::size_t i = 0; i < connection.field_bindings.size(); ++i) {
+        feed_runtime_field_binding(builder,
+                                   prefix + ".field_bindings." + std::to_string(i),
+                                   connection.field_bindings[i]);
+    }
+}
+
 Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPlan& plan,
                                                      const compiler::PlanNode& node,
                                                      RunContext& ctx) {
@@ -501,6 +572,14 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
                                     binding.schema_id, binding.source_type_id);
         builder.feed_param(prefix + ".payload_size", static_cast<std::int64_t>(payload.size()));
         builder.feed_binary_blob(payload.data(), payload.size());
+    }
+
+    for (const auto& edge : plan.edges) {
+        if (edge.to_node_id != node.node_id || edge.kind != blueprint::EdgeKind::kData) continue;
+        if (edge.connection.resolution == compiler::PlanConnectionResolution::kUnknown) continue;
+        feed_runtime_connection_contract(builder,
+                                         "connections." + edge.edge_id,
+                                         edge.connection);
     }
 
     auto fingerprint = builder.finalize_checked();
@@ -1398,6 +1477,249 @@ void merge_child_diagnostics(RunContext& parent_ctx, RunContext& child_ctx) {
     return Status::Ok();
 }
 
+std::string connection_prefix(const compiler::PlanEdge& edge) {
+    return "connection." + edge.edge_id;
+}
+
+std::map<std::string, std::string> connection_provenance_attributes(
+    const compiler::PlanEdge& edge) {
+    const auto prefix = connection_prefix(edge);
+    std::map<std::string, std::string> attrs;
+    attrs[prefix + ".resolution"] = std::string(compiler::to_string(edge.connection.resolution));
+    attrs[prefix + ".upstream_schema_id"] = edge.connection.upstream_schema_id;
+    attrs[prefix + ".downstream_schema_id"] = edge.connection.downstream_schema_id;
+    attrs[prefix + ".adapter_id"] = edge.connection.adapter_id;
+    attrs[prefix + ".adapter_version"] = edge.connection.adapter_version;
+    attrs[prefix + ".adapter_lossy"] = edge.connection.adapter_lossy ? "true" : "false";
+    attrs[prefix + ".adapter_requires_confirmation"] =
+        edge.connection.adapter_requires_confirmation ? "true" : "false";
+    attrs[prefix + ".field_binding_count"] = std::to_string(edge.connection.field_bindings.size());
+    for (std::size_t i = 0; i < edge.connection.field_bindings.size(); ++i) {
+        const auto binding_attrs = edge.connection.field_bindings[i].to_snapshot_attributes(
+            prefix + ".field_bindings." + std::to_string(i));
+        attrs.insert(binding_attrs.begin(), binding_attrs.end());
+    }
+    return attrs;
+}
+
+Status missing_upstream_payload_status(const compiler::PlanEdge& edge,
+                                       const std::string& schema_id) {
+    return Status::Error(ErrorCode::kMissingDependency,
+                         "M13 connection upstream payload is not available",
+                         "runtime",
+                         edge.to_node_id,
+                         edge.to_pin_id,
+                         "edges." + edge.edge_id + ".source",
+                         "Execute upstream node first and ensure it writes schema " + schema_id + ".");
+}
+
+Status materialize_direct_connection(const compiler::PlanEdge& edge, RunContext& ctx) {
+    const auto upstream_schema = edge.connection.upstream_schema_id.empty()
+        ? edge.schema_id
+        : edge.connection.upstream_schema_id;
+    const auto downstream_schema = edge.connection.downstream_schema_id.empty()
+        ? edge.schema_id
+        : edge.connection.downstream_schema_id;
+    if (!ctx.has_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id)) {
+        return missing_upstream_payload_status(edge, upstream_schema);
+    }
+    auto payload = ctx.get_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id);
+    ctx.put_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id, std::move(payload));
+    auto attrs = connection_provenance_attributes(edge);
+    attrs[connection_prefix(edge) + ".materialized"] = "true";
+    ctx.merge_node_provenance_attributes(edge.to_node_id, std::move(attrs));
+    return Status::Ok();
+}
+
+bool read_json_path(const nlohmann::json& root, const std::string& path, nlohmann::json& value) {
+    if (path.empty()) return false;
+    const nlohmann::json* current = &root;
+    std::stringstream stream(path);
+    std::string token;
+    while (std::getline(stream, token, '.')) {
+        if (token.empty() || !current->is_object()) return false;
+        const auto it = current->find(token);
+        if (it == current->end()) return false;
+        current = &(*it);
+    }
+    value = *current;
+    return true;
+}
+
+nlohmann::json fixed_value_to_json(const std::string& value) {
+    auto parsed = nlohmann::json::parse(value, nullptr, false);
+    if (!parsed.is_discarded()) return parsed;
+    return value;
+}
+
+Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContext& ctx) {
+    const auto upstream_schema = edge.connection.upstream_schema_id.empty()
+        ? edge.schema_id
+        : edge.connection.upstream_schema_id;
+    const auto downstream_schema = edge.connection.downstream_schema_id.empty()
+        ? edge.schema_id
+        : edge.connection.downstream_schema_id;
+    if (!ctx.has_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id)) {
+        return missing_upstream_payload_status(edge, upstream_schema);
+    }
+    const auto payload = ctx.get_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id);
+    const auto text = std::string(payload.begin(), payload.end());
+    const auto source_json = nlohmann::json::parse(text, nullptr, false);
+    if (source_json.is_discarded() || !source_json.is_object()) {
+        return Status::Error(ErrorCode::kInvalidArgument,
+                             "M13 declarative mapping requires JSON object payload",
+                             "runtime",
+                             edge.to_node_id,
+                             edge.to_pin_id,
+                             "edges." + edge.edge_id + ".payload",
+                             "Use an adapter for binary or schema-private payloads.");
+    }
+
+    nlohmann::json target = nlohmann::json::object();
+    for (const auto& binding : edge.connection.field_bindings) {
+        for (const auto& op : binding.mapping.operations) {
+            if (op.kind != contracts::MappingOperationKind::kRename) {
+                return Status::Error(ErrorCode::kNotImplemented,
+                                     "M13 declarative mapping operation is not supported by Runtime",
+                                     "runtime",
+                                     edge.to_node_id,
+                                     edge.to_pin_id,
+                                     "edges." + edge.edge_id + ".mapping",
+                                     "Use a registered adapter for select/slice/unit conversion/reshape operations.");
+            }
+        }
+
+        if (binding.source.type == contracts::BindingSourceType::kFixedValue) {
+            target[binding.target_field] = fixed_value_to_json(binding.source.value);
+            continue;
+        }
+        if (binding.source.type == contracts::BindingSourceType::kUpstreamField) {
+            nlohmann::json value;
+            if (!read_json_path(source_json, binding.source.field_path, value)) {
+                return Status::Error(ErrorCode::kMissingDependency,
+                                     "M13 declarative mapping source field is missing",
+                                     "runtime",
+                                     edge.to_node_id,
+                                     edge.to_pin_id,
+                                     "edges." + edge.edge_id + ".field_bindings." + binding.target_field,
+                                     "Connect a payload that exposes the declared upstream field or use an adapter.");
+            }
+            target[binding.target_field] = std::move(value);
+            continue;
+        }
+        return Status::Error(ErrorCode::kNotImplemented,
+                             "M13 declarative binding source is not supported by Runtime",
+                             "runtime",
+                             edge.to_node_id,
+                             edge.to_pin_id,
+                             "edges." + edge.edge_id + ".field_bindings." + binding.target_field,
+                             "Use fixed_value or upstream_field here, or register an adapter.");
+    }
+
+    const auto output = target.dump();
+    ctx.put_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id,
+                 RunContext::DataPayload(output.begin(), output.end()));
+    auto attrs = connection_provenance_attributes(edge);
+    attrs[connection_prefix(edge) + ".materialized"] = "true";
+    ctx.merge_node_provenance_attributes(edge.to_node_id, std::move(attrs));
+    return Status::Ok();
+}
+
+Status materialize_adapter_connection(const compiler::PlanEdge& edge,
+                                      RunContext& ctx,
+                                      const ContractAdapterExecutorRegistry* registry) {
+    if (edge.connection.adapter_id.empty()) {
+        return Status::Error(ErrorCode::kInvalidArgument,
+                             "M13 adapter connection requires adapter_id",
+                             "runtime",
+                             edge.to_node_id,
+                             edge.to_pin_id,
+                             "edges." + edge.edge_id + ".connection.adapter_id",
+                             "Regenerate the ExecutionPlan from GraphCompiler with an adapter choice.");
+    }
+    if (registry == nullptr) {
+        return Status::Error(ErrorCode::kInvalidArgument,
+                             "M13 adapter executor registry is not installed",
+                             "runtime",
+                             edge.to_node_id,
+                             edge.to_pin_id,
+                             "contract_adapter_executor_registry",
+                             "Install a ContractAdapterExecutorRegistry before executing adapter connections.");
+    }
+    const auto* executor = registry->find_executor(edge.connection.adapter_id);
+    if (executor == nullptr) {
+        return Status::Error(ErrorCode::kInvalidArgument,
+                             "M13 adapter executor is not registered",
+                             "runtime",
+                             edge.to_node_id,
+                             edge.to_pin_id,
+                             "adapters." + edge.connection.adapter_id,
+                             "Register an executor for adapter " + edge.connection.adapter_id + ".");
+    }
+
+    const auto status = (*executor)(edge, ctx);
+    if (!status.ok()) return status;
+
+    const auto downstream_schema = edge.connection.downstream_schema_id.empty()
+        ? edge.schema_id
+        : edge.connection.downstream_schema_id;
+    if (!ctx.has_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id)) {
+        return Status::Error(ErrorCode::kInvalidArgument,
+                             "M13 adapter did not write the expected downstream payload",
+                             "runtime",
+                             edge.to_node_id,
+                             edge.to_pin_id,
+                             "edges." + edge.edge_id + ".adapter_output",
+                             "Adapter output must match downstream schema " + downstream_schema + ".");
+    }
+
+    auto attrs = connection_provenance_attributes(edge);
+    attrs[connection_prefix(edge) + ".adapter_executed"] = "true";
+    ctx.merge_node_provenance_attributes(edge.to_node_id, std::move(attrs));
+    return Status::Ok();
+}
+
+Status materialize_m13_edge(const compiler::PlanEdge& edge,
+                            RunContext& ctx,
+                            const ContractAdapterExecutorRegistry* registry,
+                            AdapterMaterializationMode mode) {
+    switch (edge.connection.resolution) {
+        case compiler::PlanConnectionResolution::kUnknown:
+            return Status::Ok();
+        case compiler::PlanConnectionResolution::kDirectBinding:
+            return materialize_direct_connection(edge, ctx);
+        case compiler::PlanConnectionResolution::kDeclarativeMapping:
+            return materialize_declarative_mapping(edge, ctx);
+        case compiler::PlanConnectionResolution::kAdapter:
+            if (mode == AdapterMaterializationMode::kSkipAdapters) return Status::Ok();
+            return materialize_adapter_connection(edge, ctx, registry);
+        case compiler::PlanConnectionResolution::kRejected:
+            return Status::Error(ErrorCode::kInvalidArgument,
+                                 "M13 rejected connection cannot be executed",
+                                 "runtime",
+                                 edge.to_node_id,
+                                 edge.to_pin_id,
+                                 "edges." + edge.edge_id + ".connection.resolution",
+                                 "Regenerate the ExecutionPlan with a valid direct binding, mapping, or adapter.");
+    }
+    return Status::Ok();
+}
+
+Status materialize_m13_inputs_for_node(const compiler::PlanNode& node,
+                                       const IncomingEdgeMap& incoming_edges,
+                                       RunContext& ctx,
+                                       const ContractAdapterExecutorRegistry* registry,
+                                       AdapterMaterializationMode mode) {
+    const auto it = incoming_edges.find(node.node_id);
+    if (it == incoming_edges.end()) return Status::Ok();
+    for (const auto* edge : it->second) {
+        if (edge == nullptr) continue;
+        auto status = materialize_m13_edge(*edge, ctx, registry, mode);
+        if (!status.ok()) return status;
+    }
+    return Status::Ok();
+}
+
 }  // namespace
 
 bool NodeExecutorRegistry::register_executor(std::string manifest_node_id, NodeExecutor executor) {
@@ -1413,6 +1735,25 @@ const NodeExecutor* NodeExecutorRegistry::find_executor(std::string_view manifes
 }
 
 void NodeExecutorRegistry::clear() noexcept {
+    executors_.clear();
+}
+
+bool ContractAdapterExecutorRegistry::register_executor(
+    std::string adapter_id,
+    ContractAdapterExecutor executor) {
+    if (adapter_id.empty() || !executor) return false;
+    auto inserted = executors_.emplace(std::move(adapter_id), std::move(executor));
+    return inserted.second;
+}
+
+const ContractAdapterExecutor* ContractAdapterExecutorRegistry::find_executor(
+    std::string_view adapter_id) const noexcept {
+    const auto it = executors_.find(std::string(adapter_id));
+    if (it == executors_.end()) return nullptr;
+    return &it->second;
+}
+
+void ContractAdapterExecutorRegistry::clear() noexcept {
     executors_.clear();
 }
 
@@ -1674,6 +2015,7 @@ ExecutionResult DAGExecutor::execute(
     }
     std::unordered_map<std::string, std::vector<std::string>> dependencies;
     std::unordered_map<std::string, std::vector<DataInputBinding>> data_bindings;
+    IncomingEdgeMap incoming_edges;
     for (const auto& edge : plan.edges) {
         const auto from_it = nodes.find(edge.from_node_id);
         const auto to_it = nodes.find(edge.to_node_id);
@@ -1709,10 +2051,15 @@ ExecutionResult DAGExecutor::execute(
             binding.target_pin_id = edge.to_pin_id;
             binding.source_node_id = edge.from_node_id;
             binding.source_pin_id = edge.from_pin_id;
-            binding.schema_id = edge.schema_id;
+            binding.schema_id =
+                edge.connection.resolution != compiler::PlanConnectionResolution::kUnknown &&
+                    !edge.connection.upstream_schema_id.empty()
+                    ? edge.connection.upstream_schema_id
+                    : edge.schema_id;
             binding.source_type_id = edge.from_type_id;
             binding.target_type_id = edge.to_type_id;
             data_bindings[edge.to_node_id].push_back(std::move(binding));
+            incoming_edges[edge.to_node_id].push_back(&edge);
         }
     }
     for (auto& entry : data_bindings) {
@@ -1792,6 +2139,20 @@ ExecutionResult DAGExecutor::execute(
             return;
         }
 
+        auto materialized = materialize_m13_inputs_for_node(
+            *node,
+            incoming_edges,
+            ctx,
+            contract_adapter_executor_registry_,
+            AdapterMaterializationMode::kSkipAdapters);
+        if (!materialized.ok()) {
+            failed.fetch_add(1, std::memory_order_relaxed);
+            emit(ExecutionEvent::Type::kTaskFailed, id, materialized.message());
+            emit_runtime_contract_diagnostic(ctx, *node, materialized);
+            scheduler.mark_completed(id, false);
+            return;
+        }
+
         std::optional<cache::CacheKey> runtime_cache_key = ctx.cache_key_for_node(node->node_id);
         auto* runtime_cache_store = ctx.cache_store();
         if (runtime_cache_store != nullptr && !runtime_cache_key.has_value()) {
@@ -1867,14 +2228,26 @@ ExecutionResult DAGExecutor::execute(
         auto* cache_store_for_write = runtime_cache_store;
         const auto* registry_for_control = node_executor_registry_;
         const auto* control_options_for_node = control_runtime_options_;
+        const auto* adapter_registry_for_node = contract_adapter_executor_registry_;
         const bool submitted = pool->submit_detached(concurrency::TaskPriority::kNormal,
             [&, id, node, node_executor, runtime_control_node, cache_key_for_write,
-             cache_store_for_write, registry_for_control, control_options_for_node]() {
+             cache_store_for_write, registry_for_control, control_options_for_node,
+             adapter_registry_for_node]() {
                 bool ok = false;
                 bool cancelled_status = false;
                 std::string error_msg;
+                std::optional<Status> contract_error;
                 try {
-                    if (runtime_control_node) {
+                    auto adapter_status = materialize_m13_inputs_for_node(
+                        *node,
+                        incoming_edges,
+                        ctx,
+                        adapter_registry_for_node,
+                        AdapterMaterializationMode::kExecuteAdapters);
+                    if (!adapter_status.ok()) {
+                        contract_error = adapter_status;
+                        error_msg = adapter_status.message();
+                    } else if (runtime_control_node) {
                         auto status = execute_runtime_control_node(*node,
                                                                    ctx,
                                                                    registry_for_control,
@@ -1925,7 +2298,9 @@ ExecutionResult DAGExecutor::execute(
                 } else {
                     failed.fetch_add(1, std::memory_order_relaxed);
                     emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
-                    if (!runtime_control_node) {
+                    if (contract_error.has_value()) {
+                        emit_runtime_contract_diagnostic(ctx, *node, *contract_error);
+                    } else if (!runtime_control_node) {
                         emit_runtime_diagnostic(ctx, "OO-RUNTIME-TASK-001",
                                                 error_msg.empty() ? "node executor failed" : error_msg,
                                                 node->node_id, {}, "nodes." + node->node_id,

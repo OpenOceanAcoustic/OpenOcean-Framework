@@ -28,12 +28,12 @@ void PluginOverlay::register_or_replace(RegistryEntry entry) {
     entries_[std::string(entry.name)] = entry;
 }
 const RegistryEntry* PluginOverlay::find(std::string_view name) const noexcept {
-    std::shared_lock lock(mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
     auto it = entries_.find(std::string(name));
     return (it != entries_.end()) ? &it->second : nullptr;
 }
 std::vector<RegistryEntry> PluginOverlay::snapshot(const BuiltinRegistry& builtin) const {
-    std::shared_lock lock(mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
     std::vector<RegistryEntry> result;
     // 内置条目优先
     for (auto& e : builtin.all()) result.push_back(e);
@@ -45,7 +45,7 @@ std::vector<RegistryEntry> PluginOverlay::snapshot(const BuiltinRegistry& builti
     return result;
 }
 std::size_t PluginOverlay::size() const noexcept {
-    std::shared_lock lock(mutex_); return entries_.size();
+    std::lock_guard<std::mutex> lock(mutex_); return entries_.size();
 }
 
 // ===== RegistrySnapshot =====

@@ -13,7 +13,6 @@
 
 #include <memory>
 #include <mutex>
-#include <shared_mutex>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -61,7 +60,7 @@ private:
         std::size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
         std::size_t operator()(const std::string& s)  const noexcept { return std::hash<std::string>{}(s); } };
     std::unordered_map<std::string, RegistryEntry, TransparentHash, std::equal_to<>> entries_;
-    mutable std::shared_mutex mutex_;
+    mutable std::mutex mutex_;
 };
 
 // =============================================================================

@@ -157,13 +157,13 @@ TEST_CASE("RunSnapshotBuilder: records failed run diagnostics", "[unit][provenan
 TEST_CASE("RunSnapshotBuilder: redacts sensitive environment fields", "[unit][provenance]") {
     RunSnapshotBuilder builder("run-1", "graph-A", "plan-A");
 
-    builder.set_environment_value("PATH", "D:/mingw64_14.2.0/bin");
+    builder.set_environment_value("PATH", "D:/msys64/ucrt64/bin");
     builder.set_environment_value("API_TOKEN", "secret-token-value");
     builder.set_environment_value("db_password", "plaintext-password");
     builder.set_environment_value("sonar_secret", "classified");
     const auto snapshot = builder.finish();
 
-    REQUIRE(snapshot.environment.values.at("PATH") == "D:/mingw64_14.2.0/bin");
+    REQUIRE(snapshot.environment.values.at("PATH") == "D:/msys64/ucrt64/bin");
     REQUIRE(snapshot.environment.values.at("API_TOKEN") == "<redacted>");
     REQUIRE(snapshot.environment.values.at("db_password") == "<redacted>");
     REQUIRE(snapshot.environment.values.at("sonar_secret") == "<redacted>");
