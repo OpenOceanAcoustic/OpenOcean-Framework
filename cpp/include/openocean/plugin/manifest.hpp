@@ -40,6 +40,8 @@ struct PluginManifest {
 
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static PluginManifest from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] std::string to_yaml() const;
+    [[nodiscard]] static PluginManifest from_yaml(std::string_view yaml_text) noexcept;
 };
 
 void to_json(nlohmann::json& j, const PluginManifest& manifest);

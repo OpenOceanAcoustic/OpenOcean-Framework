@@ -1,8 +1,13 @@
 #include "openocean/plugin/manifest.hpp"
+#include "openocean/io/yaml.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
+#include <optional>
 #include <unordered_set>
 
 namespace openocean {
@@ -31,6 +36,42 @@ core::Capability parse_capability_array(const nlohmann::json& j,
         }
     }
     return capabilities;
+}
+
+std::string scalar_to_string(const nlohmann::json& value) {
+    if (value.is_string()) return value.get<std::string>();
+    if (value.is_number_integer() || value.is_number_unsigned() || value.is_number_float()) {
+        return value.dump();
+    }
+    if (value.is_boolean()) return value.get<bool>() ? "true" : "false";
+    return {};
+}
+
+std::string string_field(const nlohmann::json& j, const char* key) {
+    if (auto it = j.find(key); it != j.end()) return scalar_to_string(*it);
+    return {};
+}
+
+std::optional<double> parse_finite_double(std::string_view text) noexcept {
+    if (text.empty()) return std::nullopt;
+    const std::string copy(text);
+    errno = 0;
+    char* end = nullptr;
+    const double value = std::strtod(copy.c_str(), &end);
+    if (errno == ERANGE || end == copy.c_str() || *end != '\0' || !std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+double number_field(const nlohmann::json& j, const char* key, double fallback = 0.0) {
+    const auto it = j.find(key);
+    if (it == j.end()) return fallback;
+    if (it->is_number()) return it->get<double>();
+    if (it->is_string()) {
+        if (auto parsed = parse_finite_double(it->get<std::string>())) return *parsed;
+    }
+    return fallback;
 }
 
 [[nodiscard]] bool requires_capability_declaration(core::DomainRole role) noexcept {
@@ -72,7 +113,8 @@ std::vector<std::string> string_array(const nlohmann::json& j) {
     std::vector<std::string> values;
     if (!j.is_array()) return values;
     for (const auto& item : j) {
-        if (item.is_string()) values.push_back(item.get<std::string>());
+        auto value = scalar_to_string(item);
+        if (!value.empty()) values.push_back(std::move(value));
     }
     return values;
 }
@@ -108,8 +150,8 @@ void to_json(nlohmann::json& j, const RuntimeRequirement& requirement) {
 
 void from_json(const nlohmann::json& j, RuntimeRequirement& requirement) {
     if (!j.is_object()) return;
-    requirement.name = j.value("name", "");
-    requirement.version_constraint = j.value("version_constraint", "");
+    requirement.name = string_field(j, "name");
+    requirement.version_constraint = string_field(j, "version_constraint");
 }
 
 void to_json(nlohmann::json& j, const PhysicalAssumption& assumption) {
@@ -127,14 +169,14 @@ void to_json(nlohmann::json& j, const PhysicalAssumption& assumption) {
 
 void from_json(const nlohmann::json& j, PhysicalAssumption& assumption) {
     if (!j.is_object()) return;
-    assumption.dimension = j.value("dimension", "");
-    assumption.domain = j.value("domain", "");
-    assumption.coherence = j.value("coherence", "");
-    assumption.geometry = j.value("geometry", "");
-    assumption.boundary_model = j.value("boundary_model", "");
-    assumption.min_frequency_hz = j.value("min_frequency_hz", 0.0);
-    assumption.max_frequency_hz = j.value("max_frequency_hz", 0.0);
-    assumption.max_range_m = j.value("max_range_m", 0.0);
+    assumption.dimension = string_field(j, "dimension");
+    assumption.domain = string_field(j, "domain");
+    assumption.coherence = string_field(j, "coherence");
+    assumption.geometry = string_field(j, "geometry");
+    assumption.boundary_model = string_field(j, "boundary_model");
+    assumption.min_frequency_hz = number_field(j, "min_frequency_hz");
+    assumption.max_frequency_hz = number_field(j, "max_frequency_hz");
+    assumption.max_range_m = number_field(j, "max_range_m");
 }
 
 void to_json(nlohmann::json& j, const NodeManifest& node) {
@@ -158,9 +200,9 @@ void to_json(nlohmann::json& j, const NodeManifest& node) {
 void from_json(const nlohmann::json& j, NodeManifest& node) {
     if (!j.is_object()) return;
 
-    node.id = j.value("id", "");
-    node.display_name = j.value("display_name", "");
-    node.domain_role = domain_role_from_string(j.value("domain_role", ""));
+    node.id = string_field(j, "id");
+    node.display_name = string_field(j, "display_name");
+    node.domain_role = domain_role_from_string(string_field(j, "domain_role"));
     node.parameter_schemas.clear();
     node.input_schemas.clear();
     node.output_schemas.clear();
@@ -218,10 +260,10 @@ void to_json(nlohmann::json& j, const PluginManifest& manifest) {
 void from_json(const nlohmann::json& j, PluginManifest& manifest) {
     if (!j.is_object()) return;
 
-    manifest.plugin_id = j.value("plugin_id", "");
-    manifest.name = j.value("name", "");
-    manifest.version = j.value("version", "");
-    manifest.abi_version = j.value("abi_version", "");
+    manifest.plugin_id = string_field(j, "plugin_id");
+    manifest.name = string_field(j, "name");
+    manifest.version = string_field(j, "version");
+    manifest.abi_version = string_field(j, "abi_version");
     manifest.runtime_requirements.clear();
     manifest.nodes.clear();
 
@@ -252,6 +294,27 @@ PluginManifest PluginManifest::from_json(std::string_view json_text) noexcept {
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) return manifest;
     openocean::plugin::from_json(j, manifest);
+    return manifest;
+}
+
+std::string PluginManifest::to_yaml() const {
+    nlohmann::json j = *this;
+    auto yaml = io::json_to_yaml(j);
+    if (yaml.is_error()) return {};
+    return std::move(yaml).value();
+}
+
+PluginManifest PluginManifest::from_yaml(std::string_view yaml_text) noexcept {
+    PluginManifest manifest;
+    auto parsed = io::yaml_to_json(yaml_text);
+    if (parsed.is_error()) return manifest;
+    try {
+        const auto& j = parsed.value();
+        if (!j.is_object()) return manifest;
+        openocean::plugin::from_json(j, manifest);
+    } catch (...) {
+        return PluginManifest{};
+    }
     return manifest;
 }
 

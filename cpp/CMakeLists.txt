@@ -103,6 +103,9 @@ endif()
 # -----------------------------------------------------------------------------
 # openocean_core — 核心静态库
 # -----------------------------------------------------------------------------
+find_package(yaml-cpp CONFIG REQUIRED)
+message(STATUS "Third-party library: yaml-cpp (system package)")
+
 add_library(openocean_core STATIC)
 
 target_include_directories(openocean_core
@@ -130,6 +133,8 @@ if(OO_USE_MIMALLOC)
         target_compile_definitions(mimalloc-static PRIVATE ERROR_COMMITMENT_MINIMUM=0)
     endif()
 endif()
+
+target_link_libraries(openocean_core PUBLIC yaml-cpp::yaml-cpp)
 
 # -----------------------------------------------------------------------------
 # 源文件
