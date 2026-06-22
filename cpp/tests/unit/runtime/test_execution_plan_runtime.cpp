@@ -73,6 +73,14 @@ std::string payload_text(const RunContext::DataPayload& payload) {
     return std::string(payload.begin(), payload.end());
 }
 
+bool has_diagnostic_message_containing(const std::vector<diagnostics::Diagnostic>& diagnostics,
+                                       std::string_view needle) {
+    const std::string text(needle);
+    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
+        return diagnostic.message.find(text) != std::string::npos;
+    });
+}
+
 PlanPinContract pin(std::string id, std::string schema, std::string type) {
     PlanPinContract p;
     p.pin_id = std::move(id);
@@ -438,6 +446,86 @@ ExecutionPlan m13_adapter_contract_plan(std::string adapter_version = "1.0.0") {
     plan.edges[0].connection.adapter_lossy = true;
     plan.edges[0].connection.adapter_requires_confirmation = true;
     return plan;
+}
+
+contracts::MappingOperation mapping_op(contracts::MappingOperationKind kind, std::string argument = {}) {
+    contracts::MappingOperation op;
+    op.kind = kind;
+    op.argument = std::move(argument);
+    return op;
+}
+
+contracts::FieldBinding upstream_binding(std::string target_field,
+                                         std::string source_field_path,
+                                         std::vector<contracts::MappingOperation> operations = {}) {
+    contracts::FieldBinding binding;
+    binding.target_field = std::move(target_field);
+    binding.source = contracts::BindingSource::upstream_field("producer", std::move(source_field_path));
+    binding.mapping.operations = std::move(operations);
+    return binding;
+}
+
+contracts::FieldBinding fixed_binding(std::string target_field,
+                                      std::string value,
+                                      std::vector<contracts::MappingOperation> operations = {}) {
+    contracts::FieldBinding binding;
+    binding.target_field = std::move(target_field);
+    binding.source = contracts::BindingSource::fixed_value(std::move(value));
+    binding.mapping.operations = std::move(operations);
+    return binding;
+}
+
+ExecutionPlan m16_declarative_mapping_plan(std::vector<contracts::FieldBinding> bindings) {
+    auto plan = m13_contract_plan(PlanConnectionResolution::kDeclarativeMapping);
+    plan.id = "plan-m16-runtime-mapping";
+    plan.graph_id = "graph-m16-runtime-mapping";
+    plan.edges[0].connection.field_bindings = std::move(bindings);
+    return plan;
+}
+
+struct M16MappingRun {
+    ExecutionResult result;
+    std::vector<diagnostics::Diagnostic> diagnostics;
+    nlohmann::json consumer_input;
+    bool consumer_ran = false;
+    std::string consumer_cache_key;
+};
+
+M16MappingRun run_m16_mapping_plan(ExecutionPlan plan,
+                                   const nlohmann::json& source_payload,
+                                   cache::FileCacheStore* cache_store = nullptr) {
+    M16MappingRun run;
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+
+    REQUIRE(registry.register_executor("PayloadProducer", [&](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "out", "vendor.source.v1", "m13.source", json_payload(source_payload));
+    }));
+    REQUIRE(registry.register_executor("PayloadConsumer", [&](const PlanNode& n, RunContext& ctx) {
+        if (!ctx.has_data(n.node_id, "in", "vendor.consumer.v1", "m13.consumer")) {
+            throw std::runtime_error("missing M16 materialized input");
+        }
+        const auto input = ctx.get_data(n.node_id, "in", "vendor.consumer.v1", "m13.consumer");
+        auto parsed = nlohmann::json::parse(payload_text(input), nullptr, false);
+        if (parsed.is_discarded() || !parsed.is_object()) {
+            throw std::runtime_error("M16 materialized input is not JSON object");
+        }
+        run.consumer_input = std::move(parsed);
+        run.consumer_ran = true;
+        ctx.put_data(n.node_id, "out", "vendor.consumer.output.v1", "m13.consumer.output", {0x20});
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext ctx("run-" + plan.id, "m16-runtime-mapping");
+    if (cache_store != nullptr) {
+        ctx.set_cache_store(cache_store);
+    }
+    run.result = executor.execute(plan, ctx);
+    run.diagnostics = ctx.diagnostic_sink().collect_all();
+    if (auto key = ctx.cache_key_for_node("consumer")) {
+        run.consumer_cache_key = key->fingerprint.to_hex();
+    }
+    return run;
 }
 
 contracts::PayloadSchema arithmetic_sum_request_schema() {
@@ -1025,6 +1113,207 @@ TEST_CASE("DAGExecutor: M13 adapter executor materializes downstream canonical i
     REQUIRE(attrs.at("connection.e_payload.adapter_id") == "community.source_to_consumer");
     REQUIRE(attrs.at("connection.e_payload.adapter_version") == "1.0.0");
     REQUIRE(attrs.at("connection.e_payload.adapter_lossy") == "true");
+}
+
+TEST_CASE("DAGExecutor: M16 declarative mapping materializes select defaults and numeric transforms",
+          "[runtime][unit][m16]") {
+    auto plan = m16_declarative_mapping_plan({
+        upstream_binding("selected_channel",
+                         "receiver.channels",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kSelect, "1"),
+                             mapping_op(contracts::MappingOperationKind::kScale, "2.0"),
+                             mapping_op(contracts::MappingOperationKind::kOffset, "1.0"),
+                         }),
+        upstream_binding("fallback_threshold",
+                         "receiver.missing_threshold",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kDefaultValue, "12.5"),
+                         }),
+        upstream_binding("scaled_channels",
+                         "receiver.channels",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kScale, "0.5"),
+                         }),
+        upstream_binding("receiver_name",
+                         "receiver.metadata",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kSelect, "name"),
+                             mapping_op(contracts::MappingOperationKind::kRename),
+                         }),
+        fixed_binding("fixed_label", "\"static\""),
+    });
+
+    const nlohmann::json source_payload = {
+        {"receiver", {
+            {"channels", nlohmann::json::array({10.0, 20.0})},
+            {"metadata", {{"name", "rx-a"}}},
+        }},
+    };
+    auto run = run_m16_mapping_plan(plan, source_payload);
+
+    REQUIRE(run.result.all_succeeded);
+    REQUIRE(run.consumer_ran);
+    REQUIRE(run.consumer_input.at("selected_channel").get<double>() == 41.0);
+    REQUIRE(run.consumer_input.at("fallback_threshold").get<double>() == 12.5);
+    REQUIRE(run.consumer_input.at("scaled_channels").at(0).get<double>() == 5.0);
+    REQUIRE(run.consumer_input.at("scaled_channels").at(1).get<double>() == 10.0);
+    REQUIRE(run.consumer_input.at("receiver_name").get<std::string>() == "rx-a");
+    REQUIRE(run.consumer_input.at("fixed_label").get<std::string>() == "static");
+    REQUIRE(run.diagnostics.empty());
+}
+
+TEST_CASE("DAGExecutor: M16 declarative mapping records provenance for executed operations",
+          "[runtime][unit][m16][provenance]") {
+    auto plan = m16_declarative_mapping_plan({
+        upstream_binding("selected_channel",
+                         "receiver.channels",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kSelect, "0"),
+                             mapping_op(contracts::MappingOperationKind::kScale, "3.0"),
+                         }),
+    });
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+
+    REQUIRE(registry.register_executor("PayloadProducer", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id,
+                     "out",
+                     "vendor.source.v1",
+                     "m13.source",
+                     json_payload({{"receiver", {{"channels", nlohmann::json::array({7.0})}}}}));
+    }));
+    REQUIRE(registry.register_executor("PayloadConsumer", [](const PlanNode& n, RunContext& ctx) {
+        if (!ctx.has_data(n.node_id, "in", "vendor.consumer.v1", "m13.consumer")) {
+            throw std::runtime_error("missing M16 provenance input");
+        }
+        ctx.put_data(n.node_id, "out", "vendor.consumer.output.v1", "m13.consumer.output", {0x20});
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext ctx("run-m16-provenance", "m16-runtime-mapping");
+    auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    const auto attrs = ctx.node_provenance_attributes("consumer");
+    REQUIRE(attrs.at("connection.e_payload.resolution") == "declarative_mapping");
+    REQUIRE(attrs.at("connection.e_payload.materialized") == "true");
+    REQUIRE(attrs.at("connection.e_payload.field_bindings.0.mapping_operation_count") == "2");
+    REQUIRE(attrs.at("connection.e_payload.field_bindings.0.mapping.0.kind") == "select");
+    REQUIRE(attrs.at("connection.e_payload.field_bindings.0.mapping.0.argument") == "0");
+    REQUIRE(attrs.at("connection.e_payload.field_bindings.0.mapping.1.kind") == "scale");
+    REQUIRE(attrs.at("connection.e_payload.field_bindings.0.mapping.1.argument") == "3.0");
+}
+
+TEST_CASE("DAGExecutor: M16 declarative mapping rejects unsafe runtime cases",
+          "[runtime][unit][m16][defensive]") {
+    const nlohmann::json source_payload = {
+        {"receiver", {{"channels", nlohmann::json::array({10.0, 20.0})}}},
+        {"scalar", 4.0},
+        {"text", "not-a-number"},
+    };
+
+    SECTION("missing field without default fails") {
+        auto run = run_m16_mapping_plan(
+            m16_declarative_mapping_plan({upstream_binding("missing", "receiver.absent")}),
+            source_payload);
+        REQUIRE_FALSE(run.result.all_succeeded);
+        REQUIRE(run.result.failed == 1);
+        REQUIRE_FALSE(run.consumer_ran);
+        REQUIRE(std::any_of(run.diagnostics.begin(), run.diagnostics.end(), [](const auto& diagnostic) {
+            return diagnostic.code == "OO-RUNTIME-CONTRACT-003";
+        }));
+        REQUIRE(has_diagnostic_message_containing(run.diagnostics, "source field is missing"));
+    }
+
+    SECTION("select through scalar fails") {
+        auto run = run_m16_mapping_plan(
+            m16_declarative_mapping_plan({
+                upstream_binding("bad_select",
+                                 "scalar",
+                                 {mapping_op(contracts::MappingOperationKind::kSelect, "nested")}),
+            }),
+            source_payload);
+        REQUIRE_FALSE(run.result.all_succeeded);
+        REQUIRE(run.result.failed == 1);
+        REQUIRE(has_diagnostic_message_containing(run.diagnostics, "path traversed a non-container value"));
+    }
+
+    SECTION("scale rejects nonnumeric payloads") {
+        auto run = run_m16_mapping_plan(
+            m16_declarative_mapping_plan({
+                upstream_binding("bad_scale",
+                                 "text",
+                                 {mapping_op(contracts::MappingOperationKind::kScale, "2.0")}),
+            }),
+            source_payload);
+        REQUIRE_FALSE(run.result.all_succeeded);
+        REQUIRE(run.result.failed == 1);
+        REQUIRE(has_diagnostic_message_containing(run.diagnostics, "requires a number or numeric array"));
+    }
+
+    SECTION("scale rejects invalid numeric argument") {
+        auto run = run_m16_mapping_plan(
+            m16_declarative_mapping_plan({
+                upstream_binding("bad_argument",
+                                 "scalar",
+                                 {mapping_op(contracts::MappingOperationKind::kScale, "nan")}),
+            }),
+            source_payload);
+        REQUIRE_FALSE(run.result.all_succeeded);
+        REQUIRE(run.result.failed == 1);
+        REQUIRE(has_diagnostic_message_containing(run.diagnostics, "argument must be a finite number"));
+    }
+
+    SECTION("default_value still requires an argument at runtime") {
+        auto run = run_m16_mapping_plan(
+            m16_declarative_mapping_plan({
+                upstream_binding("bad_default",
+                                 "receiver.absent",
+                                 {mapping_op(contracts::MappingOperationKind::kDefaultValue)}),
+            }),
+            source_payload);
+        REQUIRE_FALSE(run.result.all_succeeded);
+        REQUIRE(run.result.failed == 1);
+        REQUIRE(has_diagnostic_message_containing(run.diagnostics, "requires an argument"));
+    }
+
+    SECTION("deferred unit_convert is refused") {
+        auto run = run_m16_mapping_plan(
+            m16_declarative_mapping_plan({
+                upstream_binding("bad_unit",
+                                 "scalar",
+                                 {mapping_op(contracts::MappingOperationKind::kUnitConvert, "dB->Pa")}),
+            }),
+            source_payload);
+        REQUIRE_FALSE(run.result.all_succeeded);
+        REQUIRE(run.result.failed == 1);
+        REQUIRE(has_diagnostic_message_containing(run.diagnostics, "operation is deferred"));
+    }
+}
+
+TEST_CASE("DAGExecutor: M16 mapping argument participates in runtime node cache key",
+          "[runtime][unit][m16][cache]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    const nlohmann::json source_payload = {{"value", 5.0}};
+
+    auto run_once = [&](std::string scale) {
+        auto plan = m16_declarative_mapping_plan({
+            upstream_binding("scaled",
+                             "value",
+                             {mapping_op(contracts::MappingOperationKind::kScale, std::move(scale))}),
+        });
+        auto run = run_m16_mapping_plan(std::move(plan), source_payload, &store);
+        REQUIRE(run.result.all_succeeded);
+        REQUIRE_FALSE(run.consumer_cache_key.empty());
+        return run.consumer_cache_key;
+    };
+
+    const auto key_scale_1 = run_once("1.0");
+    const auto key_scale_2 = run_once("2.0");
+
+    REQUIRE(key_scale_1 != key_scale_2);
 }
 
 TEST_CASE("DAGExecutor: M13 adapter connection rejects missing adapter executor",
