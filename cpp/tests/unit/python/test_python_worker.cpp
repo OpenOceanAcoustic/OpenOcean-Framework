@@ -726,13 +726,35 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
                                       "PressureField",
                                       "acoustics.pressure_field");
     const auto descriptor = nlohmann::json::parse(text(payload));
-    REQUIRE(descriptor.at("schema_id").get<std::string>() == "PressureField");
-    REQUIRE(descriptor.at("type_id").get<std::string>() == "acoustics.pressure_field");
-    REQUIRE(descriptor.at("encoding").get<std::string>() == "npy_file");
-    REQUIRE(descriptor.at("path").get<std::string>() == "artifact_output.npy");
-    REQUIRE(descriptor.at("dtype").get<std::string>() == "float64");
-    REQUIRE(descriptor.at("shape").at(0).get<int>() == 2);
-    REQUIRE(descriptor.at("shape").at(1).get<int>() == 3);
+    REQUIRE(descriptor.at("kind").get<std::string>() == "openocean.artifact_descriptor");
+    REQUIRE(descriptor.at("descriptor_version").get<std::uint32_t>() == 1U);
+    const auto& artifact = descriptor.at("artifact");
+    REQUIRE(artifact.at("artifact_id").get<std::string>() == "artifact_python.output");
+    REQUIRE(artifact.at("schema_id").get<std::string>() == "PressureField");
+    REQUIRE(artifact.at("schema_version").get<std::string>() == "1");
+    REQUIRE(artifact.at("media_type").get<std::string>() == "application/x-npy");
+    REQUIRE(artifact.at("artifact_uri").get<std::string>() ==
+            "artifact://python/artifact_python/output");
+    REQUIRE(artifact.at("digest").get<std::string>() ==
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    REQUIRE(artifact.at("size_bytes").get<std::uint64_t>() ==
+            std::filesystem::file_size(temp.root / "artifact_output.npy"));
+    REQUIRE(artifact.at("producer_node_id").get<std::string>() == "artifact_python");
+    REQUIRE(artifact.at("producer_plugin_id").get<std::string>() == python::kPythonPluginId);
+    REQUIRE_FALSE(artifact.at("producer_plugin_version").get<std::string>().empty());
+
+    const auto& transport = descriptor.at("transport");
+    REQUIRE(transport.at("kind").get<std::string>() == "file");
+    REQUIRE(transport.at("root_id").get<std::string>() == "python.staging_root");
+    REQUIRE(transport.at("path").get<std::string>() == "artifact_output.npy");
+    REQUIRE(transport.at("content_encoding").get<std::string>() == "npy_file");
+    REQUIRE(transport.at("mmap_hint").get<bool>());
+    REQUIRE(transport.at("attributes").at("dtype").get<std::string>() == "float64");
+    REQUIRE(transport.at("attributes").at("shape").get<std::string>() == "2,3");
+    REQUIRE(transport.at("attributes").at("sha256").get<std::string>() ==
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    REQUIRE(descriptor.at("attributes").at("python.type_id").get<std::string>() ==
+            "acoustics.pressure_field");
 
     REQUIRE(ctx.last_run_snapshot_status().ok());
     provenance::ProvenanceWriter writer;
@@ -748,11 +770,13 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
     REQUIRE(node_record->attributes.at("python.pipe.transport") == python::kPythonPipeTransport);
     REQUIRE(node_record->attributes.at("python.output.output.encoding") == "npy_file");
     REQUIRE(node_record->attributes.at("python.output.output.path") == "artifact_output.npy");
+    REQUIRE(node_record->attributes.at("artifact.output.output.transport.kind") == "file");
+    REQUIRE(node_record->attributes.at("artifact.output.output.media_type") == "application/x-npy");
     REQUIRE(std::any_of(snapshot.outputs.begin(), snapshot.outputs.end(), [](const auto& output) {
         return output.node_id == "artifact_python" &&
                output.pin_id == "output" &&
-               output.content_type == "application/vnd.openocean.data-ref+json" &&
-               output.artifact_uri == "artifact_output.npy";
+               output.content_type == "application/vnd.openocean.artifact-descriptor+json" &&
+               output.artifact_uri == "artifact://python/artifact_python/output";
     }));
 }
 

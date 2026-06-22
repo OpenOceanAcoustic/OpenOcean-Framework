@@ -127,6 +127,63 @@ namespace {
     return policy.base_root / path;
 }
 
+[[nodiscard]] Status validate_artifact_descriptor_shape(
+    const ArtifactDescriptor& descriptor,
+    bool allow_path_traversal) noexcept {
+    if (descriptor.descriptor_version == 0U ||
+        descriptor.descriptor_version > kArtifactDescriptorVersion) {
+        return artifact_error(ErrorCode::kPluginVersionMismatch,
+                              "artifact descriptor_version is unsupported",
+                              "descriptor_version",
+                              "Use descriptor_version=1.");
+    }
+    auto validation_status = validation_result_to_status(descriptor.artifact.validate());
+    if (!validation_status.ok()) return validation_status;
+    if (text_field_contains_nul(descriptor.artifact)) {
+        return artifact_error(ErrorCode::kInvalidArgument,
+                              "artifact reference contains a NUL byte",
+                              "artifact",
+                              "Remove embedded NUL bytes from artifact metadata.");
+    }
+    if (descriptor.transport.kind == ArtifactTransportKind::kUnknown) {
+        return artifact_error(ErrorCode::kInvalidArgument,
+                              "artifact transport kind is unsupported",
+                              "transport.kind",
+                              "Use file, memory_map, or external_uri.");
+    }
+    if (contains_nul(descriptor.transport.root_id) ||
+        contains_nul(descriptor.transport.content_encoding)) {
+        return artifact_error(ErrorCode::kInvalidArgument,
+                              "artifact transport metadata contains a NUL byte",
+                              "transport",
+                              "Remove embedded NUL bytes from transport metadata.");
+    }
+    if (descriptor.transport.kind == ArtifactTransportKind::kExternalUri) {
+        return Status::Ok();
+    }
+    if (descriptor.transport.path.empty()) {
+        return artifact_error(ErrorCode::kInvalidArgument,
+                              "artifact transport path is empty",
+                              "transport.path",
+                              "File-backed artifact descriptors must include a path.");
+    }
+    if (path_has_nul(descriptor.transport.path)) {
+        return artifact_error(ErrorCode::kInvalidArgument,
+                              "artifact transport path contains a NUL byte",
+                              "transport.path",
+                              "Remove embedded NUL bytes from artifact paths.");
+    }
+    if (!allow_path_traversal &&
+        (descriptor.transport.path.is_absolute() ||
+         path_has_parent_ref(descriptor.transport.path))) {
+        return artifact_error(ErrorCode::kInvalidArgument,
+                              "artifact transport path escapes its root",
+                              "transport.path",
+                              "Use a relative artifact path under the configured artifact root.");
+    }
+    return Status::Ok();
+}
+
 }  // namespace
 
 std::string_view to_string(ArtifactTransportKind kind) noexcept {
@@ -273,57 +330,9 @@ Result<ArtifactDescriptor> artifact_descriptor_from_payload(
 
 Status validate_artifact_descriptor(const ArtifactDescriptor& descriptor,
                                     const ArtifactPathPolicy& policy) noexcept {
-    if (descriptor.descriptor_version == 0U ||
-        descriptor.descriptor_version > kArtifactDescriptorVersion) {
-        return artifact_error(ErrorCode::kPluginVersionMismatch,
-                              "artifact descriptor_version is unsupported",
-                              "descriptor_version",
-                              "Use descriptor_version=1.");
-    }
-    auto validation_status = validation_result_to_status(descriptor.artifact.validate());
-    if (!validation_status.ok()) return validation_status;
-    if (text_field_contains_nul(descriptor.artifact)) {
-        return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact reference contains a NUL byte",
-                              "artifact",
-                              "Remove embedded NUL bytes from artifact metadata.");
-    }
-    if (descriptor.transport.kind == ArtifactTransportKind::kUnknown) {
-        return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport kind is unsupported",
-                              "transport.kind",
-                              "Use file, memory_map, or external_uri.");
-    }
-    if (contains_nul(descriptor.transport.root_id) ||
-        contains_nul(descriptor.transport.content_encoding)) {
-        return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport metadata contains a NUL byte",
-                              "transport",
-                              "Remove embedded NUL bytes from transport metadata.");
-    }
-    if (descriptor.transport.kind == ArtifactTransportKind::kExternalUri) {
-        return Status::Ok();
-    }
-    if (descriptor.transport.path.empty()) {
-        return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport path is empty",
-                              "transport.path",
-                              "File-backed artifact descriptors must include a path.");
-    }
-    if (path_has_nul(descriptor.transport.path)) {
-        return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport path contains a NUL byte",
-                              "transport.path",
-                              "Remove embedded NUL bytes from artifact paths.");
-    }
-    if (!policy.allow_path_traversal &&
-        (descriptor.transport.path.is_absolute() ||
-         path_has_parent_ref(descriptor.transport.path))) {
-        return artifact_error(ErrorCode::kInvalidArgument,
-                              "artifact transport path escapes its root",
-                              "transport.path",
-                              "Use a relative artifact path under the configured artifact root.");
-    }
+    auto shape_status = validate_artifact_descriptor_shape(descriptor,
+                                                           policy.allow_path_traversal);
+    if (!shape_status.ok()) return shape_status;
     if (policy.allowed_roots.empty() && policy.base_root.empty() &&
         !policy.require_existing_file && !policy.require_size_match) {
         return Status::Ok();
@@ -336,7 +345,8 @@ Status validate_artifact_descriptor(const ArtifactDescriptor& descriptor,
 Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(
     const ArtifactDescriptor& descriptor,
     const ArtifactPathPolicy& policy) noexcept {
-    auto status = validate_artifact_descriptor(descriptor, ArtifactPathPolicy{});
+    auto status = validate_artifact_descriptor_shape(descriptor,
+                                                     policy.allow_path_traversal);
     if (!status.ok()) return Result<ResolvedArtifactDescriptor>::Error(std::move(status));
 
     ResolvedArtifactDescriptor resolved;
