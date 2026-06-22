@@ -67,11 +67,33 @@ command::CommandSpec success_spec(const std::filesystem::path& staging_root) {
     return spec;
 }
 
+command::CommandSpec artifact_spec(const std::filesystem::path& staging_root) {
+    auto spec = success_spec(staging_root);
+    spec.arguments = {"artifact", "{input}", "{output}"};
+    spec.output_file = "artifact_output.bin";
+    spec.output_as_artifact = true;
+    spec.require_json_output = false;
+    spec.output_artifact_media_type = "application/vnd.openocean.mock-artifact";
+    spec.output_artifact_content_encoding = "binary";
+    spec.output_pin_id = std::string(command::kCommandOutputPinId);
+    spec.cache_identity = "mock-command-artifact-v1";
+    return spec;
+}
+
 compiler::PlanPinContract output_pin(std::string pin_id = "output") {
     compiler::PlanPinContract pin;
     pin.pin_id = std::move(pin_id);
     pin.schema_id = std::string(command::kCommandJsonSchemaId);
     pin.type_id = std::string(command::kCommandJsonTypeId);
+    pin.contract_version = 1;
+    return pin;
+}
+
+compiler::PlanPinContract artifact_output_pin(std::string pin_id = "output") {
+    compiler::PlanPinContract pin;
+    pin.pin_id = std::move(pin_id);
+    pin.schema_id = std::string(command::kCommandArtifactSchemaId);
+    pin.type_id = std::string(command::kCommandArtifactTypeId);
     pin.contract_version = 1;
     return pin;
 }
@@ -94,6 +116,24 @@ compiler::ExecutionPlan command_plan() {
     return plan;
 }
 
+compiler::ExecutionPlan command_artifact_plan() {
+    compiler::PlanNode node;
+    node.node_id = "external_command_artifact";
+    node.manifest_node_id = std::string(command::kCommandExternalNodeId);
+    node.plugin_id = std::string(command::kCommandPluginId);
+    node.contract_version = 1;
+    node.adapter_id = "mock-command-artifact-v1";
+    node.outputs.push_back(artifact_output_pin());
+
+    compiler::ExecutionPlan plan;
+    plan.id = "command_artifact_plan";
+    plan.graph_id = "command_artifact_graph";
+    plan.version = 1;
+    plan.nodes.push_back(node);
+    plan.topological_order.push_back(node.node_id);
+    return plan;
+}
+
 std::string diagnostics_text(const std::vector<diagnostics::Diagnostic>& diagnostics) {
     std::ostringstream out;
     for (const auto& diagnostic : diagnostics) {
@@ -107,6 +147,15 @@ bool has_diagnostic_code(const std::vector<diagnostics::Diagnostic>& diagnostics
     return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
         return diagnostic.code == code;
     });
+}
+
+const provenance::NodeExecutionRecord* find_snapshot_node(
+    const provenance::RunSnapshot& snapshot,
+    std::string_view node_id) {
+    const auto it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [&](const auto& record) {
+        return record.node_id == node_id;
+    });
+    return it == snapshot.nodes.end() ? nullptr : &(*it);
 }
 
 template <typename Range>
@@ -205,6 +254,7 @@ TEST_CASE("CommandRuntime contracts expose manifest schemas and pin types", "[co
     REQUIRE(contains_text(node->parameter_schemas, command::kCommandSpecSchemaId));
     REQUIRE(contains_text(node->input_schemas, command::kCommandJsonSchemaId));
     REQUIRE(contains_text(node->output_schemas, command::kCommandJsonSchemaId));
+    REQUIRE(contains_text(node->output_schemas, command::kCommandArtifactSchemaId));
     REQUIRE(std::any_of(node->input_modes.begin(), node->input_modes.end(), [](const auto mode) {
         return mode == plugin::InputMode::kMemory;
     }));
@@ -217,22 +267,32 @@ TEST_CASE("CommandRuntime contracts expose manifest schemas and pin types", "[co
         });
     };
     REQUIRE(has_schema(command::kCommandJsonSchemaId));
+    REQUIRE(has_schema(command::kCommandArtifactSchemaId));
     REQUIRE(has_schema(command::kCommandSpecSchemaId));
     REQUIRE(std::any_of(schemas.begin(), schemas.end(), [](const schema::Schema& candidate) {
         return candidate.name == command::kCommandSpecSchemaId &&
                candidate.find_field("executable") != nullptr &&
                candidate.find_field("cache_identity") != nullptr &&
+               candidate.find_field("output_as_artifact") != nullptr &&
                candidate.find_field("allow_path_traversal") != nullptr;
     }));
 
     const auto pin_types = command::command_pin_types();
-    REQUIRE(pin_types.size() == 1);
-    REQUIRE(pin_types.front().id == command::kCommandJsonTypeId);
-    REQUIRE(pin_types.front().schema_id == command::kCommandJsonSchemaId);
-    REQUIRE(pin_types.front().role == core::DomainRole::kControl);
+    REQUIRE(pin_types.size() == 2);
+    REQUIRE(std::any_of(pin_types.begin(), pin_types.end(), [](const auto& type) {
+        return type.id == command::kCommandJsonTypeId &&
+               type.schema_id == command::kCommandJsonSchemaId &&
+               type.role == core::DomainRole::kControl;
+    }));
+    REQUIRE(std::any_of(pin_types.begin(), pin_types.end(), [](const auto& type) {
+        return type.id == command::kCommandArtifactTypeId &&
+               type.schema_id == command::kCommandArtifactSchemaId &&
+               type.role == core::DomainRole::kControl;
+    }));
 
     auto registry = command::command_type_registry();
     REQUIRE(registry.find_type(command::kCommandJsonTypeId) != nullptr);
+    REQUIRE(registry.find_type(command::kCommandArtifactTypeId) != nullptr);
     const auto check = registry.check_connection(command::kCommandJsonTypeId,
                                                  command::kCommandJsonTypeId);
     REQUIRE(check.ok());
@@ -384,6 +444,51 @@ TEST_CASE("CommandRuntime: truncates oversized process streams without losing ou
     REQUIRE(nlohmann::json::parse(text(result.output_payload)).at("ok").get<bool>());
 }
 
+TEST_CASE("CommandRuntime: validates artifact output without loading payload",
+          "[command][unit][artifact][defensive]") {
+    TempDir temp;
+    auto spec = artifact_spec(temp.root);
+
+    command::CommandRuntime runtime;
+    auto result = runtime.run(spec, bytes("{\"artifact\":true}"));
+
+    REQUIRE(result.ok());
+    REQUIRE(result.kept_staging);
+    REQUIRE(result.output_payload.empty());
+    REQUIRE(std::filesystem::exists(result.staging_directory));
+    REQUIRE(std::filesystem::is_regular_file(result.output_path));
+    REQUIRE(std::filesystem::file_size(result.output_path) > 0U);
+}
+
+TEST_CASE("CommandRuntime: rejects empty artifact output",
+          "[command][unit][artifact][defensive]") {
+    TempDir temp;
+    auto spec = artifact_spec(temp.root);
+    spec.arguments = {"empty-artifact", "{input}", "{output}"};
+
+    command::CommandRuntime runtime;
+    auto result = runtime.run(spec, bytes("{}"));
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status.code() == ErrorCode::kInvalidArgument);
+    REQUIRE(result.status.field_path() == "output_file");
+}
+
+TEST_CASE("CommandRuntime: rejects artifact output path traversal even for trusted command specs",
+          "[command][unit][artifact][defensive]") {
+    TempDir temp;
+    auto spec = artifact_spec(temp.root);
+    spec.output_file = "../artifact_output.bin";
+    spec.allow_path_traversal = true;
+
+    command::CommandRuntime runtime;
+    auto result = runtime.run(spec, bytes("{}"));
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status.code() == ErrorCode::kInvalidArgument);
+    REQUIRE(result.status.field_path() == "output_file");
+}
+
 TEST_CASE("CommandRuntime: keeps staging directory on failure when requested",
           "[command][unit][defensive]") {
     TempDir temp;
@@ -402,7 +507,7 @@ TEST_CASE("CommandRuntime: keeps staging directory on failure when requested",
 
 TEST_CASE("CommandSpec: round trips through JSON and validates decoded spec", "[command][unit]") {
     TempDir temp;
-    auto spec = success_spec(temp.root);
+    auto spec = artifact_spec(temp.root);
     spec.arguments.push_back("--flag");
     spec.keep_staging_on_failure = true;
 
@@ -413,6 +518,10 @@ TEST_CASE("CommandSpec: round trips through JSON and validates decoded spec", "[
     REQUIRE(decoded.value().executable == spec.executable);
     REQUIRE(decoded.value().arguments == spec.arguments);
     REQUIRE(decoded.value().staging_root == spec.staging_root);
+    REQUIRE(decoded.value().output_as_artifact);
+    REQUIRE(decoded.value().output_artifact_media_type == spec.output_artifact_media_type);
+    REQUIRE(decoded.value().output_artifact_content_encoding ==
+            spec.output_artifact_content_encoding);
     REQUIRE(decoded.value().keep_staging_on_failure);
 }
 
@@ -478,6 +587,79 @@ TEST_CASE("CommandRuntime adapter: executes command node from ExecutionPlan", "[
     const auto payload = ctx.get_data("external_command", "output", "CommandJson", "command.json");
     auto parsed = nlohmann::json::parse(text(payload));
     REQUIRE(parsed.at("echo").at("bearing_deg").get<int>() == 42);
+}
+
+TEST_CASE("CommandRuntime adapter: publishes artifact descriptor into RunContext",
+          "[command][unit][runtime][artifact][provenance]") {
+    TempDir temp;
+    auto spec = artifact_spec(temp.root);
+    command::CommandRuntimeOptions options;
+    options.specs_by_node_id["external_command_artifact"] = spec;
+    options.default_inputs_by_node_id["external_command_artifact"] = bytes("{\"bearing_deg\":12}");
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(command::install_command_node_executor(registry, options).ok());
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext ctx("run-command-artifact", "command-runtime");
+    const auto snapshot_path = temp.root / "command_artifact_snapshot.json";
+    ctx.set_run_snapshot_path(snapshot_path);
+    const auto plan = command_artifact_plan();
+    auto result = executor.execute(plan, ctx);
+
+    INFO(diagnostics_text(ctx.diagnostic_sink().collect_all()));
+    REQUIRE(result.all_succeeded);
+    REQUIRE(ctx.has_data("external_command_artifact",
+                         "output",
+                         std::string(command::kCommandArtifactSchemaId),
+                         std::string(command::kCommandArtifactTypeId)));
+    const auto payload = ctx.get_data("external_command_artifact",
+                                      "output",
+                                      std::string(command::kCommandArtifactSchemaId),
+                                      std::string(command::kCommandArtifactTypeId));
+    const auto descriptor = nlohmann::json::parse(text(payload));
+    REQUIRE(descriptor.at("kind").get<std::string>() == "openocean.artifact_descriptor");
+    REQUIRE(descriptor.at("descriptor_version").get<std::uint32_t>() == 1U);
+    const auto& artifact = descriptor.at("artifact");
+    REQUIRE(artifact.at("artifact_id").get<std::string>() ==
+            "external_command_artifact.output");
+    REQUIRE(artifact.at("schema_id").get<std::string>() == command::kCommandArtifactSchemaId);
+    REQUIRE(artifact.at("schema_version").get<std::string>() == "1");
+    REQUIRE(artifact.at("media_type").get<std::string>() ==
+            "application/vnd.openocean.mock-artifact");
+    REQUIRE(artifact.at("artifact_uri").get<std::string>() ==
+            "artifact://command/external_command_artifact/output");
+    REQUIRE(artifact.at("digest").get<std::string>().rfind("openocean-fp256:", 0U) == 0U);
+    REQUIRE(artifact.at("size_bytes").get<std::uint64_t>() > 0U);
+    REQUIRE(artifact.at("producer_plugin_id").get<std::string>() == command::kCommandPluginId);
+    REQUIRE(artifact.at("producer_plugin_version").get<std::string>() ==
+            "mock-command-artifact-v1");
+
+    const auto& transport = descriptor.at("transport");
+    REQUIRE(transport.at("kind").get<std::string>() == "file");
+    REQUIRE(transport.at("root_id").get<std::string>() == "command.staging_directory");
+    REQUIRE(transport.at("path").get<std::string>() == "artifact_output.bin");
+    REQUIRE(transport.at("content_encoding").get<std::string>() == "binary");
+    REQUIRE(descriptor.at("attributes").at("command.staging_kept").get<std::string>() ==
+            "true");
+
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    const auto snapshot = std::move(read).value();
+    const auto* node_record = find_snapshot_node(snapshot, "external_command_artifact");
+    REQUIRE(node_record != nullptr);
+    REQUIRE(node_record->attributes.at("artifact.output.output.transport.kind") == "file");
+    REQUIRE(node_record->attributes.at("artifact.output.output.media_type") ==
+            "application/vnd.openocean.mock-artifact");
+    REQUIRE(std::any_of(snapshot.outputs.begin(), snapshot.outputs.end(), [](const auto& output) {
+        return output.node_id == "external_command_artifact" &&
+               output.pin_id == "output" &&
+               output.content_type == "application/vnd.openocean.artifact-descriptor+json" &&
+               output.artifact_uri == "artifact://command/external_command_artifact/output";
+    }));
 }
 
 TEST_CASE("CommandRuntime adapter: emits diagnostic on command failure", "[command][unit][runtime]") {

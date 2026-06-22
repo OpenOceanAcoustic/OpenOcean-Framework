@@ -63,6 +63,27 @@ int large_streams(const char*, const char* output_path) {
     return 0;
 }
 
+int artifact_output(const char*, const char* output_path) {
+    std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "cannot open artifact output";
+        return 32;
+    }
+    output << "OPENOCEAN-COMMAND-ARTIFACT";
+    std::cout << "mock command wrote artifact";
+    return 0;
+}
+
+int empty_artifact(const char*, const char* output_path) {
+    std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "cannot open artifact output";
+        return 32;
+    }
+    std::cout << "mock command wrote empty artifact";
+    return 0;
+}
+
 int sleep_for_ms(const char* millis_text) {
     const auto millis = std::stoi(millis_text);
     std::this_thread::sleep_for(std::chrono::milliseconds(millis));
@@ -83,6 +104,8 @@ int main(int argc, char** argv) {
     if (mode == "missing-output") return missing_output();
     if (mode == "malformed-output" && argc == 4) return malformed_output(argv[2], argv[3]);
     if (mode == "large-streams" && argc == 4) return large_streams(argv[2], argv[3]);
+    if (mode == "artifact" && argc == 4) return artifact_output(argv[2], argv[3]);
+    if (mode == "empty-artifact" && argc == 4) return empty_artifact(argv[2], argv[3]);
     if (mode == "sleep" && argc == 3) return sleep_for_ms(argv[2]);
     std::cerr << "bad mode";
     return 3;

@@ -27,8 +27,10 @@ using DataPayload = runtime::RunContext::DataPayload;
 inline constexpr std::string_view kCommandPluginId = "openocean.command";
 inline constexpr std::string_view kCommandExternalNodeId = "Command.External";
 inline constexpr std::string_view kCommandJsonSchemaId = "CommandJson";
+inline constexpr std::string_view kCommandArtifactSchemaId = "CommandArtifact";
 inline constexpr std::string_view kCommandSpecSchemaId = "CommandSpec";
 inline constexpr std::string_view kCommandJsonTypeId = "command.json";
+inline constexpr std::string_view kCommandArtifactTypeId = "command.artifact";
 inline constexpr std::string_view kCommandInputPinId = "input";
 inline constexpr std::string_view kCommandOutputPinId = "output";
 
@@ -47,6 +49,9 @@ struct CommandSpec {
     std::size_t max_output_bytes = 1024U * 1024U;
     bool require_json_input = true;
     bool require_json_output = true;
+    bool output_as_artifact = false;
+    std::string output_artifact_media_type = "application/octet-stream";
+    std::string output_artifact_content_encoding = "binary";
     bool keep_staging_on_failure = false;
     bool keep_staging_on_success = false;
     bool allow_path_traversal = false;
@@ -86,6 +91,7 @@ struct CommandResult {
     std::string stdout_text;
     std::string stderr_text;
     std::filesystem::path staging_directory;
+    std::filesystem::path output_path;
     DataPayload output_payload;
 
     [[nodiscard]] bool ok() const noexcept { return status.ok(); }

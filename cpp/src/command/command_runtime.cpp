@@ -1,6 +1,8 @@
 #include "openocean/command/command_runtime.hpp"
 
+#include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/hashing/hash_builder.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -49,7 +51,8 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     manifest.domain_role = core::DomainRole::kControl;
     manifest.parameter_schemas = {owned(kCommandSpecSchemaId)};
     manifest.input_schemas = {owned(kCommandJsonSchemaId)};
-    manifest.output_schemas = {owned(kCommandJsonSchemaId)};
+    manifest.output_schemas = {owned(kCommandJsonSchemaId),
+                               owned(kCommandArtifactSchemaId)};
     manifest.input_modes = {plugin::InputMode::kMemory, plugin::InputMode::kOfflineFile};
     manifest.streaming_modes = {plugin::StreamingMode::kNone};
     return manifest;
@@ -71,6 +74,15 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     types::PinType type;
     type.id = owned(kCommandJsonTypeId);
     type.schema_id = owned(kCommandJsonSchemaId);
+    type.contract_version = 1;
+    type.role = core::DomainRole::kControl;
+    return type;
+}
+
+[[nodiscard]] types::PinType command_artifact_pin_type() {
+    types::PinType type;
+    type.id = owned(kCommandArtifactTypeId);
+    type.schema_id = owned(kCommandArtifactSchemaId);
     type.contract_version = 1;
     type.role = core::DomainRole::kControl;
     return type;
@@ -213,8 +225,82 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
                                                std::istreambuf_iterator<char>()));
 }
 
+[[nodiscard]] Result<std::uint64_t> checked_regular_file_size(
+    const std::filesystem::path& path,
+    std::size_t max_bytes,
+    std::string field_path) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+        return Result<std::uint64_t>::Error(command_error(
+            ErrorCode::kFileNotFound,
+            "command output file is missing",
+            std::move(field_path),
+            "Ensure the command writes the declared output file."));
+    }
+    if (!std::filesystem::is_regular_file(path, ec)) {
+        return Result<std::uint64_t>::Error(command_error(
+            ErrorCode::kInvalidArgument,
+            "command output path is not a regular file",
+            std::move(field_path),
+            "Write artifact output to a regular file."));
+    }
+    const auto file_size = std::filesystem::file_size(path, ec);
+    if (ec) {
+        return Result<std::uint64_t>::Error(command_error(
+            ErrorCode::kIoError,
+            "failed to stat command output file",
+            std::move(field_path),
+            "Check staging directory permissions."));
+    }
+    if (file_size == 0U) {
+        return Result<std::uint64_t>::Error(command_error(
+            ErrorCode::kInvalidArgument,
+            "command artifact output file is empty",
+            std::move(field_path),
+            "Write a non-empty artifact before publishing a descriptor."));
+    }
+    if (file_size > max_bytes) {
+        return Result<std::uint64_t>::Error(command_error(
+            ErrorCode::kResourceExhausted,
+            "command output exceeds max_output_bytes",
+            "max_output_bytes",
+            "Reduce command output size or raise CommandSpec::max_output_bytes."));
+    }
+    return Result<std::uint64_t>::Ok(static_cast<std::uint64_t>(file_size));
+}
+
+[[nodiscard]] Result<std::string> file_digest(const std::filesystem::path& path,
+                                              std::string field_path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+        return Result<std::string>::Error(command_error(
+            ErrorCode::kIoError,
+            "failed to open command artifact for digest",
+            std::move(field_path),
+            "Check artifact file permissions."));
+    }
+
+    hashing::HashBuilder builder;
+    std::array<char, 64U * 1024U> buffer{};
+    while (input) {
+        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const auto read_count = input.gcount();
+        if (read_count > 0) {
+            builder.update(buffer.data(), static_cast<std::size_t>(read_count));
+        }
+    }
+    if (input.bad()) {
+        return Result<std::string>::Error(command_error(
+            ErrorCode::kIoError,
+            "failed to read command artifact for digest",
+            std::move(field_path),
+            "Check artifact file permissions and retry."));
+    }
+    return Result<std::string>::Ok("openocean-fp256:" + builder.finalize().to_hex());
+}
+
 [[nodiscard]] Status write_binary_file(const std::filesystem::path& path,
-                                       const DataPayload& payload) noexcept {
+                                        const DataPayload& payload) noexcept {
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     if (!output) {
         return command_error(ErrorCode::kIoError,
@@ -292,6 +378,58 @@ void emit_command_diagnostic(runtime::RunContext& context,
         return pin.pin_id == output_pin_id;
     });
     return it == node.outputs.end() ? nullptr : &(*it);
+}
+
+[[nodiscard]] DataPayload string_to_payload(std::string value) {
+    return DataPayload(value.begin(), value.end());
+}
+
+[[nodiscard]] Result<artifact::ArtifactDescriptor> command_artifact_descriptor_for_result(
+    const CommandSpec& spec,
+    const compiler::PlanNode& node,
+    const compiler::PlanPinContract& output,
+    const CommandResult& result) {
+    auto size = checked_regular_file_size(result.output_path,
+                                          spec.max_output_bytes,
+                                          "output_file");
+    if (size.is_error()) return Result<artifact::ArtifactDescriptor>::Error(size.status());
+
+    auto digest = file_digest(result.output_path, "output_file");
+    if (digest.is_error()) return Result<artifact::ArtifactDescriptor>::Error(digest.status());
+
+    artifact::ArtifactDescriptor descriptor;
+    descriptor.artifact.artifact_id = node.node_id + "." + output.pin_id;
+    descriptor.artifact.schema_id = output.schema_id;
+    descriptor.artifact.schema_version = std::to_string(output.contract_version);
+    descriptor.artifact.role = contracts::SonarRole::kProcessing;
+    descriptor.artifact.media_type = spec.output_artifact_media_type;
+    descriptor.artifact.artifact_uri =
+        "artifact://command/" + node.node_id + "/" + output.pin_id;
+    descriptor.artifact.digest = std::move(digest).value();
+    descriptor.artifact.size_bytes = size.value();
+    descriptor.artifact.producer_node_id = node.node_id;
+    descriptor.artifact.producer_plugin_id =
+        node.plugin_id.empty() ? owned(kCommandPluginId) : node.plugin_id;
+    descriptor.artifact.producer_plugin_version =
+        spec.cache_identity.empty() ? node.adapter_id : spec.cache_identity;
+
+    descriptor.transport.kind = artifact::ArtifactTransportKind::kFile;
+    descriptor.transport.root_id = "command.staging_directory";
+    descriptor.transport.path = spec.output_file;
+    descriptor.transport.content_encoding = spec.output_artifact_content_encoding;
+    descriptor.transport.attributes["command.output_file"] = spec.output_file;
+    descriptor.transport.attributes["command.cache_identity"] = spec.cache_identity;
+    descriptor.attributes["command.executable"] = spec.executable.filename().string();
+    descriptor.attributes["command.staging_kept"] = result.kept_staging ? "true" : "false";
+
+    artifact::ArtifactPathPolicy policy;
+    policy.base_root = result.staging_directory;
+    policy.allow_path_traversal = false;
+    policy.require_existing_file = true;
+    policy.require_size_match = true;
+    auto status = artifact::validate_artifact_descriptor(descriptor, policy);
+    if (!status.ok()) return Result<artifact::ArtifactDescriptor>::Error(std::move(status));
+    return Result<artifact::ArtifactDescriptor>::Ok(std::move(descriptor));
 }
 
 [[nodiscard]] Result<DataPayload> command_input_for_node(
@@ -423,6 +561,26 @@ std::vector<schema::Schema> command_schemas() {
                       "Optional envelope for arbitrary command input or output JSON."),
     };
 
+    schema::Schema artifact_payload;
+    artifact_payload.name = owned(kCommandArtifactSchemaId);
+    artifact_payload.version = 1;
+    artifact_payload.description =
+        "Framework artifact descriptor payload produced by external commands.";
+    artifact_payload.fields = {
+        command_field("kind",
+                      schema::FieldType::kString,
+                      true,
+                      "Must be openocean.artifact_descriptor."),
+        command_field("artifact",
+                      schema::FieldType::kObject,
+                      true,
+                      "ArtifactRef facts used by cache and provenance."),
+        command_field("transport",
+                      schema::FieldType::kObject,
+                      true,
+                      "File, memory-map, or external URI transport facts."),
+    };
+
     schema::Schema spec;
     spec.name = owned(kCommandSpecSchemaId);
     spec.version = 1;
@@ -443,16 +601,19 @@ std::vector<schema::Schema> command_schemas() {
         command_field("max_output_bytes", schema::FieldType::kInt64, false, "Maximum output payload bytes."),
         command_field("require_json_input", schema::FieldType::kBool, false, "Require staged input to be JSON."),
         command_field("require_json_output", schema::FieldType::kBool, false, "Require staged output to be JSON."),
+        command_field("output_as_artifact", schema::FieldType::kBool, false, "Treat output_file as an artifact file and publish an artifact descriptor."),
+        command_field("output_artifact_media_type", schema::FieldType::kString, false, "Media type for artifact output descriptors."),
+        command_field("output_artifact_content_encoding", schema::FieldType::kString, false, "Transport content encoding for artifact output descriptors."),
         command_field("keep_staging_on_failure", schema::FieldType::kBool, false, "Retain staging after failure."),
         command_field("keep_staging_on_success", schema::FieldType::kBool, false, "Retain staging after success."),
         command_field("allow_path_traversal", schema::FieldType::kBool, false, "Allow trusted tests to escape staging."),
     };
 
-    return {json_payload, spec};
+    return {json_payload, artifact_payload, spec};
 }
 
 std::vector<types::PinType> command_pin_types() {
-    return {command_pin_type()};
+    return {command_pin_type(), command_artifact_pin_type()};
 }
 
 types::TypeRegistry command_type_registry() {
@@ -515,6 +676,34 @@ Status validate_command_spec(const CommandSpec& spec) {
                              "input_file",
                              "Remove embedded NUL bytes from command file names.");
     }
+    if (contains_nul(spec.output_artifact_media_type) ||
+        contains_nul(spec.output_artifact_content_encoding)) {
+        return command_error(ErrorCode::kInvalidArgument,
+                             "command artifact metadata contains a NUL byte",
+                             "output_artifact",
+                             "Remove embedded NUL bytes from artifact metadata.");
+    }
+    if (spec.output_as_artifact) {
+        if (spec.output_artifact_media_type.empty()) {
+            return command_error(ErrorCode::kInvalidArgument,
+                                 "command artifact media type is empty",
+                                 "output_artifact_media_type",
+                                 "Declare the media type of the artifact output.");
+        }
+        if (spec.output_artifact_content_encoding.empty()) {
+            return command_error(ErrorCode::kInvalidArgument,
+                                 "command artifact content encoding is empty",
+                                 "output_artifact_content_encoding",
+                                 "Declare the transport content encoding for the artifact output.");
+        }
+        if (std::filesystem::path(spec.output_file).is_absolute() ||
+            path_has_parent_ref(std::filesystem::path(spec.output_file))) {
+            return command_error(ErrorCode::kInvalidArgument,
+                                 "command artifact output_file escapes the staging directory",
+                                 "output_file",
+                                 "Use a relative artifact path under command staging.");
+        }
+    }
     if (!spec.allow_path_traversal) {
         if (std::filesystem::path(spec.input_file).is_absolute() ||
             path_has_parent_ref(std::filesystem::path(spec.input_file))) {
@@ -558,6 +747,9 @@ void to_json(nlohmann::json& j, const CommandSpec& spec) {
         {"max_output_bytes", spec.max_output_bytes},
         {"require_json_input", spec.require_json_input},
         {"require_json_output", spec.require_json_output},
+        {"output_as_artifact", spec.output_as_artifact},
+        {"output_artifact_media_type", spec.output_artifact_media_type},
+        {"output_artifact_content_encoding", spec.output_artifact_content_encoding},
         {"keep_staging_on_failure", spec.keep_staging_on_failure},
         {"keep_staging_on_success", spec.keep_staging_on_success},
         {"allow_path_traversal", spec.allow_path_traversal},
@@ -579,6 +771,11 @@ void from_json(const nlohmann::json& j, CommandSpec& spec) {
     spec.max_output_bytes = j.value("max_output_bytes", static_cast<std::size_t>(1024U * 1024U));
     spec.require_json_input = j.value("require_json_input", true);
     spec.require_json_output = j.value("require_json_output", true);
+    spec.output_as_artifact = j.value("output_as_artifact", false);
+    spec.output_artifact_media_type =
+        j.value("output_artifact_media_type", "application/octet-stream");
+    spec.output_artifact_content_encoding =
+        j.value("output_artifact_content_encoding", "binary");
     spec.keep_staging_on_failure = j.value("keep_staging_on_failure", false);
     spec.keep_staging_on_success = j.value("keep_staging_on_success", false);
     spec.allow_path_traversal = j.value("allow_path_traversal", false);
@@ -693,7 +890,14 @@ Result<StagingArea> FileStaging::prepare(const CommandSpec& spec,
 }
 
 Result<DataPayload> FileStaging::read_output(const CommandSpec& spec,
-                                             const StagingArea& area) const {
+                                              const StagingArea& area) const {
+    if (spec.output_as_artifact) {
+        auto size = checked_regular_file_size(area.output_path,
+                                              spec.max_output_bytes,
+                                              "output_file");
+        if (size.is_error()) return Result<DataPayload>::Error(size.status());
+        return Result<DataPayload>::Ok({});
+    }
     auto payload = read_binary_file_limited(area.output_path, spec.max_output_bytes);
     if (payload.is_error()) return payload;
     if (spec.require_json_output && !parse_json_payload(payload.value())) {
@@ -950,6 +1154,7 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
     }
     auto area = std::move(area_result).value();
     result.staging_directory = area.directory;
+    result.output_path = area.output_path;
 
     ProcessRunRequest request;
     request.executable = spec.executable;
@@ -1002,7 +1207,9 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
         }
     }
 
-    const bool keep = result.ok() ? spec.keep_staging_on_success : spec.keep_staging_on_failure;
+    const bool keep = result.ok()
+        ? (spec.keep_staging_on_success || spec.output_as_artifact)
+        : spec.keep_staging_on_failure;
     if (!keep) {
         auto cleanup_status = staging.cleanup(area);
         if (result.ok() && cleanup_status.is_error()) result.status = cleanup_status;
@@ -1066,11 +1273,24 @@ Status install_command_node_executor(runtime::NodeExecutorRegistry& registry,
             emit_command_diagnostic(context, node, result.status);
             throw std::runtime_error(result.status.message());
         }
+        DataPayload output_payload;
+        if (spec->output_as_artifact) {
+            auto descriptor = command_artifact_descriptor_for_result(*spec, node, *output, result);
+            if (descriptor.is_error()) {
+                auto status = descriptor.status();
+                emit_command_diagnostic(context, node, status);
+                throw std::runtime_error(status.message());
+            }
+            output_payload = string_to_payload(
+                artifact::artifact_descriptor_to_json(descriptor.value()));
+        } else {
+            output_payload = std::move(result.output_payload);
+        }
         context.put_data(node.node_id,
                          output->pin_id,
                          output->schema_id,
                          output->type_id,
-                         std::move(result.output_payload));
+                         std::move(output_payload));
     };
 
     for (const auto& manifest_id : command_manifest_ids(*executor_options)) {
