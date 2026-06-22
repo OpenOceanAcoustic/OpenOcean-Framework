@@ -2,6 +2,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
+
 namespace openocean::contracts {
 
 std::string_view to_string(BindingSourceType type) noexcept {
@@ -100,18 +104,129 @@ MappingOperationKind mapping_operation_kind_from_string(std::string_view text) n
     return MappingOperationKind::kUnknown;
 }
 
+bool is_supported_declarative_mapping_operation(MappingOperationKind kind) noexcept {
+    switch (kind) {
+        case MappingOperationKind::kRename:
+        case MappingOperationKind::kSelect:
+        case MappingOperationKind::kScale:
+        case MappingOperationKind::kOffset:
+        case MappingOperationKind::kDefaultValue:
+            return true;
+        case MappingOperationKind::kSlice:
+        case MappingOperationKind::kReshape:
+        case MappingOperationKind::kUnitConvert:
+        case MappingOperationKind::kMerge:
+        case MappingOperationKind::kSplit:
+        case MappingOperationKind::kUnknown:
+            return false;
+    }
+    return false;
+}
+
+bool is_deferred_mapping_operation(MappingOperationKind kind) noexcept {
+    switch (kind) {
+        case MappingOperationKind::kSlice:
+        case MappingOperationKind::kReshape:
+        case MappingOperationKind::kUnitConvert:
+        case MappingOperationKind::kMerge:
+        case MappingOperationKind::kSplit:
+            return true;
+        case MappingOperationKind::kRename:
+        case MappingOperationKind::kSelect:
+        case MappingOperationKind::kScale:
+        case MappingOperationKind::kOffset:
+        case MappingOperationKind::kDefaultValue:
+        case MappingOperationKind::kUnknown:
+            return false;
+    }
+    return false;
+}
+
+bool mapping_operation_requires_argument(MappingOperationKind kind) noexcept {
+    switch (kind) {
+        case MappingOperationKind::kSelect:
+        case MappingOperationKind::kScale:
+        case MappingOperationKind::kOffset:
+        case MappingOperationKind::kDefaultValue:
+            return true;
+        case MappingOperationKind::kRename:
+        case MappingOperationKind::kSlice:
+        case MappingOperationKind::kReshape:
+        case MappingOperationKind::kUnitConvert:
+        case MappingOperationKind::kMerge:
+        case MappingOperationKind::kSplit:
+        case MappingOperationKind::kUnknown:
+            return false;
+    }
+    return false;
+}
+
 bool MappingOperation::operator==(const MappingOperation& rhs) const noexcept {
     return kind == rhs.kind && argument == rhs.argument;
 }
 
+namespace {
+
+bool mapping_operation_requires_finite_number(MappingOperationKind kind) noexcept {
+    return kind == MappingOperationKind::kScale || kind == MappingOperationKind::kOffset;
+}
+
+bool is_ascii_space(char ch) noexcept {
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' || ch == '\v';
+}
+
+bool is_finite_double_text(const std::string& text) noexcept {
+    if (text.empty()) return false;
+    errno = 0;
+    const char* begin = text.c_str();
+    char* end = nullptr;
+    const double value = std::strtod(begin, &end);
+    if (begin == end || errno == ERANGE || !std::isfinite(value)) return false;
+    while (end != nullptr && *end != '\0') {
+        if (!is_ascii_space(*end)) return false;
+        ++end;
+    }
+    return true;
+}
+
+}  // namespace
+
 ContractValidationResult MappingExpression::validate() const {
     ContractValidationResult result;
-    for (const auto& op : operations) {
+    for (std::size_t i = 0; i < operations.size(); ++i) {
+        const auto& op = operations[i];
+        const auto field_prefix = "mapping.operations[" + std::to_string(i) + "]";
         if (op.kind == MappingOperationKind::kUnknown) {
             result.add_error("OO-CONTRACT-MAPPING-001",
                              "mapping operation kind is unknown",
-                             "mapping.operations.kind",
+                             field_prefix + ".kind",
                              "Use a supported declarative mapping operation.");
+            continue;
+        }
+        if (is_deferred_mapping_operation(op.kind)) {
+            result.add_error("OO-CONTRACT-MAPPING-002",
+                             "mapping operation is deferred and cannot be used as a direct declarative mapping",
+                             field_prefix + ".kind",
+                             "Use an adapter or wait for a dedicated audited operation implementation.");
+        }
+        if (op.argument.find('\0') != std::string::npos) {
+            result.add_error("OO-CONTRACT-MAPPING-005",
+                             "mapping operation argument contains NUL",
+                             field_prefix + ".argument",
+                             "Use text-safe mapping arguments only.");
+        }
+        if (mapping_operation_requires_argument(op.kind) && op.argument.empty()) {
+            result.add_error("OO-CONTRACT-MAPPING-003",
+                             "mapping operation requires an argument",
+                             field_prefix + ".argument",
+                             "Provide the required declarative mapping argument.");
+        }
+        if (mapping_operation_requires_finite_number(op.kind)
+            && !is_finite_double_text(op.argument)) {
+            result.add_error("OO-CONTRACT-MAPPING-004",
+                             "numeric mapping operation argument must be a finite number",
+                             field_prefix + ".argument",
+                             "Use a finite floating point value such as 1.0 or -3.5.");
         }
     }
     return result;

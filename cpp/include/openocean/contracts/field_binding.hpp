@@ -56,6 +56,9 @@ enum class MappingOperationKind {
 
 [[nodiscard]] std::string_view to_string(MappingOperationKind kind) noexcept;
 [[nodiscard]] MappingOperationKind mapping_operation_kind_from_string(std::string_view text) noexcept;
+[[nodiscard]] bool is_supported_declarative_mapping_operation(MappingOperationKind kind) noexcept;
+[[nodiscard]] bool is_deferred_mapping_operation(MappingOperationKind kind) noexcept;
+[[nodiscard]] bool mapping_operation_requires_argument(MappingOperationKind kind) noexcept;
 
 struct MappingOperation {
     MappingOperationKind kind = MappingOperationKind::kUnknown;

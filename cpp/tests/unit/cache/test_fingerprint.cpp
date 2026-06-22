@@ -263,6 +263,28 @@ TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint covers semantic plan fi
     auto changed_connection_version_fp = fingerprint_execution_plan(changed_connection_version);
     REQUIRE(changed_connection_version_fp.ok());
     REQUIRE(changed_connection_adapter_fp.value() != changed_connection_version_fp.value());
+
+    auto changed_mapping = plan;
+    changed_mapping.edges[0].connection.resolution = PlanConnectionResolution::kDeclarativeMapping;
+    changed_mapping.edges[0].connection.upstream_schema_id = "BuiltinParameters";
+    changed_mapping.edges[0].connection.downstream_schema_id = "BuiltinParameters";
+    openocean::contracts::FieldBinding binding;
+    binding.target_field = "data";
+    binding.source = openocean::contracts::BindingSource::upstream_field("source", "value");
+    binding.mapping.operations.push_back(openocean::contracts::MappingOperation{
+        .kind = openocean::contracts::MappingOperationKind::kScale,
+        .argument = "1.0",
+    });
+    changed_mapping.edges[0].connection.field_bindings.push_back(binding);
+    auto changed_mapping_fp = fingerprint_execution_plan(changed_mapping);
+    REQUIRE(changed_mapping_fp.ok());
+    REQUIRE(fp.value() != changed_mapping_fp.value());
+
+    auto changed_mapping_argument = changed_mapping;
+    changed_mapping_argument.edges[0].connection.field_bindings[0].mapping.operations[0].argument = "2.0";
+    auto changed_mapping_argument_fp = fingerprint_execution_plan(changed_mapping_argument);
+    REQUIRE(changed_mapping_argument_fp.ok());
+    REQUIRE(changed_mapping_fp.value() != changed_mapping_argument_fp.value());
 }
 
 TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint rejects incomplete contracts", "[cache]") {

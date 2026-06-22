@@ -176,8 +176,8 @@ TEST_CASE("FieldBinding expresses upstream fields, fixed values, graph params, a
         .argument = "receiver_index=3",
     });
     samples.mapping.operations.push_back(MappingOperation{
-        .kind = MappingOperationKind::kUnitConvert,
-        .argument = "dB->Pa",
+        .kind = MappingOperationKind::kScale,
+        .argument = "1.0",
     });
 
     REQUIRE(binding.validate(detector_input_schema()).ok());
@@ -243,6 +243,103 @@ TEST_CASE("FieldBinding expresses upstream fields, fixed values, graph params, a
     REQUIRE_FALSE(invalid_mapping_result.ok());
     REQUIRE(has_code(invalid_mapping_result, "OO-CONTRACT-MAPPING-001"));
     REQUIRE_FALSE(FieldBinding::from_json("{").ok());
+}
+
+TEST_CASE("MappingExpression validates the M16.1 declarative operation contract",
+          "[contracts][unit][m16][defensive]") {
+    REQUIRE(is_supported_declarative_mapping_operation(MappingOperationKind::kRename));
+    REQUIRE(is_supported_declarative_mapping_operation(MappingOperationKind::kSelect));
+    REQUIRE(is_supported_declarative_mapping_operation(MappingOperationKind::kDefaultValue));
+    REQUIRE(is_supported_declarative_mapping_operation(MappingOperationKind::kScale));
+    REQUIRE(is_supported_declarative_mapping_operation(MappingOperationKind::kOffset));
+    REQUIRE(is_deferred_mapping_operation(MappingOperationKind::kUnitConvert));
+    REQUIRE(is_deferred_mapping_operation(MappingOperationKind::kSlice));
+    REQUIRE(is_deferred_mapping_operation(MappingOperationKind::kReshape));
+    REQUIRE(is_deferred_mapping_operation(MappingOperationKind::kMerge));
+    REQUIRE(is_deferred_mapping_operation(MappingOperationKind::kSplit));
+    REQUIRE_FALSE(mapping_operation_requires_argument(MappingOperationKind::kRename));
+    REQUIRE(mapping_operation_requires_argument(MappingOperationKind::kSelect));
+    REQUIRE(mapping_operation_requires_argument(MappingOperationKind::kDefaultValue));
+    REQUIRE(mapping_operation_requires_argument(MappingOperationKind::kScale));
+    REQUIRE(mapping_operation_requires_argument(MappingOperationKind::kOffset));
+
+    FieldBinding binding;
+    binding.target_field = "threshold_db";
+    binding.source = BindingSource::upstream_field("processor", "metrics.threshold");
+    binding.mapping.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kRename,
+        .argument = "",
+    });
+    binding.mapping.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kSelect,
+        .argument = "metrics.threshold",
+    });
+    binding.mapping.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kDefaultValue,
+        .argument = "0.0",
+    });
+    binding.mapping.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kScale,
+        .argument = "2.5",
+    });
+    binding.mapping.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kOffset,
+        .argument = "-3.0",
+    });
+
+    REQUIRE(binding.validate(detector_input_schema()).ok());
+    auto parsed = FieldBinding::from_json(binding.to_json());
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value() == binding);
+
+    MappingExpression unknown;
+    unknown.operations.push_back(MappingOperation{});
+    auto unknown_result = unknown.validate();
+    REQUIRE_FALSE(unknown_result.ok());
+    REQUIRE(has_code(unknown_result, "OO-CONTRACT-MAPPING-001"));
+
+    MappingExpression deferred;
+    deferred.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kUnitConvert,
+        .argument = "dB->Pa",
+    });
+    auto deferred_result = deferred.validate();
+    REQUIRE_FALSE(deferred_result.ok());
+    REQUIRE(has_code(deferred_result, "OO-CONTRACT-MAPPING-002"));
+
+    MappingExpression missing_argument;
+    missing_argument.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kSelect,
+        .argument = "",
+    });
+    auto missing_argument_result = missing_argument.validate();
+    REQUIRE_FALSE(missing_argument_result.ok());
+    REQUIRE(has_code(missing_argument_result, "OO-CONTRACT-MAPPING-003"));
+
+    MappingExpression invalid_number;
+    invalid_number.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kScale,
+        .argument = "12dB",
+    });
+    invalid_number.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kOffset,
+        .argument = "nan",
+    });
+    auto invalid_number_result = invalid_number.validate();
+    REQUIRE_FALSE(invalid_number_result.ok());
+    REQUIRE(has_code(invalid_number_result, "OO-CONTRACT-MAPPING-004"));
+
+    std::string nul_argument = "metrics";
+    nul_argument.push_back('\0');
+    nul_argument += ".threshold";
+    MappingExpression nul;
+    nul.operations.push_back(MappingOperation{
+        .kind = MappingOperationKind::kSelect,
+        .argument = nul_argument,
+    });
+    auto nul_result = nul.validate();
+    REQUIRE_FALSE(nul_result.ok());
+    REQUIRE(has_code(nul_result, "OO-CONTRACT-MAPPING-005"));
 }
 
 TEST_CASE("AdapterRegistry treats official and third-party adapters as first-class modules",
@@ -358,6 +455,7 @@ TEST_CASE("Snapshot attributes expose binding and adapter provenance facts",
     REQUIRE(binding_attrs.at("binding.0.source_field_path") == "pressure_grid");
     REQUIRE(binding_attrs.at("binding.0.mapping_operation_count") == "1");
     REQUIRE(binding_attrs.at("binding.0.mapping.0.kind") == "select");
+    REQUIRE(binding_attrs.at("binding.0.mapping.0.argument") == "receiver_index=3");
 
     AdapterManifest adapter;
     adapter.adapter_id = "community.pressure_grid_to_detector";
