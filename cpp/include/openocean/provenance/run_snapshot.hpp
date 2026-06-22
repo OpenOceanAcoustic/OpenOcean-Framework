@@ -107,6 +107,7 @@ struct InputDigest {
     std::string content_type;
     std::string schema_id;
     std::uint64_t size_bytes = 0;
+    std::string artifact_uri;
 
     [[nodiscard]] bool operator==(const InputDigest& rhs) const noexcept;
 };

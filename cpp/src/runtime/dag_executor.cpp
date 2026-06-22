@@ -11,6 +11,7 @@
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/runtime/scheduler.hpp"
+#include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/concurrency/thread_pool.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/cache/fingerprint.hpp"
@@ -93,6 +94,46 @@ std::optional<std::string> artifact_uri_from_data_ref_descriptor(
     return path;
 }
 
+std::optional<artifact::ArtifactDescriptor> artifact_descriptor_from_payload(
+    const RunContext::DataPayload& payload) {
+    if (!artifact::is_artifact_descriptor_payload(payload)) return std::nullopt;
+    auto parsed = artifact::artifact_descriptor_from_payload(payload);
+    if (parsed.is_error()) return std::nullopt;
+    return std::move(parsed).value();
+}
+
+void apply_artifact_facts(provenance::InputDigest& digest,
+                          const artifact::ArtifactDescriptor& descriptor) {
+    digest.digest = descriptor.artifact.digest;
+    digest.content_type = std::string(artifact::kArtifactDescriptorContentType);
+    digest.schema_id = descriptor.artifact.schema_id;
+    digest.size_bytes = descriptor.artifact.size_bytes;
+    digest.artifact_uri = descriptor.artifact.artifact_uri;
+}
+
+void apply_artifact_facts(provenance::OutputDigest& digest,
+                          const artifact::ArtifactDescriptor& descriptor) {
+    digest.digest = descriptor.artifact.digest;
+    digest.content_type = std::string(artifact::kArtifactDescriptorContentType);
+    digest.schema_id = descriptor.artifact.schema_id;
+    digest.size_bytes = descriptor.artifact.size_bytes;
+    digest.artifact_uri = descriptor.artifact.artifact_uri;
+}
+
+void merge_artifact_node_attributes(provenance::NodeExecutionRecord& record,
+                                    const artifact::ArtifactDescriptor& descriptor,
+                                    std::string_view prefix) {
+    auto attributes = artifact::artifact_snapshot_attributes(descriptor, prefix);
+    for (auto& [key, value] : attributes) {
+        if (!key.empty()) record.attributes[std::move(key)] = std::move(value);
+    }
+}
+
+provenance::NodeExecutionRecord& node_record_for_plan_node(
+    const compiler::ExecutionPlan& plan,
+    std::string_view node_id,
+    provenance::RunSnapshot& snapshot);
+
 void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
                                     RunContext& ctx,
                                     provenance::RunSnapshot& snapshot) {
@@ -112,6 +153,14 @@ void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
             digest.content_type = std::string(kRuntimeSnapshotPayloadContentType);
             digest.schema_id = binding.schema_id;
             digest.size_bytes = static_cast<std::uint64_t>(payload.size());
+            if (auto descriptor = artifact_descriptor_from_payload(payload);
+                descriptor.has_value()) {
+                apply_artifact_facts(digest, *descriptor);
+                auto& record = node_record_for_plan_node(plan, node.node_id, snapshot);
+                merge_artifact_node_attributes(record,
+                                               *descriptor,
+                                               "artifact.input." + binding.target_pin_id);
+            }
             snapshot.inputs.push_back(std::move(digest));
         }
 
@@ -129,7 +178,14 @@ void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
             digest.content_type = std::string(kRuntimeSnapshotPayloadContentType);
             digest.schema_id = output.schema_id;
             digest.size_bytes = static_cast<std::uint64_t>(payload.size());
-            if (auto artifact_uri = artifact_uri_from_data_ref_descriptor(payload);
+            if (auto descriptor = artifact_descriptor_from_payload(payload);
+                descriptor.has_value()) {
+                apply_artifact_facts(digest, *descriptor);
+                auto& record = node_record_for_plan_node(plan, node.node_id, snapshot);
+                merge_artifact_node_attributes(record,
+                                               *descriptor,
+                                               "artifact.output." + output.pin_id);
+            } else if (auto artifact_uri = artifact_uri_from_data_ref_descriptor(payload);
                 artifact_uri.has_value()) {
                 digest.content_type = std::string(kRuntimeSnapshotDataRefContentType);
                 digest.artifact_uri = std::move(*artifact_uri);
@@ -508,6 +564,22 @@ void feed_runtime_connection_contract(cache::FingerprintBuilder& builder,
     }
 }
 
+Status feed_runtime_payload_cache_facts(cache::FingerprintBuilder& builder,
+                                        const std::string& prefix,
+                                        const RunContext::DataPayload& payload) {
+    if (artifact::is_artifact_descriptor_payload(payload)) {
+        auto descriptor = artifact::artifact_descriptor_from_payload(payload);
+        if (descriptor.is_error()) return descriptor.status();
+        artifact::feed_artifact_cache_facts(builder,
+                                            prefix + ".artifact",
+                                            descriptor.value());
+        return Status::Ok();
+    }
+    builder.feed_param(prefix + ".payload_size", static_cast<std::int64_t>(payload.size()));
+    if (!payload.empty()) builder.feed_binary_blob(payload.data(), payload.size());
+    return Status::Ok();
+}
+
 Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPlan& plan,
                                                      const compiler::PlanNode& node,
                                                      RunContext& ctx) {
@@ -570,8 +642,10 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
         }
         auto payload = ctx.get_data(binding.source_node_id, binding.source_pin_id,
                                     binding.schema_id, binding.source_type_id);
-        builder.feed_param(prefix + ".payload_size", static_cast<std::int64_t>(payload.size()));
-        builder.feed_binary_blob(payload.data(), payload.size());
+        auto payload_status = feed_runtime_payload_cache_facts(builder, prefix, payload);
+        if (!payload_status.ok()) {
+            return Result<cache::CacheKey>::Error(payload_status);
+        }
     }
 
     for (const auto& edge : plan.edges) {

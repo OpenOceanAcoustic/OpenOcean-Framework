@@ -172,7 +172,8 @@ TEST_CASE("RunSnapshotBuilder: redacts sensitive environment fields", "[unit][pr
 TEST_CASE("RunSnapshot: JSON round-trip preserves schema and records", "[unit][provenance]") {
     auto snapshot = successful_snapshot();
     snapshot.inputs.push_back(InputDigest{
-        "input-1", "source", "samples", "sha256:input", "application/json", "schema.signal.v1", 128
+        "input-1", "source", "samples", "sha256:input", "application/json",
+        "schema.signal.v1", 128, ""
     });
     snapshot.outputs.push_back(OutputDigest{
         "output-1", "beamformer", "beamformed", "sha256:output", "application/json",

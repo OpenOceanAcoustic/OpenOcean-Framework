@@ -310,7 +310,8 @@ bool InputDigest::operator==(const InputDigest& rhs) const noexcept {
            digest == rhs.digest &&
            content_type == rhs.content_type &&
            schema_id == rhs.schema_id &&
-           size_bytes == rhs.size_bytes;
+           size_bytes == rhs.size_bytes &&
+           artifact_uri == rhs.artifact_uri;
 }
 
 bool OutputDigest::operator==(const OutputDigest& rhs) const noexcept {
@@ -618,6 +619,7 @@ void to_json(nlohmann::json& j, const InputDigest& digest) {
         {"content_type", digest.content_type},
         {"schema_id", digest.schema_id},
         {"size_bytes", digest.size_bytes},
+        {"artifact_uri", digest.artifact_uri},
     };
 }
 
@@ -630,6 +632,7 @@ void from_json(const nlohmann::json& j, InputDigest& digest) {
     digest.content_type = string_or(j, "content_type");
     digest.schema_id = string_or(j, "schema_id");
     digest.size_bytes = uint64_or(j, "size_bytes");
+    digest.artifact_uri = string_or(j, "artifact_uri");
 }
 
 void to_json(nlohmann::json& j, const OutputDigest& digest) {
