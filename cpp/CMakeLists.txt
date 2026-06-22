@@ -223,7 +223,11 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
                      --gcov-tool ${GCOV}
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
                     ${OO_LCOV_COMMAND} --remove coverage.info
-                     '*/tests/*' '*/third-party/*' '/usr/*'
+                     */tests/* *\\tests\\*
+                     */third-party/* *\\third-party\\*
+                     */MSYS2/* *\\MSYS2\\*
+                     D:/MSYS2/* D:\\MSYS2\\*
+                     /usr/*
                      --output-file coverage.info
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
                     ${OO_GENHTML_COMMAND} coverage.info
