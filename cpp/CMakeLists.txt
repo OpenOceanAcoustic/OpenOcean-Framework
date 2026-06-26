@@ -143,6 +143,16 @@ file(GLOB_RECURSE OO_SOURCES CONFIGURE_DEPENDS "${OO_ROOT}/src/*.cpp")
 target_sources(openocean_core PRIVATE ${OO_SOURCES})
 
 # -----------------------------------------------------------------------------
+# openocean_cli - product command-line entrypoint
+# -----------------------------------------------------------------------------
+add_executable(openocean_cli
+    "${OO_ROOT}/tools/openocean_cli/main.cpp"
+)
+target_link_libraries(openocean_cli PRIVATE openocean_core)
+target_compile_features(openocean_cli PRIVATE cxx_std_20)
+oo_apply_compiler_warnings(openocean_cli)
+
+# -----------------------------------------------------------------------------
 # 测试
 # -----------------------------------------------------------------------------
 include(OpenOceanTestSettings)
@@ -251,8 +261,9 @@ endif()
 # 安装
 # -----------------------------------------------------------------------------
 include(GNUInstallDirs)
-install(TARGETS openocean_core
+install(TARGETS openocean_core openocean_cli
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
 )
 install(DIRECTORY include/openocean DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

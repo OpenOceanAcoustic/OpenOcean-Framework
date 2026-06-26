@@ -1,0 +1,626 @@
+#include "openocean/cli/cli.hpp"
+#include "openocean/blueprint/graph.hpp"
+#include "openocean/contracts/field_binding.hpp"
+#include "openocean/contracts/payload_schema.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+using namespace openocean;
+
+namespace {
+
+struct TempRoot {
+    TempRoot() {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() /
+               ("openocean_cli_test_" + std::to_string(stamp));
+        std::filesystem::create_directories(path);
+    }
+
+    ~TempRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+
+    std::filesystem::path path;
+};
+
+void write_text(const std::filesystem::path& path, std::string_view text) {
+    std::ofstream file(path, std::ios::binary);
+    REQUIRE(file.is_open());
+    file << text;
+}
+
+int invoke_cli(const std::vector<std::string>& args, std::string& out, std::string& err) {
+    std::vector<const char*> raw_args;
+    raw_args.reserve(args.size());
+    for (const auto& arg : args) raw_args.push_back(arg.c_str());
+
+    std::ostringstream stdout_stream;
+    std::ostringstream stderr_stream;
+    const int exit_code = cli::run(static_cast<int>(raw_args.size()),
+                                   raw_args.data(),
+                                   cli::CliStreams{&stdout_stream, &stderr_stream});
+    out = stdout_stream.str();
+    err = stderr_stream.str();
+    return exit_code;
+}
+
+nlohmann::json parse_cli_json(const std::string& text) {
+    auto json = nlohmann::json::parse(text, nullptr, false);
+    REQUIRE_FALSE(json.is_discarded());
+    REQUIRE(json.is_object());
+    return json;
+}
+
+blueprint::Pin graph_pin(std::string id,
+                         blueprint::PinDirection direction,
+                         std::string schema_id,
+                         std::string type_id) {
+    blueprint::Pin pin;
+    pin.id = std::move(id);
+    pin.display_name = pin.id;
+    pin.direction = direction;
+    pin.kind = blueprint::PinKind::kData;
+    pin.schema_id = std::move(schema_id);
+    pin.type_id = std::move(type_id);
+    return pin;
+}
+
+blueprint::Node graph_node(std::string id, std::string manifest_node_id) {
+    blueprint::Node node;
+    node.id = std::move(id);
+    node.manifest_node_id = std::move(manifest_node_id);
+    node.display_name = node.manifest_node_id;
+    node.plugin_id = "openocean.cli.test";
+    node.contract_version = 1;
+    return node;
+}
+
+blueprint::Edge graph_edge(std::string id,
+                           std::string from_node_id,
+                           std::string from_pin_id,
+                           std::string to_node_id,
+                           std::string to_pin_id) {
+    blueprint::Edge edge;
+    edge.id = std::move(id);
+    edge.from_node_id = std::move(from_node_id);
+    edge.from_pin_id = std::move(from_pin_id);
+    edge.to_node_id = std::move(to_node_id);
+    edge.to_pin_id = std::move(to_pin_id);
+    edge.kind = blueprint::EdgeKind::kData;
+    return edge;
+}
+
+contracts::FieldSchema field(std::string id,
+                             contracts::PayloadValueType type,
+                             bool required = true) {
+    contracts::FieldSchema schema;
+    schema.id = std::move(id);
+    schema.type = type;
+    schema.required = required;
+    return schema;
+}
+
+contracts::PayloadSchema payload_schema(std::string schema_id,
+                                        std::vector<contracts::FieldSchema> fields) {
+    contracts::PayloadSchema schema;
+    schema.schema_id = std::move(schema_id);
+    schema.schema_version = "1.0.0";
+    schema.fields = std::move(fields);
+    return schema;
+}
+
+blueprint::Graph arithmetic_graph() {
+    blueprint::Graph graph;
+    graph.id = "cli_arithmetic_graph";
+    graph.metadata.name = "CLI arithmetic graph";
+    graph.metadata.version = 1;
+
+    auto literal = graph_node("literal_pair", "ExampleLiteralPair");
+    literal.outputs.push_back(graph_pin("out",
+                                        blueprint::PinDirection::kOutput,
+                                        "example.arithmetic.sum_request.v1",
+                                        "example.arithmetic.SumRequest"));
+
+    auto adder = graph_node("adder", "ExampleAdder");
+    adder.inputs.push_back(graph_pin("in",
+                                     blueprint::PinDirection::kInput,
+                                     "example.arithmetic.sum_request.v1",
+                                     "example.arithmetic.SumRequest"));
+    adder.outputs.push_back(graph_pin("out",
+                                      blueprint::PinDirection::kOutput,
+                                      "example.arithmetic.sum_result.v1",
+                                      "example.arithmetic.SumResult"));
+
+    REQUIRE(graph.add_node(std::move(literal)));
+    REQUIRE(graph.add_node(std::move(adder)));
+    REQUIRE(graph.add_edge(graph_edge("e_request", "literal_pair", "out", "adder", "in")));
+    return graph;
+}
+
+contracts::MappingOperation mapping_op(contracts::MappingOperationKind kind,
+                                       std::string argument = {}) {
+    contracts::MappingOperation op;
+    op.kind = kind;
+    op.argument = std::move(argument);
+    return op;
+}
+
+contracts::FieldBinding upstream_binding(
+    std::string target_field,
+    std::string source_field_path,
+    std::vector<contracts::MappingOperation> operations = {}) {
+    contracts::FieldBinding binding;
+    binding.target_field = std::move(target_field);
+    binding.source = contracts::BindingSource::upstream_field("producer",
+                                                              std::move(source_field_path));
+    binding.mapping.operations = std::move(operations);
+    return binding;
+}
+
+contracts::FieldBinding fixed_binding(std::string target_field, std::string value) {
+    contracts::FieldBinding binding;
+    binding.target_field = std::move(target_field);
+    binding.source = contracts::BindingSource::fixed_value(std::move(value));
+    return binding;
+}
+
+blueprint::Graph mapping_graph() {
+    blueprint::Graph graph;
+    graph.id = "cli_m16_mapping_graph";
+    graph.metadata.name = "CLI M16 mapping graph";
+    graph.metadata.version = 1;
+
+    auto producer = graph_node("producer", "PayloadProducer");
+    producer.outputs.push_back(graph_pin("out",
+                                         blueprint::PinDirection::kOutput,
+                                         "vendor.source.v1",
+                                         "m13.source"));
+
+    auto consumer = graph_node("consumer", "PayloadConsumer");
+    consumer.inputs.push_back(graph_pin("in",
+                                        blueprint::PinDirection::kInput,
+                                        "vendor.consumer.v1",
+                                        "m13.consumer"));
+
+    auto edge = graph_edge("e_payload", "producer", "out", "consumer", "in");
+    edge.field_bindings = {
+        upstream_binding("selected_channel",
+                         "receiver.channels",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kSelect, "1"),
+                             mapping_op(contracts::MappingOperationKind::kScale, "2.0"),
+                             mapping_op(contracts::MappingOperationKind::kOffset, "1.0"),
+                         }),
+        upstream_binding("fallback_threshold",
+                         "receiver.missing_threshold",
+                         {mapping_op(contracts::MappingOperationKind::kDefaultValue, "12.5")}),
+        fixed_binding("fixed_label", "\"static\""),
+    };
+
+    REQUIRE(graph.add_node(std::move(producer)));
+    REQUIRE(graph.add_node(std::move(consumer)));
+    REQUIRE(graph.add_edge(std::move(edge)));
+    return graph;
+}
+
+std::vector<contracts::PayloadSchema> arithmetic_schemas() {
+    return {
+        payload_schema("example.arithmetic.sum_request.v1", {
+            field("lhs", contracts::PayloadValueType::kInt64),
+            field("rhs", contracts::PayloadValueType::kInt64),
+        }),
+        payload_schema("example.arithmetic.sum_result.v1", {
+            field("sum", contracts::PayloadValueType::kInt64),
+        }),
+    };
+}
+
+void write_schema_files(const std::filesystem::path& root,
+                        const std::vector<contracts::PayloadSchema>& schemas,
+                        std::vector<std::filesystem::path>& paths) {
+    for (std::size_t i = 0; i < schemas.size(); ++i) {
+        auto path = root / ("schema_" + std::to_string(i) + ".json");
+        write_text(path, schemas[i].to_json());
+        paths.push_back(std::move(path));
+    }
+}
+
+std::vector<std::string> schema_args(const std::vector<std::filesystem::path>& paths) {
+    std::vector<std::string> args;
+    for (const auto& path : paths) {
+        args.push_back("--payload-schema");
+        args.push_back(path.string());
+    }
+    return args;
+}
+
+const provenance::NodeExecutionRecord* find_node(const provenance::RunSnapshot& snapshot,
+                                                 std::string_view node_id) {
+    for (const auto& node : snapshot.nodes) {
+        if (node.node_id == node_id) return &node;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+TEST_CASE("openocean_cli: usage errors return a non-zero usage code",
+          "[unit][cli][m18][defensive]") {
+    std::string out;
+    std::string err;
+
+    REQUIRE(invoke_cli({"openocean_cli"}, out, err) != 0);
+    REQUIRE(err.find("missing command") != std::string::npos);
+    REQUIRE(err.find("Usage:") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli", "unknown"}, out, err) != 0);
+    REQUIRE(err.find("unknown command") != std::string::npos);
+}
+
+TEST_CASE("openocean_cli: defensive parser and file failures are explicit",
+          "[unit][cli][m18][defensive]") {
+    TempRoot temp;
+    const auto graph_path = temp.path / "graph.json";
+    const auto bad_graph_path = temp.path / "bad_graph.json";
+    const auto bad_schema_path = temp.path / "bad_schema.json";
+    const auto snapshot_path = temp.path / "snapshot.json";
+    const auto parent_file = temp.path / "parent_file";
+    const auto output_dir = temp.path / "output_dir";
+    const auto large_graph_path = temp.path / "large_graph.json";
+    write_text(graph_path, arithmetic_graph().to_json());
+    write_text(bad_graph_path, "{not-json");
+    write_text(bad_schema_path, "{not-json");
+    write_text(parent_file, "not a directory");
+    std::filesystem::create_directories(output_dir);
+    {
+        std::ofstream large_file(large_graph_path, std::ios::binary);
+        REQUIRE(large_file.is_open());
+        large_file.seekp((17 * 1024 * 1024) + 1);
+        large_file.put('x');
+    }
+
+    provenance::RunSnapshot snapshot;
+    snapshot.metadata.run_id = "report-run";
+    snapshot.metadata.graph_id = "graph";
+    snapshot.metadata.plan_id = "plan";
+    snapshot.metadata.workflow_name = "report workflow";
+    snapshot.metadata.outcome = provenance::RunOutcome::kSucceeded;
+    provenance::ProvenanceWriter writer;
+    REQUIRE(writer.write_json(snapshot, snapshot_path).ok());
+
+    std::string out;
+    std::string err;
+
+    REQUIRE(invoke_cli({"openocean_cli", "--help"}, out, err) == 0);
+    REQUIRE(out.find("Usage:") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli", "validate", "--help"}, out, err) == 0);
+    REQUIRE(out.find("validate <graph.json>") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli", "validate"}, out, err) != 0);
+    REQUIRE(err.find("missing input path") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli", "run", graph_path.string()}, out, err) != 0);
+    REQUIRE(err.find("run requires --snapshot") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli", "report", snapshot_path.string()}, out, err) != 0);
+    REQUIRE(err.find("report requires --html") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "validate",
+                        graph_path.string(),
+                        "--payload-schema"}, out, err) != 0);
+    REQUIRE(err.find("option requires a value") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "validate",
+                        graph_path.string(),
+                        "--snapshot",
+                        "snapshot.json"}, out, err) != 0);
+    REQUIRE(err.find("--snapshot is only valid for run") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "validate",
+                        graph_path.string(),
+                        "--html",
+                        "report.html"}, out, err) != 0);
+    REQUIRE(err.find("--html is only valid for report") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "validate",
+                        graph_path.string(),
+                        "--cache-root",
+                        "cache"}, out, err) != 0);
+    REQUIRE(err.find("--cache-root is only valid for run") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "validate",
+                        graph_path.string(),
+                        "--run-id",
+                        "run"}, out, err) != 0);
+    REQUIRE(err.find("--run-id is only valid for run") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "validate",
+                        graph_path.string(),
+                        "--workflow-name",
+                        "workflow"}, out, err) != 0);
+    REQUIRE(err.find("--workflow-name is only valid for run") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "report",
+                        snapshot_path.string(),
+                        "--payload-schema",
+                        graph_path.string(),
+                        "--html",
+                        "report.html"}, out, err) != 0);
+    REQUIRE(err.find("--payload-schema is not valid for report") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "report",
+                        snapshot_path.string(),
+                        "--enable-example-executors",
+                        "--html",
+                        "report.html"}, out, err) != 0);
+    REQUIRE(err.find("--enable-example-executors is not valid for report") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli", "validate", graph_path.string(), "--unknown"}, out, err) != 0);
+    REQUIRE(err.find("unknown option") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli", "validate", graph_path.string(), "extra"}, out, err) != 0);
+    REQUIRE(err.find("unexpected positional argument") != std::string::npos);
+
+    REQUIRE(invoke_cli({"openocean_cli", "validate", (temp.path / "missing.json").string()}, out, err) != 0);
+    REQUIRE(parse_cli_json(out).at("status").at("code").get<std::string>() == "FileNotFound");
+
+    REQUIRE(invoke_cli({"openocean_cli", "validate", temp.path.string()}, out, err) != 0);
+    REQUIRE(parse_cli_json(out).at("status").at("code").get<std::string>() == "InvalidArgument");
+
+    REQUIRE(invoke_cli({"openocean_cli", "validate", bad_graph_path.string()}, out, err) != 0);
+    REQUIRE(parse_cli_json(out).at("status").at("code").get<std::string>() == "JsonSyntax");
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "validate",
+                        graph_path.string(),
+                        "--payload-schema",
+                        bad_schema_path.string()}, out, err) != 0);
+    REQUIRE(parse_cli_json(out).at("status").at("code").get<std::string>() == "ParseError");
+
+    REQUIRE(invoke_cli({"openocean_cli", "validate", large_graph_path.string()}, out, err) != 0);
+    REQUIRE(parse_cli_json(out).at("status").at("code").get<std::string>() == "ResourceExhausted");
+
+    auto directory_output = output_dir.string();
+    directory_output.push_back('\\');
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "report",
+                        snapshot_path.string(),
+                        "--html",
+                        directory_output}, out, err) != 0);
+    REQUIRE(parse_cli_json(out).at("status").at("code").get<std::string>() == "InvalidArgument");
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "report",
+                        snapshot_path.string(),
+                        "--html",
+                        (temp.path / "missing_parent" / "report.html").string()}, out, err) != 0);
+    REQUIRE(parse_cli_json(out).at("status").at("code").get<std::string>() == "FileNotFound");
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "report",
+                        snapshot_path.string(),
+                        "--html",
+                        (parent_file / "report.html").string()}, out, err) != 0);
+    REQUIRE(parse_cli_json(out).at("status").at("code").get<std::string>() == "InvalidArgument");
+}
+
+TEST_CASE("openocean_cli validate: compiles a graph through Runner",
+          "[unit][cli][m18][runner]") {
+    TempRoot temp;
+    const auto graph_path = temp.path / "graph.json";
+    write_text(graph_path, arithmetic_graph().to_json());
+
+    std::vector<std::filesystem::path> schema_paths;
+    write_schema_files(temp.path, arithmetic_schemas(), schema_paths);
+
+    std::vector<std::string> args = {"openocean_cli", "validate", graph_path.string()};
+    auto extra = schema_args(schema_paths);
+    args.insert(args.end(), extra.begin(), extra.end());
+
+    std::string out;
+    std::string err;
+    REQUIRE(invoke_cli(args, out, err) == 0);
+    REQUIRE(err.empty());
+
+    const auto json = parse_cli_json(out);
+    REQUIRE(json.at("ok").get<bool>());
+    REQUIRE(json.at("stage").get<std::string>() == "complete");
+    REQUIRE(json.at("status").get<std::string>() == "succeeded");
+    REQUIRE(json.at("plan").at("node_count").get<std::size_t>() == 2);
+}
+
+TEST_CASE("openocean_cli validate: invalid graph emits compiler diagnostics",
+          "[unit][cli][m18][defensive]") {
+    TempRoot temp;
+    auto graph = arithmetic_graph();
+    graph.edges[0].to_node_id = "missing";
+    const auto graph_path = temp.path / "bad_graph.json";
+    write_text(graph_path, graph.to_json());
+
+    std::string out;
+    std::string err;
+    REQUIRE(invoke_cli({"openocean_cli", "validate", graph_path.string()}, out, err) != 0);
+
+    const auto json = parse_cli_json(out);
+    REQUIRE_FALSE(json.at("ok").get<bool>());
+    REQUIRE(json.at("diagnostics").dump().find("OO-BLUEPRINT-EDGE-004") != std::string::npos);
+}
+
+TEST_CASE("openocean_cli run and report: writes snapshot and offline HTML",
+          "[unit][cli][m18][runner][report]") {
+    TempRoot temp;
+    const auto graph_path = temp.path / "graph.json";
+    const auto snapshot_path = temp.path / "snapshot.json";
+    const auto cache_root = temp.path / "cache";
+    const auto html_path = temp.path / "report.html";
+    write_text(graph_path, arithmetic_graph().to_json());
+
+    std::string out;
+    std::string err;
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "run",
+                        graph_path.string(),
+                        "--snapshot",
+                        snapshot_path.string(),
+                        "--cache-root",
+                        cache_root.string(),
+                        "--run-id",
+                        "cli-run-1",
+                        "--workflow-name",
+                        "CLI explicit workflow",
+                        "--enable-example-executors"}, out, err) == 0);
+    REQUIRE(err.empty());
+
+    auto run_json = parse_cli_json(out);
+    REQUIRE(run_json.at("ok").get<bool>());
+    REQUIRE(std::filesystem::is_regular_file(snapshot_path));
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    REQUIRE(snapshot.ok());
+    REQUIRE(snapshot.value().metadata.run_id == "cli-run-1");
+    REQUIRE(snapshot.value().metadata.workflow_name == "CLI explicit workflow");
+
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "report",
+                        snapshot_path.string(),
+                        "--html",
+                        html_path.string()}, out, err) == 0);
+    REQUIRE(err.empty());
+    REQUIRE(std::filesystem::is_regular_file(html_path));
+
+    std::ifstream html_file(html_path, std::ios::binary);
+    REQUIRE(html_file.is_open());
+    std::stringstream html_buffer;
+    html_buffer << html_file.rdbuf();
+    const auto html = html_buffer.str();
+    REQUIRE(html.find("cli-run-1") != std::string::npos);
+    REQUIRE(html.find("OpenOcean RunSnapshot Report") != std::string::npos);
+}
+
+TEST_CASE("openocean_cli run: workflow name falls back to graph id when metadata is unnamed",
+          "[unit][cli][m18][runner]") {
+    TempRoot temp;
+    auto graph = arithmetic_graph();
+    graph.metadata.name.clear();
+    const auto graph_path = temp.path / "graph_without_name.json";
+    const auto snapshot_path = temp.path / "snapshot_without_name.json";
+    write_text(graph_path, graph.to_json());
+
+    std::string out;
+    std::string err;
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "run",
+                        graph_path.string(),
+                        "--snapshot",
+                        snapshot_path.string(),
+                        "--enable-example-executors"}, out, err) == 0);
+    REQUIRE(err.empty());
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    REQUIRE(snapshot.ok());
+    REQUIRE(snapshot.value().metadata.workflow_name == "cli_arithmetic_graph");
+
+    graph.id.clear();
+    const auto invalid_graph_path = temp.path / "graph_without_id_or_name.json";
+    write_text(invalid_graph_path, graph.to_json());
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "validate",
+                        invalid_graph_path.string()}, out, err) != 0);
+    REQUIRE(parse_cli_json(out).at("ok").get<bool>() == false);
+}
+
+TEST_CASE("openocean_cli run: unknown executors fail without fake success",
+          "[unit][cli][m18][defensive]") {
+    TempRoot temp;
+    const auto graph_path = temp.path / "graph.json";
+    const auto snapshot_path = temp.path / "snapshot.json";
+    write_text(graph_path, arithmetic_graph().to_json());
+
+    std::string out;
+    std::string err;
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "run",
+                        graph_path.string(),
+                        "--snapshot",
+                        snapshot_path.string()}, out, err) != 0);
+
+    const auto json = parse_cli_json(out);
+    REQUIRE_FALSE(json.at("ok").get<bool>());
+    REQUIRE(json.at("stage").get<std::string>() == "runtime");
+    REQUIRE(json.at("diagnostics").dump().find("OO-RUNTIME-EXECUTOR-001") != std::string::npos);
+}
+
+TEST_CASE("openocean_cli run: M16 edge mapping reaches RunSnapshot provenance",
+          "[unit][cli][m18][m16][provenance]") {
+    TempRoot temp;
+    const auto graph_path = temp.path / "mapping_graph.json";
+    const auto snapshot_path = temp.path / "mapping_snapshot.json";
+    write_text(graph_path, mapping_graph().to_json());
+
+    std::string out;
+    std::string err;
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "run",
+                        graph_path.string(),
+                        "--snapshot",
+                        snapshot_path.string(),
+                        "--enable-example-executors"}, out, err) == 0);
+    REQUIRE(err.empty());
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    REQUIRE(snapshot.ok());
+    const auto* consumer = find_node(snapshot.value(), "consumer");
+    REQUIRE(consumer != nullptr);
+    REQUIRE(consumer->attributes.at("connection.e_payload.resolution") == "declarative_mapping");
+    REQUIRE(consumer->attributes.at("connection.e_payload.materialized") == "true");
+    REQUIRE(consumer->attributes.at("connection.e_payload.field_bindings.0.mapping.0.kind") == "select");
+    REQUIRE(consumer->attributes.at("connection.e_payload.field_bindings.0.mapping.1.kind") == "scale");
+}
+
+TEST_CASE("openocean_cli report: bad snapshot returns structured failure",
+          "[unit][cli][m18][report][defensive]") {
+    TempRoot temp;
+    const auto bad_snapshot = temp.path / "bad_snapshot.json";
+    const auto html_path = temp.path / "report.html";
+    write_text(bad_snapshot, "{not-json");
+
+    std::string out;
+    std::string err;
+    REQUIRE(invoke_cli({"openocean_cli",
+                        "report",
+                        bad_snapshot.string(),
+                        "--html",
+                        html_path.string()}, out, err) != 0);
+
+    const auto json = parse_cli_json(out);
+    REQUIRE_FALSE(json.at("ok").get<bool>());
+    REQUIRE(err.find("RunSnapshot") != std::string::npos);
+    REQUIRE_FALSE(std::filesystem::exists(html_path));
+}
