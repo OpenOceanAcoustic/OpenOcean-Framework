@@ -418,6 +418,99 @@ TEST_CASE("GraphCompiler: writes M13 declarative field binding into ExecutionPla
     REQUIRE(round_trip == *result.plan);
 }
 
+TEST_CASE("GraphCompiler: writes M16 edge field bindings into ExecutionPlan",
+          "[unit][compiler][m16]") {
+    GraphCompiler compiler;
+    auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+                                       "vendor.detector.input.v1");
+    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+
+    contracts::FieldBinding samples;
+    samples.target_field = "pressure_samples";
+    samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+    samples.mapping.operations.push_back(contracts::MappingOperation{
+        .kind = contracts::MappingOperationKind::kSelect,
+        .argument = "receiver_index=0",
+    });
+
+    contracts::FieldBinding sample_rate;
+    sample_rate.target_field = "sample_rate_hz";
+    sample_rate.source = contracts::BindingSource::fixed_value("48000");
+
+    graph.edges[0].field_bindings = {samples, sample_rate};
+
+    auto result = compiler.compile(graph, options);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.connections.size() == 1);
+    REQUIRE(result.connections[0].resolution == PlanConnectionResolution::kDeclarativeMapping);
+    REQUIRE(result.plan.has_value());
+    const auto& connection = result.plan->edges[0].connection;
+    REQUIRE(connection.resolution == PlanConnectionResolution::kDeclarativeMapping);
+    REQUIRE(connection.field_bindings.size() == 2);
+    REQUIRE(connection.field_bindings[0].target_field == "pressure_samples");
+    REQUIRE(connection.field_bindings[1].source.type == contracts::BindingSourceType::kFixedValue);
+}
+
+TEST_CASE("GraphCompiler: rejects M16 mapping declared on edge and CompileOptions",
+          "[unit][compiler][m16][defensive]") {
+    GraphCompiler compiler;
+    auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+                                       "vendor.detector.input.v1");
+    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+
+    contracts::FieldBinding samples;
+    samples.target_field = "pressure_samples";
+    samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+    graph.edges[0].field_bindings.push_back(samples);
+
+    CompileFieldBindingSpec spec;
+    spec.edge_id = "e_payload";
+    spec.binding = samples;
+    options.field_bindings.push_back(std::move(spec));
+
+    auto result = compiler.compile(graph, options);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(has_code(result, "OO-COMPILER-MAPPING-001"));
+}
+
+TEST_CASE("GraphCompiler: rejects deferred M16 mapping operations from edge bindings",
+          "[unit][compiler][m16][defensive]") {
+    const std::vector<contracts::MappingOperationKind> deferred = {
+        contracts::MappingOperationKind::kUnitConvert,
+        contracts::MappingOperationKind::kSlice,
+        contracts::MappingOperationKind::kReshape,
+        contracts::MappingOperationKind::kMerge,
+        contracts::MappingOperationKind::kSplit,
+    };
+
+    for (const auto kind : deferred) {
+        GraphCompiler compiler;
+        auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+                                           "vendor.detector.input.v1");
+        auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+
+        contracts::FieldBinding samples;
+        samples.target_field = "pressure_samples";
+        samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+        samples.mapping.operations.push_back(contracts::MappingOperation{
+            .kind = kind,
+            .argument = "deferred",
+        });
+
+        contracts::FieldBinding sample_rate;
+        sample_rate.target_field = "sample_rate_hz";
+        sample_rate.source = contracts::BindingSource::fixed_value("48000");
+        graph.edges[0].field_bindings = {samples, sample_rate};
+
+        auto result = compiler.compile(graph, options);
+
+        REQUIRE_FALSE(result.ok());
+        REQUIRE(has_code(result, "OO-CONTRACT-MAPPING-002"));
+    }
+}
+
 TEST_CASE("GraphCompiler: writes M13 adapter choice into ExecutionPlan",
           "[unit][compiler][m13]") {
     GraphCompiler compiler;

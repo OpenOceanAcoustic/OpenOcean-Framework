@@ -217,6 +217,13 @@ parameters, runtime context, or adapter output. Binding and mapping choices
 must be compiled into ExecutionPlan, included in cache keys where relevant,
 and recorded in RunSnapshot.
 
+YAML is an authoring format only: plugin manifests, human-editable config, and
+graph drafts may use YAML when it improves readability. Runtime payloads,
+cache fingerprints, RunSnapshot provenance, artifact descriptors, and compiled
+ExecutionPlan semantics must continue to use typed structs and JSON semantic
+objects. Do not treat YAML text order or YAML-specific syntax as runtime,
+cache, or snapshot truth.
+
 Adapters are first-class modules, not hidden code paths. Official, community,
 and vendor adapters must use the same `AdapterManifest`, registry, validation,
 execution, cache, diagnostic, and RunSnapshot rules. Core must not contain

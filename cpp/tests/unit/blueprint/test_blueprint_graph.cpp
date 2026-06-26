@@ -144,6 +144,30 @@ TEST_CASE("BlueprintGraph: GraphSerializer round-trip preserves SDK and UI refer
     REQUIRE(parsed.metadata.ui.at("layout") == "react_flow");
 }
 
+TEST_CASE("BlueprintGraph: edge field bindings round-trip for editor-authored mapping",
+          "[unit][blueprint][m16]") {
+    auto graph = sonar_mock_graph();
+    REQUIRE_FALSE(graph.edges.empty());
+
+    openocean::contracts::FieldBinding binding;
+    binding.target_field = "pressure_samples";
+    binding.source = openocean::contracts::BindingSource::upstream_field(
+        "ray_propagation", "pressure_grid");
+    binding.mapping.operations.push_back(openocean::contracts::MappingOperation{
+        .kind = openocean::contracts::MappingOperationKind::kSelect,
+        .argument = "receiver.0",
+    });
+    graph.edges[0].field_bindings.push_back(binding);
+
+    auto parsed = GraphSerializer::from_json(GraphSerializer::to_json(graph));
+
+    REQUIRE(parsed == graph);
+    REQUIRE(parsed.edges[0].field_bindings.size() == 1);
+    REQUIRE(parsed.edges[0].field_bindings[0].target_field == "pressure_samples");
+    REQUIRE(parsed.edges[0].field_bindings[0].mapping.operations[0].kind ==
+            openocean::contracts::MappingOperationKind::kSelect);
+}
+
 TEST_CASE("BlueprintGraph: control spec round-trip preserves UE5-like control semantics",
           "[unit][blueprint][control]") {
     auto graph = sonar_mock_graph();

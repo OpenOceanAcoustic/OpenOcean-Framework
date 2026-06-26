@@ -475,6 +475,104 @@ contracts::FieldBinding fixed_binding(std::string target_field,
     return binding;
 }
 
+contracts::FieldSchema payload_field(std::string id,
+                                     contracts::PayloadValueType type,
+                                     bool required = true) {
+    contracts::FieldSchema field;
+    field.id = std::move(id);
+    field.type = type;
+    field.required = required;
+    return field;
+}
+
+contracts::PayloadSchema payload_schema(std::string schema_id,
+                                        std::vector<contracts::FieldSchema> fields) {
+    contracts::PayloadSchema schema;
+    schema.schema_id = std::move(schema_id);
+    schema.schema_version = "1.0.0";
+    schema.fields = std::move(fields);
+    return schema;
+}
+
+contracts::PayloadSchema m16_source_payload_schema() {
+    return payload_schema("vendor.source.v1", {
+        payload_field("receiver", contracts::PayloadValueType::kJson),
+        payload_field("value", contracts::PayloadValueType::kFloat64, false),
+    });
+}
+
+contracts::PayloadSchema m16_consumer_payload_schema() {
+    return payload_schema("vendor.consumer.v1", {
+        payload_field("selected_channel", contracts::PayloadValueType::kFloat64),
+        payload_field("fallback_threshold", contracts::PayloadValueType::kFloat64),
+        payload_field("scaled_channels", contracts::PayloadValueType::kArrayFloat64),
+        payload_field("receiver_name", contracts::PayloadValueType::kString),
+        payload_field("fixed_label", contracts::PayloadValueType::kString),
+    });
+}
+
+ExecutionPlan m16_graph_compiled_mapping_plan(std::string selected_channel_scale = "2.0") {
+    blueprint::Graph graph;
+    graph.id = "graph-m16-edge-mapping";
+    graph.metadata.name = "M16 edge mapping E2E";
+    graph.metadata.version = 1;
+
+    auto producer = graph_node("producer", "PayloadProducer");
+    producer.outputs.push_back(graph_output_pin("out", "vendor.source.v1", "m13.source"));
+
+    auto consumer = graph_node("consumer", "PayloadConsumer");
+    consumer.inputs.push_back(graph_input_pin("in", "vendor.consumer.v1", "m13.consumer"));
+    consumer.outputs.push_back(graph_output_pin("out",
+                                                "vendor.consumer.output.v1",
+                                                "m13.consumer.output"));
+
+    auto edge = graph_edge("e_payload", "producer", "out", "consumer", "in");
+    edge.field_bindings = {
+        upstream_binding("selected_channel",
+                         "receiver.channels",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kSelect, "1"),
+                             mapping_op(contracts::MappingOperationKind::kScale,
+                                        std::move(selected_channel_scale)),
+                             mapping_op(contracts::MappingOperationKind::kOffset, "1.0"),
+                         }),
+        upstream_binding("fallback_threshold",
+                         "receiver.missing_threshold",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kDefaultValue, "12.5"),
+                         }),
+        upstream_binding("scaled_channels",
+                         "receiver.channels",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kScale, "0.5"),
+                         }),
+        upstream_binding("receiver_name",
+                         "receiver.metadata",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kSelect, "name"),
+                         }),
+        fixed_binding("fixed_label", "\"static\""),
+    };
+
+    REQUIRE(graph.add_node(std::move(producer)));
+    REQUIRE(graph.add_node(std::move(consumer)));
+    REQUIRE(graph.add_edge(std::move(edge)));
+
+    CompileOptions options;
+    options.require_registered_pin_types = false;
+    options.enforce_payload_contracts = true;
+    options.payload_schemas = {m16_source_payload_schema(), m16_consumer_payload_schema()};
+
+    GraphCompiler compiler;
+    auto result = compiler.compile(graph, options);
+    REQUIRE(result.ok());
+    REQUIRE(result.plan.has_value());
+    REQUIRE(result.plan->edges.size() == 1);
+    REQUIRE(result.plan->edges[0].connection.resolution ==
+            PlanConnectionResolution::kDeclarativeMapping);
+    return std::move(*result.plan);
+}
+
 ExecutionPlan m16_declarative_mapping_plan(std::vector<contracts::FieldBinding> bindings) {
     auto plan = m13_contract_plan(PlanConnectionResolution::kDeclarativeMapping);
     plan.id = "plan-m16-runtime-mapping";
@@ -493,7 +591,8 @@ struct M16MappingRun {
 
 M16MappingRun run_m16_mapping_plan(ExecutionPlan plan,
                                    const nlohmann::json& source_payload,
-                                   cache::FileCacheStore* cache_store = nullptr) {
+                                   cache::FileCacheStore* cache_store = nullptr,
+                                   std::filesystem::path snapshot_path = {}) {
     M16MappingRun run;
     DAGExecutor executor;
     NodeExecutorRegistry registry;
@@ -519,6 +618,9 @@ M16MappingRun run_m16_mapping_plan(ExecutionPlan plan,
     RunContext ctx("run-" + plan.id, "m16-runtime-mapping");
     if (cache_store != nullptr) {
         ctx.set_cache_store(cache_store);
+    }
+    if (!snapshot_path.empty()) {
+        ctx.set_run_snapshot_path(std::move(snapshot_path));
     }
     run.result = executor.execute(plan, ctx);
     run.diagnostics = ctx.diagnostic_sink().collect_all();
@@ -1161,6 +1263,61 @@ TEST_CASE("DAGExecutor: M16 declarative mapping materializes select defaults and
     REQUIRE(run.consumer_input.at("receiver_name").get<std::string>() == "rx-a");
     REQUIRE(run.consumer_input.at("fixed_label").get<std::string>() == "static");
     REQUIRE(run.diagnostics.empty());
+}
+
+TEST_CASE("DAGExecutor: M16 edge mapping runs from Blueprint Graph through snapshot and cache",
+          "[runtime][unit][m16][compiler][snapshot][cache]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    const auto snapshot_path = temp.path / "m16_edge_mapping_snapshot.json";
+    const nlohmann::json source_payload = {
+        {"receiver", {
+            {"channels", nlohmann::json::array({10.0, 20.0})},
+            {"metadata", {{"name", "rx-a"}}},
+        }},
+    };
+
+    auto run = run_m16_mapping_plan(m16_graph_compiled_mapping_plan("2.0"),
+                                    source_payload,
+                                    &store,
+                                    snapshot_path);
+
+    REQUIRE(run.result.all_succeeded);
+    REQUIRE(run.consumer_ran);
+    REQUIRE(run.consumer_input.at("selected_channel").get<double>() == 41.0);
+    REQUIRE(run.consumer_input.at("fallback_threshold").get<double>() == 12.5);
+    REQUIRE(run.consumer_input.at("scaled_channels").at(0).get<double>() == 5.0);
+    REQUIRE(run.consumer_input.at("scaled_channels").at(1).get<double>() == 10.0);
+    REQUIRE(run.consumer_input.at("receiver_name").get<std::string>() == "rx-a");
+    REQUIRE(run.consumer_input.at("fixed_label").get<std::string>() == "static");
+    REQUIRE_FALSE(run.consumer_cache_key.empty());
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    const auto snapshot = std::move(read).value();
+    const auto node_it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const auto& record) {
+        return record.node_id == "consumer";
+    });
+    REQUIRE(node_it != snapshot.nodes.end());
+    REQUIRE(node_it->attributes.at("connection.e_payload.resolution") == "declarative_mapping");
+    REQUIRE(node_it->attributes.at("connection.e_payload.materialized") == "true");
+    REQUIRE(node_it->attributes.at("connection.e_payload.field_bindings.0.mapping.0.kind") == "select");
+    REQUIRE(node_it->attributes.at("connection.e_payload.field_bindings.0.mapping.0.argument") == "1");
+    REQUIRE(node_it->attributes.at("connection.e_payload.field_bindings.0.mapping.1.kind") == "scale");
+    REQUIRE(node_it->attributes.at("connection.e_payload.field_bindings.0.mapping.1.argument") == "2.0");
+
+    auto scale_1 = run_m16_mapping_plan(m16_graph_compiled_mapping_plan("1.0"),
+                                        source_payload,
+                                        &store);
+    auto scale_3 = run_m16_mapping_plan(m16_graph_compiled_mapping_plan("3.0"),
+                                        source_payload,
+                                        &store);
+    REQUIRE(scale_1.result.all_succeeded);
+    REQUIRE(scale_3.result.all_succeeded);
+    REQUIRE_FALSE(scale_1.consumer_cache_key.empty());
+    REQUIRE_FALSE(scale_3.consumer_cache_key.empty());
+    REQUIRE(scale_1.consumer_cache_key != scale_3.consumer_cache_key);
 }
 
 TEST_CASE("DAGExecutor: M16 declarative mapping records provenance for executed operations",

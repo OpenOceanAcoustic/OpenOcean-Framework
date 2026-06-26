@@ -2,11 +2,14 @@
 /// @file edge.hpp
 /// @brief Blueprint edge contract for data and execution flow.
 
+#include "openocean/contracts/field_binding.hpp"
+
 #include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace openocean {
 namespace blueprint {
@@ -26,6 +29,7 @@ struct Edge {
     std::string to_node_id;
     std::string to_pin_id;
     EdgeKind kind = EdgeKind::kData;
+    std::vector<contracts::FieldBinding> field_bindings;
 
     [[nodiscard]] bool operator==(const Edge& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const Edge& rhs) const noexcept { return !(*this == rhs); }

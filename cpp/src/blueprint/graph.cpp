@@ -349,7 +349,8 @@ bool Edge::operator==(const Edge& rhs) const noexcept {
            from_pin_id == rhs.from_pin_id &&
            to_node_id == rhs.to_node_id &&
            to_pin_id == rhs.to_pin_id &&
-           kind == rhs.kind;
+           kind == rhs.kind &&
+           field_bindings == rhs.field_bindings;
 }
 
 void to_json(nlohmann::json& j, const Edge& edge) {
@@ -361,6 +362,13 @@ void to_json(nlohmann::json& j, const Edge& edge) {
         {"to_pin_id", edge.to_pin_id},
         {"kind", std::string(to_string(edge.kind))},
     };
+    if (!edge.field_bindings.empty()) {
+        j["field_bindings"] = nlohmann::json::array();
+        for (const auto& binding : edge.field_bindings) {
+            auto binding_json = nlohmann::json::parse(binding.to_json(), nullptr, false);
+            if (!binding_json.is_discarded()) j["field_bindings"].push_back(std::move(binding_json));
+        }
+    }
 }
 
 void from_json(const nlohmann::json& j, Edge& edge) {
@@ -371,6 +379,13 @@ void from_json(const nlohmann::json& j, Edge& edge) {
     edge.to_node_id = j.value("to_node_id", "");
     edge.to_pin_id = j.value("to_pin_id", "");
     edge.kind = edge_kind_from_string(j.value("kind", "data"));
+    edge.field_bindings.clear();
+    if (auto it = j.find("field_bindings"); it != j.end() && it->is_array()) {
+        for (const auto& item : *it) {
+            auto binding = contracts::FieldBinding::from_json(item.dump());
+            if (binding.ok()) edge.field_bindings.push_back(std::move(binding).value());
+        }
+    }
 }
 
 bool GraphMetadata::operator==(const GraphMetadata& rhs) const noexcept {

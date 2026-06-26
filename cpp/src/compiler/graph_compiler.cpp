@@ -370,6 +370,13 @@ void validate_type_edges(const Graph& graph,
     return bindings;
 }
 
+[[nodiscard]] std::vector<contracts::FieldBinding> effective_field_bindings_for_edge(
+    const Edge& edge,
+    const std::vector<contracts::FieldBinding>& option_bindings) {
+    if (!edge.field_bindings.empty()) return edge.field_bindings;
+    return option_bindings;
+}
+
 void add_connection_error(CompileResult& result,
                           const Edge& edge,
                           std::string code,
@@ -528,7 +535,19 @@ void add_connection_error(CompileResult& result,
             continue;
         }
 
-        auto bindings = field_bindings_for_edge(options, edge.id);
+        auto option_bindings = field_bindings_for_edge(options, edge.id);
+        if (!edge.field_bindings.empty() && !option_bindings.empty()) {
+            add_connection_error(result,
+                                 edge,
+                                 "OO-COMPILER-MAPPING-001",
+                                 "field bindings are declared both on Blueprint edge and CompileOptions",
+                                 "edges." + edge.id + ".field_bindings",
+                                 "Keep mapping in the Blueprint edge for editor-authored graphs, or remove the CompileOptions fallback.");
+            result.connections.push_back(std::move(connection_result));
+            continue;
+        }
+
+        auto bindings = effective_field_bindings_for_edge(edge, option_bindings);
         if (!bindings.empty()) {
             if (!validate_mapping_bindings(edge, *target_schema, bindings, result)) {
                 result.connections.push_back(std::move(connection_result));
