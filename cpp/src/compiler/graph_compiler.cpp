@@ -113,8 +113,11 @@ void append_contract_diagnostics(CompileResult& result,
     plan_node.node_id = node.id;
     plan_node.manifest_node_id = node.manifest_node_id;
     plan_node.plugin_id = node.plugin_id;
+    plan_node.plugin_version = node.plugin_version;
+    plan_node.abi_version = node.abi_version;
     plan_node.contract_version = node.contract_version;
     plan_node.adapter_id = node.adapter_id;
+    plan_node.adapter_version = node.adapter_version;
     plan_node.dataset_mapping_id = node.dataset_mapping_id;
     plan_node.input_mode = node.input_mode;
     plan_node.streaming_mode = node.streaming_mode;
@@ -525,7 +528,9 @@ void add_connection_error(CompileResult& result,
 
         PlanConnectionContract connection;
         connection.upstream_schema_id = source_schema->schema_id;
+        connection.upstream_schema_version = source_schema->schema_version;
         connection.downstream_schema_id = target_schema->schema_id;
+        connection.downstream_schema_version = target_schema->schema_version;
 
         if (source_schema->schema_id == target_schema->schema_id) {
             connection.resolution = PlanConnectionResolution::kDirectBinding;

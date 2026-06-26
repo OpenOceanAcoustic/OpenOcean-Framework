@@ -43,7 +43,9 @@ enum class PlanConnectionResolution {
 struct PlanConnectionContract {
     PlanConnectionResolution resolution = PlanConnectionResolution::kUnknown;
     std::string upstream_schema_id;
+    std::string upstream_schema_version;
     std::string downstream_schema_id;
+    std::string downstream_schema_version;
     std::vector<contracts::FieldBinding> field_bindings;
     std::string adapter_id;
     std::string adapter_version;
@@ -58,8 +60,11 @@ struct PlanNode {
     std::string node_id;
     std::string manifest_node_id;
     std::string plugin_id;
+    std::string plugin_version;
+    std::string abi_version;
     std::uint32_t contract_version = 1;
     std::string adapter_id;
+    std::string adapter_version;
     std::string dataset_mapping_id;
     std::string input_mode;
     std::string streaming_mode;

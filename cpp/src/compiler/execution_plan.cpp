@@ -38,7 +38,9 @@ bool PlanPinContract::operator==(const PlanPinContract& rhs) const noexcept {
 bool PlanConnectionContract::operator==(const PlanConnectionContract& rhs) const noexcept {
     return resolution == rhs.resolution &&
            upstream_schema_id == rhs.upstream_schema_id &&
+           upstream_schema_version == rhs.upstream_schema_version &&
            downstream_schema_id == rhs.downstream_schema_id &&
+           downstream_schema_version == rhs.downstream_schema_version &&
            field_bindings == rhs.field_bindings &&
            adapter_id == rhs.adapter_id &&
            adapter_version == rhs.adapter_version &&
@@ -50,8 +52,11 @@ bool PlanNode::operator==(const PlanNode& rhs) const noexcept {
     return node_id == rhs.node_id &&
            manifest_node_id == rhs.manifest_node_id &&
            plugin_id == rhs.plugin_id &&
+           plugin_version == rhs.plugin_version &&
+           abi_version == rhs.abi_version &&
            contract_version == rhs.contract_version &&
            adapter_id == rhs.adapter_id &&
+           adapter_version == rhs.adapter_version &&
            dataset_mapping_id == rhs.dataset_mapping_id &&
            input_mode == rhs.input_mode &&
            streaming_mode == rhs.streaming_mode &&
@@ -125,7 +130,9 @@ void to_json(nlohmann::json& j, const PlanConnectionContract& connection) {
     j = nlohmann::json{
         {"resolution", std::string(to_string(connection.resolution))},
         {"upstream_schema_id", connection.upstream_schema_id},
+        {"upstream_schema_version", connection.upstream_schema_version},
         {"downstream_schema_id", connection.downstream_schema_id},
+        {"downstream_schema_version", connection.downstream_schema_version},
         {"adapter_lossy", connection.adapter_lossy},
         {"adapter_requires_confirmation", connection.adapter_requires_confirmation},
     };
@@ -144,7 +151,9 @@ void from_json(const nlohmann::json& j, PlanConnectionContract& connection) {
     if (!j.is_object()) return;
     connection.resolution = plan_connection_resolution_from_string(j.value("resolution", ""));
     connection.upstream_schema_id = j.value("upstream_schema_id", "");
+    connection.upstream_schema_version = j.value("upstream_schema_version", "");
     connection.downstream_schema_id = j.value("downstream_schema_id", "");
+    connection.downstream_schema_version = j.value("downstream_schema_version", "");
     connection.adapter_id = j.value("adapter_id", "");
     connection.adapter_version = j.value("adapter_version", "");
     connection.adapter_lossy = j.value("adapter_lossy", false);
@@ -163,11 +172,14 @@ void to_json(nlohmann::json& j, const PlanNode& node) {
         {"node_id", node.node_id},
         {"manifest_node_id", node.manifest_node_id},
         {"plugin_id", node.plugin_id},
+        {"plugin_version", node.plugin_version},
+        {"abi_version", node.abi_version},
         {"contract_version", node.contract_version},
         {"inputs", node.inputs},
         {"outputs", node.outputs},
     };
     if (!node.adapter_id.empty()) j["adapter_id"] = node.adapter_id;
+    if (!node.adapter_version.empty()) j["adapter_version"] = node.adapter_version;
     if (!node.dataset_mapping_id.empty()) j["dataset_mapping_id"] = node.dataset_mapping_id;
     if (!node.input_mode.empty()) j["input_mode"] = node.input_mode;
     if (!node.streaming_mode.empty()) j["streaming_mode"] = node.streaming_mode;
@@ -179,8 +191,11 @@ void from_json(const nlohmann::json& j, PlanNode& node) {
     node.node_id = j.value("node_id", "");
     node.manifest_node_id = j.value("manifest_node_id", "");
     node.plugin_id = j.value("plugin_id", "");
+    node.plugin_version = j.value("plugin_version", "");
+    node.abi_version = j.value("abi_version", "");
     node.contract_version = j.value("contract_version", 1U);
     node.adapter_id = j.value("adapter_id", "");
+    node.adapter_version = j.value("adapter_version", "");
     node.dataset_mapping_id = j.value("dataset_mapping_id", "");
     node.input_mode = j.value("input_mode", "");
     node.streaming_mode = j.value("streaming_mode", "");

@@ -229,8 +229,11 @@ bool Node::operator==(const Node& rhs) const noexcept {
            manifest_node_id == rhs.manifest_node_id &&
            display_name == rhs.display_name &&
            plugin_id == rhs.plugin_id &&
+           plugin_version == rhs.plugin_version &&
+           abi_version == rhs.abi_version &&
            contract_version == rhs.contract_version &&
            adapter_id == rhs.adapter_id &&
+           adapter_version == rhs.adapter_version &&
            dataset_mapping_id == rhs.dataset_mapping_id &&
            input_mode == rhs.input_mode &&
            streaming_mode == rhs.streaming_mode &&
@@ -301,7 +304,10 @@ void to_json(nlohmann::json& j, const Node& node) {
         {"outputs", node.outputs},
         {"metadata", node.metadata},
     };
+    if (!node.plugin_version.empty()) j["plugin_version"] = node.plugin_version;
+    if (!node.abi_version.empty()) j["abi_version"] = node.abi_version;
     if (!node.adapter_id.empty()) j["adapter_id"] = node.adapter_id;
+    if (!node.adapter_version.empty()) j["adapter_version"] = node.adapter_version;
     if (!node.dataset_mapping_id.empty()) j["dataset_mapping_id"] = node.dataset_mapping_id;
     if (!node.input_mode.empty()) j["input_mode"] = node.input_mode;
     if (!node.streaming_mode.empty()) j["streaming_mode"] = node.streaming_mode;
@@ -314,8 +320,11 @@ void from_json(const nlohmann::json& j, Node& node) {
     node.manifest_node_id = j.value("manifest_node_id", "");
     node.display_name = j.value("display_name", "");
     node.plugin_id = j.value("plugin_id", "");
+    node.plugin_version = j.value("plugin_version", "");
+    node.abi_version = j.value("abi_version", "");
     node.contract_version = j.value("contract_version", 1U);
     node.adapter_id = j.value("adapter_id", "");
+    node.adapter_version = j.value("adapter_version", "");
     node.dataset_mapping_id = j.value("dataset_mapping_id", "");
     node.input_mode = j.value("input_mode", "");
     node.streaming_mode = j.value("streaming_mode", "");

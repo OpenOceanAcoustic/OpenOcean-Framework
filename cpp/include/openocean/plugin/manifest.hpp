@@ -65,7 +65,13 @@ class PluginManifestRegistry {
 public:
     [[nodiscard]] ManifestValidationResult register_manifest(PluginManifest manifest);
     [[nodiscard]] const PluginManifest* find_manifest(std::string_view plugin_id) const noexcept;
+    [[nodiscard]] const PluginManifest* find_manifest(std::string_view plugin_id,
+                                                       std::string_view version) const noexcept;
+    [[nodiscard]] const PluginManifest* find_latest_manifest(std::string_view plugin_id) const noexcept;
     [[nodiscard]] const NodeManifest* find_node(std::string_view node_id) const noexcept;
+    [[nodiscard]] const NodeManifest* find_node(std::string_view plugin_id,
+                                                std::string_view version,
+                                                std::string_view node_id) const noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return manifests_.size(); }
     void clear() noexcept { manifests_.clear(); }
 

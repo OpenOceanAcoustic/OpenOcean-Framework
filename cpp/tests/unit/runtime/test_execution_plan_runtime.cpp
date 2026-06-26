@@ -8,6 +8,7 @@
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/report/html_report.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 
@@ -1318,6 +1319,60 @@ TEST_CASE("DAGExecutor: M16 edge mapping runs from Blueprint Graph through snaps
     REQUIRE_FALSE(scale_1.consumer_cache_key.empty());
     REQUIRE_FALSE(scale_3.consumer_cache_key.empty());
     REQUIRE(scale_1.consumer_cache_key != scale_3.consumer_cache_key);
+}
+
+TEST_CASE("DAGExecutor: M19 version locks participate in cache and RunSnapshot report",
+          "[runtime][unit][m19][cache][snapshot]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    const nlohmann::json source_payload = {
+        {"receiver", {
+            {"channels", nlohmann::json::array({10.0, 20.0})},
+            {"metadata", {{"name", "rx-a"}}},
+        }},
+    };
+
+    auto plan_v1 = m16_graph_compiled_mapping_plan("2.0");
+    for (auto& node : plan_v1.nodes) {
+        node.plugin_version = "1.0.0";
+        node.abi_version = "m19";
+        node.adapter_version = "1.0.0";
+    }
+    const auto snapshot_path = temp.path / "m19_version_lock_snapshot.json";
+    auto run_v1 = run_m16_mapping_plan(plan_v1, source_payload, &store, snapshot_path);
+    REQUIRE(run_v1.result.all_succeeded);
+    REQUIRE_FALSE(run_v1.consumer_cache_key.empty());
+
+    auto plan_v2 = plan_v1;
+    auto consumer_it = std::find_if(plan_v2.nodes.begin(), plan_v2.nodes.end(), [](const auto& node) {
+        return node.node_id == "consumer";
+    });
+    REQUIRE(consumer_it != plan_v2.nodes.end());
+    consumer_it->plugin_version = "1.1.0";
+
+    auto run_v2 = run_m16_mapping_plan(plan_v2, source_payload, &store);
+    REQUIRE(run_v2.result.all_succeeded);
+    REQUIRE_FALSE(run_v2.consumer_cache_key.empty());
+    REQUIRE(run_v1.consumer_cache_key != run_v2.consumer_cache_key);
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    const auto snapshot = std::move(read).value();
+    REQUIRE(snapshot.attributes.at("version_lock.node.count") == "2");
+
+    const auto node_it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const auto& record) {
+        return record.node_id == "consumer";
+    });
+    REQUIRE(node_it != snapshot.nodes.end());
+    REQUIRE(node_it->attributes.at("version_lock.plugin_version") == "1.0.0");
+    REQUIRE(node_it->attributes.at("version_lock.abi_version") == "m19");
+    REQUIRE(node_it->attributes.at("connection.e_payload.upstream_schema_version") == "1.0.0");
+    REQUIRE(node_it->attributes.at("connection.e_payload.downstream_schema_version") == "1.0.0");
+
+    const auto html = report::HtmlReportBuilder{}.render(snapshot);
+    REQUIRE(html.find("version_lock.plugin_version=1.0.0") != std::string::npos);
+    REQUIRE(html.find("connection.e_payload.upstream_schema_version=1.0.0") != std::string::npos);
 }
 
 TEST_CASE("DAGExecutor: M16 declarative mapping records provenance for executed operations",

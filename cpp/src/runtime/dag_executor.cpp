@@ -18,6 +18,7 @@
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/versioning/version_lock.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -210,25 +211,28 @@ provenance::NodeExecutionRecord& node_record_for_plan_node(
     if (node_it == snapshot.nodes.end()) {
         provenance::NodeExecutionRecord record;
         record.node_id = std::string(node_id);
-        if (const auto plan_it = std::find_if(plan.nodes.begin(), plan.nodes.end(),
-                                              [&](const auto& node) {
-                                                  return node.node_id == node_id;
-                                              });
-            plan_it != plan.nodes.end()) {
-            record.manifest_node_id = plan_it->manifest_node_id;
-            record.plugin_id = plan_it->plugin_id;
-            record.adapter_id = plan_it->adapter_id;
-            record.dataset_mapping_id = plan_it->dataset_mapping_id;
-            if (!plan_it->outputs.empty()) {
-                record.schema_id = plan_it->outputs.front().schema_id;
-                record.type_id = plan_it->outputs.front().type_id;
-            } else if (!plan_it->inputs.empty()) {
-                record.schema_id = plan_it->inputs.front().schema_id;
-                record.type_id = plan_it->inputs.front().type_id;
-            }
-        }
         snapshot.nodes.push_back(std::move(record));
         node_it = std::prev(snapshot.nodes.end());
+    }
+
+    if (const auto plan_it = std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                                          [&](const auto& node) {
+                                              return node.node_id == node_id;
+                                          });
+        plan_it != plan.nodes.end()) {
+        node_it->manifest_node_id = plan_it->manifest_node_id;
+        node_it->plugin_id = plan_it->plugin_id;
+        node_it->adapter_id = plan_it->adapter_id;
+        node_it->dataset_mapping_id = plan_it->dataset_mapping_id;
+        if (!plan_it->outputs.empty()) {
+            node_it->schema_id = plan_it->outputs.front().schema_id;
+            node_it->type_id = plan_it->outputs.front().type_id;
+        } else if (!plan_it->inputs.empty()) {
+            node_it->schema_id = plan_it->inputs.front().schema_id;
+            node_it->type_id = plan_it->inputs.front().type_id;
+        }
+        auto attrs = versioning::make_version_lock(*plan_it).to_snapshot_attributes("version_lock");
+        node_it->attributes.insert(attrs.begin(), attrs.end());
     }
     return *node_it;
 }
@@ -342,6 +346,8 @@ public:
             const auto status = plan_fingerprint.status();
             snapshot.attributes["plan_digest_error"] = status.message();
         }
+        auto lock_attrs = versioning::make_version_locks(plan_).to_snapshot_attributes("version_lock");
+        snapshot.attributes.insert(lock_attrs.begin(), lock_attrs.end());
         append_plan_control_attributes(plan_, snapshot);
         append_node_provenance_attributes(plan_, ctx_, snapshot);
         append_runtime_payload_digests(plan_, ctx_, snapshot);
@@ -553,7 +559,9 @@ void feed_runtime_connection_contract(cache::FingerprintBuilder& builder,
                                       const compiler::PlanConnectionContract& connection) {
     builder.feed_param(prefix + ".resolution", std::string(compiler::to_string(connection.resolution)));
     builder.feed_param(prefix + ".upstream_schema_id", connection.upstream_schema_id);
+    builder.feed_param(prefix + ".upstream_schema_version", connection.upstream_schema_version);
     builder.feed_param(prefix + ".downstream_schema_id", connection.downstream_schema_id);
+    builder.feed_param(prefix + ".downstream_schema_version", connection.downstream_schema_version);
     builder.feed_param(prefix + ".adapter_id", connection.adapter_id);
     builder.feed_param(prefix + ".adapter_version", connection.adapter_version);
     builder.feed_param(prefix + ".adapter_lossy", connection.adapter_lossy ? "true" : "false");
@@ -594,10 +602,14 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
     builder.feed_param("node.node_id", node.node_id);
     builder.feed_param("node.manifest_node_id", node.manifest_node_id);
     builder.feed_param("node.plugin_id", node.plugin_id);
+    builder.feed_param("node.plugin_version", node.plugin_version);
+    builder.feed_param("node.abi_version", node.abi_version);
     builder.feed_schema_version("node.contract." + node.manifest_node_id,
                                 static_cast<int>(node.contract_version));
     builder.feed_param("node.adapter_id", node.adapter_id);
+    builder.feed_param("node.adapter_version", node.adapter_version);
     builder.feed_param("node.dataset_mapping_id", node.dataset_mapping_id);
+    versioning::feed_version_lock(builder, "version_lock.node", versioning::make_version_lock(node));
     builder.feed_param("node.input_mode", node.input_mode);
     builder.feed_param("node.streaming_mode", node.streaming_mode);
     if (!node.control.empty()) {
@@ -1565,7 +1577,9 @@ std::map<std::string, std::string> connection_provenance_attributes(
     std::map<std::string, std::string> attrs;
     attrs[prefix + ".resolution"] = std::string(compiler::to_string(edge.connection.resolution));
     attrs[prefix + ".upstream_schema_id"] = edge.connection.upstream_schema_id;
+    attrs[prefix + ".upstream_schema_version"] = edge.connection.upstream_schema_version;
     attrs[prefix + ".downstream_schema_id"] = edge.connection.downstream_schema_id;
+    attrs[prefix + ".downstream_schema_version"] = edge.connection.downstream_schema_version;
     attrs[prefix + ".adapter_id"] = edge.connection.adapter_id;
     attrs[prefix + ".adapter_version"] = edge.connection.adapter_version;
     attrs[prefix + ".adapter_lossy"] = edge.connection.adapter_lossy ? "true" : "false";

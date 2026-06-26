@@ -59,8 +59,11 @@ struct Node {
     std::string manifest_node_id;
     std::string display_name;
     std::string plugin_id;
+    std::string plugin_version;
+    std::string abi_version;
     std::uint32_t contract_version = 1;
     std::string adapter_id;
+    std::string adapter_version;
     std::string dataset_mapping_id;
     std::string input_mode;
     std::string streaming_mode;

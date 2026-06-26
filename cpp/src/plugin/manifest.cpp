@@ -1,5 +1,6 @@
 #include "openocean/plugin/manifest.hpp"
 #include "openocean/io/yaml.hpp"
+#include "openocean/versioning/version_contract.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -117,6 +118,12 @@ std::vector<std::string> string_array(const nlohmann::json& j) {
         if (!value.empty()) values.push_back(std::move(value));
     }
     return values;
+}
+
+[[nodiscard]] bool version_less(std::string_view lhs, std::string_view rhs) noexcept {
+    auto compared = versioning::compare_semantic_versions(lhs, rhs);
+    if (compared.ok()) return compared.value() < 0;
+    return lhs < rhs;
 }
 
 }  // namespace
@@ -400,9 +407,11 @@ ManifestValidationResult PluginManifestValidator::validate(const PluginManifest&
 ManifestValidationResult PluginManifestRegistry::register_manifest(PluginManifest manifest) {
     auto validation = validator_.validate(manifest);
     if (!validation.ok()) return validation;
-    if (find_manifest(manifest.plugin_id) != nullptr) {
-        validation.add_error("OO-PLUGIN-REGISTRY-001", "plugin already registered: " + manifest.plugin_id,
-                             "plugin_id", "Use a unique plugin_id or clear the registry.");
+    if (find_manifest(manifest.plugin_id, manifest.version) != nullptr) {
+        validation.add_error("OO-PLUGIN-REGISTRY-001",
+                             "plugin version already registered: " + manifest.plugin_id + "@" + manifest.version,
+                             "plugin_id",
+                             "Register each plugin_id + version pair once, or clear the registry.");
         return validation;
     }
     manifests_.push_back(std::move(manifest));
@@ -410,17 +419,51 @@ ManifestValidationResult PluginManifestRegistry::register_manifest(PluginManifes
 }
 
 const PluginManifest* PluginManifestRegistry::find_manifest(std::string_view plugin_id) const noexcept {
+    return find_latest_manifest(plugin_id);
+}
+
+const PluginManifest* PluginManifestRegistry::find_manifest(std::string_view plugin_id,
+                                                            std::string_view version) const noexcept {
     auto it = std::find_if(manifests_.begin(), manifests_.end(), [&](const PluginManifest& manifest) {
-        return manifest.plugin_id == plugin_id;
+        return manifest.plugin_id == plugin_id && manifest.version == version;
     });
     return it == manifests_.end() ? nullptr : &(*it);
 }
 
-const NodeManifest* PluginManifestRegistry::find_node(std::string_view node_id) const noexcept {
+const PluginManifest* PluginManifestRegistry::find_latest_manifest(std::string_view plugin_id) const noexcept {
+    const PluginManifest* latest = nullptr;
     for (const auto& manifest : manifests_) {
-        if (const auto* node = manifest.find_node(node_id)) return node;
+        if (manifest.plugin_id != plugin_id) continue;
+        if (latest == nullptr || version_less(latest->version, manifest.version)) {
+            latest = &manifest;
+        }
+    }
+    return latest;
+}
+
+const NodeManifest* PluginManifestRegistry::find_node(std::string_view node_id) const noexcept {
+    std::vector<const PluginManifest*> manifests;
+    manifests.reserve(manifests_.size());
+    for (const auto& manifest : manifests_) {
+        manifests.push_back(&manifest);
+    }
+    std::sort(manifests.begin(), manifests.end(), [](const auto* lhs, const auto* rhs) {
+        if (lhs->plugin_id != rhs->plugin_id) return lhs->plugin_id < rhs->plugin_id;
+        return version_less(rhs->version, lhs->version);
+    });
+    for (const auto* manifest : manifests) {
+        if (const auto* node = manifest->find_node(node_id)) return node;
     }
     return nullptr;
+}
+
+const NodeManifest* PluginManifestRegistry::find_node(std::string_view plugin_id,
+                                                      std::string_view version,
+                                                      std::string_view node_id) const noexcept {
+    const auto* manifest = version.empty()
+        ? find_latest_manifest(plugin_id)
+        : find_manifest(plugin_id, version);
+    return manifest == nullptr ? nullptr : manifest->find_node(node_id);
 }
 
 }  // namespace plugin

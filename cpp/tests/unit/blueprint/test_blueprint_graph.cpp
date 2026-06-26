@@ -35,6 +35,8 @@ Node node(std::string id, std::string manifest_node_id) {
     n.manifest_node_id = std::move(manifest_node_id);
     n.display_name = n.manifest_node_id;
     n.plugin_id = "openocean.mock.sonar";
+    n.plugin_version = "1.0.0";
+    n.abi_version = "m19";
     n.metadata.position_x = 120.0;
     n.metadata.position_y = 80.0;
     return n;
@@ -141,6 +143,8 @@ TEST_CASE("BlueprintGraph: GraphSerializer round-trip preserves SDK and UI refer
     REQUIRE(parsed.find_node("manual_source")->adapter_id == "source_csv_adapter");
     REQUIRE(parsed.find_node("manual_source")->dataset_mapping_id == "source_csv_mapping_v1");
     REQUIRE(parsed.find_node("manual_source")->input_mode == "offline_file");
+    REQUIRE(parsed.find_node("manual_source")->plugin_version == "1.0.0");
+    REQUIRE(parsed.find_node("manual_source")->abi_version == "m19");
     REQUIRE(parsed.metadata.ui.at("layout") == "react_flow");
 }
 
