@@ -1,0 +1,85 @@
+#pragma once
+/// @file runner.hpp
+/// @brief Product-facing Runner API for compile + execute + cache + snapshot.
+
+#include "openocean/blueprint/graph.hpp"
+#include "openocean/compiler/execution_plan.hpp"
+#include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace openocean {
+namespace api {
+
+enum class RunnerStage {
+    kNone = 0,
+    kRequestValidation,
+    kCompile,
+    kRuntime,
+    kSnapshot,
+    kComplete,
+};
+
+enum class RunnerStatus {
+    kUnknown = 0,
+    kSucceeded,
+    kInvalidRequest,
+    kCompileFailed,
+    kRuntimeFailed,
+    kSnapshotFailed,
+};
+
+struct RunnerRequest {
+    blueprint::Graph graph;
+    compiler::CompileOptions compile_options;
+    std::string run_id;
+    std::string workflow_name;
+    std::filesystem::path cache_root;
+    std::filesystem::path snapshot_path;
+    const runtime::NodeExecutorRegistry* node_executors = nullptr;
+    const runtime::ContractAdapterExecutorRegistry* adapter_executors = nullptr;
+    const runtime::ControlRuntimeOptions* control_options = nullptr;
+    runtime::RunContext::EventSink event_sink;
+};
+
+struct RunnerResult {
+    RunnerStage stage = RunnerStage::kNone;
+    RunnerStatus status = RunnerStatus::kUnknown;
+    std::optional<compiler::ExecutionPlan> plan;
+    runtime::ExecutionResult execution;
+    std::vector<diagnostics::Diagnostic> diagnostics;
+    std::filesystem::path snapshot_path;
+    Status snapshot_status = Status::Ok();
+
+    [[nodiscard]] bool ok() const noexcept {
+        return status == RunnerStatus::kSucceeded;
+    }
+};
+
+class Runner {
+public:
+    Runner() = default;
+    explicit Runner(types::TypeRegistry registry);
+
+    [[nodiscard]] const types::TypeRegistry& type_registry() const noexcept;
+    void set_type_registry(types::TypeRegistry registry);
+
+    [[nodiscard]] RunnerResult compile(const RunnerRequest& request) const;
+    [[nodiscard]] RunnerResult run(const RunnerRequest& request) const;
+
+private:
+    compiler::GraphCompiler compiler_;
+};
+
+[[nodiscard]] std::string_view to_string(RunnerStage stage) noexcept;
+[[nodiscard]] std::string_view to_string(RunnerStatus status) noexcept;
+
+}  // namespace api
+}  // namespace openocean
+

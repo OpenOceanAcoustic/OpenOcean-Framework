@@ -1,0 +1,500 @@
+#include "openocean/api/runner.hpp"
+#include "openocean/contracts/field_binding.hpp"
+#include "openocean/contracts/payload_schema.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <system_error>
+#include <vector>
+
+using namespace openocean;
+using namespace openocean::api;
+
+namespace {
+
+struct TempRoot {
+    TempRoot() {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() /
+               ("openocean_runner_api_" + std::to_string(stamp));
+        std::filesystem::create_directories(path);
+    }
+
+    ~TempRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+
+    std::filesystem::path path;
+};
+
+blueprint::Pin graph_pin(std::string id,
+                         blueprint::PinDirection direction,
+                         std::string schema_id,
+                         std::string type_id) {
+    blueprint::Pin pin;
+    pin.id = std::move(id);
+    pin.display_name = pin.id;
+    pin.direction = direction;
+    pin.kind = blueprint::PinKind::kData;
+    pin.schema_id = std::move(schema_id);
+    pin.type_id = std::move(type_id);
+    return pin;
+}
+
+blueprint::Node graph_node(std::string id, std::string manifest_node_id) {
+    blueprint::Node node;
+    node.id = std::move(id);
+    node.manifest_node_id = std::move(manifest_node_id);
+    node.display_name = node.manifest_node_id;
+    node.plugin_id = "openocean.runner.test";
+    node.contract_version = 1;
+    return node;
+}
+
+blueprint::Edge graph_edge(std::string id,
+                           std::string from_node_id,
+                           std::string from_pin_id,
+                           std::string to_node_id,
+                           std::string to_pin_id) {
+    blueprint::Edge edge;
+    edge.id = std::move(id);
+    edge.from_node_id = std::move(from_node_id);
+    edge.from_pin_id = std::move(from_pin_id);
+    edge.to_node_id = std::move(to_node_id);
+    edge.to_pin_id = std::move(to_pin_id);
+    edge.kind = blueprint::EdgeKind::kData;
+    return edge;
+}
+
+contracts::FieldSchema field(std::string id,
+                             contracts::PayloadValueType type,
+                             bool required = true) {
+    contracts::FieldSchema schema;
+    schema.id = std::move(id);
+    schema.type = type;
+    schema.required = required;
+    return schema;
+}
+
+contracts::PayloadSchema payload_schema(std::string schema_id,
+                                        std::vector<contracts::FieldSchema> fields) {
+    contracts::PayloadSchema schema;
+    schema.schema_id = std::move(schema_id);
+    schema.schema_version = "1.0.0";
+    schema.fields = std::move(fields);
+    return schema;
+}
+
+contracts::PayloadSchema arithmetic_request_schema() {
+    return payload_schema("example.arithmetic.sum_request.v1", {
+        field("lhs", contracts::PayloadValueType::kInt64),
+        field("rhs", contracts::PayloadValueType::kInt64),
+    });
+}
+
+contracts::PayloadSchema arithmetic_result_schema() {
+    return payload_schema("example.arithmetic.sum_result.v1", {
+        field("sum", contracts::PayloadValueType::kInt64),
+    });
+}
+
+compiler::CompileOptions runner_compile_options(
+    std::vector<contracts::PayloadSchema> schemas = {}) {
+    compiler::CompileOptions options;
+    options.require_registered_pin_types = false;
+    options.require_external_input_adapters = false;
+    options.enforce_streaming_contracts = false;
+    options.enforce_domain_order = false;
+    options.enforce_payload_contracts = !schemas.empty();
+    options.payload_schemas = std::move(schemas);
+    return options;
+}
+
+blueprint::Graph arithmetic_graph() {
+    blueprint::Graph graph;
+    graph.id = "runner_arithmetic_graph";
+    graph.metadata.name = "Runner arithmetic graph";
+    graph.metadata.version = 1;
+
+    auto literal = graph_node("literal_pair", "ExampleLiteralPair");
+    literal.outputs.push_back(graph_pin("out",
+                                        blueprint::PinDirection::kOutput,
+                                        "example.arithmetic.sum_request.v1",
+                                        "example.arithmetic.SumRequest"));
+
+    auto adder = graph_node("adder", "ExampleAdder");
+    adder.inputs.push_back(graph_pin("in",
+                                     blueprint::PinDirection::kInput,
+                                     "example.arithmetic.sum_request.v1",
+                                     "example.arithmetic.SumRequest"));
+    adder.outputs.push_back(graph_pin("out",
+                                      blueprint::PinDirection::kOutput,
+                                      "example.arithmetic.sum_result.v1",
+                                      "example.arithmetic.SumResult"));
+
+    REQUIRE(graph.add_node(std::move(literal)));
+    REQUIRE(graph.add_node(std::move(adder)));
+    REQUIRE(graph.add_edge(graph_edge("e_request", "literal_pair", "out", "adder", "in")));
+    return graph;
+}
+
+runtime::RunContext::DataPayload json_payload(const nlohmann::json& json) {
+    const auto text = json.dump();
+    return runtime::RunContext::DataPayload(text.begin(), text.end());
+}
+
+std::string payload_text(const runtime::RunContext::DataPayload& payload) {
+    return std::string(payload.begin(), payload.end());
+}
+
+runtime::NodeExecutorRegistry arithmetic_registry(std::int64_t* observed_sum = nullptr) {
+    runtime::NodeExecutorRegistry registry;
+    const bool literal_registered = registry.register_executor(
+        "ExampleLiteralPair",
+        [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+        ctx.put_data(node.node_id,
+                     "out",
+                     "example.arithmetic.sum_request.v1",
+                     "example.arithmetic.SumRequest",
+                     json_payload({{"lhs", 1}, {"rhs", 1}}));
+    });
+    REQUIRE(literal_registered);
+
+    const bool adder_registered = registry.register_executor(
+        "ExampleAdder",
+        [observed_sum](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+        if (!ctx.has_data(node.node_id,
+                          "in",
+                          "example.arithmetic.sum_request.v1",
+                          "example.arithmetic.SumRequest")) {
+            throw std::runtime_error("missing arithmetic input");
+        }
+        const auto payload = ctx.get_data(node.node_id,
+                                          "in",
+                                          "example.arithmetic.sum_request.v1",
+                                          "example.arithmetic.SumRequest");
+        const auto request = nlohmann::json::parse(payload_text(payload));
+        const auto sum = request.at("lhs").get<std::int64_t>() +
+                         request.at("rhs").get<std::int64_t>();
+        if (observed_sum != nullptr) *observed_sum = sum;
+        ctx.put_data(node.node_id,
+                     "out",
+                     "example.arithmetic.sum_result.v1",
+                     "example.arithmetic.SumResult",
+                     json_payload({{"sum", sum}}));
+    });
+    REQUIRE(adder_registered);
+    return registry;
+}
+
+RunnerRequest arithmetic_request(const runtime::NodeExecutorRegistry* registry,
+                                 std::filesystem::path cache_root = {},
+                                 std::filesystem::path snapshot_path = {}) {
+    RunnerRequest request;
+    request.graph = arithmetic_graph();
+    request.compile_options = runner_compile_options({
+        arithmetic_request_schema(),
+        arithmetic_result_schema(),
+    });
+    request.run_id = "run-runner-arithmetic";
+    request.workflow_name = "runner-arithmetic";
+    request.cache_root = std::move(cache_root);
+    request.snapshot_path = std::move(snapshot_path);
+    request.node_executors = registry;
+    return request;
+}
+
+bool has_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
+              std::string_view code) {
+    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
+        return diagnostic.code == code;
+    });
+}
+
+contracts::MappingOperation mapping_op(contracts::MappingOperationKind kind,
+                                       std::string argument = {}) {
+    contracts::MappingOperation op;
+    op.kind = kind;
+    op.argument = std::move(argument);
+    return op;
+}
+
+contracts::FieldBinding upstream_binding(std::string target_field,
+                                         std::string source_field_path,
+                                         std::vector<contracts::MappingOperation> operations = {}) {
+    contracts::FieldBinding binding;
+    binding.target_field = std::move(target_field);
+    binding.source = contracts::BindingSource::upstream_field("producer", std::move(source_field_path));
+    binding.mapping.operations = std::move(operations);
+    return binding;
+}
+
+contracts::FieldBinding fixed_binding(std::string target_field, std::string value) {
+    contracts::FieldBinding binding;
+    binding.target_field = std::move(target_field);
+    binding.source = contracts::BindingSource::fixed_value(std::move(value));
+    return binding;
+}
+
+contracts::PayloadSchema mapping_source_schema() {
+    return payload_schema("vendor.source.v1", {
+        field("receiver", contracts::PayloadValueType::kJson),
+    });
+}
+
+contracts::PayloadSchema mapping_consumer_schema() {
+    return payload_schema("vendor.consumer.v1", {
+        field("selected_channel", contracts::PayloadValueType::kFloat64),
+        field("fallback_threshold", contracts::PayloadValueType::kFloat64),
+        field("fixed_label", contracts::PayloadValueType::kString),
+    });
+}
+
+blueprint::Graph mapping_graph() {
+    blueprint::Graph graph;
+    graph.id = "runner_m16_mapping_graph";
+    graph.metadata.name = "Runner M16 mapping graph";
+    graph.metadata.version = 1;
+
+    auto producer = graph_node("producer", "PayloadProducer");
+    producer.outputs.push_back(graph_pin("out",
+                                         blueprint::PinDirection::kOutput,
+                                         "vendor.source.v1",
+                                         "m13.source"));
+
+    auto consumer = graph_node("consumer", "PayloadConsumer");
+    consumer.inputs.push_back(graph_pin("in",
+                                        blueprint::PinDirection::kInput,
+                                        "vendor.consumer.v1",
+                                        "m13.consumer"));
+
+    auto edge = graph_edge("e_payload", "producer", "out", "consumer", "in");
+    edge.field_bindings = {
+        upstream_binding("selected_channel",
+                         "receiver.channels",
+                         {
+                             mapping_op(contracts::MappingOperationKind::kSelect, "1"),
+                             mapping_op(contracts::MappingOperationKind::kScale, "2.0"),
+                             mapping_op(contracts::MappingOperationKind::kOffset, "1.0"),
+                         }),
+        upstream_binding("fallback_threshold",
+                         "receiver.missing_threshold",
+                         {mapping_op(contracts::MappingOperationKind::kDefaultValue, "12.5")}),
+        fixed_binding("fixed_label", "\"static\""),
+    };
+
+    REQUIRE(graph.add_node(std::move(producer)));
+    REQUIRE(graph.add_node(std::move(consumer)));
+    REQUIRE(graph.add_edge(std::move(edge)));
+    return graph;
+}
+
+runtime::NodeExecutorRegistry mapping_registry(double* selected_channel = nullptr) {
+    runtime::NodeExecutorRegistry registry;
+    const bool producer_registered = registry.register_executor(
+        "PayloadProducer",
+        [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+        ctx.put_data(node.node_id,
+                     "out",
+                     "vendor.source.v1",
+                     "m13.source",
+                     json_payload({{"receiver", {{"channels", nlohmann::json::array({10.0, 20.0})}}}}));
+    });
+    REQUIRE(producer_registered);
+
+    const bool consumer_registered = registry.register_executor(
+        "PayloadConsumer",
+        [selected_channel](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+        if (!ctx.has_data(node.node_id, "in", "vendor.consumer.v1", "m13.consumer")) {
+            throw std::runtime_error("missing mapped payload");
+        }
+        const auto payload = ctx.get_data(node.node_id, "in", "vendor.consumer.v1", "m13.consumer");
+        const auto input = nlohmann::json::parse(payload_text(payload));
+        if (selected_channel != nullptr) {
+            *selected_channel = input.at("selected_channel").get<double>();
+        }
+        if (input.at("fallback_threshold").get<double>() != 12.5) {
+            throw std::runtime_error("unexpected fallback_threshold");
+        }
+        if (input.at("fixed_label").get<std::string>() != "static") {
+            throw std::runtime_error("unexpected fixed_label");
+        }
+    });
+    REQUIRE(consumer_registered);
+    return registry;
+}
+
+}  // namespace
+
+TEST_CASE("Runner API: default run request is rejected defensively", "[unit][runner][m17][defensive]") {
+    Runner runner;
+    const RunnerRequest request;
+
+    auto result = runner.run(request);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.stage == RunnerStage::kRequestValidation);
+    REQUIRE(result.status == RunnerStatus::kInvalidRequest);
+    REQUIRE(has_code(result.diagnostics, "OO-RUNNER-REQUEST-001"));
+    REQUIRE(has_code(result.diagnostics, "OO-RUNNER-REQUEST-002"));
+    REQUIRE(has_code(result.diagnostics, "OO-RUNNER-REQUEST-003"));
+}
+
+TEST_CASE("Runner API: compile facade returns ExecutionPlan for minimal payload graph",
+          "[unit][runner][m17]") {
+    Runner runner;
+    auto registry = arithmetic_registry();
+    auto request = arithmetic_request(&registry);
+
+    auto result = runner.compile(request);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.stage == RunnerStage::kComplete);
+    REQUIRE(result.status == RunnerStatus::kSucceeded);
+    REQUIRE(result.plan.has_value());
+    REQUIRE(result.plan->edges.size() == 1);
+    REQUIRE(result.plan->edges[0].connection.resolution ==
+            compiler::PlanConnectionResolution::kDirectBinding);
+}
+
+TEST_CASE("Runner API: compile failure does not execute Runtime",
+          "[unit][runner][m17][defensive]") {
+    Runner runner;
+    runtime::NodeExecutorRegistry registry;
+    bool executed = false;
+    REQUIRE(registry.register_executor("NeverRuns", [&](const compiler::PlanNode&,
+                                                        runtime::RunContext&) {
+        executed = true;
+    }));
+
+    RunnerRequest request;
+    request.graph = arithmetic_graph();
+    request.graph.edges[0].to_node_id = "missing_node";
+    request.compile_options = runner_compile_options();
+    request.run_id = "run-compile-failure";
+    request.workflow_name = "compile-failure";
+    request.node_executors = &registry;
+
+    auto result = runner.run(request);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.stage == RunnerStage::kCompile);
+    REQUIRE(result.status == RunnerStatus::kCompileFailed);
+    REQUIRE_FALSE(executed);
+}
+
+TEST_CASE("Runner API: run executes arithmetic payload graph end-to-end",
+          "[unit][runner][m17]") {
+    Runner runner;
+    std::int64_t observed_sum = 0;
+    auto registry = arithmetic_registry(&observed_sum);
+    auto request = arithmetic_request(&registry);
+
+    auto result = runner.run(request);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.stage == RunnerStage::kComplete);
+    REQUIRE(result.status == RunnerStatus::kSucceeded);
+    REQUIRE(result.execution.all_succeeded);
+    REQUIRE(observed_sum == 2);
+}
+
+TEST_CASE("Runner API: runtime executor failure is returned as runtime failure",
+          "[unit][runner][m17][defensive]") {
+    Runner runner;
+    runtime::NodeExecutorRegistry empty_registry;
+    auto request = arithmetic_request(&empty_registry);
+
+    auto result = runner.run(request);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.stage == RunnerStage::kRuntime);
+    REQUIRE(result.status == RunnerStatus::kRuntimeFailed);
+    REQUIRE_FALSE(result.execution.all_succeeded);
+    REQUIRE(has_code(result.diagnostics, "OO-RUNTIME-EXECUTOR-001"));
+}
+
+TEST_CASE("Runner API: snapshot write failure is separated from runtime success",
+          "[unit][runner][m17][provenance][defensive]") {
+    Runner runner;
+    TempRoot temp;
+    std::int64_t observed_sum = 0;
+    auto registry = arithmetic_registry(&observed_sum);
+    auto request = arithmetic_request(&registry,
+                                      {},
+                                      temp.path / "missing-parent" / "snapshot.json");
+
+    auto result = runner.run(request);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.stage == RunnerStage::kSnapshot);
+    REQUIRE(result.status == RunnerStatus::kSnapshotFailed);
+    REQUIRE(result.execution.all_succeeded);
+    REQUIRE(result.snapshot_status.is_error());
+    REQUIRE(observed_sum == 2);
+}
+
+TEST_CASE("Runner API: cache root participates in repeated product runs",
+          "[unit][runner][m17][cache]") {
+    Runner runner;
+    TempRoot temp;
+    auto registry = arithmetic_registry();
+    auto request = arithmetic_request(&registry, temp.path / "cache");
+
+    const auto first = runner.run(request);
+    const auto second = runner.run(request);
+
+    REQUIRE(first.ok());
+    REQUIRE(second.ok());
+    REQUIRE(first.execution.all_succeeded);
+    REQUIRE(second.execution.all_succeeded);
+    REQUIRE(second.execution.skipped_by_cache > 0);
+}
+
+TEST_CASE("Runner API: M16 edge mapping runs through product facade",
+          "[unit][runner][m17][m16]") {
+    Runner runner;
+    double selected_channel = 0.0;
+    auto registry = mapping_registry(&selected_channel);
+
+    RunnerRequest request;
+    request.graph = mapping_graph();
+    request.compile_options = runner_compile_options({
+        mapping_source_schema(),
+        mapping_consumer_schema(),
+    });
+    request.run_id = "run-runner-m16-mapping";
+    request.workflow_name = "runner-m16-mapping";
+    request.node_executors = &registry;
+
+    auto result = runner.run(request);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.plan.has_value());
+    REQUIRE(result.plan->edges[0].connection.resolution ==
+            compiler::PlanConnectionResolution::kDeclarativeMapping);
+    REQUIRE(result.execution.all_succeeded);
+    REQUIRE(selected_channel == 41.0);
+}
+
+TEST_CASE("Runner API: event sink exceptions do not escape product facade",
+          "[unit][runner][m17][defensive]") {
+    Runner runner;
+    auto registry = arithmetic_registry();
+    auto request = arithmetic_request(&registry);
+    request.event_sink = [](const runtime::ExecutionEvent&) {
+        throw std::runtime_error("event sink must be isolated");
+    };
+
+    auto result = runner.run(request);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.execution.all_succeeded);
+}
