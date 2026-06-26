@@ -129,3 +129,38 @@ Runner API 必须同时支持模块单独调用和完整工作流调用。
 - `cancelRun`：取消长任务、实时流或反演循环。
 
 API 不应要求调用方理解 Runtime 私有结构；UI、CLI、SDK 都应通过同一组契约对象交互。
+
+## 15. 2026-06-26 实施结果
+
+M17 Runner API 已在 `E:\phD_sysu\Framework\OpenOcean-Framework` 完成当前最小产品入口切片。
+
+已完成：
+
+- 新增 `openocean::api::Runner`。
+- 新增 `RunnerRequest`、`RunnerResult`、`RunnerStage`、`RunnerStatus`。
+- `Runner::compile()` 封装 `GraphCompiler`。
+- `Runner::run()` 封装 compile、`RunContext`、`DAGExecutor`、`FileCacheStore`、`RunSnapshot`。
+- request validation、compile failure、runtime failure、snapshot failure 分阶段返回。
+- Runner 支持 M16 edge mapping 经产品入口完整执行。
+- cache root 开启后可跨 Runner run 复用 Runtime cache。
+- event sink 异常由 RunContext 隔离，不击穿 Runner。
+
+验收结果：
+
+```powershell
+cmake --build --preset gcc-debug
+ctest --preset gcc-debug -R "test_runner_api|test_graph_compiler|test_execution_plan_runtime" --output-on-failure
+ctest --preset gcc-debug --output-on-failure
+git diff --check
+```
+
+当前结果：
+
+- M17 定向回归通过。
+- 全量 CTest 47/47 通过。
+- 代码仓库 `OpenOcean-Framework/main` 已推送到 GitHub，最新提交为 `dde6ce7 M17 feat: add product runner API`。
+
+后续约束：
+
+- M18 CLI 必须调用 Runner API，不私造 `GraphCompiler + DAGExecutor + RunContext`。
+- 报告读取必须以 RunSnapshot 为事实源，不读临时日志。
