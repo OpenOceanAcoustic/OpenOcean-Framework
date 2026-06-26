@@ -399,14 +399,16 @@ Adapter 和 mapping 不能让运行变慢到不可用。
 
 完成：
 
-- Runtime 显式执行 adapter。
-- Adapter 输入输出进入 cache key。
-- RunSnapshot 记录 adapter id/version/lossy/diagnostics。
-- ArtifactRef 写入 provenance。
+- Runtime 消费 `ExecutionPlan` 中的 `PlanEdge.connection`。
+- Runtime 支持 direct binding、最小安全 declarative mapping、adapter executor、rejected connection 四类路径。
+- Adapter 作为一等 Runtime executor 通过 registry 注册；官方与第三方 adapter 不走 Core 隐藏分支。
+- Connection contract、adapter id/version/lossy/confirmation、field binding/mapping facts、上游 payload 字节进入 runtime node cache key。
+- RunSnapshot 记录 connection resolution、schema、adapter id/version/lossy/diagnostics/materialization facts。
+- ArtifactRef 专用 lineage 仍留到插件编辑器/SDK 与 artifact transport 成熟后做细化，不阻塞 M13.4 当前 Runtime 契约闭环。
 
 ### M13.5 Plugin Editor / SDK Stub
 
-完成：
+待做：
 
 - 插件编辑器生成 schema、manifest、payload interface、validator、adapter skeleton。
 - C++ SDK stub。
@@ -439,13 +441,13 @@ Adapter 和 mapping 不能让运行变慢到不可用。
 
 ## 12. 下一步建议
 
-下一步先实现 M13.0：
+下一步进入 M13.5：
 
 ```text
-PayloadSchema + ArtifactRef + Role Contract
+Plugin Editor / SDK Stub
 ```
 
-这一步不触碰真实水声算法，只建立插件生态最小共同外壳。它完成后，再进入 Field Binding 和 Adapter Registry。
+这一步不触碰真实水声算法，只把 M13.0-M13.4 已经形成的 payload schema、adapter registry、compiler connection contract、runtime materialization 闭环包装成插件作者可用的 C++/Python/EXE SDK 与编辑器生成物。
 
 ## 13. 本次实施结果
 
@@ -478,11 +480,11 @@ PayloadSchema + ArtifactRef + Role Contract
 | F07 | Adapter Registry | 完成 |
 | F08 | Compiler Dry-run 契约结果 | 完成；GraphCompiler 严格模式已输出 direct/mapping/adapter/reject 并写入 ExecutionPlan |
 | F09 | Audit | 完成 trace/semantic 状态与 JSON round-trip |
-| F10 | RunSnapshot | 完成契约级 attributes；Runtime 自动写入留到 M13.4 |
+| F10 | RunSnapshot | 完成契约级 attributes；M13.4 已补 Runtime connection/adapter provenance；ArtifactRef 专用 lineage 待后续细化 |
 
 覆盖结论：
 
-- M13.0-M13.3 核心契约与编译器切片已完成：F01-F09 完整完成；F10 完成契约级 attributes，Runtime 自动写入留到 M13.4。
+- M13.0-M13.4 核心契约、编译器与 Runtime 契约闭环已完成：F01-F09 完整完成；F10 已补 Runtime connection/adapter provenance，ArtifactRef 专用 lineage 留到后续 artifact transport/SDK 切片。
 - 单元测试覆盖率口径为“新增 M13 contracts 公共 API 100% 行为覆盖”：所有新增类型均有 round-trip 或校验测试，所有核心拒绝路径均有诊断码断言。
 - 未使用 `lcov/genhtml` 生成行覆盖率 HTML；当前机器暂未安装这两个工具，本轮以 CTest 全量通过作为测试凭据。
 
@@ -509,4 +511,36 @@ ctest --test-dir E:\phD_sysu\Framework\OpenOcean-Framework\build\gcc-debug --out
 - 本轮没有实现真实 adapter 执行器、插件市场、插件编辑器 UI、Python Pydantic SDK stub、EXE 协议 runner。
 - 本轮没有把官方 adapter 写进 Core 的隐藏分支；adapter 继续作为独立模块通过 registry 暴露。
 - M13.3 已完成 GraphCompiler 与 ExecutionPlan 集成：binding、mapping、adapter choice 已编译进执行计划，并输出结构化诊断。
-- M13.4 应继续做 Runtime 集成：显式执行 adapter、写 Cache Key、RunSnapshot provenance、artifact lineage。
+- M13.4 已完成当前 Runtime 集成切片：显式执行 adapter、写 Cache Key、写 RunSnapshot connection/adapter provenance。artifact lineage 作为剩余 5% 留到后续 artifact transport/SDK 切片。
+
+## 14. M13.4 Runtime 集成实施结果
+
+实施日期：2026-06-21
+
+M13.4 已落地到 `E:\phD_sysu\Framework\OpenOcean-Framework` 的 runtime 层：
+
+- `DAGExecutor` 新增 `ContractAdapterExecutorRegistry`，按 `PlanEdge.connection.adapter_id` 注册和查找 adapter executor。
+- direct binding 会把上游 canonical payload materialize 到下游 canonical input。
+- declarative mapping 已实现 JSON object、`upstream_field`、`fixed_value`、`rename` 的最小安全子集；复杂物理转换继续要求显式 adapter。
+- adapter executor 输出必须匹配下游 schema/type，否则 runtime 拒绝并输出 `OO-RUNTIME-CONTRACT-*` 诊断。
+- runtime node cache key 纳入 connection contract、adapter 版本、mapping facts 与上游 payload 字节。
+- adapter 执行被放在 cache miss 后，缓存命中不会重复运行 adapter，并已由单元测试锁定。
+- RunSnapshot node attributes 记录 connection/adapter provenance。
+- 已新增最小插件 payload smoke test：`example.arithmetic.sum_request.v1` 输入 `{lhs:1,rhs:1}`，`ExampleAdder` 输出 `example.arithmetic.sum_result.v1` 的 `{sum:2}`，验证插件 schema、node payload contract、ExecutionPlan direct binding、Runtime 执行与 RunSnapshot 输出能连通。
+
+验证命令与结果：
+
+```powershell
+cmake --build E:\phD_sysu\Framework\OpenOcean-Framework\build\gcc-debug --target test_execution_plan_runtime -j 8
+ctest --test-dir E:\phD_sysu\Framework\OpenOcean-Framework\build\gcc-debug -R test_execution_plan_runtime --output-on-failure --timeout 30
+ctest --test-dir E:\phD_sysu\Framework\OpenOcean-Framework\build\gcc-debug -R "test_execution_plan_runtime|test_fingerprint|test_graph_compiler|test_payload_contracts|test_run_snapshot" --output-on-failure --timeout 30
+cmake --build E:\phD_sysu\Framework\OpenOcean-Framework\build\gcc-debug -j 8
+ctest --test-dir E:\phD_sysu\Framework\OpenOcean-Framework\build\gcc-debug --output-on-failure --timeout 30
+```
+
+当前结果：
+
+- `test_execution_plan_runtime`：1/1 passed。
+- M13/runtime 相关回归：5/5 passed。
+- 全量 build：passed。
+- 全量 CTest：44/44 passed。
