@@ -84,3 +84,23 @@ Agents must treat SDK Toolchain work as plugin infrastructure. It must not
 redefine the M20+N acoustic algorithm plan, must not invent a universal physical
 payload, and must not bypass Manifest, Schema, Adapter, Runner, VersionLock,
 Cache, or RunSnapshot contracts.
+
+## Post-M20 Process Pool Infrastructure Backfill
+
+Process Pool v1 is a post-M20 infrastructure backfill for M08/M09 process-based
+plugins, not M21 and not an acoustic algorithm module. It keeps process-level
+isolation as the safety boundary while reducing cold-start overhead for
+future Python, command, MATLAB, AI, and external model workers.
+
+```text
+future process executor
+  -> ProcessPoolManager
+  -> WorkerLease
+  -> PersistentProcessWorker
+  -> openocean.process_worker.v1 NDJSON stdio
+```
+
+Agents must treat this as opt-in process infrastructure. It is not yet wired
+into PythonWorker or CommandRuntime. Any future runtime integration must keep
+Runner, Manifest, Schema, PinType, Adapter, VersionLock, Cache, RunSnapshot,
+M19 generation, and M20 E2E regression gates intact.

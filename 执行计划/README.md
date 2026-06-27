@@ -6,6 +6,8 @@
 
 | 路径 | 内容 |
 | --- | --- |
+| `2026-06-27_ProcessPool_v1/` | Process Pool v1 基础设施回填，作为 M08/M09 进程型插件安全边界内的 opt-in 池化能力，不接入生产 Runtime |
+| `2026-06-27_SDK_Toolchain_v1/` | SDK Toolchain v1，明确 interface_bind、manifest/schema/stub 生成、.apkg 打包和 installer 注册链路 |
 | `2026-06-21_M13_PayloadSchema与Adapter一等模块实施方案/` | M13 后续实施方案，确立 Payload Schema、ArtifactRef、Field Binding、Adapter 一等模块、插件编辑器/SDK/市场治理玩法 |
 | `2026-06-20_M12.4_ControlFlowRuntime收口方案/` | M12.4 Control Flow Runtime 收口，补 If Runtime 分支执行、Optimizer 明确不支持诊断，并保持控制节点审计事实完整 |
 | `2026-06-20_M12.3_ControlFlowRuntime调度实施方案/` | M12.3 Control Flow Runtime 调度，让 ForEach/While/SubWorkflow 在正式 DAGExecutor 中执行受控子计划并记录迭代 provenance |
