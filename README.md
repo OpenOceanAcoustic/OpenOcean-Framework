@@ -1,67 +1,32 @@
-# OpenOcean 文档工作区
+﻿# OpenOcean Framework Docs
 
-本仓库保存 OpenOcean Framework 的产品、架构、评审、执行计划、代码评审、历史归档和 AI Agent 工作包文档。
+本仓库是 OpenOcean Framework 的文档事实源。2026-06-27 已完成一次口径重建：旧评审、旧执行计划、旧网页和旧 M00-M20 工作包已经压缩归档；当前任务应优先读取本页、AGENTS.md、当前/ 和当前 HTML。
 
-## 阅读顺序
+## 当前阅读顺序
 
-1. 先读本文件，确认文档地图。
-2. 让 agent 执行任务时，读 [AGENTS.md](AGENTS.md)。
-3. 了解当前 C++ First 主线时，读 [当前/智能体工作包/C++模块/README.md](当前/智能体工作包/C++模块/README.md)。
-4. 了解声纳方程领域主线时，读 [评审/2026-06-17_被动声纳方程工作流系统架构审计/README.md](评审/2026-06-17_被动声纳方程工作流系统架构审计/README.md)。
-5. 了解下一步数据契约重整时，读 [执行计划/2026-06-17_被动声纳方程数据契约重整计划/README.md](执行计划/2026-06-17_被动声纳方程数据契约重整计划/README.md)。
-6. 了解 2026-06-15 产品与架构评审结果时，读 [评审/2026-06-15_产品架构评审/README.md](评审/2026-06-15_产品架构评审/README.md)。
+1. AGENTS.md：长期思想钢印和 agent 执行约束。
+2. 当前/FRAMEWORK_CANONICAL_DESIGN.md：当前框架主线。
+3. 当前/CURRENT_M00_M20_ROADMAP.md：M00-M20 代码事实与状态。
+4. 当前/智能体工作包/C++模块/README.md：C++ 模块入口和每个模块的工作包。
+5. 当前/SDK_AND_PLUGIN_INFRASTRUCTURE.md：SDK、plugin builder、apkg、installer。
+6. 当前/PROCESS_PLUGIN_RUNTIME.md：Command/Python/Process Pool 进程级插件边界。
+7. 当前/M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md：水声核心算法后开发 backlog。
+8. 网页/current_framework_overview.html：给人类快速预览的页面。
 
 ## 目录职责
 
-| 目录或文件 | 用途 |
+| 路径 | 作用 |
 | --- | --- |
-| `当前/` | 当前有效的 Markdown 事实源 |
-| `当前/智能体工作包/C++模块/` | C++ First M00-M20 agent 可执行模块工作包 |
-| `评审/` | 按日期保存产品、架构、声纳方程领域、需求、工程流、里程碑和 SDK/插件评审 |
-| `执行计划/` | 按日期保存评审后的执行方案、任务队列、风险清单 |
-| `代码评审/` | 代码或文档评审记录 |
-| `归档/` | 原始文档、旧版本和迁移前材料 |
-| `网页/` | 给人看的 HTML 文档站 |
-| `index.html` | 根 HTML 入口页 |
+| 当前/ | 当前有效 Markdown 事实源。 |
+| 当前/智能体工作包/C++模块/ | M00-M20 当前 C++ 工作包。 |
+| 网页/ | 当前人类预览 HTML。 |
+| 归档/2026-06-27_历史文档压缩归档/ | 旧文档压缩包和 manifest。 |
+| index.html | 当前 HTML 入口页。 |
 
-## 当前结构
+## 归档规则
 
-```text
-.
-├── README.md
-├── AGENTS.md
-├── index.html
-├── 当前/
-│   └── 智能体工作包/
-│       └── C++模块/
-├── 评审/
-│   ├── 2026-06-15_产品架构评审/
-│   └── 2026-06-15_C++基础设施设计评审/
-├── 执行计划/
-│   └── 2026-06-15_评审后执行计划/
-├── 代码评审/
-│   └── 2026-06-15/
-├── 归档/
-│   ├── 2026-06-15_原始文档/
-│   └── 2026-06-15_旧执行方案/
-└── 网页/
-```
+归档中的文件只作为历史证据。除非用户明确要求追溯历史，否则 agent 不能把归档文件作为当前需求、当前路线图或当前验收标准。若归档内容与当前/ 或 AGENTS.md 冲突，以当前/ 和 AGENTS.md 为准。
 
-## Markdown 与 HTML 分工
+## 当前主线
 
-| 形态 | 面向对象 | 维护重点 |
-| --- | --- | --- |
-| `.md` | AI Agent、实现者、评审者 | 结构化任务、依赖、边界、验收标准、风险和决策 |
-| `.html` | 项目负责人、评审会、人类读者 | 阅读体验、导航、展示、跨页面浏览和阶段汇报 |
-
-整理规则：Markdown 是 agent 工作契约和事实源；HTML 是人类阅读界面。整理 Markdown 时不要删除 HTML；如果 Markdown 的核心内容变化影响对外阅读，应同步更新对应 HTML。
-
-## 命名规则
-
-- 顶层目录使用中文名。
-- 日期目录使用 `YYYY-MM-DD_中文主题`。
-- 当前主线放在 `当前/`。
-- 评审材料放在 `评审/YYYY-MM-DD_主题/`。
-- 执行计划放在 `执行计划/YYYY-MM-DD_主题/`。
-- 历史快照放在 `归档/YYYY-MM-DD_主题/`。
-- Agent 任务文档应包含目标、依赖、边界、可修改范围、测试要求、验收标准和人工评审点。
+OpenOcean 当前是通用 UE5 Blueprint-like 仿真框架，不是直接在 M00-M20 内冻结水声物理契约。水声 SL/TL/NL/Receiver/Signal Processing 等核心算法进入 M20+N，通过插件、payload schema、adapter、capability descriptor 和 SDK 接入。

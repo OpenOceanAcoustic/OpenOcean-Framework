@@ -1,82 +1,38 @@
-<!doctype 网页>
+﻿<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenOcean Docs</title>
+  <title>OpenOcean Framework Docs</title>
   <style>
-    body {
-      margin: 0;
-      background: #f6f8fb;
-      color: #1c2430;
-      font-family: "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
-      line-height: 1.7;
-    }
-    main {
-      max-width: 960px;
-      margin: 0 auto;
-      padding: 40px 24px;
-    }
-    h1 {
-      font-size: 34px;
-      margin: 0 0 12px;
-      letter-spacing: 0;
-    }
-    .lead {
-      margin: 0 0 28px;
-      color: #526071;
-    }
-    .card {
-      background: white;
-      border: 1px solid #d8dee8;
-      border-radius: 8px;
-      padding: 22px;
-      margin: 16px 0;
-    }
-    .card h2 {
-      margin-top: 0;
-    }
-    a {
-      color: #0f766e;
-      font-weight: 700;
-      text-decoration: none;
-    }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; color: #1b1f24; background: #f7f8fa; }
+    main { max-width: 980px; margin: 0 auto; padding: 48px 20px; }
+    h1 { font-size: 38px; margin: 0 0 12px; }
+    h2 { margin-top: 32px; }
+    a { color: #075985; }
+    .panel { background: #fff; border: 1px solid #d8dee4; border-radius: 8px; padding: 20px; margin: 16px 0; }
+    li { margin: 8px 0; }
+    code { background: #eef2f7; padding: 2px 5px; border-radius: 4px; }
   </style>
 </head>
 <body>
-  <main>
-    <h1>OpenOcean Docs</h1>
-    <p class="lead">Markdown 给 agent 和实现者使用，HTML 给人类阅读和评审使用。</p>
-
-    <section class="card">
-      <h2>当前 Agent 工作包</h2>
-      <p>C++ First M00-M20 当前主线，包含 agent 执行所需的目标、依赖、边界、验收标准和评审点。</p>
-      <a href="当前/智能体工作包/C++模块/README.md">打开 Markdown 工作包</a>
-    </section>
-
-    <section class="card">
-      <h2>2026-06-15 产品与架构评审</h2>
-      <p>产品、架构、需求、工程流、里程碑、SDK/插件/agent 评审与决策记录，保留 Markdown 和 HTML 双轨。</p>
-      <a href="评审/2026-06-15_产品架构评审/index.html">打开 HTML 评审页</a>
-    </section>
-
-    <section class="card">
-      <h2>2026-06-15 执行方案</h2>
-      <p>基于评审结果形成的下一步工作包、agent 队列、评审门禁和风险清单。</p>
-      <a href="执行计划/2026-06-15_评审后执行计划/index.html">打开 HTML 执行方案</a>
-    </section>
-
-    <section class="card">
-      <h2>当前 HTML 文档站</h2>
-      <p>保留给人类阅读的现有 HTML 文档入口。</p>
-      <a href="网页/index.html">打开 HTML 文档站</a>
-    </section>
-
-    <section class="card">
-      <h2>历史归档</h2>
-      <p>重整前的原始文档快照和旧执行方案，仅用于追溯历史。</p>
-      <a href="归档/README.md">打开归档说明</a>
-    </section>
-  </main>
+<main>
+  <h1>OpenOcean Framework Docs</h1>
+  <p>当前文档已经重建为少量事实源和压缩历史归档。默认从当前事实源读取，不从旧执行计划推断当前需求。</p>
+  <section class="panel">
+    <h2>当前入口</h2>
+    <ul>
+      <li><a href="当前/FRAMEWORK_CANONICAL_DESIGN.md">Framework Canonical Design</a></li>
+      <li><a href="当前/CURRENT_M00_M20_ROADMAP.md">Current M00-M20 Roadmap</a></li>
+      <li><a href="当前/智能体工作包/C++模块/README.md">C++ Module Work Packages</a></li>
+      <li><a href="网页/current_framework_overview.html">Human Overview</a></li>
+    </ul>
+  </section>
+  <section class="panel">
+    <h2>历史归档</h2>
+    <p>旧文档已压缩到 <code>归档/2026-06-27_历史文档压缩归档/</code>，并由 manifest 记录 SHA256。</p>
+    <p><a href="归档/2026-06-27_历史文档压缩归档/manifest.md">查看归档 manifest</a></p>
+  </section>
+</main>
 </body>
 </html>

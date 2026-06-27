@@ -1,0 +1,57 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenOcean Current Framework Overview</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; color: #172033; background: #fafafa; }
+    header { background: #0f172a; color: #fff; padding: 38px 24px; }
+    header div, main { max-width: 1120px; margin: 0 auto; }
+    h1 { margin: 0 0 10px; font-size: 36px; }
+    h2 { margin-top: 34px; }
+    main { padding: 28px 24px 56px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #d8dee4; }
+    th, td { text-align: left; border-bottom: 1px solid #d8dee4; padding: 10px; vertical-align: top; }
+    th { background: #eef2f7; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .card { background: #fff; border: 1px solid #d8dee4; border-radius: 8px; padding: 16px; }
+    code, pre { background: #eef2f7; border-radius: 6px; }
+    pre { padding: 14px; overflow: auto; }
+  </style>
+</head>
+<body>
+<header><div>
+  <h1>OpenOcean Framework Current Overview</h1>
+  <p>通用 UE5 Blueprint-like 仿真框架。水声核心算法进入 M20+N 插件阶段。</p>
+</div></header>
+<main>
+  <h2>Canonical Chain</h2>
+  <pre>Blueprint Graph -> GraphCompiler -> ExecutionPlan -> Runner -> DAG Runtime -> Cache -> RunSnapshot -> CLI / HTML Report / E2E Gate</pre>
+
+  <h2>M00-M20 Status</h2>
+  <table>
+    <tr><th>Range</th><th>Meaning</th><th>Status</th></tr>
+    <tr><td>M00-M07</td><td>Core, schema, graph, compiler, runtime, builtin smoke path</td><td>Closed for framework scope</td></tr>
+    <tr><td>M08-M13</td><td>Command/Python workers, cache, snapshot, control flow, payload/adapter contracts</td><td>Closed for framework scope</td></tr>
+    <tr><td>M14</td><td>Domain plugin boundary</td><td>Deferred to M20+N, not Bellhop in core</td></tr>
+    <tr><td>M15-M20</td><td>SDK metadata, mapping, Runner, CLI/report, version governance, E2E gate</td><td>Closed for framework scope</td></tr>
+  </table>
+
+  <h2>Infrastructure Slices</h2>
+  <div class="grid">
+    <div class="card"><h3>SDK Toolchain v1</h3><p>interface_bind, generated manifest/schema/stubs, apkg directory package, installer registry, generation publication.</p></div>
+    <div class="card"><h3>Process Pool v1</h3><p>Opt-in local persistent process worker infrastructure. Not wired into production Command/Python runtime yet.</p></div>
+    <div class="card"><h3>M20+N Acoustic Domain</h3><p>Source/SL, Environment, Propagation/TL, Noise/Reverberation, Receiver, Synthesis, Processing as plugins and adapters.</p></div>
+  </div>
+
+  <h2>Hard Rules</h2>
+  <ul>
+    <li>Core does not define a universal acoustic physical payload.</li>
+    <li>Runner and RunSnapshot remain product execution and report truth.</li>
+    <li>YAML is authoring only; runtime/cache/snapshot semantics use structs and JSON semantic objects.</li>
+    <li>Archived documents are historical evidence, not current execution guidance.</li>
+  </ul>
+</main>
+</body>
+</html>

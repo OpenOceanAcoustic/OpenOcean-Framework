@@ -1,15 +1,18 @@
-# 当前
+﻿# 当前事实源
 
-这里保存当前有效的 Markdown 事实源，主要给 agent、实现者和评审者使用。
+这里保存当前有效的 OpenOcean Framework 文档。历史文档已经压缩到 `归档/2026-06-27_历史文档压缩归档/`。
 
-## 内容
+## 文件
 
-| 路径 | 用途 |
+| 文件 | 内容 |
 | --- | --- |
-| `智能体工作包/C++模块/` | C++ First M00-M20 当前 agent 工作包 |
+| CURRENT_M00_M20_ROADMAP.md | M00-M20 当前状态和下一步边界。 |
+| FRAMEWORK_CANONICAL_DESIGN.md | 当前通用蓝图式仿真框架主线。 |
+| SDK_AND_PLUGIN_INFRASTRUCTURE.md | SDK、plugin builder、apkg、installer。 |
+| PROCESS_PLUGIN_RUNTIME.md | Command/Python/Process Pool 进程级运行边界。 |
+| M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md | 水声核心算法后开发 backlog。 |
+| 智能体工作包/C++模块/ | M00-M20 当前 C++ 工作包。 |
 
 ## 使用规则
 
-- 新任务优先读取这里，而不是 `归档/`。
-- 当前主线文档应写清目标、依赖、边界、验收标准和人工评审点。
-- 如果当前事实源发生变化，并影响人类阅读，应同步检查 `网页/` 或相关评审 HTML 页面。
+新任务先读这里。归档文件不参与默认规划，不作为当前验收标准。
