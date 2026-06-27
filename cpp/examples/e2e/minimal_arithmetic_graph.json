@@ -1,0 +1,86 @@
+{
+  "id": "m20_minimal_arithmetic_graph",
+  "metadata": {
+    "name": "M20 E2E minimal arithmetic",
+    "version": 1,
+    "description": "Product smoke graph for CLI validate/run/report.",
+    "ui": {}
+  },
+  "nodes": [
+    {
+      "id": "literal_pair",
+      "manifest_node_id": "ExampleLiteralPair",
+      "display_name": "Literal pair",
+      "plugin_id": "openocean.e2e.example",
+      "plugin_version": "1.0.0",
+      "abi_version": "m19",
+      "contract_version": 1,
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "display_name": "out",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "example.arithmetic.sum_request.v1",
+          "contract_version": 1,
+          "type_id": "example.arithmetic.SumRequest"
+        }
+      ],
+      "metadata": {
+        "position_x": 0.0,
+        "position_y": 0.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "adder",
+      "manifest_node_id": "ExampleAdder",
+      "display_name": "Adder <script>alert(1)</script>",
+      "plugin_id": "openocean.e2e.example",
+      "plugin_version": "1.0.0",
+      "abi_version": "m19",
+      "contract_version": 1,
+      "inputs": [
+        {
+          "id": "in",
+          "display_name": "in",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "example.arithmetic.sum_request.v1",
+          "contract_version": 1,
+          "type_id": "example.arithmetic.SumRequest"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "out",
+          "display_name": "out",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "example.arithmetic.sum_result.v1",
+          "contract_version": 1,
+          "type_id": "example.arithmetic.SumResult"
+        }
+      ],
+      "metadata": {
+        "position_x": 320.0,
+        "position_y": 0.0,
+        "comment": "",
+        "ui": {}
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_request",
+      "from_node_id": "literal_pair",
+      "from_pin_id": "out",
+      "to_node_id": "adder",
+      "to_pin_id": "in",
+      "kind": "data"
+    }
+  ],
+  "subgraphs": []
+}

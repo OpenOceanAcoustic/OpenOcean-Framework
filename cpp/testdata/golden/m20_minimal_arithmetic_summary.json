@@ -1,0 +1,34 @@
+{
+  "cache": {
+    "hit": 0,
+    "miss": 0
+  },
+  "metadata": {
+    "graph_id": "m20_minimal_arithmetic_graph",
+    "outcome": "succeeded",
+    "workflow_name": "M20 E2E minimal arithmetic"
+  },
+  "node_count": 2,
+  "nodes": [
+    {
+      "completed": true,
+      "manifest_node_id": "ExampleAdder",
+      "node_id": "adder",
+      "plugin_id": "openocean.e2e.example",
+      "skipped_by_cache": false,
+      "version_lock.abi_version": "m19",
+      "version_lock.plugin_version": "1.0.0"
+    },
+    {
+      "completed": true,
+      "manifest_node_id": "ExampleLiteralPair",
+      "node_id": "literal_pair",
+      "plugin_id": "openocean.e2e.example",
+      "skipped_by_cache": false,
+      "version_lock.abi_version": "",
+      "version_lock.plugin_version": ""
+    }
+  ],
+  "snapshot_attribute_count": 32,
+  "version_lock.node.count": "2"
+}

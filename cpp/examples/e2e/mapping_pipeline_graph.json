@@ -1,0 +1,129 @@
+{
+  "id": "m20_mapping_pipeline_graph",
+  "metadata": {
+    "name": "M20 E2E declarative mapping",
+    "version": 1,
+    "description": "Product graph for edge-level declarative mapping provenance.",
+    "ui": {}
+  },
+  "nodes": [
+    {
+      "id": "producer",
+      "manifest_node_id": "PayloadProducer",
+      "display_name": "Payload producer",
+      "plugin_id": "openocean.e2e.mapping",
+      "plugin_version": "1.0.0",
+      "abi_version": "m19",
+      "contract_version": 1,
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "out",
+          "display_name": "out",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "vendor.source.v1",
+          "contract_version": 1,
+          "type_id": "m13.source"
+        }
+      ],
+      "metadata": {
+        "position_x": 0.0,
+        "position_y": 0.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "consumer",
+      "manifest_node_id": "PayloadConsumer",
+      "display_name": "Payload consumer",
+      "plugin_id": "openocean.e2e.mapping",
+      "plugin_version": "1.0.0",
+      "abi_version": "m19",
+      "contract_version": 1,
+      "inputs": [
+        {
+          "id": "in",
+          "display_name": "in",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "vendor.consumer.v1",
+          "contract_version": 1,
+          "type_id": "m13.consumer"
+        }
+      ],
+      "outputs": [],
+      "metadata": {
+        "position_x": 320.0,
+        "position_y": 0.0,
+        "comment": "",
+        "ui": {}
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_payload",
+      "from_node_id": "producer",
+      "from_pin_id": "out",
+      "to_node_id": "consumer",
+      "to_pin_id": "in",
+      "kind": "data",
+      "field_bindings": [
+        {
+          "target_field": "selected_channel",
+          "source": {
+            "type": "upstream_field",
+            "node_id": "producer",
+            "field_path": "receiver.channels",
+            "value": "",
+            "parameter_name": ""
+          },
+          "mapping": [
+            {
+              "kind": "select",
+              "argument": "1"
+            },
+            {
+              "kind": "scale",
+              "argument": "2.0"
+            },
+            {
+              "kind": "offset",
+              "argument": "1.0"
+            }
+          ]
+        },
+        {
+          "target_field": "fallback_threshold",
+          "source": {
+            "type": "upstream_field",
+            "node_id": "producer",
+            "field_path": "receiver.missing_threshold",
+            "value": "",
+            "parameter_name": ""
+          },
+          "mapping": [
+            {
+              "kind": "default_value",
+              "argument": "12.5"
+            }
+          ]
+        },
+        {
+          "target_field": "fixed_label",
+          "source": {
+            "type": "fixed_value",
+            "node_id": "",
+            "field_path": "",
+            "value": "\"static\"",
+            "parameter_name": ""
+          },
+          "mapping": []
+        }
+      ]
+    }
+  ],
+  "subgraphs": []
+}
