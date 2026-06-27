@@ -76,3 +76,44 @@ TEST_CASE("RunContext: 两独立 RunContext 互不干扰", "[runtime]") {
     REQUIRE(ctx1.diagnostic_sink().count() == 1);
     REQUIRE(ctx2.diagnostic_sink().count() == 0);
 }
+TEST_CASE("RunContext: cooperative pause records reason checkpoint and resume state",
+          "[runtime][unit][defensive]") {
+    RunContext ctx("run-pause", "pause-workflow");
+
+    ctx.request_pause("operator requested checkpoint");
+    const auto token = ctx.pause_token();
+
+    REQUIRE(ctx.pause_requested());
+    REQUIRE(token.is_pause_requested());
+    REQUIRE(ctx.pause_reason() == "operator requested checkpoint");
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kPausing);
+
+    ctx.mark_paused("checkpoint-42");
+
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kPaused);
+    REQUIRE(ctx.pause_checkpoint_id() == "checkpoint-42");
+    REQUIRE(token.checkpoint_id() == "checkpoint-42");
+
+    ctx.request_resume();
+
+    REQUIRE_FALSE(ctx.pause_requested());
+    REQUIRE(ctx.resume_requested());
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kResuming);
+}
+
+TEST_CASE("RunContext: cancellation has priority over pause",
+          "[runtime][unit][defensive]") {
+    RunContext ctx("run-cancel-priority", "pause-workflow");
+
+    ctx.request_pause("pause first");
+    ctx.request_cancel();
+
+    REQUIRE(ctx.cancellation_token().is_cancelled());
+    REQUIRE_FALSE(ctx.pause_requested());
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kCancelling);
+
+    ctx.request_pause("ignored after cancel");
+
+    REQUIRE_FALSE(ctx.pause_requested());
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kCancelling);
+}

@@ -13,6 +13,7 @@ TEST_CASE("TaskState: 所有状态有有效的字符串转换", "[runtime]") {
     REQUIRE(std::string(to_string(TaskState::kSucceeded)) == "Succeeded");
     REQUIRE(std::string(to_string(TaskState::kFailed))    == "Failed");
     REQUIRE(std::string(to_string(TaskState::kCancelled)) == "Cancelled");
+    REQUIRE(std::string(to_string(TaskState::kPaused)) == "Paused");
     REQUIRE(std::string(to_string(TaskState::kSkippedByCache)) == "SkippedByCache");
 }
 

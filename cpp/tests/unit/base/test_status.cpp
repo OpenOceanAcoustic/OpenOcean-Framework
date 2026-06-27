@@ -7,13 +7,19 @@ using namespace openocean;
 TEST_CASE("ErrorCode maps known codes to stable labels", "[status][error_code]") {
     REQUIRE(to_string(ErrorCode::kOk) == "Ok");
     REQUIRE(to_string(ErrorCode::kInvalidArgument) == "InvalidArgument");
+    REQUIRE(to_string(ErrorCode::kPaused) == "Paused");
     REQUIRE(to_string(ErrorCode::kCacheCorrupt) == "CacheCorrupt");
 }
 
 TEST_CASE("ErrorCode integral values are stable", "[status][error_code]") {
     REQUIRE(to_uint32(ErrorCode::kOk) == 0);
     REQUIRE(to_uint32(ErrorCode::kUnknown) == 1000);
+    REQUIRE(to_uint32(ErrorCode::kPaused) == 1006);
     REQUIRE(to_uint32(ErrorCode::kCacheCorrupt) == 1701);
+}
+
+TEST_CASE("Paused status uses the cooperative lifecycle category", "[status][error_code]") {
+    REQUIRE(categorize(ErrorCode::kPaused) == ErrorCategory::kCancelled);
 }
 
 TEST_CASE("Status Ok represents success", "[status]") {

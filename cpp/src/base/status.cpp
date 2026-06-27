@@ -18,6 +18,7 @@ std::string_view to_string(ErrorCode code) noexcept {
     case ErrorCode::kNotImplemented: return "NotImplemented";
     case ErrorCode::kTimeout: return "Timeout";
     case ErrorCode::kCancelled: return "Cancelled";
+    case ErrorCode::kPaused: return "Paused";
     case ErrorCode::kParseError: return "ParseError";
     case ErrorCode::kJsonSyntax: return "JsonSyntax";
     case ErrorCode::kYamlSyntax: return "YamlSyntax";
@@ -139,6 +140,7 @@ ErrorCategory categorize(ErrorCode code) noexcept {
     case ErrorCode::kCacheCorrupt:
         return ErrorCategory::kSystem;
     case ErrorCode::kCancelled:
+    case ErrorCode::kPaused:
         return ErrorCategory::kCancelled;
     default:
         return ErrorCategory::kInternal;

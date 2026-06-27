@@ -67,8 +67,32 @@ enum class AdapterMaterializationMode {
 provenance::RunOutcome outcome_from_result(const ExecutionResult& result) noexcept {
     if (result.failed > 0) return provenance::RunOutcome::kFailed;
     if (result.cancelled > 0) return provenance::RunOutcome::kCancelled;
+    if (result.paused > 0) return provenance::RunOutcome::kPaused;
     if (result.all_succeeded) return provenance::RunOutcome::kSucceeded;
     return provenance::RunOutcome::kUnknown;
+}
+
+std::string pause_checkpoint_id(const RunContext& ctx, std::string_view plan_id) {
+    auto checkpoint_id = ctx.pause_checkpoint_id();
+    if (!checkpoint_id.empty()) return checkpoint_id;
+    std::string id = ctx.run_id();
+    if (!plan_id.empty()) {
+        id += ".";
+        id += plan_id;
+    }
+    id += ".pause";
+    return id;
+}
+
+std::string join_sorted_node_ids(std::vector<std::string> ids) {
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    std::ostringstream out;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (i != 0) out << ",";
+        out << ids[i];
+    }
+    return out.str();
 }
 
 std::string payload_digest_hex(const RunContext::DataPayload& payload) {
@@ -293,6 +317,41 @@ void append_node_provenance_attributes(const compiler::ExecutionPlan& plan,
     }
 }
 
+void append_pause_checkpoint_attributes(const compiler::ExecutionPlan& plan,
+                                        const RunContext& ctx,
+                                        const ExecutionResult& result,
+                                        provenance::RunSnapshot& snapshot) {
+    if (result.paused == 0) return;
+
+    std::vector<std::string> completed_nodes;
+    completed_nodes.reserve(snapshot.nodes.size());
+    for (const auto& record : snapshot.nodes) {
+        if (!record.node_id.empty() && (record.completed || record.skipped_by_cache)) {
+            completed_nodes.push_back(record.node_id);
+        }
+    }
+
+    std::unordered_set<std::string> completed_set(completed_nodes.begin(), completed_nodes.end());
+    std::vector<std::string> pending_nodes;
+    pending_nodes.reserve(plan.nodes.size());
+    for (const auto& node : plan.nodes) {
+        if (completed_set.find(node.node_id) == completed_set.end()) {
+            pending_nodes.push_back(node.node_id);
+        }
+    }
+
+    snapshot.attributes["lifecycle.state"] = "paused";
+    snapshot.attributes["lifecycle.pause.reason"] = ctx.pause_reason().empty()
+        ? "paused"
+        : ctx.pause_reason();
+    snapshot.attributes["checkpoint.id"] = pause_checkpoint_id(ctx, plan.id);
+    snapshot.attributes["checkpoint.resumable"] = "true";
+    snapshot.attributes["checkpoint.completed_count"] = std::to_string(completed_nodes.size());
+    snapshot.attributes["checkpoint.pending_count"] = std::to_string(pending_nodes.size());
+    snapshot.attributes["checkpoint.completed_nodes"] = join_sorted_node_ids(std::move(completed_nodes));
+    snapshot.attributes["checkpoint.pending_nodes"] = join_sorted_node_ids(std::move(pending_nodes));
+}
+
 void emit_snapshot_write_diagnostic(RunContext& ctx, const Status& status) {
     if (status.ok()) return;
     diagnostics::Diagnostic diagnostic;
@@ -351,6 +410,7 @@ public:
         append_plan_control_attributes(plan_, snapshot);
         append_node_provenance_attributes(plan_, ctx_, snapshot);
         append_runtime_payload_digests(plan_, ctx_, snapshot);
+        append_pause_checkpoint_attributes(plan_, ctx_, result, snapshot);
 
         provenance::ProvenanceWriter writer;
         auto status = writer.write_json(snapshot, ctx_.run_snapshot_path());
@@ -959,6 +1019,7 @@ inherited_control_provenance_attributes(RunContext& ctx) {
         case control::ControlRunStatus::kCompleted: return "completed";
         case control::ControlRunStatus::kStopped: return "stopped";
         case control::ControlRunStatus::kCancelled: return "cancelled";
+        case control::ControlRunStatus::kPaused: return "paused";
         case control::ControlRunStatus::kFailed: return "failed";
     }
     return "unknown";
@@ -1010,6 +1071,7 @@ inherited_control_provenance_attributes(RunContext& ctx) {
         options.max_elapsed = std::chrono::milliseconds(spec.max_elapsed_ms);
     }
     options.cancellation = ctx.cancellation_token();
+    options.pause = ctx.pause_token();
     return options;
 }
 
@@ -1127,6 +1189,21 @@ void merge_child_diagnostics(RunContext& parent_ctx, RunContext& child_ctx) {
                                       control_node_id,
                                       std::move(field_path),
                                       "Stop the current control node and propagate cancellation.");
+    }
+    if (child_result.failed > 0) {
+        std::ostringstream message;
+        message << "control child plan failed: " << child_plan.id
+                << " (failed=" << child_result.failed
+                << ", cancelled=" << child_result.cancelled << ")";
+        return runtime_control_status(ErrorCode::kTaskFailed,
+                                      message.str(),
+                                      control_node_id,
+                                      std::move(field_path),
+                                      "Inspect child plan diagnostics and executor contracts.");
+    }
+    if (child_ctx.pause_requested() || child_result.paused > 0) {
+        parent_ctx.request_pause(child_ctx.pause_reason());
+        return Status::Ok();
     }
     if (!child_result.all_succeeded) {
         std::ostringstream message;
@@ -1302,6 +1379,11 @@ void merge_child_diagnostics(RunContext& parent_ctx, RunContext& child_ctx) {
                                               "control.cancellation",
                                               "Runtime cancellation was requested.");
             }
+            if (decision.status == control::ControlRunStatus::kPaused) {
+                state.mark_paused(decision.reason);
+                merge_runtime_control_attributes(ctx, node.node_id, state);
+                return Status::Ok();
+            }
             state.mark_stopped(decision.reason);
             merge_runtime_control_attributes(ctx, node.node_id, state);
             return Status::Ok();
@@ -1350,6 +1432,11 @@ void merge_child_diagnostics(RunContext& parent_ctx, RunContext& child_ctx) {
                                       node.node_id,
                                       "control.cancellation",
                                       "Runtime cancellation was requested.");
+    }
+    if (final_decision.should_stop && final_decision.status == control::ControlRunStatus::kPaused) {
+        state.mark_paused(final_decision.reason);
+        merge_runtime_control_attributes(ctx, node.node_id, state);
+        return Status::Ok();
     }
     state.mark_completed(std::string(control::kStopReasonInputExhausted));
     merge_runtime_control_attributes(ctx, node.node_id, state);
@@ -1407,6 +1494,11 @@ void merge_child_diagnostics(RunContext& parent_ctx, RunContext& child_ctx) {
                                               node.node_id,
                                               "control.cancellation",
                                               "Runtime cancellation was requested.");
+            }
+            if (decision.status == control::ControlRunStatus::kPaused) {
+                state.mark_paused(decision.reason);
+                merge_runtime_control_attributes(ctx, node.node_id, state);
+                return Status::Ok();
             }
             state.mark_stopped(decision.reason);
             merge_runtime_control_attributes(ctx, node.node_id, state);
@@ -2193,6 +2285,7 @@ ExecutionResult DAGExecutor::execute(
     std::atomic<std::size_t> succeeded{0};
     std::atomic<std::size_t> failed{0};
     std::atomic<std::size_t> cancelled{0};
+    std::atomic<std::size_t> paused{0};
     std::atomic<std::size_t> skipped{0};       // 缓存命中
 
     // 辅助：发出事件
@@ -2206,6 +2299,17 @@ ExecutionResult DAGExecutor::execute(
         ev.message   = std::move(msg);
         ev.timestamp = std::chrono::system_clock::now();
         ctx.emit_event(ev);
+    };
+
+    auto mark_paused_boundary = [&]() {
+        if (!ctx.pause_requested()) return false;
+        if (paused.load(std::memory_order_acquire) == 0) {
+            const auto pending = scheduler.pending_count();
+            paused.store(pending == 0 ? 1 : pending, std::memory_order_release);
+            ctx.mark_paused(pause_checkpoint_id(ctx, plan.workflow_name));
+            emit(ExecutionEvent::Type::kRunPaused, 0, ctx.pause_reason());
+        }
+        return true;
     };
 
     // --- 3. 提交就绪任务 ---
@@ -2271,9 +2375,12 @@ ExecutionResult DAGExecutor::execute(
 
     // --- 4. 启动初始就绪任务 ---
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.workflow_name);
-    auto initial = scheduler.take_ready_tasks();
-    for (auto id : initial) {
-        submit_ready(id);
+    if (!mark_paused_boundary()) {
+        auto initial = scheduler.take_ready_tasks();
+        for (auto id : initial) {
+            if (ctx.pause_requested()) break;
+            submit_ready(id);
+        }
     }
 
     // --- 5. 主调度循环 ---
@@ -2285,9 +2392,13 @@ ExecutionResult DAGExecutor::execute(
             emit(ExecutionEvent::Type::kRunCancelled, 0);
             break;
         }
+        if (running.load(std::memory_order_acquire) == 0 && mark_paused_boundary()) {
+            break;
+        }
 
         auto batch = scheduler.take_ready_tasks();
         for (auto id : batch) {
+            if (ctx.pause_requested()) break;
             submit_ready(id);
         }
 
@@ -2314,15 +2425,21 @@ ExecutionResult DAGExecutor::execute(
                         std::memory_order_relaxed);
 
     // --- 6. 汇总结果 ---
+    mark_paused_boundary();
+
     result.succeeded         = succeeded.load();
     result.failed            = failed.load();
     result.cancelled         = cancelled.load();
+    result.paused            = paused.load();
     result.skipped_by_cache  = skipped.load();
     result.all_succeeded = (result.failed == 0
                          && result.cancelled == 0
+                         && result.paused == 0
                          && result.succeeded + result.skipped_by_cache == result.total_tasks);
 
-    emit(ExecutionEvent::Type::kRunCompleted, 0);
+    if (result.paused == 0) {
+        emit(ExecutionEvent::Type::kRunCompleted, 0);
+    }
     ctx.logger().info("DAG 执行完成: " + plan.workflow_name
                       + " (成功:" + std::to_string(result.succeeded)
                       + " 跳过:" + std::to_string(result.skipped_by_cache)
@@ -2492,6 +2609,7 @@ ExecutionResult DAGExecutor::execute(
     std::atomic<std::size_t> succeeded{0};
     std::atomic<std::size_t> failed{0};
     std::atomic<std::size_t> cancelled{0};
+    std::atomic<std::size_t> paused{0};
     std::atomic<std::size_t> skipped{0};
 
     auto emit = [&](ExecutionEvent::Type type, TaskId id, std::string msg = "") {
@@ -2521,6 +2639,17 @@ ExecutionResult DAGExecutor::execute(
         ev.message = std::move(msg);
         ev.timestamp = std::chrono::system_clock::now();
         ctx.emit_event(ev);
+    };
+
+    auto mark_paused_boundary = [&]() {
+        if (!ctx.pause_requested()) return false;
+        if (paused.load(std::memory_order_acquire) == 0) {
+            const auto pending = scheduler.pending_count();
+            paused.store(pending == 0 ? 1 : pending, std::memory_order_release);
+            ctx.mark_paused(pause_checkpoint_id(ctx, plan.id));
+            emit(ExecutionEvent::Type::kRunPaused, 0, ctx.pause_reason());
+        }
+        return true;
     };
 
     auto submit_ready = [&](TaskId id) {
@@ -2711,8 +2840,11 @@ ExecutionResult DAGExecutor::execute(
     };
 
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.id);
-    for (auto id : scheduler.take_ready_tasks()) {
-        submit_ready(id);
+    if (!mark_paused_boundary()) {
+        for (auto id : scheduler.take_ready_tasks()) {
+            if (ctx.pause_requested()) break;
+            submit_ready(id);
+        }
     }
 
     while (running.load(std::memory_order_acquire) > 0 || !scheduler.all_done()) {
@@ -2721,9 +2853,13 @@ ExecutionResult DAGExecutor::execute(
             emit(ExecutionEvent::Type::kRunCancelled, 0);
             break;
         }
+        if (running.load(std::memory_order_acquire) == 0 && mark_paused_boundary()) {
+            break;
+        }
 
         auto batch = scheduler.take_ready_tasks();
         for (auto id : batch) {
+            if (ctx.pause_requested()) break;
             submit_ready(id);
         }
 
@@ -2755,15 +2891,21 @@ ExecutionResult DAGExecutor::execute(
     }
     cancelled.fetch_add(final_cancel.size(), std::memory_order_relaxed);
 
+    mark_paused_boundary();
+
     result.succeeded = succeeded.load();
     result.failed = failed.load();
     result.cancelled = cancelled.load();
+    result.paused = paused.load();
     result.skipped_by_cache = skipped.load();
     result.all_succeeded = (result.failed == 0
                          && result.cancelled == 0
+                         && result.paused == 0
                          && result.succeeded + result.skipped_by_cache == result.total_tasks);
 
-    emit(ExecutionEvent::Type::kRunCompleted, 0);
+    if (result.paused == 0) {
+        emit(ExecutionEvent::Type::kRunCompleted, 0);
+    }
     ctx.logger().info("ExecutionPlan 执行完成: " + plan.id);
     snapshot_session.write(result);
     return result;

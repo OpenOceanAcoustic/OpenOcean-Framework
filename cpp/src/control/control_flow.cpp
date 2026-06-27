@@ -232,6 +232,12 @@ void IterationState::mark_cancelled() {
     set_attribute("stop_reason", stop_reason_);
 }
 
+void IterationState::mark_paused(std::string reason) {
+    status_ = ControlRunStatus::kPaused;
+    stop_reason_ = reason.empty() ? std::string(kStopReasonPaused) : std::move(reason);
+    set_attribute("stop_reason", stop_reason_);
+}
+
 void IterationState::mark_failed(std::string reason) {
     status_ = ControlRunStatus::kFailed;
     stop_reason_ = std::move(reason);
@@ -271,6 +277,11 @@ Status StopCondition::validate(std::string_view node_id) const noexcept {
 StopDecision StopCondition::evaluate(const IterationState& state) const noexcept {
     if (options_.cancellation.has_value() && options_.cancellation->is_cancelled()) {
         return StopDecision{true, ControlRunStatus::kCancelled, std::string(kStopReasonCancelled)};
+    }
+    if (options_.pause.has_value() && options_.pause->is_pause_requested()) {
+        auto reason = options_.pause->reason();
+        if (reason.empty()) reason = std::string(kStopReasonPaused);
+        return StopDecision{true, ControlRunStatus::kPaused, std::move(reason)};
     }
     if (state.iterations() >= options_.max_iterations) {
         return StopDecision{true, ControlRunStatus::kStopped, std::string(kStopReasonMaxIterations)};
@@ -335,6 +346,8 @@ ControlResult<ControlFlowResult> ForEachNode::execute(const std::vector<ControlV
         if (decision.should_stop) {
             if (decision.status == ControlRunStatus::kCancelled) {
                 state.mark_cancelled();
+            } else if (decision.status == ControlRunStatus::kPaused) {
+                state.mark_paused(decision.reason);
             } else {
                 state.mark_stopped(decision.reason);
             }
@@ -357,6 +370,8 @@ ControlResult<ControlFlowResult> ForEachNode::execute(const std::vector<ControlV
     const auto final_decision = stop.evaluate(state);
     if (final_decision.should_stop && final_decision.status == ControlRunStatus::kCancelled) {
         state.mark_cancelled();
+    } else if (final_decision.should_stop && final_decision.status == ControlRunStatus::kPaused) {
+        state.mark_paused(final_decision.reason);
     } else {
         state.mark_completed(std::string(kStopReasonInputExhausted));
     }
@@ -391,6 +406,8 @@ ControlResult<ControlFlowResult> WhileNode::execute(const Predicate& predicate,
         if (pre_decision.should_stop) {
             if (pre_decision.status == ControlRunStatus::kCancelled) {
                 state.mark_cancelled();
+            } else if (pre_decision.status == ControlRunStatus::kPaused) {
+                state.mark_paused(pre_decision.reason);
             } else {
                 state.mark_stopped(pre_decision.reason);
             }

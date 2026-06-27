@@ -18,6 +18,7 @@
 /// @endcode
 
 #include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/concurrency/pause_token.hpp"
 #include "openocean/cache/cache_key.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/diagnostics/diagnostic_sink.hpp"
@@ -28,6 +29,7 @@
 #include "openocean/runtime/task.hpp"
 #include "openocean/runtime/execution_event.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -49,6 +51,16 @@ namespace cache     { class CacheStore; }
 
 namespace openocean {
 namespace runtime {
+
+enum class RunLifecycleState : std::uint8_t {
+    kRunning = 0,
+    kPausing,
+    kPaused,
+    kResuming,
+    kCancelling,
+    kCompleted,
+    kFailed,
+};
 
 struct DataInputBinding {
     std::string target_pin_id;
@@ -179,7 +191,23 @@ public:
     [[nodiscard]] concurrency::CancellationToken cancellation_token() const noexcept {
         return cancel_source_.token();
     }
-    void request_cancel() noexcept { cancel_source_.cancel(); }
+    void request_cancel() noexcept;
+
+    [[nodiscard]] concurrency::PauseToken pause_token() const noexcept {
+        return pause_source_.token();
+    }
+    void request_pause(std::string reason = {});
+    void request_resume() noexcept;
+    [[nodiscard]] bool pause_requested() const noexcept;
+    [[nodiscard]] bool resume_requested() const noexcept {
+        return pause_source_.is_resume_requested();
+    }
+    [[nodiscard]] std::string pause_reason() const;
+    void mark_paused(std::string checkpoint_id = {});
+    [[nodiscard]] std::string pause_checkpoint_id() const;
+    [[nodiscard]] RunLifecycleState lifecycle_state() const noexcept {
+        return lifecycle_state_.load(std::memory_order_acquire);
+    }
 
     // -------------------------------------------------------------------------
     // 运行信息
@@ -206,6 +234,8 @@ private:
 
     // 取消控制
     concurrency::CancellationTokenSource cancel_source_;
+    concurrency::PauseTokenSource pause_source_;
+    std::atomic<RunLifecycleState> lifecycle_state_{RunLifecycleState::kRunning};
 
     mutable std::mutex data_mutex_;
     std::unordered_map<std::string, DataPayload> data_store_;

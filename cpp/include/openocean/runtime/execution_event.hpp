@@ -21,6 +21,7 @@ struct ExecutionEvent {
         kRunStarted,
         kRunCompleted,
         kRunCancelled,
+        kRunPaused,
     };
 
     Type type;

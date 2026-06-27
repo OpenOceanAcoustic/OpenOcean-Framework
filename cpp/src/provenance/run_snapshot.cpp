@@ -161,6 +161,10 @@ bool has_cancelled_fact(const RunSnapshot& snapshot) noexcept {
     return snapshot.metadata.outcome == RunOutcome::kCancelled;
 }
 
+bool has_paused_fact(const RunSnapshot& snapshot) noexcept {
+    return snapshot.metadata.outcome == RunOutcome::kPaused;
+}
+
 bool has_success_fact(const RunSnapshot& snapshot) noexcept {
     for (const auto& node : snapshot.nodes) {
         if (node.completed || node.skipped_by_cache) return true;
@@ -221,6 +225,7 @@ bool cache_record_exists(const RunSnapshot& snapshot,
 RunOutcome infer_outcome(const RunSnapshot& snapshot) noexcept {
     if (has_failed_fact(snapshot)) return RunOutcome::kFailed;
     if (has_cancelled_fact(snapshot)) return RunOutcome::kCancelled;
+    if (has_paused_fact(snapshot)) return RunOutcome::kPaused;
     if (has_success_fact(snapshot)) return RunOutcome::kSucceeded;
     return snapshot.metadata.outcome;
 }
@@ -232,6 +237,7 @@ std::string_view to_string(RunOutcome outcome) noexcept {
     case RunOutcome::kSucceeded: return "succeeded";
     case RunOutcome::kFailed: return "failed";
     case RunOutcome::kCancelled: return "cancelled";
+    case RunOutcome::kPaused: return "paused";
     case RunOutcome::kUnknown: return "unknown";
     }
     return "unknown";
@@ -241,6 +247,7 @@ RunOutcome run_outcome_from_string(std::string_view text) noexcept {
     if (text == "succeeded") return RunOutcome::kSucceeded;
     if (text == "failed") return RunOutcome::kFailed;
     if (text == "cancelled") return RunOutcome::kCancelled;
+    if (text == "paused") return RunOutcome::kPaused;
     return RunOutcome::kUnknown;
 }
 
@@ -379,7 +386,7 @@ void RunSnapshotBuilder::record_event(const runtime::ExecutionEvent& event) {
         return;
     case runtime::ExecutionEvent::Type::kRunCompleted:
         snapshot_.metadata.finished_unix_millis = timestamp;
-        if (!has_failed_fact(snapshot_) && !has_cancelled_fact(snapshot_)) {
+        if (!has_failed_fact(snapshot_) && !has_cancelled_fact(snapshot_) && !has_paused_fact(snapshot_)) {
             snapshot_.metadata.outcome = RunOutcome::kSucceeded;
         }
         return;
@@ -387,6 +394,15 @@ void RunSnapshotBuilder::record_event(const runtime::ExecutionEvent& event) {
         snapshot_.metadata.finished_unix_millis = timestamp;
         if (!has_failed_fact(snapshot_)) {
             snapshot_.metadata.outcome = RunOutcome::kCancelled;
+        }
+        return;
+    case runtime::ExecutionEvent::Type::kRunPaused:
+        snapshot_.metadata.finished_unix_millis = timestamp;
+        if (!has_failed_fact(snapshot_) && !has_cancelled_fact(snapshot_)) {
+            snapshot_.metadata.outcome = RunOutcome::kPaused;
+            if (!event.message.empty()) {
+                snapshot_.attributes["lifecycle.pause.reason"] = event.message;
+            }
         }
         return;
     case runtime::ExecutionEvent::Type::kTaskStarted:
@@ -437,6 +453,7 @@ void RunSnapshotBuilder::record_event(const runtime::ExecutionEvent& event) {
     case runtime::ExecutionEvent::Type::kRunStarted:
     case runtime::ExecutionEvent::Type::kRunCompleted:
     case runtime::ExecutionEvent::Type::kRunCancelled:
+    case runtime::ExecutionEvent::Type::kRunPaused:
         break;
     }
 }

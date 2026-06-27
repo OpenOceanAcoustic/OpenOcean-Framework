@@ -25,6 +25,7 @@ enum class RunOutcome : std::uint8_t {
     kSucceeded,
     kFailed,
     kCancelled,
+    kPaused,
 };
 
 [[nodiscard]] std::string_view to_string(RunOutcome outcome) noexcept;

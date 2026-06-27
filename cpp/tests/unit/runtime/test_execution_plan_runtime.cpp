@@ -987,6 +987,52 @@ TEST_CASE("DAGExecutor: automatically writes RunSnapshot for successful Executio
     REQUIRE(writer_input->digest == source_output->digest);
 }
 
+TEST_CASE("DAGExecutor: cooperative pause writes checkpoint attributes to RunSnapshot",
+          "[runtime][unit][provenance][lifecycle]") {
+    TempCacheRoot temp;
+    const auto snapshot_path = temp.path / "paused_snapshot.json";
+
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("ManualSource", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {1, 2, 3});
+        ctx.request_pause("operator checkpoint");
+    }));
+    std::atomic<bool> writer_called{false};
+    REQUIRE(registry.register_executor("ResultWriter", [&](const PlanNode&, RunContext&) {
+        writer_called.store(true);
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext ctx("run-paused-snapshot", "pause-workflow");
+    ctx.set_run_snapshot_path(snapshot_path);
+
+    const auto plan = source_sink_plan();
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(result.succeeded == 1);
+    REQUIRE(result.paused == 1);
+    REQUIRE_FALSE(writer_called.load());
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kPaused);
+    REQUIRE(ctx.last_run_snapshot_status().ok());
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(snapshot_path);
+    REQUIRE(read.ok());
+    const auto snapshot = std::move(read).value();
+
+    REQUIRE(snapshot.metadata.outcome == provenance::RunOutcome::kPaused);
+    REQUIRE(snapshot.attributes.at("lifecycle.state") == "paused");
+    REQUIRE(snapshot.attributes.at("lifecycle.pause.reason") == "operator checkpoint");
+    REQUIRE(snapshot.attributes.at("checkpoint.id") == "run-paused-snapshot.plan-source-sink.pause");
+    REQUIRE(snapshot.attributes.at("checkpoint.resumable") == "true");
+    REQUIRE(snapshot.attributes.at("checkpoint.completed_count") == "1");
+    REQUIRE(snapshot.attributes.at("checkpoint.pending_count") == "1");
+    REQUIRE(snapshot.attributes.at("checkpoint.completed_nodes") == "manual_source");
+    REQUIRE(snapshot.attributes.at("checkpoint.pending_nodes") == "result_writer");
+}
+
 TEST_CASE("DAGExecutor: RunSnapshot includes control attributes from ExecutionPlan",
           "[runtime][unit][provenance][control]") {
     TempCacheRoot temp;
@@ -2067,6 +2113,40 @@ TEST_CASE("DAGExecutor: control flow cancellation stops before next iteration",
     const auto attrs = ctx.node_provenance_attributes("cancelled_foreach");
     REQUIRE(attrs.at("control.runtime.status") == "cancelled");
     REQUIRE(attrs.at("control.stop_reason") == std::string(control::kStopReasonCancelled));
+}
+
+TEST_CASE("DAGExecutor: control flow pause stops before next iteration",
+          "[runtime][unit][control][lifecycle]") {
+    auto plan = single_control_plan("paused_foreach", "ControlForEach", blueprint::ControlNodeKind::kForEach);
+    ControlRuntimeOptions control_options;
+    control_options.foreach_values_by_node_id["paused_foreach"] = {
+        control::ControlValue::from_string("a"),
+        control::ControlValue::from_string("b"),
+    };
+    control_options.body_plans_by_node_id["paused_foreach"] = body_step_plan();
+
+    int body_calls = 0;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("BodyStep", [&](const PlanNode&, RunContext& child_ctx) {
+        ++body_calls;
+        child_ctx.request_pause("pause after body");
+    }));
+
+    RunContext ctx("run-pause-control", "control-flow");
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    executor.set_control_runtime_options(&control_options);
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.paused == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(body_calls == 1);
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kPaused);
+    const auto attrs = ctx.node_provenance_attributes("paused_foreach");
+    REQUIRE(attrs.at("control.runtime.status") == "paused");
+    REQUIRE(attrs.at("control.stop_reason") == "pause after body");
+    REQUIRE(attrs.at("control.iteration.count") == "1");
 }
 
 TEST_CASE("DAGExecutor: subworkflow control executes child plan and records provenance",

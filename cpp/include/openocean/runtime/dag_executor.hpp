@@ -52,6 +52,7 @@ struct ExecutionResult {
     std::size_t succeeded         = 0;
     std::size_t failed            = 0;
     std::size_t cancelled         = 0;
+    std::size_t paused            = 0;
     std::size_t skipped_by_cache  = 0;
     bool all_succeeded            = false;  ///< failed==0 && cancelled==0 && succeeded==total
 };

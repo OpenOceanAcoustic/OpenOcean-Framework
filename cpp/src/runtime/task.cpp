@@ -15,6 +15,7 @@ const char* to_string(TaskState state) noexcept {
     case TaskState::kFailed:         return "Failed";
     case TaskState::kCancelled:      return "Cancelled";
     case TaskState::kSkippedByCache: return "SkippedByCache";
+    case TaskState::kPaused:         return "Paused";
     }
     return "Unknown";
 }

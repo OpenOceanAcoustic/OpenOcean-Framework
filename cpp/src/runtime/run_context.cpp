@@ -132,6 +132,42 @@ void RunContext::set_last_run_snapshot_status(Status status) noexcept {
     last_run_snapshot_status_ = std::move(status);
 }
 
+void RunContext::request_cancel() noexcept {
+    cancel_source_.cancel();
+    pause_source_.request_resume();
+    lifecycle_state_.store(RunLifecycleState::kCancelling, std::memory_order_release);
+}
+
+void RunContext::request_pause(std::string reason) {
+    if (cancel_source_.is_cancelled()) return;
+    pause_source_.request_pause(std::move(reason));
+    lifecycle_state_.store(RunLifecycleState::kPausing, std::memory_order_release);
+}
+
+void RunContext::request_resume() noexcept {
+    pause_source_.request_resume();
+    lifecycle_state_.store(RunLifecycleState::kResuming, std::memory_order_release);
+}
+
+bool RunContext::pause_requested() const noexcept {
+    return !cancel_source_.is_cancelled() && pause_source_.is_pause_requested();
+}
+
+std::string RunContext::pause_reason() const {
+    return pause_source_.reason();
+}
+
+void RunContext::mark_paused(std::string checkpoint_id) {
+    if (!checkpoint_id.empty()) {
+        pause_source_.set_checkpoint_id(std::move(checkpoint_id));
+    }
+    lifecycle_state_.store(RunLifecycleState::kPaused, std::memory_order_release);
+}
+
+std::string RunContext::pause_checkpoint_id() const {
+    return pause_source_.checkpoint_id();
+}
+
 void RunContext::set_node_provenance_attribute(std::string node_id,
                                                std::string key,
                                                std::string value) {

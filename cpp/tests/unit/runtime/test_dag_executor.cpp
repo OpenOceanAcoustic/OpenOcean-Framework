@@ -182,3 +182,57 @@ TEST_CASE("DAGExecutor: 大规模 DAG 压力测试", "[runtime][.stress]") {
     REQUIRE(result.succeeded == kNodes);
     REQUIRE(executed.load() == kNodes);
 }
+TEST_CASE("DAGExecutor: cooperative pause before scheduling leaves all tasks pending",
+          "[runtime][unit][lifecycle]") {
+    DAGExecutor executor;
+    RunContext ctx("run-pause-before", "pause-before");
+    ctx.request_pause("operator pause");
+
+    std::atomic<bool> executed{false};
+    SimpleExecutionPlan plan{
+        "pause-before",
+        {
+            {1, "node-1", {}, [&] { executed.store(true); }}
+        }
+    };
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE_FALSE(executed.load());
+    REQUIRE(result.total_tasks == 1);
+    REQUIRE(result.succeeded == 0);
+    REQUIRE(result.paused == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kPaused);
+    REQUIRE(ctx.pause_checkpoint_id() == "run-pause-before.pause-before.pause");
+}
+
+TEST_CASE("DAGExecutor: cooperative pause after a task stops downstream scheduling",
+          "[runtime][unit][lifecycle]") {
+    DAGExecutor executor;
+    RunContext ctx("run-pause-after", "pause-after");
+
+    std::atomic<bool> first_executed{false};
+    std::atomic<bool> second_executed{false};
+    SimpleExecutionPlan plan{
+        "pause-after",
+        {
+            {1, "source", {}, [&] {
+                 first_executed.store(true);
+                 ctx.request_pause("pause after source");
+             }},
+            {2, "sink", {1}, [&] { second_executed.store(true); }}
+        }
+    };
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(first_executed.load());
+    REQUIRE_FALSE(second_executed.load());
+    REQUIRE(result.total_tasks == 2);
+    REQUIRE(result.succeeded == 1);
+    REQUIRE(result.paused == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kPaused);
+    REQUIRE(ctx.pause_reason() == "pause after source");
+}

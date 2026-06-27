@@ -23,6 +23,7 @@ enum class ErrorCode : std::uint32_t {
     kNotImplemented = 1003,
     kTimeout = 1004,
     kCancelled = 1005,
+    kPaused = 1006,
 
     kParseError = 1100,
     kJsonSyntax = 1101,

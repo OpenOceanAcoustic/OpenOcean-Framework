@@ -3,6 +3,7 @@
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/concurrency/pause_token.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -24,6 +25,7 @@ inline constexpr std::string_view kStopReasonPredicateFalse = "predicate_false";
 inline constexpr std::string_view kStopReasonMaxIterations = "max_iterations";
 inline constexpr std::string_view kStopReasonMaxElapsed = "max_elapsed";
 inline constexpr std::string_view kStopReasonCancelled = "cancelled";
+inline constexpr std::string_view kStopReasonPaused = "paused";
 inline constexpr std::string_view kStopReasonFailed = "failed";
 
 template <typename T>
@@ -77,6 +79,7 @@ enum class ControlRunStatus : std::uint8_t {
     kCompleted,
     kStopped,
     kCancelled,
+    kPaused,
     kFailed,
 };
 
@@ -97,6 +100,7 @@ public:
     void mark_completed(std::string reason = std::string(kStopReasonCompleted));
     void mark_stopped(std::string reason);
     void mark_cancelled();
+    void mark_paused(std::string reason = std::string(kStopReasonPaused));
     void mark_failed(std::string reason = std::string(kStopReasonFailed));
 
     void set_attribute(std::string key, std::string value);
@@ -118,6 +122,7 @@ struct ControlRunOptions {
     std::size_t max_iterations = 1024;
     std::optional<std::chrono::milliseconds> max_elapsed;
     std::optional<concurrency::CancellationToken> cancellation;
+    std::optional<concurrency::PauseToken> pause;
 };
 
 struct StopDecision {

@@ -1,6 +1,7 @@
 #include "openocean/control/control_flow.hpp"
 
 #include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/concurrency/pause_token.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -111,6 +112,58 @@ TEST_CASE("ForEachNode: cancellation stops before next item", "[control][unit][d
     REQUIRE(result.value().outputs.size() == 1);
 }
 
+TEST_CASE("ForEachNode: pause stops at the next item boundary", "[control][unit][defensive]") {
+    concurrency::PauseTokenSource pause_source;
+    control::ControlRunOptions options;
+    options.pause = pause_source.token();
+
+    control::ForEachNode node("paused_scan");
+    int body_calls = 0;
+    std::vector<control::ControlValue> values = {
+        text_value("a"),
+        text_value("b"),
+        text_value("c"),
+    };
+
+    auto result = node.execute(values, [&](const control::ForEachItem&) {
+        ++body_calls;
+        pause_source.request_pause("operator pause");
+        return control::ControlResult<control::ControlValue>::Ok(text_value("partial"));
+    }, options);
+
+    REQUIRE(result.ok());
+    REQUIRE(body_calls == 1);
+    REQUIRE(result.value().status == control::ControlRunStatus::kPaused);
+    REQUIRE(result.value().stop_reason == "operator pause");
+    REQUIRE(result.value().outputs.size() == 1);
+    REQUIRE(result.value().state.attribute("stop_reason") == "operator pause");
+}
+
+TEST_CASE("ForEachNode: cancellation has priority over pause",
+          "[control][unit][defensive]") {
+    concurrency::CancellationTokenSource cancel_source;
+    concurrency::PauseTokenSource pause_source;
+    control::ControlRunOptions options;
+    options.cancellation = cancel_source.token();
+    options.pause = pause_source.token();
+
+    control::ForEachNode node("cancel_over_pause");
+    int body_calls = 0;
+
+    auto result = node.execute({text_value("a"), text_value("b")},
+                               [&](const control::ForEachItem&) {
+        ++body_calls;
+        pause_source.request_pause("pause loses");
+        cancel_source.cancel();
+        return control::ControlResult<control::ControlValue>::Ok(text_value("partial"));
+    }, options);
+
+    REQUIRE(result.ok());
+    REQUIRE(body_calls == 1);
+    REQUIRE(result.value().status == control::ControlRunStatus::kCancelled);
+    REQUIRE(result.value().stop_reason == control::kStopReasonCancelled);
+}
+
 TEST_CASE("WhileNode: runs until predicate stops", "[control][unit]") {
     control::WhileNode node("while_converge");
     control::ControlRunOptions options;
@@ -129,6 +182,27 @@ TEST_CASE("WhileNode: runs until predicate stops", "[control][unit]") {
     REQUIRE(result.value().stop_reason == control::kStopReasonPredicateFalse);
     REQUIRE(result.value().state.iterations() == 3);
     REQUIRE(result.value().state.attribute("last_iteration") == "2");
+}
+
+TEST_CASE("WhileNode: pause stops at the next iteration boundary",
+          "[control][unit][defensive]") {
+    concurrency::PauseTokenSource pause_source;
+    control::WhileNode node("while_pause");
+    control::ControlRunOptions options;
+    options.max_iterations = 8;
+    options.pause = pause_source.token();
+
+    auto result = node.execute([](const control::IterationState&) {
+        return control::ControlResult<bool>::Ok(true);
+    }, [&](control::IterationState&) {
+        pause_source.request_pause("pause after iteration");
+        return Status::Ok();
+    }, options);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.value().status == control::ControlRunStatus::kPaused);
+    REQUIRE(result.value().stop_reason == "pause after iteration");
+    REQUIRE(result.value().state.iterations() == 1);
 }
 
 TEST_CASE("WhileNode: max iteration guard prevents infinite loops", "[control][unit][defensive]") {

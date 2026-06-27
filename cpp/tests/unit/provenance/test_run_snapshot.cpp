@@ -154,6 +154,30 @@ TEST_CASE("RunSnapshotBuilder: records failed run diagnostics", "[unit][provenan
     REQUIRE(source->message == "runtime cache restore failed");
 }
 
+TEST_CASE("RunSnapshotBuilder: records paused lifecycle outcome",
+          "[unit][provenance][lifecycle]") {
+    RunSnapshotBuilder builder("run-1", "graph-A", "plan-A");
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunStarted, 0, {}, "paused-workflow"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskStarted, 1, "source"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskCompleted, 1, "source"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunPaused,
+                                    0,
+                                    {},
+                                    "operator pause"));
+
+    const auto snapshot = builder.finish();
+
+    REQUIRE(snapshot.metadata.outcome == RunOutcome::kPaused);
+    REQUIRE(snapshot.attributes.at("lifecycle.pause.reason") == "operator pause");
+    REQUIRE(to_string(snapshot.metadata.outcome) == std::string_view("paused"));
+    REQUIRE(run_outcome_from_string("paused") == RunOutcome::kPaused);
+
+    nlohmann::json encoded = snapshot;
+    auto decoded = encoded.get<RunSnapshot>();
+    REQUIRE(decoded.metadata.outcome == RunOutcome::kPaused);
+    REQUIRE(decoded.attributes.at("lifecycle.pause.reason") == "operator pause");
+}
+
 TEST_CASE("RunSnapshotBuilder: redacts sensitive environment fields", "[unit][provenance]") {
     RunSnapshotBuilder builder("run-1", "graph-A", "plan-A");
 

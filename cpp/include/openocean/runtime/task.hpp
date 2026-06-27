@@ -37,6 +37,7 @@ enum class TaskState : int {
     kFailed    = 4,   ///< 执行失败
     kCancelled = 5,   ///< 被取消
     kSkippedByCache = 6, ///< 缓存命中，跳过执行
+    kPaused = 7,
 };
 
 /// @brief 返回状态的可读字符串。
