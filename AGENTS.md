@@ -229,6 +229,33 @@ and vendor adapters must use the same `AdapterManifest`, registry, validation,
 execution, cache, diagnostic, and RunSnapshot rules. Core must not contain
 special-case physical conversion branches such as `if plugin == bellhop`.
 
+## Process Isolation And Pooling Rule
+
+Process-level plugins are the preferred safety boundary for untrusted,
+experimental, Python, MATLAB, AI, and external-model code. Do not replace that
+boundary with in-process DLL loading, embedded Python, pybind-only execution, or
+runtime DLL unload.
+
+`openocean::process::ProcessPoolManager` is an M08/M09 infrastructure backfill
+for opt-in persistent workers. It is a performance optimization inside the
+process boundary, not a second runtime path. Future Command Runtime, Python
+Worker, SDK-installed plugin, or model-provider integration must still enter
+through Manifest, Schema, PinType, Adapter, Runner, VersionLock, Cache, and
+RunSnapshot.
+
+Pooling must remain generation-aware and defensive:
+
+- Pool keys must include plugin version, ABI version, manifest node id,
+  executable identity, cache identity, protocol version, environment
+  fingerprint, and M19 generation.
+- Worker communication uses the explicit `openocean.process_worker.v1` NDJSON
+  stdio protocol.
+- A timeout, request id mismatch, bad JSON, output overflow, reset failure, or
+  health failure must destroy the worker and prevent reuse.
+- A one-shot process path must remain available as the safest fallback.
+- Do not connect the pool to production Runtime paths without a dedicated
+  execution plan, focused negative tests, and M20 E2E regression coverage.
+
 ## UE5 Blueprint-Style Workflow Intent
 
 OpenOcean should be built toward a UE5 Blueprint-style low-code graph system:

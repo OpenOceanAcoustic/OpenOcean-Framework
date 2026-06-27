@@ -1,0 +1,161 @@
+#pragma once
+
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace openocean::process {
+
+inline constexpr const char* kProcessWorkerProtocol = "openocean.process_worker.v1";
+
+struct ProcessWorkerSpec {
+    std::filesystem::path executable;
+    std::vector<std::string> arguments;
+    std::filesystem::path pool_root;
+    std::unordered_map<std::string, std::string> environment;
+    std::string protocol_version = kProcessWorkerProtocol;
+    std::string cache_identity;
+    std::string executable_digest;
+    std::string environment_fingerprint;
+    std::chrono::milliseconds init_timeout{30000};
+    std::chrono::milliseconds run_timeout{30000};
+    std::chrono::milliseconds control_timeout{5000};
+    std::size_t max_stdout_bytes = 1024U * 1024U;
+    std::size_t max_stderr_bytes = 64U * 1024U;
+    std::size_t max_message_bytes = 1024U * 1024U;
+};
+
+struct ProcessPoolKey {
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string abi_version;
+    std::string manifest_node_id;
+    std::string cache_identity;
+    std::string executable_digest;
+    std::string protocol_version = kProcessWorkerProtocol;
+    std::string environment_fingerprint;
+    std::uint64_t generation = 0;
+
+    [[nodiscard]] std::string to_string() const;
+    [[nodiscard]] bool operator==(const ProcessPoolKey& rhs) const noexcept;
+    [[nodiscard]] bool operator!=(const ProcessPoolKey& rhs) const noexcept {
+        return !(*this == rhs);
+    }
+    [[nodiscard]] bool operator<(const ProcessPoolKey& rhs) const noexcept;
+};
+
+struct ProcessPoolPolicy {
+    std::size_t max_workers = 1;
+    std::chrono::milliseconds lease_timeout{1000};
+    std::chrono::milliseconds idle_ttl{30000};
+    std::size_t max_requests_per_worker = 128;
+    bool reset_after_run = true;
+};
+
+struct ProcessPoolStats {
+    std::size_t workers_started = 0;
+    std::size_t workers_reused = 0;
+    std::size_t workers_destroyed = 0;
+    std::size_t leases_acquired = 0;
+    std::size_t leases_timed_out = 0;
+    std::size_t protocol_failures = 0;
+    std::size_t run_timeouts = 0;
+    std::size_t idle_workers = 0;
+    std::size_t active_workers = 0;
+};
+
+struct ProcessRunRequest {
+    std::string request_id;
+    std::string node_id;
+    std::string payload_json = "{}";
+    std::chrono::milliseconds timeout{0};
+};
+
+struct ProcessRunResult {
+    Status status = Status::Ok();
+    std::string request_id;
+    std::string payload_json;
+    std::string stderr_text;
+    std::string worker_id;
+    std::uint64_t process_id = 0;
+    std::size_t request_index = 0;
+    bool reused_worker = false;
+    bool worker_destroyed = false;
+
+    [[nodiscard]] bool ok() const noexcept { return status.ok(); }
+};
+
+class ProcessPoolManager;
+
+class WorkerLease {
+public:
+    WorkerLease() = default;
+    ~WorkerLease();
+
+    WorkerLease(const WorkerLease&) = delete;
+    WorkerLease& operator=(const WorkerLease&) = delete;
+    WorkerLease(WorkerLease&& other) noexcept;
+    WorkerLease& operator=(WorkerLease&& other) noexcept;
+
+    [[nodiscard]] bool valid() const noexcept { return worker_ != nullptr; }
+    [[nodiscard]] bool reused() const noexcept { return reused_; }
+    [[nodiscard]] std::string worker_id() const;
+    [[nodiscard]] std::uint64_t process_id() const noexcept;
+    [[nodiscard]] std::size_t request_count() const noexcept;
+
+    [[nodiscard]] ProcessRunResult run(const ProcessRunRequest& request);
+    void invalidate() noexcept;
+
+private:
+    friend class ProcessPoolManager;
+
+    WorkerLease(std::shared_ptr<void> state,
+                std::shared_ptr<void> worker,
+                ProcessPoolKey key,
+                bool reused) noexcept;
+
+    void release() noexcept;
+
+    std::shared_ptr<void> state_;
+    std::shared_ptr<void> worker_;
+    ProcessPoolKey key_;
+    bool reused_ = false;
+    bool return_to_pool_ = true;
+};
+
+class ProcessPoolManager {
+public:
+    explicit ProcessPoolManager(ProcessPoolPolicy policy = {});
+    ~ProcessPoolManager();
+
+    ProcessPoolManager(const ProcessPoolManager&) = delete;
+    ProcessPoolManager& operator=(const ProcessPoolManager&) = delete;
+    ProcessPoolManager(ProcessPoolManager&&) = delete;
+    ProcessPoolManager& operator=(ProcessPoolManager&&) = delete;
+
+    [[nodiscard]] Result<WorkerLease> acquire(const ProcessPoolKey& key,
+                                              const ProcessWorkerSpec& spec);
+    [[nodiscard]] ProcessPoolStats stats() const;
+    void shutdown();
+
+private:
+    std::shared_ptr<void> state_;
+};
+
+[[nodiscard]] Status validate_process_worker_spec(const ProcessWorkerSpec& spec);
+[[nodiscard]] Status validate_process_pool_key(const ProcessPoolKey& key);
+[[nodiscard]] Status validate_process_pool_policy(const ProcessPoolPolicy& policy);
+[[nodiscard]] std::map<std::string, std::string> process_pool_snapshot_attributes(
+    const ProcessPoolKey& key,
+    const ProcessRunResult& result);
+
+}  // namespace openocean::process

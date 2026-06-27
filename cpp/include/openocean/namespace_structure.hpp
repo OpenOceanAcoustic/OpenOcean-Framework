@@ -19,6 +19,7 @@ namespace hashing {}
 namespace logging {}
 namespace memory {}
 namespace plugin {}
+namespace process {}
 namespace resource {}
 namespace runtime {}
 namespace schema {}

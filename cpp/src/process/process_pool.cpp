@@ -1,0 +1,1185 @@
+#include "openocean/process/process_pool.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <condition_variable>
+#include <deque>
+#include <fstream>
+#include <limits>
+#include <mutex>
+#include <sstream>
+#include <thread>
+#include <utility>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
+#endif
+
+namespace openocean::process {
+
+namespace {
+
+using Json = nlohmann::json;
+constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
+
+[[nodiscard]] Status process_error(ErrorCode code,
+                                   std::string message,
+                                   std::string field_path,
+                                   std::string suggestion) {
+    return Status::Error(code,
+                         std::move(message),
+                         "process.pool",
+                         {},
+                         {},
+                         std::move(field_path),
+                         std::move(suggestion));
+}
+
+[[nodiscard]] bool contains_nul(std::string_view value) noexcept {
+    return value.find('\0') != std::string_view::npos;
+}
+
+[[nodiscard]] bool path_has_parent_ref(const std::filesystem::path& path) {
+    return std::any_of(path.begin(), path.end(), [](const auto& part) {
+        return part == "..";
+    });
+}
+
+[[nodiscard]] std::string safe_token(std::string_view value) {
+    std::string token;
+    token.reserve(value.size());
+    for (const auto ch : value) {
+        const bool ok = (ch >= 'a' && ch <= 'z') ||
+                        (ch >= 'A' && ch <= 'Z') ||
+                        (ch >= '0' && ch <= '9');
+        token.push_back(ok ? ch : '_');
+    }
+    if (token.empty()) token = "worker";
+    if (token.size() > 80U) token.resize(80U);
+    return token;
+}
+
+[[nodiscard]] std::filesystem::path normalized_absolute(std::filesystem::path path) {
+    std::error_code ec;
+    auto absolute = path.is_absolute() ? std::move(path)
+                                       : std::filesystem::absolute(std::move(path), ec);
+    if (ec) return {};
+    return absolute.lexically_normal();
+}
+
+[[nodiscard]] bool path_inside_root(const std::filesystem::path& candidate,
+                                    const std::filesystem::path& root) {
+    const auto normalized_candidate = normalized_absolute(candidate);
+    const auto normalized_root = normalized_absolute(root);
+    if (normalized_candidate.empty() || normalized_root.empty()) return false;
+    auto cand_it = normalized_candidate.begin();
+    auto root_it = normalized_root.begin();
+    for (; root_it != normalized_root.end(); ++root_it, ++cand_it) {
+        if (cand_it == normalized_candidate.end() || *cand_it != *root_it) return false;
+    }
+    return true;
+}
+
+#ifdef _WIN32
+[[nodiscard]] std::string quote_windows_arg(std::string_view arg) {
+    std::string out = "\"";
+    for (const char ch : arg) {
+        if (ch == '"' || ch == '\\') out.push_back('\\');
+        out.push_back(ch);
+    }
+    out.push_back('"');
+    return out;
+}
+
+[[nodiscard]] std::string build_command_line(const ProcessWorkerSpec& spec) {
+    std::string command = quote_windows_arg(spec.executable.string());
+    for (const auto& arg : spec.arguments) {
+        command.push_back(' ');
+        command += quote_windows_arg(arg);
+    }
+    return command;
+}
+#endif
+
+#ifndef _WIN32
+[[nodiscard]] std::vector<std::string> build_posix_environment(
+    const std::unordered_map<std::string, std::string>& overrides) {
+    std::map<std::string, std::string> merged;
+    for (char** env = environ; env != nullptr && *env != nullptr; ++env) {
+        std::string entry(*env);
+        const auto pos = entry.find('=');
+        if (pos == std::string::npos) continue;
+        merged[entry.substr(0, pos)] = entry.substr(pos + 1U);
+    }
+    for (const auto& [key, value] : overrides) merged[key] = value;
+
+    std::vector<std::string> owned;
+    owned.reserve(merged.size());
+    for (const auto& [key, value] : merged) owned.push_back(key + "=" + value);
+    return owned;
+}
+#endif
+
+#ifdef _WIN32
+class UniqueHandle {
+public:
+    UniqueHandle() = default;
+    explicit UniqueHandle(HANDLE handle) noexcept : handle_(handle) {}
+    ~UniqueHandle() { reset(); }
+
+    UniqueHandle(const UniqueHandle&) = delete;
+    UniqueHandle& operator=(const UniqueHandle&) = delete;
+    UniqueHandle(UniqueHandle&& other) noexcept : handle_(other.release()) {}
+    UniqueHandle& operator=(UniqueHandle&& other) noexcept {
+        if (this != &other) reset(other.release());
+        return *this;
+    }
+
+    [[nodiscard]] HANDLE get() const noexcept { return handle_; }
+    [[nodiscard]] bool valid() const noexcept {
+        return handle_ != nullptr && handle_ != INVALID_HANDLE_VALUE;
+    }
+    [[nodiscard]] HANDLE release() noexcept {
+        HANDLE out = handle_;
+        handle_ = nullptr;
+        return out;
+    }
+    void reset(HANDLE next = nullptr) noexcept {
+        if (valid()) CloseHandle(handle_);
+        handle_ = next;
+    }
+
+private:
+    HANDLE handle_ = nullptr;
+};
+
+void read_windows_stream(HANDLE handle,
+                         std::size_t max_bytes,
+                         bool split_lines,
+                         std::deque<std::string>& lines,
+                         std::string& text,
+                         bool& truncated,
+                         std::mutex& mutex,
+                         std::condition_variable& cv) {
+    std::array<char, 256> buffer{};
+    std::string current;
+    DWORD read_count = 0;
+    while (ReadFile(handle, buffer.data(), static_cast<DWORD>(buffer.size()), &read_count, nullptr) &&
+           read_count > 0U) {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (DWORD i = 0; i < read_count; ++i) {
+            const char ch = buffer[static_cast<std::size_t>(i)];
+            if (split_lines) {
+                if (ch == '\n') {
+                    if (!current.empty() && current.back() == '\r') current.pop_back();
+                    lines.push_back(std::move(current));
+                    current.clear();
+                    cv.notify_all();
+                } else if (current.size() < max_bytes) {
+                    current.push_back(ch);
+                } else {
+                    truncated = true;
+                    cv.notify_all();
+                }
+            } else if (text.size() < max_bytes) {
+                text.push_back(ch);
+            } else {
+                truncated = true;
+            }
+        }
+    }
+    if (split_lines && !current.empty()) {
+        std::lock_guard<std::mutex> lock(mutex);
+        lines.push_back(std::move(current));
+        cv.notify_all();
+    }
+}
+#else
+void read_posix_stream(int fd,
+                       std::size_t max_bytes,
+                       bool split_lines,
+                       std::deque<std::string>& lines,
+                       std::string& text,
+                       bool& truncated,
+                       std::mutex& mutex,
+                       std::condition_variable& cv) {
+    std::array<char, 256> buffer{};
+    std::string current;
+    while (true) {
+        const ssize_t read_count = ::read(fd, buffer.data(), buffer.size());
+        if (read_count <= 0) break;
+        std::lock_guard<std::mutex> lock(mutex);
+        for (ssize_t i = 0; i < read_count; ++i) {
+            const char ch = buffer[static_cast<std::size_t>(i)];
+            if (split_lines) {
+                if (ch == '\n') {
+                    if (!current.empty() && current.back() == '\r') current.pop_back();
+                    lines.push_back(std::move(current));
+                    current.clear();
+                    cv.notify_all();
+                } else if (current.size() < max_bytes) {
+                    current.push_back(ch);
+                } else {
+                    truncated = true;
+                    cv.notify_all();
+                }
+            } else if (text.size() < max_bytes) {
+                text.push_back(ch);
+            } else {
+                truncated = true;
+            }
+        }
+    }
+    if (split_lines && !current.empty()) {
+        std::lock_guard<std::mutex> lock(mutex);
+        lines.push_back(std::move(current));
+        cv.notify_all();
+    }
+    ::close(fd);
+}
+#endif
+
+class PersistentProcessWorker {
+public:
+    PersistentProcessWorker(ProcessWorkerSpec spec,
+                            ProcessPoolKey key,
+                            std::string worker_id,
+                            std::filesystem::path worker_dir)
+        : spec_(std::move(spec)),
+          key_(std::move(key)),
+          worker_id_(std::move(worker_id)),
+          worker_dir_(std::move(worker_dir)) {}
+
+    ~PersistentProcessWorker() { shutdown(); }
+
+    PersistentProcessWorker(const PersistentProcessWorker&) = delete;
+    PersistentProcessWorker& operator=(const PersistentProcessWorker&) = delete;
+
+    [[nodiscard]] Status start() {
+        std::error_code ec;
+        std::filesystem::create_directories(worker_dir_, ec);
+        if (ec || !path_inside_root(worker_dir_, spec_.pool_root)) {
+            return process_error(ErrorCode::kIoError,
+                                 "process worker directory cannot be created safely",
+                                 "pool_root",
+                                 "Use a writable pool root and generated worker directory.");
+        }
+
+#ifdef _WIN32
+        SECURITY_ATTRIBUTES security_attributes;
+        security_attributes.nLength = sizeof(SECURITY_ATTRIBUTES);
+        security_attributes.lpSecurityDescriptor = nullptr;
+        security_attributes.bInheritHandle = TRUE;
+
+        HANDLE stdin_read_raw = nullptr;
+        HANDLE stdin_write_raw = nullptr;
+        HANDLE stdout_read_raw = nullptr;
+        HANDLE stdout_write_raw = nullptr;
+        HANDLE stderr_read_raw = nullptr;
+        HANDLE stderr_write_raw = nullptr;
+        if (!CreatePipe(&stdin_read_raw, &stdin_write_raw, &security_attributes, 0) ||
+            !CreatePipe(&stdout_read_raw, &stdout_write_raw, &security_attributes, 0) ||
+            !CreatePipe(&stderr_read_raw, &stderr_write_raw, &security_attributes, 0)) {
+            if (stdin_read_raw != nullptr) CloseHandle(stdin_read_raw);
+            if (stdin_write_raw != nullptr) CloseHandle(stdin_write_raw);
+            if (stdout_read_raw != nullptr) CloseHandle(stdout_read_raw);
+            if (stdout_write_raw != nullptr) CloseHandle(stdout_write_raw);
+            if (stderr_read_raw != nullptr) CloseHandle(stderr_read_raw);
+            if (stderr_write_raw != nullptr) CloseHandle(stderr_write_raw);
+            return process_error(ErrorCode::kIoError,
+                                 "failed to create process worker pipes",
+                                 "stdio",
+                                 "Check operating system pipe resources.");
+        }
+
+        UniqueHandle stdin_read(stdin_read_raw);
+        stdin_write_ = UniqueHandle(stdin_write_raw);
+        stdout_read_ = UniqueHandle(stdout_read_raw);
+        UniqueHandle stdout_write(stdout_write_raw);
+        stderr_read_ = UniqueHandle(stderr_read_raw);
+        UniqueHandle stderr_write(stderr_write_raw);
+        SetHandleInformation(stdin_write_.get(), HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(stdout_read_.get(), HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(stderr_read_.get(), HANDLE_FLAG_INHERIT, 0);
+
+        STARTUPINFOA startup_info{};
+        startup_info.cb = sizeof(STARTUPINFOA);
+        startup_info.dwFlags = STARTF_USESTDHANDLES;
+        startup_info.hStdInput = stdin_read.get();
+        startup_info.hStdOutput = stdout_write.get();
+        startup_info.hStdError = stderr_write.get();
+
+        PROCESS_INFORMATION process_info{};
+        auto command_line = build_command_line(spec_);
+        std::vector<char> command_buffer(command_line.begin(), command_line.end());
+        command_buffer.push_back('\0');
+        std::string executable = spec_.executable.string();
+        std::string working_directory = worker_dir_.string();
+        const BOOL created = CreateProcessA(executable.c_str(),
+                                            command_buffer.data(),
+                                            nullptr,
+                                            nullptr,
+                                            TRUE,
+                                            CREATE_NO_WINDOW,
+                                            nullptr,
+                                            working_directory.c_str(),
+                                            &startup_info,
+                                            &process_info);
+        stdin_read.reset();
+        stdout_write.reset();
+        stderr_write.reset();
+        if (!created) {
+            return process_error(ErrorCode::kIoError,
+                                 "failed to launch process worker",
+                                 "executable",
+                                 "Check executable path, arguments, and permissions.");
+        }
+        process_handle_ = UniqueHandle(process_info.hProcess);
+        thread_handle_ = UniqueHandle(process_info.hThread);
+        process_id_ = static_cast<std::uint64_t>(process_info.dwProcessId);
+
+        job_handle_ = UniqueHandle(CreateJobObjectA(nullptr, nullptr));
+        if (job_handle_.valid()) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(job_handle_.get(),
+                                    JobObjectExtendedLimitInformation,
+                                    &limits,
+                                    sizeof(limits));
+            AssignProcessToJobObject(job_handle_.get(), process_handle_.get());
+        }
+
+        stdout_thread_ = std::thread(read_windows_stream,
+                                     stdout_read_.get(),
+                                     spec_.max_message_bytes,
+                                     true,
+                                     std::ref(stdout_lines_),
+                                     std::ref(stdout_unused_text_),
+                                     std::ref(stdout_truncated_),
+                                     std::ref(io_mutex_),
+                                     std::ref(line_cv_));
+        stderr_thread_ = std::thread(read_windows_stream,
+                                     stderr_read_.get(),
+                                     spec_.max_stderr_bytes,
+                                     false,
+                                     std::ref(stderr_unused_lines_),
+                                     std::ref(stderr_text_),
+                                     std::ref(stderr_truncated_),
+                                     std::ref(stderr_mutex_),
+                                     std::ref(stderr_cv_));
+#else
+        int stdin_pipe[2] = {-1, -1};
+        int stdout_pipe[2] = {-1, -1};
+        int stderr_pipe[2] = {-1, -1};
+        if (::pipe(stdin_pipe) != 0 || ::pipe(stdout_pipe) != 0 || ::pipe(stderr_pipe) != 0) {
+            if (stdin_pipe[0] >= 0) ::close(stdin_pipe[0]);
+            if (stdin_pipe[1] >= 0) ::close(stdin_pipe[1]);
+            if (stdout_pipe[0] >= 0) ::close(stdout_pipe[0]);
+            if (stdout_pipe[1] >= 0) ::close(stdout_pipe[1]);
+            if (stderr_pipe[0] >= 0) ::close(stderr_pipe[0]);
+            if (stderr_pipe[1] >= 0) ::close(stderr_pipe[1]);
+            return process_error(ErrorCode::kIoError,
+                                 "failed to create process worker pipes",
+                                 "stdio",
+                                 "Check operating system pipe resources.");
+        }
+        const pid_t pid = ::fork();
+        if (pid < 0) {
+            ::close(stdin_pipe[0]);
+            ::close(stdin_pipe[1]);
+            ::close(stdout_pipe[0]);
+            ::close(stdout_pipe[1]);
+            ::close(stderr_pipe[0]);
+            ::close(stderr_pipe[1]);
+            return process_error(ErrorCode::kIoError,
+                                 "failed to launch process worker",
+                                 "executable",
+                                 "Check executable path and permissions.");
+        }
+        if (pid == 0) {
+            ::dup2(stdin_pipe[0], STDIN_FILENO);
+            ::dup2(stdout_pipe[1], STDOUT_FILENO);
+            ::dup2(stderr_pipe[1], STDERR_FILENO);
+            ::close(stdin_pipe[0]);
+            ::close(stdin_pipe[1]);
+            ::close(stdout_pipe[0]);
+            ::close(stdout_pipe[1]);
+            ::close(stderr_pipe[0]);
+            ::close(stderr_pipe[1]);
+            ::chdir(worker_dir_.c_str());
+
+            std::vector<std::string> owned_args;
+            owned_args.reserve(spec_.arguments.size() + 1U);
+            owned_args.push_back(spec_.executable.string());
+            owned_args.insert(owned_args.end(), spec_.arguments.begin(), spec_.arguments.end());
+            std::vector<char*> argv;
+            argv.reserve(owned_args.size() + 1U);
+            for (auto& arg : owned_args) argv.push_back(arg.data());
+            argv.push_back(nullptr);
+
+            auto owned_env = build_posix_environment(spec_.environment);
+            std::vector<char*> envp;
+            envp.reserve(owned_env.size() + 1U);
+            for (auto& entry : owned_env) envp.push_back(entry.data());
+            envp.push_back(nullptr);
+            ::execve(spec_.executable.c_str(), argv.data(), envp.data());
+            _exit(127);
+        }
+        process_id_ = static_cast<std::uint64_t>(pid);
+        stdin_fd_ = stdin_pipe[1];
+        ::close(stdin_pipe[0]);
+        ::close(stdout_pipe[1]);
+        ::close(stderr_pipe[1]);
+        stdout_thread_ = std::thread(read_posix_stream,
+                                     stdout_pipe[0],
+                                     spec_.max_message_bytes,
+                                     true,
+                                     std::ref(stdout_lines_),
+                                     std::ref(stdout_unused_text_),
+                                     std::ref(stdout_truncated_),
+                                     std::ref(io_mutex_),
+                                     std::ref(line_cv_));
+        stderr_thread_ = std::thread(read_posix_stream,
+                                     stderr_pipe[0],
+                                     spec_.max_stderr_bytes,
+                                     false,
+                                     std::ref(stderr_unused_lines_),
+                                     std::ref(stderr_text_),
+                                     std::ref(stderr_truncated_),
+                                     std::ref(stderr_mutex_),
+                                     std::ref(stderr_cv_));
+#endif
+        alive_ = true;
+        auto init = transact("init", worker_id_ + ":init", Json::object(), spec_.init_timeout);
+        if (!init.ok()) {
+            kill();
+            return init.status;
+        }
+        return Status::Ok();
+    }
+
+    [[nodiscard]] bool alive() const noexcept { return alive_; }
+    [[nodiscard]] const std::string& worker_id() const noexcept { return worker_id_; }
+    [[nodiscard]] std::uint64_t process_id() const noexcept { return process_id_; }
+    [[nodiscard]] std::size_t request_count() const noexcept { return request_count_; }
+    [[nodiscard]] std::filesystem::file_time_type last_used() const noexcept { return last_used_; }
+
+    [[nodiscard]] ProcessRunResult run(const ProcessRunRequest& request, bool reused) {
+        ProcessRunResult result;
+        result.request_id = request.request_id;
+        result.worker_id = worker_id_;
+        result.process_id = process_id_;
+        result.reused_worker = reused;
+        if (!alive_) {
+            result.status = process_error(ErrorCode::kRuntimeError,
+                                          "process worker is not alive",
+                                          "worker",
+                                          "Acquire a fresh worker lease.");
+            result.worker_destroyed = true;
+            return result;
+        }
+        if (request.request_id.empty() || contains_nul(request.request_id)) {
+            result.status = process_error(ErrorCode::kInvalidArgument,
+                                          "process worker request_id is invalid",
+                                          "request_id",
+                                          "Use a non-empty request id without NUL bytes.");
+            return result;
+        }
+        const auto payload = Json::parse(request.payload_json, nullptr, false);
+        if (payload.is_discarded()) {
+            result.status = process_error(ErrorCode::kJsonSyntax,
+                                          "process worker payload is not valid JSON",
+                                          "payload_json",
+                                          "Send a UTF-8 JSON payload string.");
+            return result;
+        }
+        const auto timeout = request.timeout > std::chrono::milliseconds::zero()
+                                 ? request.timeout
+                                 : spec_.run_timeout;
+        auto response = transact("run", request.request_id, payload, timeout);
+        result.stderr_text = stderr_snapshot();
+        result.request_index = request_count_;
+        if (!response.ok()) {
+            result.status = response.status;
+            result.worker_destroyed = true;
+            return result;
+        }
+        ++request_count_;
+        result.request_index = request_count_;
+        result.payload_json = response.payload_json;
+        result.status = Status::Ok();
+        last_used_ = std::filesystem::file_time_type::clock::now();
+        return result;
+    }
+
+    [[nodiscard]] bool reset(std::chrono::milliseconds timeout) {
+        auto response = transact("reset", worker_id_ + ":reset", Json::object(), timeout);
+        if (!response.ok()) {
+            kill();
+            return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool health(std::chrono::milliseconds timeout) {
+        auto response = transact("health", worker_id_ + ":health", Json::object(), timeout);
+        if (!response.ok()) {
+            kill();
+            return false;
+        }
+        return true;
+    }
+
+    void shutdown() noexcept {
+        if (alive_) {
+            (void)transact("shutdown", worker_id_ + ":shutdown", Json::object(), spec_.control_timeout);
+        }
+        kill();
+    }
+
+    void kill() noexcept {
+        if (!alive_) return;
+        alive_ = false;
+#ifdef _WIN32
+        if (process_handle_.valid()) {
+            TerminateProcess(process_handle_.get(), 1U);
+            WaitForSingleObject(process_handle_.get(), INFINITE);
+        }
+        stdin_write_.reset();
+        stdout_read_.reset();
+        stderr_read_.reset();
+        job_handle_.reset();
+#else
+        if (process_id_ != 0U) {
+            ::kill(static_cast<pid_t>(process_id_), SIGKILL);
+            int status = 0;
+            ::waitpid(static_cast<pid_t>(process_id_), &status, 0);
+        }
+        if (stdin_fd_ >= 0) {
+            ::close(stdin_fd_);
+            stdin_fd_ = -1;
+        }
+#endif
+        if (stdout_thread_.joinable()) stdout_thread_.join();
+        if (stderr_thread_.joinable()) stderr_thread_.join();
+        std::error_code ec;
+        std::filesystem::remove_all(worker_dir_, ec);
+    }
+
+private:
+    struct TransactionResult {
+        Status status = Status::Ok();
+        std::string payload_json;
+        [[nodiscard]] bool ok() const noexcept { return status.ok(); }
+    };
+
+    [[nodiscard]] TransactionResult transact(std::string kind,
+                                             std::string request_id,
+                                             const Json& payload,
+                                             std::chrono::milliseconds timeout) {
+        TransactionResult result;
+        if (timeout <= std::chrono::milliseconds::zero() || timeout > kMaxTimeout) {
+            result.status = process_error(ErrorCode::kInvalidArgument,
+                                          "process worker timeout is outside allowed bounds",
+                                          "timeout",
+                                          "Use a positive timeout no larger than 24 hours.");
+            return result;
+        }
+        std::lock_guard<std::mutex> run_lock(run_mutex_);
+        Json request;
+        request["protocol"] = spec_.protocol_version;
+        request["kind"] = std::move(kind);
+        request["request_id"] = request_id;
+        request["worker_id"] = worker_id_;
+        request["payload"] = payload;
+        auto status = write_line(request.dump() + "\n");
+        if (!status.ok()) {
+            result.status = std::move(status);
+            kill();
+            return result;
+        }
+        auto line = read_line(timeout);
+        if (line.is_error()) {
+            result.status = line.status();
+            kill();
+            return result;
+        }
+        const auto response = Json::parse(line.value(), nullptr, false);
+        if (response.is_discarded() || !response.is_object()) {
+            result.status = process_error(ErrorCode::kJsonSyntax,
+                                          "process worker response is not valid JSON",
+                                          "stdout",
+                                          "Emit one NDJSON object per request.");
+            kill();
+            return result;
+        }
+        if (response.value("protocol", "") != spec_.protocol_version) {
+            result.status = process_error(ErrorCode::kPluginVersionMismatch,
+                                          "process worker protocol mismatch",
+                                          "protocol",
+                                          "Use protocol " + spec_.protocol_version + ".");
+            kill();
+            return result;
+        }
+        if (response.value("request_id", "") != request_id) {
+            result.status = process_error(ErrorCode::kInvalidArgument,
+                                          "process worker response request_id mismatch",
+                                          "request_id",
+                                          "Echo the request_id exactly.");
+            kill();
+            return result;
+        }
+        if (!response.value("ok", false)) {
+            result.status = process_error(ErrorCode::kPluginError,
+                                          response.value("message", "process worker returned ok=false"),
+                                          "response.ok",
+                                          "Inspect worker diagnostics and stderr.");
+            kill();
+            return result;
+        }
+        result.payload_json = response.contains("payload") ? response["payload"].dump()
+                                                           : Json::object().dump();
+        return result;
+    }
+
+    [[nodiscard]] Status write_line(const std::string& line) {
+        if (line.size() > spec_.max_message_bytes) {
+            return process_error(ErrorCode::kResourceExhausted,
+                                 "process worker request exceeds max_message_bytes",
+                                 "max_message_bytes",
+                                 "Reduce payload size or use artifact references.");
+        }
+#ifdef _WIN32
+        DWORD written = 0;
+        const BOOL ok = WriteFile(stdin_write_.get(),
+                                  line.data(),
+                                  static_cast<DWORD>(line.size()),
+                                  &written,
+                                  nullptr);
+        if (!ok || written != line.size()) {
+            return process_error(ErrorCode::kIoError,
+                                 "failed to write process worker stdin",
+                                 "stdin",
+                                 "Restart the worker and retry.");
+        }
+#else
+        const char* data = line.data();
+        std::size_t remaining = line.size();
+        while (remaining > 0U) {
+            const ssize_t written = ::write(stdin_fd_, data, remaining);
+            if (written <= 0) {
+                return process_error(ErrorCode::kIoError,
+                                     "failed to write process worker stdin",
+                                     "stdin",
+                                     "Restart the worker and retry.");
+            }
+            data += written;
+            remaining -= static_cast<std::size_t>(written);
+        }
+#endif
+        return Status::Ok();
+    }
+
+    [[nodiscard]] Result<std::string> read_line(std::chrono::milliseconds timeout) {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        std::unique_lock<std::mutex> lock(io_mutex_);
+        while (stdout_lines_.empty() && !stdout_truncated_) {
+            if (line_cv_.wait_until(lock, deadline) == std::cv_status::timeout) {
+                return Result<std::string>::Error(process_error(
+                    ErrorCode::kTimeout,
+                    "process worker request timed out",
+                    "timeout",
+                    "Kill the worker and retry with a fresh process."));
+            }
+        }
+        if (stdout_truncated_) {
+            return Result<std::string>::Error(process_error(
+                ErrorCode::kResourceExhausted,
+                "process worker stdout exceeds max_message_bytes",
+                "max_message_bytes",
+                "Emit one compact NDJSON response or use artifacts."));
+        }
+        auto line = std::move(stdout_lines_.front());
+        stdout_lines_.pop_front();
+        return Result<std::string>::Ok(std::move(line));
+    }
+
+    [[nodiscard]] std::string stderr_snapshot() const {
+        std::lock_guard<std::mutex> lock(stderr_mutex_);
+        return stderr_text_;
+    }
+
+    ProcessWorkerSpec spec_;
+    ProcessPoolKey key_;
+    std::string worker_id_;
+    std::filesystem::path worker_dir_;
+    bool alive_ = false;
+    std::uint64_t process_id_ = 0;
+    std::size_t request_count_ = 0;
+    std::filesystem::file_time_type last_used_ = std::filesystem::file_time_type::clock::now();
+    std::mutex run_mutex_;
+
+    mutable std::mutex io_mutex_;
+    std::condition_variable line_cv_;
+    std::deque<std::string> stdout_lines_;
+    std::string stdout_unused_text_;
+    bool stdout_truncated_ = false;
+
+    mutable std::mutex stderr_mutex_;
+    std::condition_variable stderr_cv_;
+    std::deque<std::string> stderr_unused_lines_;
+    std::string stderr_text_;
+    bool stderr_truncated_ = false;
+
+    std::thread stdout_thread_;
+    std::thread stderr_thread_;
+
+#ifdef _WIN32
+    UniqueHandle stdin_write_;
+    UniqueHandle stdout_read_;
+    UniqueHandle stderr_read_;
+    UniqueHandle process_handle_;
+    UniqueHandle thread_handle_;
+    UniqueHandle job_handle_;
+#else
+    int stdin_fd_ = -1;
+#endif
+};
+
+struct PoolBucket {
+    std::deque<std::shared_ptr<PersistentProcessWorker>> idle;
+    std::size_t total = 0;
+};
+
+struct PoolState {
+    explicit PoolState(ProcessPoolPolicy policy_in) : policy(std::move(policy_in)) {}
+
+    mutable std::mutex mutex;
+    std::condition_variable cv;
+    ProcessPoolPolicy policy;
+    std::map<std::string, PoolBucket> buckets;
+    ProcessPoolStats stats;
+    bool shutting_down = false;
+    std::uint64_t next_worker_id = 1;
+};
+
+[[nodiscard]] std::shared_ptr<PoolState> state_from(const std::shared_ptr<void>& ptr) {
+    return std::static_pointer_cast<PoolState>(ptr);
+}
+
+[[nodiscard]] std::shared_ptr<PersistentProcessWorker> worker_from(
+    const std::shared_ptr<void>& ptr) {
+    return std::static_pointer_cast<PersistentProcessWorker>(ptr);
+}
+
+void cleanup_expired_idle_locked(PoolState& state, PoolBucket& bucket) {
+    if (state.policy.idle_ttl <= std::chrono::milliseconds::zero()) return;
+    const auto now = std::filesystem::file_time_type::clock::now();
+    auto it = bucket.idle.begin();
+    while (it != bucket.idle.end()) {
+        const auto idle_for = std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - (*it)->last_used());
+        if (idle_for > state.policy.idle_ttl) {
+            (*it)->kill();
+            it = bucket.idle.erase(it);
+            --bucket.total;
+            ++state.stats.workers_destroyed;
+        } else {
+            ++it;
+        }
+    }
+}
+
+void release_worker(const std::shared_ptr<PoolState>& state,
+                    const ProcessPoolKey& key,
+                    const std::shared_ptr<PersistentProcessWorker>& worker,
+                    bool reusable) noexcept {
+    if (state == nullptr || worker == nullptr) return;
+    bool return_to_pool = reusable && worker->alive();
+    if (return_to_pool && state->policy.max_requests_per_worker > 0U &&
+        worker->request_count() >= state->policy.max_requests_per_worker) {
+        return_to_pool = false;
+    }
+    if (return_to_pool && state->policy.reset_after_run) {
+        return_to_pool = worker->reset(state->policy.lease_timeout);
+    }
+    if (return_to_pool) {
+        return_to_pool = worker->health(state->policy.lease_timeout);
+    }
+
+    std::lock_guard<std::mutex> lock(state->mutex);
+    auto& bucket = state->buckets[key.to_string()];
+    if (!return_to_pool || state->shutting_down) {
+        worker->kill();
+        if (bucket.total > 0U) --bucket.total;
+        ++state->stats.workers_destroyed;
+    } else {
+        bucket.idle.push_back(worker);
+    }
+    state->cv.notify_all();
+}
+
+}  // namespace
+
+std::string ProcessPoolKey::to_string() const {
+    return plugin_id + "|" + plugin_version + "|" + abi_version + "|" +
+           manifest_node_id + "|" + cache_identity + "|" + executable_digest +
+           "|" + protocol_version + "|" + environment_fingerprint + "|" +
+           std::to_string(generation);
+}
+
+bool ProcessPoolKey::operator==(const ProcessPoolKey& rhs) const noexcept {
+    return plugin_id == rhs.plugin_id &&
+           plugin_version == rhs.plugin_version &&
+           abi_version == rhs.abi_version &&
+           manifest_node_id == rhs.manifest_node_id &&
+           cache_identity == rhs.cache_identity &&
+           executable_digest == rhs.executable_digest &&
+           protocol_version == rhs.protocol_version &&
+           environment_fingerprint == rhs.environment_fingerprint &&
+           generation == rhs.generation;
+}
+
+bool ProcessPoolKey::operator<(const ProcessPoolKey& rhs) const noexcept {
+    return to_string() < rhs.to_string();
+}
+
+Status validate_process_worker_spec(const ProcessWorkerSpec& spec) {
+    if (spec.executable.empty() || contains_nul(spec.executable.string()) ||
+        path_has_parent_ref(spec.executable)) {
+        return process_error(ErrorCode::kInvalidArgument,
+                             "process worker executable path is invalid",
+                             "executable",
+                             "Use an existing executable path without NUL bytes or parent traversal.");
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(spec.executable, ec) || ec) {
+        return process_error(ErrorCode::kFileNotFound,
+                             "process worker executable does not exist",
+                             "executable",
+                             "Build or install the worker executable before pooling it.");
+    }
+    if (spec.pool_root.empty() || contains_nul(spec.pool_root.string()) ||
+        path_has_parent_ref(spec.pool_root)) {
+        return process_error(ErrorCode::kInvalidArgument,
+                             "process pool root is invalid",
+                             "pool_root",
+                             "Use a writable directory root without NUL bytes or parent traversal.");
+    }
+    if (spec.protocol_version != kProcessWorkerProtocol) {
+        return process_error(ErrorCode::kPluginVersionMismatch,
+                             "unsupported process worker protocol",
+                             "protocol_version",
+                             "Use openocean.process_worker.v1.");
+    }
+    const auto positive_timeout = [](std::chrono::milliseconds value) {
+        return value > std::chrono::milliseconds::zero() && value <= kMaxTimeout;
+    };
+    if (!positive_timeout(spec.init_timeout) ||
+        !positive_timeout(spec.run_timeout) ||
+        !positive_timeout(spec.control_timeout)) {
+        return process_error(ErrorCode::kInvalidArgument,
+                             "process worker timeout is outside allowed bounds",
+                             "timeout",
+                             "Use positive timeouts no larger than 24 hours.");
+    }
+    if (spec.max_stdout_bytes == 0U || spec.max_stderr_bytes == 0U ||
+        spec.max_message_bytes == 0U) {
+        return process_error(ErrorCode::kInvalidArgument,
+                             "process worker byte limits must be positive",
+                             "max_message_bytes",
+                             "Set positive stdout, stderr, and message limits.");
+    }
+    for (const auto& [key, value] : spec.environment) {
+        if (key.empty() || contains_nul(key) || contains_nul(value) ||
+            key.find('=') != std::string::npos) {
+            return process_error(ErrorCode::kInvalidArgument,
+                                 "process worker environment entry is invalid",
+                                 "environment." + key,
+                                 "Use non-empty keys without '=' or embedded NUL bytes.");
+        }
+    }
+    return Status::Ok();
+}
+
+Status validate_process_pool_key(const ProcessPoolKey& key) {
+    if (key.plugin_id.empty() || key.plugin_version.empty() ||
+        key.abi_version.empty() || key.manifest_node_id.empty() ||
+        key.cache_identity.empty() || key.executable_digest.empty() ||
+        key.protocol_version.empty() || key.environment_fingerprint.empty()) {
+        return process_error(ErrorCode::kInvalidArgument,
+                             "process pool key contains empty identity fields",
+                             "pool_key",
+                             "Include plugin, ABI, node, cache, executable, protocol, environment, and generation facts.");
+    }
+    if (contains_nul(key.to_string())) {
+        return process_error(ErrorCode::kInvalidArgument,
+                             "process pool key contains a NUL byte",
+                             "pool_key",
+                             "Remove embedded NUL bytes from pool identity fields.");
+    }
+    if (key.protocol_version != kProcessWorkerProtocol) {
+        return process_error(ErrorCode::kPluginVersionMismatch,
+                             "process pool key protocol is unsupported",
+                             "protocol_version",
+                             "Use openocean.process_worker.v1.");
+    }
+    return Status::Ok();
+}
+
+Status validate_process_pool_policy(const ProcessPoolPolicy& policy) {
+    if (policy.max_workers == 0U) {
+        return process_error(ErrorCode::kInvalidArgument,
+                             "process pool max_workers must be positive",
+                             "max_workers",
+                             "Allow at least one worker per pool key.");
+    }
+    if (policy.lease_timeout <= std::chrono::milliseconds::zero() ||
+        policy.lease_timeout > kMaxTimeout) {
+        return process_error(ErrorCode::kInvalidArgument,
+                             "process pool lease_timeout is outside allowed bounds",
+                             "lease_timeout",
+                             "Use a positive lease timeout no larger than 24 hours.");
+    }
+    if (policy.max_requests_per_worker == 0U) {
+        return process_error(ErrorCode::kInvalidArgument,
+                             "process pool max_requests_per_worker must be positive",
+                             "max_requests_per_worker",
+                             "Set a finite positive recycle limit.");
+    }
+    return Status::Ok();
+}
+
+WorkerLease::WorkerLease(std::shared_ptr<void> state,
+                         std::shared_ptr<void> worker,
+                         ProcessPoolKey key,
+                         bool reused) noexcept
+    : state_(std::move(state)),
+      worker_(std::move(worker)),
+      key_(std::move(key)),
+      reused_(reused) {}
+
+WorkerLease::~WorkerLease() {
+    release();
+}
+
+WorkerLease::WorkerLease(WorkerLease&& other) noexcept
+    : state_(std::move(other.state_)),
+      worker_(std::move(other.worker_)),
+      key_(std::move(other.key_)),
+      reused_(other.reused_),
+      return_to_pool_(other.return_to_pool_) {
+    other.return_to_pool_ = false;
+}
+
+WorkerLease& WorkerLease::operator=(WorkerLease&& other) noexcept {
+    if (this != &other) {
+        release();
+        state_ = std::move(other.state_);
+        worker_ = std::move(other.worker_);
+        key_ = std::move(other.key_);
+        reused_ = other.reused_;
+        return_to_pool_ = other.return_to_pool_;
+        other.return_to_pool_ = false;
+    }
+    return *this;
+}
+
+std::string WorkerLease::worker_id() const {
+    return worker_ == nullptr ? std::string{} : worker_from(worker_)->worker_id();
+}
+
+std::uint64_t WorkerLease::process_id() const noexcept {
+    return worker_ == nullptr ? 0U : worker_from(worker_)->process_id();
+}
+
+std::size_t WorkerLease::request_count() const noexcept {
+    return worker_ == nullptr ? 0U : worker_from(worker_)->request_count();
+}
+
+ProcessRunResult WorkerLease::run(const ProcessRunRequest& request) {
+    if (worker_ == nullptr) {
+        ProcessRunResult result;
+        result.request_id = request.request_id;
+        result.status = process_error(ErrorCode::kInvalidArgument,
+                                      "process worker lease is invalid",
+                                      "lease",
+                                      "Acquire a new worker lease before running.");
+        return result;
+    }
+    auto result = worker_from(worker_)->run(request, reused_);
+    if (!result.ok()) {
+        if (result.worker_destroyed && state_ != nullptr) {
+            auto state = state_from(state_);
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (result.status.code() == ErrorCode::kTimeout) {
+                ++state->stats.run_timeouts;
+            } else {
+                ++state->stats.protocol_failures;
+            }
+        }
+        invalidate();
+    }
+    return result;
+}
+
+void WorkerLease::invalidate() noexcept {
+    return_to_pool_ = false;
+}
+
+void WorkerLease::release() noexcept {
+    if (state_ == nullptr || worker_ == nullptr) return;
+    release_worker(state_from(state_), key_, worker_from(worker_), return_to_pool_);
+    state_.reset();
+    worker_.reset();
+}
+
+ProcessPoolManager::ProcessPoolManager(ProcessPoolPolicy policy)
+    : state_(std::make_shared<PoolState>(std::move(policy))) {}
+
+ProcessPoolManager::~ProcessPoolManager() {
+    shutdown();
+}
+
+Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
+                                                const ProcessWorkerSpec& spec) {
+    auto key_status = validate_process_pool_key(key);
+    if (!key_status.ok()) return Result<WorkerLease>::Error(std::move(key_status));
+    auto spec_status = validate_process_worker_spec(spec);
+    if (!spec_status.ok()) return Result<WorkerLease>::Error(std::move(spec_status));
+    auto state = state_from(state_);
+    auto policy_status = validate_process_pool_policy(state->policy);
+    if (!policy_status.ok()) return Result<WorkerLease>::Error(std::move(policy_status));
+
+    const auto deadline = std::chrono::steady_clock::now() + state->policy.lease_timeout;
+    const auto key_text = key.to_string();
+    bool reserved_new_worker = false;
+    std::uint64_t worker_number = 0;
+
+    {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        while (true) {
+            if (state->shutting_down) {
+                return Result<WorkerLease>::Error(process_error(
+                    ErrorCode::kCancelled,
+                    "process pool is shutting down",
+                    "pool",
+                    "Create a new ProcessPoolManager for new work."));
+            }
+            auto& bucket = state->buckets[key_text];
+            cleanup_expired_idle_locked(*state, bucket);
+            if (!bucket.idle.empty()) {
+                auto worker = bucket.idle.front();
+                bucket.idle.pop_front();
+                ++state->stats.workers_reused;
+                ++state->stats.leases_acquired;
+                return Result<WorkerLease>::Ok(
+                    WorkerLease(state_, std::move(worker), key, true));
+            }
+            if (bucket.total < state->policy.max_workers) {
+                ++bucket.total;
+                worker_number = state->next_worker_id++;
+                reserved_new_worker = true;
+                break;
+            }
+            if (state->cv.wait_until(lock, deadline) == std::cv_status::timeout) {
+                ++state->stats.leases_timed_out;
+                return Result<WorkerLease>::Error(process_error(
+                    ErrorCode::kTimeout,
+                    "process pool lease timed out waiting for an idle worker",
+                    "lease_timeout",
+                    "Increase max_workers, reduce worker runtime, or increase lease_timeout."));
+            }
+        }
+    }
+
+    const auto worker_id = "worker-" + std::to_string(worker_number);
+    const auto worker_dir = spec.pool_root / safe_token(key_text) / worker_id;
+    auto worker = std::make_shared<PersistentProcessWorker>(spec,
+                                                            key,
+                                                            worker_id,
+                                                            worker_dir);
+    auto started = worker->start();
+    if (!started.ok()) {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        auto& bucket = state->buckets[key_text];
+        if (reserved_new_worker && bucket.total > 0U) --bucket.total;
+        ++state->stats.workers_destroyed;
+        state->cv.notify_all();
+        return Result<WorkerLease>::Error(std::move(started));
+    }
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        ++state->stats.workers_started;
+        ++state->stats.leases_acquired;
+    }
+    return Result<WorkerLease>::Ok(WorkerLease(state_, std::move(worker), key, false));
+}
+
+ProcessPoolStats ProcessPoolManager::stats() const {
+    auto state = state_from(state_);
+    std::lock_guard<std::mutex> lock(state->mutex);
+    auto stats = state->stats;
+    for (const auto& [_, bucket] : state->buckets) {
+        stats.idle_workers += bucket.idle.size();
+        stats.active_workers += bucket.total >= bucket.idle.size()
+                                    ? bucket.total - bucket.idle.size()
+                                    : 0U;
+    }
+    return stats;
+}
+
+void ProcessPoolManager::shutdown() {
+    auto state = state_from(state_);
+    std::deque<std::shared_ptr<PersistentProcessWorker>> workers;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->shutting_down) return;
+        state->shutting_down = true;
+        for (auto& [_, bucket] : state->buckets) {
+            while (!bucket.idle.empty()) {
+                workers.push_back(std::move(bucket.idle.front()));
+                bucket.idle.pop_front();
+                if (bucket.total > 0U) --bucket.total;
+            }
+        }
+    }
+    for (auto& worker : workers) {
+        if (worker) worker->shutdown();
+    }
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->stats.workers_destroyed += workers.size();
+        state->cv.notify_all();
+    }
+}
+
+std::map<std::string, std::string> process_pool_snapshot_attributes(
+    const ProcessPoolKey& key,
+    const ProcessRunResult& result) {
+    return {
+        {"process.pool.enabled", "true"},
+        {"process.pool.key", key.to_string()},
+        {"process.pool.generation", std::to_string(key.generation)},
+        {"process.worker.id", result.worker_id},
+        {"process.worker.pid", std::to_string(result.process_id)},
+        {"process.worker.reused", result.reused_worker ? "true" : "false"},
+        {"process.worker.request_index", std::to_string(result.request_index)},
+        {"process.worker.destroyed", result.worker_destroyed ? "true" : "false"},
+    };
+}
+
+}  // namespace openocean::process

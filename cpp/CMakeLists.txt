@@ -180,10 +180,24 @@ if(OPENOCEAN_BUILD_TESTS)
     target_compile_features(oo_command_mock_tool PRIVATE cxx_std_20)
     oo_apply_compiler_warnings(oo_command_mock_tool)
 
+    add_executable(oo_process_pool_mock_worker
+        "${OO_ROOT}/tests/helpers/process_pool_mock_worker.cpp"
+    )
+    target_link_libraries(oo_process_pool_mock_worker PRIVATE openocean_core)
+    target_compile_features(oo_process_pool_mock_worker PRIVATE cxx_std_20)
+    oo_apply_compiler_warnings(oo_process_pool_mock_worker)
+
     if(TARGET test_command_runtime)
         add_dependencies(test_command_runtime oo_command_mock_tool)
         target_compile_definitions(test_command_runtime PRIVATE
             "OO_COMMAND_MOCK_TOOL_PATH=\"$<TARGET_FILE:oo_command_mock_tool>\""
+        )
+    endif()
+
+    if(TARGET test_process_pool)
+        add_dependencies(test_process_pool oo_process_pool_mock_worker)
+        target_compile_definitions(test_process_pool PRIVATE
+            "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
         )
     endif()
 
