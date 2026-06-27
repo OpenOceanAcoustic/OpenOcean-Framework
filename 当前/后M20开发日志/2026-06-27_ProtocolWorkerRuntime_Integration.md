@@ -1,3 +1,7 @@
+# Current fact
+
+Code committed as `bec79dd`, docs committed as `512e6bf`; not pushed yet. Historical status text below is kept for traceability.
+
 # 2026-06-27 ProtocolWorkerRuntime Integration
 
 ## Status

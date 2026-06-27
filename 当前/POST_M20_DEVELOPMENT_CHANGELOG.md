@@ -49,8 +49,9 @@ Post-M20 changelog 覆盖：
 | --- | --- | --- | --- |
 | 2026-06-27 | [SDK Toolchain v1](后M20开发日志/2026-06-27_SDK_Toolchain_v1.md) | 已提交并推送 | code `8206e12`, docs `3ea9ea0` |
 | 2026-06-27 | [ProcessPool v1](后M20开发日志/2026-06-27_ProcessPool_v1.md) | 已提交并推送 | code `f3fbf4f`, docs `6c5efbd` |
-| 2026-06-27 | [ProtocolWorkerRuntime Integration](后M20开发日志/2026-06-27_ProtocolWorkerRuntime_Integration.md) | 已实现并测试，待提交 | workspace changes in process runtime |
-| 2026-06-27 | [Context Lifecycle Pause v1](后M20开发日志/2026-06-27_Context_Lifecycle_Pause_v1.md) | 已实现并定向测试，待提交 | workspace changes in runtime context lifecycle |
+| 2026-06-27 | [ProtocolWorkerRuntime Integration](后M20开发日志/2026-06-27_ProtocolWorkerRuntime_Integration.md) | 已提交，待推送 | code `bec79dd`, docs `512e6bf` |
+| 2026-06-27 | [Context Lifecycle Pause v1](后M20开发日志/2026-06-27_Context_Lifecycle_Pause_v1.md) | 已提交，待推送 | code `277871f`, docs `512e6bf` |
+| 2026-06-27 | [Context Resume v1](后M20开发日志/2026-06-27_Context_Resume_v1.md) | 已实现并定向测试，待提交 | workspace changes in runner/runtime resume lifecycle |
 
 ## Current Baseline
 
@@ -62,6 +63,7 @@ M20 closed framework gate
   -> ProcessPool v1
   -> ProtocolWorkerRuntime opt-in integration
   -> Context Lifecycle Pause/Checkpoint boundary
+  -> Context Resume from RunSnapshot/cache boundary
   -> M20+N acoustic domain plugins later
 ```
 
