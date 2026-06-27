@@ -19,6 +19,44 @@ set(OO_ROOT    "${CMAKE_CURRENT_SOURCE_DIR}")
 set(OO_3RDPARTY "${OO_ROOT}/third-party")
 set(OO_3RD_INC "${OO_3RDPARTY}/include")
 set(OO_3RD_SRC "${OO_3RDPARTY}/src")
+set(OO_PRODUCT_BIN_ROOT "${CMAKE_SOURCE_DIR}/bin")
+set(OO_CORE_BIN_DIR "${OO_PRODUCT_BIN_ROOT}/core")
+set(OO_RUNTIME_BIN_DIR "${OO_PRODUCT_BIN_ROOT}/runtime")
+set(OO_BUILDER_BIN_DIR "${OO_PRODUCT_BIN_ROOT}/builder")
+set(OO_INSTALLER_BIN_DIR "${OO_PRODUCT_BIN_ROOT}/installer")
+set(OO_SDK_BUNDLE_DIR "${OO_PRODUCT_BIN_ROOT}/sdk")
+
+function(oo_set_runtime_output target output_dir)
+    set_target_properties(${target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${output_dir}"
+    )
+endfunction()
+
+function(oo_set_archive_output target output_dir)
+    set_target_properties(${target} PROPERTIES
+        ARCHIVE_OUTPUT_DIRECTORY "${output_dir}"
+        LIBRARY_OUTPUT_DIRECTORY "${output_dir}"
+    )
+endfunction()
+
+function(oo_copy_mingw_runtime_dlls target)
+    if(MINGW)
+        get_filename_component(_oo_compiler_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        foreach(_oo_dll IN ITEMS
+                libgcc_s_seh-1.dll
+                libstdc++-6.dll
+                libwinpthread-1.dll
+                libyaml-cpp.dll)
+            if(EXISTS "${_oo_compiler_bin_dir}/${_oo_dll}")
+                add_custom_command(TARGET ${target} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                            "${_oo_compiler_bin_dir}/${_oo_dll}"
+                            "$<TARGET_FILE_DIR:${target}>/${_oo_dll}"
+                    VERBATIM)
+            endif()
+        endforeach()
+    endif()
+endfunction()
 
 # -----------------------------------------------------------------------------
 # 构建选项与编译器设置
@@ -107,6 +145,7 @@ find_package(yaml-cpp CONFIG REQUIRED)
 message(STATUS "Third-party library: yaml-cpp (system package)")
 
 add_library(openocean_core STATIC)
+oo_set_archive_output(openocean_core "${OO_CORE_BIN_DIR}/lib")
 
 target_include_directories(openocean_core
     PUBLIC
@@ -151,6 +190,17 @@ add_executable(openocean_cli
 target_link_libraries(openocean_cli PRIVATE openocean_core)
 target_compile_features(openocean_cli PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_cli)
+oo_set_runtime_output(openocean_cli "${OO_CORE_BIN_DIR}")
+oo_copy_mingw_runtime_dlls(openocean_cli)
+
+add_executable(openocean_runtime_host
+    "${OO_ROOT}/tools/openocean_runtime_host/main.cpp"
+)
+target_link_libraries(openocean_runtime_host PRIVATE openocean_core)
+target_compile_features(openocean_runtime_host PRIVATE cxx_std_20)
+oo_apply_compiler_warnings(openocean_runtime_host)
+oo_set_runtime_output(openocean_runtime_host "${OO_RUNTIME_BIN_DIR}")
+oo_copy_mingw_runtime_dlls(openocean_runtime_host)
 
 add_executable(openocean_plugin_builder
     "${OO_ROOT}/tools/openocean_plugin_builder/main.cpp"
@@ -158,6 +208,51 @@ add_executable(openocean_plugin_builder
 target_link_libraries(openocean_plugin_builder PRIVATE openocean_core)
 target_compile_features(openocean_plugin_builder PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_plugin_builder)
+oo_set_runtime_output(openocean_plugin_builder "${OO_BUILDER_BIN_DIR}")
+oo_copy_mingw_runtime_dlls(openocean_plugin_builder)
+
+add_executable(openocean_plugin_installer
+    "${OO_ROOT}/tools/openocean_plugin_installer/main.cpp"
+)
+target_link_libraries(openocean_plugin_installer PRIVATE openocean_core)
+target_compile_features(openocean_plugin_installer PRIVATE cxx_std_20)
+oo_apply_compiler_warnings(openocean_plugin_installer)
+oo_set_runtime_output(openocean_plugin_installer "${OO_INSTALLER_BIN_DIR}")
+oo_copy_mingw_runtime_dlls(openocean_plugin_installer)
+
+configure_file("${OO_ROOT}/sdk/README.md"
+               "${CMAKE_BINARY_DIR}/openocean_sdk_README.md"
+               COPYONLY)
+
+add_custom_target(openocean_sdk_bundle ALL
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "${OO_SDK_BUNDLE_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+            "${OO_SDK_BUNDLE_DIR}/include"
+            "${OO_SDK_BUNDLE_DIR}/third-party/include"
+            "${OO_SDK_BUNDLE_DIR}/lib"
+            "${OO_SDK_BUNDLE_DIR}/tools"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${OO_ROOT}/include/openocean"
+            "${OO_SDK_BUNDLE_DIR}/include/openocean"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${OO_3RD_INC}/nlohmann"
+            "${OO_SDK_BUNDLE_DIR}/third-party/include/nlohmann"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:openocean_core>"
+            "${OO_SDK_BUNDLE_DIR}/lib/$<TARGET_FILE_NAME:openocean_core>"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "$<TARGET_FILE_DIR:openocean_plugin_builder>"
+            "${OO_SDK_BUNDLE_DIR}/tools"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "$<TARGET_FILE_DIR:openocean_plugin_installer>"
+            "${OO_SDK_BUNDLE_DIR}/tools"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_BINARY_DIR}/openocean_sdk_README.md"
+            "${OO_SDK_BUNDLE_DIR}/README.md"
+    DEPENDS openocean_core openocean_plugin_builder openocean_plugin_installer
+    COMMENT "Generate copyable OpenOcean SDK bundle at ${OO_SDK_BUNDLE_DIR}"
+    VERBATIM
+)
 
 # -----------------------------------------------------------------------------
 # 测试
@@ -289,7 +384,7 @@ endif()
 # 安装
 # -----------------------------------------------------------------------------
 include(GNUInstallDirs)
-install(TARGETS openocean_core openocean_cli openocean_plugin_builder
+install(TARGETS openocean_core openocean_cli openocean_runtime_host openocean_plugin_builder openocean_plugin_installer
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"

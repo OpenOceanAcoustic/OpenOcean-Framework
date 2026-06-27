@@ -1,15 +1,27 @@
+#include "openocean/wire/stable_abi.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <thread>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
 using Json = nlohmann::json;
 
-constexpr const char* kProtocol = "openocean.process_worker.v1";
+constexpr const char* kProtocolV1 = "openocean.process_worker.v1";
+constexpr const char* kProtocolV2 = "openocean.process_worker.v2";
+constexpr const char* kProtocolV3 = "openocean.process_worker.v3";
 
 bool fail_reset = false;
 bool fail_health = false;
@@ -21,7 +33,7 @@ void write_response(Json response) {
 
 Json base_response(const Json& request) {
     return Json{
-        {"protocol", kProtocol},
+        {"protocol", request.value("protocol", kProtocolV1)},
         {"kind", request.value("kind", "")},
         {"request_id", request.value("request_id", "")},
         {"ok", true},
@@ -33,6 +45,137 @@ void respond_error(const Json& request, const std::string& message) {
     auto response = base_response(request);
     response["ok"] = false;
     response["error"] = message;
+    write_response(std::move(response));
+}
+
+bool read_control_response(Json& response) {
+    std::string line;
+    if (!std::getline(std::cin, line)) return false;
+    response = Json::parse(line, nullptr, false);
+    return !response.is_discarded() && response.is_object();
+}
+
+bool write_shared_memory(const std::string& shared_name,
+                         const std::string& text,
+                         std::string& error) {
+#ifdef _WIN32
+    const auto handle = OpenFileMappingA(FILE_MAP_WRITE, FALSE, shared_name.c_str());
+    if (handle == nullptr) {
+        error = "OpenFileMappingA failed";
+        return false;
+    }
+    auto* view = static_cast<unsigned char*>(MapViewOfFile(handle,
+                                                           FILE_MAP_WRITE,
+                                                           0,
+                                                           0,
+                                                           text.size()));
+    if (view == nullptr) {
+        CloseHandle(handle);
+        error = "MapViewOfFile failed";
+        return false;
+    }
+    std::memcpy(view, text.data(), text.size());
+    UnmapViewOfFile(view);
+    CloseHandle(handle);
+    return true;
+#else
+    (void)shared_name;
+    (void)text;
+    error = "shared memory mock write is only implemented on Windows";
+    return false;
+#endif
+}
+
+void handle_shared_artifact_run(const Json& request, const Json& payload) {
+    const auto text = payload.value("text", "openocean-shared");
+    auto alloc = base_response(request);
+    alloc["kind"] = "alloc_request";
+    alloc["payload"] = Json{
+        {"run_id", payload.value("run_id", "mock-run")},
+        {"node_id", payload.value("node_id", "sum_node")},
+        {"artifact_id", payload.value("artifact_id", "mock_artifact")},
+        {"schema_id", payload.value("schema_id", "openocean.mock.bytes.v1")},
+        {"schema_version", payload.value("schema_version", "1")},
+        {"media_type", "application/octet-stream"},
+        {"producer_plugin_id", "example.process.sum"},
+        {"producer_plugin_version", "1.0.0"},
+        {"bytes", text.size()},
+        {"dtype", "u8"},
+        {"shape", Json::array({text.size()})},
+        {"layout", "contiguous"},
+        {"ephemeral", true},
+    };
+    write_response(std::move(alloc));
+
+    Json alloc_response;
+    if (!read_control_response(alloc_response) ||
+        !alloc_response.value("ok", false)) {
+        respond_error(request, "allocation response failed");
+        return;
+    }
+    const auto alloc_payload = alloc_response.value("payload", Json::object());
+    const auto lease_id = alloc_payload.value("lease_id", "");
+    const auto shared_name = alloc_payload.value("shared_name", "");
+    if (lease_id.empty() || shared_name.empty()) {
+        respond_error(request, "allocation response is missing shared artifact identity");
+        return;
+    }
+
+    std::string error;
+    if (!write_shared_memory(shared_name, text, error)) {
+        respond_error(request, error);
+        return;
+    }
+
+    auto commit = base_response(request);
+    commit["kind"] = "artifact_commit";
+    commit["payload"] = Json{
+        {"lease_id", lease_id},
+        {"digest", payload.value("digest", "sha256:mock-shared-artifact")},
+        {"bytes_written", text.size()},
+    };
+    write_response(std::move(commit));
+
+    Json commit_response;
+    if (!read_control_response(commit_response) ||
+        !commit_response.value("ok", false)) {
+        respond_error(request, "artifact commit response failed");
+        return;
+    }
+
+    auto response = base_response(request);
+    response["kind"] = "run_result";
+    response["payload"] = Json{
+        {"mode", "shared_artifact"},
+        {"bytes", text.size()},
+        {"descriptor", commit_response.value("payload", Json::object()).value("descriptor", Json::object())},
+    };
+    write_response(std::move(response));
+}
+
+void handle_stable_envelope_run(const Json& request, const Json& payload) {
+    const auto envelope_it = payload.find("envelope");
+    if (envelope_it == payload.end() || !envelope_it->is_object()) {
+        respond_error(request, "stable envelope payload is missing envelope object");
+        return;
+    }
+    auto envelope = openocean::wire::payload_envelope_from_json(envelope_it->dump());
+    if (envelope.is_error()) {
+        respond_error(request, envelope.status().message());
+        return;
+    }
+    auto response = base_response(request);
+    response["payload"] = Json{
+        {"mode", "stable_envelope"},
+        {"stable_abi_version", envelope.value().stable_abi_version},
+        {"encoding", envelope.value().encoding},
+        {"schema_id", envelope.value().schema_id},
+        {"schema_version", envelope.value().schema_version},
+        {"interface_hash", envelope.value().interface_hash},
+        {"payload_digest", envelope.value().payload_digest},
+        {"transport", envelope.value().transport},
+        {"envelope", *envelope_it},
+    };
     write_response(std::move(response));
 }
 
@@ -70,6 +213,14 @@ void handle_run(const Json& request) {
     if (mode == "health_failure") {
         fail_health = true;
     }
+    if (mode == "shared_artifact") {
+        handle_shared_artifact_run(request, payload);
+        return;
+    }
+    if (mode == "stable_envelope") {
+        handle_stable_envelope_run(request, payload);
+        return;
+    }
 
     const auto lhs = payload.value("lhs", 1);
     const auto rhs = payload.value("rhs", 1);
@@ -83,7 +234,8 @@ void handle_run(const Json& request) {
 
 void handle_request(const Json& request) {
     const auto kind = request.value("kind", "");
-    if (request.value("protocol", "") != kProtocol) {
+    const auto protocol = request.value("protocol", "");
+    if (protocol != kProtocolV1 && protocol != kProtocolV2 && protocol != kProtocolV3) {
         respond_error(request, "bad protocol");
         return;
     }
@@ -125,7 +277,7 @@ int main() {
     while (std::getline(std::cin, line)) {
         const auto request = Json::parse(line, nullptr, false);
         if (request.is_discarded()) {
-            std::cout << "{\"protocol\":\"" << kProtocol
+            std::cout << "{\"protocol\":\"" << kProtocolV1
                       << "\",\"kind\":\"parse\",\"request_id\":\"\",\"ok\":false,"
                          "\"error\":\"bad json\"}\n";
             std::cout.flush();

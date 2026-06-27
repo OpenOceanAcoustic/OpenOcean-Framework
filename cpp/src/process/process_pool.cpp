@@ -93,6 +93,12 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     return true;
 }
 
+[[nodiscard]] bool supported_process_protocol(std::string_view protocol) noexcept {
+    return protocol == kProcessWorkerProtocol ||
+           protocol == kProcessWorkerProtocolV2 ||
+           protocol == kProcessWorkerProtocolV3;
+}
+
 #ifdef _WIN32
 [[nodiscard]] std::string quote_windows_arg(std::string_view arg) {
     std::string out = "\"";
@@ -586,6 +592,127 @@ private:
         [[nodiscard]] bool ok() const noexcept { return status.ok(); }
     };
 
+    [[nodiscard]] Status send_control_response(const std::string& kind,
+                                               const std::string& request_id,
+                                               bool ok,
+                                               const Json& payload,
+                                               std::string message = {}) {
+        Json response;
+        response["protocol"] = spec_.protocol_version;
+        response["kind"] = kind;
+        response["request_id"] = request_id;
+        response["ok"] = ok;
+        response["payload"] = payload;
+        if (!message.empty()) response["message"] = std::move(message);
+        return write_line(response.dump() + "\n");
+    }
+
+    [[nodiscard]] Status handle_alloc_request(const Json& response,
+                                               const std::string& request_id) {
+        if (spec_.protocol_version != kProcessWorkerProtocolV2 &&
+            spec_.protocol_version != kProcessWorkerProtocolV3) {
+            return process_error(ErrorCode::kPluginVersionMismatch,
+                                 "process worker allocation messages require a shared-artifact protocol",
+                                 "protocol",
+                                 "Use openocean.process_worker.v2 or v3 for shared artifacts.");
+        }
+        if (spec_.shared_artifacts == nullptr) {
+            return process_error(ErrorCode::kInvalidArgument,
+                                 "process worker requested shared artifact without a store",
+                                 "shared_artifacts",
+                                 "Attach SharedArtifactStore to ProcessWorkerSpec.");
+        }
+        const auto payload = response.value("payload", Json::object());
+        artifact::SharedArtifactAllocationRequest request;
+        request.run_id = payload.value("run_id", "");
+        request.node_id = payload.value("node_id", "");
+        request.artifact_id = payload.value("artifact_id", "");
+        request.schema_id = payload.value("schema_id", "");
+        request.schema_version = payload.value("schema_version", "1");
+        request.media_type = payload.value("media_type", "application/octet-stream");
+        request.producer_plugin_id = payload.value("producer_plugin_id", key_.plugin_id);
+        request.producer_plugin_version = payload.value("producer_plugin_version", key_.plugin_version);
+        request.bytes = payload.value("bytes", std::size_t{0});
+        request.dtype = payload.value("dtype", "");
+        request.layout = payload.value("layout", "row_major");
+        request.ephemeral = payload.value("ephemeral", true);
+        if (const auto shape_it = payload.find("shape");
+            shape_it != payload.end() && shape_it->is_array()) {
+            for (const auto& dim : *shape_it) {
+                if (dim.is_number_unsigned()) request.shape.push_back(dim.get<std::uint64_t>());
+            }
+        }
+
+        auto allocated = spec_.shared_artifacts->allocate(request);
+        if (allocated.is_error()) {
+            auto status = allocated.status();
+            (void)send_control_response("alloc_response",
+                                        request_id,
+                                        false,
+                                        Json::object(),
+                                        status.message());
+            return status;
+        }
+
+        Json descriptor = Json::parse(
+            artifact::artifact_descriptor_to_json(allocated.value().descriptor),
+            nullptr,
+            false);
+        Json payload_out{
+            {"lease_id", allocated.value().lease_id},
+            {"shared_name", allocated.value().shared_name},
+            {"bytes", allocated.value().bytes},
+            {"descriptor", descriptor},
+        };
+        return send_control_response("alloc_response",
+                                     request_id,
+                                     true,
+                                     payload_out);
+    }
+
+    [[nodiscard]] Status handle_artifact_commit(const Json& response,
+                                                 const std::string& request_id) {
+        if (spec_.protocol_version != kProcessWorkerProtocolV2 &&
+            spec_.protocol_version != kProcessWorkerProtocolV3) {
+            return process_error(ErrorCode::kPluginVersionMismatch,
+                                 "process worker commit messages require a shared-artifact protocol",
+                                 "protocol",
+                                 "Use openocean.process_worker.v2 or v3 for shared artifacts.");
+        }
+        if (spec_.shared_artifacts == nullptr) {
+            return process_error(ErrorCode::kInvalidArgument,
+                                 "process worker committed shared artifact without a store",
+                                 "shared_artifacts",
+                                 "Attach SharedArtifactStore to ProcessWorkerSpec.");
+        }
+        const auto payload = response.value("payload", Json::object());
+        artifact::SharedArtifactCommitRequest commit;
+        commit.lease_id = payload.value("lease_id", "");
+        commit.digest = payload.value("digest", "");
+        commit.bytes_written = payload.value("bytes_written", std::size_t{0});
+        auto status = spec_.shared_artifacts->commit(commit);
+        if (!status.ok()) {
+            (void)send_control_response("artifact_commit_response",
+                                        request_id,
+                                        false,
+                                        Json::object(),
+                                        status.message());
+            return status;
+        }
+        auto descriptor = spec_.shared_artifacts->descriptor_for_lease(commit.lease_id);
+        Json payload_out;
+        if (descriptor.ok()) {
+            payload_out["descriptor"] = Json::parse(
+                artifact::artifact_descriptor_to_json(descriptor.value()),
+                nullptr,
+                false);
+        }
+        return send_control_response("artifact_commit_response",
+                                     request_id,
+                                     true,
+                                     payload_out);
+    }
+
     [[nodiscard]] TransactionResult transact(std::string kind,
                                              std::string request_id,
                                              const Json& payload,
@@ -611,48 +738,74 @@ private:
             kill();
             return result;
         }
-        auto line = read_line(timeout);
-        if (line.is_error()) {
-            result.status = line.status();
-            kill();
+        while (true) {
+            auto line = read_line(timeout);
+            if (line.is_error()) {
+                result.status = line.status();
+                kill();
+                return result;
+            }
+            const auto response = Json::parse(line.value(), nullptr, false);
+            if (response.is_discarded() || !response.is_object()) {
+                result.status = process_error(ErrorCode::kJsonSyntax,
+                                              "process worker response is not valid JSON",
+                                              "stdout",
+                                              "Emit one NDJSON object per request.");
+                kill();
+                return result;
+            }
+            if (response.value("protocol", "") != spec_.protocol_version) {
+                result.status = process_error(ErrorCode::kPluginVersionMismatch,
+                                              "process worker protocol mismatch",
+                                              "protocol",
+                                              "Use protocol " + spec_.protocol_version + ".");
+                kill();
+                return result;
+            }
+            if (response.value("request_id", "") != request_id) {
+                result.status = process_error(ErrorCode::kInvalidArgument,
+                                              "process worker response request_id mismatch",
+                                              "request_id",
+                                              "Echo the request_id exactly.");
+                kill();
+                return result;
+            }
+
+            const auto response_kind = response.value("kind", "");
+            if (response_kind == "alloc_request") {
+                auto alloc_status = handle_alloc_request(response, request_id);
+                if (!alloc_status.ok()) {
+                    result.status = std::move(alloc_status);
+                    kill();
+                    return result;
+                }
+                continue;
+            }
+            if (response_kind == "artifact_commit") {
+                auto commit_status = handle_artifact_commit(response, request_id);
+                if (!commit_status.ok()) {
+                    result.status = std::move(commit_status);
+                    kill();
+                    return result;
+                }
+                continue;
+            }
+            if (response_kind == "diagnostic") {
+                continue;
+            }
+
+            if (!response.value("ok", false)) {
+                result.status = process_error(ErrorCode::kPluginError,
+                                              response.value("message", "process worker returned ok=false"),
+                                              "response.ok",
+                                              "Inspect worker diagnostics and stderr.");
+                kill();
+                return result;
+            }
+            result.payload_json = response.contains("payload") ? response["payload"].dump()
+                                                               : Json::object().dump();
             return result;
         }
-        const auto response = Json::parse(line.value(), nullptr, false);
-        if (response.is_discarded() || !response.is_object()) {
-            result.status = process_error(ErrorCode::kJsonSyntax,
-                                          "process worker response is not valid JSON",
-                                          "stdout",
-                                          "Emit one NDJSON object per request.");
-            kill();
-            return result;
-        }
-        if (response.value("protocol", "") != spec_.protocol_version) {
-            result.status = process_error(ErrorCode::kPluginVersionMismatch,
-                                          "process worker protocol mismatch",
-                                          "protocol",
-                                          "Use protocol " + spec_.protocol_version + ".");
-            kill();
-            return result;
-        }
-        if (response.value("request_id", "") != request_id) {
-            result.status = process_error(ErrorCode::kInvalidArgument,
-                                          "process worker response request_id mismatch",
-                                          "request_id",
-                                          "Echo the request_id exactly.");
-            kill();
-            return result;
-        }
-        if (!response.value("ok", false)) {
-            result.status = process_error(ErrorCode::kPluginError,
-                                          response.value("message", "process worker returned ok=false"),
-                                          "response.ok",
-                                          "Inspect worker diagnostics and stderr.");
-            kill();
-            return result;
-        }
-        result.payload_json = response.contains("payload") ? response["payload"].dump()
-                                                           : Json::object().dump();
-        return result;
     }
 
     [[nodiscard]] Status write_line(const std::string& line) {
@@ -879,11 +1032,11 @@ Status validate_process_worker_spec(const ProcessWorkerSpec& spec) {
                              "pool_root",
                              "Use a writable directory root without NUL bytes or parent traversal.");
     }
-    if (spec.protocol_version != kProcessWorkerProtocol) {
+    if (!supported_process_protocol(spec.protocol_version)) {
         return process_error(ErrorCode::kPluginVersionMismatch,
                              "unsupported process worker protocol",
                              "protocol_version",
-                             "Use openocean.process_worker.v1.");
+                             "Use openocean.process_worker.v1 or openocean.process_worker.v2.");
     }
     const auto positive_timeout = [](std::chrono::milliseconds value) {
         return value > std::chrono::milliseconds::zero() && value <= kMaxTimeout;
@@ -931,11 +1084,11 @@ Status validate_process_pool_key(const ProcessPoolKey& key) {
                              "pool_key",
                              "Remove embedded NUL bytes from pool identity fields.");
     }
-    if (key.protocol_version != kProcessWorkerProtocol) {
+    if (!supported_process_protocol(key.protocol_version)) {
         return process_error(ErrorCode::kPluginVersionMismatch,
                              "process pool key protocol is unsupported",
                              "protocol_version",
-                             "Use openocean.process_worker.v1.");
+                             "Use openocean.process_worker.v1 or openocean.process_worker.v2.");
     }
     return Status::Ok();
 }

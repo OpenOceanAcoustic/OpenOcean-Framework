@@ -1,5 +1,7 @@
 #include "openocean/plugin/sdk.hpp"
 
+#include "openocean/wire/stable_abi.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
@@ -7,6 +9,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -14,6 +17,36 @@
 
 using namespace openocean;
 using namespace openocean::plugin;
+
+namespace sdk_codec_fixture {
+
+struct Environment {
+    std::string model;
+    std::vector<double> depths;
+};
+
+struct BellhopLikeInput {
+    std::string run_type;
+    std::optional<double> frequency_hz;
+    Environment environment;
+    std::vector<double> receiver_ranges;
+};
+
+template <class Archive>
+void openocean_codec(Archive& ar, Environment& value) {
+    ar.field("model", value.model);
+    ar.field("depths", value.depths);
+}
+
+template <class Archive>
+void openocean_codec(Archive& ar, BellhopLikeInput& value) {
+    ar.field("run_type", value.run_type);
+    ar.field("frequency_hz", value.frequency_hz);
+    ar.field("environment", value.environment);
+    ar.field("receiver_ranges", value.receiver_ranges);
+}
+
+}  // namespace sdk_codec_fixture
 
 namespace {
 
@@ -54,7 +87,7 @@ void write_text(const std::filesystem::path& path, std::string_view content) {
     std::filesystem::create_directories(path.parent_path());
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     REQUIRE(file.is_open());
-    file << content;
+    file.write(content.data(), static_cast<std::streamsize>(content.size()));
 }
 
 EditorPayloadSpec toolchain_payload() {
@@ -111,6 +144,13 @@ TEST_CASE("SDK Toolchain: interface_bind emits stable package and generated file
     REQUIRE(validate_generated_files(files).ok());
     REQUIRE(find_file(files, "manifest.json") != nullptr);
     REQUIRE(find_file(files, "schemas/example_sdk_sum_request_v1.json") != nullptr);
+    const auto* interface_file =
+        find_file(files, "interfaces/example_sdk_sum_request_v1.json");
+    REQUIRE(interface_file != nullptr);
+    const auto interface_json = nlohmann::json::parse(interface_file->content);
+    REQUIRE(interface_json.at("stable_abi_version") == wire::kStableAbiVersion);
+    REQUIRE(interface_json.at("payload_encoding") == wire::kStablePayloadEncoding);
+    REQUIRE(interface_json.at("interface_hash").get<std::string>().find("xxh256:") == 0);
     REQUIRE(find_file(files, "editor/payloads/example_sdk_sum_request_v1.json") != nullptr);
     REQUIRE(find_file(files, "samples/graph.json") != nullptr);
 
@@ -126,6 +166,205 @@ TEST_CASE("SDK Toolchain: interface_bind emits stable package and generated file
     REQUIRE(python->content.find("lhs: float") != std::string::npos);
 }
 
+TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope",
+          "[unit][plugin][sdk][toolchain][typed_codec]") {
+    using sdk_codec_fixture::BellhopLikeInput;
+
+    auto payload_spec = typed_payload<BellhopLikeInput>(
+        "example.sdk.bellhop_like_input.v1",
+        "1",
+        "Bellhop-like typed payload");
+    REQUIRE(payload_spec.fields.size() == 4);
+    REQUIRE(payload_spec.fields[0].id == "run_type");
+    REQUIRE(payload_spec.fields[0].type == contracts::PayloadValueType::kString);
+    REQUIRE(payload_spec.fields[1].id == "frequency_hz");
+    REQUIRE(payload_spec.fields[1].type == contracts::PayloadValueType::kFloat64);
+    REQUIRE_FALSE(payload_spec.fields[1].required);
+    REQUIRE(payload_spec.fields[2].id == "environment");
+    REQUIRE(payload_spec.fields[2].type == contracts::PayloadValueType::kJson);
+    REQUIRE(payload_spec.fields[3].id == "receiver_ranges");
+    REQUIRE(payload_spec.fields[3].type == contracts::PayloadValueType::kArrayFloat64);
+
+    BellhopLikeInput value;
+    value.run_type = "TL";
+    value.environment.model = "range-dependent";
+    value.environment.depths = {10.0, 30.0};
+    value.receiver_ranges = {1000.0, 2000.0};
+
+    const auto payload_json = typed_payload_to_json(value);
+    REQUIRE(payload_json.at("environment").at("model") == "range-dependent");
+    REQUIRE(payload_json.at("receiver_ranges").size() == 2);
+
+    const auto schema = export_editor_payload_schema(payload_spec);
+    auto envelope = make_typed_payload_envelope(schema, "BellhopLikeInput", value);
+    REQUIRE(envelope.ok());
+    REQUIRE(envelope.value().interface_hash == wire::interface_hash_for_schema(schema));
+    auto decoded = wire::decode_json_payload(schema, envelope.value().inline_payload);
+    REQUIRE(decoded.ok());
+    const auto decoded_json = nlohmann::json::parse(decoded.value());
+    REQUIRE(decoded_json.at("run_type") == "TL");
+    REQUIRE(decoded_json.at("environment").at("depths").size() == 2);
+    REQUIRE_FALSE(decoded_json.contains("frequency_hz"));
+
+    auto package = interface_bind("openocean.example.typed_codec",
+                                  "Typed Codec Example",
+                                  "1.0.0")
+        .typed_payload<BellhopLikeInput>("example.sdk.bellhop_like_input.v1",
+                                         "1",
+                                         "Bellhop-like typed payload")
+        .node(SdkNodeBuilder("Example.Typed.Codec", "Typed Codec")
+                  .input_schema("example.sdk.bellhop_like_input.v1")
+                  .output_schema("example.sdk.bellhop_like_input.v1")
+                  .build())
+        .executor_kind(SdkExecutorKind::kCommandExecutable)
+        .command_entrypoint("${TYPED_CODEC_TOOL}")
+        .build_package();
+    REQUIRE(package.ok());
+    const auto files = generate_sdk_files(package);
+    REQUIRE(find_file(files, "interfaces/example_sdk_bellhop_like_input_v1.json") != nullptr);
+}
+
+TEST_CASE("SDK Toolchain: opaque JSON and artifact payload modes keep complex objects simple",
+          "[unit][plugin][sdk][toolchain][opaque]") {
+    auto opaque = opaque_json_payload("example.sdk.opaque_payload.v1",
+                                      "1",
+                                      "bellhop_payload",
+                                      "Bellhop owns this nested object.");
+    REQUIRE(opaque.fields.size() == 1);
+    REQUIRE(opaque.fields.front().id == "bellhop_payload");
+    REQUIRE(opaque.fields.front().type == contracts::PayloadValueType::kJson);
+    REQUIRE(opaque.fields.front().semantic_tags.front() ==
+            "openocean.sdk.payload_mode:opaque_json");
+
+    auto artifact = artifact_payload("example.sdk.pressure_artifact.v1",
+                                     "1",
+                                     "pressure_field",
+                                     "Large pressure field artifact.");
+    REQUIRE(artifact.fields.size() == 1);
+    REQUIRE(artifact.fields.front().type == contracts::PayloadValueType::kArtifactRef);
+    REQUIRE(artifact.fields.front().semantic_tags.front() ==
+            "openocean.sdk.payload_mode:artifact");
+
+    auto package = interface_bind("openocean.example.opaque_modes",
+                                  "Opaque Modes Example",
+                                  "1.0.0")
+        .opaque_json_payload("example.sdk.opaque_payload.v1",
+                             "1",
+                             "bellhop_payload",
+                             "Bellhop owns this nested object.")
+        .artifact_payload("example.sdk.pressure_artifact.v1",
+                          "1",
+                          "pressure_field",
+                          "Large pressure field artifact.")
+        .node(SdkNodeBuilder("Example.Opaque.Modes", "Opaque Modes")
+                  .input_schema("example.sdk.opaque_payload.v1")
+                  .output_schema("example.sdk.pressure_artifact.v1")
+                  .build())
+        .executor_kind(SdkExecutorKind::kCommandExecutable)
+        .command_entrypoint("${OPAQUE_TOOL}")
+        .build_package();
+    REQUIRE(package.ok());
+
+    TempRoot temp;
+    auto built = build_apkg_package(package, temp.path / "opaque-modes.apkg");
+    REQUIRE(built.ok());
+    const auto metadata = nlohmann::json::parse(
+        find_file(built.value().files, "package.json")->content);
+    REQUIRE(metadata.at("interfaces").size() == 2);
+}
+
+TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact capability",
+          "[unit][plugin][sdk][toolchain][process]") {
+    auto package = interface_bind("openocean.example.shared_worker",
+                                  "Shared Worker Example",
+                                  "1.0.0")
+        .abi_version("m20-sdk")
+        .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
+        .payload(toolchain_payload())
+        .node(toolchain_node())
+        .executor_kind(SdkExecutorKind::kProcessWorker)
+        .command_entrypoint("${SHARED_WORKER}")
+        .shared_artifact_capability(true)
+        .build_package();
+
+    REQUIRE(package.ok());
+    auto process_descriptor = std::find_if(package.stubs.descriptors.begin(),
+                                           package.stubs.descriptors.end(),
+                                           [](const auto& descriptor) {
+                                               return descriptor.target ==
+                                                      PluginStubTarget::kProcessWorker;
+                                           });
+    REQUIRE(process_descriptor != package.stubs.descriptors.end());
+    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v3");
+    REQUIRE(process_descriptor->transport == "process_pool");
+    REQUIRE(process_descriptor->requires_shared_artifacts);
+
+    const auto body = nlohmann::json::parse(process_descriptor->body_json);
+    REQUIRE(body.at("capabilities").at("shared_artifacts") == true);
+    REQUIRE(body.at("capabilities").at("artifact_transports").at(0) == "shared_memory");
+
+    const auto files = generate_sdk_files(package);
+    REQUIRE(validate_generated_files(files).ok());
+    const auto expected_path =
+        "stubs/process/openocean_example_shared_worker_Example_Sdk_Sum_process_worker.json";
+    REQUIRE(find_file(files, expected_path) != nullptr);
+
+    TempRoot temp;
+    auto built = build_apkg_package(package, temp.path / "shared-worker.apkg");
+    REQUIRE(built.ok());
+    const auto metadata = nlohmann::json::parse(
+        find_file(built.value().files, "package.json")->content);
+    REQUIRE(metadata.at("capabilities").at("process_worker") == true);
+    REQUIRE(metadata.at("capabilities").at("shared_artifacts") == true);
+    REQUIRE(metadata.at("stable_abi_version") == wire::kStableAbiVersion);
+    REQUIRE(metadata.at("payload_encoding") == wire::kStablePayloadEncoding);
+    REQUIRE(metadata.at("interfaces").size() == 1);
+    REQUIRE(metadata.at("interfaces").at(0).at("schema_id") ==
+            "example.sdk.sum_request.v1");
+}
+
+TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data plane",
+          "[unit][plugin][sdk][toolchain][bellhop]") {
+    TempRoot temp;
+    const auto worker = temp.path / "OpenOceanBellhopWorker.exe";
+    const auto winpthread = temp.path / "libwinpthread-1.dll";
+    write_text(worker, std::string("MZ\0worker", 9));
+    write_text(winpthread, std::string("MZ\0pthread", 10));
+
+    auto package = build_bellhop2d_process_worker_package(worker.string());
+    REQUIRE(package.ok());
+    REQUIRE(package.manifest().plugin_id == "openocean.acoustic.bellhop2d");
+    REQUIRE(package.manifest().nodes.size() == 1);
+    REQUIRE(package.manifest().nodes.front().id == "OpenOcean.Acoustics.Bellhop2D");
+
+    auto process_descriptor = std::find_if(package.stubs.descriptors.begin(),
+                                           package.stubs.descriptors.end(),
+                                           [](const auto& descriptor) {
+                                               return descriptor.target ==
+                                                      PluginStubTarget::kProcessWorker;
+                                           });
+    REQUIRE(process_descriptor != package.stubs.descriptors.end());
+    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v3");
+    REQUIRE(process_descriptor->requires_shared_artifacts);
+
+    const auto body = nlohmann::json::parse(process_descriptor->body_json);
+    REQUIRE(body.at("capabilities").at("shared_artifacts") == true);
+    REQUIRE(body.at("cache_identity_hint").get<std::string>().find("openocean.process_worker.v3") !=
+            std::string::npos);
+
+    const auto files = generate_sdk_files(package);
+    REQUIRE(find_file(files, "schemas/openocean_bellhop2d_run_request_v1.json") != nullptr);
+    REQUIRE(find_file(files, "interfaces/openocean_bellhop2d_run_request_v1.json") != nullptr);
+    REQUIRE(find_file(files, "runtime/OpenOceanBellhopWorker.exe") != nullptr);
+    REQUIRE(find_file(files, "runtime/libwinpthread-1.dll") != nullptr);
+    REQUIRE(validate_generated_files(files).ok());
+    const auto* sample = find_file(files, "samples/input.json");
+    REQUIRE(sample != nullptr);
+    const auto sample_json = nlohmann::json::parse(sample->content);
+    REQUIRE(sample_json.contains("bellhop_payload"));
+    REQUIRE(sample_json.contains("max_artifact_bytes"));
+}
+
 TEST_CASE("SDK Toolchain: validation rejects unsafe declarations and files",
           "[unit][plugin][sdk][toolchain][defensive]") {
     auto invalid_package = interface_bind("openocean.invalid.sdk",
@@ -137,6 +376,17 @@ TEST_CASE("SDK Toolchain: validation rejects unsafe declarations and files",
         .build_package();
     REQUIRE_FALSE(invalid_package.ok());
     REQUIRE(has_code(invalid_package.stubs.validation, "OO-SDK-BIND-001"));
+
+    auto invalid_shared = interface_bind("openocean.invalid.shared",
+                                         "Invalid Shared SDK",
+                                         "1.0.0")
+        .payload(toolchain_payload())
+        .node(toolchain_node())
+        .executor_kind(SdkExecutorKind::kCommandExecutable)
+        .shared_artifact_capability(true)
+        .build_package();
+    REQUIRE_FALSE(invalid_shared.ok());
+    REQUIRE(has_code(invalid_shared.stubs.validation, "OO-SDK-BIND-003"));
 
     std::vector<GeneratedFile> files{
         GeneratedFile{GeneratedFileKind::kManifestJson, "../manifest.json", "{}"},
@@ -179,7 +429,20 @@ TEST_CASE("SDK Toolchain: apkg roundtrip installs into registry generation",
     REQUIRE(installed.ok());
     REQUIRE(installed.value().generation == 1);
     REQUIRE(std::filesystem::is_regular_file(installed.value().install_root / "manifest.json"));
+    REQUIRE(std::filesystem::is_regular_file(
+        installed.value().install_root /
+        "interfaces/example_arithmetic_sum_request_v1.json"));
     REQUIRE(std::filesystem::is_regular_file(install_options.plugin_store_root / "registry.json"));
+    {
+        std::ifstream registry_file(install_options.plugin_store_root / "registry.json");
+        REQUIRE(registry_file.is_open());
+        const auto registry_json = nlohmann::json::parse(registry_file);
+        REQUIRE(registry_json.at("packages").at(0).at("stable_abi_version") ==
+                wire::kStableAbiVersion);
+        REQUIRE(registry_json.at("packages").at(0).at("payload_encoding") ==
+                wire::kStablePayloadEncoding);
+        REQUIRE(registry_json.at("packages").at(0).at("interfaces").size() == 2);
+    }
     REQUIRE(reloads.acquire_generation()->find_manifest(kArithmeticExamplePluginId,
                                                         kArithmeticExamplePluginVersion) != nullptr);
 

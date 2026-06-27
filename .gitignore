@@ -8,6 +8,7 @@ build/
 build_cpp/
 cmake-build-*/
 out/
+bin/
 
 # --- IDE ---
 .vs/

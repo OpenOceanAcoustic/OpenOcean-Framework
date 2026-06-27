@@ -8,12 +8,17 @@
 #include "hot_reload.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/wire/stable_abi.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace openocean::plugin {
@@ -39,6 +44,7 @@ enum class PluginStubTarget {
     kCppSdk,
     kPythonPydantic,
     kCommandExecutable,
+    kProcessWorker,
 };
 
 [[nodiscard]] std::string_view to_string(PluginStubTarget target) noexcept;
@@ -50,6 +56,7 @@ enum class SdkExecutorKind {
     kInProcessCpp,
     kPythonPydantic,
     kCommandExecutable,
+    kProcessWorker,
 };
 
 [[nodiscard]] std::string_view to_string(SdkExecutorKind kind) noexcept;
@@ -61,10 +68,13 @@ enum class GeneratedFileKind {
     kPackageMetadata,
     kManifestJson,
     kSchemaJson,
+    kInterfaceJson,
     kEditorJson,
     kCppStub,
     kPythonStub,
     kCommandStub,
+    kProcessWorkerStub,
+    kRuntimeBinary,
     kSampleGraph,
     kSamplePayload,
     kDigestJson,
@@ -85,6 +95,7 @@ struct PluginStubDescriptor {
     std::string protocol;
     std::string body_json;
     std::vector<std::string> field_order;
+    bool requires_shared_artifacts = false;
 
     [[nodiscard]] bool operator==(const PluginStubDescriptor& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PluginStubDescriptor& rhs) const noexcept {
@@ -140,6 +151,249 @@ struct InstalledPluginPackage {
 };
 
 struct PluginSdkPackage;
+
+struct SdkCodecFieldOptions {
+    bool required = true;
+    std::string display_name;
+    std::string description;
+    std::string unit;
+    std::vector<int> shape;
+    std::vector<std::string> semantic_tags;
+};
+
+namespace detail {
+
+template <class T>
+struct IsOptional : std::false_type {};
+
+template <class T>
+struct IsOptional<std::optional<T>> : std::true_type {
+    using value_type = T;
+};
+
+template <class T>
+inline constexpr bool kIsOptional = IsOptional<std::decay_t<T>>::value;
+
+template <class T>
+struct OptionalValue {
+    using type = std::decay_t<T>;
+};
+
+template <class T>
+struct OptionalValue<std::optional<T>> {
+    using type = T;
+};
+
+template <class T>
+using OptionalValueT = typename OptionalValue<std::decay_t<T>>::type;
+
+template <class T>
+struct IsVector : std::false_type {};
+
+template <class T, class Alloc>
+struct IsVector<std::vector<T, Alloc>> : std::true_type {
+    using value_type = T;
+};
+
+template <class T>
+inline constexpr bool kIsVector = IsVector<std::decay_t<T>>::value;
+
+template <class T>
+struct VectorValue {
+    using type = void;
+};
+
+template <class T, class Alloc>
+struct VectorValue<std::vector<T, Alloc>> {
+    using type = T;
+};
+
+template <class T>
+using VectorValueT = typename VectorValue<std::decay_t<T>>::type;
+
+template <class T>
+struct IsStringLike : std::bool_constant<
+    std::is_same_v<std::decay_t<T>, std::string> ||
+    std::is_same_v<std::decay_t<T>, std::string_view> ||
+    std::is_same_v<std::decay_t<T>, const char*> ||
+    std::is_same_v<std::decay_t<T>, char*>> {};
+
+template <class T>
+struct IsJsonLike : std::bool_constant<
+    std::is_same_v<std::decay_t<T>, nlohmann::json> ||
+    std::is_same_v<std::decay_t<T>, nlohmann::ordered_json>> {};
+
+template <class T>
+struct IsArtifactDescriptor : std::is_same<std::decay_t<T>, artifact::ArtifactDescriptor> {};
+
+template <class T>
+[[nodiscard]] constexpr contracts::PayloadValueType codec_value_type() noexcept {
+    using U = OptionalValueT<T>;
+    if constexpr (IsStringLike<U>::value) {
+        return contracts::PayloadValueType::kString;
+    } else if constexpr (std::is_same_v<std::decay_t<U>, bool>) {
+        return contracts::PayloadValueType::kBool;
+    } else if constexpr (std::is_integral_v<std::decay_t<U>> &&
+                         !std::is_same_v<std::decay_t<U>, bool>) {
+        return contracts::PayloadValueType::kInt64;
+    } else if constexpr (std::is_floating_point_v<std::decay_t<U>>) {
+        return contracts::PayloadValueType::kFloat64;
+    } else if constexpr (kIsVector<U> &&
+                         std::is_floating_point_v<std::decay_t<VectorValueT<U>>>) {
+        return contracts::PayloadValueType::kArrayFloat64;
+    } else if constexpr (IsArtifactDescriptor<U>::value) {
+        return contracts::PayloadValueType::kArtifactRef;
+    } else {
+        return contracts::PayloadValueType::kJson;
+    }
+}
+
+class SdkSchemaArchive {
+public:
+    SdkSchemaArchive(std::string schema_id,
+                     std::string schema_version,
+                     std::string description = {})
+        : schema_id_(std::move(schema_id)),
+          schema_version_(std::move(schema_version)),
+          description_(std::move(description)) {}
+
+    template <class T>
+    void field(std::string id, T& value, SdkCodecFieldOptions options = {}) {
+        (void)value;
+        EditorFieldSpec spec;
+        spec.id = std::move(id);
+        spec.display_name = options.display_name.empty() ? spec.id : std::move(options.display_name);
+        spec.type = codec_value_type<T>();
+        spec.required = !kIsOptional<T> && options.required;
+        spec.description = std::move(options.description);
+        spec.unit = std::move(options.unit);
+        spec.shape = std::move(options.shape);
+        spec.semantic_tags = std::move(options.semantic_tags);
+        spec.display_order = next_order_++;
+        fields_.push_back(std::move(spec));
+    }
+
+    [[nodiscard]] EditorPayloadSpec build() const {
+        EditorPayloadSpec spec;
+        spec.schema_id = schema_id_;
+        spec.schema_version = schema_version_;
+        spec.description = description_;
+        spec.fields = fields_;
+        return spec;
+    }
+
+private:
+    std::string schema_id_;
+    std::string schema_version_;
+    std::string description_;
+    std::size_t next_order_ = 1;
+    std::vector<EditorFieldSpec> fields_;
+};
+
+class SdkJsonArchive {
+public:
+    template <class T>
+    void field(std::string id, const T& value, SdkCodecFieldOptions options = {}) {
+        (void)options;
+        json_[std::move(id)] = to_json_value(value);
+    }
+
+    [[nodiscard]] const nlohmann::ordered_json& json() const noexcept { return json_; }
+    [[nodiscard]] std::string dump() const { return json_.dump(); }
+
+private:
+    template <class T>
+    [[nodiscard]] static nlohmann::ordered_json object_to_json(const T& value) {
+        auto copy = value;
+        SdkJsonArchive nested;
+        openocean_codec(nested, copy);
+        return nested.json();
+    }
+
+    template <class T>
+    [[nodiscard]] static nlohmann::ordered_json to_json_value(const T& value) {
+        using U = std::decay_t<T>;
+        if constexpr (kIsOptional<U>) {
+            if (!value.has_value()) return nullptr;
+            return to_json_value(*value);
+        } else if constexpr (IsStringLike<U>::value) {
+            return std::string(value);
+        } else if constexpr (std::is_same_v<U, bool>) {
+            return value;
+        } else if constexpr (std::is_integral_v<U> && !std::is_same_v<U, bool>) {
+            return static_cast<std::int64_t>(value);
+        } else if constexpr (std::is_floating_point_v<U>) {
+            return static_cast<double>(value);
+        } else if constexpr (kIsVector<U>) {
+            nlohmann::ordered_json array = nlohmann::ordered_json::array();
+            for (const auto& item : value) {
+                array.push_back(to_json_value(item));
+            }
+            return array;
+        } else if constexpr (IsJsonLike<U>::value) {
+            return value;
+        } else if constexpr (IsArtifactDescriptor<U>::value) {
+            return nlohmann::ordered_json::parse(
+                artifact::artifact_descriptor_to_json(value),
+                nullptr,
+                false);
+        } else {
+            return object_to_json(value);
+        }
+    }
+
+    nlohmann::ordered_json json_ = nlohmann::ordered_json::object();
+};
+
+}  // namespace detail
+
+template <class T>
+[[nodiscard]] EditorPayloadSpec typed_payload(std::string schema_id,
+                                              std::string schema_version,
+                                              std::string description = {}) {
+    static_assert(std::is_default_constructible_v<T>,
+                  "OpenOcean typed_payload<T> v1 requires a default-constructible T so schema generation can call openocean_codec without a live plugin object.");
+    T value{};
+    detail::SdkSchemaArchive archive(std::move(schema_id),
+                                     std::move(schema_version),
+                                     std::move(description));
+    openocean_codec(archive, value);
+    return archive.build();
+}
+
+template <class T>
+[[nodiscard]] nlohmann::ordered_json typed_payload_to_json(const T& value) {
+    detail::SdkJsonArchive archive;
+    archive.field("payload", value);
+    auto root = archive.json();
+    return root.at("payload");
+}
+
+template <class T>
+[[nodiscard]] Result<wire::PayloadEnvelope> make_typed_payload_envelope(
+    const contracts::PayloadSchema& schema,
+    std::string message_name,
+    const T& value,
+    const wire::BinaryCodecLimits& limits = {}) {
+    detail::SdkJsonArchive archive;
+    auto copy = value;
+    openocean_codec(archive, copy);
+    return wire::make_inline_payload_envelope(schema,
+                                              std::move(message_name),
+                                              archive.dump(),
+                                              limits);
+}
+
+[[nodiscard]] EditorPayloadSpec opaque_json_payload(
+    std::string schema_id,
+    std::string schema_version,
+    std::string field_id = "payload",
+    std::string description = {});
+[[nodiscard]] EditorPayloadSpec artifact_payload(
+    std::string schema_id,
+    std::string schema_version,
+    std::string field_id = "artifact",
+    std::string description = {});
 
 class SdkPayloadBuilder {
 public:
@@ -204,9 +458,26 @@ public:
     InterfaceBindBuilder& abi_version(std::string value);
     InterfaceBindBuilder& runtime_requirement(RuntimeRequirement requirement);
     InterfaceBindBuilder& payload(EditorPayloadSpec payload);
+    template <class T>
+    InterfaceBindBuilder& typed_payload(std::string schema_id,
+                                        std::string schema_version,
+                                        std::string description = {}) {
+        return payload(openocean::plugin::typed_payload<T>(std::move(schema_id),
+                                                           std::move(schema_version),
+                                                           std::move(description)));
+    }
+    InterfaceBindBuilder& opaque_json_payload(std::string schema_id,
+                                              std::string schema_version,
+                                              std::string field_id = "payload",
+                                              std::string description = {});
+    InterfaceBindBuilder& artifact_payload(std::string schema_id,
+                                           std::string schema_version,
+                                           std::string field_id = "artifact",
+                                           std::string description = {});
     InterfaceBindBuilder& node(EditorNodeSpec node);
     InterfaceBindBuilder& executor_kind(SdkExecutorKind kind);
     InterfaceBindBuilder& command_entrypoint(std::string value);
+    InterfaceBindBuilder& shared_artifact_capability(bool enabled = true);
 
     [[nodiscard]] EditorPluginSpec build_spec() const;
     [[nodiscard]] PluginSdkPackage build_package() const;
@@ -215,6 +486,7 @@ private:
     EditorPluginSpec spec_;
     SdkExecutorKind executor_kind_ = SdkExecutorKind::kInProcessCpp;
     std::string command_entrypoint_ = "${OPENOCEAN_PLUGIN_EXECUTABLE}";
+    bool shared_artifacts_ = false;
 };
 
 struct PluginSdkPackage {
@@ -245,6 +517,11 @@ struct PluginSdkPackage {
     const EditorPluginSpec& plugin,
     const EditorNodeSpec& node,
     std::string executable_token);
+[[nodiscard]] PluginStubDescriptor build_process_worker_stub_descriptor(
+    const EditorPluginSpec& plugin,
+    const EditorNodeSpec& node,
+    std::string executable_token,
+    bool shared_artifacts);
 
 [[nodiscard]] InterfaceBindBuilder interface_bind(std::string plugin_id,
                                                   std::string name,
@@ -252,7 +529,8 @@ struct PluginSdkPackage {
 [[nodiscard]] PluginSdkPackage build_sdk_package_from_spec(
     const EditorPluginSpec& spec,
     SdkExecutorKind executor_kind = SdkExecutorKind::kInProcessCpp,
-    std::string command_entrypoint = "${OPENOCEAN_PLUGIN_EXECUTABLE}");
+    std::string command_entrypoint = "${OPENOCEAN_PLUGIN_EXECUTABLE}",
+    bool shared_artifacts = false);
 [[nodiscard]] std::vector<GeneratedFile> generate_sdk_files(
     const PluginSdkPackage& package,
     const ApkgBuildOptions& options = {});
@@ -267,6 +545,8 @@ struct PluginSdkPackage {
     const PluginInstallOptions& options);
 
 [[nodiscard]] PluginSdkPackage build_arithmetic_example_plugin_package();
+[[nodiscard]] PluginSdkPackage build_bellhop2d_process_worker_package(
+    std::string worker_entrypoint = "${OPENOCEAN_BELLHOP_WORKER}");
 [[nodiscard]] compiler::ExecutionPlan arithmetic_example_execution_plan(
     std::string node_id = "arithmetic_sum");
 [[nodiscard]] runtime::RunContext::DataPayload arithmetic_example_input_payload(

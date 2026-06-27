@@ -1,5 +1,6 @@
 #pragma once
 
+#include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 
@@ -16,6 +17,8 @@
 namespace openocean::process {
 
 inline constexpr const char* kProcessWorkerProtocol = "openocean.process_worker.v1";
+inline constexpr const char* kProcessWorkerProtocolV2 = "openocean.process_worker.v2";
+inline constexpr const char* kProcessWorkerProtocolV3 = "openocean.process_worker.v3";
 
 struct ProcessWorkerSpec {
     std::filesystem::path executable;
@@ -32,6 +35,7 @@ struct ProcessWorkerSpec {
     std::size_t max_stdout_bytes = 1024U * 1024U;
     std::size_t max_stderr_bytes = 64U * 1024U;
     std::size_t max_message_bytes = 1024U * 1024U;
+    artifact::SharedArtifactStore* shared_artifacts = nullptr;
 };
 
 struct ProcessPoolKey {

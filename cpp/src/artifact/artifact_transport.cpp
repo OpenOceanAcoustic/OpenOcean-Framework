@@ -149,7 +149,7 @@ namespace {
         return artifact_error(ErrorCode::kInvalidArgument,
                               "artifact transport kind is unsupported",
                               "transport.kind",
-                              "Use file, memory_map, or external_uri.");
+                              "Use file, memory_map, shared_memory, or external_uri.");
     }
     if (contains_nul(descriptor.transport.root_id) ||
         contains_nul(descriptor.transport.content_encoding)) {
@@ -158,7 +158,8 @@ namespace {
                               "transport",
                               "Remove embedded NUL bytes from transport metadata.");
     }
-    if (descriptor.transport.kind == ArtifactTransportKind::kExternalUri) {
+    if (descriptor.transport.kind == ArtifactTransportKind::kExternalUri ||
+        descriptor.transport.kind == ArtifactTransportKind::kSharedMemory) {
         return Status::Ok();
     }
     if (descriptor.transport.path.empty()) {
@@ -190,6 +191,7 @@ std::string_view to_string(ArtifactTransportKind kind) noexcept {
     switch (kind) {
     case ArtifactTransportKind::kFile: return "file";
     case ArtifactTransportKind::kMemoryMap: return "memory_map";
+    case ArtifactTransportKind::kSharedMemory: return "shared_memory";
     case ArtifactTransportKind::kExternalUri: return "external_uri";
     case ArtifactTransportKind::kUnknown: return "unknown";
     }
@@ -199,6 +201,7 @@ std::string_view to_string(ArtifactTransportKind kind) noexcept {
 ArtifactTransportKind artifact_transport_kind_from_string(std::string_view text) noexcept {
     if (text == "file") return ArtifactTransportKind::kFile;
     if (text == "memory_map") return ArtifactTransportKind::kMemoryMap;
+    if (text == "shared_memory") return ArtifactTransportKind::kSharedMemory;
     if (text == "external_uri") return ArtifactTransportKind::kExternalUri;
     return ArtifactTransportKind::kUnknown;
 }
@@ -351,7 +354,8 @@ Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(
 
     ResolvedArtifactDescriptor resolved;
     resolved.descriptor = descriptor;
-    if (descriptor.transport.kind == ArtifactTransportKind::kExternalUri) {
+    if (descriptor.transport.kind == ArtifactTransportKind::kExternalUri ||
+        descriptor.transport.kind == ArtifactTransportKind::kSharedMemory) {
         return Result<ResolvedArtifactDescriptor>::Ok(std::move(resolved));
     }
 
@@ -436,6 +440,7 @@ void feed_artifact_cache_facts(cache::FingerprintBuilder& builder,
     builder.feed_param(p + ".kind", "artifact_descriptor");
     builder.feed_param(p + ".descriptor_version",
                        static_cast<std::int64_t>(descriptor.descriptor_version));
+    builder.feed_param(p + ".transport_kind", std::string(to_string(descriptor.transport.kind)));
     builder.feed_param(p + ".schema_id", descriptor.artifact.schema_id);
     builder.feed_param(p + ".schema_version", descriptor.artifact.schema_version);
     builder.feed_param(p + ".media_type", descriptor.artifact.media_type);

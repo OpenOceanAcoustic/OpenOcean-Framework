@@ -1,6 +1,9 @@
 #include "openocean/process/protocol_worker_runtime.hpp"
 
+#include "openocean/artifact/artifact_transport.hpp"
+#include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -259,6 +262,57 @@ std::map<std::string, std::string> protocol_worker_snapshot_attributes(
     return attributes;
 }
 
+namespace {
+
+void merge_stable_envelope_attributes(const Json& envelope_json,
+                                      std::map<std::string, std::string>& attributes) {
+    auto envelope = wire::payload_envelope_from_json(envelope_json.dump());
+    if (envelope.is_error()) return;
+    attributes["process.worker.output.stable_abi_version"] =
+        envelope.value().stable_abi_version;
+    attributes["process.worker.output.encoding"] = envelope.value().encoding;
+    attributes["process.worker.output.schema_id"] = envelope.value().schema_id;
+    attributes["process.worker.output.schema_version"] = envelope.value().schema_version;
+    attributes["process.worker.output.interface_hash"] = envelope.value().interface_hash;
+    attributes["process.worker.output.payload_digest"] = envelope.value().payload_digest;
+    attributes["process.worker.output.transport"] = envelope.value().transport;
+}
+
+[[nodiscard]] std::map<std::string, std::string> protocol_output_attributes(
+    const ProtocolWorkerPayload& output_payload) {
+    std::map<std::string, std::string> attributes;
+    const auto text = payload_to_string(output_payload);
+    const auto parsed = Json::parse(text, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) return attributes;
+
+    if (parsed.value("kind", "") == wire::kPayloadEnvelopeKind) {
+        merge_stable_envelope_attributes(parsed, attributes);
+    } else if (parsed.contains("envelope") && parsed.at("envelope").is_object()) {
+        merge_stable_envelope_attributes(parsed.at("envelope"), attributes);
+    }
+
+    Json descriptor_json;
+    if (parsed.contains("descriptor") && parsed.at("descriptor").is_object()) {
+        descriptor_json = parsed.at("descriptor");
+    } else if (parsed.contains("artifact") && parsed.contains("transport")) {
+        descriptor_json = parsed;
+    } else {
+        return attributes;
+    }
+
+    auto descriptor = artifact::artifact_descriptor_from_json(descriptor_json.dump());
+    if (descriptor.is_error() || !artifact::is_shared_memory_descriptor(descriptor.value())) {
+        return attributes;
+    }
+    for (const auto& [key, value] :
+         artifact::shared_artifact_snapshot_attributes(descriptor.value())) {
+        attributes["process.worker.output." + key] = value;
+    }
+    return attributes;
+}
+
+}  // namespace
+
 ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
     const ProtocolWorkerRuntimeSpec& spec,
     const ProtocolWorkerPayload& input_payload,
@@ -433,6 +487,9 @@ Status install_protocol_worker_node_executor(
             emit_protocol_diagnostic(context, node, result.status);
             throw std::runtime_error(result.status.message());
         }
+        context.merge_node_provenance_attributes(
+            node.node_id,
+            protocol_output_attributes(result.output_payload));
         context.put_data(node.node_id,
                          output->pin_id,
                          output->schema_id,

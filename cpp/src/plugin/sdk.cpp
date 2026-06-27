@@ -1,6 +1,7 @@
 #include "openocean/plugin/sdk.hpp"
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -129,6 +130,13 @@ void add_error(contracts::ContractValidationResult& result,
     return digest_text(buffer.str());
 }
 
+[[nodiscard]] std::string read_binary_file_content(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) return {};
+    return std::string(std::istreambuf_iterator<char>(file),
+                       std::istreambuf_iterator<char>());
+}
+
 [[nodiscard]] std::string package_digest(
     const std::map<std::string, std::string>& file_digests) {
     hashing::HashBuilder builder;
@@ -140,6 +148,40 @@ void add_error(contracts::ContractValidationResult& result,
         builder.update("\n");
     }
     return "xxh256:" + builder.finalize().to_hex();
+}
+
+[[nodiscard]] std::filesystem::path interface_file_path(
+    const contracts::PayloadSchema& schema) {
+    return std::filesystem::path("interfaces") /
+           (safe_token(schema.schema_id) + ".json");
+}
+
+[[nodiscard]] OrderedJson interface_metadata_json(
+    const contracts::PayloadSchema& schema) {
+    OrderedJson metadata;
+    metadata["format"] = "openocean.stable_interface.v1";
+    metadata["stable_abi_version"] = std::string(wire::kStableAbiVersion);
+    metadata["payload_encoding"] = std::string(wire::kStablePayloadEncoding);
+    metadata["schema_id"] = schema.schema_id;
+    metadata["schema_version"] = schema.schema_version;
+    metadata["interface_hash"] = wire::interface_hash_for_schema(schema);
+    auto canonical = OrderedJson::parse(wire::canonical_payload_schema_json(schema),
+                                        nullptr,
+                                        false);
+    metadata["canonical_schema"] = canonical.is_discarded()
+                                       ? OrderedJson::object()
+                                       : std::move(canonical);
+    return metadata;
+}
+
+[[nodiscard]] OrderedJson interface_package_entry(
+    const contracts::PayloadSchema& schema) {
+    return OrderedJson{
+        {"schema_id", schema.schema_id},
+        {"schema_version", schema.schema_version},
+        {"interface_hash", wire::interface_hash_for_schema(schema)},
+        {"path", rel_string(interface_file_path(schema))},
+    };
 }
 
 [[nodiscard]] Status write_text_file(const std::filesystem::path& path,
@@ -171,6 +213,16 @@ void add_error(contracts::ContractValidationResult& result,
         }
     }
     std::filesystem::rename(temp, path, ec);
+    if (ec) {
+        std::error_code remove_ec;
+        if (std::filesystem::is_regular_file(path, remove_ec) && !remove_ec) {
+            std::filesystem::remove(path, remove_ec);
+            if (!remove_ec) {
+                ec.clear();
+                std::filesystem::rename(temp, path, ec);
+            }
+        }
+    }
     if (ec) {
         std::filesystem::remove(temp, ec);
         return sdk_status(ErrorCode::kIoError,
@@ -389,6 +441,88 @@ void add_error(contracts::ContractValidationResult& result,
         .build();
 }
 
+[[nodiscard]] EditorPayloadSpec bellhop_request_payload() {
+    EditorFieldSpec payload;
+    payload.id = "bellhop_payload";
+    payload.display_name = "Bellhop Payload";
+    payload.type = contracts::PayloadValueType::kJson;
+    payload.required = true;
+    payload.description = "Bellhop2DInputView JSON payload owned by the Bellhop plugin.";
+    payload.display_order = 1;
+
+    EditorFieldSpec max_bytes;
+    max_bytes.id = "max_artifact_bytes";
+    max_bytes.display_name = "Max Artifact Bytes";
+    max_bytes.type = contracts::PayloadValueType::kInt64;
+    max_bytes.required = false;
+    max_bytes.default_value = "268435456";
+    max_bytes.description = "Maximum native Bellhop output bytes accepted for one shared artifact.";
+    max_bytes.display_order = 2;
+
+    EditorFieldSpec keep_files;
+    keep_files.id = "keep_materialized_files";
+    keep_files.display_name = "Keep Materialized Files";
+    keep_files.type = contracts::PayloadValueType::kBool;
+    keep_files.required = false;
+    keep_files.default_value = "false";
+    keep_files.description = "Keep temporary .shd/.ray/.arr files for manual debugging.";
+    keep_files.display_order = 3;
+
+    return SdkPayloadBuilder("openocean.bellhop2d.run_request.v1", "1")
+        .description("Bellhop process worker request. Physical fields remain Bellhop-owned.")
+        .field(std::move(payload))
+        .field(std::move(max_bytes))
+        .field(std::move(keep_files))
+        .build();
+}
+
+[[nodiscard]] EditorPayloadSpec bellhop_result_payload() {
+    EditorFieldSpec summary;
+    summary.id = "summary";
+    summary.display_name = "Summary";
+    summary.type = contracts::PayloadValueType::kJson;
+    summary.required = true;
+    summary.description = "Run metadata, grid summary, and Bellhop output counters.";
+    summary.display_order = 1;
+
+    EditorFieldSpec artifacts;
+    artifacts.id = "artifacts";
+    artifacts.display_name = "Artifacts";
+    artifacts.type = contracts::PayloadValueType::kJson;
+    artifacts.required = true;
+    artifacts.description = "Framework-owned shared artifact descriptors for native Bellhop outputs.";
+    artifacts.display_order = 2;
+
+    return SdkPayloadBuilder("openocean.bellhop2d.run_result.v1", "1")
+        .description("Bellhop process worker result with framework-owned artifact descriptors.")
+        .field(std::move(summary))
+        .field(std::move(artifacts))
+        .build();
+}
+
+[[nodiscard]] EditorNodeSpec bellhop_node() {
+    PhysicalAssumption assumption;
+    assumption.dimension = "2D";
+    assumption.domain = "range-depth";
+    assumption.coherence = "run_type_defined";
+    assumption.geometry = "Bellhop2D";
+    assumption.boundary_model = "Bellhop payload";
+
+    return SdkNodeBuilder("OpenOcean.Acoustics.Bellhop2D", "Bellhop 2D")
+        .domain_role(core::DomainRole::kPropagation)
+        .input_schema("openocean.bellhop2d.run_request.v1")
+        .output_schema("openocean.bellhop2d.run_result.v1")
+        .input_mode(InputMode::kMemory)
+        .streaming_mode(StreamingMode::kNone)
+        .provided_capabilities(core::Capability::kTransmissionLoss |
+                               core::Capability::kCoherentPressure |
+                               core::Capability::kIncoherentPressure |
+                               core::Capability::kParticleVelocity |
+                               core::Capability::kArrivals)
+        .physical_assumption(std::move(assumption))
+        .build();
+}
+
 }  // namespace
 
 std::string_view to_string(PluginStubTarget target) noexcept {
@@ -399,6 +533,8 @@ std::string_view to_string(PluginStubTarget target) noexcept {
         return "python_pydantic";
     case PluginStubTarget::kCommandExecutable:
         return "command_executable";
+    case PluginStubTarget::kProcessWorker:
+        return "process_worker";
     case PluginStubTarget::kUnknown:
         return "unknown";
     }
@@ -409,6 +545,7 @@ PluginStubTarget plugin_stub_target_from_string(std::string_view text) noexcept 
     if (text == "cpp_sdk") return PluginStubTarget::kCppSdk;
     if (text == "python_pydantic") return PluginStubTarget::kPythonPydantic;
     if (text == "command_executable") return PluginStubTarget::kCommandExecutable;
+    if (text == "process_worker") return PluginStubTarget::kProcessWorker;
     return PluginStubTarget::kUnknown;
 }
 
@@ -420,6 +557,8 @@ std::string_view to_string(SdkExecutorKind kind) noexcept {
         return "python_pydantic";
     case SdkExecutorKind::kCommandExecutable:
         return "command_executable";
+    case SdkExecutorKind::kProcessWorker:
+        return "process_worker";
     case SdkExecutorKind::kUnknown:
         return "unknown";
     }
@@ -430,6 +569,7 @@ SdkExecutorKind sdk_executor_kind_from_string(std::string_view text) noexcept {
     if (text == "in_process_cpp") return SdkExecutorKind::kInProcessCpp;
     if (text == "python_pydantic") return SdkExecutorKind::kPythonPydantic;
     if (text == "command_executable") return SdkExecutorKind::kCommandExecutable;
+    if (text == "process_worker") return SdkExecutorKind::kProcessWorker;
     return SdkExecutorKind::kUnknown;
 }
 
@@ -441,6 +581,8 @@ std::string_view to_string(GeneratedFileKind kind) noexcept {
         return "manifest_json";
     case GeneratedFileKind::kSchemaJson:
         return "schema_json";
+    case GeneratedFileKind::kInterfaceJson:
+        return "interface_json";
     case GeneratedFileKind::kEditorJson:
         return "editor_json";
     case GeneratedFileKind::kCppStub:
@@ -449,6 +591,10 @@ std::string_view to_string(GeneratedFileKind kind) noexcept {
         return "python_stub";
     case GeneratedFileKind::kCommandStub:
         return "command_stub";
+    case GeneratedFileKind::kProcessWorkerStub:
+        return "process_worker_stub";
+    case GeneratedFileKind::kRuntimeBinary:
+        return "runtime_binary";
     case GeneratedFileKind::kSampleGraph:
         return "sample_graph";
     case GeneratedFileKind::kSamplePayload:
@@ -473,7 +619,8 @@ bool PluginStubDescriptor::operator==(const PluginStubDescriptor& rhs) const noe
         && transport == rhs.transport
         && protocol == rhs.protocol
         && body_json == rhs.body_json
-        && field_order == rhs.field_order;
+        && field_order == rhs.field_order
+        && requires_shared_artifacts == rhs.requires_shared_artifacts;
 }
 
 bool GeneratedFile::operator==(const GeneratedFile& rhs) const noexcept {
@@ -514,6 +661,48 @@ SdkPayloadBuilder& SdkPayloadBuilder::field(std::string id,
 
 EditorPayloadSpec SdkPayloadBuilder::build() const {
     return spec_;
+}
+
+EditorPayloadSpec opaque_json_payload(std::string schema_id,
+                                      std::string schema_version,
+                                      std::string field_id,
+                                      std::string description) {
+    EditorFieldSpec payload;
+    payload.id = field_id.empty() ? "payload" : std::move(field_id);
+    payload.display_name = payload.id;
+    payload.type = contracts::PayloadValueType::kJson;
+    payload.required = true;
+    payload.description = description.empty()
+        ? "Opaque JSON payload owned by the plugin."
+        : description;
+    payload.semantic_tags = {"openocean.sdk.payload_mode:opaque_json"};
+    payload.display_order = 1;
+
+    return SdkPayloadBuilder(std::move(schema_id), std::move(schema_version))
+        .description(payload.description)
+        .field(std::move(payload))
+        .build();
+}
+
+EditorPayloadSpec artifact_payload(std::string schema_id,
+                                   std::string schema_version,
+                                   std::string field_id,
+                                   std::string description) {
+    EditorFieldSpec artifact;
+    artifact.id = field_id.empty() ? "artifact" : std::move(field_id);
+    artifact.display_name = artifact.id;
+    artifact.type = contracts::PayloadValueType::kArtifactRef;
+    artifact.required = true;
+    artifact.description = description.empty()
+        ? "ArtifactDescriptor payload for large or externally materialized data."
+        : description;
+    artifact.semantic_tags = {"openocean.sdk.payload_mode:artifact"};
+    artifact.display_order = 1;
+
+    return SdkPayloadBuilder(std::move(schema_id), std::move(schema_version))
+        .description(artifact.description)
+        .field(std::move(artifact))
+        .build();
 }
 
 SdkNodeBuilder::SdkNodeBuilder(std::string id, std::string display_name) {
@@ -629,6 +818,28 @@ InterfaceBindBuilder& InterfaceBindBuilder::payload(EditorPayloadSpec payload) {
     return *this;
 }
 
+InterfaceBindBuilder& InterfaceBindBuilder::opaque_json_payload(
+    std::string schema_id,
+    std::string schema_version,
+    std::string field_id,
+    std::string description) {
+    return payload(openocean::plugin::opaque_json_payload(std::move(schema_id),
+                                                          std::move(schema_version),
+                                                          std::move(field_id),
+                                                          std::move(description)));
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::artifact_payload(
+    std::string schema_id,
+    std::string schema_version,
+    std::string field_id,
+    std::string description) {
+    return payload(openocean::plugin::artifact_payload(std::move(schema_id),
+                                                       std::move(schema_version),
+                                                       std::move(field_id),
+                                                       std::move(description)));
+}
+
 InterfaceBindBuilder& InterfaceBindBuilder::node(EditorNodeSpec node) {
     spec_.nodes.push_back(std::move(node));
     return *this;
@@ -644,12 +855,20 @@ InterfaceBindBuilder& InterfaceBindBuilder::command_entrypoint(std::string value
     return *this;
 }
 
+InterfaceBindBuilder& InterfaceBindBuilder::shared_artifact_capability(bool enabled) {
+    shared_artifacts_ = enabled;
+    return *this;
+}
+
 EditorPluginSpec InterfaceBindBuilder::build_spec() const {
     return spec_;
 }
 
 PluginSdkPackage InterfaceBindBuilder::build_package() const {
-    return build_sdk_package_from_spec(spec_, executor_kind_, command_entrypoint_);
+    return build_sdk_package_from_spec(spec_,
+                                       executor_kind_,
+                                       command_entrypoint_,
+                                       shared_artifacts_);
 }
 
 contracts::ContractValidationResult validate_stub_package(
@@ -674,7 +893,7 @@ contracts::ContractValidationResult validate_stub_package(
                       "OO-SDK-STUB-002",
                       "stub target is unknown",
                       base + ".target",
-                      "Use cpp_sdk, python_pydantic, or command_executable.");
+                      "Use cpp_sdk, python_pydantic, command_executable, or process_worker.");
         }
         if (descriptor.name.empty()) {
             add_error(result,
@@ -742,13 +961,22 @@ contracts::ContractValidationResult validate_stub_package(
                           "Keep editor display order stable in generated stubs.");
             }
         }
-        if (descriptor.target == PluginStubTarget::kCommandExecutable &&
+        if ((descriptor.target == PluginStubTarget::kCommandExecutable ||
+             descriptor.target == PluginStubTarget::kProcessWorker) &&
             descriptor.manifest_node_id.empty()) {
             add_error(result,
                       "OO-SDK-STUB-012",
-                      "command executable stub requires manifest_node_id",
+                      "process executable stub requires manifest_node_id",
                       base + ".manifest_node_id",
                       "Bind the executable contract to the node it implements.");
+        }
+        if (descriptor.requires_shared_artifacts &&
+            descriptor.target != PluginStubTarget::kProcessWorker) {
+            add_error(result,
+                      "OO-SDK-STUB-013",
+                      "shared artifact capability requires a process worker stub",
+                      base + ".requires_shared_artifacts",
+                      "Use executor_kind(process_worker) for framework-owned shared artifacts.");
         }
     }
     return result;
@@ -791,7 +1019,8 @@ contracts::ContractValidationResult validate_generated_files(
                       base + ".relative_path",
                       "Every generated file path must be unique.");
         }
-        if (contains_nul(file.content)) {
+        if (file.kind != GeneratedFileKind::kRuntimeBinary &&
+            contains_nul(file.content)) {
             add_error(result,
                       "OO-SDK-FILE-005",
                       "generated file content contains NUL bytes",
@@ -904,6 +1133,45 @@ PluginStubDescriptor build_command_executable_stub_descriptor(
     return descriptor;
 }
 
+PluginStubDescriptor build_process_worker_stub_descriptor(
+    const EditorPluginSpec& plugin,
+    const EditorNodeSpec& node,
+    std::string executable_token,
+    bool shared_artifacts) {
+    const auto protocol = shared_artifacts ? "openocean.process_worker.v3"
+                                           : "openocean.process_worker.v1";
+    OrderedJson body;
+    body["target"] = owned(to_string(PluginStubTarget::kProcessWorker));
+    body["protocol"] = protocol;
+    body["executable"] = executable_token;
+    body["arguments"] = OrderedJson::array();
+    body["node"] = node_json(node);
+    body["pool"] = OrderedJson{{"required", true},
+                               {"worker_concurrency", "process_per_request_lane"}};
+    body["capabilities"] = OrderedJson{
+        {"shared_artifacts", shared_artifacts},
+        {"artifact_transports", shared_artifacts
+            ? OrderedJson::array({"shared_memory", "file"})
+            : OrderedJson::array({"file"})},
+    };
+    body["cache_identity_hint"] = plugin.plugin_id + ":" + node.id + ":" +
+                                  plugin.version + ":" + protocol;
+
+    PluginStubDescriptor descriptor;
+    descriptor.target = PluginStubTarget::kProcessWorker;
+    descriptor.name = plugin.plugin_id + "." + node.id + ".process_worker";
+    descriptor.plugin_id = plugin.plugin_id;
+    descriptor.plugin_version = plugin.version;
+    descriptor.manifest_node_id = node.id;
+    if (!node.input_schema_ids.empty()) descriptor.schema_id = node.input_schema_ids.front();
+    descriptor.entrypoint = std::move(executable_token);
+    descriptor.transport = "process_pool";
+    descriptor.protocol = protocol;
+    descriptor.body_json = body.dump();
+    descriptor.requires_shared_artifacts = shared_artifacts;
+    return descriptor;
+}
+
 InterfaceBindBuilder interface_bind(std::string plugin_id,
                                     std::string name,
                                     std::string version) {
@@ -915,7 +1183,8 @@ InterfaceBindBuilder interface_bind(std::string plugin_id,
 PluginSdkPackage build_sdk_package_from_spec(
     const EditorPluginSpec& spec,
     SdkExecutorKind executor_kind,
-    std::string command_entrypoint) {
+    std::string command_entrypoint,
+    bool shared_artifacts) {
     PluginSdkPackage package;
     package.spec = spec;
     package.export_result = export_editor_plugin(package.spec);
@@ -928,13 +1197,21 @@ PluginSdkPackage build_sdk_package_from_spec(
                   "executor_kind",
                   "Use in_process_cpp, python_pydantic, or command_executable.");
     }
-    if (executor_kind == SdkExecutorKind::kCommandExecutable &&
+    if ((executor_kind == SdkExecutorKind::kCommandExecutable ||
+         executor_kind == SdkExecutorKind::kProcessWorker) &&
         command_entrypoint.empty()) {
         add_error(package.stubs.validation,
                   "OO-SDK-BIND-002",
-                  "command executor entrypoint is required",
+                  "process executor entrypoint is required",
                   "command_entrypoint",
-                  "Declare the executable token used by generated command stubs.");
+                  "Declare the executable token used by generated process stubs.");
+    }
+    if (shared_artifacts && executor_kind != SdkExecutorKind::kProcessWorker) {
+        add_error(package.stubs.validation,
+                  "OO-SDK-BIND-003",
+                  "shared artifact capability requires process_worker executor kind",
+                  "shared_artifacts",
+                  "Set executor_kind(process_worker) before enabling shared artifacts.");
     }
 
     if (!package.export_result.ok()) {
@@ -957,10 +1234,18 @@ PluginSdkPackage build_sdk_package_from_spec(
                                                   std::move(class_name)));
     }
     for (const auto& node : package.spec.nodes) {
-        package.stubs.descriptors.push_back(
-            build_command_executable_stub_descriptor(package.spec,
+        if (executor_kind == SdkExecutorKind::kProcessWorker) {
+            package.stubs.descriptors.push_back(
+                build_process_worker_stub_descriptor(package.spec,
                                                      node,
-                                                     command_entrypoint));
+                                                     command_entrypoint,
+                                                     shared_artifacts));
+        } else {
+            package.stubs.descriptors.push_back(
+                build_command_executable_stub_descriptor(package.spec,
+                                                         node,
+                                                         command_entrypoint));
+        }
     }
     package.stubs.validation.merge(validate_stub_package(package.stubs));
     return package;
@@ -981,6 +1266,9 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                       std::filesystem::path("schemas") /
                                           (schema_name + ".json"),
                                       payload.schema.to_json()});
+        files.push_back(GeneratedFile{GeneratedFileKind::kInterfaceJson,
+                                      interface_file_path(payload.schema),
+                                      interface_metadata_json(payload.schema).dump()});
         files.push_back(GeneratedFile{GeneratedFileKind::kEditorJson,
                                       std::filesystem::path("editor") /
                                           "payloads" / (schema_name + ".json"),
@@ -1023,6 +1311,32 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                           std::filesystem::path("stubs") /
                                               "command" / (name + ".json"),
                                           descriptor.body_json});
+        } else if (descriptor.target == PluginStubTarget::kProcessWorker) {
+            files.push_back(GeneratedFile{GeneratedFileKind::kProcessWorkerStub,
+                                          std::filesystem::path("stubs") /
+                                              "process" / (name + ".json"),
+                                          descriptor.body_json});
+            const auto executable = std::filesystem::path(descriptor.entrypoint);
+            std::error_code ec;
+            if (!executable.empty() &&
+                std::filesystem::is_regular_file(executable, ec) &&
+                !ec &&
+                !unsafe_relative_path(executable.filename())) {
+                files.push_back(GeneratedFile{
+                    GeneratedFileKind::kRuntimeBinary,
+                    std::filesystem::path("runtime") / executable.filename(),
+                    read_binary_file_content(executable)});
+
+                const auto winpthread = executable.parent_path() / "libwinpthread-1.dll";
+                if (std::filesystem::is_regular_file(winpthread, ec) &&
+                    !ec &&
+                    !unsafe_relative_path(winpthread.filename())) {
+                    files.push_back(GeneratedFile{
+                        GeneratedFileKind::kRuntimeBinary,
+                        std::filesystem::path("runtime") / winpthread.filename(),
+                        read_binary_file_content(winpthread)});
+                }
+            }
         }
     }
 
@@ -1138,12 +1452,30 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
     metadata["plugin_version"] = package.spec.version;
     metadata["abi_version"] = package.spec.abi_version;
     metadata["sdk"] = "openocean.sdk.toolchain.v1";
+    metadata["stable_abi_version"] = std::string(wire::kStableAbiVersion);
+    metadata["payload_encoding"] = std::string(wire::kStablePayloadEncoding);
+    metadata["interfaces"] = OrderedJson::array();
+    for (const auto& payload : package.export_result.payloads) {
+        metadata["interfaces"].push_back(interface_package_entry(payload.schema));
+    }
+    metadata["capabilities"] = OrderedJson{
+        {"process_worker", false},
+        {"shared_artifacts", false},
+    };
     metadata["files"] = OrderedJson::array();
     for (const auto& file : files) {
         metadata["files"].push_back(OrderedJson{
             {"path", rel_string(file.relative_path)},
             {"kind", owned(to_string(file.kind))},
         });
+    }
+    for (const auto& descriptor : package.stubs.descriptors) {
+        if (descriptor.target == PluginStubTarget::kProcessWorker) {
+            metadata["capabilities"]["process_worker"] = true;
+        }
+        if (descriptor.requires_shared_artifacts) {
+            metadata["capabilities"]["shared_artifacts"] = true;
+        }
     }
     files.insert(files.begin(),
                  GeneratedFile{GeneratedFileKind::kPackageMetadata,
@@ -1308,6 +1640,79 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
             "Fix the plugin manifest before installing the package."));
     }
 
+    if (package_json.value("stable_abi_version", "") != wire::kStableAbiVersion ||
+        package_json.value("payload_encoding", "") != wire::kStablePayloadEncoding) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kPluginVersionMismatch,
+            ".apkg stable ABI metadata is unsupported",
+            "package.json.stable_abi_version",
+            "Rebuild the package with OpenOcean stable ABI v1 metadata."));
+    }
+    const auto interfaces_it = package_json.find("interfaces");
+    if (interfaces_it == package_json.end() || !interfaces_it->is_array() ||
+        interfaces_it->empty()) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kFieldMissing,
+            ".apkg package is missing stable interface metadata",
+            "package.json.interfaces",
+            "Regenerate the package so every payload schema has an interface hash."));
+    }
+    for (std::size_t i = 0; i < interfaces_it->size(); ++i) {
+        const auto& entry = (*interfaces_it)[i];
+        const auto field_path =
+            "package.json.interfaces[" + std::to_string(i) + "]";
+        if (!entry.is_object()) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kTypeMismatch,
+                ".apkg interface entry must be an object",
+                field_path,
+                "Use schema_id/schema_version/interface_hash/path for interface entries."));
+        }
+        const auto path = entry.value("path", std::string{});
+        const auto schema_id = entry.value("schema_id", std::string{});
+        const auto schema_version = entry.value("schema_version", std::string{});
+        const auto interface_hash = entry.value("interface_hash", std::string{});
+        if (path.empty() || schema_id.empty() || schema_version.empty() ||
+            interface_hash.empty()) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kFieldMissing,
+                ".apkg interface entry is incomplete",
+                field_path,
+                "Record schema id, version, interface hash, and interface file path."));
+        }
+        const std::filesystem::path rel = path;
+        if (unsafe_relative_path(rel) || digests.find(path) == digests.end()) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument,
+                ".apkg interface path is not covered by digests",
+                field_path + ".path",
+                "Only reference generated interface files inside the package."));
+        }
+        auto interface_text = read_text_file(package_root / rel,
+                                            field_path + ".path");
+        if (interface_text.is_error()) {
+            return Result<ApkgPackage>::Error(interface_text.status());
+        }
+        const auto interface_json = OrderedJson::parse(interface_text.value(),
+                                                      nullptr,
+                                                      false);
+        if (!interface_json.is_object() ||
+            interface_json.value("format", "") != "openocean.stable_interface.v1" ||
+            interface_json.value("stable_abi_version", "") != wire::kStableAbiVersion ||
+            interface_json.value("payload_encoding", "") != wire::kStablePayloadEncoding ||
+            interface_json.value("schema_id", "") != schema_id ||
+            interface_json.value("schema_version", "") != schema_version ||
+            interface_json.value("interface_hash", "") != interface_hash ||
+            !interface_json.contains("canonical_schema") ||
+            !interface_json["canonical_schema"].is_object()) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kPluginVersionMismatch,
+                ".apkg interface metadata does not match package index",
+                field_path,
+                "Rebuild the package from the same interface_bind declaration."));
+        }
+    }
+
     ApkgPackage inspected;
     inspected.package_root = package_root;
     inspected.manifest = std::move(manifest);
@@ -1391,6 +1796,15 @@ Result<InstalledPluginPackage> install_apkg_package(
         registry["packages"] = OrderedJson::array();
     }
 
+    OrderedJson package_metadata = OrderedJson::object();
+    for (const auto& file : package.files) {
+        if (rel_string(file.relative_path) == "package.json") {
+            package_metadata = OrderedJson::parse(file.content, nullptr, false);
+            if (!package_metadata.is_object()) package_metadata = OrderedJson::object();
+            break;
+        }
+    }
+
     for (const auto& entry : registry["packages"]) {
         if (!entry.is_object()) continue;
         if (entry.value("plugin_id", "") == package.manifest.plugin_id &&
@@ -1404,13 +1818,24 @@ Result<InstalledPluginPackage> install_apkg_package(
         }
     }
 
-    registry["packages"].push_back(OrderedJson{
+    OrderedJson registry_entry{
         {"plugin_id", package.manifest.plugin_id},
         {"plugin_version", package.manifest.version},
         {"abi_version", package.manifest.abi_version},
         {"install_root", install_root.string()},
         {"package_digest", package.package_digest},
-    });
+    };
+    registry_entry["stable_abi_version"] =
+        package_metadata.value("stable_abi_version",
+                               std::string(wire::kStableAbiVersion));
+    registry_entry["payload_encoding"] =
+        package_metadata.value("payload_encoding",
+                               std::string(wire::kStablePayloadEncoding));
+    registry_entry["interfaces"] =
+        package_metadata.contains("interfaces") && package_metadata["interfaces"].is_array()
+            ? package_metadata["interfaces"]
+            : OrderedJson::array();
+    registry["packages"].push_back(std::move(registry_entry));
 
     auto status = write_text_file(registry_path, registry.dump());
     if (!status.ok()) return Result<InstalledPluginPackage>::Error(std::move(status));
@@ -1472,6 +1897,21 @@ PluginSdkPackage build_arithmetic_example_plugin_package() {
     };
     package.stubs.validation = validate_stub_package(package.stubs);
     return package;
+}
+
+PluginSdkPackage build_bellhop2d_process_worker_package(std::string worker_entrypoint) {
+    return interface_bind("openocean.acoustic.bellhop2d",
+                          "OpenOcean Bellhop 2D",
+                          "0.1.0")
+        .abi_version("openocean.process.abi.v1")
+        .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
+        .payload(bellhop_request_payload())
+        .payload(bellhop_result_payload())
+        .node(bellhop_node())
+        .executor_kind(SdkExecutorKind::kProcessWorker)
+        .command_entrypoint(std::move(worker_entrypoint))
+        .shared_artifact_capability(true)
+        .build_package();
 }
 
 compiler::ExecutionPlan arithmetic_example_execution_plan(std::string node_id) {

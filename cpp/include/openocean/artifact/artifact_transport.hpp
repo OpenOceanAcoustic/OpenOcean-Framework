@@ -26,6 +26,7 @@ enum class ArtifactTransportKind : std::uint8_t {
     kUnknown = 0,
     kFile,
     kMemoryMap,
+    kSharedMemory,
     kExternalUri,
 };
 

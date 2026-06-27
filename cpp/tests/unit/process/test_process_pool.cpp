@@ -1,15 +1,21 @@
 #include "openocean/process/process_pool.hpp"
 
+#include "openocean/artifact/artifact_transport.hpp"
+#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/wire/stable_abi.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <system_error>
 
 using namespace openocean;
+using namespace openocean::artifact;
 using namespace openocean::process;
 using namespace std::chrono_literals;
 
@@ -48,6 +54,20 @@ ProcessPoolKey make_key(std::uint64_t generation = 7) {
     return key;
 }
 
+ProcessPoolKey make_v2_key(std::uint64_t generation = 7) {
+    auto key = make_key(generation);
+    key.protocol_version = kProcessWorkerProtocolV2;
+    key.cache_identity = "cache.sum.shared.v1";
+    return key;
+}
+
+ProcessPoolKey make_v3_key(std::uint64_t generation = 7) {
+    auto key = make_key(generation);
+    key.protocol_version = kProcessWorkerProtocolV3;
+    key.cache_identity = "cache.sum.stable.v1";
+    return key;
+}
+
 ProcessWorkerSpec make_spec(const std::filesystem::path& root) {
     ProcessWorkerSpec spec;
     spec.executable = std::filesystem::path(OO_PROCESS_POOL_MOCK_WORKER_PATH);
@@ -63,6 +83,38 @@ ProcessWorkerSpec make_spec(const std::filesystem::path& root) {
     spec.max_stderr_bytes = 8U * 1024U;
     spec.max_message_bytes = 32U * 1024U;
     return spec;
+}
+
+ProcessWorkerSpec make_v2_spec(const std::filesystem::path& root,
+                               SharedArtifactStore& store) {
+    auto spec = make_spec(root);
+    spec.protocol_version = kProcessWorkerProtocolV2;
+    spec.cache_identity = "cache.sum.shared.v1";
+    spec.shared_artifacts = &store;
+    return spec;
+}
+
+ProcessWorkerSpec make_v3_spec(const std::filesystem::path& root) {
+    auto spec = make_spec(root);
+    spec.protocol_version = kProcessWorkerProtocolV3;
+    spec.cache_identity = "cache.sum.stable.v1";
+    return spec;
+}
+
+contracts::PayloadSchema stable_sum_schema() {
+    contracts::PayloadSchema schema;
+    schema.schema_id = "example.process.sum_request.v1";
+    schema.schema_version = "1";
+    contracts::FieldSchema lhs;
+    lhs.id = "lhs";
+    lhs.type = contracts::PayloadValueType::kFloat64;
+    lhs.required = true;
+    contracts::FieldSchema rhs;
+    rhs.id = "rhs";
+    rhs.type = contracts::PayloadValueType::kFloat64;
+    rhs.required = true;
+    schema.fields = {lhs, rhs};
+    return schema;
 }
 
 ProcessRunRequest run_request(std::string id, nlohmann::json payload) {
@@ -150,6 +202,108 @@ TEST_CASE("Process pool leases and reuses one healthy worker", "[unit][process]"
     REQUIRE(stats.workers_started == 1);
     REQUIRE(stats.workers_reused == 1);
     REQUIRE(stats.leases_acquired == 2);
+}
+
+TEST_CASE("Process pool v2 mediates framework-owned shared artifacts", "[unit][process]") {
+    require_worker_available();
+    TempRoot root;
+    SharedArtifactBudget budget;
+    budget.max_total_bytes = 1024U * 1024U;
+    budget.max_run_bytes = 512U * 1024U;
+    budget.max_node_bytes = 256U * 1024U;
+    SharedArtifactStore shared_store(budget, 19);
+
+    ProcessPoolPolicy policy;
+    policy.max_workers = 1;
+    policy.lease_timeout = 250ms;
+    policy.idle_ttl = 5s;
+    policy.max_requests_per_worker = 8;
+    policy.reset_after_run = true;
+
+    ProcessPoolManager pool(policy);
+    const auto key = make_v2_key(19);
+    const auto spec = make_v2_spec(root.path, shared_store);
+    REQUIRE(validate_process_pool_key(key).ok());
+    REQUIRE(validate_process_worker_spec(spec).ok());
+
+    const std::string text = "openocean-shared";
+    auto lease = pool.acquire(key, spec);
+    REQUIRE(lease.ok());
+    auto result = lease.value().run(run_request("shared-artifact",
+                                                {{"mode", "shared_artifact"},
+                                                 {"run_id", "run-shared"},
+                                                 {"node_id", "sum_node"},
+                                                 {"artifact_id", "shared_bytes"},
+                                                 {"text", text},
+                                                 {"digest", "sha256:mock-digest"}}));
+    if (result.status.code() == ErrorCode::kNotImplemented) {
+        SUCCEED("shared memory is not implemented on this platform");
+        return;
+    }
+    REQUIRE(result.ok());
+
+    const auto payload = nlohmann::json::parse(result.payload_json);
+    REQUIRE(payload.at("mode") == "shared_artifact");
+    const auto descriptor_json = payload.at("descriptor").dump();
+    auto descriptor = artifact_descriptor_from_json(descriptor_json);
+    REQUIRE(descriptor.ok());
+    REQUIRE(descriptor.value().transport.kind == ArtifactTransportKind::kSharedMemory);
+    REQUIRE(descriptor.value().artifact.digest == "sha256:mock-digest");
+    REQUIRE(descriptor.value().transport.attributes.at("generation") == "19");
+
+    auto mapping = shared_store.map_for_read(descriptor.value());
+    REQUIRE(mapping.ok());
+    REQUIRE(mapping.value().size() == text.size());
+    REQUIRE(std::memcmp(mapping.value().data(), text.data(), text.size()) == 0);
+
+    const auto attrs = shared_artifact_snapshot_attributes(descriptor.value());
+    REQUIRE(attrs.at("artifact.transport.kind") == "shared_memory");
+    REQUIRE(attrs.at("artifact.digest") == "sha256:mock-digest");
+    shared_store.shutdown();
+}
+
+TEST_CASE("Process pool v3 carries Stable ABI payload envelopes", "[unit][process]") {
+    require_worker_available();
+    TempRoot root;
+
+    ProcessPoolPolicy policy;
+    policy.max_workers = 1;
+    policy.lease_timeout = 250ms;
+    policy.idle_ttl = 5s;
+    policy.max_requests_per_worker = 8;
+    policy.reset_after_run = true;
+
+    const auto schema = stable_sum_schema();
+    auto envelope = wire::make_inline_payload_envelope(
+        schema,
+        "SumRequest",
+        R"({"lhs":1.0,"rhs":1.0})");
+    REQUIRE(envelope.ok());
+    const auto envelope_json = nlohmann::json::parse(
+        wire::payload_envelope_to_json(envelope.value()));
+
+    ProcessPoolManager pool(policy);
+    const auto key = make_v3_key(23);
+    const auto spec = make_v3_spec(root.path);
+    REQUIRE(validate_process_pool_key(key).ok());
+    REQUIRE(validate_process_worker_spec(spec).ok());
+
+    auto lease = pool.acquire(key, spec);
+    REQUIRE(lease.ok());
+    auto result = lease.value().run(run_request("stable-envelope",
+                                                {{"mode", "stable_envelope"},
+                                                 {"envelope", envelope_json}}));
+    REQUIRE(result.ok());
+    const auto payload = nlohmann::json::parse(result.payload_json);
+    REQUIRE(payload.at("mode") == "stable_envelope");
+    REQUIRE(payload.at("stable_abi_version") == wire::kStableAbiVersion);
+    REQUIRE(payload.at("encoding") == wire::kStablePayloadEncoding);
+    REQUIRE(payload.at("schema_id") == schema.schema_id);
+    REQUIRE(payload.at("schema_version") == schema.schema_version);
+    REQUIRE(payload.at("interface_hash") == wire::interface_hash_for_schema(schema));
+    REQUIRE(payload.at("payload_digest") ==
+            wire::payload_digest_for_bytes(envelope.value().inline_payload));
+    REQUIRE(payload.at("transport") == wire::kInlineBase64Transport);
 }
 
 TEST_CASE("Process pool returns structured lease timeout at worker limit", "[unit][process]") {

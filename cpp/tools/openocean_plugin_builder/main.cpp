@@ -9,6 +9,7 @@ namespace {
 void print_usage(std::ostream& out) {
     out << "Usage:\n"
         << "  openocean_plugin_builder arithmetic --output <package.apkg>\n"
+        << "  openocean_plugin_builder bellhop --output <package.apkg> --worker <OpenOceanBellhopWorker>\n"
         << "  openocean_plugin_builder inspect <package.apkg>\n";
 }
 
@@ -50,6 +51,28 @@ int main(int argc, const char* const* argv) {
         return 0;
     }
 
+    if (command == "bellhop") {
+        const auto output = value_after(argc, argv, "--output");
+        const auto worker = value_after(argc, argv, "--worker");
+        if (output.empty()) {
+            std::cerr << "missing --output <package.apkg>\n";
+            return 2;
+        }
+        if (worker.empty()) {
+            std::cerr << "missing --worker <OpenOceanBellhopWorker>\n";
+            return 2;
+        }
+        auto package = build_bellhop2d_process_worker_package(worker.string());
+        auto built = build_apkg_package(package, output);
+        if (built.is_error()) {
+            std::cerr << built.status().message() << "\n";
+            return 1;
+        }
+        std::cout << "built " << built.value().package_root.string()
+                  << " digest=" << built.value().package_digest << "\n";
+        return 0;
+    }
+
     if (command == "inspect") {
         if (argc < 3) {
             std::cerr << "missing <package.apkg>\n";
@@ -71,4 +94,3 @@ int main(int argc, const char* const* argv) {
     print_usage(std::cerr);
     return 2;
 }
-

@@ -1,5 +1,6 @@
 #include "openocean/process/protocol_worker_runtime.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -71,6 +72,22 @@ ProcessWorkerSpec make_worker_spec(const std::filesystem::path& root) {
     return spec;
 }
 
+contracts::PayloadSchema stable_sum_schema() {
+    contracts::PayloadSchema schema;
+    schema.schema_id = "example.protocol.sum_request.v1";
+    schema.schema_version = "1";
+    contracts::FieldSchema lhs;
+    lhs.id = "lhs";
+    lhs.type = contracts::PayloadValueType::kFloat64;
+    lhs.required = true;
+    contracts::FieldSchema rhs;
+    rhs.id = "rhs";
+    rhs.type = contracts::PayloadValueType::kFloat64;
+    rhs.required = true;
+    schema.fields = {lhs, rhs};
+    return schema;
+}
+
 ProtocolWorkerRuntimeSpec make_runtime_spec(const std::filesystem::path& root,
                                             std::uint64_t generation = 7) {
     ProtocolWorkerRuntimeSpec spec;
@@ -79,6 +96,16 @@ ProtocolWorkerRuntimeSpec make_runtime_spec(const std::filesystem::path& root,
     spec.input_pin_id = "input";
     spec.output_pin_id = "output";
     spec.use_pool = true;
+    return spec;
+}
+
+ProtocolWorkerRuntimeSpec make_v3_runtime_spec(const std::filesystem::path& root,
+                                               std::uint64_t generation = 7) {
+    auto spec = make_runtime_spec(root, generation);
+    spec.pool_key.protocol_version = kProcessWorkerProtocolV3;
+    spec.pool_key.cache_identity = "sum.stable.contract.v1";
+    spec.worker.protocol_version = kProcessWorkerProtocolV3;
+    spec.worker.cache_identity = "sum.stable.contract.v1";
     return spec;
 }
 
@@ -264,6 +291,59 @@ TEST_CASE("Protocol worker executor records pool facts in RunSnapshot",
     const auto* second_node = find_node(second_snapshot.value(), "worker");
     REQUIRE(second_node != nullptr);
     REQUIRE(attr_or(*second_node, "process.worker.reused") == "true");
+}
+
+TEST_CASE("Protocol worker executor records Stable ABI envelope facts in RunSnapshot",
+          "[unit][process][protocol_worker][runtime][snapshot][stable_abi]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_v3_runtime_spec(root.path, 31);
+    ProcessPoolManager pool(test_policy());
+
+    const auto schema = stable_sum_schema();
+    auto envelope = wire::make_inline_payload_envelope(
+        schema,
+        "SumRequest",
+        R"({"lhs":1.0,"rhs":1.0})");
+    REQUIRE(envelope.ok());
+    const auto envelope_json = nlohmann::json::parse(
+        wire::payload_envelope_to_json(envelope.value()));
+
+    runtime::NodeExecutorRegistry registry;
+    ProtocolWorkerRuntimeOptions options;
+    options.pool_manager = &pool;
+    options.specs_by_node_id.emplace("worker", spec);
+    options.default_inputs_by_node_id.emplace(
+        "worker",
+        payload({{"mode", "stable_envelope"}, {"envelope", envelope_json}}));
+    REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    auto plan = protocol_plan(spec);
+
+    const auto snapshot_path = root.path / "protocol_stable_snapshot.json";
+    runtime::RunContext context("protocol-run-stable", "Protocol Worker Stable ABI");
+    context.set_run_snapshot_path(snapshot_path);
+
+    const auto result = executor.execute(plan, context);
+    REQUIRE(result.all_succeeded);
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    REQUIRE(snapshot.ok());
+    const auto* node = find_node(snapshot.value(), "worker");
+    REQUIRE(node != nullptr);
+    REQUIRE(attr_or(*node, "process.worker.protocol") == kProcessWorkerProtocolV3);
+    REQUIRE(attr_or(*node, "process.worker.output.stable_abi_version") ==
+            wire::kStableAbiVersion);
+    REQUIRE(attr_or(*node, "process.worker.output.encoding") ==
+            wire::kStablePayloadEncoding);
+    REQUIRE(attr_or(*node, "process.worker.output.schema_id") == schema.schema_id);
+    REQUIRE(attr_or(*node, "process.worker.output.interface_hash") ==
+            wire::interface_hash_for_schema(schema));
+    REQUIRE(attr_or(*node, "process.worker.output.payload_digest") ==
+            wire::payload_digest_for_bytes(envelope.value().inline_payload));
 }
 
 TEST_CASE("Protocol worker executor rejects cache identity drift",
