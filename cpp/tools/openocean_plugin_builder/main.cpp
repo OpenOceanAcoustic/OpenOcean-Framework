@@ -1,0 +1,74 @@
+#include "openocean/plugin/sdk.hpp"
+
+#include <filesystem>
+#include <iostream>
+#include <string>
+
+namespace {
+
+void print_usage(std::ostream& out) {
+    out << "Usage:\n"
+        << "  openocean_plugin_builder arithmetic --output <package.apkg>\n"
+        << "  openocean_plugin_builder inspect <package.apkg>\n";
+}
+
+std::filesystem::path value_after(int argc,
+                                  const char* const* argv,
+                                  const std::string& flag) {
+    for (int i = 0; i + 1 < argc; ++i) {
+        if (argv[i] == flag) return std::filesystem::path(argv[i + 1]);
+    }
+    return {};
+}
+
+}  // namespace
+
+int main(int argc, const char* const* argv) {
+    using namespace openocean;
+    using namespace openocean::plugin;
+
+    if (argc < 2) {
+        print_usage(std::cerr);
+        return 2;
+    }
+
+    const std::string command = argv[1];
+    if (command == "arithmetic") {
+        const auto output = value_after(argc, argv, "--output");
+        if (output.empty()) {
+            std::cerr << "missing --output <package.apkg>\n";
+            return 2;
+        }
+        auto package = build_arithmetic_example_plugin_package();
+        auto built = build_apkg_package(package, output);
+        if (built.is_error()) {
+            std::cerr << built.status().message() << "\n";
+            return 1;
+        }
+        std::cout << "built " << built.value().package_root.string()
+                  << " digest=" << built.value().package_digest << "\n";
+        return 0;
+    }
+
+    if (command == "inspect") {
+        if (argc < 3) {
+            std::cerr << "missing <package.apkg>\n";
+            return 2;
+        }
+        auto inspected = inspect_apkg_package(argv[2]);
+        if (inspected.is_error()) {
+            std::cerr << inspected.status().message() << "\n";
+            return 1;
+        }
+        const auto& package = inspected.value();
+        std::cout << package.manifest.plugin_id << "@"
+                  << package.manifest.version
+                  << " digest=" << package.package_digest
+                  << " files=" << package.files.size() << "\n";
+        return 0;
+    }
+
+    print_usage(std::cerr);
+    return 2;
+}
+

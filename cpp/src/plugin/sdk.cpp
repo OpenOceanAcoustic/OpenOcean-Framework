@@ -1,11 +1,18 @@
 #include "openocean/plugin/sdk.hpp"
 
+#include "openocean/hashing/hash_builder.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace openocean::plugin {
@@ -16,6 +23,38 @@ using OrderedJson = nlohmann::ordered_json;
 
 [[nodiscard]] std::string owned(std::string_view value) {
     return std::string(value);
+}
+
+[[nodiscard]] Status sdk_status(ErrorCode code,
+                                std::string message,
+                                std::string field_path,
+                                std::string suggestion) {
+    return Status::Error(code,
+                         std::move(message),
+                         "plugin.sdk",
+                         {},
+                         {},
+                         std::move(field_path),
+                         std::move(suggestion));
+}
+
+[[nodiscard]] Status validation_status(
+    const contracts::ContractValidationResult& validation,
+    std::string message,
+    std::string fallback_field = "sdk.validation") {
+    std::string field = std::move(fallback_field);
+    std::string suggestion = "Inspect SDK validation diagnostics.";
+    if (!validation.diagnostics.empty()) {
+        field = validation.diagnostics.front().field_path;
+        suggestion = validation.diagnostics.front().suggestion;
+        if (!validation.diagnostics.front().message.empty()) {
+            message += ": " + validation.diagnostics.front().message;
+        }
+    }
+    return sdk_status(ErrorCode::kInvalidArgument,
+                      std::move(message),
+                      std::move(field),
+                      std::move(suggestion));
 }
 
 void add_error(contracts::ContractValidationResult& result,
@@ -37,6 +76,140 @@ void add_error(contracts::ContractValidationResult& result,
         return lhs.display_order < rhs.display_order;
     });
     return fields;
+}
+
+[[nodiscard]] std::string safe_token(std::string_view value) {
+    std::string token;
+    token.reserve(value.size());
+    for (const char ch : value) {
+        const bool ok = (ch >= 'a' && ch <= 'z') ||
+                        (ch >= 'A' && ch <= 'Z') ||
+                        (ch >= '0' && ch <= '9');
+        token.push_back(ok ? ch : '_');
+    }
+    if (token.empty()) token = "openocean_plugin";
+    return token;
+}
+
+[[nodiscard]] bool contains_nul(std::string_view value) noexcept {
+    return value.find('\0') != std::string_view::npos;
+}
+
+[[nodiscard]] bool path_has_parent_ref(const std::filesystem::path& path) {
+    return std::any_of(path.begin(), path.end(), [](const auto& part) {
+        return part == "..";
+    });
+}
+
+[[nodiscard]] std::string rel_string(const std::filesystem::path& path) {
+    return path.generic_string();
+}
+
+[[nodiscard]] bool unsafe_relative_path(const std::filesystem::path& path) {
+    const auto text = rel_string(path);
+    return text.empty() ||
+           text.size() > 240U ||
+           contains_nul(text) ||
+           path.is_absolute() ||
+           path_has_parent_ref(path);
+}
+
+[[nodiscard]] std::string digest_text(std::string_view content) {
+    hashing::HashBuilder builder;
+    builder.update("openocean.sdk.file.v1");
+    builder.update(content);
+    return "xxh256:" + builder.finalize().to_hex();
+}
+
+[[nodiscard]] std::string digest_file(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) return {};
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    return digest_text(buffer.str());
+}
+
+[[nodiscard]] std::string package_digest(
+    const std::map<std::string, std::string>& file_digests) {
+    hashing::HashBuilder builder;
+    builder.update("openocean.sdk.apkg.v1");
+    for (const auto& [path, digest] : file_digests) {
+        builder.update(path);
+        builder.update("\n");
+        builder.update(digest);
+        builder.update("\n");
+    }
+    return "xxh256:" + builder.finalize().to_hex();
+}
+
+[[nodiscard]] Status write_text_file(const std::filesystem::path& path,
+                                     std::string_view content) {
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    if (ec) {
+        return sdk_status(ErrorCode::kIoError,
+                          "failed to create SDK output directory",
+                          path.parent_path().string(),
+                          "Choose a writable package directory.");
+    }
+    const auto temp = path.string() + ".tmp";
+    {
+        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+        if (!file.is_open()) {
+            return sdk_status(ErrorCode::kIoError,
+                              "failed to open SDK output file",
+                              path.string(),
+                              "Choose a writable package directory.");
+        }
+        file.write(content.data(),
+                   static_cast<std::streamsize>(content.size()));
+        if (!file.good()) {
+            return sdk_status(ErrorCode::kIoError,
+                              "failed to write SDK output file",
+                              path.string(),
+                              "Check available disk space and permissions.");
+        }
+    }
+    std::filesystem::rename(temp, path, ec);
+    if (ec) {
+        std::filesystem::remove(temp, ec);
+        return sdk_status(ErrorCode::kIoError,
+                          "failed to commit SDK output file",
+                          path.string(),
+                          "Check package directory permissions.");
+    }
+    return Status::Ok();
+}
+
+[[nodiscard]] Result<std::string> read_text_file(
+    const std::filesystem::path& path,
+    std::string field_path) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) {
+        return Result<std::string>::Error(sdk_status(
+            ErrorCode::kFileNotFound,
+            "SDK package file is missing",
+            std::move(field_path),
+            "Rebuild the .apkg directory package."));
+    }
+    if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        return Result<std::string>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "SDK package path is not a regular file",
+            std::move(field_path),
+            "Use regular files inside the .apkg package."));
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) {
+        return Result<std::string>::Error(sdk_status(
+            ErrorCode::kIoError,
+            "failed to open SDK package file",
+            std::move(field_path),
+            "Check package permissions."));
+    }
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    return Result<std::string>::Ok(buffer.str());
 }
 
 [[nodiscard]] std::string python_type_for(contracts::PayloadValueType type) {
@@ -239,6 +412,55 @@ PluginStubTarget plugin_stub_target_from_string(std::string_view text) noexcept 
     return PluginStubTarget::kUnknown;
 }
 
+std::string_view to_string(SdkExecutorKind kind) noexcept {
+    switch (kind) {
+    case SdkExecutorKind::kInProcessCpp:
+        return "in_process_cpp";
+    case SdkExecutorKind::kPythonPydantic:
+        return "python_pydantic";
+    case SdkExecutorKind::kCommandExecutable:
+        return "command_executable";
+    case SdkExecutorKind::kUnknown:
+        return "unknown";
+    }
+    return "unknown";
+}
+
+SdkExecutorKind sdk_executor_kind_from_string(std::string_view text) noexcept {
+    if (text == "in_process_cpp") return SdkExecutorKind::kInProcessCpp;
+    if (text == "python_pydantic") return SdkExecutorKind::kPythonPydantic;
+    if (text == "command_executable") return SdkExecutorKind::kCommandExecutable;
+    return SdkExecutorKind::kUnknown;
+}
+
+std::string_view to_string(GeneratedFileKind kind) noexcept {
+    switch (kind) {
+    case GeneratedFileKind::kPackageMetadata:
+        return "package_metadata";
+    case GeneratedFileKind::kManifestJson:
+        return "manifest_json";
+    case GeneratedFileKind::kSchemaJson:
+        return "schema_json";
+    case GeneratedFileKind::kEditorJson:
+        return "editor_json";
+    case GeneratedFileKind::kCppStub:
+        return "cpp_stub";
+    case GeneratedFileKind::kPythonStub:
+        return "python_stub";
+    case GeneratedFileKind::kCommandStub:
+        return "command_stub";
+    case GeneratedFileKind::kSampleGraph:
+        return "sample_graph";
+    case GeneratedFileKind::kSamplePayload:
+        return "sample_payload";
+    case GeneratedFileKind::kDigestJson:
+        return "digest_json";
+    case GeneratedFileKind::kUnknown:
+        return "unknown";
+    }
+    return "unknown";
+}
+
 bool PluginStubDescriptor::operator==(const PluginStubDescriptor& rhs) const noexcept {
     return target == rhs.target
         && name == rhs.name
@@ -252,6 +474,12 @@ bool PluginStubDescriptor::operator==(const PluginStubDescriptor& rhs) const noe
         && protocol == rhs.protocol
         && body_json == rhs.body_json
         && field_order == rhs.field_order;
+}
+
+bool GeneratedFile::operator==(const GeneratedFile& rhs) const noexcept {
+    return kind == rhs.kind &&
+           rel_string(relative_path) == rel_string(rhs.relative_path) &&
+           content == rhs.content;
 }
 
 SdkPayloadBuilder::SdkPayloadBuilder(std::string schema_id,
@@ -376,6 +604,54 @@ EditorPluginSpec PluginSdkBuilder::build() const {
     return spec_;
 }
 
+InterfaceBindBuilder::InterfaceBindBuilder(std::string plugin_id,
+                                           std::string name,
+                                           std::string version) {
+    spec_.plugin_id = std::move(plugin_id);
+    spec_.name = std::move(name);
+    spec_.version = std::move(version);
+    spec_.abi_version = "m20-sdk";
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::abi_version(std::string value) {
+    spec_.abi_version = std::move(value);
+    return *this;
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::runtime_requirement(
+    RuntimeRequirement requirement) {
+    spec_.runtime_requirements.push_back(std::move(requirement));
+    return *this;
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::payload(EditorPayloadSpec payload) {
+    spec_.payloads.push_back(std::move(payload));
+    return *this;
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::node(EditorNodeSpec node) {
+    spec_.nodes.push_back(std::move(node));
+    return *this;
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::executor_kind(SdkExecutorKind kind) {
+    executor_kind_ = kind;
+    return *this;
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::command_entrypoint(std::string value) {
+    command_entrypoint_ = std::move(value);
+    return *this;
+}
+
+EditorPluginSpec InterfaceBindBuilder::build_spec() const {
+    return spec_;
+}
+
+PluginSdkPackage InterfaceBindBuilder::build_package() const {
+    return build_sdk_package_from_spec(spec_, executor_kind_, command_entrypoint_);
+}
+
 contracts::ContractValidationResult validate_stub_package(
     const PluginStubPackage& package) {
     contracts::ContractValidationResult result = package.validation;
@@ -473,6 +749,54 @@ contracts::ContractValidationResult validate_stub_package(
                       "command executable stub requires manifest_node_id",
                       base + ".manifest_node_id",
                       "Bind the executable contract to the node it implements.");
+        }
+    }
+    return result;
+}
+
+contracts::ContractValidationResult validate_generated_files(
+    const std::vector<GeneratedFile>& files) {
+    contracts::ContractValidationResult result;
+    if (files.empty()) {
+        add_error(result,
+                  "OO-SDK-FILE-001",
+                  "SDK generated file set must not be empty",
+                  "files",
+                  "Generate manifest, schema, stubs, and package metadata before packaging.");
+        return result;
+    }
+
+    std::set<std::string> paths;
+    for (std::size_t index = 0; index < files.size(); ++index) {
+        const auto& file = files[index];
+        const auto base = "files[" + std::to_string(index) + "]";
+        const auto path = rel_string(file.relative_path);
+        if (file.kind == GeneratedFileKind::kUnknown) {
+            add_error(result,
+                      "OO-SDK-FILE-002",
+                      "generated file kind is unknown",
+                      base + ".kind",
+                      "Use a declared SDK generated file kind.");
+        }
+        if (unsafe_relative_path(file.relative_path)) {
+            add_error(result,
+                      "OO-SDK-FILE-003",
+                      "generated file path is unsafe: " + path,
+                      base + ".relative_path",
+                      "Use a non-empty relative path without absolute roots or parent-directory traversal.");
+        } else if (!paths.insert(path).second) {
+            add_error(result,
+                      "OO-SDK-FILE-004",
+                      "duplicate generated file path: " + path,
+                      base + ".relative_path",
+                      "Every generated file path must be unique.");
+        }
+        if (contains_nul(file.content)) {
+            add_error(result,
+                      "OO-SDK-FILE-005",
+                      "generated file content contains NUL bytes",
+                      base + ".content",
+                      "SDK v1 generated artifacts are text files only.");
         }
     }
     return result;
@@ -578,6 +902,547 @@ PluginStubDescriptor build_command_executable_stub_descriptor(
     descriptor.protocol = "openocean.command_runtime.v1";
     descriptor.body_json = body.dump();
     return descriptor;
+}
+
+InterfaceBindBuilder interface_bind(std::string plugin_id,
+                                    std::string name,
+                                    std::string version) {
+    return InterfaceBindBuilder(std::move(plugin_id),
+                                std::move(name),
+                                std::move(version));
+}
+
+PluginSdkPackage build_sdk_package_from_spec(
+    const EditorPluginSpec& spec,
+    SdkExecutorKind executor_kind,
+    std::string command_entrypoint) {
+    PluginSdkPackage package;
+    package.spec = spec;
+    package.export_result = export_editor_plugin(package.spec);
+    package.stubs.validation = package.export_result.validation;
+
+    if (executor_kind == SdkExecutorKind::kUnknown) {
+        add_error(package.stubs.validation,
+                  "OO-SDK-BIND-001",
+                  "interface_bind executor kind is unknown",
+                  "executor_kind",
+                  "Use in_process_cpp, python_pydantic, or command_executable.");
+    }
+    if (executor_kind == SdkExecutorKind::kCommandExecutable &&
+        command_entrypoint.empty()) {
+        add_error(package.stubs.validation,
+                  "OO-SDK-BIND-002",
+                  "command executor entrypoint is required",
+                  "command_entrypoint",
+                  "Declare the executable token used by generated command stubs.");
+    }
+
+    if (!package.export_result.ok()) {
+        return package;
+    }
+
+    package.stubs.descriptors.push_back(build_cpp_sdk_stub_descriptor(package.spec));
+    for (const auto& payload : package.spec.payloads) {
+        auto class_name = safe_token(payload.schema_id);
+        if (class_name.empty() ||
+            !((class_name.front() >= 'a' && class_name.front() <= 'z') ||
+              (class_name.front() >= 'A' && class_name.front() <= 'Z') ||
+              class_name.front() == '_')) {
+            class_name = "Payload_" + class_name;
+        }
+        class_name += "_Model";
+        package.stubs.descriptors.push_back(
+            build_python_pydantic_stub_descriptor(package.spec,
+                                                  payload,
+                                                  std::move(class_name)));
+    }
+    for (const auto& node : package.spec.nodes) {
+        package.stubs.descriptors.push_back(
+            build_command_executable_stub_descriptor(package.spec,
+                                                     node,
+                                                     command_entrypoint));
+    }
+    package.stubs.validation.merge(validate_stub_package(package.stubs));
+    return package;
+}
+
+std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
+                                              const ApkgBuildOptions& options) {
+    std::vector<GeneratedFile> files;
+    if (!package.ok()) return files;
+
+    files.push_back(GeneratedFile{GeneratedFileKind::kManifestJson,
+                                  "manifest.json",
+                                  package.manifest().to_json()});
+
+    for (const auto& payload : package.export_result.payloads) {
+        const auto schema_name = safe_token(payload.schema.schema_id);
+        files.push_back(GeneratedFile{GeneratedFileKind::kSchemaJson,
+                                      std::filesystem::path("schemas") /
+                                          (schema_name + ".json"),
+                                      payload.schema.to_json()});
+        files.push_back(GeneratedFile{GeneratedFileKind::kEditorJson,
+                                      std::filesystem::path("editor") /
+                                          "payloads" / (schema_name + ".json"),
+                                      payload.editor_json});
+    }
+
+    for (const auto& descriptor : package.stubs.descriptors) {
+        const auto name = safe_token(descriptor.name);
+        if (descriptor.target == PluginStubTarget::kCppSdk) {
+            std::string source;
+            source += "#pragma once\n";
+            source += "#include <openocean/plugin/sdk.hpp>\n\n";
+            source += "namespace openocean::generated_plugin {\n";
+            source += "inline constexpr const char* kPluginId = \"" +
+                      descriptor.plugin_id + "\";\n";
+            source += "inline constexpr const char* kPluginVersion = \"" +
+                      descriptor.plugin_version + "\";\n";
+            source += "}  // namespace openocean::generated_plugin\n";
+            files.push_back(GeneratedFile{GeneratedFileKind::kCppStub,
+                                          std::filesystem::path("stubs") /
+                                              "cpp" / (name + ".hpp"),
+                                          std::move(source)});
+        } else if (descriptor.target == PluginStubTarget::kPythonPydantic) {
+            const auto body = OrderedJson::parse(descriptor.body_json,
+                                                nullptr,
+                                                false);
+            std::string source;
+            if (body.is_object() && body.contains("class_source") &&
+                body["class_source"].is_string()) {
+                source = body["class_source"].get<std::string>();
+            } else {
+                source = "# invalid pydantic descriptor\n";
+            }
+            files.push_back(GeneratedFile{GeneratedFileKind::kPythonStub,
+                                          std::filesystem::path("stubs") /
+                                              "python" / (name + ".py"),
+                                          std::move(source)});
+        } else if (descriptor.target == PluginStubTarget::kCommandExecutable) {
+            files.push_back(GeneratedFile{GeneratedFileKind::kCommandStub,
+                                          std::filesystem::path("stubs") /
+                                              "command" / (name + ".json"),
+                                          descriptor.body_json});
+        }
+    }
+
+    if (options.include_samples && !package.spec.nodes.empty()) {
+        const auto& node = package.spec.nodes.front();
+        OrderedJson graph;
+        graph["graph_id"] = package.spec.plugin_id + ".sdk.sample";
+        graph["version"] = 1;
+        graph["nodes"] = OrderedJson::array({
+            OrderedJson{{"id", "sample_node"},
+                        {"manifest_node_id", node.id},
+                        {"plugin_id", package.spec.plugin_id},
+                        {"plugin_version", package.spec.version}},
+        });
+        graph["edges"] = OrderedJson::array();
+        files.push_back(GeneratedFile{GeneratedFileKind::kSampleGraph,
+                                      std::filesystem::path("samples") /
+                                          "graph.json",
+                                      graph.dump()});
+    }
+
+    if (options.include_samples && !package.spec.payloads.empty()) {
+        const auto& payload = package.spec.payloads.front();
+        OrderedJson sample = OrderedJson::object();
+        for (const auto& field : stable_fields(payload)) {
+            if (!field.default_value.empty()) {
+                const auto parsed = OrderedJson::parse(field.default_value,
+                                                       nullptr,
+                                                       false);
+                if (parsed.is_discarded()) {
+                    sample[field.id] = field.default_value;
+                } else {
+                    sample[field.id] = parsed;
+                }
+                continue;
+            }
+            switch (field.type) {
+            case contracts::PayloadValueType::kString:
+            case contracts::PayloadValueType::kArtifactRef:
+                sample[field.id] = "";
+                break;
+            case contracts::PayloadValueType::kFloat64:
+            case contracts::PayloadValueType::kInt64:
+                sample[field.id] = 0;
+                break;
+            case contracts::PayloadValueType::kBool:
+                sample[field.id] = false;
+                break;
+            case contracts::PayloadValueType::kJson:
+                sample[field.id] = OrderedJson::object();
+                break;
+            case contracts::PayloadValueType::kArrayFloat64:
+            case contracts::PayloadValueType::kTensorFloat64:
+                sample[field.id] = OrderedJson::array();
+                break;
+            case contracts::PayloadValueType::kUnknown:
+                sample[field.id] = nullptr;
+                break;
+            }
+        }
+        files.push_back(GeneratedFile{GeneratedFileKind::kSamplePayload,
+                                      std::filesystem::path("samples") /
+                                          "input.json",
+                                      sample.dump()});
+    }
+
+    return files;
+}
+
+Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
+                                       const std::filesystem::path& package_root,
+                                       const ApkgBuildOptions& options) {
+    if (!package.ok()) {
+        return Result<ApkgPackage>::Error(validation_status(
+            package.export_result.validation.ok() ? package.stubs.validation
+                                                  : package.export_result.validation,
+            "cannot build .apkg from invalid SDK package"));
+    }
+    if (package_root.empty() || package_root.extension() != ".apkg") {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "SDK package root must use .apkg directory extension",
+            "package_root",
+            "Use a directory path such as openocean.example-1.0.0.apkg."));
+    }
+
+    std::error_code ec;
+    if (std::filesystem::exists(package_root, ec) && !ec) {
+        if (!std::filesystem::is_directory(package_root, ec) || ec) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument,
+                "SDK package root exists and is not a directory",
+                "package_root",
+                "Choose a fresh .apkg directory path."));
+        }
+        if (std::filesystem::directory_iterator(package_root, ec) !=
+            std::filesystem::directory_iterator()) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument,
+                "SDK package root already contains files",
+                "package_root",
+                "Build into a fresh .apkg directory."));
+        }
+    }
+
+    auto files = generate_sdk_files(package, options);
+    OrderedJson metadata;
+    metadata["format"] = "openocean.apkg.directory.v1";
+    metadata["package_name"] = options.package_name.empty()
+                                   ? package.spec.plugin_id + "-" + package.spec.version
+                                   : options.package_name;
+    metadata["plugin_id"] = package.spec.plugin_id;
+    metadata["plugin_version"] = package.spec.version;
+    metadata["abi_version"] = package.spec.abi_version;
+    metadata["sdk"] = "openocean.sdk.toolchain.v1";
+    metadata["files"] = OrderedJson::array();
+    for (const auto& file : files) {
+        metadata["files"].push_back(OrderedJson{
+            {"path", rel_string(file.relative_path)},
+            {"kind", owned(to_string(file.kind))},
+        });
+    }
+    files.insert(files.begin(),
+                 GeneratedFile{GeneratedFileKind::kPackageMetadata,
+                               "package.json",
+                               metadata.dump()});
+
+    auto validation = validate_generated_files(files);
+    if (!validation.ok()) {
+        return Result<ApkgPackage>::Error(validation_status(
+            validation,
+            "SDK generated files failed validation"));
+    }
+
+    std::filesystem::create_directories(package_root, ec);
+    if (ec) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kIoError,
+            "failed to create .apkg package root",
+            "package_root",
+            "Choose a writable package directory."));
+    }
+
+    std::map<std::string, std::string> digests;
+    for (const auto& file : files) {
+        const auto path = rel_string(file.relative_path);
+        digests[path] = digest_text(file.content);
+        auto status = write_text_file(package_root / file.relative_path,
+                                      file.content);
+        if (!status.ok()) return Result<ApkgPackage>::Error(std::move(status));
+    }
+
+    const auto package_hash = package_digest(digests);
+    OrderedJson digest_json;
+    digest_json["format"] = "openocean.apkg.digests.v1";
+    digest_json["package_digest"] = package_hash;
+    digest_json["files"] = OrderedJson::object();
+    for (const auto& [path, digest] : digests) {
+        digest_json["files"][path] = digest;
+    }
+    const auto digest_content = digest_json.dump();
+    auto status = write_text_file(package_root / "digests.json",
+                                  digest_content);
+    if (!status.ok()) return Result<ApkgPackage>::Error(std::move(status));
+    files.push_back(GeneratedFile{GeneratedFileKind::kDigestJson,
+                                  "digests.json",
+                                  digest_content});
+
+    ApkgPackage built;
+    built.package_root = package_root;
+    built.manifest = package.manifest();
+    built.files = std::move(files);
+    built.file_digests = std::move(digests);
+    built.package_digest = package_hash;
+    built.validation = {};
+    return Result<ApkgPackage>::Ok(std::move(built));
+}
+
+Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_root) {
+    std::error_code ec;
+    if (!std::filesystem::exists(package_root, ec) ||
+        !std::filesystem::is_directory(package_root, ec) ||
+        ec) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kFileNotFound,
+            ".apkg package root does not exist",
+            "package_root",
+            "Pass a generated .apkg directory package."));
+    }
+
+    auto package_text = read_text_file(package_root / "package.json",
+                                       "package.json");
+    if (package_text.is_error()) return Result<ApkgPackage>::Error(package_text.status());
+    auto manifest_text = read_text_file(package_root / "manifest.json",
+                                        "manifest.json");
+    if (manifest_text.is_error()) return Result<ApkgPackage>::Error(manifest_text.status());
+    auto digests_text = read_text_file(package_root / "digests.json",
+                                       "digests.json");
+    if (digests_text.is_error()) return Result<ApkgPackage>::Error(digests_text.status());
+
+    const auto package_json = OrderedJson::parse(package_text.value(),
+                                                nullptr,
+                                                false);
+    if (!package_json.is_object() ||
+        package_json.value("format", "") != "openocean.apkg.directory.v1") {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kJsonSyntax,
+            ".apkg package metadata is invalid",
+            "package.json",
+            "Regenerate package.json with the SDK builder."));
+    }
+    const auto digest_json = OrderedJson::parse(digests_text.value(),
+                                               nullptr,
+                                               false);
+    if (!digest_json.is_object() ||
+        digest_json.value("format", "") != "openocean.apkg.digests.v1" ||
+        !digest_json.contains("files") ||
+        !digest_json["files"].is_object()) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kJsonSyntax,
+            ".apkg digest metadata is invalid",
+            "digests.json",
+            "Regenerate digests.json with the SDK builder."));
+    }
+
+    std::map<std::string, std::string> digests;
+    std::vector<GeneratedFile> files;
+    for (auto it = digest_json["files"].begin();
+         it != digest_json["files"].end();
+         ++it) {
+        const std::filesystem::path rel = it.key();
+        if (unsafe_relative_path(rel) || !it.value().is_string()) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument,
+                ".apkg digest entry is unsafe",
+                "digests.json.files." + it.key(),
+                "Use relative text file paths inside package digests."));
+        }
+        const auto expected = it.value().get<std::string>();
+        const auto actual = digest_file(package_root / rel);
+        if (actual.empty() || actual != expected) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kCacheCorrupt,
+                ".apkg file digest mismatch",
+                "digests.json.files." + it.key(),
+                "Rebuild the .apkg package before installing it."));
+        }
+        auto file_text = read_text_file(package_root / rel,
+                                        "digests.json.files." + it.key());
+        if (file_text.is_error()) return Result<ApkgPackage>::Error(file_text.status());
+        GeneratedFile file;
+        file.kind = rel == "package.json" ? GeneratedFileKind::kPackageMetadata
+                                          : GeneratedFileKind::kUnknown;
+        file.relative_path = rel;
+        file.content = std::move(file_text).value();
+        files.push_back(std::move(file));
+        digests[it.key()] = expected;
+    }
+
+    files.push_back(GeneratedFile{GeneratedFileKind::kDigestJson,
+                                  "digests.json",
+                                  std::move(digests_text).value()});
+
+    const auto expected_package_digest =
+        digest_json.value("package_digest", std::string{});
+    const auto actual_package_digest = package_digest(digests);
+    if (expected_package_digest.empty() ||
+        expected_package_digest != actual_package_digest) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kCacheCorrupt,
+            ".apkg package digest mismatch",
+            "digests.json.package_digest",
+            "Rebuild the .apkg package before installing it."));
+    }
+
+    auto manifest = PluginManifest::from_json(manifest_text.value());
+    PluginManifestValidator validator;
+    if (!validator.validate(manifest).ok()) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kPluginError,
+            ".apkg manifest failed validation",
+            "manifest.json",
+            "Fix the plugin manifest before installing the package."));
+    }
+
+    ApkgPackage inspected;
+    inspected.package_root = package_root;
+    inspected.manifest = std::move(manifest);
+    inspected.files = std::move(files);
+    inspected.file_digests = std::move(digests);
+    inspected.package_digest = actual_package_digest;
+    return Result<ApkgPackage>::Ok(std::move(inspected));
+}
+
+Result<InstalledPluginPackage> install_apkg_package(
+    const std::filesystem::path& package_root,
+    const PluginInstallOptions& options) {
+    if (options.plugin_store_root.empty()) {
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "plugin store root is required",
+            "plugin_store_root",
+            "Pass a writable plugin store root for SDK installation."));
+    }
+
+    auto inspected = inspect_apkg_package(package_root);
+    if (inspected.is_error()) return Result<InstalledPluginPackage>::Error(inspected.status());
+    auto package = std::move(inspected).value();
+
+    const auto plugin_dir = safe_token(package.manifest.plugin_id);
+    const auto version_dir = safe_token(package.manifest.version);
+    const auto install_root = options.plugin_store_root / plugin_dir / version_dir;
+
+    std::error_code ec;
+    if (std::filesystem::exists(install_root, ec) && !ec) {
+        if (options.reject_existing) {
+            return Result<InstalledPluginPackage>::Error(sdk_status(
+                ErrorCode::kPluginVersionMismatch,
+                "plugin package version is already installed",
+                "plugin_id",
+                "Install a different plugin version or explicitly choose replacement outside SDK v1 defaults."));
+        }
+        std::filesystem::remove_all(install_root, ec);
+        if (ec) {
+            return Result<InstalledPluginPackage>::Error(sdk_status(
+                ErrorCode::kIoError,
+                "failed to remove existing SDK plugin install root",
+                install_root.string(),
+                "Check plugin store permissions."));
+        }
+    }
+
+    std::filesystem::create_directories(install_root, ec);
+    if (ec) {
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kIoError,
+            "failed to create SDK plugin install root",
+            install_root.string(),
+            "Choose a writable plugin store root."));
+    }
+
+    for (const auto& file : package.files) {
+        if (unsafe_relative_path(file.relative_path)) {
+            return Result<InstalledPluginPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument,
+                "SDK package contains unsafe install path",
+                rel_string(file.relative_path),
+                "Rebuild the package with safe relative paths."));
+        }
+        auto status = write_text_file(install_root / file.relative_path,
+                                      file.content);
+        if (!status.ok()) return Result<InstalledPluginPackage>::Error(std::move(status));
+    }
+
+    const auto registry_path = options.plugin_store_root / "registry.json";
+    OrderedJson registry;
+    auto registry_text = read_text_file(registry_path, "registry.json");
+    if (registry_text.ok()) {
+        registry = OrderedJson::parse(registry_text.value(), nullptr, false);
+        if (!registry.is_object()) registry = OrderedJson::object();
+    } else {
+        registry = OrderedJson::object();
+    }
+    if (!registry.contains("format")) registry["format"] = "openocean.plugin_store.v1";
+    if (!registry.contains("packages") || !registry["packages"].is_array()) {
+        registry["packages"] = OrderedJson::array();
+    }
+
+    for (const auto& entry : registry["packages"]) {
+        if (!entry.is_object()) continue;
+        if (entry.value("plugin_id", "") == package.manifest.plugin_id &&
+            entry.value("plugin_version", "") == package.manifest.version &&
+            options.reject_existing) {
+            return Result<InstalledPluginPackage>::Error(sdk_status(
+                ErrorCode::kPluginVersionMismatch,
+                "plugin package version is already registered",
+                "registry.json.packages",
+                "Install a different plugin version or use a clean plugin store."));
+        }
+    }
+
+    registry["packages"].push_back(OrderedJson{
+        {"plugin_id", package.manifest.plugin_id},
+        {"plugin_version", package.manifest.version},
+        {"abi_version", package.manifest.abi_version},
+        {"install_root", install_root.string()},
+        {"package_digest", package.package_digest},
+    });
+
+    auto status = write_text_file(registry_path, registry.dump());
+    if (!status.ok()) return Result<InstalledPluginPackage>::Error(std::move(status));
+
+    std::uint64_t generation = 0;
+    if (options.hot_reload != nullptr) {
+        std::vector<PluginManifest> manifests;
+        for (const auto& entry : registry["packages"]) {
+            if (!entry.is_object()) continue;
+            const auto root = std::filesystem::path(entry.value("install_root", ""));
+            auto text = read_text_file(root / "manifest.json",
+                                       "registry.json.packages.manifest");
+            if (text.is_error()) continue;
+            auto manifest = PluginManifest::from_json(text.value());
+            if (!manifest.plugin_id.empty()) manifests.push_back(std::move(manifest));
+        }
+        if (!manifests.empty()) {
+            auto installed_generation =
+                options.hot_reload->install_generation(std::move(manifests));
+            if (installed_generation.is_error()) {
+                return Result<InstalledPluginPackage>::Error(installed_generation.status());
+            }
+            generation = installed_generation.value();
+        }
+    }
+
+    InstalledPluginPackage installed;
+    installed.install_root = install_root;
+    installed.manifest = std::move(package.manifest);
+    installed.package_digest = std::move(package.package_digest);
+    installed.generation = generation;
+    return Result<InstalledPluginPackage>::Ok(std::move(installed));
 }
 
 PluginSdkPackage build_arithmetic_example_plugin_package() {

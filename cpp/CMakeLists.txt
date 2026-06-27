@@ -152,6 +152,13 @@ target_link_libraries(openocean_cli PRIVATE openocean_core)
 target_compile_features(openocean_cli PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_cli)
 
+add_executable(openocean_plugin_builder
+    "${OO_ROOT}/tools/openocean_plugin_builder/main.cpp"
+)
+target_link_libraries(openocean_plugin_builder PRIVATE openocean_core)
+target_compile_features(openocean_plugin_builder PRIVATE cxx_std_20)
+oo_apply_compiler_warnings(openocean_plugin_builder)
+
 # -----------------------------------------------------------------------------
 # 测试
 # -----------------------------------------------------------------------------
@@ -261,7 +268,7 @@ endif()
 # 安装
 # -----------------------------------------------------------------------------
 include(GNUInstallDirs)
-install(TARGETS openocean_core openocean_cli
+install(TARGETS openocean_core openocean_cli openocean_plugin_builder
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
