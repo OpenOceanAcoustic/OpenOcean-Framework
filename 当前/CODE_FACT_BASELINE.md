@@ -60,7 +60,7 @@ msvc-debug
 | Contracts | `contracts/payload_schema.hpp`, `field_binding.hpp`, `adapter_contract.hpp`, `artifact_ref.hpp` | Payload/adapter/mapping/ArtifactRef 边界。 |
 | Command | `command/command_runtime.hpp` | 一次性命令进程运行时。 |
 | Python | `python/python_worker.hpp` | 进程管道式 Python worker，不是嵌入式 Python 主线。 |
-| Process | `process/process_pool.hpp` | 本地持久 worker 进程池基础设施，尚未接入生产 runtime。 |
+| Process | `process/process_pool.hpp`, `process/protocol_worker_runtime.hpp` | 本地持久 worker 进程池基础设施；协议型 worker runtime facade 已可通过 DAG NodeExecutor 接入。 |
 | Versioning | `versioning/version_contract.hpp`, `version_lock.hpp` | 插件版本、schema 版本、version lock、cache/snapshot 事实。 |
 | Control | `control/control_flow.hpp` | foreach/if/while/subworkflow 控制流表达与 runtime options。 |
 | Resource | `resource/*` | 临时目录、原子写、资源管理、进程/file/plugin handle 抽象。 |
@@ -110,6 +110,7 @@ Blueprint Graph JSON
 | `plugin::ApkgPackage` | `openocean::plugin` | `.apkg` 目录包事实。 |
 | `plugin::HotReloadManager` | `openocean::plugin` | generation-based safe reload。 |
 | `process::ProcessPoolManager` | `openocean::process` | opt-in 进程池管理。 |
+| `process::ProtocolWorkerRuntime` | `openocean::process` | `openocean.process_worker.v1` 协议 worker 的池化/one-shot runtime facade。 |
 
 ## Tests Present In Code
 
@@ -131,6 +132,7 @@ resource, runtime, schema, signal, types, versioning
 - `test_version_contract.cpp`、`test_migration_registry.cpp`、`test_versioned_execution_plan.cpp`：M19 版本治理。
 - `test_sdk_toolchain.cpp`：SDK interface_bind、apkg、installer。
 - `test_process_pool.cpp`：ProcessPool v1 安全基础设施。
+- `test_protocol_worker_runtime.cpp`：协议型 worker 通过 ProcessPool/DAG Runtime/RunSnapshot 的生产形态接入。
 
 ## Current Non-Facts
 
@@ -139,6 +141,6 @@ resource, runtime, schema, signal, types, versioning
 - React Flow UI 已完成。
 - Bellhop wrapper 是 M14 主线。
 - Core 已统一水声物理 payload。
-- 所有插件都已经通过进程池运行。
+- 所有插件都已经通过进程池运行。当前只有显式实现 `openocean.process_worker.v1` 的协议 worker 可以走池化 facade。
 - `.apkg` 是 zip 单文件容器。
 - Python 插件使用 pybind 直接在主进程执行。

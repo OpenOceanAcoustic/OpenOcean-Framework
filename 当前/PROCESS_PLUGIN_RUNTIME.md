@@ -10,9 +10,10 @@ OpenOcean treats process-level plugins as the preferred safety boundary for untr
 | --- | --- | --- |
 | M08 Command Runtime | `command/command_runtime.hpp` | Runs external executables through explicit command specs, staging, limits, exit code handling and timeout. |
 | M09 Python Worker | `python/python_worker.hpp` | Communicates with Python through process pipes and NDJSON-style control/data contracts. |
-| Process Pool v1 | `process/process_pool.hpp` | Local persistent worker infrastructure, not yet wired into production CommandRuntime/PythonWorker paths. |
+| Process Pool v1 | `process/process_pool.hpp` | Local persistent worker infrastructure. |
+| Protocol Worker Runtime | `process/protocol_worker_runtime.hpp` | Production-shaped runtime facade for workers that explicitly implement `openocean.process_worker.v1`. |
 
-Python is not embedded into the core process as the default runtime. One-shot process execution remains the safest fallback.
+Python is not embedded into the core process as the default runtime. One-shot process execution remains the safest fallback. Ordinary command tools and current Python workers remain one-shot unless a future slice explicitly adapts them to the protocol worker facade.
 
 ## Process Pool v1 Code Facts
 
@@ -52,6 +53,25 @@ Core public types:
 | `process::ProcessRunRequest` | One request to a worker. |
 | `process::ProcessRunResult` | Result, worker id, process id, reuse/destroy facts. |
 | `process::ProcessPoolStats` | Audit counters. |
+| `process::ProtocolWorkerRuntimeSpec` | Runtime spec tying a worker spec to a pool key, pins and pooling mode. |
+| `process::ProtocolWorkerRuntime` | Executes protocol worker requests through pooled or one-shot mode. |
+| `process::ProtocolWorkerRuntimeOptions` | NodeExecutor installation options. |
+
+## Protocol Worker Runtime
+
+The protocol worker runtime is the first production-shaped ProcessPool integration point:
+
+```text
+DAGExecutor
+  -> NodeExecutorRegistry
+  -> ProtocolWorkerRuntime
+  -> ProcessPoolManager
+  -> openocean.process_worker.v1 worker
+```
+
+Cache identity is explicit. `PlanNode::adapter_id` must equal `protocol_worker_effective_cache_identity(key)`, which includes plugin id/version, ABI, manifest node, cache identity, executable digest, protocol, environment fingerprint and generation. This keeps runtime cache keys sensitive to worker version, executable and generation changes.
+
+RunSnapshot node attributes include pool key, generation, worker id, process id, reuse flag, executable digest and environment fingerprint.
 
 ## Protocol
 
@@ -93,7 +113,7 @@ One worker processes one request at a time. Concurrency is achieved with multipl
 
 ## Integration Rule
 
-Future integration into CommandRuntime, PythonWorker or SDK-installed plugins must be opt-in, generation-aware, and covered by M20 E2E before becoming a product runtime path.
+Future integration into CommandRuntime, PythonWorker or SDK-installed plugins must be opt-in, generation-aware, and covered by M20 E2E before becoming a product runtime path. The current allowed pooled path is the protocol worker facade; arbitrary CLI commands are not pooled.
 
 The allowed future path is:
 
@@ -122,3 +142,4 @@ Process runtime changes must verify:
 - shutdown cleans workers and temp roots;
 - snapshot/cache attributes include enough facts to audit pooled execution;
 - production integration still goes through Runner.
+- `test_protocol_worker_runtime` passes together with `test_process_pool`.

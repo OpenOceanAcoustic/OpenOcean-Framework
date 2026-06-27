@@ -43,7 +43,7 @@ Graph -> Compiler -> Plan -> Runner -> Runtime -> Cache -> Snapshot -> Report
 | Slice | Code facts | Status | Rule |
 | --- | --- | --- | --- |
 | SDK Toolchain v1 | `plugin::InterfaceBindBuilder`, generated files, `.apkg`, installer | Implemented | Not M21; plugin development path. |
-| Process Pool v1 | `process::ProcessPoolManager`, worker lease, NDJSON stdio protocol | Implemented as infrastructure | Not wired into production runtime yet. |
+| Process Pool v1 | `process::ProcessPoolManager`, `process::ProtocolWorkerRuntime`, worker lease, NDJSON stdio protocol | Implemented with protocol-worker runtime facade | Command/Python one-shot pooling remains future opt-in work. |
 
 ## Current Boundaries
 
@@ -56,7 +56,7 @@ Graph -> Compiler -> Plan -> Runner -> Runtime -> Cache -> Snapshot -> Report
 
 Allowed without changing this roadmap:
 
-- ProcessPool production integration into CommandRuntime/PythonWorker, with M20 E2E coverage.
+- ProcessPool production integration into CommandRuntime/PythonWorker, through the protocol worker facade, with M20 E2E coverage.
 - UI/React Flow integration on top of Runner/Compiler dry-run/RunSnapshot.
 - SDK polish: richer stub generation, installer UX, registry inspection.
 - M20+N acoustic domain plugins with explicit plugin-owned payload schema and adapters.

@@ -1,0 +1,68 @@
+# Post-M20 Development Changelog
+
+Date policy introduced: 2026-06-27
+
+本文是 M20 后基础设施切片的统一入口。M00-M20 已作为通用蓝图式仿真框架闭环收口；M20 后不再继续用散落的里程碑执行计划目录承载 SDK、ProcessPool、Pause/Resume 等横向能力，而是按日期追加开发更改日志。
+
+## Scope
+
+Post-M20 changelog 覆盖：
+
+- SDK Toolchain、interface_bind、plugin builder、apkg、installer。
+- 进程型插件运行时、ProcessPool、ProtocolWorkerRuntime。
+- Context lifecycle：pause/checkpoint/resume/cancel 优先级。
+- 插件安装、版本治理增量、远程 worker、容器 worker、未来 UI 接入前置基础设施。
+
+不覆盖：
+
+- M00-M20 已收口事实重写。
+- M20+N 水声核心算法细节设计。
+- 历史归档材料的重新解释。
+
+## Changelog Rules
+
+每个后 M20 切片必须新增一条日期日志：
+
+```text
+当前/后M20开发日志/YYYY-MM-DD_<slice_name>.md
+```
+
+每条日志至少包含：
+
+- Status：设计中、实现中、已测试待提交、已提交、已推送。
+- Code facts：涉及的代码模块、公共 API、测试文件。
+- Design boundary：本切片不做什么。
+- Acceptance：执行过或必须执行的命令。
+- Follow-ups：后续风险、未完成项、下一步切片。
+
+旧式散落计划若有保留价值，先移入：
+
+```text
+预归档/YYYY-MM-DD_M20后原始文档预归档/
+```
+
+然后在本 changelog 中写出当前事实口径。预归档不作为默认执行依据。
+
+## Entries
+
+| Date | Entry | Status | Commit / Fact |
+| --- | --- | --- | --- |
+| 2026-06-27 | [SDK Toolchain v1](后M20开发日志/2026-06-27_SDK_Toolchain_v1.md) | 已提交并推送 | code `8206e12`, docs `3ea9ea0` |
+| 2026-06-27 | [ProcessPool v1](后M20开发日志/2026-06-27_ProcessPool_v1.md) | 已提交并推送 | code `f3fbf4f`, docs `6c5efbd` |
+| 2026-06-27 | [ProtocolWorkerRuntime Integration](后M20开发日志/2026-06-27_ProtocolWorkerRuntime_Integration.md) | 已实现并测试，待提交 | workspace changes in process runtime |
+| 2026-06-27 | [Context Lifecycle Pause v1](后M20开发日志/2026-06-27_Context_Lifecycle_Pause_v1.md) | 已实现并定向测试，待提交 | workspace changes in runtime context lifecycle |
+
+## Current Baseline
+
+当前 M20 后的主判断：
+
+```text
+M20 closed framework gate
+  -> SDK Toolchain v1
+  -> ProcessPool v1
+  -> ProtocolWorkerRuntime opt-in integration
+  -> Context Lifecycle Pause/Checkpoint boundary
+  -> M20+N acoustic domain plugins later
+```
+
+SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作为 context lifecycle 基础设施切片处理，不应把它混入水声算法开发。
