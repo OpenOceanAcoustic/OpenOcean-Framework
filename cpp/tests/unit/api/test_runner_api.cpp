@@ -1,6 +1,7 @@
 #include "openocean/api/runner.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/contracts/payload_schema.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -216,6 +217,15 @@ bool has_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
     return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
         return diagnostic.code == code;
     });
+}
+
+const provenance::NodeExecutionRecord* find_snapshot_node(
+    const provenance::RunSnapshot& snapshot,
+    std::string_view node_id) {
+    for (const auto& node : snapshot.nodes) {
+        if (node.node_id == node_id) return &node;
+    }
+    return nullptr;
 }
 
 contracts::MappingOperation mapping_op(contracts::MappingOperationKind kind,
@@ -456,6 +466,117 @@ TEST_CASE("Runner API: cache root participates in repeated product runs",
     REQUIRE(first.execution.all_succeeded);
     REQUIRE(second.execution.all_succeeded);
     REQUIRE(second.execution.skipped_by_cache > 0);
+}
+
+TEST_CASE("Runner API: resume restores completed nodes from paused snapshot and cache",
+          "[unit][runner][lifecycle][cache]") {
+    Runner runner;
+    TempRoot temp;
+    const auto cache_root = temp.path / "cache";
+    const auto paused_snapshot = temp.path / "paused_snapshot.json";
+    const auto resumed_snapshot = temp.path / "resumed_snapshot.json";
+
+    int paused_literal_calls = 0;
+    runtime::NodeExecutorRegistry paused_registry;
+    REQUIRE(paused_registry.register_executor(
+        "ExampleLiteralPair",
+        [&](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+        ++paused_literal_calls;
+        ctx.put_data(node.node_id,
+                     "out",
+                     "example.arithmetic.sum_request.v1",
+                     "example.arithmetic.SumRequest",
+                     json_payload({{"lhs", 1}, {"rhs", 1}}));
+        ctx.request_pause("operator checkpoint");
+    }));
+    REQUIRE(paused_registry.register_executor(
+        "ExampleAdder",
+        [](const compiler::PlanNode&, runtime::RunContext&) {
+        throw std::runtime_error("adder should not run before pause");
+    }));
+
+    auto pause_request = arithmetic_request(&paused_registry, cache_root, paused_snapshot);
+    pause_request.run_id = "run-paused-arithmetic";
+    const auto pause_result = runner.run(pause_request);
+
+    REQUIRE_FALSE(pause_result.ok());
+    REQUIRE(pause_result.status == RunnerStatus::kRuntimeFailed);
+    REQUIRE(pause_result.execution.succeeded == 1);
+    REQUIRE(pause_result.execution.paused == 1);
+    REQUIRE(paused_literal_calls == 1);
+    REQUIRE(std::filesystem::exists(paused_snapshot));
+
+    int resumed_literal_calls = 0;
+    std::int64_t observed_sum = 0;
+    runtime::NodeExecutorRegistry resumed_registry;
+    REQUIRE(resumed_registry.register_executor(
+        "ExampleLiteralPair",
+        [&](const compiler::PlanNode&, runtime::RunContext&) {
+        ++resumed_literal_calls;
+        throw std::runtime_error("completed literal must be restored from checkpoint cache");
+    }));
+    REQUIRE(resumed_registry.register_executor(
+        "ExampleAdder",
+        [&](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+        const auto payload = ctx.get_data(node.node_id,
+                                          "in",
+                                          "example.arithmetic.sum_request.v1",
+                                          "example.arithmetic.SumRequest");
+        const auto request = nlohmann::json::parse(payload_text(payload));
+        observed_sum = request.at("lhs").get<std::int64_t>() +
+                       request.at("rhs").get<std::int64_t>();
+        ctx.put_data(node.node_id,
+                     "out",
+                     "example.arithmetic.sum_result.v1",
+                     "example.arithmetic.SumResult",
+                     json_payload({{"sum", observed_sum}}));
+    }));
+
+    auto resume_request = arithmetic_request(&resumed_registry, cache_root, resumed_snapshot);
+    resume_request.run_id = "run-resumed-arithmetic";
+    resume_request.resume_snapshot_path = paused_snapshot;
+    const auto resume_result = runner.resume(resume_request);
+
+    REQUIRE(resume_result.ok());
+    REQUIRE(resume_result.execution.all_succeeded);
+    REQUIRE(resume_result.execution.skipped_by_resume == 1);
+    REQUIRE(resume_result.execution.succeeded == 1);
+    REQUIRE(resumed_literal_calls == 0);
+    REQUIRE(observed_sum == 2);
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(resumed_snapshot);
+    REQUIRE(read.ok());
+    const auto snapshot = std::move(read).value();
+    REQUIRE(snapshot.attributes.at("resume.enabled") == "true");
+    REQUIRE(snapshot.attributes.at("resume.source_run_id") == "run-paused-arithmetic");
+    REQUIRE(snapshot.attributes.at("resume.skipped_count") == "1");
+    const auto* literal = find_snapshot_node(snapshot, "literal_pair");
+    REQUIRE(literal != nullptr);
+    REQUIRE(literal->skipped_by_resume);
+    REQUIRE_FALSE(literal->skipped_by_cache);
+}
+
+TEST_CASE("Runner API: resume rejects non-paused snapshots defensively",
+          "[unit][runner][lifecycle][defensive]") {
+    Runner runner;
+    TempRoot temp;
+    auto registry = arithmetic_registry();
+    auto request = arithmetic_request(&registry, temp.path / "cache", temp.path / "succeeded.json");
+    request.run_id = "run-succeeded-snapshot";
+    const auto completed = runner.run(request);
+    REQUIRE(completed.ok());
+
+    auto resume_request = arithmetic_request(&registry, temp.path / "cache", temp.path / "bad_resume.json");
+    resume_request.run_id = "run-bad-resume";
+    resume_request.resume_snapshot_path = request.snapshot_path;
+
+    const auto resume = runner.resume(resume_request);
+
+    REQUIRE_FALSE(resume.ok());
+    REQUIRE(resume.stage == RunnerStage::kRequestValidation);
+    REQUIRE(resume.status == RunnerStatus::kInvalidRequest);
+    REQUIRE(has_code(resume.diagnostics, "OO-RUNNER-RESUME-002"));
 }
 
 TEST_CASE("Runner API: M16 edge mapping runs through product facade",

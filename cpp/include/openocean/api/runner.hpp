@@ -42,6 +42,7 @@ struct RunnerRequest {
     std::string workflow_name;
     std::filesystem::path cache_root;
     std::filesystem::path snapshot_path;
+    std::filesystem::path resume_snapshot_path;
     const runtime::NodeExecutorRegistry* node_executors = nullptr;
     const runtime::ContractAdapterExecutorRegistry* adapter_executors = nullptr;
     const runtime::ControlRuntimeOptions* control_options = nullptr;
@@ -72,6 +73,7 @@ public:
 
     [[nodiscard]] RunnerResult compile(const RunnerRequest& request) const;
     [[nodiscard]] RunnerResult run(const RunnerRequest& request) const;
+    [[nodiscard]] RunnerResult resume(const RunnerRequest& request) const;
 
 private:
     compiler::GraphCompiler compiler_;
@@ -82,4 +84,3 @@ private:
 
 }  // namespace api
 }  // namespace openocean
-

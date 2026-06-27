@@ -326,7 +326,8 @@ void append_pause_checkpoint_attributes(const compiler::ExecutionPlan& plan,
     std::vector<std::string> completed_nodes;
     completed_nodes.reserve(snapshot.nodes.size());
     for (const auto& record : snapshot.nodes) {
-        if (!record.node_id.empty() && (record.completed || record.skipped_by_cache)) {
+        if (!record.node_id.empty() &&
+            (record.completed || record.skipped_by_cache || record.skipped_by_resume)) {
             completed_nodes.push_back(record.node_id);
         }
     }
@@ -350,6 +351,21 @@ void append_pause_checkpoint_attributes(const compiler::ExecutionPlan& plan,
     snapshot.attributes["checkpoint.pending_count"] = std::to_string(pending_nodes.size());
     snapshot.attributes["checkpoint.completed_nodes"] = join_sorted_node_ids(std::move(completed_nodes));
     snapshot.attributes["checkpoint.pending_nodes"] = join_sorted_node_ids(std::move(pending_nodes));
+}
+
+void append_resume_checkpoint_attributes(const RunContext& ctx,
+                                         const ExecutionResult& result,
+                                         provenance::RunSnapshot& snapshot) {
+    const auto checkpoint = ctx.resume_checkpoint();
+    if (!checkpoint.has_value()) return;
+
+    snapshot.attributes["resume.enabled"] = "true";
+    snapshot.attributes["resume.checkpoint_id"] = checkpoint->checkpoint_id;
+    snapshot.attributes["resume.source_run_id"] = checkpoint->source_run_id;
+    snapshot.attributes["resume.source_snapshot_path"] = checkpoint->source_snapshot_path;
+    snapshot.attributes["resume.skipped_count"] = std::to_string(result.skipped_by_resume);
+    snapshot.attributes["resume.completed_nodes"] = join_sorted_node_ids(checkpoint->completed_nodes);
+    snapshot.attributes["resume.pending_nodes"] = join_sorted_node_ids(checkpoint->pending_nodes);
 }
 
 void emit_snapshot_write_diagnostic(RunContext& ctx, const Status& status) {
@@ -411,6 +427,7 @@ public:
         append_node_provenance_attributes(plan_, ctx_, snapshot);
         append_runtime_payload_digests(plan_, ctx_, snapshot);
         append_pause_checkpoint_attributes(plan_, ctx_, result, snapshot);
+        append_resume_checkpoint_attributes(ctx_, result, snapshot);
 
         provenance::ProvenanceWriter writer;
         auto status = writer.write_json(snapshot, ctx_.run_snapshot_path());
@@ -2287,6 +2304,7 @@ ExecutionResult DAGExecutor::execute(
     std::atomic<std::size_t> cancelled{0};
     std::atomic<std::size_t> paused{0};
     std::atomic<std::size_t> skipped{0};       // 缓存命中
+    std::atomic<std::size_t> skipped_resume{0};
 
     // 辅助：发出事件
     auto emit = [&](ExecutionEvent::Type type, TaskId id, std::string msg = "") {
@@ -2314,6 +2332,16 @@ ExecutionResult DAGExecutor::execute(
 
     // --- 3. 提交就绪任务 ---
     auto submit_ready = [&](TaskId id) {
+        const auto node_id = node_names.count(id) ? node_names[id] : std::to_string(id);
+        if (ctx.should_skip_resume_completed_node(node_id)) {
+            skipped_resume.fetch_add(1, std::memory_order_relaxed);
+            const auto checkpoint = ctx.resume_checkpoint();
+            emit(ExecutionEvent::Type::kTaskSkippedByResume,
+                 id,
+                 checkpoint.has_value() ? checkpoint->checkpoint_id : std::string{});
+            scheduler.mark_completed(id, true);
+            return;
+        }
         if (ctx.cancellation_token().is_cancelled()) {
             scheduler.mark_cancelled(id);
             return;
@@ -2432,10 +2460,12 @@ ExecutionResult DAGExecutor::execute(
     result.cancelled         = cancelled.load();
     result.paused            = paused.load();
     result.skipped_by_cache  = skipped.load();
+    result.skipped_by_resume = skipped_resume.load();
     result.all_succeeded = (result.failed == 0
                          && result.cancelled == 0
                          && result.paused == 0
-                         && result.succeeded + result.skipped_by_cache == result.total_tasks);
+                         && result.succeeded + result.skipped_by_cache
+                                + result.skipped_by_resume == result.total_tasks);
 
     if (result.paused == 0) {
         emit(ExecutionEvent::Type::kRunCompleted, 0);
@@ -2611,6 +2641,7 @@ ExecutionResult DAGExecutor::execute(
     std::atomic<std::size_t> cancelled{0};
     std::atomic<std::size_t> paused{0};
     std::atomic<std::size_t> skipped{0};
+    std::atomic<std::size_t> skipped_resume{0};
 
     auto emit = [&](ExecutionEvent::Type type, TaskId id, std::string msg = "") {
         const auto node_it = task_nodes.find(id);
@@ -2654,6 +2685,7 @@ ExecutionResult DAGExecutor::execute(
 
     auto submit_ready = [&](TaskId id) {
         const auto* node = task_nodes.at(id);
+        const bool skip_by_resume = ctx.should_skip_resume_completed_node(node->node_id);
         if (ctx.cancellation_token().is_cancelled()) {
             scheduler.mark_cancelled(id);
             return;
@@ -2689,6 +2721,62 @@ ExecutionResult DAGExecutor::execute(
                                      status.field_path(),
                                      "Runtime will execute the node without using cache for this task.");
             }
+        }
+        if (skip_by_resume) {
+            if (runtime_cache_store == nullptr) {
+                failed.fetch_add(1, std::memory_order_relaxed);
+                emit(ExecutionEvent::Type::kTaskFailed, id, "resume checkpoint requires cache store");
+                emit_runtime_diagnostic(ctx, "OO-RUNTIME-RESUME-001",
+                                        "Resume completed node cannot be restored without a runtime cache store",
+                                        node->node_id, {}, "resume.checkpoint",
+                                        "Provide the same cache_root used by the paused run or run without resume.");
+                scheduler.mark_completed(id, false);
+                return;
+            }
+            if (!runtime_cache_key.has_value()) {
+                failed.fetch_add(1, std::memory_order_relaxed);
+                emit(ExecutionEvent::Type::kTaskFailed, id, "resume checkpoint cache key unavailable");
+                emit_runtime_diagnostic(ctx, "OO-RUNTIME-RESUME-002",
+                                        "Resume completed node cache key could not be built",
+                                        node->node_id, {}, "resume.checkpoint",
+                                        "Restore upstream completed nodes first or discard the checkpoint.");
+                scheduler.mark_completed(id, false);
+                return;
+            }
+            auto cached = runtime_cache_store->get(*runtime_cache_key);
+            if (cached.ok()) {
+                auto restored = restore_runtime_node_cache_entry(*node, cached.value(), ctx);
+                if (restored.ok()) {
+                    skipped_resume.fetch_add(1, std::memory_order_relaxed);
+                    const auto checkpoint = ctx.resume_checkpoint();
+                    emit(ExecutionEvent::Type::kTaskSkippedByResume,
+                         id,
+                         checkpoint.has_value() ? checkpoint->checkpoint_id : std::string{});
+                    scheduler.mark_completed(id, true);
+                    return;
+                }
+                failed.fetch_add(1, std::memory_order_relaxed);
+                emit(ExecutionEvent::Type::kTaskFailed, id, restored.message());
+                emit_runtime_warning(ctx, "OO-RUNTIME-RESUME-003",
+                                     restored.message(),
+                                     node->node_id,
+                                     restored.pin_id(),
+                                     restored.field_path(),
+                                     "Resume requires a valid runtime cache entry for every skipped completed node.");
+                scheduler.mark_completed(id, false);
+                return;
+            }
+            const auto status = cached.status();
+            failed.fetch_add(1, std::memory_order_relaxed);
+            emit(ExecutionEvent::Type::kTaskFailed, id, status.message());
+            emit_runtime_warning(ctx, "OO-RUNTIME-RESUME-004",
+                                 status.message(),
+                                 node->node_id,
+                                 status.pin_id(),
+                                 status.field_path(),
+                                 "Resume requires a cache hit for every skipped completed node.");
+            scheduler.mark_completed(id, false);
+            return;
         }
         if (runtime_cache_key.has_value() && runtime_cache_store != nullptr) {
             auto cached = runtime_cache_store->get(*runtime_cache_key);
@@ -2898,10 +2986,12 @@ ExecutionResult DAGExecutor::execute(
     result.cancelled = cancelled.load();
     result.paused = paused.load();
     result.skipped_by_cache = skipped.load();
+    result.skipped_by_resume = skipped_resume.load();
     result.all_succeeded = (result.failed == 0
                          && result.cancelled == 0
                          && result.paused == 0
-                         && result.succeeded + result.skipped_by_cache == result.total_tasks);
+                         && result.succeeded + result.skipped_by_cache
+                                + result.skipped_by_resume == result.total_tasks);
 
     if (result.paused == 0) {
         emit(ExecutionEvent::Type::kRunCompleted, 0);

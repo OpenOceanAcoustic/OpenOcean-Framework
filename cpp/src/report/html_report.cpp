@@ -34,6 +34,7 @@ std::string node_state(const provenance::NodeExecutionRecord& node) {
     if (node.failed) return "failed";
     if (node.cancelled) return "cancelled";
     if (node.skipped_by_cache) return "skipped_by_cache";
+    if (node.skipped_by_resume) return "skipped_by_resume";
     if (node.completed) return "completed";
     if (node.started) return "running";
     return "pending";

@@ -2,6 +2,7 @@
 
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/diagnostics/severity.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -34,6 +35,100 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
     target.insert(target.end(),
                   std::make_move_iterator(source.begin()),
                   std::make_move_iterator(source.end()));
+}
+
+[[nodiscard]] bool has_plan_node(const compiler::ExecutionPlan& plan,
+                                 const std::string& node_id) {
+    return std::any_of(plan.nodes.begin(), plan.nodes.end(), [&](const auto& node) {
+        return node.node_id == node_id;
+    });
+}
+
+[[nodiscard]] std::vector<diagnostics::Diagnostic> build_resume_checkpoint(
+    const RunnerRequest& request,
+    const compiler::ExecutionPlan& plan,
+    runtime::ResumeCheckpoint& checkpoint) {
+    std::vector<diagnostics::Diagnostic> diagnostics;
+    if (request.resume_snapshot_path.empty()) return diagnostics;
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(request.resume_snapshot_path);
+    if (read.is_error()) {
+        const auto status = read.status();
+        diagnostics.push_back(runner_error("OO-RUNNER-RESUME-001",
+                                           status.message(),
+                                           "resume_snapshot_path",
+                                           "Pass a readable paused RunSnapshot produced by OpenOcean."));
+        return diagnostics;
+    }
+
+    const auto snapshot = std::move(read).value();
+    if (snapshot.metadata.outcome != provenance::RunOutcome::kPaused) {
+        diagnostics.push_back(runner_error("OO-RUNNER-RESUME-002",
+                                           "Resume requires a paused RunSnapshot",
+                                           "resume_snapshot_path",
+                                           "Use a snapshot whose metadata.outcome is paused."));
+        return diagnostics;
+    }
+    if (auto it = snapshot.attributes.find("checkpoint.resumable");
+        it != snapshot.attributes.end() && it->second != "true") {
+        diagnostics.push_back(runner_error("OO-RUNNER-RESUME-002",
+                                           "Resume snapshot is not marked resumable",
+                                           "resume_snapshot_path.attributes.checkpoint.resumable",
+                                           "Use a paused snapshot with checkpoint.resumable=true."));
+        return diagnostics;
+    }
+    if (!snapshot.metadata.graph_id.empty() && snapshot.metadata.graph_id != plan.graph_id) {
+        diagnostics.push_back(runner_error("OO-RUNNER-RESUME-003",
+                                           "Resume snapshot graph_id does not match compiled plan",
+                                           "resume_snapshot_path.metadata.graph_id",
+                                           "Resume with the same graph that produced the paused snapshot."));
+        return diagnostics;
+    }
+    if (!snapshot.metadata.plan_id.empty() && snapshot.metadata.plan_id != plan.id) {
+        diagnostics.push_back(runner_error("OO-RUNNER-RESUME-004",
+                                           "Resume snapshot plan_id does not match compiled plan",
+                                           "resume_snapshot_path.metadata.plan_id",
+                                           "Resume after compiling the same graph and options."));
+        return diagnostics;
+    }
+
+    checkpoint.checkpoint_id = snapshot.attributes.count("checkpoint.id") == 0
+        ? snapshot.metadata.run_id + ".resume"
+        : snapshot.attributes.at("checkpoint.id");
+    checkpoint.source_run_id = snapshot.metadata.run_id;
+    checkpoint.source_snapshot_path = request.resume_snapshot_path.string();
+
+    for (const auto& node : snapshot.nodes) {
+        if (node.node_id.empty()) continue;
+        if (!has_plan_node(plan, node.node_id)) {
+            diagnostics.push_back(runner_error("OO-RUNNER-RESUME-005",
+                                               "Resume snapshot references a node not present in the compiled plan",
+                                               "resume_snapshot_path.nodes[].node_id",
+                                               "Resume with the same graph revision or discard the stale checkpoint."));
+            continue;
+        }
+        if (node.completed || node.skipped_by_cache || node.skipped_by_resume) {
+            checkpoint.completed_nodes.push_back(node.node_id);
+        }
+    }
+
+    for (const auto& node : plan.nodes) {
+        const auto completed = std::find(checkpoint.completed_nodes.begin(),
+                                         checkpoint.completed_nodes.end(),
+                                         node.node_id);
+        if (completed == checkpoint.completed_nodes.end()) {
+            checkpoint.pending_nodes.push_back(node.node_id);
+        }
+    }
+
+    if (checkpoint.completed_nodes.empty()) {
+        diagnostics.push_back(runner_error("OO-RUNNER-RESUME-006",
+                                           "Resume snapshot has no completed nodes to skip",
+                                           "resume_snapshot_path.nodes",
+                                           "Run normally or resume from a checkpoint with completed node facts."));
+    }
+    return diagnostics;
 }
 
 [[nodiscard]] std::vector<diagnostics::Diagnostic> validate_run_request(
@@ -148,6 +243,15 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     result.stage = RunnerStage::kRuntime;
     result.status = RunnerStatus::kRuntimeFailed;
 
+    runtime::ResumeCheckpoint resume_checkpoint;
+    auto resume_diagnostics = build_resume_checkpoint(request, *result.plan, resume_checkpoint);
+    if (!resume_diagnostics.empty()) {
+        result.stage = RunnerStage::kRequestValidation;
+        result.status = RunnerStatus::kInvalidRequest;
+        append_diagnostics(result.diagnostics, std::move(resume_diagnostics));
+        return result;
+    }
+
     std::unique_ptr<cache::FileCacheStore> cache_store;
     if (!request.cache_root.empty()) {
         cache_store = std::make_unique<cache::FileCacheStore>(request.cache_root.string());
@@ -162,6 +266,9 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     if (request.event_sink) context.set_event_sink(request.event_sink);
     if (cache_store != nullptr) context.set_cache_store(cache_store.get());
     if (!request.snapshot_path.empty()) context.set_run_snapshot_path(request.snapshot_path);
+    if (!request.resume_snapshot_path.empty()) {
+        context.set_resume_checkpoint(std::move(resume_checkpoint));
+    }
 
     result.execution = executor.execute(*result.plan, context);
     append_diagnostics(result.diagnostics, context.diagnostic_sink().collect_all());
@@ -183,6 +290,21 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     return result;
 }
 
+RunnerResult Runner::resume(const RunnerRequest& request) const {
+    if (!request.resume_snapshot_path.empty()) {
+        return run(request);
+    }
+
+    RunnerResult result;
+    result.stage = RunnerStage::kRequestValidation;
+    result.status = RunnerStatus::kInvalidRequest;
+    result.snapshot_path = request.snapshot_path;
+    result.diagnostics.push_back(runner_error("OO-RUNNER-RESUME-000",
+                                              "Runner::resume requires resume_snapshot_path",
+                                              "resume_snapshot_path",
+                                              "Pass the paused RunSnapshot to resume from."));
+    return result;
+}
+
 }  // namespace api
 }  // namespace openocean
-

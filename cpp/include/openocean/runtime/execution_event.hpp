@@ -18,6 +18,7 @@ struct ExecutionEvent {
         kTaskFailed,
         kTaskCancelled,
         kTaskSkippedByCache,
+        kTaskSkippedByResume,
         kRunStarted,
         kRunCompleted,
         kRunCancelled,

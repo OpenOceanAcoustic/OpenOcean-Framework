@@ -236,3 +236,32 @@ TEST_CASE("DAGExecutor: cooperative pause after a task stops downstream scheduli
     REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kPaused);
     REQUIRE(ctx.pause_reason() == "pause after source");
 }
+TEST_CASE("DAGExecutor: resume checkpoint skips completed simple nodes",
+          "[runtime][unit][lifecycle]") {
+    DAGExecutor executor;
+    RunContext ctx("run-resume-simple", "resume-simple");
+    ResumeCheckpoint checkpoint;
+    checkpoint.checkpoint_id = "checkpoint-simple";
+    checkpoint.completed_nodes = {"source"};
+    checkpoint.pending_nodes = {"sink"};
+    ctx.set_resume_checkpoint(std::move(checkpoint));
+
+    std::atomic<bool> source_executed{false};
+    std::atomic<bool> sink_executed{false};
+    SimpleExecutionPlan plan{
+        "resume-simple",
+        {
+            {1, "source", {}, [&] { source_executed.store(true); }},
+            {2, "sink", {1}, [&] { sink_executed.store(true); }}
+        }
+    };
+
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE_FALSE(source_executed.load());
+    REQUIRE(sink_executed.load());
+    REQUIRE(result.total_tasks == 2);
+    REQUIRE(result.succeeded == 1);
+    REQUIRE(result.skipped_by_resume == 1);
+    REQUIRE(result.all_succeeded);
+}

@@ -59,6 +59,7 @@ struct NodeExecutionRecord {
     bool failed = false;
     bool cancelled = false;
     bool skipped_by_cache = false;
+    bool skipped_by_resume = false;
     std::string cache_key;
     std::string message;
     std::int64_t started_unix_millis = 0;

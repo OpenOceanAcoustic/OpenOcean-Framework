@@ -178,6 +178,37 @@ TEST_CASE("RunSnapshotBuilder: records paused lifecycle outcome",
     REQUIRE(decoded.attributes.at("lifecycle.pause.reason") == "operator pause");
 }
 
+TEST_CASE("RunSnapshotBuilder: records resume skipped nodes without cache records",
+          "[unit][provenance][lifecycle]") {
+    RunSnapshotBuilder builder("run-resume", "graph-A", "plan-A");
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunStarted, 0, {}, "resume-workflow"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskSkippedByResume,
+                                    1,
+                                    "source",
+                                    "checkpoint-1"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskStarted, 2, "sink"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskCompleted, 2, "sink"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunCompleted, 0));
+
+    const auto snapshot = builder.finish();
+
+    REQUIRE(snapshot.metadata.outcome == RunOutcome::kSucceeded);
+    const auto* source = find_node(snapshot, "source");
+    REQUIRE(source != nullptr);
+    REQUIRE(source->completed);
+    REQUIRE(source->skipped_by_resume);
+    REQUIRE_FALSE(source->skipped_by_cache);
+    REQUIRE(source->attributes.at("resume.skipped") == "true");
+    REQUIRE(source->attributes.at("resume.checkpoint_id") == "checkpoint-1");
+    REQUIRE(snapshot.cache_records.empty());
+
+    nlohmann::json encoded = snapshot;
+    auto decoded = encoded.get<RunSnapshot>();
+    const auto* decoded_source = find_node(decoded, "source");
+    REQUIRE(decoded_source != nullptr);
+    REQUIRE(decoded_source->skipped_by_resume);
+}
+
 TEST_CASE("RunSnapshotBuilder: redacts sensitive environment fields", "[unit][provenance]") {
     RunSnapshotBuilder builder("run-1", "graph-A", "plan-A");
 

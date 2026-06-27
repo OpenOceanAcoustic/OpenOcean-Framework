@@ -4,6 +4,7 @@
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <vector>
 
 using namespace openocean::runtime;
 namespace diagnostics = openocean::diagnostics;
@@ -116,4 +117,31 @@ TEST_CASE("RunContext: cancellation has priority over pause",
 
     REQUIRE_FALSE(ctx.pause_requested());
     REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kCancelling);
+}
+
+TEST_CASE("RunContext: resume checkpoint skips completed nodes",
+          "[runtime][unit][defensive]") {
+    RunContext ctx("run-resume", "resume-workflow");
+
+    ResumeCheckpoint checkpoint;
+    checkpoint.checkpoint_id = "checkpoint-1";
+    checkpoint.source_run_id = "paused-run";
+    checkpoint.completed_nodes = {"source", "", "source"};
+    checkpoint.pending_nodes = {"sink"};
+    ctx.set_resume_checkpoint(std::move(checkpoint));
+
+    REQUIRE(ctx.resume_checkpoint_enabled());
+    REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kResuming);
+    REQUIRE(ctx.should_skip_resume_completed_node("source"));
+    REQUIRE_FALSE(ctx.should_skip_resume_completed_node("sink"));
+    REQUIRE_FALSE(ctx.should_skip_resume_completed_node(""));
+
+    const auto stored = ctx.resume_checkpoint();
+    REQUIRE(stored.has_value());
+    REQUIRE(stored->completed_nodes == std::vector<std::string>{"source"});
+    REQUIRE(stored->pending_nodes == std::vector<std::string>{"sink"});
+
+    ctx.clear_resume_checkpoint();
+    REQUIRE_FALSE(ctx.resume_checkpoint_enabled());
+    REQUIRE_FALSE(ctx.should_skip_resume_completed_node("source"));
 }

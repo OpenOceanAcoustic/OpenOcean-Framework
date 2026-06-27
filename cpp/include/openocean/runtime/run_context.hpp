@@ -71,6 +71,14 @@ struct DataInputBinding {
     std::string target_type_id;
 };
 
+struct ResumeCheckpoint {
+    std::string checkpoint_id;
+    std::string source_run_id;
+    std::string source_snapshot_path;
+    std::vector<std::string> completed_nodes;
+    std::vector<std::string> pending_nodes;
+};
+
 /// @brief 单次运行的上下文环境。
 class RunContext {
 public:
@@ -209,6 +217,12 @@ public:
         return lifecycle_state_.load(std::memory_order_acquire);
     }
 
+    void set_resume_checkpoint(ResumeCheckpoint checkpoint);
+    void clear_resume_checkpoint();
+    [[nodiscard]] bool resume_checkpoint_enabled() const;
+    [[nodiscard]] bool should_skip_resume_completed_node(const std::string& node_id) const;
+    [[nodiscard]] std::optional<ResumeCheckpoint> resume_checkpoint() const;
+
     // -------------------------------------------------------------------------
     // 运行信息
     // -------------------------------------------------------------------------
@@ -236,6 +250,8 @@ private:
     concurrency::CancellationTokenSource cancel_source_;
     concurrency::PauseTokenSource pause_source_;
     std::atomic<RunLifecycleState> lifecycle_state_{RunLifecycleState::kRunning};
+    mutable std::mutex resume_mutex_;
+    std::optional<ResumeCheckpoint> resume_checkpoint_;
 
     mutable std::mutex data_mutex_;
     std::unordered_map<std::string, DataPayload> data_store_;

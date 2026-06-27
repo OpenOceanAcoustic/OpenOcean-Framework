@@ -167,7 +167,7 @@ bool has_paused_fact(const RunSnapshot& snapshot) noexcept {
 
 bool has_success_fact(const RunSnapshot& snapshot) noexcept {
     for (const auto& node : snapshot.nodes) {
-        if (node.completed || node.skipped_by_cache) return true;
+        if (node.completed || node.skipped_by_cache || node.skipped_by_resume) return true;
     }
     return snapshot.metadata.outcome == RunOutcome::kSucceeded;
 }
@@ -277,6 +277,7 @@ bool NodeExecutionRecord::operator==(const NodeExecutionRecord& rhs) const noexc
            failed == rhs.failed &&
            cancelled == rhs.cancelled &&
            skipped_by_cache == rhs.skipped_by_cache &&
+           skipped_by_resume == rhs.skipped_by_resume &&
            cache_key == rhs.cache_key &&
            message == rhs.message &&
            started_unix_millis == rhs.started_unix_millis &&
@@ -410,6 +411,7 @@ void RunSnapshotBuilder::record_event(const runtime::ExecutionEvent& event) {
     case runtime::ExecutionEvent::Type::kTaskFailed:
     case runtime::ExecutionEvent::Type::kTaskCancelled:
     case runtime::ExecutionEvent::Type::kTaskSkippedByCache:
+    case runtime::ExecutionEvent::Type::kTaskSkippedByResume:
         break;
     }
 
@@ -448,6 +450,15 @@ void RunSnapshotBuilder::record_event(const runtime::ExecutionEvent& event) {
             cache.message = event.message;
             cache.timestamp_unix_millis = timestamp;
             snapshot_.cache_records.push_back(std::move(cache));
+        }
+        break;
+    case runtime::ExecutionEvent::Type::kTaskSkippedByResume:
+        node.skipped_by_resume = true;
+        if (!node.failed && !node.cancelled) node.completed = true;
+        node.finished_unix_millis = timestamp;
+        node.attributes["resume.skipped"] = "true";
+        if (!event.message.empty()) {
+            node.attributes["resume.checkpoint_id"] = event.message;
         }
         break;
     case runtime::ExecutionEvent::Type::kRunStarted:
@@ -537,6 +548,7 @@ void to_json(nlohmann::json& j, const NodeExecutionRecord& record) {
         {"failed", record.failed},
         {"cancelled", record.cancelled},
         {"skipped_by_cache", record.skipped_by_cache},
+        {"skipped_by_resume", record.skipped_by_resume},
         {"cache_key", record.cache_key},
         {"message", record.message},
         {"started_unix_millis", record.started_unix_millis},
@@ -564,6 +576,7 @@ void from_json(const nlohmann::json& j, NodeExecutionRecord& record) {
     record.failed = bool_or(j, "failed");
     record.cancelled = bool_or(j, "cancelled");
     record.skipped_by_cache = bool_or(j, "skipped_by_cache");
+    record.skipped_by_resume = bool_or(j, "skipped_by_resume");
     record.cache_key = string_or(j, "cache_key");
     record.message = string_or(j, "message");
     record.started_unix_millis = int64_or(j, "started_unix_millis");

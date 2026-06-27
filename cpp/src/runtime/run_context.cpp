@@ -4,6 +4,7 @@
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/memory/pool_policy.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace openocean {
@@ -16,6 +17,15 @@ std::string data_key(const std::string& node_id,
                      const std::string& schema_id,
                      const std::string& type_id) {
     return node_id + '\x1f' + pin_id + '\x1f' + schema_id + '\x1f' + type_id;
+}
+
+void normalize_node_ids(std::vector<std::string>& ids) {
+    ids.erase(std::remove_if(ids.begin(), ids.end(), [](const std::string& id) {
+                  return id.empty();
+              }),
+              ids.end());
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
 }
 
 }  // namespace
@@ -166,6 +176,38 @@ void RunContext::mark_paused(std::string checkpoint_id) {
 
 std::string RunContext::pause_checkpoint_id() const {
     return pause_source_.checkpoint_id();
+}
+
+void RunContext::set_resume_checkpoint(ResumeCheckpoint checkpoint) {
+    normalize_node_ids(checkpoint.completed_nodes);
+    normalize_node_ids(checkpoint.pending_nodes);
+    std::lock_guard<std::mutex> lock(resume_mutex_);
+    resume_checkpoint_ = std::move(checkpoint);
+    lifecycle_state_.store(RunLifecycleState::kResuming, std::memory_order_release);
+}
+
+void RunContext::clear_resume_checkpoint() {
+    std::lock_guard<std::mutex> lock(resume_mutex_);
+    resume_checkpoint_.reset();
+}
+
+bool RunContext::resume_checkpoint_enabled() const {
+    std::lock_guard<std::mutex> lock(resume_mutex_);
+    return resume_checkpoint_.has_value();
+}
+
+bool RunContext::should_skip_resume_completed_node(const std::string& node_id) const {
+    if (node_id.empty()) return false;
+    std::lock_guard<std::mutex> lock(resume_mutex_);
+    if (!resume_checkpoint_.has_value()) return false;
+    return std::binary_search(resume_checkpoint_->completed_nodes.begin(),
+                              resume_checkpoint_->completed_nodes.end(),
+                              node_id);
+}
+
+std::optional<ResumeCheckpoint> RunContext::resume_checkpoint() const {
+    std::lock_guard<std::mutex> lock(resume_mutex_);
+    return resume_checkpoint_;
 }
 
 void RunContext::set_node_provenance_attribute(std::string node_id,
