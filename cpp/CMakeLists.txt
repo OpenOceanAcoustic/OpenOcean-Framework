@@ -201,6 +201,13 @@ if(OPENOCEAN_BUILD_TESTS)
         )
     endif()
 
+    if(TARGET test_protocol_worker_runtime)
+        add_dependencies(test_protocol_worker_runtime oo_process_pool_mock_worker)
+        target_compile_definitions(test_protocol_worker_runtime PRIVATE
+            "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
+        )
+    endif()
+
     if(TARGET test_python_worker)
         target_compile_definitions(test_python_worker PRIVATE
             "OO_PYTHON_EXECUTABLE_PATH=\"${OO_TEST_PYTHON_EXECUTABLE}\""

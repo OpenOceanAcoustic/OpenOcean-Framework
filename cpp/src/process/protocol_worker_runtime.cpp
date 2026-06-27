@@ -1,0 +1,454 @@
+#include "openocean/process/protocol_worker_runtime.hpp"
+
+#include "openocean/diagnostics/diagnostic.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace openocean::process {
+
+namespace {
+
+using Json = nlohmann::json;
+
+[[nodiscard]] bool contains_nul(std::string_view value) noexcept {
+    return value.find('\0') != std::string_view::npos;
+}
+
+[[nodiscard]] Status protocol_error(ErrorCode code,
+                                    std::string message,
+                                    std::string field_path,
+                                    std::string suggestion) {
+    return Status::Error(code,
+                         std::move(message),
+                         "process.protocol_worker",
+                         {},
+                         {},
+                         std::move(field_path),
+                         std::move(suggestion));
+}
+
+[[nodiscard]] ProtocolWorkerPayload string_to_payload(std::string_view text) {
+    return ProtocolWorkerPayload(text.begin(), text.end());
+}
+
+[[nodiscard]] std::string payload_to_string(const ProtocolWorkerPayload& payload) {
+    return std::string(payload.begin(), payload.end());
+}
+
+[[nodiscard]] Status validate_pin_id(std::string_view value,
+                                     std::string field_path) {
+    if (value.empty() || contains_nul(value)) {
+        return protocol_error(ErrorCode::kInvalidArgument,
+                              "protocol worker pin id is invalid",
+                              std::move(field_path),
+                              "Use a non-empty pin id without embedded NUL bytes.");
+    }
+    return Status::Ok();
+}
+
+[[nodiscard]] Result<std::string> normalize_payload_json(
+    const ProtocolWorkerPayload& payload) {
+    if (payload.empty()) return Result<std::string>::Ok(Json::object().dump());
+    auto text = payload_to_string(payload);
+    auto parsed = Json::parse(text, nullptr, false);
+    if (parsed.is_discarded()) {
+        return Result<std::string>::Error(protocol_error(
+            ErrorCode::kJsonSyntax,
+            "protocol worker input payload is not valid JSON",
+            "payload",
+            "Send a UTF-8 JSON value or use an artifact descriptor payload."));
+    }
+    return Result<std::string>::Ok(std::move(text));
+}
+
+[[nodiscard]] std::optional<ProtocolWorkerRuntimeSpec> spec_for_node(
+    const ProtocolWorkerRuntimeOptions& options,
+    const compiler::PlanNode& node) {
+    const auto by_node = options.specs_by_node_id.find(node.node_id);
+    if (by_node != options.specs_by_node_id.end()) return by_node->second;
+
+    const auto by_manifest = options.specs_by_manifest_node_id.find(node.manifest_node_id);
+    if (by_manifest != options.specs_by_manifest_node_id.end()) return by_manifest->second;
+
+    const auto by_default = options.specs_by_manifest_node_id.find(
+        options.default_manifest_node_id);
+    if (by_default != options.specs_by_manifest_node_id.end()) return by_default->second;
+
+    return std::nullopt;
+}
+
+[[nodiscard]] const compiler::PlanPinContract* find_output_pin(
+    const compiler::PlanNode& node,
+    std::string_view output_pin_id) noexcept {
+    const auto it = std::find_if(node.outputs.begin(), node.outputs.end(), [&](const auto& pin) {
+        return pin.pin_id == output_pin_id;
+    });
+    return it == node.outputs.end() ? nullptr : &(*it);
+}
+
+[[nodiscard]] Result<ProtocolWorkerPayload> input_for_node(
+    const ProtocolWorkerRuntimeOptions& options,
+    const ProtocolWorkerRuntimeSpec& spec,
+    const compiler::PlanNode& node,
+    runtime::RunContext& context) {
+    const auto default_it = options.default_inputs_by_node_id.find(node.node_id);
+    const auto default_payload = default_it == options.default_inputs_by_node_id.end()
+        ? options.default_input_payload
+        : default_it->second;
+    if (node.inputs.empty()) {
+        return Result<ProtocolWorkerPayload>::Ok(default_payload);
+    }
+    if (node.inputs.size() != 1U) {
+        return Result<ProtocolWorkerPayload>::Error(protocol_error(
+            ErrorCode::kInvalidArgument,
+            "protocol worker node supports exactly one input pin",
+            "inputs",
+            "Use one JSON input payload for the protocol worker runtime."));
+    }
+
+    const auto& input = node.inputs.front();
+    if (input.pin_id != spec.input_pin_id) {
+        return Result<ProtocolWorkerPayload>::Error(protocol_error(
+            ErrorCode::kInvalidArgument,
+            "protocol worker input pin does not match runtime spec",
+            "input_pin_id",
+            "Set ProtocolWorkerRuntimeSpec::input_pin_id to the compiled input pin."));
+    }
+
+    const auto bindings = context.data_input_bindings(node.node_id);
+    const auto binding_it = std::find_if(bindings.begin(), bindings.end(), [&](const auto& binding) {
+        return binding.target_pin_id == input.pin_id;
+    });
+    if (binding_it == bindings.end()) {
+        return Result<ProtocolWorkerPayload>::Error(protocol_error(
+            ErrorCode::kMissingDependency,
+            "protocol worker input has no upstream data binding",
+            "edges",
+            "Connect the process worker input pin or provide a default input."));
+    }
+    if (!context.has_data(binding_it->source_node_id,
+                          binding_it->source_pin_id,
+                          binding_it->schema_id,
+                          binding_it->source_type_id)) {
+        return Result<ProtocolWorkerPayload>::Error(protocol_error(
+            ErrorCode::kMissingDependency,
+            "protocol worker upstream payload is missing",
+            "data",
+            "Ensure the upstream node writes the protocol worker input payload."));
+    }
+    return Result<ProtocolWorkerPayload>::Ok(
+        context.get_data(binding_it->source_node_id,
+                         binding_it->source_pin_id,
+                         binding_it->schema_id,
+                         binding_it->source_type_id));
+}
+
+void emit_protocol_diagnostic(runtime::RunContext& context,
+                              const compiler::PlanNode& node,
+                              const Status& status) {
+    diagnostics::Diagnostic diagnostic;
+    diagnostic.severity = diagnostics::Severity::kError;
+    diagnostic.code = "OO-PROCESS-WORKER-001";
+    if (status.code() == ErrorCode::kTimeout) diagnostic.code = "OO-PROCESS-WORKER-TIMEOUT-001";
+    if (status.code() == ErrorCode::kPluginVersionMismatch) {
+        diagnostic.code = "OO-PROCESS-WORKER-PROTOCOL-001";
+    }
+    if (status.code() == ErrorCode::kJsonSyntax ||
+        status.code() == ErrorCode::kParseError ||
+        status.code() == ErrorCode::kTypeMismatch) {
+        diagnostic.code = "OO-PROCESS-WORKER-PROTOCOL-002";
+    }
+    if (status.code() == ErrorCode::kResourceExhausted) {
+        diagnostic.code = "OO-PROCESS-WORKER-RESOURCE-001";
+    }
+    if (status.code() == ErrorCode::kInvalidArgument) {
+        diagnostic.code = "OO-PROCESS-WORKER-SPEC-001";
+    }
+    diagnostic.message = status.message();
+    diagnostic.run_id = context.run_id();
+    diagnostic.node_id = node.node_id;
+    diagnostic.pin_id = status.pin_id();
+    diagnostic.field_path = status.field_path();
+    diagnostic.suggestion = status.suggestion();
+    context.diagnostic_sink().emit(std::move(diagnostic));
+}
+
+[[nodiscard]] std::vector<std::string> manifest_ids(
+    const ProtocolWorkerRuntimeOptions& options) {
+    std::vector<std::string> ids;
+    ids.reserve(options.specs_by_manifest_node_id.size() + 1U);
+    for (const auto& [id, _] : options.specs_by_manifest_node_id) {
+        if (!id.empty()) ids.push_back(id);
+    }
+    if (ids.empty() && !options.default_manifest_node_id.empty()) {
+        ids.push_back(options.default_manifest_node_id);
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    return ids;
+}
+
+}  // namespace
+
+Status validate_protocol_worker_runtime_spec(const ProtocolWorkerRuntimeSpec& spec) {
+    auto status = validate_process_pool_key(spec.pool_key);
+    if (!status.ok()) return status;
+    status = validate_process_worker_spec(spec.worker);
+    if (!status.ok()) return status;
+    status = validate_pin_id(spec.input_pin_id, "input_pin_id");
+    if (!status.ok()) return status;
+    status = validate_pin_id(spec.output_pin_id, "output_pin_id");
+    if (!status.ok()) return status;
+
+    if (spec.pool_key.protocol_version != spec.worker.protocol_version) {
+        return protocol_error(ErrorCode::kPluginVersionMismatch,
+                              "protocol worker key and spec protocol versions differ",
+                              "protocol_version",
+                              "Use one protocol version for the ProcessPoolKey and ProcessWorkerSpec.");
+    }
+    if (spec.pool_key.cache_identity != spec.worker.cache_identity) {
+        return protocol_error(ErrorCode::kInvalidArgument,
+                              "protocol worker key and spec cache identities differ",
+                              "cache_identity",
+                              "Use the same stable worker contract identity in key and spec.");
+    }
+    if (spec.pool_key.executable_digest != spec.worker.executable_digest) {
+        return protocol_error(ErrorCode::kInvalidArgument,
+                              "protocol worker key and spec executable digests differ",
+                              "executable_digest",
+                              "Hash the executable once and use the same digest in key and spec.");
+    }
+    if (spec.pool_key.environment_fingerprint != spec.worker.environment_fingerprint) {
+        return protocol_error(ErrorCode::kInvalidArgument,
+                              "protocol worker key and spec environment fingerprints differ",
+                              "environment_fingerprint",
+                              "Use the same environment fingerprint in key and spec.");
+    }
+    return Status::Ok();
+}
+
+std::string protocol_worker_effective_cache_identity(const ProcessPoolKey& key) {
+    return std::string("process-worker-v1:") + key.to_string();
+}
+
+std::map<std::string, std::string> protocol_worker_snapshot_attributes(
+    const ProtocolWorkerRuntimeSpec& spec,
+    const ProcessRunResult& result,
+    bool pooled) {
+    auto attributes = process_pool_snapshot_attributes(spec.pool_key, result);
+    attributes["process.pool.enabled"] = pooled ? "true" : "false";
+    attributes["process.worker.protocol"] = spec.pool_key.protocol_version;
+    attributes["process.worker.cache_identity"] = spec.pool_key.cache_identity;
+    attributes["process.worker.executable_digest"] = spec.pool_key.executable_digest;
+    attributes["process.worker.environment_fingerprint"] =
+        spec.pool_key.environment_fingerprint;
+    attributes["process.worker.plugin_id"] = spec.pool_key.plugin_id;
+    attributes["process.worker.plugin_version"] = spec.pool_key.plugin_version;
+    attributes["process.worker.abi_version"] = spec.pool_key.abi_version;
+    attributes["process.worker.manifest_node_id"] = spec.pool_key.manifest_node_id;
+    attributes["process.worker.stderr_bytes"] =
+        std::to_string(result.stderr_text.size());
+    return attributes;
+}
+
+ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
+    const ProtocolWorkerRuntimeSpec& spec,
+    const ProtocolWorkerPayload& input_payload,
+    std::string request_id,
+    std::string node_id,
+    ProcessPoolManager* pool_manager) const {
+    ProtocolWorkerRuntimeResult result;
+    result.pooled = spec.use_pool;
+
+    auto status = validate_protocol_worker_runtime_spec(spec);
+    if (!status.ok()) {
+        result.status = std::move(status);
+        return result;
+    }
+    if (request_id.empty() || contains_nul(request_id)) {
+        result.status = protocol_error(ErrorCode::kInvalidArgument,
+                                       "protocol worker request_id is invalid",
+                                       "request_id",
+                                       "Use a non-empty request id without embedded NUL bytes.");
+        return result;
+    }
+    if (node_id.empty() || contains_nul(node_id)) {
+        result.status = protocol_error(ErrorCode::kInvalidArgument,
+                                       "protocol worker node_id is invalid",
+                                       "node_id",
+                                       "Use a non-empty node id without embedded NUL bytes.");
+        return result;
+    }
+
+    auto normalized = normalize_payload_json(input_payload);
+    if (normalized.is_error()) {
+        result.status = normalized.status();
+        return result;
+    }
+
+    ProcessRunRequest request;
+    request.request_id = std::move(request_id);
+    request.node_id = std::move(node_id);
+    request.payload_json = std::move(normalized).value();
+    request.timeout = spec.worker.run_timeout;
+
+    auto execute_with_pool = [&](ProcessPoolManager& pool) -> ProtocolWorkerRuntimeResult {
+        auto lease = pool.acquire(spec.pool_key, spec.worker);
+        if (lease.is_error()) {
+            ProtocolWorkerRuntimeResult out;
+            out.pooled = spec.use_pool;
+            out.status = lease.status();
+            return out;
+        }
+        auto process_result = lease.value().run(request);
+        ProtocolWorkerRuntimeResult out;
+        out.pooled = spec.use_pool;
+        out.process = std::move(process_result);
+        out.status = out.process.status;
+        if (!out.status.ok()) return out;
+        out.output_payload = string_to_payload(out.process.payload_json);
+        return out;
+    };
+
+    if (spec.use_pool) {
+        if (pool_manager == nullptr) {
+            result.status = protocol_error(
+                ErrorCode::kInvalidArgument,
+                "protocol worker pooling requires a ProcessPoolManager",
+                "pool_manager",
+                "Pass a live ProcessPoolManager or disable pooling for one-shot execution.");
+            return result;
+        }
+        return execute_with_pool(*pool_manager);
+    }
+
+    ProcessPoolPolicy one_shot_policy;
+    one_shot_policy.max_workers = 1;
+    one_shot_policy.lease_timeout = spec.worker.control_timeout;
+    one_shot_policy.idle_ttl = std::chrono::milliseconds{1};
+    one_shot_policy.max_requests_per_worker = 1;
+    one_shot_policy.reset_after_run = false;
+    ProcessPoolManager one_shot_pool(one_shot_policy);
+    auto one_shot_result = execute_with_pool(one_shot_pool);
+    one_shot_result.pooled = false;
+    one_shot_pool.shutdown();
+    return one_shot_result;
+}
+
+Status install_protocol_worker_node_executor(
+    runtime::NodeExecutorRegistry& registry,
+    ProtocolWorkerRuntimeOptions options) {
+    if (options.default_manifest_node_id.empty()) {
+        return protocol_error(ErrorCode::kInvalidArgument,
+                              "default protocol worker manifest node id is empty",
+                              "default_manifest_node_id",
+                              "Provide the manifest_node_id used by process worker nodes.");
+    }
+
+    auto executor_options = std::make_shared<ProtocolWorkerRuntimeOptions>(std::move(options));
+    auto executor = [executor_options](const compiler::PlanNode& node,
+                                       runtime::RunContext& context) {
+        auto spec = spec_for_node(*executor_options, node);
+        if (!spec.has_value()) {
+            auto status = protocol_error(ErrorCode::kInvalidArgument,
+                                         "no ProtocolWorkerRuntimeSpec registered for process worker node",
+                                         "protocol_worker_spec",
+                                         "Register a ProtocolWorkerRuntimeSpec by node_id or manifest_node_id.");
+            emit_protocol_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+
+        auto spec_status = validate_protocol_worker_runtime_spec(*spec);
+        if (!spec_status.ok()) {
+            emit_protocol_diagnostic(context, node, spec_status);
+            throw std::runtime_error(spec_status.message());
+        }
+        if (spec->pool_key.manifest_node_id != node.manifest_node_id) {
+            auto status = protocol_error(ErrorCode::kInvalidArgument,
+                                         "protocol worker pool key manifest_node_id does not match PlanNode",
+                                         "manifest_node_id",
+                                         "Use the compiled manifest node id in ProcessPoolKey.");
+            emit_protocol_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+        if (node.plugin_id != spec->pool_key.plugin_id ||
+            node.plugin_version != spec->pool_key.plugin_version ||
+            node.abi_version != spec->pool_key.abi_version) {
+            auto status = protocol_error(ErrorCode::kInvalidArgument,
+                                         "protocol worker PlanNode version facts do not match ProcessPoolKey",
+                                         "version",
+                                         "Keep plugin_id, plugin_version and abi_version aligned with the pool key.");
+            emit_protocol_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+
+        const auto expected_cache_identity =
+            protocol_worker_effective_cache_identity(spec->pool_key);
+        if (executor_options->require_cache_identity &&
+            node.adapter_id != expected_cache_identity) {
+            auto status = protocol_error(
+                ErrorCode::kInvalidArgument,
+                "protocol worker cache identity must match PlanNode adapter_id",
+                "adapter_id",
+                "Set PlanNode::adapter_id to protocol_worker_effective_cache_identity(key) so cache keys include worker version, executable, environment and generation facts.");
+            emit_protocol_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+
+        const auto* output = find_output_pin(node, spec->output_pin_id);
+        if (output == nullptr) {
+            auto status = protocol_error(ErrorCode::kInvalidArgument,
+                                         "protocol worker output pin is not declared by the plan node",
+                                         "output_pin_id",
+                                         "Declare ProtocolWorkerRuntimeSpec::output_pin_id on the ExecutionPlan node.");
+            emit_protocol_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+
+        auto input = input_for_node(*executor_options, *spec, node, context);
+        if (input.is_error()) {
+            auto status = input.status();
+            emit_protocol_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+
+        ProtocolWorkerRuntime runtime;
+        auto result = runtime.run(*spec,
+                                  input.value(),
+                                  context.run_id() + ":" + node.node_id,
+                                  node.node_id,
+                                  executor_options->pool_manager);
+        context.merge_node_provenance_attributes(
+            node.node_id,
+            protocol_worker_snapshot_attributes(*spec, result.process, result.pooled));
+        if (!result.ok()) {
+            emit_protocol_diagnostic(context, node, result.status);
+            throw std::runtime_error(result.status.message());
+        }
+        context.put_data(node.node_id,
+                         output->pin_id,
+                         output->schema_id,
+                         output->type_id,
+                         std::move(result.output_payload));
+    };
+
+    for (const auto& manifest_id : manifest_ids(*executor_options)) {
+        if (!registry.register_executor(manifest_id, executor)) {
+            return protocol_error(ErrorCode::kInvalidArgument,
+                                  "protocol worker manifest_node_id is already registered",
+                                  "manifest_node_id",
+                                  "Use a unique process worker manifest_node_id per registry.");
+        }
+    }
+    return Status::Ok();
+}
+
+}  // namespace openocean::process

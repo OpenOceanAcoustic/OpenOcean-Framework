@@ -1,0 +1,300 @@
+#include "openocean/process/protocol_worker_runtime.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <filesystem>
+#include <string>
+#include <system_error>
+
+using namespace openocean;
+using namespace openocean::process;
+using namespace std::chrono_literals;
+
+#ifndef OO_PROCESS_POOL_MOCK_WORKER_PATH
+#define OO_PROCESS_POOL_MOCK_WORKER_PATH ""
+#endif
+
+namespace {
+
+struct TempRoot {
+    TempRoot() {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() /
+               ("openocean_protocol_worker_" + std::to_string(stamp));
+        std::filesystem::create_directories(path);
+    }
+
+    ~TempRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+
+    std::filesystem::path path;
+};
+
+void require_worker_available() {
+    REQUIRE(std::string(OO_PROCESS_POOL_MOCK_WORKER_PATH).empty() == false);
+    REQUIRE(std::filesystem::exists(OO_PROCESS_POOL_MOCK_WORKER_PATH));
+}
+
+ProcessPoolKey make_key(std::uint64_t generation = 7) {
+    ProcessPoolKey key;
+    key.plugin_id = "example.protocol.sum";
+    key.plugin_version = "1.0.0";
+    key.abi_version = "openocean.process.abi.v1";
+    key.manifest_node_id = std::string(kProtocolWorkerManifestNodeId);
+    key.cache_identity = "sum.contract.v1";
+    key.executable_digest = "sha256:test-worker";
+    key.protocol_version = kProcessWorkerProtocol;
+    key.environment_fingerprint = "env:empty";
+    key.generation = generation;
+    return key;
+}
+
+ProcessWorkerSpec make_worker_spec(const std::filesystem::path& root) {
+    ProcessWorkerSpec spec;
+    spec.executable = std::filesystem::path(OO_PROCESS_POOL_MOCK_WORKER_PATH);
+    spec.pool_root = root;
+    spec.protocol_version = kProcessWorkerProtocol;
+    spec.cache_identity = "sum.contract.v1";
+    spec.executable_digest = "sha256:test-worker";
+    spec.environment_fingerprint = "env:empty";
+    spec.init_timeout = 1000ms;
+    spec.run_timeout = 1000ms;
+    spec.control_timeout = 1000ms;
+    spec.max_stdout_bytes = 32U * 1024U;
+    spec.max_stderr_bytes = 8U * 1024U;
+    spec.max_message_bytes = 32U * 1024U;
+    return spec;
+}
+
+ProtocolWorkerRuntimeSpec make_runtime_spec(const std::filesystem::path& root,
+                                            std::uint64_t generation = 7) {
+    ProtocolWorkerRuntimeSpec spec;
+    spec.pool_key = make_key(generation);
+    spec.worker = make_worker_spec(root);
+    spec.input_pin_id = "input";
+    spec.output_pin_id = "output";
+    spec.use_pool = true;
+    return spec;
+}
+
+ProtocolWorkerPayload payload(nlohmann::json json) {
+    const auto text = json.dump();
+    return ProtocolWorkerPayload(text.begin(), text.end());
+}
+
+ProcessPoolPolicy test_policy() {
+    ProcessPoolPolicy policy;
+    policy.max_workers = 1;
+    policy.lease_timeout = 250ms;
+    policy.idle_ttl = 5s;
+    policy.max_requests_per_worker = 8;
+    policy.reset_after_run = true;
+    return policy;
+}
+
+compiler::ExecutionPlan protocol_plan(const ProtocolWorkerRuntimeSpec& spec,
+                                      std::string adapter_id = {}) {
+    compiler::PlanPinContract output;
+    output.pin_id = spec.output_pin_id;
+    output.schema_id = "ProtocolJson";
+    output.contract_version = 1;
+    output.type_id = "protocol.json";
+
+    compiler::PlanNode node;
+    node.node_id = "worker";
+    node.manifest_node_id = std::string(kProtocolWorkerManifestNodeId);
+    node.plugin_id = spec.pool_key.plugin_id;
+    node.plugin_version = spec.pool_key.plugin_version;
+    node.abi_version = spec.pool_key.abi_version;
+    node.contract_version = 1;
+    node.adapter_id = adapter_id.empty()
+        ? protocol_worker_effective_cache_identity(spec.pool_key)
+        : std::move(adapter_id);
+    node.adapter_version = spec.pool_key.executable_digest;
+    node.dataset_mapping_id = spec.pool_key.environment_fingerprint +
+        std::string("|generation:") + std::to_string(spec.pool_key.generation);
+    node.input_mode = "memory";
+    node.streaming_mode = "none";
+    node.outputs.push_back(std::move(output));
+
+    compiler::ExecutionPlan plan;
+    plan.id = "protocol-plan";
+    plan.graph_id = "protocol-graph";
+    plan.version = 1;
+    plan.nodes.push_back(std::move(node));
+    plan.topological_order.push_back("worker");
+    return plan;
+}
+
+std::string attr_or(const provenance::NodeExecutionRecord& node,
+                    const std::string& key) {
+    const auto it = node.attributes.find(key);
+    return it == node.attributes.end() ? std::string{} : it->second;
+}
+
+const provenance::NodeExecutionRecord* find_node(
+    const provenance::RunSnapshot& snapshot,
+    const std::string& node_id) {
+    for (const auto& node : snapshot.nodes) {
+        if (node.node_id == node_id) return &node;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+TEST_CASE("Protocol worker runtime validates identity and cache facts",
+          "[unit][process][protocol_worker]") {
+    require_worker_available();
+    TempRoot root;
+
+    auto spec = make_runtime_spec(root.path);
+    REQUIRE(validate_protocol_worker_runtime_spec(spec).ok());
+
+    const auto identity = protocol_worker_effective_cache_identity(spec.pool_key);
+    auto changed_key = spec.pool_key;
+    changed_key.generation += 1;
+    REQUIRE(identity != protocol_worker_effective_cache_identity(changed_key));
+
+    spec.worker.cache_identity = "different";
+    auto invalid = validate_protocol_worker_runtime_spec(spec);
+    REQUIRE(invalid.code() == ErrorCode::kInvalidArgument);
+    REQUIRE(invalid.field_path() == "cache_identity");
+}
+
+TEST_CASE("Protocol worker runtime supports pooled and one-shot execution",
+          "[unit][process][protocol_worker]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+    ProtocolWorkerRuntime runtime;
+
+    ProcessPoolManager pool(test_policy());
+    auto first = runtime.run(spec,
+                             payload({{"lhs", 1}, {"rhs", 1}}),
+                             "r1",
+                             "worker",
+                             &pool);
+    REQUIRE(first.ok());
+    REQUIRE(nlohmann::json::parse(first.process.payload_json).at("result") == 2);
+    REQUIRE_FALSE(first.process.reused_worker);
+
+    auto second = runtime.run(spec,
+                              payload({{"lhs", 2}, {"rhs", 3}}),
+                              "r2",
+                              "worker",
+                              &pool);
+    REQUIRE(second.ok());
+    REQUIRE(nlohmann::json::parse(second.process.payload_json).at("result") == 5);
+    REQUIRE(second.process.reused_worker);
+
+    auto attrs = protocol_worker_snapshot_attributes(spec, second.process, second.pooled);
+    REQUIRE(attrs.at("process.pool.enabled") == "true");
+    REQUIRE(attrs.at("process.worker.executable_digest") == "sha256:test-worker");
+    REQUIRE(attrs.at("process.worker.environment_fingerprint") == "env:empty");
+    REQUIRE(attrs.at("process.worker.reused") == "true");
+
+    auto one_shot_spec = spec;
+    one_shot_spec.use_pool = false;
+    auto one_shot = runtime.run(one_shot_spec,
+                                payload({{"lhs", 4}, {"rhs", 6}}),
+                                "one-shot",
+                                "worker",
+                                nullptr);
+    REQUIRE(one_shot.ok());
+    REQUIRE(nlohmann::json::parse(one_shot.process.payload_json).at("result") == 10);
+    auto one_shot_attrs =
+        protocol_worker_snapshot_attributes(one_shot_spec, one_shot.process, one_shot.pooled);
+    REQUIRE(one_shot_attrs.at("process.pool.enabled") == "false");
+}
+
+TEST_CASE("Protocol worker executor records pool facts in RunSnapshot",
+          "[unit][process][protocol_worker][runtime][snapshot]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+    ProcessPoolManager pool(test_policy());
+
+    runtime::NodeExecutorRegistry registry;
+    ProtocolWorkerRuntimeOptions options;
+    options.pool_manager = &pool;
+    options.specs_by_node_id.emplace("worker", spec);
+    options.default_inputs_by_node_id.emplace(
+        "worker", payload({{"lhs", 8}, {"rhs", 9}}));
+    REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    auto plan = protocol_plan(spec);
+
+    const auto snapshot_path = root.path / "protocol_snapshot.json";
+    runtime::RunContext context("protocol-run-1", "Protocol Worker");
+    context.set_run_snapshot_path(snapshot_path);
+
+    const auto result = executor.execute(plan, context);
+    REQUIRE(result.all_succeeded);
+    REQUIRE(context.has_data("worker", "output", "ProtocolJson", "protocol.json"));
+    const auto out = context.get_data("worker", "output", "ProtocolJson", "protocol.json");
+    REQUIRE(nlohmann::json::parse(std::string(out.begin(), out.end())).at("result") == 17);
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    REQUIRE(snapshot.ok());
+    const auto* node = find_node(snapshot.value(), "worker");
+    REQUIRE(node != nullptr);
+    REQUIRE(node->completed);
+    REQUIRE(attr_or(*node, "process.pool.enabled") == "true");
+    REQUIRE(attr_or(*node, "process.pool.generation") == "7");
+    REQUIRE(attr_or(*node, "process.worker.executable_digest") == "sha256:test-worker");
+    REQUIRE(attr_or(*node, "process.worker.environment_fingerprint") == "env:empty");
+    REQUIRE_FALSE(attr_or(*node, "process.worker.pid").empty());
+
+    const auto second_snapshot_path = root.path / "protocol_snapshot_2.json";
+    runtime::RunContext second_context("protocol-run-2", "Protocol Worker");
+    second_context.set_run_snapshot_path(second_snapshot_path);
+    const auto second_result = executor.execute(plan, second_context);
+    REQUIRE(second_result.all_succeeded);
+    auto second_snapshot = writer.read_json(second_snapshot_path);
+    REQUIRE(second_snapshot.ok());
+    const auto* second_node = find_node(second_snapshot.value(), "worker");
+    REQUIRE(second_node != nullptr);
+    REQUIRE(attr_or(*second_node, "process.worker.reused") == "true");
+}
+
+TEST_CASE("Protocol worker executor rejects cache identity drift",
+          "[unit][process][protocol_worker][runtime][defensive]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+    ProcessPoolManager pool(test_policy());
+
+    runtime::NodeExecutorRegistry registry;
+    ProtocolWorkerRuntimeOptions options;
+    options.pool_manager = &pool;
+    options.specs_by_node_id.emplace("worker", spec);
+    REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    auto plan = protocol_plan(spec, "wrong-cache-identity");
+
+    runtime::RunContext context("protocol-run-bad", "Protocol Worker");
+    const auto result = executor.execute(plan, context);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(result.failed == 1);
+
+    const auto diagnostics = context.diagnostic_sink().collect_all();
+    bool saw_protocol_diagnostic = false;
+    for (const auto& diagnostic : diagnostics) {
+        if (diagnostic.code == "OO-PROCESS-WORKER-SPEC-001" &&
+            diagnostic.field_path == "adapter_id") {
+            saw_protocol_diagnostic = true;
+        }
+    }
+    REQUIRE(saw_protocol_diagnostic);
+}

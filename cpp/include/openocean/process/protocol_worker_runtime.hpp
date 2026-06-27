@@ -1,0 +1,81 @@
+#pragma once
+
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/compiler/execution_plan.hpp"
+#include "openocean/process/process_pool.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+namespace openocean::process {
+
+using ProtocolWorkerPayload = runtime::RunContext::DataPayload;
+
+inline constexpr std::string_view kProtocolWorkerManifestNodeId =
+    "Process.ProtocolWorker";
+inline constexpr std::string_view kProtocolWorkerPluginId =
+    "openocean.process";
+inline constexpr std::string_view kProtocolWorkerInputPinId = "input";
+inline constexpr std::string_view kProtocolWorkerOutputPinId = "output";
+
+struct ProtocolWorkerRuntimeSpec {
+    ProcessPoolKey pool_key;
+    ProcessWorkerSpec worker;
+    std::string input_pin_id = std::string(kProtocolWorkerInputPinId);
+    std::string output_pin_id = std::string(kProtocolWorkerOutputPinId);
+    bool use_pool = true;
+};
+
+struct ProtocolWorkerRuntimeResult {
+    Status status = Status::Ok();
+    ProcessRunResult process;
+    ProtocolWorkerPayload output_payload;
+    bool pooled = false;
+
+    [[nodiscard]] bool ok() const noexcept { return status.ok(); }
+};
+
+class ProtocolWorkerRuntime {
+public:
+    [[nodiscard]] ProtocolWorkerRuntimeResult run(
+        const ProtocolWorkerRuntimeSpec& spec,
+        const ProtocolWorkerPayload& input_payload,
+        std::string request_id,
+        std::string node_id,
+        ProcessPoolManager* pool_manager) const;
+};
+
+struct ProtocolWorkerRuntimeOptions {
+    std::unordered_map<std::string, ProtocolWorkerRuntimeSpec> specs_by_node_id;
+    std::unordered_map<std::string, ProtocolWorkerRuntimeSpec> specs_by_manifest_node_id;
+    std::unordered_map<std::string, ProtocolWorkerPayload> default_inputs_by_node_id;
+    ProtocolWorkerPayload default_input_payload =
+        ProtocolWorkerPayload{'{', '}'};
+    std::string default_manifest_node_id =
+        std::string(kProtocolWorkerManifestNodeId);
+    ProcessPoolManager* pool_manager = nullptr;
+    bool require_cache_identity = true;
+};
+
+[[nodiscard]] Status validate_protocol_worker_runtime_spec(
+    const ProtocolWorkerRuntimeSpec& spec);
+
+[[nodiscard]] std::string protocol_worker_effective_cache_identity(
+    const ProcessPoolKey& key);
+
+[[nodiscard]] std::map<std::string, std::string>
+protocol_worker_snapshot_attributes(const ProtocolWorkerRuntimeSpec& spec,
+                                    const ProcessRunResult& result,
+                                    bool pooled);
+
+[[nodiscard]] Status install_protocol_worker_node_executor(
+    runtime::NodeExecutorRegistry& registry,
+    ProtocolWorkerRuntimeOptions options);
+
+}  // namespace openocean::process
