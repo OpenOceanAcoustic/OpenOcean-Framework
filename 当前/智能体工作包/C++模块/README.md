@@ -66,3 +66,21 @@ M00 -> M01 -> M02 -> M03 -> M04 -> M05 -> M06 -> M07
 - 影响 ABI、Schema、缓存、RunSnapshot 的修改必须有回归测试。
 - 不允许为了通过测试而把跨模块逻辑塞进 util。
 - 不允许让插件直接依赖 cpp/src 内部实现。
+## Post-M20 SDK Toolchain Slice
+
+SDK Toolchain v1 is a post-M20 SDK subsystem closure slice, not M21. It hardens
+the existing `plugin/sdk` foundation into a developer-facing flow:
+
+```text
+interface_bind
+  -> generated manifest / schema / stubs
+  -> .apkg directory package
+  -> installer registration
+  -> HotReloadManager generation
+  -> Runner / RunSnapshot / E2E gate
+```
+
+Agents must treat SDK Toolchain work as plugin infrastructure. It must not
+redefine the M20+N acoustic algorithm plan, must not invent a universal physical
+payload, and must not bypass Manifest, Schema, Adapter, Runner, VersionLock,
+Cache, or RunSnapshot contracts.
