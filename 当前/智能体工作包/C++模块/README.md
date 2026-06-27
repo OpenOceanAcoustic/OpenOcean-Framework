@@ -1,6 +1,15 @@
-﻿# C++ Module Work Packages
+# C++ Module Work Packages
 
 These are the current M00-M20 work packages after the 2026-06-27 documentation reset. Archived historical packages are not current requirements.
+
+Before editing any module, read:
+
+1. `当前/CODE_FACT_BASELINE.md`
+2. `当前/FRAMEWORK_CANONICAL_DESIGN.md`
+3. `当前/ACCEPTANCE_STANDARDS.md`
+4. `当前/HISTORICAL_MILESTONE_LEDGER.md`
+
+The module files in this directory describe current scope and boundary. They are not invitations to resurrect old archived plans.
 
 ## Execution Order
 
@@ -42,3 +51,4 @@ post-M20: SDK Toolchain v1, Process Pool v1, M20+N acoustic domain plugins
 - SDK Toolchain is post-M20 plugin infrastructure, not M21.
 - Process Pool is M08/M09 infrastructure backfill, not production Runtime integration yet.
 - Acoustic algorithms are M20+N domain plugins, not M00-M20 framework blockers.
+- Any claim of completion must cite the current acceptance gate and the relevant code/test files.

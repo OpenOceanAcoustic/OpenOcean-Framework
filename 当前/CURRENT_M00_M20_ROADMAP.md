@@ -1,43 +1,69 @@
-﻿# Current M00-M20 Roadmap
+# Current M00-M20 Roadmap
 
 Date: 2026-06-27
 
-当前状态基于代码仓库最新实现和已提交文档。水声核心算法不作为 M00-M20 阻塞项。
+当前状态基于代码仓库最新实现、测试结构和提交历史。水声核心算法不作为 M00-M20 阻塞项。
 
-| Module | Current scope | Status |
-| --- | --- | --- |
-| M00 | Project scaffold, quality gates, diagnostics foundation | Closed for framework scope |
-| M01 | Core data types, values, units, tensors, signal basics | Closed for framework scope |
-| M02 | Schema and plugin manifest foundation | Closed with M19 version governance |
-| M03 | Blueprint Graph model and JSON round-trip | Closed with edge mapping/version facts |
-| M04 | Pin type system and validation | Closed for framework scope |
-| M05 | GraphCompiler to ExecutionPlan | Closed with version/mapping propagation |
-| M06 | DAG Runtime and RunContext | Closed with cache/snapshot integration |
-| M07 | Builtin nodes and minimum connected smoke path | Closed for framework scope |
-| M08 | Command Runtime process adapter | Closed; future pool integration is separate |
-| M09 | Python Worker bridge over process pipes | Closed; future pool integration is separate |
-| M10 | Cache fingerprint and store | Closed with version/schema/adapter/mapping facts |
-| M11 | RunSnapshot provenance | Closed with version lock attributes |
-| M12 | Control flow core and runtime scheduling | Closed for framework scope |
-| M13 | Payload schema, ArtifactRef, adapter, contract interpreter | Closed for framework scope |
-| M14 | Domain Plugin Boundary / M20+N deferred | Intentionally deferred, not Bellhop in core |
-| M15 | Plugin editor metadata and SDK foundation | Closed; SDK Toolchain v1 extends it post-M20 |
-| M16 | Declarative Mapping Engine | Closed; no high-risk physical conversions |
-| M17 | Runner API | Closed as product API |
-| M18 | CLI + RunSnapshot HTML Report | Closed; not React Flow UI |
-| M19 | Version governance, schema migration, safe reload | Closed for framework scope |
-| M20 | C++ E2E Regression Gate | Closed as framework gate |
+## Summary
+
+M00-M20 的职责已经从“水声算法全集”固化为“通用蓝图式仿真框架基础设施”。框架已经具备从图到运行、缓存、快照、报告、版本治理、SDK 和 E2E 回归的基础闭环。
+
+```text
+Graph -> Compiler -> Plan -> Runner -> Runtime -> Cache -> Snapshot -> Report
+```
+
+## Milestone Status
+
+| Module | Current scope | Code facts | Status |
+| --- | --- | --- | --- |
+| M00 | Project scaffold, build presets, quality gates | CMake presets, options, warnings, tests, third-party layout | Closed |
+| M01 | Core data types | value/unit/tensor/parameter/signal/acoustics base types | Closed |
+| M02 | Schema and plugin manifest | `schema::*`, `plugin::PluginManifest`, YAML authoring | Closed with M19 version facts |
+| M03 | Blueprint Graph | `blueprint::Graph`, node/pin/edge/subgraph JSON round-trip | Closed |
+| M04 | Pin type system | `types::PinType`, registry, conversion rules | Closed |
+| M05 | GraphCompiler | `compiler::GraphCompiler`, `ExecutionPlan`, connection diagnostics | Closed |
+| M06 | DAG Runtime | `runtime::DAGExecutor`, `RunContext`, scheduler, events | Closed |
+| M07 | Builtin nodes and smoke path | builtin nodes and minimum connected tests | Closed |
+| M08 | Command Runtime | process command contract and artifact bridge | Closed; future pool integration separate |
+| M09 | Python Worker bridge | pipe-based Python worker and provenance sync | Closed; future pool integration separate |
+| M10 | Cache | cache key, fingerprint, cache store, runtime cache events | Closed |
+| M11 | RunSnapshot | snapshot model, writer, diagnostics/cache/provenance | Closed |
+| M12 | Control flow | foreach/if/while/subworkflow control contracts | Closed |
+| M13 | Payload/Adapter | payload schema, ArtifactRef, adapter contracts, compiler integration | Closed |
+| M14 | Domain Plugin Boundary | old Bellhop-in-core direction replaced by plugin boundary | Closed as boundary / M20+N deferred |
+| M15 | Plugin editor metadata / artifact descriptors | editor exporter, runtime artifact descriptor, Python/Command bridges | Closed |
+| M16 | Declarative Mapping Engine | edge `field_bindings`, runtime mapping interpreter, snapshot/cache provenance | Closed |
+| M17 | Runner API | `api::Runner` compile/run product API | Closed |
+| M18 | CLI + RunSnapshot HTML Report | `openocean_cli` validate/run/report, `HtmlReportBuilder` | Closed |
+| M19 | Version Governance + Safe Reload | version contract, VersionLock, migration registry, generation hot reload | Closed |
+| M20 | C++ E2E Regression Gate | M20 E2E regression test over product chain | Closed as framework gate |
 
 ## Post-M20 Infrastructure Slices
 
-| Slice | Status | Rule |
-| --- | --- | --- |
-| SDK Toolchain v1 | Implemented | Not M21; supports interface_bind, generated specs, apkg, installer, generation publication. |
-| Process Pool v1 | Implemented as infrastructure | Not wired into production Runtime yet; opt-in future Command/Python worker optimization. |
+| Slice | Code facts | Status | Rule |
+| --- | --- | --- | --- |
+| SDK Toolchain v1 | `plugin::InterfaceBindBuilder`, generated files, `.apkg`, installer | Implemented | Not M21; plugin development path. |
+| Process Pool v1 | `process::ProcessPoolManager`, worker lease, NDJSON stdio protocol | Implemented as infrastructure | Not wired into production runtime yet. |
+
+## Current Boundaries
+
+- M14 is not Bellhop wrapper. M14 is now the boundary that keeps domain algorithms out of Core until M20+N.
+- M18 is not React Flow integration. M18 is CLI + RunSnapshot HTML report.
+- M20 is not an acoustic algorithm acceptance gate. M20 is C++ E2E Regression Gate.
+- SDK and ProcessPool are not M21. They are post-M20 infrastructure closure slices.
 
 ## Next Allowed Work
 
-- Documentation maintenance must preserve this current roadmap.
-- Process Pool production integration requires a new plan and M20 E2E regression.
-- UI/React Flow integration can start after CLI/Runner/RunSnapshot paths remain stable.
-- M20+N acoustic domain plugins can define concrete physical payloads when algorithms are introduced.
+Allowed without changing this roadmap:
+
+- ProcessPool production integration into CommandRuntime/PythonWorker, with M20 E2E coverage.
+- UI/React Flow integration on top of Runner/Compiler dry-run/RunSnapshot.
+- SDK polish: richer stub generation, installer UX, registry inspection.
+- M20+N acoustic domain plugins with explicit plugin-owned payload schema and adapters.
+
+Not allowed without new design audit:
+
+- Core-level unified acoustic physical payload.
+- CLI/UI direct runtime path that bypasses Runner.
+- Reports generated from temporary logs instead of RunSnapshot.
+- Automatic physical unit conversion in declarative mapping.

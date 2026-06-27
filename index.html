@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -6,7 +6,7 @@
   <title>OpenOcean Framework Docs</title>
   <style>
     body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; color: #1b1f24; background: #f7f8fa; }
-    main { max-width: 980px; margin: 0 auto; padding: 48px 20px; }
+    main { max-width: 1060px; margin: 0 auto; padding: 48px 20px; }
     h1 { font-size: 38px; margin: 0 0 12px; }
     h2 { margin-top: 32px; }
     a { color: #075985; }
@@ -18,15 +18,23 @@
 <body>
 <main>
   <h1>OpenOcean Framework Docs</h1>
-  <p>当前文档已经重建为少量事实源和压缩历史归档。默认从当前事实源读取，不从旧执行计划推断当前需求。</p>
+  <p>当前文档已经重建为代码事实源、设计边界、验收标准、历史里程碑账本和压缩历史归档。默认从当前事实源读取，不从旧执行计划推断当前需求。</p>
   <section class="panel">
-    <h2>当前入口</h2>
+    <h2>当前权威入口</h2>
     <ul>
+      <li><a href="当前/CODE_FACT_BASELINE.md">Code Fact Baseline</a></li>
       <li><a href="当前/FRAMEWORK_CANONICAL_DESIGN.md">Framework Canonical Design</a></li>
+      <li><a href="当前/ACCEPTANCE_STANDARDS.md">Acceptance Standards</a></li>
+      <li><a href="当前/HISTORICAL_MILESTONE_LEDGER.md">Historical Milestone Ledger</a></li>
       <li><a href="当前/CURRENT_M00_M20_ROADMAP.md">Current M00-M20 Roadmap</a></li>
       <li><a href="当前/智能体工作包/C++模块/README.md">C++ Module Work Packages</a></li>
       <li><a href="网页/current_framework_overview.html">Human Overview</a></li>
     </ul>
+  </section>
+  <section class="panel">
+    <h2>当前主线</h2>
+    <p><code>Blueprint Graph -> GraphCompiler -> ExecutionPlan -> Runner -> DAG Runtime -> Cache -> RunSnapshot -> CLI / HTML Report / E2E Gate</code></p>
+    <p>水声核心算法进入 M20+N 插件阶段；Core 不冻结统一水声物理 payload。</p>
   </section>
   <section class="panel">
     <h2>历史归档</h2>

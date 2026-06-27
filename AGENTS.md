@@ -1,16 +1,16 @@
-﻿# AGENTS.md
+# AGENTS.md
 
-本文件是 OpenOcean Framework docs 仓库的长期思想钢印。执行任务时，优先读取根 README.md、本文档、当前/ 下的事实源，再读取代码仓库实际实现。
+本文件是 OpenOcean Framework docs 仓库的长期思想钢印。执行任务时，优先读取根 README、本文档、`当前/` 下的事实源，再读取代码仓库实际实现。
 
 ## 事实源优先级
 
-1. 代码仓库当前实现和测试结果。
-2. 本仓库 AGENTS.md。
-3. 当前/ 下的 Markdown 事实源。
-4. 网页/ 下的当前 HTML 预览。
-5. 归档/ 下的历史材料。
+1. 代码仓库当前实现、测试结果、最近提交。
+2. 本仓库 `AGENTS.md`。
+3. `当前/` 下的 Markdown 事实源。
+4. `网页/` 下的当前 HTML 预览。
+5. `归档/` 下的历史材料。
 
-归档/ 是只读历史证据，不是当前需求源。除非用户明确要求追溯历史，不得用归档文件推翻当前/ 或代码事实。
+`归档/` 是只读历史证据，不是当前需求源。除非用户明确要求追溯历史，不得用归档文件推翻当前事实源。
 
 ## 当前产品主线
 
@@ -27,11 +27,15 @@ Blueprint Graph
   -> CLI / HTML Report / E2E Gate
 ```
 
-ComfyUI-like dataflow 是可参考子集，长期产品形态更接近 UE5 Blueprint：typed pins、data flow、execution/control flow、subgraph、debug/provenance、可保存和可复现的图。
+ComfyUI-like dataflow 是可参考子集，长期产品形态更接近 UE5 Blueprint：typed pins、data flow、execution/control flow、subgraph、debug/provenance、可保存、可复现、可审计的图。
 
-## Payload And Adapter Rule
+## 设计边界
 
-插件作者定义自己的 payload schema。Core 不统一水声物理字段，不猜 Bellhop/RAM/Kraken/PE/AI provider 的专属输入输出。Core 只维护可序列化、可校验、可追踪的接口边界：schema id/version、artifact descriptor、adapter manifest、cache key、diagnostics、RunSnapshot provenance。
+- Core 只定义通用图、类型、schema、manifest、compiler、runtime、cache、snapshot、report、version governance、SDK 接入边界。
+- Core 不统一水声物理 payload，不猜 Bellhop/RAM/Kraken/PE/AI provider 的专属输入输出。
+- Payload 由插件作者定义，框架只审计可序列化、schema/version、adapter、cache、diagnostic、snapshot。
+- Adapter 是一等模块，官方、社区、供应商 adapter 使用同一套 manifest、registry、validation、cache、diagnostic、snapshot 规则。
+- YAML 只用于 manifest/config/graph draft 等 authoring 场景。Runtime payload、cache fingerprint、RunSnapshot、compiled ExecutionPlan 语义使用 typed structs 和 JSON semantic objects。
 
 插件连接优先级：
 
@@ -43,7 +47,12 @@ Direct field binding
   -> Structured refusal
 ```
 
-YAML 只用于 manifest/config/graph draft 等 authoring 场景。Runtime payload、cache fingerprint、RunSnapshot、compiled ExecutionPlan 语义使用 typed structs 和 JSON semantic objects。
+## 产品入口约束
+
+- CLI、UI、SDK、Python、Command 不得绕过 Runner。
+- Runtime 不直接执行 Graph，必须执行 GraphCompiler 产出的 ExecutionPlan。
+- 报告事实源只能是 RunSnapshot，不能读取临时日志拼报告。
+- 缓存 key 必须纳入 payload、schema、adapter、mapping、plugin/version、generation 等事实。
 
 ## Process Isolation Rule
 
@@ -61,7 +70,7 @@ SDK Toolchain 是 post-M20 插件基础设施收口切片，不是 M21。`interf
 
 ## Completion Rules
 
-- 改当前事实源时，同步检查 README.md、AGENTS.md、当前/ 和当前 HTML。
+- 改当前事实源时，同步检查 README、AGENTS、`当前/` 和当前 HTML。
 - 影响 ABI、Schema、Cache、RunSnapshot、Runner、SDK、Process Runtime 的变更必须有测试或明确的后续验收计划。
 - 声称 95% 功能覆盖必须有 feature matrix；声称 100% 测试通过必须说明执行的测试门禁。
 - 不要把历史压缩包解压回默认阅读路径，除非用户明确要求恢复历史现场。
