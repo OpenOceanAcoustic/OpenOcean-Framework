@@ -1036,7 +1036,7 @@ Status validate_process_worker_spec(const ProcessWorkerSpec& spec) {
         return process_error(ErrorCode::kPluginVersionMismatch,
                              "unsupported process worker protocol",
                              "protocol_version",
-                             "Use openocean.process_worker.v1 or openocean.process_worker.v2.");
+                             "Use openocean.process_worker.v1, openocean.process_worker.v2, or openocean.process_worker.v3.");
     }
     const auto positive_timeout = [](std::chrono::milliseconds value) {
         return value > std::chrono::milliseconds::zero() && value <= kMaxTimeout;
@@ -1088,7 +1088,7 @@ Status validate_process_pool_key(const ProcessPoolKey& key) {
         return process_error(ErrorCode::kPluginVersionMismatch,
                              "process pool key protocol is unsupported",
                              "protocol_version",
-                             "Use openocean.process_worker.v1 or openocean.process_worker.v2.");
+                             "Use openocean.process_worker.v1, openocean.process_worker.v2, or openocean.process_worker.v3.");
     }
     return Status::Ok();
 }

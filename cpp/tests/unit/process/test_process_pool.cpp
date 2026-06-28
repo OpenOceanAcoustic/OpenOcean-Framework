@@ -144,12 +144,22 @@ TEST_CASE("Process pool validates keys and worker specs", "[unit][process]") {
 
     key.plugin_id.clear();
     REQUIRE(validate_process_pool_key(key).code() == ErrorCode::kInvalidArgument);
+    key = make_key(1);
+    key.protocol_version = "openocean.process_worker.v999";
+    auto bad_key_status = validate_process_pool_key(key);
+    REQUIRE(bad_key_status.code() == ErrorCode::kPluginVersionMismatch);
+    REQUIRE(bad_key_status.suggestion().find("openocean.process_worker.v3") != std::string::npos);
 
     auto spec = make_spec(root.path);
     REQUIRE(validate_process_worker_spec(spec).ok());
 
     spec.executable.clear();
     REQUIRE(validate_process_worker_spec(spec).code() == ErrorCode::kInvalidArgument);
+    spec = make_spec(root.path);
+    spec.protocol_version = "openocean.process_worker.v999";
+    auto bad_spec_status = validate_process_worker_spec(spec);
+    REQUIRE(bad_spec_status.code() == ErrorCode::kPluginVersionMismatch);
+    REQUIRE(bad_spec_status.suggestion().find("openocean.process_worker.v3") != std::string::npos);
 
     ProcessPoolPolicy policy;
     REQUIRE(validate_process_pool_policy(policy).ok());

@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -42,6 +43,39 @@ void write_text(const std::filesystem::path& path, std::string_view text) {
     std::ofstream file(path, std::ios::binary);
     REQUIRE(file.is_open());
     file << text;
+}
+
+std::string read_text(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    REQUIRE(file.is_open());
+    std::ostringstream buffer;
+    buffer << file.rdbuf();
+    return buffer.str();
+}
+
+std::string shell_quote(const std::filesystem::path& path) {
+    return "\"" + path.string() + "\"";
+}
+
+int invoke_runtime_host(const std::vector<std::string>& args,
+                        const std::filesystem::path& stdout_path,
+                        const std::filesystem::path& stderr_path) {
+    REQUIRE(std::filesystem::exists(OO_RUNTIME_HOST_PATH));
+    std::ostringstream command;
+    command << shell_quote(OO_RUNTIME_HOST_PATH);
+    for (const auto& arg : args) command << " " << shell_quote(arg);
+    command << " > " << shell_quote(stdout_path)
+            << " 2> " << shell_quote(stderr_path);
+
+#ifdef _WIN32
+    const auto script_path = stdout_path.string() + ".cmd";
+    write_text(script_path, "@echo off\r\n" + command.str() + "\r\nexit /b %ERRORLEVEL%\r\n");
+    return std::system(shell_quote(script_path).c_str());
+#else
+    const auto script_path = stdout_path.string() + ".sh";
+    write_text(script_path, command.str() + "\n");
+    return std::system(("sh " + shell_quote(script_path)).c_str());
+#endif
 }
 
 int invoke_cli(const std::vector<std::string>& args, std::string& out, std::string& err) {
@@ -623,4 +657,32 @@ TEST_CASE("openocean_cli report: bad snapshot returns structured failure",
     REQUIRE_FALSE(json.at("ok").get<bool>());
     REQUIRE(err.find("RunSnapshot") != std::string::npos);
     REQUIRE_FALSE(std::filesystem::exists(html_path));
+}
+
+TEST_CASE("openocean_runtime_host: probes an installed plugin store registry",
+          "[unit][cli][runtime_host][plugin]") {
+    TempRoot temp;
+    const auto store_root = temp.path / "store";
+    const auto stdout_path = temp.path / "runtime_host.stdout";
+    const auto stderr_path = temp.path / "runtime_host.stderr";
+    REQUIRE(std::filesystem::create_directories(store_root));
+    write_text(store_root / "registry.json",
+               R"({"format":"openocean.plugin_store.v1","packages":[{"plugin_id":"example.sum","plugin_version":"1.0.0","abi_version":"abi1","package_digest":"sha256:abc","install_root":"plugins/example.sum/1.0.0"}]})");
+
+    REQUIRE(invoke_runtime_host({"probe", "--store", store_root.string()},
+                                stdout_path,
+                                stderr_path) == 0);
+    REQUIRE(read_text(stderr_path).empty());
+    const auto output = nlohmann::json::parse(read_text(stdout_path));
+    REQUIRE(output.at("runtime") == "openocean_runtime_host");
+    REQUIRE(output.at("package_count") == 1);
+    REQUIRE(output.at("packages").at(0).at("plugin_id") == "example.sum");
+    REQUIRE(output.at("packages").at(0).at("plugin_version") == "1.0.0");
+
+    const auto missing_stdout = temp.path / "missing.stdout";
+    const auto missing_stderr = temp.path / "missing.stderr";
+    REQUIRE(invoke_runtime_host({"probe", "--store", (temp.path / "missing_store").string()},
+                                missing_stdout,
+                                missing_stderr) != 0);
+    REQUIRE(read_text(missing_stderr).find("registry.json does not exist") != std::string::npos);
 }

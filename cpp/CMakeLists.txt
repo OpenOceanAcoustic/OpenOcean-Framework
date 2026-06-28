@@ -303,6 +303,13 @@ if(OPENOCEAN_BUILD_TESTS)
         )
     endif()
 
+    if(TARGET test_openocean_cli)
+        add_dependencies(test_openocean_cli openocean_runtime_host)
+        target_compile_definitions(test_openocean_cli PRIVATE
+            "OO_RUNTIME_HOST_PATH=\"$<TARGET_FILE:openocean_runtime_host>\""
+        )
+    endif()
+
     if(TARGET test_python_worker)
         target_compile_definitions(test_python_worker PRIVATE
             "OO_PYTHON_EXECUTABLE_PATH=\"${OO_TEST_PYTHON_EXECUTABLE}\""

@@ -7,11 +7,12 @@
 ///   - 运行取消、失败或异常退出时，负责清理可清理资源。
 ///   - 保留需要审计的运行产物（失败时不删除临时目录）。
 ///
-/// 管理对象类型（§21.1）：
+/// 当前管理对象类型：
 ///   - 临时文件/目录（ScopedTempDir）
-///   - 文件句柄（FileHandle）
-///   - 外部进程句柄（ProcessHandle）
-///   - 插件动态库句柄（PluginHandle，M19 热更新安全点释放）
+///
+/// 文件、进程、插件包和共享数据面的生命周期分别由 AtomicFileWriter、
+/// CommandRuntime/ProcessPool、SDK installer/HotReloadManager 和 SharedArtifactStore
+/// 负责，避免 ResourceManager 保留未实现的第二套资源模型。
 
 #include "openocean/base/status.hpp"
 
@@ -29,10 +30,6 @@ namespace resource {
 // =============================================================================
 
 class ScopedTempDir;
-class FileHandle;
-class ProcessHandle;
-class PluginHandle;
-
 // =============================================================================
 // ResourceManager — 运行时资源生命周期管理
 // =============================================================================
@@ -90,8 +87,7 @@ private:
 
     mutable std::mutex mutex_;
     std::vector<ManagedDir> temp_dirs_;
-    // file_handles_ / process_handles_ 推迟到 M08/M14 阶段实现
-    // 当前 ResourceManager 仅管理临时目录
+    // 当前 ResourceManager 仅管理临时目录。
 };
 
 }  // namespace resource
