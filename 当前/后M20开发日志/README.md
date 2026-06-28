@@ -17,3 +17,4 @@ YYYY-MM-DD_<slice_name>.md
 - [2026-06-27_SharedArtifact_Bellhop_apkg_v1.md](2026-06-27_SharedArtifact_Bellhop_apkg_v1.md)
 - [2026-06-28_Stable_ABI_v1.md](2026-06-28_Stable_ABI_v1.md)
 - [2026-06-28_SDK_Payload_Binding_Modes_v1.md](2026-06-28_SDK_Payload_Binding_Modes_v1.md)
+- [2026-06-28_OOB_SDK_E2E_Feasibility_Gate.md](2026-06-28_OOB_SDK_E2E_Feasibility_Gate.md)

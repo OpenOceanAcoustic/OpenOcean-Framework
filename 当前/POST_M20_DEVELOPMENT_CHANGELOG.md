@@ -57,6 +57,8 @@ Post-M20 changelog 覆盖：
 | 2026-06-28 | [Stable ABI v1](后M20开发日志/2026-06-28_Stable_ABI_v1.md) | 已实现并全量测试，待提交 | OpenOcean wire stable ABI + SDK interface hash + process_worker.v3 |
 | 2026-06-28 | [SDK Payload Binding Modes v1](后M20开发日志/2026-06-28_SDK_Payload_Binding_Modes_v1.md) | 已实现并定向测试，待提交 | Field DSL + ADL typed codec + opaque JSON/artifact payload modes |
 
+| 2026-06-28 | [OOB SDK E2E Feasibility Gate](后M20开发日志/2026-06-28_OOB_SDK_E2E_Feasibility_Gate.md) | Verified | SDK-built OpenOcean-Bellhop apkg passes plugin store -> runtime resolver -> Runner -> RunSnapshot/report |
+
 ## Current Baseline
 
 当前 M20 后的主判断：
@@ -70,6 +72,7 @@ M20 closed framework gate
   -> Context Resume from RunSnapshot/cache boundary
   -> Stable ABI v1 payload envelope boundary
   -> SDK Payload Binding Modes v1
+  -> OOB SDK E2E Feasibility Gate
   -> M20+N acoustic domain plugins later
 ```
 
