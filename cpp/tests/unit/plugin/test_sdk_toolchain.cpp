@@ -295,7 +295,7 @@ TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact ca
                                                       PluginStubTarget::kProcessWorker;
                                            });
     REQUIRE(process_descriptor != package.stubs.descriptors.end());
-    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v3");
+    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v2");
     REQUIRE(process_descriptor->transport == "process_pool");
     REQUIRE(process_descriptor->requires_shared_artifacts);
 
@@ -344,12 +344,12 @@ TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data 
                                                       PluginStubTarget::kProcessWorker;
                                            });
     REQUIRE(process_descriptor != package.stubs.descriptors.end());
-    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v3");
+    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v2");
     REQUIRE(process_descriptor->requires_shared_artifacts);
 
     const auto body = nlohmann::json::parse(process_descriptor->body_json);
     REQUIRE(body.at("capabilities").at("shared_artifacts") == true);
-    REQUIRE(body.at("cache_identity_hint").get<std::string>().find("openocean.process_worker.v3") !=
+    REQUIRE(body.at("cache_identity_hint").get<std::string>().find("openocean.process_worker.v2") !=
             std::string::npos);
 
     const auto files = generate_sdk_files(package);
@@ -362,7 +362,17 @@ TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data 
     REQUIRE(sample != nullptr);
     const auto sample_json = nlohmann::json::parse(sample->content);
     REQUIRE(sample_json.contains("bellhop_payload"));
+    REQUIRE(sample_json.at("bellhop_payload").at("RunType") == "Ray");
+    REQUIRE(sample_json.at("bellhop_payload").at("RecvRange").at("NRr") == 5);
     REQUIRE(sample_json.contains("max_artifact_bytes"));
+
+    const auto* graph = find_file(files, "samples/graph.json");
+    REQUIRE(graph != nullptr);
+    const auto graph_json = nlohmann::json::parse(graph->content);
+    REQUIRE(graph_json.at("id") == "openocean.acoustic.bellhop2d.sdk.sample");
+    REQUIRE(graph_json.at("nodes").at(0).at("abi_version") == "openocean.process.abi.v1");
+    REQUIRE(graph_json.at("nodes").at(0).at("inputs").at(0).at("id") == "input");
+    REQUIRE(graph_json.at("nodes").at(0).at("outputs").at(0).at("id") == "output");
 }
 
 TEST_CASE("SDK Toolchain: validation rejects unsafe declarations and files",

@@ -304,9 +304,16 @@ if(OPENOCEAN_BUILD_TESTS)
     endif()
 
     if(TARGET test_openocean_cli)
-        add_dependencies(test_openocean_cli openocean_runtime_host)
+        get_filename_component(OO_WORKSPACE_ROOT "${CMAKE_SOURCE_DIR}/.." ABSOLUTE)
+        add_dependencies(test_openocean_cli
+            openocean_runtime_host
+            openocean_plugin_builder
+            openocean_plugin_installer)
         target_compile_definitions(test_openocean_cli PRIVATE
             "OO_RUNTIME_HOST_PATH=\"$<TARGET_FILE:openocean_runtime_host>\""
+            "OO_PLUGIN_BUILDER_PATH=\"$<TARGET_FILE:openocean_plugin_builder>\""
+            "OO_PLUGIN_INSTALLER_PATH=\"$<TARGET_FILE:openocean_plugin_installer>\""
+            "OO_BELLHOP_WORKER_CANDIDATE=\"${OO_WORKSPACE_ROOT}/OpenOcean-Bellhop/bin/OpenOceanBellhopWorker.exe\""
         )
     endif()
 

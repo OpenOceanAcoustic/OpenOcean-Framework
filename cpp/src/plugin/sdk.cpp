@@ -1138,7 +1138,7 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     const EditorNodeSpec& node,
     std::string executable_token,
     bool shared_artifacts) {
-    const auto protocol = shared_artifacts ? "openocean.process_worker.v3"
+    const auto protocol = shared_artifacts ? "openocean.process_worker.v2"
                                            : "openocean.process_worker.v1";
     OrderedJson body;
     body["target"] = owned(to_string(PluginStubTarget::kProcessWorker));
@@ -1170,6 +1170,186 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     descriptor.body_json = body.dump();
     descriptor.requires_shared_artifacts = shared_artifacts;
     return descriptor;
+}
+
+[[nodiscard]] OrderedJson sample_pin(std::string id,
+                                     std::string display_name,
+                                     std::string direction,
+                                     std::string schema_id) {
+    OrderedJson pin;
+    pin["id"] = std::move(id);
+    pin["display_name"] = std::move(display_name);
+    pin["direction"] = std::move(direction);
+    pin["kind"] = "data";
+    pin["schema_id"] = schema_id;
+    pin["contract_version"] = 1;
+    pin["type_id"] = schema_id + ".payload";
+    return pin;
+}
+
+[[nodiscard]] OrderedJson sample_graph_for(const EditorPluginSpec& plugin,
+                                           const EditorNodeSpec& node) {
+    OrderedJson graph;
+    graph["id"] = plugin.plugin_id + ".sdk.sample";
+    graph["metadata"] = OrderedJson{
+        {"name", plugin.name + " SDK sample"},
+        {"version", 1},
+        {"description", "Minimal SDK-generated sample graph for runtime feasibility checks."},
+        {"ui", OrderedJson::object()},
+    };
+
+    OrderedJson graph_node;
+    graph_node["id"] = "sample_node";
+    graph_node["manifest_node_id"] = node.id;
+    graph_node["display_name"] = node.display_name.empty() ? node.id : node.display_name;
+    graph_node["plugin_id"] = plugin.plugin_id;
+    graph_node["plugin_version"] = plugin.version;
+    graph_node["abi_version"] = plugin.abi_version;
+    graph_node["contract_version"] = 1;
+    graph_node["input_mode"] = node.input_modes.empty()
+        ? "memory"
+        : owned(to_string(node.input_modes.front()));
+    graph_node["streaming_mode"] = node.streaming_modes.empty()
+        ? "none"
+        : owned(to_string(node.streaming_modes.front()));
+    graph_node["metadata"] = OrderedJson{
+        {"position_x", 0.0},
+        {"position_y", 0.0},
+        {"comment", "SDK-generated smoke node. Runtime host patches installed-worker cache identity."},
+        {"ui", OrderedJson::object()},
+    };
+    graph_node["inputs"] = OrderedJson::array();
+    if (!node.input_schema_ids.empty()) {
+        graph_node["inputs"].push_back(sample_pin("input",
+                                                  "Input",
+                                                  "input",
+                                                  node.input_schema_ids.front()));
+    }
+    graph_node["outputs"] = OrderedJson::array();
+    if (!node.output_schema_ids.empty()) {
+        graph_node["outputs"].push_back(sample_pin("output",
+                                                   "Output",
+                                                   "output",
+                                                   node.output_schema_ids.front()));
+    }
+
+    graph["nodes"] = OrderedJson::array({std::move(graph_node)});
+    graph["edges"] = OrderedJson::array();
+    graph["subgraphs"] = OrderedJson::array();
+    return graph;
+}
+
+[[nodiscard]] OrderedJson bellhop2d_smoke_payload() {
+    OrderedJson payload;
+    OrderedJson bellhop;
+    bellhop["NumThreads"] = 1;
+    bellhop["freq"] = 50.0;
+    bellhop["Title"] = "OpenOcean Bellhop SDK smoke";
+    bellhop["is_Velocity"] = false;
+    bellhop["RunType"] = "Ray";
+    bellhop["Box"] = OrderedJson{{"r", 2000.0}, {"z", 300.0}};
+    bellhop["deltas"] = 10.0;
+    bellhop["Beam"] = OrderedJson{
+        {"BeamType", "Geometric"},
+        {"BeamWidth", "WKB"},
+        {"CurvatureType", "Zero"},
+        {"BeamShift", "None"},
+        {"GridType", "Rectangular"},
+        {"SourceType", "Point"},
+        {"Nimage", 1},
+        {"iBeamWindow", 4},
+        {"Component", "P"},
+        {"epsMultiplier", 1.0},
+        {"rLoop", 1.0},
+        {"Tolerance", 0.00001},
+    };
+    bellhop["RecvRange"] = OrderedJson{{"Start", 100.0}, {"End", 1000.0}, {"NRr", 5}};
+    bellhop["RecvDepth"] = OrderedJson{{"Start", 50.0}, {"End", 150.0}, {"NRz", 3}};
+    bellhop["SrcDepth"] = OrderedJson::array({100.0});
+    bellhop["Angles"] = OrderedJson{{"Start", -10.0}, {"End", 10.0}, {"NumRays", 21}};
+    bellhop["SSP"] = OrderedJson{
+        {"Dim1", OrderedJson{
+            {"Depth", OrderedJson::array({0.0, 100.0, 300.0})},
+            {"C", OrderedJson::array({1500.0, 1490.0, 1520.0})},
+            {"BetaR", OrderedJson::array({0.0, 0.0, 0.0})},
+            {"AlphaI", OrderedJson::array({0.0, 0.0, 0.0})},
+            {"BetaI", OrderedJson::array({0.0, 0.0, 0.0})},
+            {"Density", OrderedJson::array({1.0, 1.0, 1.0})},
+        }},
+        {"Dim2", OrderedJson{{"C2D", OrderedJson::array()}, {"Distance", OrderedJson::array()}}},
+        {"AttnUnit", "dB/lambda"},
+        {"interpType", "cLinear"},
+        {"Thorp", false},
+    };
+    bellhop["Boundary"] = OrderedJson{
+        {"Surface", OrderedJson{{"type", "vacuum"}, {"InputType", "None"}}},
+        {"Bottom", OrderedJson{
+            {"type", "halfspace"},
+            {"InputType", "None"},
+            {"halfspace", OrderedJson{
+                {"Depth", 300.0},
+                {"AlphaR", 1600.0},
+                {"AlphaI", 0.8},
+                {"BetaR", 0.0},
+                {"BetaI", 0.0},
+                {"Density", 1.8},
+            }},
+        }},
+    };
+    bellhop["ReflCoef"] = OrderedJson{{"Surface", OrderedJson::array()},
+                                      {"Bottom", OrderedJson::array()}};
+    bellhop["SBP"] = OrderedJson{{"pat", OrderedJson::array()},
+                                 {"theta", OrderedJson::array()}};
+
+    payload["bellhop_payload"] = std::move(bellhop);
+    payload["max_artifact_bytes"] = 268435456;
+    payload["keep_materialized_files"] = false;
+    return payload;
+}
+
+[[nodiscard]] OrderedJson sample_payload_for(const EditorPayloadSpec& payload) {
+    if (payload.schema_id == "openocean.bellhop2d.run_request.v1") {
+        return bellhop2d_smoke_payload();
+    }
+
+    OrderedJson sample = OrderedJson::object();
+    for (const auto& field : stable_fields(payload)) {
+        if (!field.default_value.empty()) {
+            const auto parsed = OrderedJson::parse(field.default_value,
+                                                   nullptr,
+                                                   false);
+            if (parsed.is_discarded()) {
+                sample[field.id] = field.default_value;
+            } else {
+                sample[field.id] = parsed;
+            }
+            continue;
+        }
+        switch (field.type) {
+        case contracts::PayloadValueType::kString:
+        case contracts::PayloadValueType::kArtifactRef:
+            sample[field.id] = "";
+            break;
+        case contracts::PayloadValueType::kFloat64:
+        case contracts::PayloadValueType::kInt64:
+            sample[field.id] = 0;
+            break;
+        case contracts::PayloadValueType::kBool:
+            sample[field.id] = false;
+            break;
+        case contracts::PayloadValueType::kJson:
+            sample[field.id] = OrderedJson::object();
+            break;
+        case contracts::PayloadValueType::kArrayFloat64:
+        case contracts::PayloadValueType::kTensorFloat64:
+            sample[field.id] = OrderedJson::array();
+            break;
+        case contracts::PayloadValueType::kUnknown:
+            sample[field.id] = nullptr;
+            break;
+        }
+    }
+    return sample;
 }
 
 InterfaceBindBuilder interface_bind(std::string plugin_id,
@@ -1342,16 +1522,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
 
     if (options.include_samples && !package.spec.nodes.empty()) {
         const auto& node = package.spec.nodes.front();
-        OrderedJson graph;
-        graph["graph_id"] = package.spec.plugin_id + ".sdk.sample";
-        graph["version"] = 1;
-        graph["nodes"] = OrderedJson::array({
-            OrderedJson{{"id", "sample_node"},
-                        {"manifest_node_id", node.id},
-                        {"plugin_id", package.spec.plugin_id},
-                        {"plugin_version", package.spec.version}},
-        });
-        graph["edges"] = OrderedJson::array();
+        auto graph = sample_graph_for(package.spec, node);
         files.push_back(GeneratedFile{GeneratedFileKind::kSampleGraph,
                                       std::filesystem::path("samples") /
                                           "graph.json",
@@ -1360,43 +1531,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
 
     if (options.include_samples && !package.spec.payloads.empty()) {
         const auto& payload = package.spec.payloads.front();
-        OrderedJson sample = OrderedJson::object();
-        for (const auto& field : stable_fields(payload)) {
-            if (!field.default_value.empty()) {
-                const auto parsed = OrderedJson::parse(field.default_value,
-                                                       nullptr,
-                                                       false);
-                if (parsed.is_discarded()) {
-                    sample[field.id] = field.default_value;
-                } else {
-                    sample[field.id] = parsed;
-                }
-                continue;
-            }
-            switch (field.type) {
-            case contracts::PayloadValueType::kString:
-            case contracts::PayloadValueType::kArtifactRef:
-                sample[field.id] = "";
-                break;
-            case contracts::PayloadValueType::kFloat64:
-            case contracts::PayloadValueType::kInt64:
-                sample[field.id] = 0;
-                break;
-            case contracts::PayloadValueType::kBool:
-                sample[field.id] = false;
-                break;
-            case contracts::PayloadValueType::kJson:
-                sample[field.id] = OrderedJson::object();
-                break;
-            case contracts::PayloadValueType::kArrayFloat64:
-            case contracts::PayloadValueType::kTensorFloat64:
-                sample[field.id] = OrderedJson::array();
-                break;
-            case contracts::PayloadValueType::kUnknown:
-                sample[field.id] = nullptr;
-                break;
-            }
-        }
+        auto sample = sample_payload_for(payload);
         files.push_back(GeneratedFile{GeneratedFileKind::kSamplePayload,
                                       std::filesystem::path("samples") /
                                           "input.json",

@@ -57,12 +57,13 @@ std::string shell_quote(const std::filesystem::path& path) {
     return "\"" + path.string() + "\"";
 }
 
-int invoke_runtime_host(const std::vector<std::string>& args,
-                        const std::filesystem::path& stdout_path,
-                        const std::filesystem::path& stderr_path) {
-    REQUIRE(std::filesystem::exists(OO_RUNTIME_HOST_PATH));
+int invoke_tool(const std::filesystem::path& executable,
+                const std::vector<std::string>& args,
+                const std::filesystem::path& stdout_path,
+                const std::filesystem::path& stderr_path) {
+    REQUIRE(std::filesystem::exists(executable));
     std::ostringstream command;
-    command << shell_quote(OO_RUNTIME_HOST_PATH);
+    command << shell_quote(executable);
     for (const auto& arg : args) command << " " << shell_quote(arg);
     command << " > " << shell_quote(stdout_path)
             << " 2> " << shell_quote(stderr_path);
@@ -76,6 +77,12 @@ int invoke_runtime_host(const std::vector<std::string>& args,
     write_text(script_path, command.str() + "\n");
     return std::system(("sh " + shell_quote(script_path)).c_str());
 #endif
+}
+
+int invoke_runtime_host(const std::vector<std::string>& args,
+                        const std::filesystem::path& stdout_path,
+                        const std::filesystem::path& stderr_path) {
+    return invoke_tool(OO_RUNTIME_HOST_PATH, args, stdout_path, stderr_path);
 }
 
 int invoke_cli(const std::vector<std::string>& args, std::string& out, std::string& err) {
@@ -684,5 +691,121 @@ TEST_CASE("openocean_runtime_host: probes an installed plugin store registry",
     REQUIRE(invoke_runtime_host({"probe", "--store", (temp.path / "missing_store").string()},
                                 missing_stdout,
                                 missing_stderr) != 0);
-    REQUIRE(read_text(missing_stderr).find("registry.json does not exist") != std::string::npos);
+    const auto missing_error = read_text(missing_stderr);
+    REQUIRE(missing_error.find("file does not exist") != std::string::npos);
+    REQUIRE(missing_error.find("registry.json") != std::string::npos);
+}
+
+TEST_CASE("openocean_runtime_host: runs installed OOB Bellhop sample through Runner",
+          "[unit][cli][runtime_host][oob][bellhop]") {
+    const std::filesystem::path bellhop_worker = OO_BELLHOP_WORKER_CANDIDATE;
+    if (!std::filesystem::is_regular_file(bellhop_worker)) {
+        SKIP("OpenOcean-Bellhop worker is not available; build OpenOceanBellhopWorker.exe to enable the OOB E2E gate.");
+    }
+
+    TempRoot temp;
+    const auto apkg_path = temp.path / "bellhop.apkg";
+    const auto store_root = temp.path / "plugin_store";
+    const auto snapshot_path = temp.path / "snapshot.json";
+    const auto report_path = temp.path / "report.html";
+
+    auto stdout_path = temp.path / "builder.stdout";
+    auto stderr_path = temp.path / "builder.stderr";
+    REQUIRE(invoke_tool(OO_PLUGIN_BUILDER_PATH,
+                        {"bellhop",
+                         "--output", apkg_path.string(),
+                         "--worker", bellhop_worker.string()},
+                        stdout_path,
+                        stderr_path) == 0);
+    REQUIRE(std::filesystem::is_directory(apkg_path));
+
+    stdout_path = temp.path / "inspect.stdout";
+    stderr_path = temp.path / "inspect.stderr";
+    REQUIRE(invoke_tool(OO_PLUGIN_BUILDER_PATH,
+                        {"inspect", apkg_path.string()},
+                        stdout_path,
+                        stderr_path) == 0);
+    REQUIRE(read_text(stdout_path).find("openocean.acoustic.bellhop2d@0.1.0") !=
+            std::string::npos);
+
+    stdout_path = temp.path / "installer.stdout";
+    stderr_path = temp.path / "installer.stderr";
+    REQUIRE(invoke_tool(OO_PLUGIN_INSTALLER_PATH,
+                        {"install", apkg_path.string(), "--store", store_root.string()},
+                        stdout_path,
+                        stderr_path) == 0);
+    REQUIRE(std::filesystem::is_regular_file(store_root / "registry.json"));
+
+    stdout_path = temp.path / "run_sample.stdout";
+    stderr_path = temp.path / "run_sample.stderr";
+    REQUIRE(invoke_runtime_host({"run-sample",
+                                 "--store", store_root.string(),
+                                 "--plugin", "openocean.acoustic.bellhop2d",
+                                 "--snapshot", snapshot_path.string(),
+                                 "--report", report_path.string(),
+                                 "--run-id", "oob-test-run"},
+                                stdout_path,
+                                stderr_path) == 0);
+    REQUIRE(read_text(stderr_path).empty());
+
+    const auto output = nlohmann::json::parse(read_text(stdout_path));
+    REQUIRE(output.at("ok").get<bool>());
+    REQUIRE(output.at("stage") == "complete");
+    REQUIRE(output.at("status") == "succeeded");
+    REQUIRE(output.at("plugin_id") == "openocean.acoustic.bellhop2d");
+    REQUIRE(output.at("plugin_version") == "0.1.0");
+    REQUIRE(std::filesystem::is_regular_file(snapshot_path));
+    REQUIRE(std::filesystem::is_regular_file(report_path));
+
+    const auto snapshot = nlohmann::json::parse(read_text(snapshot_path));
+    REQUIRE(snapshot.at("metadata").at("run_id") == "oob-test-run");
+    REQUIRE(snapshot.at("nodes").size() == 1);
+    const auto& node = snapshot.at("nodes").at(0);
+    REQUIRE(node.at("node_id") == "sample_node");
+    REQUIRE(node.at("completed").get<bool>());
+    REQUIRE_FALSE(node.at("failed").get<bool>());
+    REQUIRE(node.at("plugin_id") == "openocean.acoustic.bellhop2d");
+    const auto& attributes = node.at("attributes");
+    REQUIRE(attributes.at("process.worker.plugin_id") == "openocean.acoustic.bellhop2d");
+    REQUIRE(attributes.at("process.worker.plugin_version") == "0.1.0");
+    REQUIRE(attributes.at("process.worker.abi_version") == "openocean.process.abi.v1");
+    REQUIRE(attributes.at("process.worker.protocol") == "openocean.process_worker.v2");
+    REQUIRE(attributes.at("process.worker.executable_digest").get<std::string>().find("xxh256:") == 0);
+    REQUIRE(attributes.at("stable_abi.version") == "openocean.stable_abi.v1");
+    REQUIRE(attributes.at("stable_abi.encoding") == "openocean.stable_payload.v1");
+    REQUIRE(attributes.at("stable_abi.schema_id") == "openocean.bellhop2d.run_request.v1");
+    REQUIRE(attributes.at("package.digest").get<std::string>().find("xxh256:") == 0);
+
+    const auto html = read_text(report_path);
+    REQUIRE(html.find("OpenOcean RunSnapshot Report") != std::string::npos);
+    REQUIRE(html.find("sample_node") != std::string::npos);
+    REQUIRE(html.find("openocean.acoustic.bellhop2d") != std::string::npos);
+
+    stdout_path = temp.path / "missing_store.stdout";
+    stderr_path = temp.path / "missing_store.stderr";
+    REQUIRE(invoke_runtime_host({"run-sample",
+                                 "--store", (temp.path / "missing_store").string(),
+                                 "--plugin", "openocean.acoustic.bellhop2d",
+                                 "--snapshot", (temp.path / "missing_snapshot.json").string()},
+                                stdout_path,
+                                stderr_path) != 0);
+    auto failure = nlohmann::json::parse(read_text(stdout_path));
+    REQUIRE_FALSE(failure.at("ok").get<bool>());
+    REQUIRE(failure.at("status").at("code") == "FileNotFound");
+
+    const auto empty_store = temp.path / "empty_store";
+    REQUIRE(std::filesystem::create_directories(empty_store));
+    write_text(empty_store / "registry.json",
+               R"({"format":"openocean.plugin_store.v1","packages":[]})");
+    stdout_path = temp.path / "missing_plugin.stdout";
+    stderr_path = temp.path / "missing_plugin.stderr";
+    REQUIRE(invoke_runtime_host({"run-sample",
+                                 "--store", empty_store.string(),
+                                 "--plugin", "openocean.acoustic.bellhop2d",
+                                 "--snapshot", (temp.path / "missing_plugin_snapshot.json").string()},
+                                stdout_path,
+                                stderr_path) != 0);
+    failure = nlohmann::json::parse(read_text(stdout_path));
+    REQUIRE_FALSE(failure.at("ok").get<bool>());
+    REQUIRE(failure.at("status").at("code") == "PluginNotFound");
 }

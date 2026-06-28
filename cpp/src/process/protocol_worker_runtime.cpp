@@ -131,6 +131,9 @@ using Json = nlohmann::json;
         return binding.target_pin_id == input.pin_id;
     });
     if (binding_it == bindings.end()) {
+        if (default_it != options.default_inputs_by_node_id.end()) {
+            return Result<ProtocolWorkerPayload>::Ok(default_it->second);
+        }
         return Result<ProtocolWorkerPayload>::Error(protocol_error(
             ErrorCode::kMissingDependency,
             "protocol worker input has no upstream data binding",
@@ -247,6 +250,9 @@ std::map<std::string, std::string> protocol_worker_snapshot_attributes(
     const ProcessRunResult& result,
     bool pooled) {
     auto attributes = process_pool_snapshot_attributes(spec.pool_key, result);
+    for (const auto& [key, value] : spec.snapshot_attributes) {
+        if (!key.empty()) attributes[key] = value;
+    }
     attributes["process.pool.enabled"] = pooled ? "true" : "false";
     attributes["process.worker.protocol"] = spec.pool_key.protocol_version;
     attributes["process.worker.cache_identity"] = spec.pool_key.cache_identity;

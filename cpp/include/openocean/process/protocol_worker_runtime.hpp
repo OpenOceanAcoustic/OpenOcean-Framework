@@ -29,6 +29,7 @@ struct ProtocolWorkerRuntimeSpec {
     ProcessWorkerSpec worker;
     std::string input_pin_id = std::string(kProtocolWorkerInputPinId);
     std::string output_pin_id = std::string(kProtocolWorkerOutputPinId);
+    std::map<std::string, std::string> snapshot_attributes;
     bool use_pool = true;
 };
 
