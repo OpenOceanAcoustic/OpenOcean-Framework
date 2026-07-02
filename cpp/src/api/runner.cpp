@@ -1,8 +1,10 @@
 #include "openocean/api/runner.hpp"
 
 #include "openocean/cache/cache_store.hpp"
+#include "openocean/compiler/execution_plan_validator.hpp"
 #include "openocean/diagnostics/severity.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/provenance/run_snapshot_comparator.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -35,6 +37,29 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
     target.insert(target.end(),
                   std::make_move_iterator(source.begin()),
                   std::make_move_iterator(source.end()));
+}
+
+[[nodiscard]] std::vector<diagnostics::Diagnostic> validate_snapshot_consistency(
+    const RunnerRequest& request,
+    const compiler::ExecutionPlan& plan,
+    const runtime::ExecutionResult& execution) {
+    std::vector<diagnostics::Diagnostic> diagnostics;
+    if (request.snapshot_path.empty()) return diagnostics;
+
+    provenance::ProvenanceWriter writer;
+    auto read = writer.read_json(request.snapshot_path);
+    if (read.is_error()) {
+        const auto status = read.status();
+        diagnostics.push_back(runner_error("OO-RUNNER-SNAPSHOT-001",
+                                           status.message(),
+                                           "snapshot_path",
+                                           "Write and read back a valid RunSnapshot before reporting success."));
+        return diagnostics;
+    }
+    diagnostics = provenance::validate_run_snapshot_consistency(plan,
+                                                                execution,
+                                                                std::move(read).value());
+    return diagnostics;
 }
 
 [[nodiscard]] bool has_plan_node(const compiler::ExecutionPlan& plan,
@@ -215,6 +240,10 @@ RunnerResult Runner::compile(const RunnerRequest& request) const {
     auto compile_result = compiler_.compile(request.graph, request.compile_options);
     result.plan = std::move(compile_result.plan);
     result.diagnostics = std::move(compile_result.diagnostics);
+    if (result.plan.has_value()) {
+        append_diagnostics(result.diagnostics,
+                           compiler::validate_execution_plan(*result.plan));
+    }
     result.status = result.plan.has_value() &&
                             std::none_of(result.diagnostics.begin(),
                                          result.diagnostics.end(),
@@ -283,6 +312,18 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     if (!request.snapshot_path.empty() && result.snapshot_status.is_error()) {
         result.stage = RunnerStage::kSnapshot;
         result.status = RunnerStatus::kSnapshotFailed;
+        return result;
+    }
+    auto snapshot_diagnostics = validate_snapshot_consistency(request,
+                                                              *result.plan,
+                                                              result.execution);
+    if (!snapshot_diagnostics.empty()) {
+        result.stage = RunnerStage::kSnapshot;
+        result.status = RunnerStatus::kSnapshotFailed;
+        result.snapshot_status = Status::Error(
+            ErrorCode::kInternal,
+            "RunSnapshot consistency validation failed");
+        append_diagnostics(result.diagnostics, std::move(snapshot_diagnostics));
         return result;
     }
 

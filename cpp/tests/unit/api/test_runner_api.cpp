@@ -400,6 +400,33 @@ TEST_CASE("Runner API: compile failure does not execute Runtime",
     REQUIRE_FALSE(executed);
 }
 
+TEST_CASE("Runner API: plan validation failure stops before Runtime",
+          "[unit][runner][core][defensive]") {
+    Runner runner;
+    bool executed = false;
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("ExampleLiteralPair",
+                                       [&](const compiler::PlanNode&, runtime::RunContext&) {
+        executed = true;
+    }));
+    REQUIRE(registry.register_executor("ExampleAdder",
+                                       [&](const compiler::PlanNode&, runtime::RunContext&) {
+        executed = true;
+    }));
+
+    auto request = arithmetic_request(&registry);
+    request.run_id = "run-plan-validation";
+    request.graph.nodes[0].plugin_id.clear();
+
+    const auto result = runner.run(request);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.stage == RunnerStage::kCompile);
+    REQUIRE(result.status == RunnerStatus::kCompileFailed);
+    REQUIRE(has_code(result.diagnostics, "OO-PLAN-VALIDATION-015"));
+    REQUIRE_FALSE(executed);
+}
+
 TEST_CASE("Runner API: run executes arithmetic payload graph end-to-end",
           "[unit][runner][m17]") {
     Runner runner;

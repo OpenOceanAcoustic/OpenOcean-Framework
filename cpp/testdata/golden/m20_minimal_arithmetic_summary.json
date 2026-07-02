@@ -25,8 +25,8 @@
       "node_id": "literal_pair",
       "plugin_id": "openocean.e2e.example",
       "skipped_by_cache": false,
-      "version_lock.abi_version": "",
-      "version_lock.plugin_version": ""
+      "version_lock.abi_version": "m19",
+      "version_lock.plugin_version": "1.0.0"
     }
   ],
   "snapshot_attribute_count": 32,

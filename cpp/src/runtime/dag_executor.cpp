@@ -368,6 +368,39 @@ void append_resume_checkpoint_attributes(const RunContext& ctx,
     snapshot.attributes["resume.pending_nodes"] = join_sorted_node_ids(checkpoint->pending_nodes);
 }
 
+void append_plan_node_lifecycle_facts(const compiler::ExecutionPlan& plan,
+                                      const ExecutionResult& result,
+                                      provenance::RunSnapshot& snapshot) {
+    for (const auto& node : plan.nodes) {
+        auto& record = node_record_for_plan_node(plan, node.node_id, snapshot);
+        if (record.completed || record.failed || record.cancelled ||
+            record.skipped_by_cache || record.skipped_by_resume) {
+            if (record.failed) {
+                record.attributes["lifecycle.state"] = "failed";
+            } else if (record.cancelled) {
+                record.attributes["lifecycle.state"] = "cancelled";
+            } else if (record.skipped_by_resume) {
+                record.attributes["lifecycle.state"] = "skipped_by_resume";
+            } else if (record.skipped_by_cache) {
+                record.attributes["lifecycle.state"] = "skipped_by_cache";
+            } else {
+                record.attributes["lifecycle.state"] = "succeeded";
+            }
+            continue;
+        }
+
+        if (result.paused > 0) {
+            record.attributes["lifecycle.state"] = "pending_after_pause";
+        } else if (result.cancelled > 0) {
+            record.attributes["lifecycle.state"] = "pending_after_cancel";
+        } else if (result.failed > 0) {
+            record.attributes["lifecycle.state"] = "blocked_after_failure";
+        } else {
+            record.attributes["lifecycle.state"] = "not_started";
+        }
+    }
+}
+
 void emit_snapshot_write_diagnostic(RunContext& ctx, const Status& status) {
     if (status.ok()) return;
     diagnostics::Diagnostic diagnostic;
@@ -428,6 +461,7 @@ public:
         append_runtime_payload_digests(plan_, ctx_, snapshot);
         append_pause_checkpoint_attributes(plan_, ctx_, result, snapshot);
         append_resume_checkpoint_attributes(ctx_, result, snapshot);
+        append_plan_node_lifecycle_facts(plan_, result, snapshot);
 
         provenance::ProvenanceWriter writer;
         auto status = writer.write_json(snapshot, ctx_.run_snapshot_path());

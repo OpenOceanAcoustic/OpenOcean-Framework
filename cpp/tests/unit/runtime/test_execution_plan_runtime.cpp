@@ -1031,6 +1031,12 @@ TEST_CASE("DAGExecutor: cooperative pause writes checkpoint attributes to RunSna
     REQUIRE(snapshot.attributes.at("checkpoint.pending_count") == "1");
     REQUIRE(snapshot.attributes.at("checkpoint.completed_nodes") == "manual_source");
     REQUIRE(snapshot.attributes.at("checkpoint.pending_nodes") == "result_writer");
+    REQUIRE(snapshot.nodes.size() == plan.nodes.size());
+    const auto pending = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const auto& node) {
+        return node.node_id == "result_writer";
+    });
+    REQUIRE(pending != snapshot.nodes.end());
+    REQUIRE(pending->attributes.at("lifecycle.state") == "pending_after_pause");
 }
 
 TEST_CASE("DAGExecutor: RunSnapshot includes control attributes from ExecutionPlan",
