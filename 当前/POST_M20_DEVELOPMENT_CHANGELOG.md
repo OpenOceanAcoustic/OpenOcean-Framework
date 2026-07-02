@@ -79,7 +79,14 @@ M20 closed framework gate
   -> Application Facade v1
   -> Headless Application Host v1
   -> Core Engine Closure Gate v1
+  -> SDK Developer Log v1
   -> M20+N acoustic domain plugins later
 ```
+
+## 2026-07-03 Addendum
+
+| Date | Entry | Status | Fact |
+| --- | --- | --- | --- |
+| 2026-07-03 | [SDK Developer Log v1](后M20开发日志/2026-07-03_SDK_Developer_Log_v1.md) | Implemented, targeted-tested | SDK `interface_bind().sdk_log(...)`, `.apkg package.json.sdk_log`, plugin store registry `sdk_log`, Bellhop SDK package developer log template |
 
 SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作为 context lifecycle 基础设施切片处理，不应把它混入水声算法开发。
