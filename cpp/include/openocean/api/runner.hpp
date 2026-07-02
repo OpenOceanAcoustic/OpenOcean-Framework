@@ -8,8 +8,10 @@
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/runtime/run_control.hpp"
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -46,6 +48,7 @@ struct RunnerRequest {
     const runtime::NodeExecutorRegistry* node_executors = nullptr;
     const runtime::ContractAdapterExecutorRegistry* adapter_executors = nullptr;
     const runtime::ControlRuntimeOptions* control_options = nullptr;
+    std::shared_ptr<runtime::RunControl> run_control;
     runtime::RunContext::EventSink event_sink;
 };
 

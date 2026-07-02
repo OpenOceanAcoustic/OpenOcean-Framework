@@ -263,6 +263,7 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     executor.set_control_runtime_options(request.control_options);
 
     runtime::RunContext context(request.run_id, request.workflow_name);
+    if (request.run_control) context.set_external_control(request.run_control);
     if (request.event_sink) context.set_event_sink(request.event_sink);
     if (cache_store != nullptr) context.set_cache_store(cache_store.get());
     if (!request.snapshot_path.empty()) context.set_run_snapshot_path(request.snapshot_path);

@@ -28,6 +28,7 @@
 #include "openocean/resource/resource_manager.hpp"
 #include "openocean/runtime/task.hpp"
 #include "openocean/runtime/execution_event.hpp"
+#include "openocean/runtime/run_control.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -197,17 +198,21 @@ public:
     // -------------------------------------------------------------------------
 
     [[nodiscard]] concurrency::CancellationToken cancellation_token() const noexcept {
+        if (external_control_) return external_control_->cancellation_token();
         return cancel_source_.token();
     }
+    void set_external_control(std::shared_ptr<RunControl> control) noexcept;
     void request_cancel() noexcept;
 
     [[nodiscard]] concurrency::PauseToken pause_token() const noexcept {
+        if (external_control_) return external_control_->pause_token();
         return pause_source_.token();
     }
     void request_pause(std::string reason = {});
     void request_resume() noexcept;
     [[nodiscard]] bool pause_requested() const noexcept;
     [[nodiscard]] bool resume_requested() const noexcept {
+        if (external_control_) return external_control_->resume_requested();
         return pause_source_.is_resume_requested();
     }
     [[nodiscard]] std::string pause_reason() const;
@@ -249,6 +254,7 @@ private:
     // 取消控制
     concurrency::CancellationTokenSource cancel_source_;
     concurrency::PauseTokenSource pause_source_;
+    std::shared_ptr<RunControl> external_control_;
     std::atomic<RunLifecycleState> lifecycle_state_{RunLifecycleState::kRunning};
     mutable std::mutex resume_mutex_;
     std::optional<ResumeCheckpoint> resume_checkpoint_;

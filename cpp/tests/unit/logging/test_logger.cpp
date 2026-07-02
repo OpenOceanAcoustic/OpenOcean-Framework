@@ -4,6 +4,7 @@
 #include "openocean/logging/logger.hpp"
 #include "openocean/logging/log_sink.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <filesystem>
 #include <sstream>
 #include <fstream>
 #include <thread>
@@ -159,12 +160,8 @@ TEST_CASE("ConsoleSink: 不崩溃", "[logging]") {
 }
 
 TEST_CASE("FileSink: 写入文件", "[logging]") {
-    std::string path;
-#ifdef _WIN32
-    path = "C:/Temp/oo_log_test.txt";
-#else
-    path = "/tmp/oo_log_test.txt";
-#endif
+    const auto path = (std::filesystem::temp_directory_path() /
+                       "oo_log_test.txt").string();
     {
         FileSink sink(path);
         LogEvent event;

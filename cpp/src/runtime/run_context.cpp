@@ -142,32 +142,61 @@ void RunContext::set_last_run_snapshot_status(Status status) noexcept {
     last_run_snapshot_status_ = std::move(status);
 }
 
+void RunContext::set_external_control(std::shared_ptr<RunControl> control) noexcept {
+    external_control_ = std::move(control);
+}
+
 void RunContext::request_cancel() noexcept {
+    if (external_control_) {
+        external_control_->request_cancel();
+        lifecycle_state_.store(RunLifecycleState::kCancelling, std::memory_order_release);
+        return;
+    }
     cancel_source_.cancel();
     pause_source_.request_resume();
     lifecycle_state_.store(RunLifecycleState::kCancelling, std::memory_order_release);
 }
 
 void RunContext::request_pause(std::string reason) {
+    if (external_control_) {
+        if (external_control_->cancel_requested()) return;
+        external_control_->request_pause(std::move(reason));
+        lifecycle_state_.store(RunLifecycleState::kPausing, std::memory_order_release);
+        return;
+    }
     if (cancel_source_.is_cancelled()) return;
     pause_source_.request_pause(std::move(reason));
     lifecycle_state_.store(RunLifecycleState::kPausing, std::memory_order_release);
 }
 
 void RunContext::request_resume() noexcept {
+    if (external_control_) {
+        external_control_->request_resume();
+        lifecycle_state_.store(RunLifecycleState::kResuming, std::memory_order_release);
+        return;
+    }
     pause_source_.request_resume();
     lifecycle_state_.store(RunLifecycleState::kResuming, std::memory_order_release);
 }
 
 bool RunContext::pause_requested() const noexcept {
+    if (external_control_) return external_control_->pause_requested();
     return !cancel_source_.is_cancelled() && pause_source_.is_pause_requested();
 }
 
 std::string RunContext::pause_reason() const {
+    if (external_control_) return external_control_->pause_reason();
     return pause_source_.reason();
 }
 
 void RunContext::mark_paused(std::string checkpoint_id) {
+    if (external_control_) {
+        if (!checkpoint_id.empty()) {
+            external_control_->set_checkpoint_id(std::move(checkpoint_id));
+        }
+        lifecycle_state_.store(RunLifecycleState::kPaused, std::memory_order_release);
+        return;
+    }
     if (!checkpoint_id.empty()) {
         pause_source_.set_checkpoint_id(std::move(checkpoint_id));
     }
@@ -175,6 +204,7 @@ void RunContext::mark_paused(std::string checkpoint_id) {
 }
 
 std::string RunContext::pause_checkpoint_id() const {
+    if (external_control_) return external_control_->checkpoint_id();
     return pause_source_.checkpoint_id();
 }
 

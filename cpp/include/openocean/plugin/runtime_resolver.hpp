@@ -1,0 +1,71 @@
+#pragma once
+
+#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/blueprint/graph.hpp"
+#include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/plugin/sdk.hpp"
+#include "openocean/process/protocol_worker_runtime.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace openocean::plugin {
+
+struct PluginStoreEntry {
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string abi_version;
+    std::string package_digest;
+    std::filesystem::path install_root;
+    std::uint64_t generation = 1;
+};
+
+struct RuntimeResolveOptions {
+    std::filesystem::path plugin_store_root;
+    std::string plugin_id;
+    std::string plugin_version;
+    std::filesystem::path process_root;
+    artifact::SharedArtifactStore* shared_artifacts = nullptr;
+};
+
+struct ResolvedPluginRuntime {
+    PluginStoreEntry entry;
+    ApkgPackage package;
+    process::ProtocolWorkerRuntimeSpec spec;
+};
+
+[[nodiscard]] Result<std::vector<PluginStoreEntry>> list_installed_plugins(
+    const std::filesystem::path& plugin_store_root);
+
+[[nodiscard]] Result<PluginStoreEntry> find_installed_plugin(
+    const std::filesystem::path& plugin_store_root,
+    const std::string& plugin_id,
+    const std::string& plugin_version = {});
+
+[[nodiscard]] Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
+    const RuntimeResolveOptions& options);
+
+[[nodiscard]] Result<blueprint::Graph> load_installed_sample_graph(
+    const std::filesystem::path& plugin_store_root,
+    const std::string& plugin_id,
+    const std::string& plugin_version = {});
+
+[[nodiscard]] Result<runtime::RunContext::DataPayload> load_installed_sample_payload(
+    const std::filesystem::path& plugin_store_root,
+    const std::string& plugin_id,
+    const std::string& plugin_version = {});
+
+[[nodiscard]] Status patch_graph_node_for_runtime(
+    blueprint::Graph& graph,
+    const PluginManifest& manifest,
+    const process::ProtocolWorkerRuntimeSpec& spec,
+    const std::string& fallback_node_id = "sample_node");
+
+[[nodiscard]] compiler::CompileOptions relaxed_runtime_compile_options(
+    std::string plan_id_prefix = "runtime");
+
+}  // namespace openocean::plugin

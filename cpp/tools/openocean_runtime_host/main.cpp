@@ -1,9 +1,8 @@
 #include "openocean/api/runner.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/base/status.hpp"
-#include "openocean/blueprint/graph.hpp"
 #include "openocean/diagnostics/severity.hpp"
-#include "openocean/plugin/sdk.hpp"
+#include "openocean/plugin/runtime_resolver.hpp"
 #include "openocean/process/process_pool.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
@@ -13,27 +12,20 @@
 
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <map>
 #include <optional>
-#include <sstream>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <utility>
-#include <vector>
 
 namespace {
 
 using Json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
 
-constexpr std::uintmax_t kMaxRuntimeHostJsonBytes = 32ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kSharedArtifactBudgetBytes = 512U * 1024U * 1024U;
 
 void print_usage(std::ostream& out) {
@@ -58,25 +50,6 @@ struct RunSampleOptions {
     fs::path cache_root;
     std::string run_id;
     std::string workflow_name;
-};
-
-struct RegistryEntry {
-    std::string plugin_id;
-    std::string plugin_version;
-    std::string abi_version;
-    std::string package_digest;
-    fs::path install_root;
-    std::uint64_t generation = 1;
-    Json raw = Json::object();
-};
-
-struct PackageRuntimeFacts {
-    std::string stable_abi_version;
-    std::string payload_encoding;
-    std::string interface_hash;
-    std::string interface_schema_id;
-    std::string interface_schema_version;
-    std::map<std::string, std::string> snapshot_attributes;
 };
 
 [[nodiscard]] openocean::Status host_status(openocean::ErrorCode code,
@@ -118,6 +91,7 @@ struct PackageRuntimeFacts {
     for (const auto& diagnostic : result.diagnostics) {
         diagnostics.push_back(diagnostic_json(diagnostic));
     }
+
     Json out;
     out["ok"] = result.ok();
     out["stage"] = std::string(openocean::api::to_string(result.stage));
@@ -135,6 +109,7 @@ struct PackageRuntimeFacts {
         {"all_succeeded", result.execution.all_succeeded},
         {"succeeded", result.execution.succeeded},
         {"failed", result.execution.failed},
+        {"cancelled", result.execution.cancelled},
         {"paused", result.execution.paused},
         {"skipped_by_cache", result.execution.skipped_by_cache},
         {"skipped_by_resume", result.execution.skipped_by_resume},
@@ -259,46 +234,6 @@ bool parse_run_sample_args(int argc,
     return true;
 }
 
-[[nodiscard]] openocean::Result<std::string> read_file_limited(
-    const fs::path& path,
-    std::uintmax_t max_bytes,
-    std::string field_path) {
-    std::error_code ec;
-    if (!fs::exists(path, ec) || ec) {
-        return openocean::Result<std::string>::Error(host_status(
-            openocean::ErrorCode::kFileNotFound,
-            "file does not exist: " + path.string(),
-            std::move(field_path),
-            "Pass an existing file path."));
-    }
-    if (!fs::is_regular_file(path, ec) || ec) {
-        return openocean::Result<std::string>::Error(host_status(
-            openocean::ErrorCode::kInvalidArgument,
-            "path is not a regular file: " + path.string(),
-            std::move(field_path),
-            "Pass a regular file path."));
-    }
-    const auto size = fs::file_size(path, ec);
-    if (ec || size > max_bytes) {
-        return openocean::Result<std::string>::Error(host_status(
-            openocean::ErrorCode::kResourceExhausted,
-            "file is too large to read: " + path.string(),
-            std::move(field_path),
-            "Keep runtime host JSON artifacts under the supported size limit."));
-    }
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) {
-        return openocean::Result<std::string>::Error(host_status(
-            openocean::ErrorCode::kIoError,
-            "failed to open file: " + path.string(),
-            std::move(field_path),
-            "Check file permissions."));
-    }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    return openocean::Result<std::string>::Ok(buffer.str());
-}
-
 [[nodiscard]] openocean::Status ensure_output_parent(const fs::path& path,
                                                      std::string field_path) {
     const auto parent = path.parent_path();
@@ -337,441 +272,20 @@ bool parse_run_sample_args(int argc,
     return writer.commit();
 }
 
-[[nodiscard]] openocean::Result<Json> read_registry(const fs::path& store_root) {
-    const auto registry_path = store_root / "registry.json";
-    auto text = read_file_limited(registry_path,
-                                  kMaxRuntimeHostJsonBytes,
-                                  "registry.json");
-    if (text.is_error()) return openocean::Result<Json>::Error(text.status());
-
-    const auto registry = Json::parse(text.value(), nullptr, false);
-    if (!registry.is_object() ||
-        registry.value("format", std::string{}) != "openocean.plugin_store.v1" ||
-        !registry.contains("packages") ||
-        !registry["packages"].is_array()) {
-        return openocean::Result<Json>::Error(host_status(
-            openocean::ErrorCode::kJsonSyntax,
-            "plugin store registry is invalid",
-            "registry.json",
-            "Install an .apkg with openocean_plugin_installer before probing or running."));
-    }
-    return openocean::Result<Json>::Ok(registry);
-}
-
-[[nodiscard]] openocean::Result<RegistryEntry> find_registry_entry(
-    const fs::path& store_root,
-    const std::string& plugin_id,
-    const std::string& plugin_version) {
-    auto registry = read_registry(store_root);
-    if (registry.is_error()) {
-        return openocean::Result<RegistryEntry>::Error(registry.status());
-    }
-
-    for (const auto& entry : registry.value()["packages"]) {
-        if (!entry.is_object()) continue;
-        if (entry.value("plugin_id", std::string{}) != plugin_id) continue;
-        if (!plugin_version.empty() &&
-            entry.value("plugin_version", std::string{}) != plugin_version) {
-            continue;
-        }
-
-        RegistryEntry out;
-        out.plugin_id = entry.value("plugin_id", std::string{});
-        out.plugin_version = entry.value("plugin_version", std::string{});
-        out.abi_version = entry.value("abi_version", std::string{});
-        out.package_digest = entry.value("package_digest", std::string{});
-        out.install_root = entry.value("install_root", std::string{});
-        if (out.install_root.is_relative()) out.install_root = store_root / out.install_root;
-        out.generation = entry.value("generation", std::uint64_t{1});
-        out.raw = entry;
-        return openocean::Result<RegistryEntry>::Ok(std::move(out));
-    }
-
-    return openocean::Result<RegistryEntry>::Error(host_status(
-        openocean::ErrorCode::kPluginNotFound,
-        plugin_version.empty()
-            ? "plugin is not installed: " + plugin_id
-            : "plugin is not installed: " + plugin_id + "@" + plugin_version,
-        "registry.json.packages",
-        "Build and install the plugin .apkg before running its sample."));
-}
-
-[[nodiscard]] bool path_inside_root(const fs::path& candidate, const fs::path& root) {
-    std::error_code ec;
-    const auto abs_candidate = fs::weakly_canonical(candidate, ec).lexically_normal();
-    const auto abs_root = fs::weakly_canonical(root, ec).lexically_normal();
-    auto candidate_it = abs_candidate.begin();
-    auto root_it = abs_root.begin();
-    for (; root_it != abs_root.end(); ++root_it, ++candidate_it) {
-        if (candidate_it == abs_candidate.end() || *candidate_it != *root_it) {
-            return false;
-        }
-    }
-    return true;
-}
-
-[[nodiscard]] openocean::Result<Json> find_process_stub_json(
-    const openocean::plugin::ApkgPackage& package) {
-    for (const auto& file : package.files) {
-        const auto rel = file.relative_path.generic_string();
-        if (!rel.starts_with("stubs/process/") || file.relative_path.extension() != ".json") {
-            continue;
-        }
-        const auto parsed = Json::parse(file.content, nullptr, false);
-        if (parsed.is_object() &&
-            parsed.value("target", std::string{}) == "process_worker") {
-            return openocean::Result<Json>::Ok(parsed);
-        }
-    }
-    return openocean::Result<Json>::Error(host_status(
-        openocean::ErrorCode::kFieldMissing,
-        "installed package has no process worker stub",
-        "stubs/process",
-        "Build the plugin package with process_worker executor metadata."));
-}
-
-[[nodiscard]] std::string digest_for_runtime_executable(
-    const openocean::plugin::ApkgPackage& package,
-    const fs::path& executable) {
-    const auto filename = executable.filename();
-    for (const auto& [rel, digest] : package.file_digests) {
-        const fs::path rel_path = rel;
-        if (rel_path.filename() == filename &&
-            rel_path.generic_string().starts_with("runtime/")) {
-            return digest;
-        }
-    }
-    return package.package_digest;
-}
-
-[[nodiscard]] openocean::Result<fs::path> resolve_installed_executable(
-    const fs::path& install_root,
-    const Json& stub) {
-    const fs::path declared = stub.value("executable", std::string{});
-    if (declared.empty()) {
-        return openocean::Result<fs::path>::Error(host_status(
-            openocean::ErrorCode::kFieldMissing,
-            "process worker stub is missing executable",
-            "stubs/process[].executable",
-            "Regenerate the package with an executable process worker stub."));
-    }
-
-    fs::path candidate = install_root / "runtime" / declared.filename();
-    std::error_code ec;
-    if (!fs::is_regular_file(candidate, ec) || ec) {
-        candidate = declared.is_relative() ? install_root / declared : declared;
-    }
-    if (!fs::is_regular_file(candidate, ec) || ec) {
-        return openocean::Result<fs::path>::Error(host_status(
-            openocean::ErrorCode::kFileNotFound,
-            "installed process worker executable does not exist",
-            "runtime.executable",
-            "Rebuild and reinstall the package so runtime/<worker> is present."));
-    }
-    if (!path_inside_root(candidate, install_root)) {
-        return openocean::Result<fs::path>::Error(host_status(
-            openocean::ErrorCode::kInvalidArgument,
-            "process worker executable is outside the installed package root",
-            "runtime.executable",
-            "Use a package-owned runtime executable, not an arbitrary external path."));
-    }
-    return openocean::Result<fs::path>::Ok(std::move(candidate));
-}
-
-[[nodiscard]] PackageRuntimeFacts package_runtime_facts(
-    const openocean::plugin::ApkgPackage& package,
-    const RegistryEntry& entry) {
-    PackageRuntimeFacts facts;
-    facts.snapshot_attributes["package.digest"] = entry.package_digest.empty()
-        ? package.package_digest
-        : entry.package_digest;
-
-    const auto file_it = std::find_if(package.files.begin(),
-                                      package.files.end(),
-                                      [](const auto& file) {
-                                          return file.relative_path == "package.json";
-                                      });
-    if (file_it == package.files.end()) return facts;
-
-    const auto metadata = Json::parse(file_it->content, nullptr, false);
-    if (!metadata.is_object()) return facts;
-
-    facts.stable_abi_version = metadata.value("stable_abi_version", std::string{});
-    facts.payload_encoding = metadata.value("payload_encoding", std::string{});
-    facts.snapshot_attributes["package.stable_abi_version"] = facts.stable_abi_version;
-    facts.snapshot_attributes["package.payload_encoding"] = facts.payload_encoding;
-
-    if (metadata.contains("interfaces") && metadata["interfaces"].is_array() &&
-        !metadata["interfaces"].empty() && metadata["interfaces"][0].is_object()) {
-        const auto& iface = metadata["interfaces"][0];
-        facts.interface_schema_id = iface.value("schema_id", std::string{});
-        facts.interface_schema_version = iface.value("schema_version", std::string{});
-        facts.interface_hash = iface.value("interface_hash", std::string{});
-        facts.snapshot_attributes["stable_abi.version"] = facts.stable_abi_version;
-        facts.snapshot_attributes["stable_abi.encoding"] = facts.payload_encoding;
-        facts.snapshot_attributes["stable_abi.schema_id"] = facts.interface_schema_id;
-        facts.snapshot_attributes["stable_abi.schema_version"] = facts.interface_schema_version;
-        facts.snapshot_attributes["stable_abi.interface_hash"] = facts.interface_hash;
-    }
-    return facts;
-}
-
-[[nodiscard]] openocean::Result<openocean::process::ProtocolWorkerRuntimeSpec>
-build_protocol_runtime_spec(const openocean::plugin::ApkgPackage& package,
-                            const RegistryEntry& entry,
-                            const Json& stub,
-                            const fs::path& process_root,
-                            openocean::artifact::SharedArtifactStore& artifact_store) {
-    auto executable = resolve_installed_executable(entry.install_root, stub);
-    if (executable.is_error()) {
-        return openocean::Result<openocean::process::ProtocolWorkerRuntimeSpec>::Error(
-            executable.status());
-    }
-
-    const auto node_json = stub.value("node", Json::object());
-    const auto manifest_node_id = node_json.is_object()
-        ? node_json.value("id", std::string{})
-        : std::string{};
-    if (manifest_node_id.empty()) {
-        return openocean::Result<openocean::process::ProtocolWorkerRuntimeSpec>::Error(
-            host_status(openocean::ErrorCode::kFieldMissing,
-                        "process worker stub node id is missing",
-                        "stubs/process[].node.id",
-                        "Regenerate the package with SDK node metadata."));
-    }
-
-    const auto protocol = stub.value("protocol", std::string{});
-    const auto cache_identity = stub.value("cache_identity_hint", std::string{});
-    if (protocol.empty() || cache_identity.empty()) {
-        return openocean::Result<openocean::process::ProtocolWorkerRuntimeSpec>::Error(
-            host_status(openocean::ErrorCode::kFieldMissing,
-                        "process worker stub is missing protocol or cache identity",
-                        "stubs/process[]",
-                        "Regenerate the package with SDK process worker metadata."));
-    }
-
-    const auto executable_digest = digest_for_runtime_executable(package, executable.value());
-    const std::string environment_fingerprint = "env:none";
-
-    openocean::process::ProcessPoolKey key;
-    key.plugin_id = entry.plugin_id;
-    key.plugin_version = entry.plugin_version;
-    key.abi_version = entry.abi_version;
-    key.manifest_node_id = manifest_node_id;
-    key.cache_identity = cache_identity;
-    key.executable_digest = executable_digest;
-    key.protocol_version = protocol;
-    key.environment_fingerprint = environment_fingerprint;
-    key.generation = entry.generation == 0 ? 1 : entry.generation;
-
-    openocean::process::ProcessWorkerSpec worker;
-    worker.executable = executable.value();
-    worker.pool_root = process_root;
-    worker.protocol_version = protocol;
-    worker.cache_identity = cache_identity;
-    worker.executable_digest = executable_digest;
-    worker.environment_fingerprint = environment_fingerprint;
-    worker.init_timeout = std::chrono::milliseconds{30000};
-    worker.run_timeout = std::chrono::milliseconds{120000};
-    worker.control_timeout = std::chrono::milliseconds{5000};
-    worker.max_stdout_bytes = 1024U * 1024U;
-    worker.max_stderr_bytes = 256U * 1024U;
-    worker.max_message_bytes = 4U * 1024U * 1024U;
-
-    const auto capabilities = stub.value("capabilities", Json::object());
-    if (capabilities.is_object() &&
-        capabilities.value("shared_artifacts", false)) {
-        worker.shared_artifacts = &artifact_store;
-    }
-
-    openocean::process::ProtocolWorkerRuntimeSpec spec;
-    spec.pool_key = std::move(key);
-    spec.worker = std::move(worker);
-    spec.input_pin_id = "input";
-    spec.output_pin_id = "output";
-    spec.use_pool = true;
-    spec.snapshot_attributes = package_runtime_facts(package, entry).snapshot_attributes;
-    spec.snapshot_attributes["package.install_root"] = entry.install_root.string();
-
-    auto status = openocean::process::validate_protocol_worker_runtime_spec(spec);
-    if (!status.ok()) {
-        return openocean::Result<openocean::process::ProtocolWorkerRuntimeSpec>::Error(
-            std::move(status));
-    }
-    return openocean::Result<openocean::process::ProtocolWorkerRuntimeSpec>::Ok(
-        std::move(spec));
-}
-
-[[nodiscard]] openocean::Result<openocean::blueprint::Graph> load_sample_graph(
-    const fs::path& install_root) {
-    const auto graph_path = install_root / "samples" / "graph.json";
-    auto text = read_file_limited(graph_path,
-                                  kMaxRuntimeHostJsonBytes,
-                                  "samples/graph.json");
-    if (text.is_error()) {
-        return openocean::Result<openocean::blueprint::Graph>::Error(text.status());
-    }
-
-    auto raw = Json::parse(text.value(), nullptr, false);
-    if (!raw.is_object()) {
-        return openocean::Result<openocean::blueprint::Graph>::Error(host_status(
-            openocean::ErrorCode::kJsonSyntax,
-            "sample graph JSON is invalid",
-            "samples/graph.json",
-            "Regenerate the package sample graph."));
-    }
-    if (!raw.contains("id") && raw.contains("graph_id")) {
-        raw["id"] = raw.value("graph_id", std::string{});
-    }
-    auto graph = openocean::blueprint::Graph::from_json(raw.dump());
-    return openocean::Result<openocean::blueprint::Graph>::Ok(std::move(graph));
-}
-
-[[nodiscard]] openocean::Result<openocean::runtime::RunContext::DataPayload>
-load_sample_payload(const fs::path& install_root) {
-    const auto payload_path = install_root / "samples" / "input.json";
-    auto text = read_file_limited(payload_path,
-                                  kMaxRuntimeHostJsonBytes,
-                                  "samples/input.json");
-    if (text.is_error()) {
-        return openocean::Result<openocean::runtime::RunContext::DataPayload>::Error(
-            text.status());
-    }
-    const auto parsed = Json::parse(text.value(), nullptr, false);
-    if (!parsed.is_object()) {
-        return openocean::Result<openocean::runtime::RunContext::DataPayload>::Error(
-            host_status(openocean::ErrorCode::kJsonSyntax,
-                        "sample input JSON is invalid",
-                        "samples/input.json",
-                        "Regenerate the package sample input."));
-    }
-    auto payload_text = parsed.dump();
-    return openocean::Result<openocean::runtime::RunContext::DataPayload>::Ok(
-        openocean::runtime::RunContext::DataPayload(payload_text.begin(),
-                                                    payload_text.end()));
-}
-
-[[nodiscard]] openocean::blueprint::Pin make_graph_pin(
-    std::string id,
-    openocean::blueprint::PinDirection direction,
-    std::string schema_id) {
-    openocean::blueprint::Pin pin;
-    pin.id = std::move(id);
-    pin.display_name = pin.id;
-    pin.direction = direction;
-    pin.kind = openocean::blueprint::PinKind::kData;
-    pin.schema_id = std::move(schema_id);
-    pin.contract_version = 1;
-    pin.type_id = pin.schema_id + ".payload";
-    return pin;
-}
-
-[[nodiscard]] openocean::Status patch_sample_graph(
-    openocean::blueprint::Graph& graph,
-    const openocean::plugin::PluginManifest& manifest,
-    const openocean::process::ProtocolWorkerRuntimeSpec& spec) {
-    if (graph.id.empty()) {
-        return host_status(openocean::ErrorCode::kInvalidArgument,
-                           "sample graph id is empty",
-                           "samples/graph.json.id",
-                           "Regenerate the SDK sample graph.");
-    }
-    if (graph.nodes.empty()) {
-        return host_status(openocean::ErrorCode::kInvalidArgument,
-                           "sample graph contains no nodes",
-                           "samples/graph.json.nodes",
-                           "Regenerate the SDK sample graph with one process worker node.");
-    }
-
-    const auto* manifest_node = manifest.find_node(spec.pool_key.manifest_node_id);
-    if (manifest_node == nullptr) {
-        return host_status(openocean::ErrorCode::kPluginError,
-                           "manifest node from process stub is not present in manifest",
-                           "manifest.nodes",
-                           "Regenerate the package so manifest and process stub agree.");
-    }
-
-    bool patched = false;
-    for (auto& node : graph.nodes) {
-        if (node.manifest_node_id != spec.pool_key.manifest_node_id &&
-            node.id != "sample_node") {
-            continue;
-        }
-        node.manifest_node_id = spec.pool_key.manifest_node_id;
-        node.display_name = node.display_name.empty() ? manifest_node->display_name
-                                                      : node.display_name;
-        node.plugin_id = spec.pool_key.plugin_id;
-        node.plugin_version = spec.pool_key.plugin_version;
-        node.abi_version = spec.pool_key.abi_version;
-        node.contract_version = 1;
-        node.adapter_id = openocean::process::protocol_worker_effective_cache_identity(
-            spec.pool_key);
-        node.adapter_version = spec.pool_key.protocol_version;
-        if (node.input_mode.empty()) node.input_mode = "memory";
-        if (node.streaming_mode.empty()) node.streaming_mode = "none";
-
-        if (node.inputs.empty() && !manifest_node->input_schemas.empty()) {
-            node.inputs.push_back(make_graph_pin("input",
-                                                 openocean::blueprint::PinDirection::kInput,
-                                                 manifest_node->input_schemas.front()));
-        }
-        if (!node.inputs.empty()) {
-            node.inputs.front().id = "input";
-            node.inputs.front().direction = openocean::blueprint::PinDirection::kInput;
-            node.inputs.front().kind = openocean::blueprint::PinKind::kData;
-            if (node.inputs.front().schema_id.empty() &&
-                !manifest_node->input_schemas.empty()) {
-                node.inputs.front().schema_id = manifest_node->input_schemas.front();
-            }
-            if (node.inputs.front().type_id.empty()) {
-                node.inputs.front().type_id = node.inputs.front().schema_id + ".payload";
-            }
-        }
-
-        if (node.outputs.empty() && !manifest_node->output_schemas.empty()) {
-            node.outputs.push_back(make_graph_pin("output",
-                                                  openocean::blueprint::PinDirection::kOutput,
-                                                  manifest_node->output_schemas.front()));
-        }
-        if (!node.outputs.empty()) {
-            node.outputs.front().id = "output";
-            node.outputs.front().direction = openocean::blueprint::PinDirection::kOutput;
-            node.outputs.front().kind = openocean::blueprint::PinKind::kData;
-            if (node.outputs.front().schema_id.empty() &&
-                !manifest_node->output_schemas.empty()) {
-                node.outputs.front().schema_id = manifest_node->output_schemas.front();
-            }
-            if (node.outputs.front().type_id.empty()) {
-                node.outputs.front().type_id = node.outputs.front().schema_id + ".payload";
-            }
-        }
-        patched = true;
-    }
-
-    if (!patched) {
-        return host_status(openocean::ErrorCode::kPluginNotFound,
-                           "sample graph has no node for installed plugin",
-                           "samples/graph.json.nodes",
-                           "Regenerate the sample graph or install the matching plugin.");
-    }
-    return openocean::Status::Ok();
-}
-
-[[nodiscard]] openocean::compiler::CompileOptions sample_compile_options() {
-    openocean::compiler::CompileOptions options;
-    options.require_registered_pin_types = false;
-    options.enforce_domain_order = false;
-    options.require_external_input_adapters = false;
-    options.enforce_streaming_contracts = false;
-    options.enforce_payload_contracts = false;
-    options.plan_id_prefix = "runtime-host-sample";
-    return options;
+[[nodiscard]] openocean::process::ProcessPoolPolicy runtime_host_pool_policy() {
+    openocean::process::ProcessPoolPolicy policy;
+    policy.max_workers = 1;
+    policy.lease_timeout = std::chrono::milliseconds{5000};
+    policy.idle_ttl = std::chrono::milliseconds{1000};
+    policy.max_requests_per_worker = 1;
+    policy.reset_after_run = false;
+    return policy;
 }
 
 int probe_store(const ProbeOptions& options) {
-    const auto registry = read_registry(options.store_root);
-    if (registry.is_error()) {
-        std::cerr << registry.status().message() << "\n";
+    auto entries = openocean::plugin::list_installed_plugins(options.store_root);
+    if (entries.is_error()) {
+        std::cerr << entries.status().message() << "\n";
         return 2;
     }
 
@@ -779,16 +293,15 @@ int probe_store(const ProbeOptions& options) {
     out["runtime"] = "openocean_runtime_host";
     out["version"] = openocean::library_version().to_string();
     out["store_root"] = options.store_root.string();
-    out["package_count"] = registry.value()["packages"].size();
+    out["package_count"] = entries.value().size();
     out["packages"] = Json::array();
-    for (const auto& entry : registry.value()["packages"]) {
-        if (!entry.is_object()) continue;
+    for (const auto& entry : entries.value()) {
         out["packages"].push_back(Json{
-            {"plugin_id", entry.value("plugin_id", std::string{})},
-            {"plugin_version", entry.value("plugin_version", std::string{})},
-            {"abi_version", entry.value("abi_version", std::string{})},
-            {"package_digest", entry.value("package_digest", std::string{})},
-            {"install_root", entry.value("install_root", std::string{})},
+            {"plugin_id", entry.plugin_id},
+            {"plugin_version", entry.plugin_version},
+            {"abi_version", entry.abi_version},
+            {"package_digest", entry.package_digest},
+            {"install_root", entry.install_root.string()},
         });
     }
     std::cout << out.dump() << "\n";
@@ -796,29 +309,6 @@ int probe_store(const ProbeOptions& options) {
 }
 
 int run_sample(const RunSampleOptions& options) {
-    auto entry = find_registry_entry(options.store_root,
-                                     options.plugin_id,
-                                     options.plugin_version);
-    if (entry.is_error()) return emit_failure(entry.status(), 2, &options);
-
-    auto package = openocean::plugin::inspect_apkg_package(entry.value().install_root);
-    if (package.is_error()) return emit_failure(package.status(), 2, &options);
-
-    if (package.value().manifest.plugin_id != entry.value().plugin_id ||
-        package.value().manifest.version != entry.value().plugin_version ||
-        package.value().manifest.abi_version != entry.value().abi_version) {
-        return emit_failure(host_status(
-                                openocean::ErrorCode::kPluginVersionMismatch,
-                                "registry facts do not match installed package manifest",
-                                "registry.json.packages",
-                                "Reinstall the package into a clean plugin store."),
-                            2,
-                            &options);
-    }
-
-    auto stub = find_process_stub_json(package.value());
-    if (stub.is_error()) return emit_failure(stub.status(), 2, &options);
-
     const auto snapshot_parent = options.snapshot_path.parent_path().empty()
         ? fs::current_path()
         : options.snapshot_path.parent_path();
@@ -833,45 +323,42 @@ int run_sample(const RunSampleOptions& options) {
     budget.max_total_bytes = kSharedArtifactBudgetBytes;
     budget.max_run_bytes = kSharedArtifactBudgetBytes;
     budget.max_node_bytes = kSharedArtifactBudgetBytes;
-    openocean::artifact::SharedArtifactStore artifact_store(budget,
-                                                            entry.value().generation == 0
-                                                                ? 1
-                                                                : entry.value().generation);
+    openocean::artifact::SharedArtifactStore artifact_store(budget, 1);
+    openocean::process::ProcessPoolManager pool(runtime_host_pool_policy());
 
-    openocean::process::ProcessPoolPolicy policy;
-    policy.max_workers = 1;
-    policy.lease_timeout = std::chrono::milliseconds{5000};
-    policy.idle_ttl = std::chrono::milliseconds{1000};
-    policy.max_requests_per_worker = 1;
-    policy.reset_after_run = false;
-    openocean::process::ProcessPoolManager pool(policy);
+    openocean::plugin::RuntimeResolveOptions resolve_options;
+    resolve_options.plugin_store_root = options.store_root;
+    resolve_options.plugin_id = options.plugin_id;
+    resolve_options.plugin_version = options.plugin_version;
+    resolve_options.process_root = snapshot_parent / ".openocean_runtime_host_process_pool";
+    resolve_options.shared_artifacts = &artifact_store;
+    auto resolved = openocean::plugin::resolve_process_worker_runtime(resolve_options);
+    if (resolved.is_error()) return emit_failure(resolved.status(), 2, &options);
 
-    const auto process_root = snapshot_parent / ".openocean_runtime_host_process_pool";
-    auto spec = build_protocol_runtime_spec(package.value(),
-                                            entry.value(),
-                                            stub.value(),
-                                            process_root,
-                                            artifact_store);
-    if (spec.is_error()) return emit_failure(spec.status(), 2, &options);
-
-    auto graph = load_sample_graph(entry.value().install_root);
+    auto graph = openocean::plugin::load_installed_sample_graph(options.store_root,
+                                                               options.plugin_id,
+                                                               options.plugin_version);
     if (graph.is_error()) return emit_failure(graph.status(), 2, &options);
 
-    auto patch_status = patch_sample_graph(graph.value(),
-                                           package.value().manifest,
-                                           spec.value());
-    if (!patch_status.ok()) return emit_failure(patch_status, 2, &options);
+    auto patch = openocean::plugin::patch_graph_node_for_runtime(graph.value(),
+                                                                 resolved.value().package.manifest,
+                                                                 resolved.value().spec);
+    if (!patch.ok()) return emit_failure(patch, 2, &options);
 
-    auto payload = load_sample_payload(entry.value().install_root);
+    auto payload = openocean::plugin::load_installed_sample_payload(options.store_root,
+                                                                   options.plugin_id,
+                                                                   options.plugin_version);
     if (payload.is_error()) return emit_failure(payload.status(), 2, &options);
 
     openocean::runtime::NodeExecutorRegistry executors;
     openocean::process::ProtocolWorkerRuntimeOptions runtime_options;
     runtime_options.pool_manager = &pool;
     runtime_options.require_cache_identity = true;
-    runtime_options.default_manifest_node_id = spec.value().pool_key.manifest_node_id;
-    runtime_options.specs_by_manifest_node_id.emplace(spec.value().pool_key.manifest_node_id,
-                                                      spec.value());
+    runtime_options.default_manifest_node_id = resolved.value().spec.pool_key.manifest_node_id;
+    runtime_options.specs_by_manifest_node_id.emplace(
+        resolved.value().spec.pool_key.manifest_node_id,
+        resolved.value().spec);
+    runtime_options.specs_by_node_id.emplace("sample_node", resolved.value().spec);
     runtime_options.default_inputs_by_node_id.emplace("sample_node", payload.value());
 
     auto install_status = openocean::process::install_protocol_worker_node_executor(
@@ -882,7 +369,8 @@ int run_sample(const RunSampleOptions& options) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     openocean::api::RunnerRequest request;
     request.graph = std::move(graph).value();
-    request.compile_options = sample_compile_options();
+    request.compile_options =
+        openocean::plugin::relaxed_runtime_compile_options("runtime-host-sample");
     request.run_id = options.run_id.empty()
         ? "oob-bellhop-sample-" + std::to_string(stamp)
         : options.run_id;
@@ -899,10 +387,10 @@ int run_sample(const RunSampleOptions& options) {
     auto result = runner.run(request);
 
     Json out = runner_json(result);
-    out["plugin_id"] = entry.value().plugin_id;
-    out["plugin_version"] = entry.value().plugin_version;
-    out["abi_version"] = entry.value().abi_version;
-    out["package_digest"] = entry.value().package_digest;
+    out["plugin_id"] = resolved.value().entry.plugin_id;
+    out["plugin_version"] = resolved.value().entry.plugin_version;
+    out["abi_version"] = resolved.value().entry.abi_version;
+    out["package_digest"] = resolved.value().entry.package_digest;
     out["run_id"] = request.run_id;
     out["snapshot_path"] = options.snapshot_path.string();
     out["report_path"] = options.report_path.string();

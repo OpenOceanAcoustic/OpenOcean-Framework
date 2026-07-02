@@ -1,0 +1,184 @@
+#pragma once
+
+#include "openocean/api/runner.hpp"
+#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/blueprint/graph.hpp"
+#include "openocean/plugin/runtime_resolver.hpp"
+#include "openocean/plugin/sdk.hpp"
+#include "openocean/runtime/execution_event.hpp"
+#include "openocean/runtime/run_control.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace openocean::app {
+
+enum class SessionLifecycle : std::uint8_t {
+    kIdle = 0,
+    kRunning,
+    kPausing,
+    kPaused,
+    kCompleted,
+    kFailed,
+    kCancelled,
+};
+
+[[nodiscard]] std::string_view to_string(SessionLifecycle lifecycle) noexcept;
+
+struct EngineConfig {
+    std::filesystem::path workspace_root;
+    std::filesystem::path plugin_store_root;
+    std::filesystem::path cache_root;
+    std::filesystem::path snapshot_root;
+    std::filesystem::path report_root;
+    std::filesystem::path process_pool_root;
+    std::size_t shared_artifact_budget_bytes = 512U * 1024U * 1024U;
+    std::size_t max_concurrent_runs = 1;
+    std::size_t event_ring_capacity = 4096;
+};
+
+enum class GraphPatchKind : std::uint8_t {
+    kAddNode = 0,
+    kUpdateNode,
+    kRemoveNode,
+    kAddEdge,
+    kRemoveEdge,
+    kSetNodePayloadJson,
+    kSetEdgeFieldBindings,
+    kSetGraphMetadata,
+};
+
+struct GraphPatchOperation {
+    GraphPatchKind kind = GraphPatchKind::kAddNode;
+    blueprint::Node node;
+    blueprint::Edge edge;
+    blueprint::GraphMetadata metadata;
+    std::string node_id;
+    std::string edge_id;
+    std::string payload_json;
+    std::vector<contracts::FieldBinding> field_bindings;
+};
+
+struct GraphPatch {
+    std::vector<GraphPatchOperation> operations;
+};
+
+struct SessionSummary {
+    std::string session_id;
+    std::string graph_id;
+    std::uint64_t graph_revision = 0;
+    SessionLifecycle lifecycle = SessionLifecycle::kIdle;
+    std::string active_run_id;
+    std::filesystem::path last_snapshot_path;
+};
+
+struct RunOptions {
+    std::string run_id;
+    std::string workflow_name;
+    std::filesystem::path cache_root;
+    std::filesystem::path snapshot_path;
+    std::filesystem::path report_path;
+    std::filesystem::path resume_snapshot_path;
+    bool write_report = false;
+};
+
+struct RunHandle {
+    std::string session_id;
+    std::string run_id;
+};
+
+struct EngineEvent {
+    std::uint64_t sequence = 0;
+    std::string run_id;
+    std::string node_id;
+    std::string type;
+    std::string message;
+};
+
+struct EngineEvents {
+    std::vector<EngineEvent> events;
+    std::uint64_t dropped_count = 0;
+    std::uint64_t next_sequence = 1;
+};
+
+struct EngineRunStatus {
+    std::string session_id;
+    std::string run_id;
+    SessionLifecycle lifecycle = SessionLifecycle::kIdle;
+    api::RunnerStage stage = api::RunnerStage::kNone;
+    api::RunnerStatus status = api::RunnerStatus::kUnknown;
+    runtime::ExecutionResult execution;
+    std::filesystem::path snapshot_path;
+    std::filesystem::path report_path;
+    std::size_t event_count = 0;
+    std::uint64_t dropped_event_count = 0;
+    std::vector<diagnostics::Diagnostic> diagnostics;
+
+    [[nodiscard]] bool ok() const noexcept {
+        return lifecycle == SessionLifecycle::kCompleted &&
+               status == api::RunnerStatus::kSucceeded;
+    }
+};
+
+class OpenOceanEngine {
+public:
+    explicit OpenOceanEngine(EngineConfig config);
+    ~OpenOceanEngine();
+
+    OpenOceanEngine(const OpenOceanEngine&) = delete;
+    OpenOceanEngine& operator=(const OpenOceanEngine&) = delete;
+    OpenOceanEngine(OpenOceanEngine&&) = delete;
+    OpenOceanEngine& operator=(OpenOceanEngine&&) = delete;
+
+    [[nodiscard]] Result<SessionSummary> create_session(
+        std::string session_id,
+        blueprint::Graph initial_graph = {});
+    [[nodiscard]] Status close_session(const std::string& session_id);
+    [[nodiscard]] std::vector<SessionSummary> list_sessions() const;
+
+    [[nodiscard]] Status set_graph_json(const std::string& session_id,
+                                        std::string_view graph_json);
+    [[nodiscard]] Result<std::string> export_graph_json(
+        const std::string& session_id) const;
+    [[nodiscard]] Status apply_graph_patch(const std::string& session_id,
+                                           const GraphPatch& patch);
+    [[nodiscard]] api::RunnerResult validate_graph(
+        const std::string& session_id) const;
+
+    [[nodiscard]] Result<plugin::InstalledPluginPackage> install_plugin(
+        const std::filesystem::path& apkg_root);
+    [[nodiscard]] Result<std::vector<plugin::PluginStoreEntry>> list_plugins() const;
+    [[nodiscard]] Result<plugin::ApkgPackage> inspect_plugin(
+        const std::filesystem::path& apkg_root) const;
+    [[nodiscard]] Result<plugin::ResolvedPluginRuntime> resolve_plugin_runtime(
+        const std::string& plugin_id,
+        const std::string& plugin_version = {});
+
+    [[nodiscard]] Result<RunHandle> start_run(const std::string& session_id,
+                                              RunOptions options = {});
+    [[nodiscard]] Result<EngineRunStatus> run_blocking(const std::string& session_id,
+                                                       RunOptions options = {});
+    [[nodiscard]] Result<RunHandle> resume_run(const std::string& session_id,
+                                               RunOptions options = {});
+    [[nodiscard]] Status request_pause(const std::string& run_id,
+                                       std::string reason = {});
+    [[nodiscard]] Status request_cancel(const std::string& run_id);
+    [[nodiscard]] Result<EngineRunStatus> run_status(const std::string& run_id) const;
+    [[nodiscard]] Result<EngineEvents> events_since(const std::string& run_id,
+                                                    std::uint64_t sequence) const;
+    [[nodiscard]] Status build_report(const std::filesystem::path& snapshot_path,
+                                      const std::filesystem::path& report_path) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace openocean::app
