@@ -762,6 +762,30 @@ Result<plugin::ResolvedPluginRuntime> OpenOceanEngine::resolve_plugin_runtime(
     return resolved;
 }
 
+Result<InstalledSample> OpenOceanEngine::load_installed_sample(
+    const std::string& plugin_id,
+    const std::string& plugin_version) const {
+    auto graph = plugin::load_installed_sample_graph(impl_->config.plugin_store_root,
+                                                     plugin_id,
+                                                     plugin_version);
+    if (graph.is_error()) {
+        return Result<InstalledSample>::Error(graph.status());
+    }
+    auto payload = plugin::load_installed_sample_payload(impl_->config.plugin_store_root,
+                                                        plugin_id,
+                                                        plugin_version);
+    if (payload.is_error()) {
+        return Result<InstalledSample>::Error(payload.status());
+    }
+
+    InstalledSample sample;
+    sample.plugin_id = plugin_id;
+    sample.plugin_version = plugin_version;
+    sample.graph_json = graph.value().to_json();
+    sample.payload_json = std::string(payload.value().begin(), payload.value().end());
+    return Result<InstalledSample>::Ok(std::move(sample));
+}
+
 Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id,
                                              RunOptions options) {
     blueprint::Graph graph;

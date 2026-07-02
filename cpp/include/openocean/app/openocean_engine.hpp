@@ -127,6 +127,14 @@ struct EngineRunStatus {
     }
 };
 
+struct InstalledSample {
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string graph_json;
+    std::string payload_json;
+    std::string sample_node_id = "sample_node";
+};
+
 class OpenOceanEngine {
 public:
     explicit OpenOceanEngine(EngineConfig config);
@@ -160,6 +168,9 @@ public:
     [[nodiscard]] Result<plugin::ResolvedPluginRuntime> resolve_plugin_runtime(
         const std::string& plugin_id,
         const std::string& plugin_version = {});
+    [[nodiscard]] Result<InstalledSample> load_installed_sample(
+        const std::string& plugin_id,
+        const std::string& plugin_version = {}) const;
 
     [[nodiscard]] Result<RunHandle> start_run(const std::string& session_id,
                                               RunOptions options = {});

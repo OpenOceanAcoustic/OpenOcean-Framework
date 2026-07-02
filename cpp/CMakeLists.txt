@@ -193,6 +193,15 @@ oo_apply_compiler_warnings(openocean_cli)
 oo_set_runtime_output(openocean_cli "${OO_CORE_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_cli)
 
+add_executable(openocean_app_host
+    "${OO_ROOT}/tools/openocean_app_host/main.cpp"
+)
+target_link_libraries(openocean_app_host PRIVATE openocean_core)
+target_compile_features(openocean_app_host PRIVATE cxx_std_20)
+oo_apply_compiler_warnings(openocean_app_host)
+oo_set_runtime_output(openocean_app_host "${OO_CORE_BIN_DIR}")
+oo_copy_mingw_runtime_dlls(openocean_app_host)
+
 add_executable(openocean_runtime_host
     "${OO_ROOT}/tools/openocean_runtime_host/main.cpp"
 )
@@ -324,6 +333,16 @@ if(OPENOCEAN_BUILD_TESTS)
         )
     endif()
 
+    if(TARGET test_openocean_app_host)
+        add_dependencies(test_openocean_app_host
+            openocean_app_host
+            oo_process_pool_mock_worker)
+        target_compile_definitions(test_openocean_app_host PRIVATE
+            "OO_APP_HOST_PATH=\"$<TARGET_FILE:openocean_app_host>\""
+            "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
+        )
+    endif()
+
     if(TARGET test_python_worker)
         target_compile_definitions(test_python_worker PRIVATE
             "OO_PYTHON_EXECUTABLE_PATH=\"${OO_TEST_PYTHON_EXECUTABLE}\""
@@ -405,7 +424,7 @@ endif()
 # 安装
 # -----------------------------------------------------------------------------
 include(GNUInstallDirs)
-install(TARGETS openocean_core openocean_cli openocean_runtime_host openocean_plugin_builder openocean_plugin_installer
+install(TARGETS openocean_core openocean_cli openocean_app_host openocean_runtime_host openocean_plugin_builder openocean_plugin_installer
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
