@@ -22,6 +22,8 @@ namespace {
 
 using OrderedJson = nlohmann::ordered_json;
 
+inline constexpr std::uint64_t kMaxSdkLogBytesPerRun = 16U * 1024U * 1024U;
+
 [[nodiscard]] std::string owned(std::string_view value) {
     return std::string(value);
 }
@@ -115,6 +117,12 @@ void add_error(contracts::ContractValidationResult& result,
            path_has_parent_ref(path);
 }
 
+[[nodiscard]] bool path_is_under_logs(const std::filesystem::path& path) {
+    auto it = path.begin();
+    if (it == path.end()) return false;
+    return it->generic_string() == "logs";
+}
+
 [[nodiscard]] std::string digest_text(std::string_view content) {
     hashing::HashBuilder builder;
     builder.update("openocean.sdk.file.v1");
@@ -182,6 +190,59 @@ void add_error(contracts::ContractValidationResult& result,
         {"interface_hash", wire::interface_hash_for_schema(schema)},
         {"path", rel_string(interface_file_path(schema))},
     };
+}
+
+[[nodiscard]] OrderedJson sdk_log_options_json(const SdkLogOptions& options) {
+    OrderedJson log;
+    log["enabled"] = options.enabled;
+    log["minimum_level"] = owned(to_string(options.minimum_level));
+    log["capture_stdout"] = options.capture_stdout;
+    log["capture_stderr"] = options.capture_stderr;
+    log["include_payload_summary"] = options.include_payload_summary;
+    log["include_artifact_summary"] = options.include_artifact_summary;
+    log["max_bytes_per_run"] = options.max_bytes_per_run;
+    log["relative_log_path"] = rel_string(options.relative_log_path);
+    log["attributes"] = OrderedJson::object();
+    for (const auto& [key, value] : options.attributes) {
+        log["attributes"][key] = value;
+    }
+    return log;
+}
+
+[[nodiscard]] std::string sdk_log_readme(const PluginSdkPackage& package) {
+    std::ostringstream out;
+    out << "# OpenOcean SDK developer log\n\n";
+    out << "This package declares an opt-in developer log policy for plugin "
+           "authors.\n";
+    out << "The runtime truth remains RunSnapshot, diagnostics, output "
+           "descriptors, and reports generated from snapshots.\n\n";
+    out << "- plugin_id: " << package.spec.plugin_id << "\n";
+    out << "- plugin_version: " << package.spec.version << "\n";
+    out << "- minimum_level: " << to_string(package.sdk_log.minimum_level) << "\n";
+    out << "- relative_log_path: " << rel_string(package.sdk_log.relative_log_path)
+        << "\n";
+    out << "- max_bytes_per_run: " << package.sdk_log.max_bytes_per_run << "\n";
+    out << "- capture_stdout: " << (package.sdk_log.capture_stdout ? "true" : "false")
+        << "\n";
+    out << "- capture_stderr: " << (package.sdk_log.capture_stderr ? "true" : "false")
+        << "\n\n";
+    out << "Use this log only for development inspection. Do not store the only "
+           "copy of payloads, artifacts, or reproducibility facts in logs.\n";
+    out << "Large outputs should be returned as framework-owned artifacts and "
+           "summarized in RunSnapshot.\n";
+    return out.str();
+}
+
+[[nodiscard]] std::string sdk_log_example(const PluginSdkPackage& package) {
+    std::ostringstream out;
+    out << "2026-01-01T00:00:00Z INFO plugin=" << package.spec.plugin_id
+        << " version=" << package.spec.version
+        << " node=sample_node message=\"worker initialized\"\n";
+    out << "2026-01-01T00:00:00Z DEBUG plugin=" << package.spec.plugin_id
+        << " node=sample_node message=\"payload summary: fields validated\"\n";
+    out << "2026-01-01T00:00:00Z INFO plugin=" << package.spec.plugin_id
+        << " node=sample_node message=\"output summary: artifact descriptors committed\"\n";
+    return out.str();
 }
 
 [[nodiscard]] Status write_text_file(const std::filesystem::path& path,
@@ -599,12 +660,41 @@ std::string_view to_string(GeneratedFileKind kind) noexcept {
         return "sample_graph";
     case GeneratedFileKind::kSamplePayload:
         return "sample_payload";
+    case GeneratedFileKind::kDeveloperLog:
+        return "developer_log";
     case GeneratedFileKind::kDigestJson:
         return "digest_json";
     case GeneratedFileKind::kUnknown:
         return "unknown";
     }
     return "unknown";
+}
+
+std::string_view to_string(SdkLogLevel level) noexcept {
+    switch (level) {
+    case SdkLogLevel::kTrace:
+        return "trace";
+    case SdkLogLevel::kDebug:
+        return "debug";
+    case SdkLogLevel::kInfo:
+        return "info";
+    case SdkLogLevel::kWarning:
+        return "warning";
+    case SdkLogLevel::kError:
+        return "error";
+    case SdkLogLevel::kUnknown:
+        return "unknown";
+    }
+    return "unknown";
+}
+
+SdkLogLevel sdk_log_level_from_string(std::string_view text) noexcept {
+    if (text == "trace") return SdkLogLevel::kTrace;
+    if (text == "debug") return SdkLogLevel::kDebug;
+    if (text == "info") return SdkLogLevel::kInfo;
+    if (text == "warning") return SdkLogLevel::kWarning;
+    if (text == "error") return SdkLogLevel::kError;
+    return SdkLogLevel::kUnknown;
 }
 
 bool PluginStubDescriptor::operator==(const PluginStubDescriptor& rhs) const noexcept {
@@ -627,6 +717,18 @@ bool GeneratedFile::operator==(const GeneratedFile& rhs) const noexcept {
     return kind == rhs.kind &&
            rel_string(relative_path) == rel_string(rhs.relative_path) &&
            content == rhs.content;
+}
+
+bool SdkLogOptions::operator==(const SdkLogOptions& rhs) const noexcept {
+    return enabled == rhs.enabled
+        && minimum_level == rhs.minimum_level
+        && capture_stdout == rhs.capture_stdout
+        && capture_stderr == rhs.capture_stderr
+        && include_payload_summary == rhs.include_payload_summary
+        && include_artifact_summary == rhs.include_artifact_summary
+        && max_bytes_per_run == rhs.max_bytes_per_run
+        && rel_string(relative_log_path) == rel_string(rhs.relative_log_path)
+        && attributes == rhs.attributes;
 }
 
 SdkPayloadBuilder::SdkPayloadBuilder(std::string schema_id,
@@ -860,6 +962,11 @@ InterfaceBindBuilder& InterfaceBindBuilder::shared_artifact_capability(bool enab
     return *this;
 }
 
+InterfaceBindBuilder& InterfaceBindBuilder::sdk_log(SdkLogOptions options) {
+    sdk_log_ = std::move(options);
+    return *this;
+}
+
 EditorPluginSpec InterfaceBindBuilder::build_spec() const {
     return spec_;
 }
@@ -868,7 +975,8 @@ PluginSdkPackage InterfaceBindBuilder::build_package() const {
     return build_sdk_package_from_spec(spec_,
                                        executor_kind_,
                                        command_entrypoint_,
-                                       shared_artifacts_);
+                                       shared_artifacts_,
+                                       sdk_log_);
 }
 
 contracts::ContractValidationResult validate_stub_package(
@@ -978,6 +1086,61 @@ contracts::ContractValidationResult validate_stub_package(
                       base + ".requires_shared_artifacts",
                       "Use executor_kind(process_worker) for framework-owned shared artifacts.");
         }
+    }
+    return result;
+}
+
+contracts::ContractValidationResult validate_sdk_log_options(
+    const SdkLogOptions& options) {
+    contracts::ContractValidationResult result;
+    if (options.minimum_level == SdkLogLevel::kUnknown) {
+        add_error(result,
+                  "OO-SDK-LOG-001",
+                  "SDK developer log level is unknown",
+                  "sdk_log.minimum_level",
+                  "Use trace, debug, info, warning, or error.");
+    }
+    if (options.max_bytes_per_run == 0U ||
+        options.max_bytes_per_run > kMaxSdkLogBytesPerRun) {
+        add_error(result,
+                  "OO-SDK-LOG-002",
+                  "SDK developer log byte budget is outside the allowed range",
+                  "sdk_log.max_bytes_per_run",
+                  "Use a value between 1 byte and 16 MiB per run.");
+    }
+    if (unsafe_relative_path(options.relative_log_path) ||
+        !path_is_under_logs(options.relative_log_path)) {
+        add_error(result,
+                  "OO-SDK-LOG-003",
+                  "SDK developer log path must be a safe relative path under logs/",
+                  "sdk_log.relative_log_path",
+                  "Use a package-local path such as logs/openocean_sdk.log.");
+    }
+    if (options.attributes.size() > 32U) {
+        add_error(result,
+                  "OO-SDK-LOG-004",
+                  "SDK developer log attributes exceed the v1 limit",
+                  "sdk_log.attributes",
+                  "Keep SDK log attributes small and declarative.");
+    }
+    std::size_t index = 0;
+    for (const auto& [key, value] : options.attributes) {
+        const auto base = "sdk_log.attributes[" + std::to_string(index) + "]";
+        if (key.empty() || key.size() > 64U || contains_nul(key)) {
+            add_error(result,
+                      "OO-SDK-LOG-005",
+                      "SDK developer log attribute key is invalid",
+                      base + ".key",
+                      "Use short UTF-8 keys without NUL bytes.");
+        }
+        if (value.size() > 256U || contains_nul(value)) {
+            add_error(result,
+                      "OO-SDK-LOG-006",
+                      "SDK developer log attribute value is invalid",
+                      base + ".value",
+                      "Use short UTF-8 values without NUL bytes.");
+        }
+        ++index;
     }
     return result;
 }
@@ -1364,11 +1527,14 @@ PluginSdkPackage build_sdk_package_from_spec(
     const EditorPluginSpec& spec,
     SdkExecutorKind executor_kind,
     std::string command_entrypoint,
-    bool shared_artifacts) {
+    bool shared_artifacts,
+    SdkLogOptions sdk_log) {
     PluginSdkPackage package;
     package.spec = spec;
+    package.sdk_log = std::move(sdk_log);
     package.export_result = export_editor_plugin(package.spec);
     package.stubs.validation = package.export_result.validation;
+    package.stubs.validation.merge(validate_sdk_log_options(package.sdk_log));
 
     if (executor_kind == SdkExecutorKind::kUnknown) {
         add_error(package.stubs.validation,
@@ -1538,6 +1704,16 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                       sample.dump()});
     }
 
+    if (package.sdk_log.enabled) {
+        files.push_back(GeneratedFile{GeneratedFileKind::kDeveloperLog,
+                                      std::filesystem::path("logs") / "README.md",
+                                      sdk_log_readme(package)});
+        files.push_back(GeneratedFile{GeneratedFileKind::kDeveloperLog,
+                                      std::filesystem::path("logs") /
+                                          "openocean_sdk.log.example",
+                                      sdk_log_example(package)});
+    }
+
     return files;
 }
 
@@ -1589,6 +1765,7 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
     metadata["sdk"] = "openocean.sdk.toolchain.v1";
     metadata["stable_abi_version"] = std::string(wire::kStableAbiVersion);
     metadata["payload_encoding"] = std::string(wire::kStablePayloadEncoding);
+    metadata["sdk_log"] = sdk_log_options_json(package.sdk_log);
     metadata["interfaces"] = OrderedJson::array();
     for (const auto& payload : package.export_result.payloads) {
         metadata["interfaces"].push_back(interface_package_entry(payload.schema));
@@ -1970,6 +2147,10 @@ Result<InstalledPluginPackage> install_apkg_package(
         package_metadata.contains("interfaces") && package_metadata["interfaces"].is_array()
             ? package_metadata["interfaces"]
             : OrderedJson::array();
+    registry_entry["sdk_log"] =
+        package_metadata.contains("sdk_log") && package_metadata["sdk_log"].is_object()
+            ? package_metadata["sdk_log"]
+            : sdk_log_options_json({});
     registry["packages"].push_back(std::move(registry_entry));
 
     auto status = write_text_file(registry_path, registry.dump());
@@ -2035,6 +2216,18 @@ PluginSdkPackage build_arithmetic_example_plugin_package() {
 }
 
 PluginSdkPackage build_bellhop2d_process_worker_package(std::string worker_entrypoint) {
+    SdkLogOptions log;
+    log.enabled = true;
+    log.minimum_level = SdkLogLevel::kDebug;
+    log.capture_stderr = true;
+    log.include_payload_summary = true;
+    log.include_artifact_summary = true;
+    log.max_bytes_per_run = 128U * 1024U;
+    log.attributes = {
+        {"domain", "acoustics"},
+        {"worker_protocol", "openocean.process_worker.v2"},
+    };
+
     return interface_bind("openocean.acoustic.bellhop2d",
                           "OpenOcean Bellhop 2D",
                           "0.1.0")
@@ -2046,6 +2239,7 @@ PluginSdkPackage build_bellhop2d_process_worker_package(std::string worker_entry
         .executor_kind(SdkExecutorKind::kProcessWorker)
         .command_entrypoint(std::move(worker_entrypoint))
         .shared_artifact_capability(true)
+        .sdk_log(std::move(log))
         .build_package();
 }
 

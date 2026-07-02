@@ -77,10 +77,41 @@ enum class GeneratedFileKind {
     kRuntimeBinary,
     kSampleGraph,
     kSamplePayload,
+    kDeveloperLog,
     kDigestJson,
 };
 
 [[nodiscard]] std::string_view to_string(GeneratedFileKind kind) noexcept;
+
+enum class SdkLogLevel {
+    kUnknown = 0,
+    kTrace,
+    kDebug,
+    kInfo,
+    kWarning,
+    kError,
+};
+
+[[nodiscard]] std::string_view to_string(SdkLogLevel level) noexcept;
+[[nodiscard]] SdkLogLevel sdk_log_level_from_string(std::string_view text) noexcept;
+
+struct SdkLogOptions {
+    bool enabled = false;
+    SdkLogLevel minimum_level = SdkLogLevel::kInfo;
+    bool capture_stdout = false;
+    bool capture_stderr = true;
+    bool include_payload_summary = true;
+    bool include_artifact_summary = true;
+    std::uint64_t max_bytes_per_run = 64U * 1024U;
+    std::filesystem::path relative_log_path = std::filesystem::path("logs") /
+                                              "openocean_sdk.log";
+    std::map<std::string, std::string> attributes;
+
+    [[nodiscard]] bool operator==(const SdkLogOptions& rhs) const noexcept;
+    [[nodiscard]] bool operator!=(const SdkLogOptions& rhs) const noexcept {
+        return !(*this == rhs);
+    }
+};
 
 struct PluginStubDescriptor {
     PluginStubTarget target = PluginStubTarget::kUnknown;
@@ -478,6 +509,7 @@ public:
     InterfaceBindBuilder& executor_kind(SdkExecutorKind kind);
     InterfaceBindBuilder& command_entrypoint(std::string value);
     InterfaceBindBuilder& shared_artifact_capability(bool enabled = true);
+    InterfaceBindBuilder& sdk_log(SdkLogOptions options);
 
     [[nodiscard]] EditorPluginSpec build_spec() const;
     [[nodiscard]] PluginSdkPackage build_package() const;
@@ -487,12 +519,14 @@ private:
     SdkExecutorKind executor_kind_ = SdkExecutorKind::kInProcessCpp;
     std::string command_entrypoint_ = "${OPENOCEAN_PLUGIN_EXECUTABLE}";
     bool shared_artifacts_ = false;
+    SdkLogOptions sdk_log_;
 };
 
 struct PluginSdkPackage {
     EditorPluginSpec spec;
     EditorExportResult export_result;
     PluginStubPackage stubs;
+    SdkLogOptions sdk_log;
 
     [[nodiscard]] bool ok() const noexcept {
         return export_result.ok() && stubs.ok();
@@ -530,7 +564,8 @@ struct PluginSdkPackage {
     const EditorPluginSpec& spec,
     SdkExecutorKind executor_kind = SdkExecutorKind::kInProcessCpp,
     std::string command_entrypoint = "${OPENOCEAN_PLUGIN_EXECUTABLE}",
-    bool shared_artifacts = false);
+    bool shared_artifacts = false,
+    SdkLogOptions sdk_log = {});
 [[nodiscard]] std::vector<GeneratedFile> generate_sdk_files(
     const PluginSdkPackage& package,
     const ApkgBuildOptions& options = {});

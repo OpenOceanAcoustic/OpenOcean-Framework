@@ -212,6 +212,22 @@ struct PackageRuntimeFacts {
     facts.snapshot_attributes["package.payload_encoding"] =
         metadata.value("payload_encoding", std::string{});
 
+    if (metadata.contains("sdk_log") && metadata["sdk_log"].is_object()) {
+        const auto& sdk_log = metadata["sdk_log"];
+        facts.snapshot_attributes["sdk.log.enabled"] =
+            sdk_log.value("enabled", false) ? "true" : "false";
+        facts.snapshot_attributes["sdk.log.minimum_level"] =
+            sdk_log.value("minimum_level", std::string{});
+        facts.snapshot_attributes["sdk.log.relative_log_path"] =
+            sdk_log.value("relative_log_path", std::string{});
+        facts.snapshot_attributes["sdk.log.max_bytes_per_run"] =
+            std::to_string(sdk_log.value("max_bytes_per_run", std::uint64_t{0}));
+        facts.snapshot_attributes["sdk.log.capture_stdout"] =
+            sdk_log.value("capture_stdout", false) ? "true" : "false";
+        facts.snapshot_attributes["sdk.log.capture_stderr"] =
+            sdk_log.value("capture_stderr", false) ? "true" : "false";
+    }
+
     if (metadata.contains("interfaces") && metadata["interfaces"].is_array() &&
         !metadata["interfaces"].empty() && metadata["interfaces"][0].is_object()) {
         const auto& iface = metadata["interfaces"][0];

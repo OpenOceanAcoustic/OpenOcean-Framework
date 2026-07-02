@@ -775,6 +775,10 @@ TEST_CASE("openocean_runtime_host: runs installed OOB Bellhop sample through Run
     REQUIRE(attributes.at("stable_abi.encoding") == "openocean.stable_payload.v1");
     REQUIRE(attributes.at("stable_abi.schema_id") == "openocean.bellhop2d.run_request.v1");
     REQUIRE(attributes.at("package.digest").get<std::string>().find("xxh256:") == 0);
+    REQUIRE(attributes.at("sdk.log.enabled") == "true");
+    REQUIRE(attributes.at("sdk.log.minimum_level") == "debug");
+    REQUIRE(attributes.at("sdk.log.relative_log_path") == "logs/openocean_sdk.log");
+    REQUIRE(attributes.at("sdk.log.max_bytes_per_run") == "131072");
 
     const auto html = read_text(report_path);
     REQUIRE(html.find("OpenOcean RunSnapshot Report") != std::string::npos);

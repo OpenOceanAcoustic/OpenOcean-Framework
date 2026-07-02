@@ -166,6 +166,55 @@ TEST_CASE("SDK Toolchain: interface_bind emits stable package and generated file
     REQUIRE(python->content.find("lhs: float") != std::string::npos);
 }
 
+TEST_CASE("SDK Toolchain: interface_bind can declare developer log policy",
+          "[unit][plugin][sdk][toolchain][log]") {
+    SdkLogOptions log;
+    log.enabled = true;
+    log.minimum_level = SdkLogLevel::kDebug;
+    log.capture_stdout = true;
+    log.capture_stderr = true;
+    log.include_payload_summary = true;
+    log.include_artifact_summary = true;
+    log.max_bytes_per_run = 32U * 1024U;
+    log.relative_log_path = std::filesystem::path("logs") / "developer.log";
+    log.attributes = {{"purpose", "developer_inspection"}};
+
+    auto package = interface_bind("openocean.example.sdk_log",
+                                  "SDK Log Example",
+                                  "1.0.0")
+        .payload(toolchain_payload())
+        .node(toolchain_node())
+        .executor_kind(SdkExecutorKind::kCommandExecutable)
+        .command_entrypoint("${SDK_LOG_TOOL}")
+        .sdk_log(log)
+        .build_package();
+
+    REQUIRE(package.ok());
+    REQUIRE(package.sdk_log == log);
+    REQUIRE(to_string(package.sdk_log.minimum_level) == std::string_view("debug"));
+    REQUIRE(sdk_log_level_from_string("warning") == SdkLogLevel::kWarning);
+
+    const auto files = generate_sdk_files(package);
+    REQUIRE(validate_generated_files(files).ok());
+    const auto* readme = find_file(files, "logs/README.md");
+    REQUIRE(readme != nullptr);
+    REQUIRE(readme->kind == GeneratedFileKind::kDeveloperLog);
+    REQUIRE(readme->content.find("RunSnapshot") != std::string::npos);
+    const auto* example = find_file(files, "logs/openocean_sdk.log.example");
+    REQUIRE(example != nullptr);
+    REQUIRE(example->content.find("worker initialized") != std::string::npos);
+
+    TempRoot temp;
+    auto built = build_apkg_package(package, temp.path / "sdk-log.apkg");
+    REQUIRE(built.ok());
+    const auto metadata = nlohmann::json::parse(
+        find_file(built.value().files, "package.json")->content);
+    REQUIRE(metadata.at("sdk_log").at("enabled") == true);
+    REQUIRE(metadata.at("sdk_log").at("minimum_level") == "debug");
+    REQUIRE(metadata.at("sdk_log").at("relative_log_path") == "logs/developer.log");
+    REQUIRE(metadata.at("sdk_log").at("max_bytes_per_run") == 32768);
+}
+
 TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope",
           "[unit][plugin][sdk][toolchain][typed_codec]") {
     using sdk_codec_fixture::BellhopLikeInput;
@@ -357,6 +406,8 @@ TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data 
     REQUIRE(find_file(files, "interfaces/openocean_bellhop2d_run_request_v1.json") != nullptr);
     REQUIRE(find_file(files, "runtime/OpenOceanBellhopWorker.exe") != nullptr);
     REQUIRE(find_file(files, "runtime/libwinpthread-1.dll") != nullptr);
+    REQUIRE(find_file(files, "logs/README.md") != nullptr);
+    REQUIRE(find_file(files, "logs/openocean_sdk.log.example") != nullptr);
     REQUIRE(validate_generated_files(files).ok());
     const auto* sample = find_file(files, "samples/input.json");
     REQUIRE(sample != nullptr);
@@ -397,6 +448,25 @@ TEST_CASE("SDK Toolchain: validation rejects unsafe declarations and files",
         .build_package();
     REQUIRE_FALSE(invalid_shared.ok());
     REQUIRE(has_code(invalid_shared.stubs.validation, "OO-SDK-BIND-003"));
+
+    SdkLogOptions invalid_log;
+    invalid_log.enabled = true;
+    invalid_log.minimum_level = SdkLogLevel::kUnknown;
+    invalid_log.max_bytes_per_run = 0;
+    invalid_log.relative_log_path = "../escape.log";
+    auto invalid_log_package = interface_bind("openocean.invalid.log",
+                                              "Invalid Log SDK",
+                                              "1.0.0")
+        .payload(toolchain_payload())
+        .node(toolchain_node())
+        .executor_kind(SdkExecutorKind::kCommandExecutable)
+        .command_entrypoint("${LOG_TOOL}")
+        .sdk_log(invalid_log)
+        .build_package();
+    REQUIRE_FALSE(invalid_log_package.ok());
+    REQUIRE(has_code(invalid_log_package.stubs.validation, "OO-SDK-LOG-001"));
+    REQUIRE(has_code(invalid_log_package.stubs.validation, "OO-SDK-LOG-002"));
+    REQUIRE(has_code(invalid_log_package.stubs.validation, "OO-SDK-LOG-003"));
 
     std::vector<GeneratedFile> files{
         GeneratedFile{GeneratedFileKind::kManifestJson, "../manifest.json", "{}"},
