@@ -60,6 +60,7 @@ Post-M20 changelog 覆盖：
 | 2026-06-28 | [OOB SDK E2E Feasibility Gate](后M20开发日志/2026-06-28_OOB_SDK_E2E_Feasibility_Gate.md) | Verified | SDK-built OpenOcean-Bellhop apkg passes plugin store -> runtime resolver -> Runner -> RunSnapshot/report |
 | 2026-07-02 | [Application Facade v1](后M20开发日志/2026-07-02_Application_Facade_v1.md) | Verified | C++ engine facade for session, graph patch, plugin install/resolve, run control, events, snapshot/report |
 | 2026-07-02 | [Headless Application Host v1](后M20开发日志/2026-07-02_Headless_Application_Host_v1.md) | Verified | Local scenario JSON host drives Facade without FastAPI/UI/network dependencies |
+| 2026-07-02 | [Core Engine Closure Gate v1](后M20开发日志/2026-07-02_Core_Engine_Closure_Gate_v1.md) | Verified | Core pre-runtime plan validation + RunSnapshot comparator/consistency gate; full suite 64/64 |
 
 ## Current Baseline
 
@@ -77,6 +78,7 @@ M20 closed framework gate
   -> OOB SDK E2E Feasibility Gate
   -> Application Facade v1
   -> Headless Application Host v1
+  -> Core Engine Closure Gate v1
   -> M20+N acoustic domain plugins later
 ```
 
