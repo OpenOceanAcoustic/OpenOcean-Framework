@@ -36,7 +36,11 @@ def service_config(tmp_path: Path, repo_root: Path) -> ServiceConfig:
 @pytest.fixture
 def client(service_config: ServiceConfig) -> TestClient:
     app = create_app(service_config)
-    return TestClient(app)
+    with TestClient(app) as test_client:
+        yield test_client
+    close = getattr(app.state.engine_service.adapter, "close", None)
+    if close is not None:
+        close()
 
 
 @pytest.fixture

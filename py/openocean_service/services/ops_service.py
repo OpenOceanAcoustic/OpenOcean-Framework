@@ -10,6 +10,7 @@ import fastapi
 
 from openocean_service.config import ServiceConfig
 from openocean_service.models.ops import CleanupItem
+from openocean_service.services.engine_service import EngineService
 from openocean_service.state.memory_store import FileBackedStateStore, RunRecord
 
 
@@ -30,13 +31,15 @@ class CleanupCandidate:
 
 
 class OpsService:
-    def __init__(self, config: ServiceConfig, store: FileBackedStateStore) -> None:
-        self.config = config
-        self.store = store
+    def __init__(self, engine: EngineService) -> None:
+        self.engine = engine
+        self.config: ServiceConfig = engine.config
+        self.store: FileBackedStateStore = engine.store
 
     def health(self) -> dict:
         checks = [
             self._check_app_host(),
+            self._check_interactive_app_host(),
             self._check_workspace_writable(),
             self._check_service_state_rw(),
         ]
@@ -244,6 +247,12 @@ class OpsService:
             "ok": ok,
             "message": str(self.config.app_host_path) if ok else "openocean_app_host does not exist",
         }
+
+    def _check_interactive_app_host(self) -> dict:
+        health_check = getattr(self.engine.adapter, "health_check", None)
+        if health_check is None:
+            return {"name": "interactive_app_host", "ok": True, "message": "not configured"}
+        return health_check()
 
     def _check_workspace_writable(self) -> dict:
         return self._check_writable_dir(self.config.workspace_root, "workspace")

@@ -74,6 +74,30 @@ int invoke_app_host(const std::vector<std::string>& args,
 #endif
 }
 
+int invoke_app_host_with_stdin(const std::vector<std::string>& args,
+                               const std::filesystem::path& stdin_path,
+                               const std::filesystem::path& stdout_path,
+                               const std::filesystem::path& stderr_path) {
+    const std::filesystem::path executable = OO_APP_HOST_PATH;
+    REQUIRE(std::filesystem::is_regular_file(executable));
+    std::ostringstream command;
+    command << shell_quote(executable);
+    for (const auto& arg : args) command << " " << shell_quote(arg);
+    command << " < " << shell_quote(stdin_path)
+            << " > " << shell_quote(stdout_path)
+            << " 2> " << shell_quote(stderr_path);
+
+#ifdef _WIN32
+    const auto script_path = stdout_path.string() + ".cmd";
+    write_text(script_path, "@echo off\r\n" + command.str() + "\r\nexit /b %ERRORLEVEL%\r\n");
+    return std::system(shell_quote(script_path).c_str());
+#else
+    const auto script_path = stdout_path.string() + ".sh";
+    write_text(script_path, command.str() + "\n");
+    return std::system(("sh " + shell_quote(script_path)).c_str());
+#endif
+}
+
 std::filesystem::path build_mock_bellhop_apkg(const TempRoot& temp) {
     const std::filesystem::path worker = OO_PROCESS_POOL_MOCK_WORKER_PATH;
     REQUIRE(std::filesystem::is_regular_file(worker));
@@ -90,6 +114,21 @@ nlohmann::json parse_json_file(const std::filesystem::path& path) {
     REQUIRE_FALSE(json.is_discarded());
     REQUIRE(json.is_object());
     return json;
+}
+
+std::vector<nlohmann::json> parse_ndjson_file(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    REQUIRE(file.is_open());
+    std::vector<nlohmann::json> lines;
+    std::string line;
+    while (std::getline(file, line)) {
+        if (line.empty()) continue;
+        auto json = nlohmann::json::parse(line, nullptr, false);
+        REQUIRE_FALSE(json.is_discarded());
+        REQUIRE(json.is_object());
+        lines.push_back(std::move(json));
+    }
+    return lines;
 }
 
 }  // namespace
@@ -243,6 +282,90 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
             "openocean.acoustic.bellhop2d");
     REQUIRE(read_text(report_path).find("openocean.acoustic.bellhop2d") !=
             std::string::npos);
+}
+
+TEST_CASE("openocean_app_host interactive keeps engine state across NDJSON commands",
+          "[unit][app][host][interactive]") {
+    TempRoot temp;
+    const auto workspace = temp.path / "workspace";
+    const auto store = temp.path / "store";
+    const auto apkg = build_mock_bellhop_apkg(temp);
+    const auto input_path = temp.path / "interactive.ndjson";
+    const auto stdout_path = temp.path / "interactive.stdout";
+    const auto stderr_path = temp.path / "interactive.stderr";
+
+    std::ostringstream input;
+    input << nlohmann::json{{"id", "1"}, {"command", "ping"}}.dump() << "\n";
+    input << "{not-json\n";
+    input << nlohmann::json{{"id", "2"}, {"command", "unknown_command"}}.dump() << "\n";
+    input << nlohmann::json{
+        {"id", "3"},
+        {"command", "create_session"},
+        {"session_id", "interactive.session"},
+    }.dump() << "\n";
+    input << nlohmann::json{
+        {"id", "4"},
+        {"command", "install_plugin"},
+        {"apkg", apkg.string()},
+    }.dump() << "\n";
+    input << nlohmann::json{
+        {"id", "5"},
+        {"command", "load_installed_sample"},
+        {"session_id", "interactive.session"},
+        {"plugin_id", "openocean.acoustic.bellhop2d"},
+        {"plugin_version", "0.1.0"},
+        {"node_id", "sample_node"},
+    }.dump() << "\n";
+    input << nlohmann::json{
+        {"id", "6"},
+        {"command", "export_graph_json"},
+        {"session_id", "interactive.session"},
+    }.dump() << "\n";
+    input << nlohmann::json{
+        {"id", "7"},
+        {"command", "start_run"},
+        {"session_id", "interactive.session"},
+        {"run_id", "interactive-run"},
+        {"workflow_name", "Interactive host smoke"},
+        {"snapshot", "interactive_snapshot.json"},
+        {"report", "interactive_report.html"},
+        {"write_report", true},
+    }.dump() << "\n";
+    input << nlohmann::json{
+        {"id", "8"},
+        {"command", "run_status"},
+        {"run_id", "interactive-run"},
+    }.dump() << "\n";
+    input << nlohmann::json{
+        {"id", "9"},
+        {"command", "events_since"},
+        {"run_id", "interactive-run"},
+        {"sequence", 0},
+    }.dump() << "\n";
+    input << nlohmann::json{{"id", "10"}, {"command", "shutdown"}}.dump() << "\n";
+    write_text(input_path, input.str());
+
+    REQUIRE(invoke_app_host_with_stdin({"interactive",
+                                        "--workspace", workspace.string(),
+                                        "--plugin-store", store.string()},
+                                       input_path,
+                                       stdout_path,
+                                       stderr_path) == 0);
+    REQUIRE(read_text(stderr_path).empty());
+    const auto responses = parse_ndjson_file(stdout_path);
+    REQUIRE(responses.size() == 11);
+    REQUIRE(responses.at(0).at("id") == "1");
+    REQUIRE(responses.at(0).at("ok").get<bool>());
+    REQUIRE_FALSE(responses.at(1).at("ok").get<bool>());
+    REQUIRE(responses.at(1).at("status").at("code") == "JsonSyntax");
+    REQUIRE_FALSE(responses.at(2).at("ok").get<bool>());
+    REQUIRE(responses.at(2).at("status").at("code") == "InvalidArgument");
+    REQUIRE(responses.at(6).at("result").at("graph_json").get<std::string>().find(
+                "openocean.acoustic.bellhop2d") != std::string::npos);
+    REQUIRE(responses.at(7).at("result").at("handle").at("run_id") == "interactive-run");
+    REQUIRE(responses.at(8).at("result").at("result").at("run_id") == "interactive-run");
+    REQUIRE(responses.at(9).at("result").contains("event_count"));
+    REQUIRE(responses.at(10).at("result").at("shutdown").get<bool>());
 }
 
 TEST_CASE("openocean_app_host scenario reports structured failures",

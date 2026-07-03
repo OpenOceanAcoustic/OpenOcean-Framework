@@ -21,7 +21,7 @@ router = APIRouter(prefix="/ops", tags=["ops"])
 
 
 def ops_service(service: EngineService = Depends(engine_service)) -> OpsService:
-    return OpsService(service.config, service.store)
+    return OpsService(service)
 
 
 @router.get("/health", response_model=OpsHealthResponse)

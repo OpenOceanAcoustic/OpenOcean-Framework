@@ -38,12 +38,18 @@ struct ScenarioOptions {
     fs::path output_path;
 };
 
+struct InteractiveOptions {
+    fs::path workspace_root;
+    fs::path plugin_store_root;
+};
+
 void print_usage(std::ostream& out) {
     out << "Usage:\n"
         << "  openocean_app_host --help\n"
         << "  openocean_app_host probe --workspace <dir> --plugin-store <dir>\n"
         << "  openocean_app_host scenario <scenario.json> --workspace <dir> "
-           "[--plugin-store <dir>] --out <result.json>\n";
+           "[--plugin-store <dir>] --out <result.json>\n"
+        << "  openocean_app_host interactive --workspace <dir> --plugin-store <dir>\n";
 }
 
 [[nodiscard]] openocean::Status host_status(openocean::ErrorCode code,
@@ -126,6 +132,13 @@ void print_usage(std::ostream& out) {
             {"skipped_by_resume", status.execution.skipped_by_resume},
         }},
         {"diagnostics", std::move(diagnostics)},
+    };
+}
+
+[[nodiscard]] Json run_handle_json(const openocean::app::RunHandle& handle) {
+    return Json{
+        {"session_id", handle.session_id},
+        {"run_id", handle.run_id},
     };
 }
 
@@ -244,6 +257,20 @@ void print_usage(std::ostream& out) {
     const auto& value = object.at(key);
     if (value.is_string()) return value.get<std::string>();
     return value.dump();
+}
+
+[[nodiscard]] openocean::app::RunOptions run_options_from_command(
+    const fs::path& workspace_root,
+    const Json& command) {
+    openocean::app::RunOptions options;
+    options.run_id = command.value("run_id", std::string{});
+    options.workflow_name = command.value("workflow_name", std::string{});
+    options.snapshot_path = resolve_path(workspace_root, command, "snapshot");
+    options.report_path = resolve_path(workspace_root, command, "report");
+    options.cache_root = resolve_path(workspace_root, command, "cache_root");
+    options.resume_snapshot_path = resolve_path(workspace_root, command, "resume_snapshot");
+    options.write_report = command.value("write_report", !options.report_path.empty());
+    return options;
 }
 
 [[nodiscard]] openocean::Result<openocean::app::GraphPatch> parse_graph_patch(
@@ -402,6 +429,36 @@ bool parse_scenario_args(int argc,
     return true;
 }
 
+bool parse_interactive_args(int argc,
+                            const char* const* argv,
+                            InteractiveOptions& options,
+                            std::string& error) {
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--workspace") {
+            if (i + 1 >= argc) {
+                error = "--workspace requires a value";
+                return false;
+            }
+            options.workspace_root = argv[++i];
+        } else if (arg == "--plugin-store") {
+            if (i + 1 >= argc) {
+                error = "--plugin-store requires a value";
+                return false;
+            }
+            options.plugin_store_root = argv[++i];
+        } else {
+            error = "unknown argument: " + arg;
+            return false;
+        }
+    }
+    if (options.workspace_root.empty() || options.plugin_store_root.empty()) {
+        error = "interactive requires --workspace and --plugin-store";
+        return false;
+    }
+    return true;
+}
+
 [[nodiscard]] Json session_json(const openocean::app::SessionSummary& session) {
     return Json{
         {"session_id", session.session_id},
@@ -473,6 +530,46 @@ int probe(const ProbeOptions& options) {
     return Json{{"command", std::move(command)}, {"ok", true}};
 }
 
+[[nodiscard]] Json interactive_failure(std::string id,
+                                       std::string command,
+                                       const openocean::Status& status) {
+    return Json{
+        {"id", std::move(id)},
+        {"ok", false},
+        {"command", std::move(command)},
+        {"status", status_json(status)},
+    };
+}
+
+[[nodiscard]] Json interactive_success(std::string id,
+                                       std::string command,
+                                       Json result = Json::object()) {
+    return Json{
+        {"id", std::move(id)},
+        {"ok", true},
+        {"command", std::move(command)},
+        {"result", std::move(result)},
+    };
+}
+
+[[nodiscard]] Json interactive_response(std::string id,
+                                        std::string command,
+                                        Json command_result) {
+    const auto ok = command_result.value("ok", false);
+    const auto result_command = command_result.value("command", command);
+    if (!ok) {
+        return Json{
+            {"id", std::move(id)},
+            {"ok", false},
+            {"command", result_command},
+            {"status", command_result.value("status", Json::object())},
+        };
+    }
+    command_result.erase("ok");
+    command_result.erase("command");
+    return interactive_success(std::move(id), result_command, std::move(command_result));
+}
+
 [[nodiscard]] openocean::Status command_field_missing(std::string command,
                                                       std::string field) {
     return host_status(openocean::ErrorCode::kFieldMissing,
@@ -495,6 +592,31 @@ int probe(const ProbeOptions& options) {
         return command_failure(name, command_field_missing("command", "command"));
     }
 
+    if (name == "probe") {
+        auto out = command_success(name);
+        out["host"] = "openocean_app_host";
+        out["version"] = openocean::library_version().to_string();
+        out["workspace_root"] = workspace_root.string();
+        auto plugins = engine.list_plugins();
+        out["packages"] = Json::array();
+        if (plugins.ok()) {
+            for (const auto& plugin : plugins.value()) {
+                out["packages"].push_back(plugin_entry_json(plugin));
+            }
+            out["package_count"] = plugins.value().size();
+        } else if (plugins.status().code() == openocean::ErrorCode::kFileNotFound) {
+            out["package_count"] = 0;
+            out["plugin_store_status"] = status_json(plugins.status());
+        } else {
+            return command_failure(name, plugins.status());
+        }
+        out["sessions"] = Json::array();
+        for (const auto& session : engine.list_sessions()) {
+            out["sessions"].push_back(session_json(session));
+        }
+        return out;
+    }
+
     if (name == "create_session") {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
@@ -502,6 +624,15 @@ int probe(const ProbeOptions& options) {
         if (created.is_error()) return command_failure(name, created.status());
         auto out = command_success(name);
         out["session"] = session_json(created.value());
+        return out;
+    }
+
+    if (name == "list_sessions") {
+        auto out = command_success(name);
+        out["sessions"] = Json::array();
+        for (const auto& session : engine.list_sessions()) {
+            out["sessions"].push_back(session_json(session));
+        }
         return out;
     }
 
@@ -608,19 +739,54 @@ int probe(const ProbeOptions& options) {
     if (name == "run_blocking") {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
-        openocean::app::RunOptions options;
-        options.run_id = command.value("run_id", std::string{});
-        options.workflow_name = command.value("workflow_name", std::string{});
-        options.snapshot_path = resolve_path(workspace_root, command, "snapshot");
-        options.report_path = resolve_path(workspace_root, command, "report");
-        options.cache_root = resolve_path(workspace_root, command, "cache_root");
-        options.resume_snapshot_path = resolve_path(workspace_root, command, "resume_snapshot");
-        options.write_report = command.value("write_report", !options.report_path.empty());
+        auto options = run_options_from_command(workspace_root, command);
         auto result = engine.run_blocking(session_id, std::move(options));
         if (result.is_error()) return command_failure(name, result.status());
         auto out = command_success(name);
         out["result"] = run_status_json(result.value());
         out["run_ok"] = result.value().ok();
+        return out;
+    }
+
+    if (name == "start_run") {
+        const auto session_id = command.value("session_id", std::string{});
+        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        auto options = run_options_from_command(workspace_root, command);
+        auto handle = engine.start_run(session_id, std::move(options));
+        if (handle.is_error()) return command_failure(name, handle.status());
+        auto out = command_success(name);
+        out["handle"] = run_handle_json(handle.value());
+        return out;
+    }
+
+    if (name == "resume_run") {
+        const auto session_id = command.value("session_id", std::string{});
+        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        auto options = run_options_from_command(workspace_root, command);
+        auto handle = engine.resume_run(session_id, std::move(options));
+        if (handle.is_error()) return command_failure(name, handle.status());
+        auto out = command_success(name);
+        out["handle"] = run_handle_json(handle.value());
+        return out;
+    }
+
+    if (name == "request_pause") {
+        const auto run_id = command.value("run_id", std::string{});
+        if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
+        auto status = engine.request_pause(run_id, command.value("reason", std::string{}));
+        if (!status.ok()) return command_failure(name, status);
+        auto out = command_success(name);
+        out["run_id"] = run_id;
+        return out;
+    }
+
+    if (name == "request_cancel") {
+        const auto run_id = command.value("run_id", std::string{});
+        if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
+        auto status = engine.request_cancel(run_id);
+        if (!status.ok()) return command_failure(name, status);
+        auto out = command_success(name);
+        out["run_id"] = run_id;
         return out;
     }
 
@@ -743,6 +909,96 @@ int run_scenario(const ScenarioOptions& options) {
     return result.value("ok", false) ? 0 : 2;
 }
 
+int run_interactive(const InteractiveOptions& options) {
+    openocean::app::OpenOceanEngine engine(
+        engine_config(options.workspace_root, options.plugin_store_root));
+
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (line.empty()) continue;
+        Json response;
+        if (line.size() > kMaxScenarioBytes) {
+            response = interactive_failure(
+                "",
+                "",
+                host_status(openocean::ErrorCode::kResourceExhausted,
+                            "interactive request line is too large",
+                            "stdin",
+                            "Keep each NDJSON command within the supported size limit."));
+            std::cout << response.dump() << "\n" << std::flush;
+            continue;
+        }
+
+        auto request = Json::parse(line, nullptr, false);
+        if (!request.is_object()) {
+            response = interactive_failure(
+                "",
+                "",
+                host_status(openocean::ErrorCode::kJsonSyntax,
+                            "interactive request must be a JSON object",
+                            "stdin",
+                            "Send one JSON object per line."));
+            std::cout << response.dump() << "\n" << std::flush;
+            continue;
+        }
+
+        const auto id = request.value("id", std::string{});
+        const auto command = request.value("command", std::string{});
+        if (id.empty()) {
+            response = interactive_failure(
+                "",
+                command,
+                host_status(openocean::ErrorCode::kFieldMissing,
+                            "interactive request requires id",
+                            "id",
+                            "Provide a non-empty string request id."));
+            std::cout << response.dump() << "\n" << std::flush;
+            continue;
+        }
+        if (command.empty()) {
+            response = interactive_failure(
+                id,
+                "",
+                host_status(openocean::ErrorCode::kFieldMissing,
+                            "interactive request requires command",
+                            "command",
+                            "Provide a supported host command."));
+            std::cout << response.dump() << "\n" << std::flush;
+            continue;
+        }
+
+        if (command == "ping") {
+            response = interactive_success(id,
+                                           command,
+                                           Json{{"host", "openocean_app_host"},
+                                                {"mode", "interactive"},
+                                                {"version", openocean::library_version().to_string()}});
+            std::cout << response.dump() << "\n" << std::flush;
+            continue;
+        }
+        if (command == "shutdown") {
+            response = interactive_success(id, command, Json{{"shutdown", true}});
+            std::cout << response.dump() << "\n" << std::flush;
+            return 0;
+        }
+
+        auto command_result = execute_command(engine, options.workspace_root, request);
+        if (!command_result.has_value()) {
+            response = interactive_failure(
+                id,
+                command,
+                host_status(openocean::ErrorCode::kInternal,
+                            "interactive command produced no response",
+                            "command",
+                            "Report this host bug with the command payload."));
+        } else {
+            response = interactive_response(id, command, std::move(*command_result));
+        }
+        std::cout << response.dump() << "\n" << std::flush;
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, const char* const* argv) {
@@ -777,6 +1033,17 @@ int main(int argc, const char* const* argv) {
             return 1;
         }
         return run_scenario(options);
+    }
+
+    if (command == "interactive") {
+        InteractiveOptions options;
+        std::string error;
+        if (!parse_interactive_args(argc, argv, options, error)) {
+            std::cerr << error << "\n";
+            print_usage(std::cerr);
+            return 1;
+        }
+        return run_interactive(options);
     }
 
     std::cerr << "unknown command: " << command << "\n";
