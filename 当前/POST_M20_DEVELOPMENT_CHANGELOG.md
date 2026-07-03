@@ -83,6 +83,7 @@ M20 closed framework gate
   -> FastAPI Service Adapter v1
   -> FastAPI Local Ops v2
   -> FastAPI Interactive Control v3
+  -> UI Control Plane Contract v1
   -> M20+N acoustic domain plugins later
 ```
 
@@ -94,5 +95,6 @@ M20 closed framework gate
 | 2026-07-03 | [FastAPI Service Adapter v1](后M20开发日志/2026-07-03_FastAPI_Service_Adapter_v1.md) | Verified | Local FastAPI glue layer over `openocean_app_host.exe`; no pybind/WebSocket/runtime bypass |
 | 2026-07-03 | [FastAPI Local Ops v2](后M20开发日志/2026-07-03_FastAPI_Local_Ops_v2.md) | Implemented, Python-tested | `/ops/*` local health/config/state/runs/reconcile/cleanup/logs; cleanup excludes plugin store/cache/build/user paths |
 | 2026-07-03 | [FastAPI Interactive Control v3](后M20开发日志/2026-07-03_FastAPI_Interactive_Control_v3.md) | Implemented, Python-tested, C++ targeted-tested | `openocean_app_host interactive` NDJSON bridge + FastAPI persistent adapter + run pause/cancel/resume endpoints |
+| 2026-07-03 | [UI Control Plane Contract v1](后M20开发日志/2026-07-03_UI_Control_Plane_Contract_v1.md) | Implemented, Python-tested | `/contract` + OpenAPI DTO examples + FastAPI-only UI-ready E2E contract gate |
 
 SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作为 context lifecycle 基础设施切片处理，不应把它混入水声算法开发。
