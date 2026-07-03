@@ -81,6 +81,7 @@ M20 closed framework gate
   -> Core Engine Closure Gate v1
   -> SDK Developer Log v1
   -> FastAPI Service Adapter v1
+  -> FastAPI Local Ops v2
   -> M20+N acoustic domain plugins later
 ```
 
@@ -90,5 +91,6 @@ M20 closed framework gate
 | --- | --- | --- | --- |
 | 2026-07-03 | [SDK Developer Log v1](后M20开发日志/2026-07-03_SDK_Developer_Log_v1.md) | Implemented, targeted-tested | SDK `interface_bind().sdk_log(...)`, `.apkg package.json.sdk_log`, plugin store registry `sdk_log`, Bellhop SDK package developer log template |
 | 2026-07-03 | [FastAPI Service Adapter v1](后M20开发日志/2026-07-03_FastAPI_Service_Adapter_v1.md) | Verified | Local FastAPI glue layer over `openocean_app_host.exe`; no pybind/WebSocket/runtime bypass |
+| 2026-07-03 | [FastAPI Local Ops v2](后M20开发日志/2026-07-03_FastAPI_Local_Ops_v2.md) | Implemented, Python-tested | `/ops/*` local health/config/state/runs/reconcile/cleanup/logs; cleanup excludes plugin store/cache/build/user paths |
 
 SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作为 context lifecycle 基础设施切片处理，不应把它混入水声算法开发。
