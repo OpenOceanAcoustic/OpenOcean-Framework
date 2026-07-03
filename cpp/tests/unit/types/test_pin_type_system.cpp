@@ -91,6 +91,115 @@ TEST_CASE("PinType: validation rejects malformed canonical contracts", "[unit][t
     REQUIRE(result.diagnostics[0].field_path == "id");
 }
 
+TEST_CASE("PinType: enum text conversion is stable and defensive", "[unit][types]") {
+    REQUIRE(to_string(PropagationProductType::kNone) == "none");
+    REQUIRE(to_string(PropagationProductType::kArrivalSet) == "arrival_set");
+    REQUIRE(to_string(PropagationProductType::kImpulseResponse) == "impulse_response");
+    REQUIRE(to_string(PropagationProductType::kPressureField) == "pressure_field");
+    REQUIRE(to_string(PropagationProductType::kParticleVelocityField) == "particle_velocity_field");
+    REQUIRE(to_string(PropagationProductType::kTransferFunction) == "transfer_function");
+    REQUIRE(to_string(PropagationProductType::kTransmissionLossField) == "transmission_loss_field");
+
+    REQUIRE(propagation_product_type_from_string("arrival_set") == PropagationProductType::kArrivalSet);
+    REQUIRE(propagation_product_type_from_string("impulse_response") == PropagationProductType::kImpulseResponse);
+    REQUIRE(propagation_product_type_from_string("pressure_field") == PropagationProductType::kPressureField);
+    REQUIRE(propagation_product_type_from_string("particle_velocity_field") ==
+            PropagationProductType::kParticleVelocityField);
+    REQUIRE(propagation_product_type_from_string("transfer_function") == PropagationProductType::kTransferFunction);
+    REQUIRE(propagation_product_type_from_string("transmission_loss_field") ==
+            PropagationProductType::kTransmissionLossField);
+    REQUIRE(propagation_product_type_from_string("bogus") == PropagationProductType::kNone);
+
+    REQUIRE(to_string(CoherenceMode::kUnknown) == "unknown");
+    REQUIRE(to_string(CoherenceMode::kCoherent) == "coherent");
+    REQUIRE(to_string(CoherenceMode::kIncoherent) == "incoherent");
+    REQUIRE(to_string(CoherenceMode::kStatistical) == "statistical");
+
+    REQUIRE(coherence_mode_from_string("coherent") == CoherenceMode::kCoherent);
+    REQUIRE(coherence_mode_from_string("incoherent") == CoherenceMode::kIncoherent);
+    REQUIRE(coherence_mode_from_string("statistical") == CoherenceMode::kStatistical);
+    REQUIRE(coherence_mode_from_string("bogus") == CoherenceMode::kUnknown);
+}
+
+TEST_CASE("PinType: constraints expose permissive and strict compatibility", "[unit][types]") {
+    UnitConstraint source{.unit_id = "Pa", .required = true};
+    REQUIRE(source.compatible_with(UnitConstraint{}));
+    REQUIRE(source.compatible_with(UnitConstraint{.unit_id = "Pa", .required = true}));
+    UnitConstraint any_required;
+    any_required.required = true;
+    REQUIRE(source.compatible_with(any_required));
+    REQUIRE_FALSE(UnitConstraint{}.compatible_with(UnitConstraint{.unit_id = "Pa", .required = true}));
+    REQUIRE_FALSE(source.compatible_with(UnitConstraint{.unit_id = "dB", .required = true}));
+    REQUIRE(source == UnitConstraint{.unit_id = "Pa", .required = true});
+    REQUIRE(source != UnitConstraint{.unit_id = "dB", .required = true});
+
+    SamplingConstraint empty;
+    REQUIRE(empty.empty());
+    SamplingConstraint source_sampling{.sample_rate_hz = 48000.0, .frame_size = 1024, .time_reference = "utc"};
+    REQUIRE_FALSE(source_sampling.empty());
+    REQUIRE(source_sampling.compatible_with(SamplingConstraint{}));
+    REQUIRE(source_sampling.compatible_with(
+        SamplingConstraint{.sample_rate_hz = 48000.0, .frame_size = 1024, .time_reference = "utc"}));
+    SamplingConstraint source_without_time;
+    source_without_time.sample_rate_hz = 48000.0;
+    source_without_time.frame_size = 1024;
+    REQUIRE(source_without_time.compatible_with(SamplingConstraint{.time_reference = "tai"}));
+    SamplingConstraint mismatched_rate;
+    mismatched_rate.sample_rate_hz = 96000.0;
+    REQUIRE_FALSE(source_sampling.compatible_with(mismatched_rate));
+    SamplingConstraint mismatched_frame;
+    mismatched_frame.frame_size = 2048;
+    REQUIRE_FALSE(source_sampling.compatible_with(mismatched_frame));
+    REQUIRE_FALSE(source_sampling.compatible_with(SamplingConstraint{.time_reference = "gps"}));
+    REQUIRE(source_sampling == SamplingConstraint{.sample_rate_hz = 48000.0,
+                                                  .frame_size = 1024,
+                                                  .time_reference = "utc"});
+    REQUIRE(source_sampling != SamplingConstraint{.sample_rate_hz = 96000.0,
+                                                  .frame_size = 1024,
+                                                  .time_reference = "utc"});
+}
+
+TEST_CASE("PinType: equality covers semantic fields", "[unit][types]") {
+    auto lhs = impulse_response_type();
+    auto rhs = lhs;
+    REQUIRE(lhs == rhs);
+    rhs.schema_id = "Other";
+    REQUIRE(lhs != rhs);
+    rhs = lhs;
+    rhs.contract_version = 2;
+    REQUIRE(lhs != rhs);
+    rhs = lhs;
+    rhs.required_capabilities = core::Capability::kNone;
+    REQUIRE(lhs != rhs);
+    rhs = lhs;
+    rhs.sampling.frame_size = 42;
+    REQUIRE(lhs != rhs);
+}
+
+TEST_CASE("PinType: direct compatibility reports all schema and semantic mismatches", "[unit][types]") {
+    auto source = array_timeseries_type();
+    auto target = array_timeseries_type();
+    target.schema_id = "DifferentSchema";
+    target.contract_version = 2;
+    target.required_capabilities = core::Capability::kImpulseResponse;
+    target.coherence = CoherenceMode::kIncoherent;
+    source.coherence = CoherenceMode::kCoherent;
+
+    auto result = TypeRelation::check(source, target, context());
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.diagnostics.size() == 4);
+    REQUIRE(result.diagnostics[0].code == "OO-TYPES-REL-001");
+    REQUIRE(result.diagnostics[1].code == "OO-TYPES-REL-002");
+    REQUIRE(result.diagnostics[2].code == "OO-TYPES-REL-003");
+    REQUIRE(result.diagnostics[3].code == "OO-TYPES-REL-007");
+    for (const auto& diagnostic : result.diagnostics) {
+        REQUIRE(diagnostic.node_id == "downstream");
+        REQUIRE(diagnostic.pin_id == "in");
+        REQUIRE_FALSE(diagnostic.suggestion.empty());
+    }
+}
+
 TEST_CASE("TypeRegistry: registers unique canonical pin types", "[unit][types]") {
     TypeRegistry registry;
     REQUIRE(registry.register_type(source_state_type()).ok());
@@ -100,6 +209,29 @@ TEST_CASE("TypeRegistry: registers unique canonical pin types", "[unit][types]")
     auto duplicate = registry.register_type(source_state_type());
     REQUIRE_FALSE(duplicate.ok());
     REQUIRE(duplicate.diagnostics[0].code == "OO-TYPES-REG-001");
+}
+
+TEST_CASE("TypeRegistry: rejects malformed conversion rules", "[unit][types]") {
+    TypeRegistry registry;
+    REQUIRE_FALSE(registry.register_conversion(ConversionRule{}));
+    ConversionRule missing_from;
+    missing_from.id = "missing_from";
+    missing_from.to_type_id = "target";
+    REQUIRE_FALSE(registry.register_conversion(missing_from));
+    ConversionRule ok;
+    ok.id = "ok";
+    ok.from_type_id = "source";
+    ok.to_type_id = "target";
+    REQUIRE(registry.register_conversion(ok));
+    ConversionRule duplicate;
+    duplicate.id = "duplicate";
+    duplicate.from_type_id = "source";
+    duplicate.to_type_id = "target";
+    REQUIRE_FALSE(registry.register_conversion(duplicate));
+    REQUIRE(registry.find_conversion("source", "target") != nullptr);
+    REQUIRE(registry.find_conversion("target", "source") == nullptr);
+    registry.clear();
+    REQUIRE(registry.find_conversion("source", "target") == nullptr);
 }
 
 TEST_CASE("TypeRelation: accepts identical canonical contracts", "[unit][types]") {
@@ -162,6 +294,28 @@ TEST_CASE("TypeRegistry: explicit conversion rule reports conversion node requir
     REQUIRE(result.diagnostics.size() == 1);
     REQUIRE(result.diagnostics[0].code == "OO-TYPES-REL-009");
     REQUIRE(result.diagnostics[0].suggestion.find("PressureFieldToImpulseResponse") != std::string::npos);
+}
+
+TEST_CASE("TypeRegistry: implicit conversion rule allows compatible adapter path", "[unit][types]") {
+    TypeRegistry registry;
+    REQUIRE(registry.register_type(pressure_field_type()).ok());
+    REQUIRE(registry.register_type(impulse_response_type()).ok());
+    REQUIRE(registry.register_conversion(ConversionRule{
+        .id = "implicit_pressure_to_impulse",
+        .from_type_id = "acoustics.PropagationProduct.pressure_field",
+        .to_type_id = "acoustics.PropagationProduct.impulse_response",
+        .explicit_node_required = false,
+        .conversion_node_manifest_id = "SafeImplicitAdapter",
+        .suggestion = "",
+    }));
+
+    auto result = registry.check_connection("acoustics.PropagationProduct.pressure_field",
+                                            "acoustics.PropagationProduct.impulse_response",
+                                            context());
+
+    REQUIRE(result.ok());
+    REQUIRE_FALSE(result.requires_explicit_conversion);
+    REQUIRE(result.diagnostics.empty());
 }
 
 TEST_CASE("TypeRegistry: reports unregistered type ids defensively", "[unit][types]") {

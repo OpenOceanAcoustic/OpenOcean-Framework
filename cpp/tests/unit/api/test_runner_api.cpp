@@ -10,6 +10,8 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -228,6 +230,31 @@ const provenance::NodeExecutionRecord* find_snapshot_node(
     return nullptr;
 }
 
+void write_paused_snapshot(const std::filesystem::path& path,
+                           std::string graph_id = "runner_arithmetic_graph",
+                           std::string plan_id = {},
+                           std::string node_id = "literal_pair",
+                           bool completed = true,
+                           std::map<std::string, std::string> attributes = {}) {
+    provenance::RunSnapshot snapshot;
+    snapshot.metadata.run_id = "paused-source";
+    snapshot.metadata.graph_id = std::move(graph_id);
+    snapshot.metadata.plan_id = std::move(plan_id);
+    snapshot.metadata.workflow_name = "paused-workflow";
+    snapshot.metadata.outcome = provenance::RunOutcome::kPaused;
+    snapshot.attributes = std::move(attributes);
+
+    provenance::NodeExecutionRecord node;
+    node.task_id = 1;
+    node.node_id = std::move(node_id);
+    node.completed = completed;
+    node.attributes["lifecycle.state"] = completed ? "succeeded" : "failed";
+    snapshot.nodes.push_back(std::move(node));
+
+    provenance::ProvenanceWriter writer;
+    REQUIRE(writer.write_json(snapshot, path).ok());
+}
+
 contracts::MappingOperation mapping_op(contracts::MappingOperationKind kind,
                                        std::string argument = {}) {
     contracts::MappingOperation op;
@@ -355,6 +382,54 @@ TEST_CASE("Runner API: default run request is rejected defensively", "[unit][run
     REQUIRE(has_code(result.diagnostics, "OO-RUNNER-REQUEST-001"));
     REQUIRE(has_code(result.diagnostics, "OO-RUNNER-REQUEST-002"));
     REQUIRE(has_code(result.diagnostics, "OO-RUNNER-REQUEST-003"));
+}
+
+TEST_CASE("Runner API: enum strings and type registry setter are stable",
+          "[unit][runner][m17][defensive]") {
+    REQUIRE(to_string(RunnerStage::kNone) == "none");
+    REQUIRE(to_string(RunnerStage::kRequestValidation) == "request_validation");
+    REQUIRE(to_string(RunnerStage::kCompile) == "compile");
+    REQUIRE(to_string(RunnerStage::kRuntime) == "runtime");
+    REQUIRE(to_string(RunnerStage::kSnapshot) == "snapshot");
+    REQUIRE(to_string(RunnerStage::kComplete) == "complete");
+
+    REQUIRE(to_string(RunnerStatus::kUnknown) == "unknown");
+    REQUIRE(to_string(RunnerStatus::kSucceeded) == "succeeded");
+    REQUIRE(to_string(RunnerStatus::kInvalidRequest) == "invalid_request");
+    REQUIRE(to_string(RunnerStatus::kCompileFailed) == "compile_failed");
+    REQUIRE(to_string(RunnerStatus::kRuntimeFailed) == "runtime_failed");
+    REQUIRE(to_string(RunnerStatus::kSnapshotFailed) == "snapshot_failed");
+
+    Runner runner;
+    types::TypeRegistry registry;
+    types::PinType type;
+    type.id = "runner.test.type";
+    type.schema_id = "runner.test.schema";
+    type.contract_version = 1;
+    type.role = core::DomainRole::kControl;
+    REQUIRE(registry.register_type(type).ok());
+    runner.set_type_registry(std::move(registry));
+    REQUIRE(runner.type_registry().find_type("runner.test.type") != nullptr);
+}
+
+TEST_CASE("Runner API: request validation rejects cache roots that are files",
+          "[unit][runner][m17][defensive]") {
+    Runner runner;
+    TempRoot temp;
+    auto registry = arithmetic_registry();
+    const auto cache_file = temp.path / "cache-is-file";
+    {
+        std::ofstream file(cache_file, std::ios::binary | std::ios::trunc);
+        file << "not a directory";
+    }
+    auto request = arithmetic_request(&registry, cache_file);
+
+    const auto result = runner.run(request);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.stage == RunnerStage::kRequestValidation);
+    REQUIRE(result.status == RunnerStatus::kInvalidRequest);
+    REQUIRE(has_code(result.diagnostics, "OO-RUNNER-REQUEST-004"));
 }
 
 TEST_CASE("Runner API: compile facade returns ExecutionPlan for minimal payload graph",
@@ -604,6 +679,81 @@ TEST_CASE("Runner API: resume rejects non-paused snapshots defensively",
     REQUIRE(resume.stage == RunnerStage::kRequestValidation);
     REQUIRE(resume.status == RunnerStatus::kInvalidRequest);
     REQUIRE(has_code(resume.diagnostics, "OO-RUNNER-RESUME-002"));
+}
+
+TEST_CASE("Runner API: resume requires a readable paused snapshot path",
+          "[unit][runner][lifecycle][defensive]") {
+    Runner runner;
+    auto registry = arithmetic_registry();
+
+    auto missing_path = arithmetic_request(&registry);
+    missing_path.run_id = "run-resume-missing-path";
+    auto missing_path_result = runner.resume(missing_path);
+    REQUIRE_FALSE(missing_path_result.ok());
+    REQUIRE(missing_path_result.stage == RunnerStage::kRequestValidation);
+    REQUIRE(has_code(missing_path_result.diagnostics, "OO-RUNNER-RESUME-000"));
+
+    TempRoot temp;
+    auto unreadable = arithmetic_request(&registry, temp.path / "cache", temp.path / "resume-out.json");
+    unreadable.run_id = "run-resume-unreadable";
+    unreadable.resume_snapshot_path = temp.path / "missing-snapshot.json";
+    auto unreadable_result = runner.resume(unreadable);
+    REQUIRE_FALSE(unreadable_result.ok());
+    REQUIRE(unreadable_result.stage == RunnerStage::kRequestValidation);
+    REQUIRE(has_code(unreadable_result.diagnostics, "OO-RUNNER-RESUME-001"));
+}
+
+TEST_CASE("Runner API: resume rejects stale or non-resumable checkpoint facts",
+          "[unit][runner][lifecycle][defensive]") {
+    Runner runner;
+    TempRoot temp;
+    auto registry = arithmetic_registry();
+
+    auto run_resume = [&](const std::filesystem::path& snapshot_path, std::string run_id) {
+        auto request = arithmetic_request(&registry, temp.path / "cache", temp.path / (run_id + ".json"));
+        request.run_id = std::move(run_id);
+        request.resume_snapshot_path = snapshot_path;
+        return runner.resume(request);
+    };
+
+    const auto graph_mismatch_path = temp.path / "graph_mismatch.json";
+    write_paused_snapshot(graph_mismatch_path, "other_graph");
+    auto graph_mismatch = run_resume(graph_mismatch_path, "resume-graph-mismatch");
+    REQUIRE_FALSE(graph_mismatch.ok());
+    REQUIRE(has_code(graph_mismatch.diagnostics, "OO-RUNNER-RESUME-003"));
+
+    const auto plan_mismatch_path = temp.path / "plan_mismatch.json";
+    write_paused_snapshot(plan_mismatch_path, "runner_arithmetic_graph", "other_plan");
+    auto plan_mismatch = run_resume(plan_mismatch_path, "resume-plan-mismatch");
+    REQUIRE_FALSE(plan_mismatch.ok());
+    REQUIRE(has_code(plan_mismatch.diagnostics, "OO-RUNNER-RESUME-004"));
+
+    const auto not_resumable_path = temp.path / "not_resumable.json";
+    write_paused_snapshot(not_resumable_path,
+                          "runner_arithmetic_graph",
+                          {},
+                          "literal_pair",
+                          true,
+                          {{"checkpoint.resumable", "false"}});
+    auto not_resumable = run_resume(not_resumable_path, "resume-not-resumable");
+    REQUIRE_FALSE(not_resumable.ok());
+    REQUIRE(has_code(not_resumable.diagnostics, "OO-RUNNER-RESUME-002"));
+
+    const auto ghost_node_path = temp.path / "ghost_node.json";
+    write_paused_snapshot(ghost_node_path, "runner_arithmetic_graph", {}, "ghost_node");
+    auto ghost_node = run_resume(ghost_node_path, "resume-ghost-node");
+    REQUIRE_FALSE(ghost_node.ok());
+    REQUIRE(has_code(ghost_node.diagnostics, "OO-RUNNER-RESUME-005"));
+
+    const auto no_completed_path = temp.path / "no_completed.json";
+    write_paused_snapshot(no_completed_path,
+                          "runner_arithmetic_graph",
+                          {},
+                          "literal_pair",
+                          false);
+    auto no_completed = run_resume(no_completed_path, "resume-no-completed");
+    REQUIRE_FALSE(no_completed.ok());
+    REQUIRE(has_code(no_completed.diagnostics, "OO-RUNNER-RESUME-006"));
 }
 
 TEST_CASE("Runner API: M16 edge mapping runs through product facade",

@@ -63,6 +63,51 @@ int large_streams(const char*, const char* output_path) {
     return 0;
 }
 
+int plain_output(const char*, const char* output_path) {
+    std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "cannot open output";
+        return 32;
+    }
+    output << "plain text output";
+    return 0;
+}
+
+int large_output(const char*, const char* output_path) {
+    std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "cannot open output";
+        return 32;
+    }
+    output << std::string(4096, 'x');
+    return 0;
+}
+
+int argv_json(int argc, char** argv) {
+    if (argc < 4) {
+        std::cerr << "argv-json requires output path";
+        return 34;
+    }
+    const std::string output_path = argv[argc - 1];
+    std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "cannot open output";
+        return 32;
+    }
+    output << "{\"argc\":" << argc << ",\"args\":[";
+    for (int i = 0; i < argc; ++i) {
+        if (i != 0) output << ',';
+        output << '"';
+        for (const char* p = argv[i]; *p != '\0'; ++p) {
+            if (*p == '"' || *p == '\\') output << '\\';
+            output << *p;
+        }
+        output << '"';
+    }
+    output << "]}";
+    return 0;
+}
+
 int artifact_output(const char*, const char* output_path) {
     std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
     if (!output) {
@@ -104,6 +149,9 @@ int main(int argc, char** argv) {
     if (mode == "missing-output") return missing_output();
     if (mode == "malformed-output" && argc == 4) return malformed_output(argv[2], argv[3]);
     if (mode == "large-streams" && argc == 4) return large_streams(argv[2], argv[3]);
+    if (mode == "plain-output" && argc == 4) return plain_output(argv[2], argv[3]);
+    if (mode == "large-output" && argc == 4) return large_output(argv[2], argv[3]);
+    if (mode == "argv-json" && argc >= 4) return argv_json(argc, argv);
     if (mode == "artifact" && argc == 4) return artifact_output(argv[2], argv[3]);
     if (mode == "empty-artifact" && argc == 4) return empty_artifact(argv[2], argv[3]);
     if (mode == "sleep" && argc == 3) return sleep_for_ms(argv[2]);

@@ -194,6 +194,60 @@ TEST_CASE("Protocol worker runtime validates identity and cache facts",
     REQUIRE(invalid.field_path() == "cache_identity");
 }
 
+TEST_CASE("Protocol worker runtime rejects mismatched spec facts and invalid pins",
+          "[unit][process][protocol_worker][defensive]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+
+    auto invalid = spec;
+    invalid.input_pin_id.clear();
+    REQUIRE(validate_protocol_worker_runtime_spec(invalid).field_path() == "input_pin_id");
+
+    invalid = spec;
+    invalid.output_pin_id.push_back('\0');
+    REQUIRE(validate_protocol_worker_runtime_spec(invalid).field_path() == "output_pin_id");
+
+    invalid = spec;
+    invalid.worker.protocol_version = "different";
+    REQUIRE(validate_protocol_worker_runtime_spec(invalid).code() ==
+            ErrorCode::kPluginVersionMismatch);
+
+    invalid = spec;
+    invalid.worker.executable_digest = "sha256:different";
+    REQUIRE(validate_protocol_worker_runtime_spec(invalid).field_path() == "executable_digest");
+
+    invalid = spec;
+    invalid.worker.environment_fingerprint = "env:different";
+    REQUIRE(validate_protocol_worker_runtime_spec(invalid).field_path() ==
+            "environment_fingerprint");
+}
+
+TEST_CASE("Protocol worker runtime rejects unsafe requests before process launch",
+          "[unit][process][protocol_worker][defensive]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+    ProtocolWorkerRuntime runtime;
+    ProcessPoolManager pool(test_policy());
+
+    auto result = runtime.run(spec, payload({{"lhs", 1}}), "", "worker", &pool);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status.field_path() == "request_id");
+
+    result = runtime.run(spec, payload({{"lhs", 1}}), "request", "", &pool);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status.field_path() == "node_id");
+
+    result = runtime.run(spec, ProtocolWorkerPayload{'{'}, "request", "worker", &pool);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status.code() == ErrorCode::kJsonSyntax);
+
+    result = runtime.run(spec, payload({{"lhs", 1}}), "request", "worker", nullptr);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status.field_path() == "pool_manager");
+}
+
 TEST_CASE("Protocol worker runtime supports pooled and one-shot execution",
           "[unit][process][protocol_worker]") {
     require_worker_available();
@@ -377,4 +431,146 @@ TEST_CASE("Protocol worker executor rejects cache identity drift",
         }
     }
     REQUIRE(saw_protocol_diagnostic);
+}
+
+TEST_CASE("Protocol worker executor installer rejects invalid registration",
+          "[unit][process][protocol_worker][runtime][defensive]") {
+    runtime::NodeExecutorRegistry registry;
+    ProtocolWorkerRuntimeOptions options;
+    options.default_manifest_node_id.clear();
+    REQUIRE_FALSE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
+
+    REQUIRE(registry.register_executor(std::string(kProtocolWorkerManifestNodeId),
+                                       [](const compiler::PlanNode&, runtime::RunContext&) {}));
+    ProtocolWorkerRuntimeOptions duplicate;
+    REQUIRE_FALSE(install_protocol_worker_node_executor(registry, std::move(duplicate)).ok());
+}
+
+TEST_CASE("Protocol worker executor reports missing specs and mismatched plan facts",
+          "[unit][process][protocol_worker][runtime][defensive]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+    ProcessPoolManager pool(test_policy());
+
+    auto run_with = [&](ProtocolWorkerRuntimeOptions options,
+                        compiler::ExecutionPlan plan,
+                        std::string expected_code,
+                        std::string expected_field) {
+        runtime::NodeExecutorRegistry registry;
+        options.pool_manager = &pool;
+        REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
+
+        runtime::DAGExecutor executor;
+        executor.set_node_executor_registry(&registry);
+        runtime::RunContext context("protocol-run-defensive", "Protocol Worker Defensive");
+        const auto result = executor.execute(plan, context);
+        REQUIRE_FALSE(result.all_succeeded);
+        const auto diagnostics = context.diagnostic_sink().collect_all();
+        bool found = false;
+        for (const auto& diagnostic : diagnostics) {
+            if (diagnostic.code == expected_code &&
+                (expected_field.empty() || diagnostic.field_path == expected_field)) {
+                found = true;
+            }
+        }
+        const std::string first_message =
+            diagnostics.empty() ? std::string{} : diagnostics.front().message;
+        INFO(first_message);
+        REQUIRE(found);
+    };
+
+    run_with(ProtocolWorkerRuntimeOptions{},
+             protocol_plan(spec),
+             "OO-PROCESS-WORKER-SPEC-001",
+             "protocol_worker_spec");
+
+    auto manifest_mismatch = spec;
+    manifest_mismatch.pool_key.manifest_node_id = "Process.Other";
+    ProtocolWorkerRuntimeOptions manifest_options;
+    manifest_options.specs_by_node_id.emplace("worker", manifest_mismatch);
+    run_with(std::move(manifest_options),
+             protocol_plan(spec),
+             "OO-PROCESS-WORKER-SPEC-001",
+             "manifest_node_id");
+
+    auto plan_version_mismatch = protocol_plan(spec);
+    plan_version_mismatch.nodes[0].plugin_version = "2.0.0";
+    ProtocolWorkerRuntimeOptions version_options;
+    version_options.specs_by_node_id.emplace("worker", spec);
+    run_with(std::move(version_options),
+             std::move(plan_version_mismatch),
+             "OO-PROCESS-WORKER-SPEC-001",
+             "version");
+
+    auto missing_output = protocol_plan(spec);
+    missing_output.nodes[0].outputs.clear();
+    ProtocolWorkerRuntimeOptions output_options;
+    output_options.specs_by_node_id.emplace("worker", spec);
+    run_with(std::move(output_options),
+             std::move(missing_output),
+             "OO-PROCESS-WORKER-SPEC-001",
+             "output_pin_id");
+}
+
+TEST_CASE("Protocol worker executor validates input pin shape and bindings",
+          "[unit][process][protocol_worker][runtime][defensive]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+    ProcessPoolManager pool(test_policy());
+
+    auto base_options = [&] {
+        ProtocolWorkerRuntimeOptions options;
+        options.pool_manager = &pool;
+        options.specs_by_node_id.emplace("worker", spec);
+        return options;
+    };
+
+    auto run_plan_expect = [&](compiler::ExecutionPlan plan,
+                               std::string expected_field) {
+        runtime::NodeExecutorRegistry registry;
+        REQUIRE(install_protocol_worker_node_executor(registry, base_options()).ok());
+        runtime::DAGExecutor executor;
+        executor.set_node_executor_registry(&registry);
+        runtime::RunContext context("protocol-run-inputs", "Protocol Worker Inputs");
+        const auto result = executor.execute(plan, context);
+        REQUIRE_FALSE(result.all_succeeded);
+        const auto diagnostics = context.diagnostic_sink().collect_all();
+        REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
+            return diagnostic.code == "OO-PROCESS-WORKER-SPEC-001" &&
+                   diagnostic.field_path == expected_field;
+        }));
+    };
+
+    compiler::PlanPinContract input;
+    input.pin_id = "input";
+    input.schema_id = "ProtocolJson";
+    input.contract_version = 1;
+    input.type_id = "protocol.json";
+
+    auto two_inputs = protocol_plan(spec);
+    two_inputs.nodes[0].inputs = {input, input};
+    two_inputs.nodes[0].inputs[1].pin_id = "other";
+    run_plan_expect(std::move(two_inputs), "inputs");
+
+    auto wrong_pin = protocol_plan(spec);
+    wrong_pin.nodes[0].inputs = {input};
+    wrong_pin.nodes[0].inputs[0].pin_id = "wrong";
+    run_plan_expect(std::move(wrong_pin), "input_pin_id");
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(install_protocol_worker_node_executor(registry, base_options()).ok());
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    auto missing_binding = protocol_plan(spec);
+    missing_binding.nodes[0].inputs = {input};
+    runtime::RunContext context("protocol-run-missing-binding", "Protocol Worker Missing Binding");
+    const auto result = executor.execute(missing_binding, context);
+    REQUIRE_FALSE(result.all_succeeded);
+    const auto diagnostics = context.diagnostic_sink().collect_all();
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-PROCESS-WORKER-001" &&
+               diagnostic.field_path == "edges";
+    }));
 }

@@ -1,5 +1,6 @@
 #include "openocean/plugin/sdk.hpp"
 
+#include "openocean/hashing/hash_builder.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -88,6 +90,45 @@ void write_text(const std::filesystem::path& path, std::string_view content) {
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     REQUIRE(file.is_open());
     file.write(content.data(), static_cast<std::streamsize>(content.size()));
+}
+
+std::string sdk_file_digest(std::string_view content) {
+    hashing::HashBuilder builder;
+    builder.update("openocean.sdk.file.v1");
+    builder.update(content);
+    return "xxh256:" + builder.finalize().to_hex();
+}
+
+std::string sdk_package_digest(const std::map<std::string, std::string>& digests) {
+    hashing::HashBuilder builder;
+    builder.update("openocean.sdk.apkg.v1");
+    for (const auto& [path, digest] : digests) {
+        builder.update(path);
+        builder.update("\n");
+        builder.update(digest);
+        builder.update("\n");
+    }
+    return "xxh256:" + builder.finalize().to_hex();
+}
+
+void rewrite_packaged_file(const std::filesystem::path& root,
+                           const std::filesystem::path& relative_path,
+                           std::string_view content) {
+    write_text(root / relative_path, content);
+
+    std::ifstream input(root / "digests.json", std::ios::binary);
+    REQUIRE(input.is_open());
+    auto digests_json = nlohmann::json::parse(input);
+    auto& files = digests_json.at("files");
+    files[relative_path.generic_string()] = sdk_file_digest(content);
+
+    std::map<std::string, std::string> digests;
+    for (const auto& [path, value] : files.items()) {
+        REQUIRE(value.is_string());
+        digests[path] = value.get<std::string>();
+    }
+    digests_json["package_digest"] = sdk_package_digest(digests);
+    write_text(root / "digests.json", digests_json.dump());
 }
 
 EditorPayloadSpec toolchain_payload() {
@@ -581,4 +622,123 @@ TEST_CASE("SDK Toolchain: inspector rejects corrupted or malicious packages",
     auto malicious = inspect_apkg_package(malicious_root);
     REQUIRE(malicious.is_error());
     REQUIRE(malicious.status().code() == ErrorCode::kInvalidArgument);
+}
+
+TEST_CASE("SDK Toolchain: inspector validates stable ABI and interface metadata",
+          "[unit][plugin][sdk][toolchain][defensive]") {
+    TempRoot temp;
+    auto package = build_arithmetic_example_plugin_package();
+    auto built = build_apkg_package(package, temp.path / "abi.apkg");
+    REQUIRE(built.ok());
+    const auto root = temp.path / "abi.apkg";
+
+    auto missing_root = inspect_apkg_package(temp.path / "missing.apkg");
+    REQUIRE(missing_root.is_error());
+    REQUIRE(missing_root.status().code() == ErrorCode::kFileNotFound);
+
+    SECTION("unsupported stable ABI") {
+        auto metadata = nlohmann::json::parse(
+            find_file(built.value().files, "package.json")->content);
+        metadata["stable_abi_version"] = "openocean.stable_abi.v0";
+        rewrite_packaged_file(root, "package.json", metadata.dump());
+
+        auto inspected = inspect_apkg_package(root);
+        REQUIRE(inspected.is_error());
+        REQUIRE(inspected.status().code() == ErrorCode::kPluginVersionMismatch);
+        REQUIRE(inspected.status().field_path() == "package.json.stable_abi_version");
+    }
+
+    SECTION("missing interfaces") {
+        auto metadata = nlohmann::json::parse(
+            find_file(built.value().files, "package.json")->content);
+        metadata["interfaces"] = nlohmann::json::array();
+        rewrite_packaged_file(root, "package.json", metadata.dump());
+
+        auto inspected = inspect_apkg_package(root);
+        REQUIRE(inspected.is_error());
+        REQUIRE(inspected.status().code() == ErrorCode::kFieldMissing);
+        REQUIRE(inspected.status().field_path() == "package.json.interfaces");
+    }
+
+    SECTION("interface entry is not an object") {
+        auto metadata = nlohmann::json::parse(
+            find_file(built.value().files, "package.json")->content);
+        metadata["interfaces"] = nlohmann::json::array({"bad"});
+        rewrite_packaged_file(root, "package.json", metadata.dump());
+
+        auto inspected = inspect_apkg_package(root);
+        REQUIRE(inspected.is_error());
+        REQUIRE(inspected.status().code() == ErrorCode::kTypeMismatch);
+        REQUIRE(inspected.status().field_path() == "package.json.interfaces[0]");
+    }
+
+    SECTION("interface entry is incomplete") {
+        auto metadata = nlohmann::json::parse(
+            find_file(built.value().files, "package.json")->content);
+        metadata["interfaces"] = nlohmann::json::array({nlohmann::json::object({{"path", "interfaces/x.json"}})});
+        rewrite_packaged_file(root, "package.json", metadata.dump());
+
+        auto inspected = inspect_apkg_package(root);
+        REQUIRE(inspected.is_error());
+        REQUIRE(inspected.status().code() == ErrorCode::kFieldMissing);
+        REQUIRE(inspected.status().field_path() == "package.json.interfaces[0]");
+    }
+
+    SECTION("interface path is not covered by digests") {
+        auto metadata = nlohmann::json::parse(
+            find_file(built.value().files, "package.json")->content);
+        auto entry = metadata.at("interfaces").at(0);
+        entry["path"] = "interfaces/missing.json";
+        metadata["interfaces"] = nlohmann::json::array({entry});
+        rewrite_packaged_file(root, "package.json", metadata.dump());
+
+        auto inspected = inspect_apkg_package(root);
+        REQUIRE(inspected.is_error());
+        REQUIRE(inspected.status().code() == ErrorCode::kInvalidArgument);
+        REQUIRE(inspected.status().field_path() == "package.json.interfaces[0].path");
+    }
+
+    SECTION("interface file does not match package index") {
+        auto metadata = nlohmann::json::parse(
+            find_file(built.value().files, "package.json")->content);
+        const auto interface_path = metadata.at("interfaces").at(0).at("path").get<std::string>();
+        auto interface_json = nlohmann::json::parse(
+            find_file(built.value().files, interface_path)->content);
+        interface_json["interface_hash"] = "xxh256:0000";
+        rewrite_packaged_file(root, interface_path, interface_json.dump());
+
+        auto inspected = inspect_apkg_package(root);
+        REQUIRE(inspected.is_error());
+        REQUIRE(inspected.status().code() == ErrorCode::kPluginVersionMismatch);
+        REQUIRE(inspected.status().field_path() == "package.json.interfaces[0]");
+    }
+}
+
+TEST_CASE("SDK Toolchain: installer validates store options and replacement policy",
+          "[unit][plugin][sdk][toolchain][installer][defensive]") {
+    TempRoot temp;
+    auto package = build_arithmetic_example_plugin_package();
+    auto built = build_apkg_package(package, temp.path / "replace.apkg");
+    REQUIRE(built.ok());
+
+    PluginInstallOptions missing_store;
+    auto missing = install_apkg_package(temp.path / "replace.apkg", missing_store);
+    REQUIRE(missing.is_error());
+    REQUIRE(missing.status().code() == ErrorCode::kInvalidArgument);
+    REQUIRE(missing.status().field_path() == "plugin_store_root");
+
+    PluginInstallOptions options;
+    options.plugin_store_root = temp.path / "store";
+    auto first = install_apkg_package(temp.path / "replace.apkg", options);
+    REQUIRE(first.ok());
+
+    options.reject_existing = false;
+    auto replacement = install_apkg_package(temp.path / "replace.apkg", options);
+    REQUIRE(replacement.ok());
+    REQUIRE(replacement.value().install_root == first.value().install_root);
+
+    std::ifstream registry_file(options.plugin_store_root / "registry.json");
+    REQUIRE(registry_file.is_open());
+    const auto registry = nlohmann::json::parse(registry_file);
+    REQUIRE(registry.at("packages").size() == 2);
 }

@@ -140,9 +140,14 @@ TEST_CASE("Process pool validates keys and worker specs", "[unit][process]") {
     auto key = make_key(1);
     auto changed_generation = make_key(2);
     REQUIRE(key.to_string() != changed_generation.to_string());
+    REQUIRE(key != changed_generation);
+    REQUIRE(key < changed_generation);
     REQUIRE(validate_process_pool_key(key).ok());
 
     key.plugin_id.clear();
+    REQUIRE(validate_process_pool_key(key).code() == ErrorCode::kInvalidArgument);
+    key = make_key(1);
+    key.plugin_id = std::string("bad\0plugin", 10);
     REQUIRE(validate_process_pool_key(key).code() == ErrorCode::kInvalidArgument);
     key = make_key(1);
     key.protocol_version = "openocean.process_worker.v999";
@@ -156,15 +161,81 @@ TEST_CASE("Process pool validates keys and worker specs", "[unit][process]") {
     spec.executable.clear();
     REQUIRE(validate_process_worker_spec(spec).code() == ErrorCode::kInvalidArgument);
     spec = make_spec(root.path);
+    spec.pool_root.clear();
+    REQUIRE(validate_process_worker_spec(spec).field_path() == "pool_root");
+    spec = make_spec(root.path);
+    spec.pool_root = std::filesystem::path("..") / "pool";
+    REQUIRE(validate_process_worker_spec(spec).field_path() == "pool_root");
+    spec = make_spec(root.path);
     spec.protocol_version = "openocean.process_worker.v999";
     auto bad_spec_status = validate_process_worker_spec(spec);
     REQUIRE(bad_spec_status.code() == ErrorCode::kPluginVersionMismatch);
     REQUIRE(bad_spec_status.suggestion().find("openocean.process_worker.v3") != std::string::npos);
+    spec = make_spec(root.path);
+    spec.init_timeout = 0ms;
+    REQUIRE(validate_process_worker_spec(spec).field_path() == "timeout");
+    spec = make_spec(root.path);
+    spec.run_timeout = std::chrono::hours(25);
+    REQUIRE(validate_process_worker_spec(spec).field_path() == "timeout");
+    spec = make_spec(root.path);
+    spec.max_stderr_bytes = 0;
+    REQUIRE(validate_process_worker_spec(spec).field_path() == "max_message_bytes");
+    spec = make_spec(root.path);
+    spec.environment["BAD=KEY"] = "value";
+    REQUIRE(validate_process_worker_spec(spec).field_path() == "environment.BAD=KEY");
+    spec = make_spec(root.path);
+    spec.environment[""] = "value";
+    REQUIRE(validate_process_worker_spec(spec).field_path() == "environment.");
 
     ProcessPoolPolicy policy;
     REQUIRE(validate_process_pool_policy(policy).ok());
     policy.max_workers = 0;
     REQUIRE(validate_process_pool_policy(policy).code() == ErrorCode::kInvalidArgument);
+    policy = {};
+    policy.lease_timeout = 0ms;
+    REQUIRE(validate_process_pool_policy(policy).field_path() == "lease_timeout");
+    policy = {};
+    policy.lease_timeout = std::chrono::hours(25);
+    REQUIRE(validate_process_pool_policy(policy).field_path() == "lease_timeout");
+    policy = {};
+    policy.max_requests_per_worker = 0;
+    REQUIRE(validate_process_pool_policy(policy).field_path() == "max_requests_per_worker");
+}
+
+TEST_CASE("Process pool leases expose safe moved and invalid states", "[unit][process][defensive]") {
+    require_worker_available();
+    TempRoot root;
+
+    WorkerLease invalid;
+    REQUIRE_FALSE(invalid.valid());
+    REQUIRE(invalid.worker_id().empty());
+    REQUIRE(invalid.process_id() == 0);
+    REQUIRE(invalid.request_count() == 0);
+    auto invalid_run = invalid.run(run_request("invalid", {{"lhs", 1}, {"rhs", 1}}));
+    REQUIRE_FALSE(invalid_run.ok());
+    REQUIRE(invalid_run.status.code() == ErrorCode::kInvalidArgument);
+
+    ProcessPoolPolicy policy;
+    policy.max_workers = 1;
+    policy.lease_timeout = 250ms;
+    policy.reset_after_run = true;
+    ProcessPoolManager pool(policy);
+
+    auto acquired = pool.acquire(make_key(), make_spec(root.path));
+    REQUIRE(acquired.ok());
+    WorkerLease moved(std::move(acquired.value()));
+    REQUIRE(moved.valid());
+    REQUIRE_FALSE(moved.worker_id().empty());
+    REQUIRE(moved.process_id() != 0);
+    REQUIRE(moved.request_count() == 0);
+
+    WorkerLease assigned;
+    assigned = std::move(moved);
+    REQUIRE(assigned.valid());
+    auto result = assigned.run(run_request("moved", {{"lhs", 3}, {"rhs", 4}}));
+    REQUIRE(result.ok());
+    REQUIRE(assigned.request_count() == 1);
+    assigned.invalidate();
 }
 
 TEST_CASE("Process pool leases and reuses one healthy worker", "[unit][process]") {

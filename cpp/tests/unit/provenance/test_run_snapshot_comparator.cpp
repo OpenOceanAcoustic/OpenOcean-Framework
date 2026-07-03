@@ -2,6 +2,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <string>
+#include <vector>
+
 using namespace openocean;
 using namespace openocean::provenance;
 
@@ -124,4 +128,97 @@ TEST_CASE("RunSnapshotConsistency: rejects missing node and wrong status count",
                                                                snapshot);
 
     REQUIRE_FALSE(diagnostics.empty());
+}
+
+TEST_CASE("RunSnapshotComparator: strict mode detects timestamp and fact drift",
+          "[unit][provenance][core][defensive]") {
+    auto expected = snapshot_fixture();
+    auto actual = expected;
+    actual.metadata.started_unix_millis = 999;
+    actual.environment.values["os"] = "different-os";
+    actual.attributes["plan_digest"] = "changed";
+
+    DiagnosticRecord diagnostic;
+    diagnostic.code = "OO-TEST";
+    diagnostic.message = "diagnostic changed";
+    diagnostic.node_id = "source";
+    actual.diagnostics.push_back(diagnostic);
+
+    InputDigest input;
+    input.node_id = "source";
+    input.pin_id = "input";
+    input.id = "input-digest";
+    input.digest = "sha256:input";
+    actual.inputs.push_back(input);
+
+    OutputDigest output;
+    output.node_id = "source";
+    output.pin_id = "output";
+    output.id = "output-digest";
+    output.digest = "sha256:output";
+    actual.outputs.push_back(output);
+
+    RunSnapshotCompareOptions options;
+    options.ignore_timestamps = false;
+    const auto comparison = compare_run_snapshots(expected, actual, options);
+
+    REQUIRE_FALSE(comparison.equal());
+    REQUIRE(std::find(comparison.differences.begin(),
+                      comparison.differences.end(),
+                      "metadata") != comparison.differences.end());
+    REQUIRE(std::find(comparison.differences.begin(),
+                      comparison.differences.end(),
+                      "environment") != comparison.differences.end());
+    REQUIRE(std::find(comparison.differences.begin(),
+                      comparison.differences.end(),
+                      "diagnostics") != comparison.differences.end());
+    REQUIRE(std::find(comparison.differences.begin(),
+                      comparison.differences.end(),
+                      "inputs") != comparison.differences.end());
+    REQUIRE(std::find(comparison.differences.begin(),
+                      comparison.differences.end(),
+                      "outputs") != comparison.differences.end());
+    REQUIRE(std::find(comparison.differences.begin(),
+                      comparison.differences.end(),
+                      "attributes") != comparison.differences.end());
+}
+
+TEST_CASE("RunSnapshotConsistency: detects duplicate nodes, missing lifecycle, and outcome drift",
+          "[unit][provenance][core][defensive]") {
+    auto snapshot = snapshot_fixture();
+    snapshot.nodes.push_back(snapshot.nodes.front());
+    snapshot.nodes.front().completed = false;
+    snapshot.nodes.front().skipped_by_cache = false;
+    snapshot.nodes.front().attributes.clear();
+    snapshot.metadata.outcome = RunOutcome::kSucceeded;
+
+    runtime::ExecutionResult execution;
+    execution.total_tasks = 2;
+    execution.failed = 1;
+    execution.cancelled = 1;
+    execution.skipped_by_resume = 1;
+    execution.paused = 1;
+
+    const auto diagnostics = validate_run_snapshot_consistency(plan_fixture(),
+                                                               execution,
+                                                               snapshot);
+    REQUIRE_FALSE(diagnostics.empty());
+
+    std::vector<std::string> codes;
+    for (const auto& diagnostic : diagnostics) {
+        codes.push_back(diagnostic.code);
+        REQUIRE(diagnostic.run_id == "run-core");
+    }
+    REQUIRE(std::find(codes.begin(), codes.end(), "OO-SNAPSHOT-CONSISTENCY-003") !=
+            codes.end());
+    REQUIRE(std::find(codes.begin(), codes.end(), "OO-SNAPSHOT-CONSISTENCY-006") !=
+            codes.end());
+    REQUIRE(std::find(codes.begin(), codes.end(), "OO-SNAPSHOT-CONSISTENCY-011") !=
+            codes.end());
+    REQUIRE(std::find(codes.begin(), codes.end(), "OO-SNAPSHOT-CONSISTENCY-012") !=
+            codes.end());
+    REQUIRE(std::find(codes.begin(), codes.end(), "OO-SNAPSHOT-CONSISTENCY-014") !=
+            codes.end());
+    REQUIRE(std::find(codes.begin(), codes.end(), "OO-SNAPSHOT-CONSISTENCY-021") !=
+            codes.end());
 }

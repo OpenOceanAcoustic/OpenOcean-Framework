@@ -554,6 +554,35 @@ TEST_CASE("ParameterMap remaps object keys and rejects duplicate targets", "[uni
     REQUIRE(has_code(diagnostics, "OO-NODES-MAP-004"));
 }
 
+TEST_CASE("Parameter nodes reject malformed payloads and empty mapping targets",
+          "[unit][nodes][defensive]") {
+    SECTION("ParameterMerge requires object payloads") {
+        auto plan = compile_or_fail(parameter_merge_graph());
+        nodes::BuiltinRuntimeOptions options;
+        options.constant_payloads["left"] = bytes(R"([1,2])");
+        options.constant_payloads["right"] = bytes(R"({"ok":true})");
+
+        runtime::RunContext context("run_parameter_merge_bad_payload", "bad merge payload");
+        const auto result = execute_or_collect(plan, options, context);
+
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_code(context.diagnostic_sink().collect_all(), "OO-NODES-PARAM-002"));
+    }
+
+    SECTION("ParameterMap rejects empty target keys") {
+        auto plan = compile_or_fail(parameter_map_graph());
+        nodes::BuiltinRuntimeOptions options;
+        options.constant_payloads["source"] = bytes(R"({"range_m":2500.0})");
+        options.parameter_maps["map"] = {{"range_m", ""}};
+
+        runtime::RunContext context("run_parameter_map_empty_target", "empty target");
+        const auto result = execute_or_collect(plan, options, context);
+
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_code(context.diagnostic_sink().collect_all(), "OO-NODES-MAP-003"));
+    }
+}
+
 TEST_CASE("Builtin input binding diagnostics reject missing inputs", "[unit][nodes]") {
     blueprint::Graph graph;
     graph.id = "builtin_missing_input";
@@ -597,6 +626,38 @@ TEST_CASE("UnitConvert rejects incompatible unit dimensions", "[unit][nodes]") {
     REQUIRE(has_code(diagnostics, "OO-NODES-UNIT-008"));
 }
 
+TEST_CASE("UnitConvert reports every payload and configuration failure class",
+          "[unit][nodes][defensive]") {
+    auto graph = unit_convert_save_graph();
+    graph.nodes.pop_back();
+    graph.edges.pop_back();
+    auto plan = compile_or_fail(graph);
+
+    auto run_case = [&](std::string payload,
+                        std::string target_unit,
+                        std::string expected_code,
+                        std::string run_id) {
+        nodes::BuiltinRuntimeOptions options;
+        options.constant_payloads["constant_m"] = bytes(payload);
+        if (!target_unit.empty()) options.unit_targets["meters_to_km"] = target_unit;
+
+        runtime::RunContext context(std::move(run_id), "unit failure");
+        const auto result = execute_or_collect(plan, options, context);
+
+        INFO(diagnostics_text(context.diagnostic_sink().collect_all()));
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_code(context.diagnostic_sink().collect_all(), expected_code));
+    };
+
+    run_case("{", "km", "OO-NODES-UNIT-001", "run_unit_bad_json");
+    run_case(R"({"value":1})", "km", "OO-NODES-UNIT-002", "run_unit_missing_field");
+    run_case(R"({"value":"bad","unit":"m"})", "km", "OO-NODES-UNIT-003", "run_unit_bad_type");
+    run_case(R"({"value":1,"unit":"league"})", "km", "OO-NODES-UNIT-005", "run_unit_bad_source");
+    run_case(R"({"value":1,"unit":"m"})", "", "OO-NODES-UNIT-006", "run_unit_no_target");
+    run_case(R"({"value":1,"unit":"m"})", "league", "OO-NODES-UNIT-007", "run_unit_bad_target");
+    run_case(R"({"value":1,"unit":"m"})", "m", "OO-NODES-UNIT-009", "run_unit_pin_mismatch");
+}
+
 TEST_CASE("DataLoad loads object payloads and rejects malformed or unsafe paths", "[unit][nodes]") {
     TempDir temp;
     const auto good_path = temp.root / "payload.json";
@@ -634,6 +695,54 @@ TEST_CASE("DataLoad loads object payloads and rejects malformed or unsafe paths"
     REQUIRE(has_code(unsafe_context.diagnostic_sink().collect_all(), "OO-NODES-LOAD-002"));
 }
 
+TEST_CASE("DataLoad reports missing paths directories size limits and scalar JSON",
+          "[unit][nodes][defensive]") {
+    TempDir temp;
+    auto plan = compile_or_fail(data_load_graph());
+    nodes::BuiltinRuntimeOptions options;
+
+    runtime::RunContext no_path("run_data_load_no_path", "no load path");
+    auto result = execute_or_collect(plan, options, no_path);
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(no_path.diagnostic_sink().collect_all(), "OO-NODES-LOAD-001"));
+
+    options.load_paths["load"] = temp.root / "missing.json";
+    runtime::RunContext missing("run_data_load_missing", "missing load file");
+    result = execute_or_collect(plan, options, missing);
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(missing.diagnostic_sink().collect_all(), "OO-NODES-LOAD-003"));
+
+    options.load_paths["load"] = temp.root;
+    runtime::RunContext directory("run_data_load_directory", "directory load path");
+    result = execute_or_collect(plan, options, directory);
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(directory.diagnostic_sink().collect_all(), "OO-NODES-LOAD-004"));
+
+    const auto big_path = temp.root / "big.json";
+    {
+        std::ofstream out(big_path, std::ios::binary);
+        out << R"({"payload":"too-large"})";
+    }
+    options.load_paths["load"] = big_path;
+    options.max_payload_bytes = 2;
+    runtime::RunContext too_large("run_data_load_too_large", "large load file");
+    result = execute_or_collect(plan, options, too_large);
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(too_large.diagnostic_sink().collect_all(), "OO-NODES-LOAD-005"));
+
+    const auto scalar_path = temp.root / "scalar.json";
+    {
+        std::ofstream out(scalar_path, std::ios::binary);
+        out << "42";
+    }
+    options.max_payload_bytes = 1024;
+    options.load_paths["load"] = scalar_path;
+    runtime::RunContext scalar("run_data_load_scalar", "scalar load payload");
+    result = execute_or_collect(plan, options, scalar);
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(scalar.diagnostic_sink().collect_all(), "OO-NODES-LOAD-009"));
+}
+
 TEST_CASE("DataSave rejects overwrite unless explicitly allowed", "[unit][nodes]") {
     TempDir temp;
     const auto output_path = temp.root / "existing.json";
@@ -661,4 +770,76 @@ TEST_CASE("DataSave rejects overwrite unless explicitly allowed", "[unit][nodes]
     REQUIRE(result.failed == 1);
     REQUIRE(has_code(context.diagnostic_sink().collect_all(), "OO-NODES-SAVE-004"));
     REQUIRE(nlohmann::json::parse(file_text(output_path))["old"].get<bool>());
+}
+
+TEST_CASE("DataSave reports missing unsafe parent and directory paths",
+          "[unit][nodes][defensive]") {
+    TempDir temp;
+    blueprint::Graph graph;
+    graph.id = "builtin_save_failures";
+    auto constant = graph_node("constant", "Builtin.Constant");
+    constant.outputs.push_back(output_pin("value", "BuiltinData", "builtin.data"));
+    auto save = graph_node("save", "Builtin.DataSave");
+    save.inputs.push_back(input_pin("data", "BuiltinData", "builtin.data"));
+    graph.nodes = {constant, save};
+    graph.edges = {edge("e_constant_save", "constant", "value", "save", "data")};
+    auto plan = compile_or_fail(graph);
+
+    nodes::BuiltinRuntimeOptions options;
+    options.constant_payloads["constant"] = bytes(R"({"new":true})");
+
+    runtime::RunContext no_path("run_save_no_path", "save no path");
+    auto result = execute_or_collect(plan, options, no_path);
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(no_path.diagnostic_sink().collect_all(), "OO-NODES-SAVE-001"));
+
+    options.save_paths["save"] = temp.root / ".." / "unsafe.json";
+    runtime::RunContext unsafe("run_save_unsafe", "save unsafe");
+    result = execute_or_collect(plan, options, unsafe);
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(unsafe.diagnostic_sink().collect_all(), "OO-NODES-SAVE-002"));
+
+    options.save_paths["save"] = temp.root / "missing" / "out.json";
+    runtime::RunContext missing_parent("run_save_missing_parent", "save missing parent");
+    result = execute_or_collect(plan, options, missing_parent);
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(missing_parent.diagnostic_sink().collect_all(), "OO-NODES-SAVE-003"));
+
+    options.save_paths["save"] = temp.root;
+    options.allow_output_overwrite = true;
+    runtime::RunContext directory("run_save_directory", "save directory");
+    result = execute_or_collect(plan, options, directory);
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(directory.diagnostic_sink().collect_all(), "OO-NODES-SAVE-005"));
+}
+
+TEST_CASE("DataSave can overwrite when explicitly allowed", "[unit][nodes]") {
+    TempDir temp;
+    const auto output_path = temp.root / "existing.json";
+    {
+        std::ofstream out(output_path, std::ios::binary);
+        out << R"({"old":true})";
+    }
+
+    blueprint::Graph graph;
+    graph.id = "builtin_save_overwrite_allowed";
+    auto constant = graph_node("constant", "Builtin.Constant");
+    constant.outputs.push_back(output_pin("value", "BuiltinData", "builtin.data"));
+    auto save = graph_node("save", "Builtin.DataSave");
+    save.inputs.push_back(input_pin("data", "BuiltinData", "builtin.data"));
+    graph.nodes = {constant, save};
+    graph.edges = {edge("e_constant_save", "constant", "value", "save", "data")};
+
+    auto plan = compile_or_fail(graph);
+    nodes::BuiltinRuntimeOptions options;
+    options.constant_payloads["constant"] = bytes(R"({"new":true})");
+    options.save_paths["save"] = output_path;
+    options.allow_output_overwrite = true;
+
+    runtime::RunContext context("run_save_overwrite_allowed", "save overwrite allowed");
+    const auto result = execute_or_collect(plan, options, context);
+
+    INFO(diagnostics_text(context.diagnostic_sink().collect_all()));
+    REQUIRE(result.all_succeeded);
+    REQUIRE(nlohmann::json::parse(file_text(output_path))["new"].get<bool>());
 }

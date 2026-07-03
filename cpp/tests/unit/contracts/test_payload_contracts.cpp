@@ -496,3 +496,90 @@ TEST_CASE("AuditReport records trace audit separately from semantic audit",
     REQUIRE(parsed.value() == report);
     REQUIRE_FALSE(AuditReport::from_json("{").ok());
 }
+
+TEST_CASE("ArtifactRef and AuditReport parse partial and diagnostic payloads defensively",
+          "[contracts][unit][m13][audit][defensive]") {
+    REQUIRE_FALSE(ArtifactRef::from_json("[]").ok());
+    auto partial = ArtifactRef::from_json(R"({"role":"not-a-role","size_bytes":0})");
+    REQUIRE(partial.ok());
+    REQUIRE(partial.value().role == SonarRole::kUnknown);
+    REQUIRE_FALSE(partial.value().validate().ok());
+
+    auto report = AuditReport::trace_passed(pressure_artifact());
+    report.semantic_status = AuditStatus::kFailed;
+    report.diagnostics.push_back(diagnostics::Diagnostic::error("OO-AUDIT-001",
+                                                                "semantic mismatch"));
+    auto parsed = AuditReport::from_json(report.to_json());
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value() == report);
+    REQUIRE(audit_status_from_string("passed") == AuditStatus::kPassed);
+    REQUIRE(audit_status_from_string("failed") == AuditStatus::kFailed);
+    REQUIRE(audit_status_from_string("unavailable") == AuditStatus::kUnavailable);
+    REQUIRE(audit_status_from_string("other") == AuditStatus::kUnknown);
+    REQUIRE(to_string(AuditStatus::kUnknown) == "unknown");
+}
+
+TEST_CASE("FieldBinding enum conversion and equality are stable",
+          "[contracts][unit][m16][defensive]") {
+    REQUIRE(to_string(BindingSourceType::kUpstreamField) == "upstream_field");
+    REQUIRE(to_string(BindingSourceType::kFixedValue) == "fixed_value");
+    REQUIRE(to_string(BindingSourceType::kGraphParam) == "graph_param");
+    REQUIRE(to_string(BindingSourceType::kRuntimeParam) == "runtime_param");
+    REQUIRE(to_string(BindingSourceType::kAdapterOutput) == "adapter_output");
+    REQUIRE(to_string(BindingSourceType::kUnknown) == "unknown");
+
+    REQUIRE(binding_source_type_from_string("upstream_field") ==
+            BindingSourceType::kUpstreamField);
+    REQUIRE(binding_source_type_from_string("fixed_value") ==
+            BindingSourceType::kFixedValue);
+    REQUIRE(binding_source_type_from_string("graph_param") ==
+            BindingSourceType::kGraphParam);
+    REQUIRE(binding_source_type_from_string("runtime_param") ==
+            BindingSourceType::kRuntimeParam);
+    REQUIRE(binding_source_type_from_string("adapter_output") ==
+            BindingSourceType::kAdapterOutput);
+    REQUIRE(binding_source_type_from_string("bad") == BindingSourceType::kUnknown);
+
+    REQUIRE(mapping_operation_kind_from_string("rename") == MappingOperationKind::kRename);
+    REQUIRE(mapping_operation_kind_from_string("select") == MappingOperationKind::kSelect);
+    REQUIRE(mapping_operation_kind_from_string("slice") == MappingOperationKind::kSlice);
+    REQUIRE(mapping_operation_kind_from_string("reshape") == MappingOperationKind::kReshape);
+    REQUIRE(mapping_operation_kind_from_string("unit_convert") ==
+            MappingOperationKind::kUnitConvert);
+    REQUIRE(mapping_operation_kind_from_string("scale") == MappingOperationKind::kScale);
+    REQUIRE(mapping_operation_kind_from_string("offset") == MappingOperationKind::kOffset);
+    REQUIRE(mapping_operation_kind_from_string("default_value") ==
+            MappingOperationKind::kDefaultValue);
+    REQUIRE(mapping_operation_kind_from_string("merge") == MappingOperationKind::kMerge);
+    REQUIRE(mapping_operation_kind_from_string("split") == MappingOperationKind::kSplit);
+    REQUIRE(mapping_operation_kind_from_string("bad") == MappingOperationKind::kUnknown);
+
+    REQUIRE(to_string(MappingOperationKind::kRename) == "rename");
+    REQUIRE(to_string(MappingOperationKind::kSelect) == "select");
+    REQUIRE(to_string(MappingOperationKind::kSlice) == "slice");
+    REQUIRE(to_string(MappingOperationKind::kReshape) == "reshape");
+    REQUIRE(to_string(MappingOperationKind::kUnitConvert) == "unit_convert");
+    REQUIRE(to_string(MappingOperationKind::kScale) == "scale");
+    REQUIRE(to_string(MappingOperationKind::kOffset) == "offset");
+    REQUIRE(to_string(MappingOperationKind::kDefaultValue) == "default_value");
+    REQUIRE(to_string(MappingOperationKind::kMerge) == "merge");
+    REQUIRE(to_string(MappingOperationKind::kSplit) == "split");
+    REQUIRE(to_string(MappingOperationKind::kUnknown) == "unknown");
+
+    const auto fixed_a = BindingSource::fixed_value("1");
+    const auto fixed_b = BindingSource::fixed_value("2");
+    REQUIRE(fixed_a == BindingSource::fixed_value("1"));
+    REQUIRE(fixed_a != fixed_b);
+
+    MappingOperation op{.kind = MappingOperationKind::kScale, .argument = "2"};
+    REQUIRE(op == MappingOperation{.kind = MappingOperationKind::kScale, .argument = "2"});
+    REQUIRE(op != MappingOperation{.kind = MappingOperationKind::kOffset, .argument = "2"});
+
+    FieldBinding lhs;
+    lhs.target_field = "threshold_db";
+    lhs.source = fixed_a;
+    FieldBinding rhs = lhs;
+    REQUIRE(lhs == rhs);
+    rhs.target_field = "sample_rate_hz";
+    REQUIRE(lhs != rhs);
+}

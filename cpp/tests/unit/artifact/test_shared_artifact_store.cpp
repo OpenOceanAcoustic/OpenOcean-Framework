@@ -2,8 +2,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <cstring>
 #include <string>
+#include <thread>
 
 using namespace openocean;
 using namespace openocean::artifact;
@@ -104,4 +106,140 @@ TEST_CASE("SharedArtifactStore enforces budgets and defensive request validation
         invalid, budget, SharedArtifactStats{});
     REQUIRE_FALSE(validation.ok());
     REQUIRE(validation.field_path() == "node_id");
+}
+
+TEST_CASE("SharedArtifactStore validates every allocation identity field",
+          "[unit][artifact][shared][defensive]") {
+    SharedArtifactBudget budget;
+    SharedArtifactStats stats;
+    auto base = request(4);
+
+    auto invalid = base;
+    invalid.run_id.clear();
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+
+    invalid = base;
+    invalid.node_id = "bad/node";
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+
+    invalid = base;
+    invalid.artifact_id = "bad artifact";
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+
+    invalid = base;
+    invalid.schema_id.clear();
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+
+    invalid = base;
+    invalid.schema_version.push_back('\0');
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+
+    invalid = base;
+    invalid.media_type.clear();
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+
+    invalid = base;
+    invalid.bytes = 0;
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+
+    invalid = base;
+    invalid.lease_ttl = std::chrono::milliseconds{0};
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+
+    invalid = base;
+    invalid.dtype.push_back('\0');
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+
+    invalid = base;
+    invalid.shape = {2, 0};
+    REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
+}
+
+TEST_CASE("SharedArtifactStore enforces run and node budgets independently",
+          "[unit][artifact][shared][defensive]") {
+    SharedArtifactBudget budget;
+    budget.max_total_bytes = 64;
+    budget.max_run_bytes = 12;
+    budget.max_node_bytes = 8;
+    SharedArtifactStore store(budget, 5);
+
+    auto first = store.allocate(request(8));
+    if (first.is_error() && first.status().code() == ErrorCode::kNotImplemented) {
+        SUCCEED("shared memory is not implemented on this platform");
+        return;
+    }
+    REQUIRE(first.ok());
+
+    auto node_excess = store.allocate(request(1));
+    REQUIRE_FALSE(node_excess.ok());
+    REQUIRE(node_excess.status().field_path() == "node_id");
+
+    auto other_node = request(4);
+    other_node.node_id = "node.other";
+    REQUIRE(store.allocate(other_node).ok());
+
+    auto run_excess = request(1);
+    run_excess.node_id = "node.third";
+    auto rejected = store.allocate(run_excess);
+    REQUIRE_FALSE(rejected.ok());
+    REQUIRE(rejected.status().field_path() == "run_id");
+}
+
+TEST_CASE("SharedArtifactStore rejects premature and corrupt lease operations",
+          "[unit][artifact][shared][defensive]") {
+    SharedArtifactBudget budget;
+    budget.max_total_bytes = 128;
+    SharedArtifactStore store(budget, 6);
+
+    auto allocated = store.allocate(request(8));
+    if (allocated.is_error() && allocated.status().code() == ErrorCode::kNotImplemented) {
+        SUCCEED("shared memory is not implemented on this platform");
+        return;
+    }
+    REQUIRE(allocated.ok());
+
+    REQUIRE_FALSE(store.descriptor_for_lease(allocated.value().lease_id).ok());
+    REQUIRE_FALSE(store.map_for_read(allocated.value().descriptor).ok());
+    REQUIRE_FALSE(store.map_for_write("missing").ok());
+    REQUIRE_FALSE(store.commit({"", "sha256:test", 8}).ok());
+    REQUIRE_FALSE(store.commit({allocated.value().lease_id, "", 8}).ok());
+    REQUIRE_FALSE(store.commit({"missing", "sha256:test", 8}).ok());
+    REQUIRE_FALSE(store.commit({allocated.value().lease_id, "sha256:test", 7}).ok());
+
+    REQUIRE(store.commit({allocated.value().lease_id, "sha256:test", 8}).ok());
+    REQUIRE_FALSE(store.map_for_write(allocated.value().lease_id).ok());
+
+    ArtifactDescriptor file_descriptor;
+    file_descriptor.transport.kind = ArtifactTransportKind::kFile;
+    REQUIRE_FALSE(store.map_for_read(file_descriptor).ok());
+}
+
+TEST_CASE("SharedArtifactStore cleanup and shutdown are idempotent",
+          "[unit][artifact][shared][defensive]") {
+    SharedArtifactBudget budget;
+    budget.max_total_bytes = 128;
+    SharedArtifactStore store(budget, 9);
+
+    auto expired_request = request(8);
+    expired_request.lease_ttl = std::chrono::milliseconds{1};
+    auto allocated = store.allocate(expired_request);
+    if (allocated.is_error() && allocated.status().code() == ErrorCode::kNotImplemented) {
+        SUCCEED("shared memory is not implemented on this platform");
+        return;
+    }
+    REQUIRE(allocated.ok());
+    REQUIRE(store.stats().active_allocations == 1);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    store.cleanup_expired();
+    REQUIRE(store.stats().active_allocations == 0);
+
+    auto live = store.allocate(request(8));
+    REQUIRE(live.ok());
+    REQUIRE(store.commit({live.value().lease_id, "sha256:test", 8}).ok());
+    REQUIRE(store.stats().committed_allocations == 1);
+    store.shutdown();
+    store.shutdown();
+    REQUIRE(store.stats().active_allocations == 0);
+    REQUIRE(store.release(live.value().lease_id).ok());
 }

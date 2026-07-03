@@ -41,6 +41,13 @@ std::string read_text(const std::filesystem::path& path) {
     return buffer.str();
 }
 
+void write_text(const std::filesystem::path& path, const std::string& text) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    REQUIRE(file.is_open());
+    file << text;
+}
+
 app::EngineConfig engine_config(const TempRoot& temp) {
     app::EngineConfig config;
     config.workspace_root = temp.path / "workspace";
@@ -240,4 +247,136 @@ TEST_CASE("OpenOceanEngine reports defensive errors for missing runtime state",
     REQUIRE(engine.request_cancel("missing-run").is_error());
     REQUIRE(engine.run_status("missing-run").is_error());
     REQUIRE(engine.events_since("missing-run", 0).is_error());
+}
+
+TEST_CASE("OpenOceanEngine graph editing API covers defensive patch matrix",
+          "[unit][app][facade][defensive]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.create_session("patch.session", minimal_graph()).ok());
+
+    REQUIRE(engine.set_graph_json("missing", minimal_graph().to_json()).is_error());
+    REQUIRE(engine.set_graph_json("patch.session", "[]").is_error());
+    REQUIRE(engine.set_graph_json("patch.session",
+                                  R"({"graph_id":"fallback.graph","nodes":[],"edges":[]})")
+                .ok());
+    auto fallback = engine.export_graph_json("patch.session");
+    REQUIRE(fallback.ok());
+    REQUIRE(nlohmann::json::parse(fallback.value()).at("id") == "fallback.graph");
+    REQUIRE(engine.set_graph_json("patch.session", minimal_graph().to_json()).ok());
+
+    auto apply_one = [&](app::GraphPatchOperation op) {
+        app::GraphPatch patch;
+        patch.operations.push_back(std::move(op));
+        return engine.apply_graph_patch("patch.session", patch);
+    };
+
+    app::GraphPatchOperation duplicate_node;
+    duplicate_node.kind = app::GraphPatchKind::kAddNode;
+    duplicate_node.node = minimal_node("node_a");
+    REQUIRE(apply_one(std::move(duplicate_node)).is_error());
+
+    app::GraphPatchOperation update_missing;
+    update_missing.kind = app::GraphPatchKind::kUpdateNode;
+    update_missing.node = minimal_node("missing_node");
+    REQUIRE(apply_one(std::move(update_missing)).is_error());
+
+    app::GraphPatchOperation update_existing;
+    update_existing.kind = app::GraphPatchKind::kUpdateNode;
+    update_existing.node = minimal_node("node_a");
+    update_existing.node.display_name = "Updated";
+    REQUIRE(apply_one(std::move(update_existing)).ok());
+
+    app::GraphPatchOperation remove_missing_node;
+    remove_missing_node.kind = app::GraphPatchKind::kRemoveNode;
+    remove_missing_node.node_id = "missing_node";
+    REQUIRE(apply_one(std::move(remove_missing_node)).is_error());
+
+    app::GraphPatchOperation bad_edge;
+    bad_edge.kind = app::GraphPatchKind::kAddEdge;
+    REQUIRE(apply_one(std::move(bad_edge)).is_error());
+
+    app::GraphPatchOperation add_node_b;
+    add_node_b.kind = app::GraphPatchKind::kAddNode;
+    add_node_b.node = minimal_node("node_b");
+    REQUIRE(apply_one(std::move(add_node_b)).ok());
+
+    app::GraphPatchOperation add_edge;
+    add_edge.kind = app::GraphPatchKind::kAddEdge;
+    add_edge.edge.id = "edge_ab";
+    add_edge.edge.from_node_id = "node_a";
+    add_edge.edge.from_pin_id = "output";
+    add_edge.edge.to_node_id = "node_b";
+    add_edge.edge.to_pin_id = "input";
+    REQUIRE(apply_one(std::move(add_edge)).ok());
+
+    app::GraphPatchOperation remove_missing_edge;
+    remove_missing_edge.kind = app::GraphPatchKind::kRemoveEdge;
+    remove_missing_edge.edge_id = "missing_edge";
+    REQUIRE(apply_one(std::move(remove_missing_edge)).is_error());
+
+    app::GraphPatchOperation payload_missing;
+    payload_missing.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    payload_missing.node_id = "missing_node";
+    payload_missing.payload_json = R"({"ok":true})";
+    REQUIRE(apply_one(std::move(payload_missing)).is_error());
+
+    app::GraphPatchOperation bindings_missing;
+    bindings_missing.kind = app::GraphPatchKind::kSetEdgeFieldBindings;
+    bindings_missing.edge_id = "missing_edge";
+    REQUIRE(apply_one(std::move(bindings_missing)).is_error());
+
+    app::GraphPatchOperation bindings;
+    bindings.kind = app::GraphPatchKind::kSetEdgeFieldBindings;
+    bindings.edge_id = "edge_ab";
+    contracts::FieldBinding binding;
+    binding.target_field = "rhs";
+    binding.source = contracts::BindingSource::fixed_value("1");
+    bindings.field_bindings.push_back(binding);
+    REQUIRE(apply_one(std::move(bindings)).ok());
+
+    app::GraphPatchOperation metadata;
+    metadata.kind = app::GraphPatchKind::kSetGraphMetadata;
+    metadata.metadata.name = "Patched Graph";
+    REQUIRE(apply_one(std::move(metadata)).ok());
+
+    app::GraphPatchOperation remove_edge;
+    remove_edge.kind = app::GraphPatchKind::kRemoveEdge;
+    remove_edge.edge_id = "edge_ab";
+    REQUIRE(apply_one(std::move(remove_edge)).ok());
+
+    app::GraphPatchOperation remove_node;
+    remove_node.kind = app::GraphPatchKind::kRemoveNode;
+    remove_node.node_id = "node_b";
+    REQUIRE(apply_one(std::move(remove_node)).ok());
+}
+
+TEST_CASE("OpenOceanEngine run and report requests fail safely at facade boundary",
+          "[unit][app][facade][defensive]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.create_session("run.session", minimal_graph()).ok());
+
+    app::RunOptions bad_run_id;
+    bad_run_id.run_id = "bad id";
+    REQUIRE(engine.run_blocking("run.session", bad_run_id).is_error());
+
+    REQUIRE(engine.build_report({}, temp.path / "report.html").is_error());
+    REQUIRE(engine.build_report(temp.path / "missing_snapshot.json",
+                                temp.path / "report.html").is_error());
+
+    app::EngineConfig bad_config = engine_config(temp);
+    bad_config.cache_root = temp.path / "cache_as_file";
+    write_text(bad_config.cache_root, "not a directory");
+    app::OpenOceanEngine bad_engine(bad_config);
+    REQUIRE(bad_engine.create_session("dir.session", minimal_graph()).ok());
+
+    app::RunOptions options;
+    options.run_id = "dir-failure";
+    options.snapshot_path = temp.path / "dir_failure_snapshot.json";
+    auto status = bad_engine.run_blocking("dir.session", options);
+    REQUIRE(status.ok());
+    REQUIRE(status.value().lifecycle == app::SessionLifecycle::kFailed);
+    REQUIRE(status.value().status == api::RunnerStatus::kInvalidRequest);
+    REQUIRE_FALSE(status.value().diagnostics.empty());
 }

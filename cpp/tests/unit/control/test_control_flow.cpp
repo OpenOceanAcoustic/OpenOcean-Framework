@@ -316,3 +316,132 @@ TEST_CASE("ControlValue: maps round trip through JSON preserving scalar types",
     REQUIRE(decoded.value().at("threshold").as_double() == 0.75);
     REQUIRE(decoded.value().at("mode").as_string() == "scan");
 }
+
+TEST_CASE("ControlValue: scalar conversions and JSON rejection are defensive",
+          "[control][unit][defensive]") {
+    auto null_value = control::ControlValue::null();
+    REQUIRE(null_value.kind() == control::ControlValueKind::kNull);
+    REQUIRE(null_value.is_null());
+    REQUIRE(null_value.describe() == "null");
+    REQUIRE_FALSE(null_value.as_bool());
+    REQUIRE(null_value.as_int64() == 0);
+    REQUIRE(null_value.as_double() == 0.0);
+    REQUIRE(null_value.as_string().empty());
+
+    REQUIRE(control::ControlValue::from_bool(true).as_int64() == 1);
+    REQUIRE(control::ControlValue::from_bool(true).as_double() == 1.0);
+    REQUIRE(control::ControlValue::from_int64(7).as_double() == 7.0);
+    REQUIRE(control::ControlValue::from_double(3.75).as_int64() == 3);
+    REQUIRE(control::ControlValue::from_double(1.5).describe().find("1.5") !=
+            std::string::npos);
+
+    REQUIRE(control::control_value_to_json(null_value).is_null());
+    REQUIRE(control::control_value_from_json(nlohmann::json::array()).is_error());
+    REQUIRE(control::control_map_from_json(nlohmann::json::array()).is_error());
+    REQUIRE(control::control_map_from_json(nlohmann::json{{"", 1}}).is_error());
+    REQUIRE(control::control_map_from_json(nlohmann::json{{"bad", nlohmann::json::array()}})
+                .is_error());
+}
+
+TEST_CASE("IfNode: validates ids, handlers, and child failures",
+          "[control][unit][defensive]") {
+    control::IfNode missing_id("");
+    auto ok_branch = [] {
+        return control::ControlResult<control::ControlValue>::Ok(text_value("ok"));
+    };
+    REQUIRE(missing_id.execute(true, ok_branch, ok_branch).is_error());
+
+    control::IfNode node("if_defensive");
+    REQUIRE(node.execute(true, {}, ok_branch).is_error());
+    REQUIRE(node.execute(false, ok_branch, {}).is_error());
+
+    auto failed_branch = [] {
+        return control::ControlResult<control::ControlValue>::Error(
+            ErrorCode::kRuntimeError, "branch failed");
+    };
+    auto result = node.execute(true, failed_branch, ok_branch);
+    REQUIRE(result.is_error());
+    REQUIRE(result.status().node_id() == "if_defensive");
+    REQUIRE(result.status().field_path() == "then_branch");
+}
+
+TEST_CASE("ForEachNode: validates guards and propagates body failures",
+          "[control][unit][defensive]") {
+    control::ForEachNode missing_id("");
+    REQUIRE(missing_id.execute({text_value("x")}, [](const control::ForEachItem&) {
+        return control::ControlResult<control::ControlValue>::Ok(text_value("unused"));
+    }).is_error());
+
+    control::ForEachNode node("foreach_defensive");
+    REQUIRE(node.execute({text_value("x")}, {}).is_error());
+
+    control::ControlRunOptions zero_iterations;
+    zero_iterations.max_iterations = 0;
+    REQUIRE(node.execute({text_value("x")}, [](const control::ForEachItem&) {
+        return control::ControlResult<control::ControlValue>::Ok(text_value("unused"));
+    }, zero_iterations).is_error());
+
+    control::ControlRunOptions bad_elapsed;
+    bad_elapsed.max_elapsed = std::chrono::milliseconds{0};
+    REQUIRE(node.execute({text_value("x")}, [](const control::ForEachItem&) {
+        return control::ControlResult<control::ControlValue>::Ok(text_value("unused"));
+    }, bad_elapsed).is_error());
+
+    auto failed = node.execute({text_value("x")}, [](const control::ForEachItem&) {
+        return control::ControlResult<control::ControlValue>::Error(
+            ErrorCode::kRuntimeError, "body failed");
+    });
+    REQUIRE(failed.is_error());
+    REQUIRE(failed.status().node_id() == "foreach_defensive");
+    REQUIRE(failed.status().field_path() == "body");
+}
+
+TEST_CASE("WhileNode: validates handlers, cancellation, and predicate failures",
+          "[control][unit][defensive]") {
+    control::WhileNode missing_id("");
+    REQUIRE(missing_id.execute([](const control::IterationState&) {
+        return control::ControlResult<bool>::Ok(false);
+    }, [](control::IterationState&) { return Status::Ok(); }).is_error());
+
+    control::WhileNode node("while_defensive");
+    REQUIRE(node.execute({}, [](control::IterationState&) { return Status::Ok(); }).is_error());
+    REQUIRE(node.execute([](const control::IterationState&) {
+        return control::ControlResult<bool>::Ok(false);
+    }, {}).is_error());
+
+    concurrency::CancellationTokenSource cancel_source;
+    cancel_source.cancel();
+    control::ControlRunOptions cancelled;
+    cancelled.cancellation = cancel_source.token();
+    auto cancelled_result = node.execute([](const control::IterationState&) {
+        return control::ControlResult<bool>::Ok(true);
+    }, [](control::IterationState&) { return Status::Ok(); }, cancelled);
+    REQUIRE(cancelled_result.ok());
+    REQUIRE(cancelled_result.value().status == control::ControlRunStatus::kCancelled);
+
+    auto predicate_failure = node.execute([](const control::IterationState&) {
+        return control::ControlResult<bool>::Error(ErrorCode::kRuntimeError,
+                                                   "predicate failed");
+    }, [](control::IterationState&) { return Status::Ok(); });
+    REQUIRE(predicate_failure.is_error());
+    REQUIRE(predicate_failure.status().field_path() == "predicate");
+}
+
+TEST_CASE("SubWorkflowNode: validates node id, workflow id, and handler presence",
+          "[control][unit][defensive]") {
+    control::ControlMap inputs;
+    control::SubWorkflowNode missing_node("", "wf");
+    REQUIRE(missing_node.execute(inputs, [](const control::ControlMap&,
+                                            control::IterationState&) {
+        return control::ControlResult<control::ControlMap>::Ok(control::ControlMap{});
+    }).is_error());
+
+    control::SubWorkflowNode missing_workflow("sub", "");
+    REQUIRE(missing_workflow.execute(inputs, [](const control::ControlMap&,
+                                                control::IterationState&) {
+        return control::ControlResult<control::ControlMap>::Ok(control::ControlMap{});
+    }).is_error());
+
+    control::SubWorkflowNode missing_handler("sub", "wf");
+    REQUIRE(missing_handler.execute(inputs, {}).is_error());
+}

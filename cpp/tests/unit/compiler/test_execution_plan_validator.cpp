@@ -139,3 +139,197 @@ TEST_CASE("ExecutionPlanValidator: rejects unsafe declarative mapping provenance
 
     REQUIRE(has_code(diagnostics, "OO-CONTRACT-MAPPING-002"));
 }
+
+TEST_CASE("ExecutionPlanValidator: rejects all node and plan identity omissions",
+          "[unit][compiler][core][defensive]") {
+    auto plan = valid_plan();
+    plan.graph_id.clear();
+    plan.nodes[0].node_id.clear();
+    plan.nodes[0].contract_version = 0;
+
+    const auto diagnostics = validate_execution_plan(plan);
+
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-002"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-012"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-016"));
+}
+
+TEST_CASE("ExecutionPlanValidator: rejects duplicate node ids",
+          "[unit][compiler][core][defensive]") {
+    auto plan = valid_plan();
+    plan.nodes.push_back(plan.nodes[0]);
+    plan.topological_order.push_back("source");
+
+    const auto diagnostics = validate_execution_plan(plan);
+
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-013"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-031"));
+}
+
+TEST_CASE("ExecutionPlanValidator: rejects empty plans and missing topology",
+          "[unit][compiler][core][defensive]") {
+    ExecutionPlan plan;
+    plan.id = "empty-plan";
+    plan.graph_id = "graph";
+
+    const auto diagnostics = validate_execution_plan(plan);
+
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-010"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-011"));
+    REQUIRE_FALSE(execution_plan_is_valid(plan));
+}
+
+TEST_CASE("ExecutionPlanValidator: optional identity checks can be relaxed",
+          "[unit][compiler][core]") {
+    auto plan = valid_plan();
+    plan.id.clear();
+    plan.graph_id.clear();
+    plan.nodes[0].plugin_id.clear();
+    plan.nodes[0].manifest_node_id.clear();
+
+    ExecutionPlanValidationOptions options;
+    options.require_plan_identity = false;
+    options.require_plugin_identity = false;
+    options.require_executor_identity = false;
+
+    const auto diagnostics = validate_execution_plan(plan, options);
+
+    REQUIRE_FALSE(has_code(diagnostics, "OO-PLAN-VALIDATION-001"));
+    REQUIRE_FALSE(has_code(diagnostics, "OO-PLAN-VALIDATION-002"));
+    REQUIRE_FALSE(has_code(diagnostics, "OO-PLAN-VALIDATION-014"));
+    REQUIRE_FALSE(has_code(diagnostics, "OO-PLAN-VALIDATION-015"));
+    REQUIRE(execution_plan_is_valid(plan, options));
+}
+
+TEST_CASE("ExecutionPlanValidator: rejects every pin contract omission",
+          "[unit][compiler][core][defensive]") {
+    auto plan = valid_plan();
+    plan.nodes[0].outputs[0].pin_id.clear();
+    plan.nodes[1].inputs[0].contract_version = 0;
+
+    const auto diagnostics = validate_execution_plan(plan);
+
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-020"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-022"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-045"));
+}
+
+TEST_CASE("ExecutionPlanValidator: rejects missing topo nodes and target references",
+          "[unit][compiler][core][defensive]") {
+    auto plan = valid_plan();
+    plan.topological_order = {"source", "ghost"};
+    plan.edges[0].to_node_id = "missing-target";
+
+    const auto diagnostics = validate_execution_plan(plan);
+
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-030"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-032"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-044"));
+}
+
+TEST_CASE("ExecutionPlanValidator: rejects malformed edge identity and target pin",
+          "[unit][compiler][core][defensive]") {
+    auto plan = valid_plan();
+    plan.edges.push_back(plan.edges[0]);
+    plan.edges.push_back(plan.edges[0]);
+    plan.edges[0].edge_id.clear();
+    plan.edges[0].contract_version = 0;
+    plan.edges[0].to_pin_id = "missing-target-pin";
+
+    const auto diagnostics = validate_execution_plan(plan);
+
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-040"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-041"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-042"));
+    REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-046"));
+}
+
+TEST_CASE("ExecutionPlanValidator: rejects unresolved and incomplete connection provenance",
+          "[unit][compiler][core][defensive]") {
+    SECTION("rejected connection is not executable") {
+        auto plan = valid_plan();
+        plan.edges[0].connection.resolution = PlanConnectionResolution::kRejected;
+
+        const auto diagnostics = validate_execution_plan(plan);
+
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-050"));
+    }
+
+    SECTION("declarative mapping requires bindings") {
+        auto plan = valid_plan();
+        plan.edges[0].connection.resolution = PlanConnectionResolution::kDeclarativeMapping;
+
+        const auto diagnostics = validate_execution_plan(plan);
+
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-051"));
+    }
+
+    SECTION("adapter mapping requires adapter id") {
+        auto plan = valid_plan();
+        plan.edges[0].connection.resolution = PlanConnectionResolution::kAdapter;
+        plan.edges[0].connection.adapter_id.clear();
+
+        const auto diagnostics = validate_execution_plan(plan);
+
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-052"));
+    }
+}
+
+TEST_CASE("ExecutionPlanValidator: rejects incomplete declarative binding sources",
+          "[unit][compiler][core][m16][defensive]") {
+    auto make_mapping_plan = [] {
+        auto plan = valid_plan();
+        plan.edges[0].connection.resolution = PlanConnectionResolution::kDeclarativeMapping;
+        return plan;
+    };
+
+    SECTION("missing target field and unknown source") {
+        auto plan = make_mapping_plan();
+        contracts::FieldBinding binding;
+        plan.edges[0].connection.field_bindings.push_back(std::move(binding));
+
+        const auto diagnostics = validate_execution_plan(plan);
+
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-060"));
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-061"));
+    }
+
+    SECTION("upstream source needs node id and field path") {
+        auto plan = make_mapping_plan();
+        contracts::FieldBinding binding;
+        binding.target_field = "value";
+        binding.source = contracts::BindingSource::upstream_field("", "");
+        plan.edges[0].connection.field_bindings.push_back(std::move(binding));
+
+        const auto diagnostics = validate_execution_plan(plan);
+
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-062"));
+    }
+
+    SECTION("graph and runtime parameters need names") {
+        auto plan = make_mapping_plan();
+        contracts::FieldBinding graph_param;
+        graph_param.target_field = "a";
+        graph_param.source.type = contracts::BindingSourceType::kGraphParam;
+        contracts::FieldBinding runtime_param;
+        runtime_param.target_field = "b";
+        runtime_param.source.type = contracts::BindingSourceType::kRuntimeParam;
+        plan.edges[0].connection.field_bindings = {graph_param, runtime_param};
+
+        const auto diagnostics = validate_execution_plan(plan);
+
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-063"));
+    }
+
+    SECTION("adapter output needs field path") {
+        auto plan = make_mapping_plan();
+        contracts::FieldBinding binding;
+        binding.target_field = "value";
+        binding.source.type = contracts::BindingSourceType::kAdapterOutput;
+        plan.edges[0].connection.field_bindings.push_back(std::move(binding));
+
+        const auto diagnostics = validate_execution_plan(plan);
+
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-064"));
+    }
+}

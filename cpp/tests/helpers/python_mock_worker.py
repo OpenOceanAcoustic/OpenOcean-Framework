@@ -43,6 +43,78 @@ def main() -> int:
         }
         print(json.dumps(response, separators=(",", ":")), flush=True)
         return 0
+    if mode == "empty":
+        sys.stdin.readline()
+        return 0
+    if mode == "wrong-request-id":
+        sys.stdin.readline()
+        response = {
+            "protocol": "openocean.python_worker.v1",
+            "kind": "result",
+            "request_id": "wrong",
+            "ok": True,
+            "outputs": {},
+            "diagnostics": []
+        }
+        print(json.dumps(response, separators=(",", ":")), flush=True)
+        return 0
+    if mode == "missing-output":
+        raw = sys.stdin.readline()
+        request = json.loads(raw) if raw else {}
+        response = {
+            "protocol": "openocean.python_worker.v1",
+            "kind": "result",
+            "request_id": request.get("request_id", ""),
+            "ok": True,
+            "outputs": {},
+            "diagnostics": []
+        }
+        print(json.dumps(response, separators=(",", ":")), flush=True)
+        return 0
+    if mode == "contract-mismatch":
+        raw = sys.stdin.readline()
+        request = json.loads(raw) if raw else {}
+        response = {
+            "protocol": "openocean.python_worker.v1",
+            "kind": "result",
+            "request_id": request.get("request_id", ""),
+            "ok": True,
+            "outputs": {
+                "output": {
+                    "schema_id": "OtherSchema",
+                    "type_id": "other.type",
+                    "contract_version": 2,
+                    "encoding": "json",
+                    "payload": {"ok": True}
+                }
+            },
+            "diagnostics": []
+        }
+        print(json.dumps(response, separators=(",", ":")), flush=True)
+        return 0
+    if mode == "bad-artifact":
+        raw = sys.stdin.readline()
+        request = json.loads(raw) if raw else {}
+        response = {
+            "protocol": "openocean.python_worker.v1",
+            "kind": "result",
+            "request_id": request.get("request_id", ""),
+            "ok": True,
+            "outputs": {
+                "output": {
+                    "schema_id": "PressureField",
+                    "type_id": "acoustics.pressure_field",
+                    "contract_version": 1,
+                    "encoding": "npy_file",
+                    "path": "missing.npy",
+                    "dtype": "float64",
+                    "shape": [2, 3]
+                }
+            },
+            "diagnostics": []
+        }
+        print(json.dumps(response, separators=(",", ":")), flush=True)
+        return 0
 
     raw = sys.stdin.readline()
     if not raw:

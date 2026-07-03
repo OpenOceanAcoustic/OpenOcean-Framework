@@ -312,6 +312,13 @@ if(OPENOCEAN_BUILD_TESTS)
         )
     endif()
 
+    if(TARGET test_runtime_resolver)
+        add_dependencies(test_runtime_resolver oo_process_pool_mock_worker)
+        target_compile_definitions(test_runtime_resolver PRIVATE
+            "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
+        )
+    endif()
+
     if(TARGET test_openocean_cli)
         get_filename_component(OO_WORKSPACE_ROOT "${CMAKE_SOURCE_DIR}/.." ABSOLUTE)
         add_dependencies(test_openocean_cli

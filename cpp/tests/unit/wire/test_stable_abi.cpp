@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
@@ -152,6 +153,198 @@ TEST_CASE("Stable ABI: defensive decoder rejects corrupt inputs",
         R"json({"name":"x","gain":null,"count":1,"enabled":true,"samples":[]})json")
                       .ok());
     REQUIRE_FALSE(base64_decode("bad").ok());
+}
+
+TEST_CASE("Stable ABI: binary primitives use little-endian checked reads",
+          "[unit][wire][stable_abi]") {
+    BinaryWriter writer;
+    writer.u8(0xab);
+    writer.u32(0x11223344U);
+    writer.u64(0x0102030405060708ULL);
+    writer.i64(-7);
+    REQUIRE(writer.f64(3.25).ok());
+    REQUIRE(writer.bytes_value(std::vector<std::uint8_t>{1, 2, 3}).ok());
+    REQUIRE(writer.string_value("hello").ok());
+
+    BinaryReader reader(writer.bytes());
+    REQUIRE(reader.remaining() == writer.bytes().size());
+    REQUIRE(reader.u8().value() == 0xab);
+    REQUIRE(reader.u32().value() == 0x11223344U);
+    REQUIRE(reader.u64().value() == 0x0102030405060708ULL);
+    REQUIRE(reader.i64().value() == -7);
+    REQUIRE(reader.f64().value() == 3.25);
+    REQUIRE(reader.bytes_value(3).value() == std::vector<std::uint8_t>{1, 2, 3});
+    REQUIRE(reader.string_value(5).value() == "hello");
+    REQUIRE(reader.done());
+}
+
+TEST_CASE("Stable ABI: reader and writer enforce limits and null safety",
+          "[unit][wire][stable_abi][defensive]") {
+    std::uint8_t byte = 0;
+    BinaryReader null_reader(nullptr, 1);
+    REQUIRE_FALSE(null_reader.u8().ok());
+
+    BinaryReader truncated(&byte, 1);
+    REQUIRE_FALSE(truncated.u32().ok());
+
+    BinaryWriter raw_writer;
+    REQUIRE_FALSE(raw_writer.raw(nullptr, 1).ok());
+    REQUIRE(raw_writer.raw(nullptr, 0).ok());
+
+    BinaryWriter string_writer;
+    REQUIRE(string_writer.string_value(std::string("a\0b", 3)).ok());
+    BinaryReader string_reader(string_writer.bytes());
+    REQUIRE_FALSE(string_reader.string_value(8).ok());
+
+    BinaryWriter bytes_writer;
+    REQUIRE(bytes_writer.bytes_value(std::vector<std::uint8_t>{1, 2, 3}).ok());
+    BinaryReader bytes_reader(bytes_writer.bytes());
+    REQUIRE_FALSE(bytes_reader.bytes_value(2).ok());
+}
+
+TEST_CASE("Stable ABI: encoder rejects type and resource limit violations",
+          "[unit][wire][stable_abi][defensive]") {
+    auto schema = stable_schema();
+
+    REQUIRE_FALSE(encode_json_payload(schema, "[]").ok());
+    REQUIRE_FALSE(encode_json_payload(
+        schema,
+        R"json({"name":1,"gain":1.0,"count":1,"enabled":true,"samples":[]})json")
+                      .ok());
+    REQUIRE_FALSE(encode_json_payload(
+        schema,
+        R"json({"name":"x","gain":"bad","count":1,"enabled":true,"samples":[]})json")
+                      .ok());
+    REQUIRE_FALSE(encode_json_payload(
+        schema,
+        R"json({"name":"x","gain":1.0,"count":1.5,"enabled":true,"samples":[]})json")
+                      .ok());
+    REQUIRE_FALSE(encode_json_payload(
+        schema,
+        R"json({"name":"x","gain":1.0,"count":1,"enabled":"true","samples":[]})json")
+                      .ok());
+    REQUIRE_FALSE(encode_json_payload(
+        schema,
+        R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[1,"bad"]})json")
+                      .ok());
+
+    BinaryCodecLimits limits;
+    limits.max_string_bytes = 1;
+    REQUIRE_FALSE(encode_json_payload(
+        schema,
+        R"json({"name":"too long","gain":1.0,"count":1,"enabled":true,"samples":[]})json",
+        limits)
+                      .ok());
+
+    limits = {};
+    limits.max_array_elements = 1;
+    REQUIRE_FALSE(encode_json_payload(
+        schema,
+        R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[1,2]})json",
+        limits)
+                      .ok());
+}
+
+TEST_CASE("Stable ABI: tensor fields enforce shape and decode as arrays",
+          "[unit][wire][stable_abi][tensor]") {
+    contracts::PayloadSchema schema;
+    schema.schema_id = "openocean.test.tensor.v1";
+    schema.schema_version = "1";
+    auto tensor = field("matrix", contracts::PayloadValueType::kTensorFloat64, true);
+    tensor.shape = {2, 2};
+    schema.fields = {tensor};
+
+    auto encoded = encode_json_payload(schema, R"json({"matrix":[1,2,3,4]})json");
+    REQUIRE(encoded.ok());
+    auto decoded = decode_json_payload(schema, encoded.value());
+    REQUIRE(decoded.ok());
+    REQUIRE(nlohmann::ordered_json::parse(decoded.value()).at("matrix").size() == 4);
+
+    REQUIRE_FALSE(encode_json_payload(schema, R"json({"matrix":[1,2,3]})json").ok());
+    schema.fields[0].shape = {2, 0};
+    REQUIRE_FALSE(encode_json_payload(schema, R"json({"matrix":[]})json").ok());
+}
+
+TEST_CASE("Stable ABI: envelope validation rejects incompatible and corrupt facts",
+          "[unit][wire][stable_abi][envelope][defensive]") {
+    auto schema = stable_schema();
+    auto envelope = make_inline_payload_envelope(
+        schema,
+        "Request",
+        R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[]})json");
+    REQUIRE(envelope.ok());
+
+    auto broken = envelope.value();
+    broken.envelope_version = 99;
+    REQUIRE_FALSE(validate_payload_envelope(broken).ok());
+
+    broken = envelope.value();
+    broken.schema_id.clear();
+    REQUIRE_FALSE(validate_payload_envelope(broken).ok());
+
+    broken = envelope.value();
+    broken.schema_id.push_back('\0');
+    REQUIRE_FALSE(validate_payload_envelope(broken).ok());
+
+    broken = envelope.value();
+    broken.payload_digest = "xxh256:wrong";
+    REQUIRE_FALSE(validate_payload_envelope(broken).ok());
+
+    broken = envelope.value();
+    broken.transport = "tcp";
+    REQUIRE_FALSE(validate_payload_envelope(broken).ok());
+}
+
+TEST_CASE("Stable ABI: shared artifact envelopes serialize without inline payload",
+          "[unit][wire][stable_abi][artifact]") {
+    PayloadEnvelope envelope;
+    envelope.transport = std::string(kSharedArtifactTransport);
+    envelope.schema_id = "openocean.test.shared.v1";
+    envelope.schema_version = "1";
+    envelope.message_name = "SharedPayload";
+    envelope.interface_hash = "xxh256:iface";
+    envelope.payload_digest = "sha256:artifact";
+    envelope.shared_artifact = descriptor();
+
+    REQUIRE(envelope.uses_shared_artifact());
+    REQUIRE_FALSE(envelope.uses_inline_payload());
+    REQUIRE(validate_payload_envelope(envelope).ok());
+
+    const auto json = payload_envelope_to_json(envelope);
+    REQUIRE(json.find("shared_artifact") != std::string::npos);
+    auto parsed = payload_envelope_from_json(json);
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value().uses_shared_artifact());
+
+    envelope.shared_artifact.artifact.digest.clear();
+    REQUIRE_FALSE(validate_payload_envelope(envelope).ok());
+}
+
+TEST_CASE("Stable ABI: envelope parser rejects bad JSON and missing transports",
+          "[unit][wire][stable_abi][envelope][defensive]") {
+    REQUIRE_FALSE(payload_envelope_from_json("not json").ok());
+    REQUIRE_FALSE(payload_envelope_from_json(R"json({"kind":"wrong"})json").ok());
+
+    auto schema = stable_schema();
+    auto envelope = make_inline_payload_envelope(
+        schema,
+        "Request",
+        R"json({"name":"x","gain":1.0,"count":1,"enabled":true,"samples":[]})json");
+    REQUIRE(envelope.ok());
+
+    auto json = nlohmann::ordered_json::parse(payload_envelope_to_json(envelope.value()));
+    json["inline_base64"] = "%%%%";
+    REQUIRE_FALSE(payload_envelope_from_json(json.dump()).ok());
+
+    PayloadEnvelope shared;
+    shared.transport = std::string(kSharedArtifactTransport);
+    shared.schema_id = "s";
+    shared.schema_version = "1";
+    shared.message_name = "m";
+    shared.interface_hash = "h";
+    shared.payload_digest = "d";
+    auto shared_json = nlohmann::ordered_json::parse(payload_envelope_to_json(shared));
+    REQUIRE_FALSE(payload_envelope_from_json(shared_json.dump()).ok());
 }
 
 TEST_CASE("Stable ABI: interface hash changes with schema facts",

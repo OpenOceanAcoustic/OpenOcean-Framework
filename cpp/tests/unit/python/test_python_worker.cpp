@@ -223,6 +223,15 @@ compiler::ExecutionPlan single_python_plan(std::string plan_id,
     return plan;
 }
 
+compiler::PlanPinContract plan_input_pin(std::string pin_id = std::string(python::kPythonInputPinId)) {
+    return compiler::PlanPinContract{std::move(pin_id),
+                                     std::string(python::kPythonJsonSchemaId),
+                                     1,
+                                     std::string(python::kPythonJsonTypeId),
+                                     {},
+                                     {}};
+}
+
 }  // namespace
 
 TEST_CASE("PythonWorker contracts expose manifest schemas and pin types", "[python][unit][contract]") {
@@ -289,6 +298,51 @@ TEST_CASE("PythonPipeContract: rejects unsupported transport",
     REQUIRE_FALSE(status.ok());
     REQUIRE(status.code() == ErrorCode::kInvalidArgument);
     REQUIRE(status.field_path() == "pipe_contract.transport");
+}
+
+TEST_CASE("PythonPipeContract: rejects every unsupported protocol field",
+          "[python][unit][defensive]") {
+    auto assert_invalid = [](python::PythonPipeContract contract, std::string_view field_path) {
+        auto status = python::validate_python_pipe_contract(contract);
+        REQUIRE_FALSE(status.ok());
+        const bool expected_code = status.code() == ErrorCode::kInvalidArgument ||
+                                   status.code() == ErrorCode::kPluginVersionMismatch;
+        REQUIRE(expected_code);
+        REQUIRE(status.field_path() == field_path);
+        REQUIRE_FALSE(status.suggestion().empty());
+    };
+
+    auto contract = python::PythonPipeContract{};
+    contract.request_stream = "file";
+    assert_invalid(contract, "pipe_contract.request_stream");
+
+    contract = python::PythonPipeContract{};
+    contract.response_stream = "file";
+    assert_invalid(contract, "pipe_contract.response_stream");
+
+    contract = python::PythonPipeContract{};
+    contract.error_stream = "stdout";
+    assert_invalid(contract, "pipe_contract.error_stream");
+
+    contract = python::PythonPipeContract{};
+    contract.framing = "raw";
+    assert_invalid(contract, "pipe_contract.framing");
+
+    contract = python::PythonPipeContract{};
+    contract.encoding = "pickle";
+    assert_invalid(contract, "pipe_contract.encoding");
+
+    contract = python::PythonPipeContract{};
+    contract.stderr_policy = "merge";
+    assert_invalid(contract, "pipe_contract.stderr_policy");
+
+    contract = python::PythonPipeContract{};
+    contract.protocol_version = "openocean.python_worker.v0";
+    assert_invalid(contract, "pipe_contract.protocol_version");
+
+    contract = python::PythonPipeContract{};
+    contract.max_message_bytes = 0;
+    assert_invalid(contract, "pipe_contract.max_message_bytes");
 }
 
 TEST_CASE("PythonWorkerSpec: round trips through JSON and validates decoded spec",
@@ -401,6 +455,70 @@ TEST_CASE("PythonWorkerSpec: rejects invalid nested pipe protocol",
     REQUIRE(status.field_path() == "pipe_contract.protocol_version");
 }
 
+TEST_CASE("PythonWorkerSpec: rejects unsafe worker launch fields",
+          "[python][unit][defensive]") {
+    TempDir temp;
+    auto base = success_spec(temp.root);
+
+    auto assert_invalid = [](const python::PythonWorkerSpec& spec,
+                             ErrorCode code,
+                             std::string_view field_path) {
+        auto status = python::validate_python_worker_spec(spec);
+        REQUIRE_FALSE(status.ok());
+        REQUIRE(status.code() == code);
+        REQUIRE(status.field_path() == field_path);
+        REQUIRE_FALSE(status.suggestion().empty());
+    };
+
+    auto spec = base;
+    spec.environment["BAD=KEY"] = "value";
+    assert_invalid(spec, ErrorCode::kInvalidArgument, "environment.BAD=KEY");
+
+    auto environment = base.environment_spec;
+    environment.python_executable = base.python_executable;
+    environment.environment_id.clear();
+    auto environment_status = python::validate_python_environment_spec(environment);
+    REQUIRE_FALSE(environment_status.ok());
+    REQUIRE(environment_status.code() == ErrorCode::kInvalidArgument);
+    REQUIRE(environment_status.field_path() == "environment_spec.environment_id");
+
+    spec = base;
+    spec.environment_spec.path_entries.push_back(temp.root / "missing-path-entry");
+    assert_invalid(spec, ErrorCode::kFileNotFound, "environment_spec.path_entries.0");
+
+    spec = base;
+    spec.worker_script.clear();
+    assert_invalid(spec, ErrorCode::kInvalidArgument, "worker_script");
+
+    spec = base;
+    spec.worker_script = temp.root / "missing_worker.py";
+    assert_invalid(spec, ErrorCode::kFileNotFound, "worker_script");
+
+    spec = base;
+    spec.output_pin_id.clear();
+    assert_invalid(spec, ErrorCode::kInvalidArgument, "output_pin_id");
+
+    spec = base;
+    spec.cache_identity.clear();
+    assert_invalid(spec, ErrorCode::kInvalidArgument, "cache_identity");
+
+    spec = base;
+    spec.timeout = std::chrono::milliseconds(0);
+    assert_invalid(spec, ErrorCode::kInvalidArgument, "timeout");
+
+    spec = base;
+    spec.max_message_bytes = 0;
+    assert_invalid(spec, ErrorCode::kInvalidArgument, "pipe_contract.max_message_bytes");
+
+    spec = base;
+    spec.arguments = {std::string("bad\0arg", 7)};
+    assert_invalid(spec, ErrorCode::kInvalidArgument, "arguments.0");
+
+    spec = base;
+    spec.allowed_artifact_roots = {std::filesystem::path("..") / "escape"};
+    assert_invalid(spec, ErrorCode::kInvalidArgument, "allowed_artifact_roots.0");
+}
+
 TEST_CASE("PythonWorkerProtocol: round trips request and response envelopes",
           "[python][unit][contract]") {
     auto request = request_with_input();
@@ -440,6 +558,61 @@ TEST_CASE("PythonWorkerProtocol: rejects unsupported protocol version",
     REQUIRE(decoded.status().field_path() == "protocol");
 }
 
+TEST_CASE("PythonWorkerProtocol: rejects malformed request and response envelopes",
+          "[python][unit][defensive]") {
+    REQUIRE(python::python_pipe_contract_from_json("{").is_error());
+    REQUIRE(python::python_worker_spec_from_json("{").is_error());
+
+    auto bad_request = python::python_worker_request_to_json(python::PythonWorkerRequest{});
+    REQUIRE(bad_request.is_error());
+    REQUIRE(bad_request.status().field_path() == "request_id");
+
+    auto request = request_with_input();
+    request.kind = "inspect";
+    auto wrong_kind_request = python::python_worker_request_to_json(request);
+    REQUIRE(wrong_kind_request.is_error());
+    REQUIRE(wrong_kind_request.status().field_path() == "kind");
+
+    request = request_with_input();
+    request.inputs["input"].payload = bytes("{");
+    auto bad_payload_request = python::python_worker_request_to_json(request);
+    REQUIRE(bad_payload_request.is_error());
+    REQUIRE(bad_payload_request.status().code() == ErrorCode::kJsonSyntax);
+
+    REQUIRE(python::python_worker_request_from_json("[]").status().code() == ErrorCode::kTypeMismatch);
+    REQUIRE(python::python_worker_request_from_json(R"({"protocol":"openocean.python_worker.v1","kind":"run"})")
+                .status()
+                .code() == ErrorCode::kFieldMissing);
+    REQUIRE(python::python_worker_request_from_json(
+                R"({"protocol":"openocean.python_worker.v1","kind":"bad","request_id":"r","node_id":"n"})")
+                .status()
+                .field_path() == "kind");
+
+    python::PythonWorkerResponse response;
+    auto empty_response = python::python_worker_response_to_json(response);
+    REQUIRE(empty_response.is_error());
+    REQUIRE(empty_response.status().field_path() == "request_id");
+
+    response.request_id = "r";
+    response.kind = "event";
+    auto wrong_kind_response = python::python_worker_response_to_json(response);
+    REQUIRE(wrong_kind_response.is_error());
+    REQUIRE(wrong_kind_response.status().field_path() == "kind");
+
+    response = {};
+    response.request_id = "r";
+    response.ok = true;
+    response.outputs["output"] = json_ref("{");
+    auto bad_payload_response = python::python_worker_response_to_json(response);
+    REQUIRE(bad_payload_response.is_error());
+    REQUIRE(bad_payload_response.status().code() == ErrorCode::kJsonSyntax);
+
+    REQUIRE(python::python_worker_response_from_json("[]").status().code() == ErrorCode::kTypeMismatch);
+    REQUIRE(python::python_worker_response_from_json(R"({"protocol":"openocean.python_worker.v1","kind":"result"})")
+                .status()
+                .code() == ErrorCode::kFieldMissing);
+}
+
 TEST_CASE("PythonWorkerProtocol: validates artifact references and path roots",
           "[python][unit][defensive]") {
     TempDir temp;
@@ -465,6 +638,61 @@ TEST_CASE("PythonWorkerProtocol: validates artifact references and path roots",
     REQUIRE_FALSE(status.ok());
     REQUIRE(status.code() == ErrorCode::kInvalidArgument);
     REQUIRE(status.field_path() == "inputs.pressure.path");
+}
+
+TEST_CASE("PythonDataRef: rejects malformed inline and artifact payload metadata",
+          "[python][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+
+    auto assert_invalid = [&](python::PythonDataRef ref,
+                              ErrorCode code,
+                              std::string_view field_path) {
+        auto status = python::validate_python_data_ref(ref, spec, "inputs.x");
+        REQUIRE_FALSE(status.ok());
+        REQUIRE(status.code() == code);
+        REQUIRE(status.field_path() == field_path);
+    };
+
+    auto ref = json_ref();
+    ref.schema_id.clear();
+    assert_invalid(ref, ErrorCode::kInvalidArgument, "inputs.x.schema_id");
+
+    ref = json_ref();
+    ref.type_id.clear();
+    assert_invalid(ref, ErrorCode::kInvalidArgument, "inputs.x.type_id");
+
+    ref = json_ref();
+    ref.contract_version = 0;
+    assert_invalid(ref, ErrorCode::kInvalidArgument, "inputs.x.contract_version");
+
+    ref = json_ref();
+    ref.encoding.clear();
+    assert_invalid(ref, ErrorCode::kInvalidArgument, "inputs.x.encoding");
+
+    ref = json_ref("{");
+    assert_invalid(ref, ErrorCode::kJsonSyntax, "inputs.x.payload");
+
+    ref = json_ref();
+    ref.encoding = "pickle";
+    assert_invalid(ref, ErrorCode::kInvalidArgument, "inputs.x.encoding");
+
+    ref = json_ref();
+    ref.encoding = "npy_file";
+    assert_invalid(ref, ErrorCode::kInvalidArgument, "inputs.x.path");
+
+    ref.path = "array.npy";
+    assert_invalid(ref, ErrorCode::kInvalidArgument, "inputs.x.dtype");
+
+    ref.dtype = "float64";
+    assert_invalid(ref, ErrorCode::kInvalidArgument, "inputs.x.shape");
+
+    ref.shape = {2, 3};
+    assert_invalid(ref, ErrorCode::kFileNotFound, "inputs.x.path");
+
+    spec.staging_root.clear();
+    spec.allowed_artifact_roots.clear();
+    assert_invalid(ref, ErrorCode::kInvalidArgument, "allowed_artifact_roots");
 }
 
 TEST_CASE("PythonProcess: runs mock worker and reads one NDJSON response",
@@ -559,6 +787,22 @@ TEST_CASE("PythonProcess: captures stderr without failing successful worker",
     REQUIRE(result.stderr_text.find("non fatal python warning") != std::string::npos);
 }
 
+TEST_CASE("PythonProcess: rejects missing and mismatched worker responses",
+          "[python][unit][defensive]") {
+    TempDir temp;
+    python::PythonProcess process;
+
+    auto empty = process.run(success_spec(temp.root, {"empty"}), request_with_input());
+    REQUIRE_FALSE(empty.ok());
+    REQUIRE(empty.status.code() == ErrorCode::kJsonSyntax);
+    REQUIRE(empty.status.field_path() == "stdout");
+
+    auto mismatch = process.run(success_spec(temp.root, {"wrong-request-id"}), request_with_input());
+    REQUIRE_FALSE(mismatch.ok());
+    REQUIRE(mismatch.status.code() == ErrorCode::kInvalidArgument);
+    REQUIRE(mismatch.status.field_path() == "request_id");
+}
+
 TEST_CASE("PythonWorkerBridge: rejects malformed worker response", "[python][unit][defensive]") {
     TempDir temp;
     auto spec = success_spec(temp.root, {"malformed"});
@@ -636,6 +880,135 @@ TEST_CASE("PythonWorkerBridge: rejects cache identity mismatch", "[python][unit]
 
     REQUIRE(result.failed == 1);
     REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-SPEC-001"));
+}
+
+TEST_CASE("PythonWorkerBridge: rejects executor configuration and response contract failures",
+          "[python][unit][runtime][defensive]") {
+    TempDir temp;
+
+    SECTION("empty default manifest id") {
+        runtime::NodeExecutorRegistry registry;
+        python::PythonWorkerOptions options;
+        options.default_manifest_node_id.clear();
+        const auto status = python::install_python_worker_node_executor(registry, options);
+        REQUIRE_FALSE(status.ok());
+        REQUIRE(status.field_path() == "default_manifest_node_id");
+    }
+
+    SECTION("duplicate executor registration") {
+        runtime::NodeExecutorRegistry registry;
+        python::PythonWorkerOptions options;
+        options.specs_by_node_id["external_python"] = success_spec(temp.root);
+        REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+        const auto status = python::install_python_worker_node_executor(registry, options);
+        REQUIRE_FALSE(status.ok());
+        REQUIRE(status.field_path() == "manifest_node_id");
+    }
+
+    auto execute_with_spec = [&](python::PythonWorkerSpec spec, compiler::ExecutionPlan plan) {
+        python::PythonWorkerOptions options;
+        options.specs_by_node_id[plan.nodes.front().node_id] = std::move(spec);
+        runtime::NodeExecutorRegistry registry;
+        REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+        runtime::DAGExecutor executor;
+        executor.set_node_executor_registry(&registry);
+        runtime::RunContext ctx("run-python-negative", "python-worker");
+        auto result = executor.execute(plan, ctx);
+        return std::pair{result, ctx.diagnostic_sink().collect_all()};
+    };
+
+    SECTION("no spec registered") {
+        runtime::NodeExecutorRegistry registry;
+        REQUIRE(python::install_python_worker_node_executor(registry, {}).ok());
+        runtime::DAGExecutor executor;
+        executor.set_node_executor_registry(&registry);
+        runtime::RunContext ctx("run-python-no-spec", "python-worker");
+        auto result = executor.execute(single_python_plan("python_no_spec",
+                                                          "external_python",
+                                                          "mock-python-v1"),
+                                       ctx);
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-SPEC-001"));
+    }
+
+    SECTION("plan is missing declared output pin") {
+        auto spec = success_spec(temp.root);
+        spec.output_pin_id = "missing_output";
+        auto [result, diagnostics] = execute_with_spec(
+            spec,
+            single_python_plan("python_output_pin", "external_python", spec.cache_identity));
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-SPEC-001"));
+    }
+
+    SECTION("worker returns ok=false diagnostics") {
+        auto spec = success_spec(temp.root, {"okfalse"});
+        auto [result, diagnostics] = execute_with_spec(
+            spec,
+            single_python_plan("python_okfalse", "external_python", spec.cache_identity));
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-MOCK-FAIL"));
+    }
+
+    SECTION("worker omits declared output") {
+        auto spec = success_spec(temp.root, {"missing-output"});
+        auto [result, diagnostics] = execute_with_spec(
+            spec,
+            single_python_plan("python_missing_output", "external_python", spec.cache_identity));
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-SPEC-001"));
+    }
+
+    SECTION("worker output contract mismatches plan") {
+        auto spec = success_spec(temp.root, {"contract-mismatch"});
+        auto [result, diagnostics] = execute_with_spec(
+            spec,
+            single_python_plan("python_contract_mismatch", "external_python", spec.cache_identity));
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-RUNTIME-001"));
+    }
+
+    SECTION("artifact output references a missing file") {
+        auto spec = success_spec(temp.root, {"bad-artifact"});
+        auto plan = single_python_plan("python_bad_artifact", "external_python", spec.cache_identity);
+        plan.nodes.front().outputs.front().schema_id = "PressureField";
+        plan.nodes.front().outputs.front().type_id = "acoustics.pressure_field";
+        auto [result, diagnostics] = execute_with_spec(spec, plan);
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-FILE-001"));
+    }
+}
+
+TEST_CASE("PythonWorkerBridge: validates command input binding shape",
+          "[python][unit][runtime][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    python::PythonWorkerOptions options;
+    options.specs_by_node_id["external_python"] = spec;
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+
+    SECTION("multiple inputs are rejected") {
+        auto plan = single_python_plan("python_multi_input", "external_python", spec.cache_identity);
+        plan.nodes.front().inputs.push_back(plan_input_pin("input_a"));
+        plan.nodes.front().inputs.push_back(plan_input_pin("input_b"));
+        runtime::RunContext ctx("run-python-multi-input", "python-worker");
+        auto result = executor.execute(plan, ctx);
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-SPEC-001"));
+    }
+
+    SECTION("single input without binding is rejected") {
+        auto plan = single_python_plan("python_missing_binding", "external_python", spec.cache_identity);
+        plan.nodes.front().inputs.push_back(plan_input_pin());
+        runtime::RunContext ctx("run-python-missing-binding", "python-worker");
+        auto result = executor.execute(plan, ctx);
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-RUNTIME-001"));
+    }
 }
 
 TEST_CASE("PythonWorkerBridge: installs Runtime executor and writes RunContext output",

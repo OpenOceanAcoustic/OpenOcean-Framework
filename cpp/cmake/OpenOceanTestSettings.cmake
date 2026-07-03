@@ -129,7 +129,7 @@ endmacro()
 # -----------------------------------------------------------------------------
 # 自动发现 unit/ 目录测试（manual/ 不自动注册）
 # -----------------------------------------------------------------------------
-file(GLOB_RECURSE OO_TEST_SOURCES
+file(GLOB_RECURSE OO_TEST_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/*.cpp"
 )
 

@@ -386,6 +386,70 @@ TEST_CASE("CommandRuntime: rejects path traversal before launching process", "[c
     REQUIRE(result.status.field_path() == "output_file");
 }
 
+TEST_CASE("CommandRuntime: spec validation rejects unsafe and incomplete contracts",
+          "[command][unit][defensive]") {
+    TempDir temp;
+    auto base = success_spec(temp.root);
+
+    auto require_invalid = [](const command::CommandSpec& spec,
+                              ErrorCode code,
+                              std::string_view field_path) {
+        const auto status = command::validate_command_spec(spec);
+        REQUIRE_FALSE(status.ok());
+        REQUIRE(status.code() == code);
+        REQUIRE(status.field_path() == field_path);
+        REQUIRE_FALSE(status.suggestion().empty());
+    };
+
+    auto spec = base;
+    spec.executable.clear();
+    require_invalid(spec, ErrorCode::kInvalidArgument, "executable");
+
+    spec = base;
+    spec.executable = mock_tool_path().string() + std::string("\0bad", 4);
+    require_invalid(spec, ErrorCode::kInvalidArgument, "executable");
+
+    spec = base;
+    spec.output_pin_id.clear();
+    require_invalid(spec, ErrorCode::kInvalidArgument, "output_pin_id");
+
+    spec = base;
+    spec.cache_identity = std::string("bad\0cache", 9);
+    require_invalid(spec, ErrorCode::kInvalidArgument, "cache_identity");
+
+    spec = base;
+    spec.timeout = std::chrono::milliseconds(0);
+    require_invalid(spec, ErrorCode::kInvalidArgument, "timeout");
+
+    spec = base;
+    spec.timeout = std::chrono::hours(25);
+    require_invalid(spec, ErrorCode::kInvalidArgument, "timeout");
+
+    spec = base;
+    spec.max_stdout_bytes = 0;
+    require_invalid(spec, ErrorCode::kInvalidArgument, "max_bytes");
+
+    spec = base;
+    spec.input_file = "../input.json";
+    require_invalid(spec, ErrorCode::kInvalidArgument, "input_file");
+
+    spec = base;
+    spec.arguments = {"success", std::string("bad\0arg", 7)};
+    require_invalid(spec, ErrorCode::kInvalidArgument, "arguments.1");
+
+    spec = artifact_spec(temp.root);
+    spec.output_artifact_media_type.clear();
+    require_invalid(spec, ErrorCode::kInvalidArgument, "output_artifact_media_type");
+
+    spec = artifact_spec(temp.root);
+    spec.output_artifact_content_encoding.clear();
+    require_invalid(spec, ErrorCode::kInvalidArgument, "output_artifact_content_encoding");
+
+    spec = artifact_spec(temp.root);
+    spec.output_artifact_media_type = std::string("bad\0media", 9);
+    require_invalid(spec, ErrorCode::kInvalidArgument, "output_artifact");
+}
+
 TEST_CASE("CommandRuntime: rejects missing executable before staging process output",
           "[command][unit][defensive]") {
     TempDir temp;
@@ -442,6 +506,67 @@ TEST_CASE("CommandRuntime: truncates oversized process streams without losing ou
     REQUIRE(result.stdout_text.size() == spec.max_stdout_bytes);
     REQUIRE(result.stderr_text.size() == spec.max_stderr_bytes);
     REQUIRE(nlohmann::json::parse(text(result.output_payload)).at("ok").get<bool>());
+}
+
+TEST_CASE("CommandRuntime: allows non-JSON output only when contract opts out",
+          "[command][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.arguments = {"plain-output", "{input}", "{output}"};
+    spec.require_json_output = false;
+
+    command::CommandRuntime runtime;
+    auto result = runtime.run(spec, bytes("{}"));
+
+    REQUIRE(result.ok());
+    REQUIRE(text(result.output_payload) == "plain text output");
+}
+
+TEST_CASE("CommandRuntime: rejects oversized output payload", "[command][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.arguments = {"large-output", "{input}", "{output}"};
+    spec.require_json_output = false;
+    spec.max_output_bytes = 16;
+
+    command::CommandRuntime runtime;
+    auto result = runtime.run(spec, bytes("{}"));
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status.code() == ErrorCode::kResourceExhausted);
+    REQUIRE(result.status.field_path() == "max_output_bytes");
+}
+
+TEST_CASE("CommandRuntime: preserves empty, spaced, and quoted arguments",
+          "[command][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.arguments = {"argv-json", "", "two words", "quoted\"value", "{output}"};
+
+    command::CommandRuntime runtime;
+    auto result = runtime.run(spec, bytes("{}"));
+
+    REQUIRE(result.ok());
+    const auto parsed = nlohmann::json::parse(text(result.output_payload));
+    const auto args = parsed.at("args");
+    REQUIRE(std::find(args.begin(), args.end(), "") != args.end());
+    REQUIRE(std::find(args.begin(), args.end(), "two words") != args.end());
+    REQUIRE(std::find(args.begin(), args.end(), "quoted\"value") != args.end());
+}
+
+TEST_CASE("CommandRuntime: keeps staging directory on successful command when requested",
+          "[command][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.keep_staging_on_success = true;
+
+    command::CommandRuntime runtime;
+    auto result = runtime.run(spec, bytes("{}"));
+
+    REQUIRE(result.ok());
+    REQUIRE(result.kept_staging);
+    REQUIRE(std::filesystem::exists(result.staging_directory));
+    REQUIRE(std::filesystem::exists(result.output_path));
 }
 
 TEST_CASE("CommandRuntime: validates artifact output without loading payload",
@@ -505,6 +630,56 @@ TEST_CASE("CommandRuntime: keeps staging directory on failure when requested",
     REQUIRE(std::filesystem::exists(result.staging_directory / spec.input_file));
 }
 
+TEST_CASE("CommandRuntime: FileStaging supports explicit binary contracts",
+          "[command][unit][defensive]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.require_json_input = false;
+    spec.require_json_output = false;
+
+    command::FileStaging staging;
+    auto area = staging.prepare(spec, bytes("raw-bytes"));
+
+    REQUIRE(area.ok());
+    REQUIRE(std::filesystem::exists(area.value().input_path));
+
+    {
+        std::ofstream output(area.value().output_path, std::ios::binary | std::ios::trunc);
+        output << "raw-output";
+    }
+
+    auto payload = staging.read_output(spec, area.value());
+    REQUIRE(payload.ok());
+    REQUIRE(text(payload.value()) == "raw-output");
+    REQUIRE(staging.cleanup(area.value()).ok());
+    REQUIRE(staging.cleanup(area.value()).ok());
+}
+
+TEST_CASE("CommandRuntime: ProcessRunner rejects impossible launch requests",
+          "[command][unit][defensive]") {
+    TempDir temp;
+    command::ProcessRunner runner;
+
+    command::ProcessRunRequest request;
+    request.working_directory = temp.root;
+    auto empty_executable = runner.run(request);
+    REQUIRE(empty_executable.is_error());
+    REQUIRE(empty_executable.status().code() == ErrorCode::kInvalidArgument);
+    REQUIRE(empty_executable.status().field_path() == "executable");
+
+    request.executable = mock_tool_path();
+    request.timeout = std::chrono::milliseconds(0);
+    auto bad_timeout = runner.run(request);
+    REQUIRE(bad_timeout.is_error());
+    REQUIRE(bad_timeout.status().field_path() == "timeout");
+
+    request.timeout = std::chrono::milliseconds(1000);
+    request.working_directory = temp.root / "missing";
+    auto missing_workdir = runner.run(request);
+    REQUIRE(missing_workdir.is_error());
+    REQUIRE(missing_workdir.status().field_path() == "working_directory");
+}
+
 TEST_CASE("CommandSpec: round trips through JSON and validates decoded spec", "[command][unit]") {
     TempDir temp;
     auto spec = artifact_spec(temp.root);
@@ -523,6 +698,22 @@ TEST_CASE("CommandSpec: round trips through JSON and validates decoded spec", "[
     REQUIRE(decoded.value().output_artifact_content_encoding ==
             spec.output_artifact_content_encoding);
     REQUIRE(decoded.value().keep_staging_on_failure);
+}
+
+TEST_CASE("CommandSpec: JSON decoder reports syntax and schema errors",
+          "[command][unit][defensive]") {
+    auto malformed = command::command_spec_from_json("{");
+    REQUIRE(malformed.is_error());
+    REQUIRE(malformed.status().code() == ErrorCode::kJsonSyntax);
+
+    auto wrong_type = command::command_spec_from_json(R"({"arguments":"not-array"})");
+    REQUIRE(wrong_type.is_error());
+    REQUIRE(wrong_type.status().code() == ErrorCode::kParseError);
+
+    auto invalid_spec = command::command_spec_from_json(R"({"executable":""})");
+    REQUIRE(invalid_spec.is_error());
+    REQUIRE(invalid_spec.status().code() == ErrorCode::kInvalidArgument);
+    REQUIRE(invalid_spec.status().field_path() == "executable");
 }
 
 TEST_CASE("CommandRuntime smoke: compiles and runs connected Blueprint command nodes",
@@ -703,6 +894,92 @@ TEST_CASE("CommandRuntime adapter: requires command cache identity in ExecutionP
 
     REQUIRE(result.failed == 1);
     REQUIRE(has_diagnostic_code(diagnostics, "OO-COMMAND-SPEC-001"));
+}
+
+TEST_CASE("CommandRuntime adapter: rejects missing specs and invalid output contracts",
+          "[command][unit][runtime][defensive]") {
+    TempDir temp;
+
+    SECTION("empty default manifest id") {
+        runtime::NodeExecutorRegistry registry;
+        command::CommandRuntimeOptions options;
+        options.default_manifest_node_id.clear();
+        const auto status = command::install_command_node_executor(registry, options);
+        REQUIRE_FALSE(status.ok());
+        REQUIRE(status.field_path() == "default_manifest_node_id");
+    }
+
+    SECTION("duplicate executor registration") {
+        runtime::NodeExecutorRegistry registry;
+        command::CommandRuntimeOptions options;
+        options.specs_by_node_id["external_command"] = success_spec(temp.root);
+        REQUIRE(command::install_command_node_executor(registry, options).ok());
+        const auto status = command::install_command_node_executor(registry, options);
+        REQUIRE_FALSE(status.ok());
+        REQUIRE(status.field_path() == "manifest_node_id");
+    }
+
+    SECTION("no spec registered") {
+        runtime::NodeExecutorRegistry registry;
+        REQUIRE(command::install_command_node_executor(registry, {}).ok());
+        runtime::DAGExecutor executor;
+        executor.set_node_executor_registry(&registry);
+        runtime::RunContext ctx("run-command-no-spec", "command-runtime");
+        auto plan = command_plan();
+        auto result = executor.execute(plan, ctx);
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-COMMAND-SPEC-001"));
+    }
+
+    SECTION("output pin is not declared") {
+        command::CommandRuntimeOptions options;
+        auto spec = success_spec(temp.root);
+        spec.output_pin_id = "missing_output";
+        options.specs_by_node_id["external_command"] = spec;
+        runtime::NodeExecutorRegistry registry;
+        REQUIRE(command::install_command_node_executor(registry, options).ok());
+        runtime::DAGExecutor executor;
+        executor.set_node_executor_registry(&registry);
+        runtime::RunContext ctx("run-command-output-pin", "command-runtime");
+        auto result = executor.execute(command_plan(), ctx);
+        REQUIRE(result.failed == 1);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-COMMAND-SPEC-001"));
+    }
+}
+
+TEST_CASE("CommandRuntime adapter: validates command input bindings",
+          "[command][unit][runtime][defensive]") {
+    TempDir temp;
+    command::CommandRuntimeOptions options;
+    options.specs_by_node_id["external_command"] = success_spec(temp.root);
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(command::install_command_node_executor(registry, options).ok());
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+
+    SECTION("multiple input pins are rejected") {
+        auto plan = command_plan();
+        plan.nodes.front().inputs.push_back(output_pin("input_a"));
+        plan.nodes.front().inputs.push_back(output_pin("input_b"));
+        runtime::RunContext ctx("run-command-multi-input", "command-runtime");
+        auto result = executor.execute(plan, ctx);
+        REQUIRE(result.failed == 1);
+        const auto diagnostics = ctx.diagnostic_sink().collect_all();
+        INFO(diagnostics_text(diagnostics));
+        REQUIRE(has_diagnostic_code(diagnostics, "OO-COMMAND-SPEC-001"));
+    }
+
+    SECTION("single input pin without binding is rejected") {
+        auto plan = command_plan();
+        plan.nodes.front().inputs.push_back(output_pin(std::string(command::kCommandInputPinId)));
+        runtime::RunContext ctx("run-command-missing-binding", "command-runtime");
+        auto result = executor.execute(plan, ctx);
+        REQUIRE(result.failed == 1);
+        const auto diagnostics = ctx.diagnostic_sink().collect_all();
+        INFO(diagnostics_text(diagnostics));
+        REQUIRE(has_diagnostic_code(diagnostics, "OO-COMMAND-RUNTIME-001"));
+    }
 }
 
 TEST_CASE("CommandRuntime adapter: command output participates in cache and RunSnapshot",

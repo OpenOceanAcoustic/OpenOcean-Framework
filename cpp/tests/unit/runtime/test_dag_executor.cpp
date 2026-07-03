@@ -3,13 +3,125 @@
 
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/cache/cache_store.hpp"
+#include "openocean/compiler/execution_plan.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <atomic>
 #include <chrono>
+#include <algorithm>
+#include <filesystem>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
+using namespace openocean;
 using namespace openocean::runtime;
+
+namespace {
+
+struct TempDir {
+    TempDir() {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = std::filesystem::temp_directory_path() /
+               ("openocean_dag_executor_" + std::to_string(stamp));
+        std::filesystem::create_directories(root);
+    }
+
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+
+    std::filesystem::path root;
+};
+
+RunContext::DataPayload payload(std::string text) {
+    return RunContext::DataPayload(text.begin(), text.end());
+}
+
+void append_u64(std::vector<std::uint8_t>& out, std::uint64_t value) {
+    for (int i = 0; i < 8; ++i) {
+        out.push_back(static_cast<std::uint8_t>((value >> (i * 8)) & 0xFFU));
+    }
+}
+
+void append_blob(std::vector<std::uint8_t>& out, std::string_view text) {
+    append_u64(out, static_cast<std::uint64_t>(text.size()));
+    out.insert(out.end(), text.begin(), text.end());
+}
+
+void append_blob(std::vector<std::uint8_t>& out, const RunContext::DataPayload& data) {
+    append_u64(out, static_cast<std::uint64_t>(data.size()));
+    out.insert(out.end(), data.begin(), data.end());
+}
+
+std::vector<std::uint8_t> cache_payload_header(std::uint64_t output_count) {
+    std::vector<std::uint8_t> bytes{'O', 'O', 'N', '1'};
+    append_u64(bytes, output_count);
+    return bytes;
+}
+
+void append_cache_output(std::vector<std::uint8_t>& bytes,
+                         std::string_view pin_id,
+                         std::string_view schema_id,
+                         std::uint64_t contract_version,
+                         std::string_view type_id,
+                         const RunContext::DataPayload& data) {
+    append_blob(bytes, pin_id);
+    append_blob(bytes, schema_id);
+    append_u64(bytes, contract_version);
+    append_blob(bytes, type_id);
+    append_blob(bytes, data);
+}
+
+cache::CacheEntry runtime_cache_entry(std::vector<std::uint8_t> data,
+                                      std::uint32_t schema_version = 2) {
+    cache::CacheEntry entry;
+    entry.content_type = "application/vnd.openocean.runtime-node-cache.v1";
+    entry.schema_version = schema_version;
+    entry.data = std::move(data);
+    return entry;
+}
+
+compiler::PlanPinContract data_pin(std::string pin_id = "output") {
+    compiler::PlanPinContract pin;
+    pin.pin_id = std::move(pin_id);
+    pin.schema_id = "MockSchema";
+    pin.type_id = "mock.type";
+    pin.contract_version = 1;
+    return pin;
+}
+
+compiler::ExecutionPlan one_node_plan(std::string node_id = "node",
+                                      bool declare_output = true) {
+    compiler::PlanNode node;
+    node.node_id = std::move(node_id);
+    node.manifest_node_id = "MockNode";
+    node.plugin_id = "openocean.mock";
+    node.plugin_version = "1.0.0";
+    node.abi_version = "stable-1";
+    node.contract_version = 1;
+    node.adapter_id = "mock-adapter@1";
+    if (declare_output) node.outputs.push_back(data_pin());
+
+    compiler::ExecutionPlan plan;
+    plan.id = "one_node_plan";
+    plan.graph_id = "one_node_graph";
+    plan.version = 1;
+    plan.nodes.push_back(node);
+    plan.topological_order.push_back(node.node_id);
+    return plan;
+}
+
+bool has_diagnostic_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
+                         std::string_view code) {
+    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
+        return diagnostic.code == code;
+    });
+}
+
+}  // namespace
 
 TEST_CASE("DAGExecutor: 空计划执行成功", "[runtime]") {
     DAGExecutor executor;
@@ -182,6 +294,261 @@ TEST_CASE("DAGExecutor: 大规模 DAG 压力测试", "[runtime][.stress]") {
     REQUIRE(result.succeeded == kNodes);
     REQUIRE(executed.load() == kNodes);
 }
+
+TEST_CASE("DAGExecutor: ExecutionPlan cache hit restores output without executor",
+          "[runtime][unit][cache][provenance]") {
+    TempDir temp;
+    cache::FileCacheStore store((temp.root / "cache").string());
+    auto plan = one_node_plan();
+
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("MockNode", [](const compiler::PlanNode& node, RunContext& ctx) {
+        ctx.put_data(node.node_id, "output", "MockSchema", "mock.type", payload(R"({"value":1})"));
+        ctx.set_node_provenance_attribute(node.node_id, "mock.provenance", "written");
+    }));
+
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    RunContext first_ctx("run-cache-write", "cache");
+    first_ctx.set_cache_store(&store);
+    const auto first = executor.execute(plan, first_ctx);
+    REQUIRE(first.all_succeeded);
+    REQUIRE(first_ctx.cache_key_for_node("node").has_value());
+
+    DAGExecutor cache_only_executor;
+    RunContext second_ctx("run-cache-hit", "cache");
+    second_ctx.set_cache_store(&store);
+    const auto second = cache_only_executor.execute(plan, second_ctx);
+
+    REQUIRE(second.all_succeeded);
+    REQUIRE(second.skipped_by_cache == 1);
+    REQUIRE(second_ctx.has_data("node", "output", "MockSchema", "mock.type"));
+    REQUIRE(second_ctx.node_provenance_attributes("node").at("mock.provenance") == "written");
+}
+
+TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomputed",
+          "[runtime][unit][cache][defensive]") {
+    TempDir temp;
+    cache::FileCacheStore store((temp.root / "cache").string());
+    auto plan = one_node_plan();
+
+    std::atomic<int> executed{0};
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("MockNode", [&](const compiler::PlanNode& node, RunContext& ctx) {
+        executed.fetch_add(1);
+        ctx.put_data(node.node_id, "output", "MockSchema", "mock.type", payload(R"({"value":2})"));
+    }));
+
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    RunContext first_ctx("run-cache-seed", "cache");
+    first_ctx.set_cache_store(&store);
+    REQUIRE(executor.execute(plan, first_ctx).all_succeeded);
+    const auto key = first_ctx.cache_key_for_node("node");
+    REQUIRE(key.has_value());
+
+    SECTION("content type mismatch") {
+        cache::CacheEntry corrupt;
+        corrupt.content_type = "application/octet-stream";
+        corrupt.schema_version = 2;
+        corrupt.data = {'O', 'O', 'N', '1'};
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-content", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("magic mismatch") {
+        cache::CacheEntry corrupt;
+        corrupt.content_type = "application/vnd.openocean.runtime-node-cache.v1";
+        corrupt.schema_version = 2;
+        corrupt.data = {'B', 'A', 'D', '!'};
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-magic", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("schema version mismatch") {
+        auto corrupt = runtime_cache_entry(cache_payload_header(1), 99);
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-schema", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("truncated output count") {
+        cache::CacheEntry corrupt;
+        corrupt.content_type = "application/vnd.openocean.runtime-node-cache.v1";
+        corrupt.schema_version = 2;
+        corrupt.data = {'O', 'O', 'N', '1'};
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-truncated-count", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("output count mismatch") {
+        auto corrupt = runtime_cache_entry(cache_payload_header(2));
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-output-count", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("output record truncated") {
+        auto bytes = cache_payload_header(1);
+        append_blob(bytes, "output");
+        auto corrupt = runtime_cache_entry(std::move(bytes));
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-output-record", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("output contract mismatch") {
+        auto bytes = cache_payload_header(1);
+        append_cache_output(bytes, "wrong_output", "MockSchema", 1, "mock.type", payload("cached"));
+        append_u64(bytes, 0);
+        auto corrupt = runtime_cache_entry(std::move(bytes));
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-output-contract", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("provenance attributes truncated") {
+        auto bytes = cache_payload_header(1);
+        append_cache_output(bytes, "output", "MockSchema", 1, "mock.type", payload("cached"));
+        append_u64(bytes, 1);
+        auto corrupt = runtime_cache_entry(std::move(bytes));
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-attr-truncated", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("provenance attribute empty key") {
+        auto bytes = cache_payload_header(1);
+        append_cache_output(bytes, "output", "MockSchema", 1, "mock.type", payload("cached"));
+        append_u64(bytes, 1);
+        append_blob(bytes, "");
+        append_blob(bytes, "value");
+        auto corrupt = runtime_cache_entry(std::move(bytes));
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-attr-empty", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("trailing bytes") {
+        auto bytes = cache_payload_header(1);
+        append_cache_output(bytes, "output", "MockSchema", 1, "mock.type", payload("cached"));
+        append_u64(bytes, 0);
+        bytes.push_back(0xAA);
+        auto corrupt = runtime_cache_entry(std::move(bytes));
+        REQUIRE(store.put(*key, corrupt).ok());
+
+        RunContext ctx("run-cache-corrupt-trailing", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 0);
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+    }
+
+    SECTION("legacy schema version one restores payload without attributes") {
+        auto bytes = cache_payload_header(1);
+        append_cache_output(bytes, "output", "MockSchema", 1, "mock.type", payload("legacy"));
+        auto legacy = runtime_cache_entry(std::move(bytes), 1);
+        REQUIRE(store.put(*key, legacy).ok());
+
+        RunContext ctx("run-cache-legacy-hit", "cache");
+        ctx.set_cache_store(&store);
+        const auto result = executor.execute(plan, ctx);
+
+        REQUIRE(result.all_succeeded);
+        REQUIRE(result.skipped_by_cache == 1);
+        REQUIRE(ctx.get_data("node", "output", "MockSchema", "mock.type") == payload("legacy"));
+    }
+}
+
+TEST_CASE("DAGExecutor: cache packaging warns when executor omits declared output",
+          "[runtime][unit][cache][defensive]") {
+    TempDir temp;
+    cache::FileCacheStore store((temp.root / "cache").string());
+    auto plan = one_node_plan();
+
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("MockNode", [](const compiler::PlanNode&, RunContext&) {}));
+
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    RunContext ctx("run-cache-incomplete-output", "cache");
+    ctx.set_cache_store(&store);
+    const auto result = executor.execute(plan, ctx);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-PACK-001"));
+}
+
+TEST_CASE("DAGExecutor: missing ExecutionPlan executor fails with structured diagnostic",
+          "[runtime][unit][defensive]") {
+    DAGExecutor executor;
+    RunContext ctx("run-missing-executor", "runtime");
+    const auto result = executor.execute(one_node_plan(), ctx);
+
+    REQUIRE(result.failed == 1);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-EXECUTOR-001"));
+}
+
 TEST_CASE("DAGExecutor: cooperative pause before scheduling leaves all tasks pending",
           "[runtime][unit][lifecycle]") {
     DAGExecutor executor;

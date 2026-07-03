@@ -9,6 +9,7 @@ TEST_CASE("ErrorCode maps known codes to stable labels", "[status][error_code]")
     REQUIRE(to_string(ErrorCode::kInvalidArgument) == "InvalidArgument");
     REQUIRE(to_string(ErrorCode::kPaused) == "Paused");
     REQUIRE(to_string(ErrorCode::kCacheCorrupt) == "CacheCorrupt");
+    REQUIRE(to_string(static_cast<ErrorCode>(999999)) == "UnknownErrorCode");
 }
 
 TEST_CASE("ErrorCode integral values are stable", "[status][error_code]") {
@@ -82,4 +83,42 @@ TEST_CASE("Error can carry graph context", "[status][error]") {
     REQUIRE(e.node_id == "node-bellhop");
     REQUIRE(e.field_path == "environment.sound_speed_profile");
     REQUIRE(e.suggestion.find("TransferFunction") != std::string::npos);
+}
+
+TEST_CASE("ErrorCode labels and categories cover the full stable enum",
+          "[status][error_code][defensive]") {
+    REQUIRE(to_string(ErrorCode::kUnknown) == "Unknown");
+    REQUIRE(to_string(ErrorCode::kInternal) == "Internal");
+    REQUIRE(to_string(ErrorCode::kNotImplemented) == "NotImplemented");
+    REQUIRE(to_string(ErrorCode::kTimeout) == "Timeout");
+    REQUIRE(to_string(ErrorCode::kCancelled) == "Cancelled");
+    REQUIRE(to_string(ErrorCode::kParseError) == "ParseError");
+    REQUIRE(to_string(ErrorCode::kJsonSyntax) == "JsonSyntax");
+    REQUIRE(to_string(ErrorCode::kYamlSyntax) == "YamlSyntax");
+    REQUIRE(to_string(ErrorCode::kFieldMissing) == "FieldMissing");
+    REQUIRE(to_string(ErrorCode::kTypeMismatch) == "TypeMismatch");
+    REQUIRE(to_string(ErrorCode::kSchemaViolation) == "SchemaViolation");
+    REQUIRE(to_string(ErrorCode::kUnitMismatch) == "UnitMismatch");
+    REQUIRE(to_string(ErrorCode::kCapabilityMissing) == "CapabilityMissing");
+    REQUIRE(to_string(ErrorCode::kCycleDetected) == "CycleDetected");
+    REQUIRE(to_string(ErrorCode::kPinTypeMismatch) == "PinTypeMismatch");
+    REQUIRE(to_string(ErrorCode::kMissingDependency) == "MissingDependency");
+    REQUIRE(to_string(ErrorCode::kRuntimeError) == "RuntimeError");
+    REQUIRE(to_string(ErrorCode::kTaskFailed) == "TaskFailed");
+    REQUIRE(to_string(ErrorCode::kResourceExhausted) == "ResourceExhausted");
+    REQUIRE(to_string(ErrorCode::kIoError) == "IoError");
+    REQUIRE(to_string(ErrorCode::kPermissionDenied) == "PermissionDenied");
+    REQUIRE(to_string(ErrorCode::kPluginError) == "PluginError");
+    REQUIRE(to_string(ErrorCode::kPluginNotFound) == "PluginNotFound");
+    REQUIRE(to_string(ErrorCode::kPluginVersionMismatch) == "PluginVersionMismatch");
+    REQUIRE(to_string(ErrorCode::kCacheError) == "CacheError");
+
+    REQUIRE(categorize(ErrorCode::kOk) == ErrorCategory::kNone);
+    REQUIRE(categorize(ErrorCode::kFieldMissing) == ErrorCategory::kUser);
+    REQUIRE(categorize(ErrorCode::kPluginError) == ErrorCategory::kModel);
+    REQUIRE(categorize(ErrorCode::kFileNotFound) == ErrorCategory::kSystem);
+    REQUIRE(categorize(ErrorCode::kTimeout) == ErrorCategory::kSystem);
+    REQUIRE(categorize(ErrorCode::kCacheCorrupt) == ErrorCategory::kSystem);
+    REQUIRE(categorize(ErrorCode::kCancelled) == ErrorCategory::kCancelled);
+    REQUIRE(categorize(ErrorCode::kInternal) == ErrorCategory::kInternal);
 }
