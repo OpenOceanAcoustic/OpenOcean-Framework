@@ -28,7 +28,7 @@ def wait_for_run(client: TestClient, run_id: str, timeout: float = 20.0) -> dict
         response = client.get(f"/runs/{run_id}")
         assert response.status_code == 200, response.text
         latest = response.json()
-        if latest["lifecycle"] in {"completed", "failed"}:
+        if latest["lifecycle"] in {"completed", "failed", "cancelled", "paused"}:
             return latest
         sleep(0.1)
     raise AssertionError(f"run did not finish: {latest}")
@@ -160,3 +160,93 @@ def test_plugin_sample_run_snapshot_report(
     events = client.get("/runs/fastapi-oob-run/events")
     assert events.status_code == 200
     assert events.json()["event_count"] >= 1
+
+
+def test_interactive_run_locks_graph_and_exposes_control_endpoints(
+    client: TestClient,
+    bellhop_apkg: Path,
+) -> None:
+    install = client.post("/plugins/install", json={"apkg_path": str(bellhop_apkg)})
+    assert install.status_code == 200, install.text
+
+    assert client.post("/sessions", json={"session_id": "interactive.session"}).status_code == 200
+    loaded = client.post(
+        "/sessions/interactive.session/graph/load-installed-sample",
+        json={"plugin_id": "openocean.acoustic.bellhop2d", "plugin_version": "0.1.0"},
+    )
+    assert loaded.status_code == 200, loaded.text
+
+    started = client.post(
+        "/sessions/interactive.session/runs",
+        json={"run_id": "interactive-fastapi-run", "workflow_name": "Interactive FastAPI smoke"},
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["lifecycle"] == "running"
+
+    blocked_patch = client.patch(
+        "/sessions/interactive.session/graph",
+        json={
+            "operations": [
+                {
+                    "kind": "set_graph_metadata",
+                    "metadata": {
+                        "name": "Should be blocked",
+                        "version": 2,
+                        "description": "Active run graph edits are forbidden.",
+                        "ui": {},
+                    },
+                }
+            ]
+        },
+    )
+    assert blocked_patch.status_code == 400
+    assert "active" in blocked_patch.json()["status"]["message"]
+
+    status = client.get("/runs/interactive-fastapi-run")
+    assert status.status_code == 200, status.text
+    assert status.json()["run_id"] == "interactive-fastapi-run"
+    assert status.json()["lifecycle"] in {"running", "completed", "failed", "cancelled", "paused"}
+
+    events = client.get("/runs/interactive-fastapi-run/events")
+    assert events.status_code == 200, events.text
+    assert events.json()["run_id"] == "interactive-fastapi-run"
+    assert "events" in events.json()
+
+    missing_pause = client.post("/runs/missing-run/pause", json={"reason": "operator"})
+    assert missing_pause.status_code == 404
+
+    run = wait_for_run(client, "interactive-fastapi-run")
+    assert run["lifecycle"] == "completed", run
+
+    bad_resume = client.post(
+        "/runs/interactive-fastapi-run/resume",
+        json={"run_id": "should-not-resume", "workflow_name": "Bad resume"},
+    )
+    assert bad_resume.status_code == 400
+    assert "paused" in bad_resume.json()["status"]["message"]
+
+
+def test_interactive_cancel_request_is_forwarded_to_host(
+    client: TestClient,
+    bellhop_apkg: Path,
+) -> None:
+    assert client.post("/plugins/install", json={"apkg_path": str(bellhop_apkg)}).status_code == 200
+    assert client.post("/sessions", json={"session_id": "cancel.session"}).status_code == 200
+    loaded = client.post(
+        "/sessions/cancel.session/graph/load-installed-sample",
+        json={"plugin_id": "openocean.acoustic.bellhop2d", "plugin_version": "0.1.0"},
+    )
+    assert loaded.status_code == 200, loaded.text
+
+    started = client.post(
+        "/sessions/cancel.session/runs",
+        json={"run_id": "interactive-cancel-run", "workflow_name": "Interactive cancel smoke"},
+    )
+    assert started.status_code == 200, started.text
+
+    cancelled = client.post("/runs/interactive-cancel-run/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["lifecycle"] == "cancelled"
+
+    run = wait_for_run(client, "interactive-cancel-run")
+    assert run["lifecycle"] in {"cancelled", "completed", "failed"}, run

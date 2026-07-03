@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from openocean_service.models.runs import EventsResponse, RunRequest, RunResponse
+from openocean_service.models.runs import (
+    EventsResponse,
+    PauseRunRequest,
+    ResumeRunRequest,
+    RunRequest,
+    RunResponse,
+)
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 from openocean_service.state.memory_store import RunRecord
@@ -43,6 +49,38 @@ def start_run(
 @router.get("/runs/{run_id}", response_model=RunResponse)
 def get_run(run_id: str, service: EngineService = Depends(engine_service)) -> dict:
     return _run_response(service.get_run(run_id))
+
+
+@router.post("/runs/{run_id}/pause", response_model=RunResponse)
+def pause_run(
+    run_id: str,
+    request: PauseRunRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return _run_response(service.request_pause(run_id, request.reason))
+
+
+@router.post("/runs/{run_id}/cancel", response_model=RunResponse)
+def cancel_run(run_id: str, service: EngineService = Depends(engine_service)) -> dict:
+    return _run_response(service.request_cancel(run_id))
+
+
+@router.post("/runs/{run_id}/resume", response_model=RunResponse)
+def resume_run(
+    run_id: str,
+    request: ResumeRunRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    response = _run_response(
+        service.resume_run(
+            run_id,
+            request.run_id,
+            request.workflow_name,
+            request.write_report,
+        )
+    )
+    response["ok"] = True
+    return response
 
 
 @router.get("/runs/{run_id}/events", response_model=EventsResponse)

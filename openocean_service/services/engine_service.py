@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from threading import Thread
 
 from openocean_service.adapters.app_host import AppHostAdapter, AppHostError
+from openocean_service.adapters.interactive_app_host import InteractiveAppHostAdapter
 from openocean_service.config import ServiceConfig
 from openocean_service.services.path_guard import validate_apkg_path
 from openocean_service.state.event_ring import EventRing
@@ -39,7 +39,7 @@ class EngineService:
     ) -> None:
         self.config = config
         self.logger = logger or logging.getLogger("openocean_service")
-        self.adapter = adapter or AppHostAdapter(config, self.logger)
+        self.adapter = adapter or InteractiveAppHostAdapter(config, self.logger)
         self.store = store or FileBackedStateStore(config)
         self.events = events or EventRing()
 
@@ -62,11 +62,7 @@ class EngineService:
 
     def install_plugin(self, apkg_path: str) -> dict:
         apkg = validate_apkg_path(apkg_path)
-        result = self.adapter.scenario(
-            [{"command": "install_plugin", "apkg": str(apkg)}],
-            name="install_plugin",
-        ).result
-        command = result["commands"][0]
+        command = self._host_command({"command": "install_plugin", "apkg": str(apkg)})
         return {
             "ok": True,
             "plugin_id": command.get("plugin_id", ""),
@@ -77,24 +73,42 @@ class EngineService:
         }
 
     def create_session(self, session_id: str | None = None) -> SessionRecord:
-        return self.store.create_session(session_id)
+        record = self.store.create_session(session_id)
+        try:
+            self._ensure_host_session(record)
+        except Exception:
+            self.store.delete_session(record.session_id)
+            raise
+        return record
 
     def list_sessions(self) -> list[SessionRecord]:
         return self.store.list_sessions()
 
     def delete_session(self, session_id: str) -> None:
+        record = self.store.get_session(session_id)
+        try:
+            self._host_command({"command": "close_session", "session_id": self._host_session_id(record.session_id)})
+        except AppHostError as exc:
+            if exc.status.get("code") != "InvalidArgument":
+                raise
         self.store.delete_session(session_id)
 
     def set_graph(self, session_id: str, graph_json: dict | str) -> SessionRecord:
         record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
         text = _json_text(graph_json)
-        commands = [
-            {"command": "create_session", "session_id": self._host_session_id(session_id)},
-            {"command": "set_graph_json", "session_id": self._host_session_id(session_id), "graph_json": text},
-            {"command": "export_graph_json", "session_id": self._host_session_id(session_id)},
-        ]
-        result = self.adapter.scenario(commands, name="set_graph").result
-        record.graph_json = result["commands"][2]["graph_json"]
+        self._ensure_host_session(record)
+        self._host_command(
+            {
+                "command": "set_graph_json",
+                "session_id": self._host_session_id(session_id),
+                "graph_json": text,
+            }
+        )
+        exported = self._host_command(
+            {"command": "export_graph_json", "session_id": self._host_session_id(session_id)}
+        )
+        record.graph_json = exported["graph_json"]
         record.graph_revision += 1
         record.lifecycle = "idle"
         record.sample_plugin_id = ""
@@ -113,14 +127,26 @@ class EngineService:
 
     def apply_graph_patch(self, session_id: str, operations: list[dict]) -> SessionRecord:
         record = self.store.get_session(session_id)
-        commands = [
-            {"command": "create_session", "session_id": self._host_session_id(session_id)},
-            {"command": "set_graph_json", "session_id": self._host_session_id(session_id), "graph_json": record.graph_json},
-            {"command": "apply_graph_patch", "session_id": self._host_session_id(session_id), "operations": operations},
-            {"command": "export_graph_json", "session_id": self._host_session_id(session_id)},
-        ]
-        result = self.adapter.scenario(commands, name="patch_graph").result
-        record.graph_json = result["commands"][3]["graph_json"]
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._host_command(
+            {
+                "command": "set_graph_json",
+                "session_id": self._host_session_id(session_id),
+                "graph_json": record.graph_json,
+            }
+        )
+        self._host_command(
+            {
+                "command": "apply_graph_patch",
+                "session_id": self._host_session_id(session_id),
+                "operations": operations,
+            }
+        )
+        exported = self._host_command(
+            {"command": "export_graph_json", "session_id": self._host_session_id(session_id)}
+        )
+        record.graph_json = exported["graph_json"]
         record.graph_revision += 1
         record.sample_plugin_id = ""
         record.sample_plugin_version = ""
@@ -129,19 +155,21 @@ class EngineService:
 
     def load_installed_sample(self, session_id: str, plugin_id: str, plugin_version: str, node_id: str) -> SessionRecord:
         record = self.store.get_session(session_id)
-        commands = [
-            {"command": "create_session", "session_id": self._host_session_id(session_id)},
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._host_command(
             {
                 "command": "load_installed_sample",
                 "session_id": self._host_session_id(session_id),
                 "plugin_id": plugin_id,
                 "plugin_version": plugin_version,
                 "node_id": node_id,
-            },
-            {"command": "export_graph_json", "session_id": self._host_session_id(session_id)},
-        ]
-        result = self.adapter.scenario(commands, name="load_sample").result
-        record.graph_json = result["commands"][2]["graph_json"]
+            }
+        )
+        exported = self._host_command(
+            {"command": "export_graph_json", "session_id": self._host_session_id(session_id)}
+        )
+        record.graph_json = exported["graph_json"]
         record.graph_revision += 1
         record.sample_plugin_id = plugin_id
         record.sample_plugin_version = plugin_version
@@ -150,39 +178,132 @@ class EngineService:
 
     def validate_graph(self, session_id: str) -> dict:
         record = self.store.get_session(session_id)
-        commands = [
-            {"command": "create_session", "session_id": self._host_session_id(session_id)},
-            {"command": "set_graph_json", "session_id": self._host_session_id(session_id), "graph_json": record.graph_json},
-            {"command": "validate_graph", "session_id": self._host_session_id(session_id)},
-        ]
-        result = self.adapter.scenario(commands, name="validate_graph").result
-        return result["commands"][2]
+        self._ensure_host_session(record)
+        self._host_command(
+            {
+                "command": "set_graph_json",
+                "session_id": self._host_session_id(session_id),
+                "graph_json": record.graph_json,
+            }
+        )
+        result = self._host_command(
+            {"command": "validate_graph", "session_id": self._host_session_id(session_id)}
+        )
+        return {"ok": True, **result}
 
     def start_run(self, session_id: str, run_id: str | None, workflow_name: str, write_report: bool) -> RunRecord:
         record = self.store.get_session(session_id)
+        if record.active_run_id:
+            raise ValueError("session already has an active run")
+        self._ensure_host_session(record)
         run = self.store.create_run(run_id, session_id)
+        snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
+        report_rel = f"service_state/runs/{run.run_id}/report.html"
+        run_root = self.config.workspace_root / "service_state" / "runs" / run.run_id
+        run_root.mkdir(parents=True, exist_ok=True)
+        run.snapshot_path = str(self.config.workspace_root / snapshot_rel)
+        run.report_path = str(self.config.workspace_root / report_rel) if write_report else ""
+        self._sync_graph_or_sample_to_host(record)
+        try:
+            self._host_command(
+                {
+                    "command": "start_run",
+                    "session_id": self._host_session_id(session_id),
+                    "run_id": run.run_id,
+                    "workflow_name": workflow_name,
+                    "snapshot": snapshot_rel,
+                    "report": report_rel,
+                    "write_report": write_report,
+                }
+            )
+        except Exception:
+            run.lifecycle = "failed"
+            self.store.save_run(run)
+            raise
         record.lifecycle = "running"
         record.active_run_id = run.run_id
         self.store.save_session(record)
+        self.store.save_run(run)
         self.events.push(run.run_id, "service.run.started", "run accepted by FastAPI service")
         self.logger.info("service run started run_id=%s session_id=%s", run.run_id, session_id)
-        thread = Thread(
-            target=self._run_background,
-            args=(record, run, workflow_name, write_report),
-            daemon=True,
-        )
-        thread.start()
         return run
 
     def get_run(self, run_id: str) -> RunRecord:
-        return self.store.get_run(run_id)
+        run = self.store.get_run(run_id)
+        return self._sync_run_status(run)
 
     def events_since(self, run_id: str, sequence: int) -> dict:
         self.store.get_run(run_id)
-        data = self.events.since(run_id, sequence)
-        data["ok"] = True
-        data["run_id"] = run_id
-        return data
+        try:
+            data = self._host_command(
+                {"command": "events_since", "run_id": run_id, "sequence": sequence}
+            )
+            data["ok"] = True
+            data["run_id"] = run_id
+            return data
+        except AppHostError:
+            data = self.events.since(run_id, sequence)
+            data["ok"] = True
+            data["run_id"] = run_id
+            return data
+
+    def request_pause(self, run_id: str, reason: str) -> RunRecord:
+        run = self.store.get_run(run_id)
+        self._host_command({"command": "request_pause", "run_id": run_id, "reason": reason})
+        run.lifecycle = "pausing"
+        run.status = None
+        self.store.save_run(run)
+        session = self.store.get_session(run.session_id)
+        session.lifecycle = "pausing"
+        session.active_run_id = run_id
+        self.store.save_session(session)
+        self.events.push(run_id, "service.run.pause_requested", reason)
+        return run
+
+    def request_cancel(self, run_id: str) -> RunRecord:
+        run = self.store.get_run(run_id)
+        self._host_command({"command": "request_cancel", "run_id": run_id})
+        run.lifecycle = "cancelled"
+        self.store.save_run(run)
+        session = self.store.get_session(run.session_id)
+        session.lifecycle = "cancelled"
+        session.active_run_id = run_id
+        self.store.save_session(session)
+        self.events.push(run_id, "service.run.cancel_requested", "cancel requested")
+        return run
+
+    def resume_run(self, run_id: str, new_run_id: str | None, workflow_name: str, write_report: bool) -> RunRecord:
+        paused = self._sync_run_status(self.store.get_run(run_id))
+        if paused.lifecycle != "paused":
+            raise ValueError("resume requires a paused run")
+        if not paused.snapshot_path:
+            raise ValueError("resume requires paused run snapshot_path")
+        session = self.store.get_session(paused.session_id)
+        run = self.store.create_run(new_run_id, paused.session_id)
+        snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
+        report_rel = f"service_state/runs/{run.run_id}/report.html"
+        run_root = self.config.workspace_root / "service_state" / "runs" / run.run_id
+        run_root.mkdir(parents=True, exist_ok=True)
+        run.snapshot_path = str(self.config.workspace_root / snapshot_rel)
+        run.report_path = str(self.config.workspace_root / report_rel) if write_report else ""
+        self._host_command(
+            {
+                "command": "resume_run",
+                "session_id": self._host_session_id(paused.session_id),
+                "run_id": run.run_id,
+                "workflow_name": workflow_name,
+                "snapshot": snapshot_rel,
+                "report": report_rel,
+                "resume_snapshot": paused.snapshot_path,
+                "write_report": write_report,
+            }
+        )
+        session.lifecycle = "running"
+        session.active_run_id = run.run_id
+        self.store.save_session(session)
+        self.store.save_run(run)
+        self.events.push(run.run_id, "service.run.resumed", f"resumed from {run_id}")
+        return run
 
     def read_snapshot(self, run_id: str) -> tuple[Path, str]:
         run = self.store.get_run(run_id)
@@ -281,6 +402,87 @@ class EngineService:
         if not path.is_file():
             raise FileNotFoundError(f"{label} file not found: {path}")
         return path, path.read_text(encoding="utf-8", errors="replace")
+
+    def _host_command(self, payload: dict) -> dict:
+        command = getattr(self.adapter, "command", None)
+        if command is not None:
+            return command(payload)
+        result = self.adapter.scenario([payload], name=payload.get("command", "command")).result
+        return result["commands"][0]
+
+    def _ensure_host_session(self, record: SessionRecord) -> None:
+        try:
+            self._host_command(
+                {"command": "create_session", "session_id": self._host_session_id(record.session_id)}
+            )
+        except AppHostError as exc:
+            if exc.status.get("code") == "InvalidArgument" and "already exists" in exc.status.get("message", ""):
+                return
+            raise
+
+    def _sync_graph_or_sample_to_host(self, record: SessionRecord) -> None:
+        self._ensure_host_session(record)
+        if record.sample_plugin_id:
+            self._host_command(
+                {
+                    "command": "load_installed_sample",
+                    "session_id": self._host_session_id(record.session_id),
+                    "plugin_id": record.sample_plugin_id,
+                    "plugin_version": record.sample_plugin_version,
+                    "node_id": record.sample_node_id or "sample_node",
+                }
+            )
+            return
+        self._host_command(
+            {
+                "command": "set_graph_json",
+                "session_id": self._host_session_id(record.session_id),
+                "graph_json": record.graph_json,
+            }
+        )
+
+    @staticmethod
+    def _reject_graph_edit_if_active(record: SessionRecord) -> None:
+        if record.active_run_id or record.lifecycle in {"running", "pausing", "paused"}:
+            raise ValueError("session graph cannot be modified while a run is active")
+
+    def _sync_run_status(self, run: RunRecord) -> RunRecord:
+        if run.lifecycle in {"completed", "failed"}:
+            return run
+        try:
+            data = self._host_command({"command": "run_status", "run_id": run.run_id})
+        except AppHostError:
+            return run
+        result = data.get("result", {})
+        if not isinstance(result, dict):
+            return run
+        lifecycle = result.get("lifecycle", run.lifecycle)
+        if isinstance(lifecycle, str):
+            run.lifecycle = lifecycle
+        run.result = {"result": result, "run_ok": data.get("run_ok", False)}
+        if result.get("snapshot_path"):
+            run.snapshot_path = result["snapshot_path"]
+        if result.get("report_path"):
+            run.report_path = result["report_path"]
+        self.store.save_run(run)
+        self._sync_session_after_run(run)
+        return run
+
+    def _sync_session_after_run(self, run: RunRecord) -> None:
+        try:
+            session = self.store.get_session(run.session_id)
+        except KeyError:
+            return
+        terminal = {"completed", "failed", "cancelled"}
+        if run.lifecycle in terminal and session.active_run_id == run.run_id:
+            session.active_run_id = ""
+            session.lifecycle = "idle" if run.lifecycle == "completed" else run.lifecycle
+            self.store.save_session(session)
+            return
+        if run.lifecycle == "paused":
+            session.lifecycle = "paused"
+            session.active_run_id = run.run_id
+            self.store.save_session(session)
 
     @staticmethod
     def _host_session_id(session_id: str) -> str:

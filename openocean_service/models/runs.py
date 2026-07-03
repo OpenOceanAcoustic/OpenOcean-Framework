@@ -9,6 +9,16 @@ class RunRequest(BaseModel):
     write_report: bool = True
 
 
+class PauseRunRequest(BaseModel):
+    reason: str = ""
+
+
+class ResumeRunRequest(BaseModel):
+    run_id: str | None = None
+    workflow_name: str = ""
+    write_report: bool = True
+
+
 class RunResponse(BaseModel):
     ok: bool
     run_id: str
