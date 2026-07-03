@@ -4,9 +4,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from openocean_service.adapters.app_host import AppHostError
-from openocean_service.config import load_config
-from openocean_service.routers import graphs, health, plugins, reports, runs, sessions
+from openocean_service.config import ServiceConfig, load_config
+from openocean_service.routers import graphs, health, ops, plugins, reports, runs, sessions
 from openocean_service.services.engine_service import EngineService
+from openocean_service.services.logging_config import configure_service_logging
 from openocean_service.services.path_guard import PathGuardError
 
 
@@ -19,12 +20,15 @@ def status_payload(code: str, message: str, field_path: str, suggestion: str) ->
     }
 
 
-def create_app() -> FastAPI:
-    config = load_config()
+def create_app(config: ServiceConfig | None = None) -> FastAPI:
+    config = config or load_config()
+    logger = configure_service_logging(config)
     app = FastAPI(title="OpenOcean FastAPI Service Adapter", version="0.1.0")
-    app.state.engine_service = EngineService(config)
+    app.state.engine_service = EngineService(config, logger=logger)
+    app.state.service_logger = logger
 
     app.include_router(health.router)
+    app.include_router(ops.router)
     app.include_router(plugins.router)
     app.include_router(sessions.router)
     app.include_router(graphs.router)

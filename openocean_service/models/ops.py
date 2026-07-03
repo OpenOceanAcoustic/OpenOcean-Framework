@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class OpsCheck(BaseModel):
+    name: str
+    ok: bool
+    message: str = ""
+
+
+class OpsHealthResponse(BaseModel):
+    ok: bool
+    status: str
+    service: str
+    python_version: str
+    fastapi_version: str
+    checks: list[OpsCheck]
+
+
+class OpsConfigResponse(BaseModel):
+    ok: bool
+    repo_root: str
+    workspace_root: str
+    service_state_root: str
+    app_host_path: str
+    command_timeout_seconds: float
+    max_stdout_bytes: int
+    max_stderr_bytes: int
+    log_path: str
+    log_max_bytes: int
+    log_backup_count: int
+
+
+class OpsStateResponse(BaseModel):
+    ok: bool
+    sessions: int
+    runs: int
+    scenarios: int
+    results: int
+    run_artifact_dirs: int
+    service_log_bytes: int
+
+
+class OpsRunSummary(BaseModel):
+    run_id: str
+    session_id: str
+    lifecycle: str
+    snapshot_path: str = ""
+    report_path: str = ""
+    created_unix: float
+    updated_unix: float
+
+
+class OpsRunsResponse(BaseModel):
+    ok: bool
+    lifecycle: str | None = None
+    runs: list[OpsRunSummary]
+
+
+class ReconcileRequest(BaseModel):
+    dry_run: bool = True
+    stuck_seconds: int = Field(default=600, ge=1, le=86_400)
+
+
+class ReconcileResponse(BaseModel):
+    ok: bool
+    dry_run: bool
+    stuck_seconds: int
+    reconciled: list[str]
+    candidates: list[str]
+
+
+class CleanupRequest(BaseModel):
+    scenario_retention_seconds: int = Field(default=21_600, ge=0, le=2_592_000)
+    result_retention_seconds: int = Field(default=21_600, ge=0, le=2_592_000)
+    run_retention_seconds: int = Field(default=86_400, ge=0, le=7_776_000)
+
+
+class CleanupItem(BaseModel):
+    kind: str
+    path: str
+    bytes: int = 0
+    reason: str = ""
+
+
+class CleanupResponse(BaseModel):
+    ok: bool
+    dry_run: bool
+    candidates: list[CleanupItem]
+    deleted: list[CleanupItem]
+    failed: list[CleanupItem]
+    skipped: list[CleanupItem]
+
+
+class RecentLogsResponse(BaseModel):
+    ok: bool
+    log_path: str
+    limit: int
+    lines: list[str]

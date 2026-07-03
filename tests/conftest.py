@@ -15,7 +15,6 @@ if str(PY_ROOT) not in sys.path:
 
 from openocean_service.config import ServiceConfig
 from openocean_service.main import create_app
-from openocean_service.services.engine_service import EngineService
 
 
 @pytest.fixture
@@ -36,8 +35,7 @@ def service_config(tmp_path: Path, repo_root: Path) -> ServiceConfig:
 
 @pytest.fixture
 def client(service_config: ServiceConfig) -> TestClient:
-    app = create_app()
-    app.state.engine_service = EngineService(service_config)
+    app = create_app(service_config)
     return TestClient(app)
 
 

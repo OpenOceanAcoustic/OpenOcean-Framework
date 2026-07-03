@@ -176,12 +176,39 @@ class FileBackedStateStore:
             raise KeyError("run not found")
         return RunRecord.from_json(self._read_json(path))
 
-    def save_run(self, record: RunRecord) -> RunRecord:
+    def list_runs(self, lifecycle: str | None = None) -> list[RunRecord]:
+        with self._lock:
+            records = [
+                RunRecord.from_json(self._read_json(path))
+                for path in sorted(self.config.runs_root.glob("*.json"))
+            ]
+        if lifecycle:
+            records = [record for record in records if record.lifecycle == lifecycle]
+        return records
+
+    def save_run(self, record: RunRecord, *, touch: bool = True) -> RunRecord:
         record.run_id = _safe_id(record.run_id, field="run_id")
-        record.updated_unix = time()
+        if touch:
+            record.updated_unix = time()
         with self._lock:
             self._write_json(self._run_path(record.run_id), record.to_json())
         return record
+
+    def delete_run_record(self, run_id: str) -> None:
+        run_id = _safe_id(run_id, field="run_id")
+        with self._lock:
+            path = self._run_path(run_id)
+            if not path.exists():
+                raise KeyError("run not found")
+            path.unlink()
+
+    def run_record_path(self, run_id: str) -> Path:
+        run_id = _safe_id(run_id, field="run_id")
+        return self._run_path(run_id)
+
+    def run_artifact_root(self, run_id: str) -> Path:
+        run_id = _safe_id(run_id, field="run_id")
+        return self.config.runs_root / run_id
 
     def _session_path(self, session_id: str) -> Path:
         return self.config.sessions_root / f"{session_id}.json"

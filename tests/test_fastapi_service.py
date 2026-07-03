@@ -98,10 +98,8 @@ def test_graph_set_get_patch_validate(client: TestClient) -> None:
 def test_app_host_missing_is_structured(tmp_path: Path, repo_root: Path) -> None:
     from openocean_service.config import ServiceConfig
     from openocean_service.main import create_app
-    from openocean_service.services.engine_service import EngineService
 
-    app = create_app()
-    app.state.engine_service = EngineService(
+    app = create_app(
         ServiceConfig(
             repo_root=repo_root,
             workspace_root=tmp_path / "workspace",
