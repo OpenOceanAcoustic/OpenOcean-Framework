@@ -18,6 +18,8 @@ class ServiceConfig:
     command_timeout_seconds: float = 120.0
     max_stdout_bytes: int = 8 * 1024 * 1024
     max_stderr_bytes: int = 256 * 1024
+    log_max_bytes: int = 1024 * 1024
+    log_backup_count: int = 3
 
     @property
     def service_state_root(self) -> Path:
@@ -38,6 +40,14 @@ class ServiceConfig:
     @property
     def runs_root(self) -> Path:
         return self.service_state_root / "runs"
+
+    @property
+    def logs_root(self) -> Path:
+        return self.service_state_root / "logs"
+
+    @property
+    def service_log_path(self) -> Path:
+        return self.logs_root / "openocean_service.log"
 
 
 def load_config() -> ServiceConfig:

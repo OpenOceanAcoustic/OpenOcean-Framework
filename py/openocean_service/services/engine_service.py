@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from threading import Thread
 
@@ -34,9 +35,11 @@ class EngineService:
         adapter: AppHostAdapter | None = None,
         store: FileBackedStateStore | None = None,
         events: EventRing | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.config = config
-        self.adapter = adapter or AppHostAdapter(config)
+        self.logger = logger or logging.getLogger("openocean_service")
+        self.adapter = adapter or AppHostAdapter(config, self.logger)
         self.store = store or FileBackedStateStore(config)
         self.events = events or EventRing()
 
@@ -162,6 +165,7 @@ class EngineService:
         record.active_run_id = run.run_id
         self.store.save_session(record)
         self.events.push(run.run_id, "service.run.started", "run accepted by FastAPI service")
+        self.logger.info("service run started run_id=%s session_id=%s", run.run_id, session_id)
         thread = Thread(
             target=self._run_background,
             args=(record, run, workflow_name, write_report),
@@ -236,6 +240,12 @@ class EngineService:
             run.snapshot_path = str(self.config.workspace_root / snapshot_rel)
             run.report_path = str(self.config.workspace_root / report_rel)
             self.events.push(run.run_id, "service.run.completed", run.lifecycle)
+            self.logger.info(
+                "service run completed run_id=%s session_id=%s lifecycle=%s",
+                run.run_id,
+                session.session_id,
+                run.lifecycle,
+            )
         except Exception as exc:  # noqa: BLE001 - service boundary converts unknown failures.
             run.lifecycle = "failed"
             status = getattr(exc, "status", None)
@@ -246,6 +256,12 @@ class EngineService:
                 "suggestion": "Inspect FastAPI service logs and app_host output.",
             }
             self.events.push(run.run_id, "service.run.failed", run.status.get("message", "failed"))
+            self.logger.warning(
+                "service run failed run_id=%s session_id=%s status_code=%s",
+                run.run_id,
+                session.session_id,
+                run.status.get("code", "Unknown"),
+            )
         finally:
             self.store.save_run(run)
             try:

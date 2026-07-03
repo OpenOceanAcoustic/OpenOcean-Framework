@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -39,8 +41,9 @@ class ScenarioResult:
 
 
 class AppHostAdapter:
-    def __init__(self, config: ServiceConfig) -> None:
+    def __init__(self, config: ServiceConfig, logger: logging.Logger | None = None) -> None:
         self.config = config
+        self.logger = logger or logging.getLogger("openocean_service")
 
     def _ensure_ready(self) -> None:
         if not self.config.app_host_path.is_file():
@@ -115,6 +118,8 @@ class AppHostAdapter:
         return ScenarioResult(stdout=stdout, result=result, output_path=output_path)
 
     def _run_json_command(self, args: list[str], *, allow_nonzero: bool = False) -> dict:
+        started = time.perf_counter()
+        completed = None
         try:
             completed = run_process(
                 args,
@@ -123,7 +128,28 @@ class AppHostAdapter:
                 max_stderr_bytes=self.config.max_stderr_bytes,
             )
         except ProcessExecutionError as exc:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            self.logger.warning(
+                "app_host invocation failed command=%s duration_ms=%s error=%s",
+                args[1] if len(args) > 1 else "",
+                duration_ms,
+                str(exc),
+            )
             raise AppHostError(str(exc)) from exc
+        finally:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            if completed is not None:
+                self.logger.info(
+                    "app_host invocation command=%s returncode=%s duration_ms=%s "
+                    "stdout_bytes=%s stderr_bytes=%s stdout_truncated=%s stderr_truncated=%s",
+                    args[1] if len(args) > 1 else "",
+                    completed.returncode,
+                    duration_ms,
+                    len(completed.stdout),
+                    len(completed.stderr),
+                    completed.stdout_truncated,
+                    completed.stderr_truncated,
+                )
         if completed.stdout_truncated or completed.stderr_truncated:
             raise AppHostError(
                 "openocean_app_host output exceeded service limits",
