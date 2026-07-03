@@ -1,0 +1,2 @@
+"""OpenOcean FastAPI service adapter."""
+

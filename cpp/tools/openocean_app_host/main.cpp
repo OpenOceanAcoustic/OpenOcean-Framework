@@ -566,6 +566,23 @@ int probe(const ProbeOptions& options) {
         return command_success(name);
     }
 
+    if (name == "export_graph_json") {
+        const auto session_id = command.value("session_id", std::string{});
+        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        auto exported = engine.export_graph_json(session_id);
+        if (exported.is_error()) return command_failure(name, exported.status());
+        auto out = command_success(name);
+        out["session_id"] = session_id;
+        out["graph_json"] = exported.value();
+        const auto graph_path = resolve_path(workspace_root, command, "graph_path");
+        if (!graph_path.empty()) {
+            auto status = write_text(graph_path, exported.value());
+            if (!status.ok()) return command_failure(name, status);
+            out["graph_path"] = graph_path.string();
+        }
+        return out;
+    }
+
     if (name == "apply_graph_patch") {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
@@ -584,7 +601,7 @@ int probe(const ProbeOptions& options) {
         auto result = engine.validate_graph(session_id);
         auto out = command_success(name);
         out["result"] = runner_result_json(result);
-        out["ok"] = result.ok();
+        out["validation_ok"] = result.ok();
         return out;
     }
 
@@ -603,7 +620,7 @@ int probe(const ProbeOptions& options) {
         if (result.is_error()) return command_failure(name, result.status());
         auto out = command_success(name);
         out["result"] = run_status_json(result.value());
-        out["ok"] = result.value().ok();
+        out["run_ok"] = result.value().ok();
         return out;
     }
 
@@ -642,7 +659,7 @@ int probe(const ProbeOptions& options) {
         if (status.is_error()) return command_failure(name, status.status());
         auto out = command_success(name);
         out["result"] = run_status_json(status.value());
-        out["ok"] = status.value().ok();
+        out["run_ok"] = status.value().ok();
         return out;
     }
 

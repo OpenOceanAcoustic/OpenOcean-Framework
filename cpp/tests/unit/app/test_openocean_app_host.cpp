@@ -169,6 +169,11 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
                 {"node_id", "sample_node"},
             },
             nlohmann::json{
+                {"command", "export_graph_json"},
+                {"session_id", "host.session"},
+                {"graph_path", "exported_graph.json"},
+            },
+            nlohmann::json{
                 {"command", "validate_graph"},
                 {"session_id", "host.session"},
             },
@@ -213,19 +218,23 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
 
     const auto result = parse_json_file(result_path);
     REQUIRE(result.at("ok").get<bool>());
-    REQUIRE(result.at("commands").size() == 9);
+    REQUIRE(result.at("commands").size() == 10);
     REQUIRE(result.at("commands").at(2).at("payload_bytes").get<std::size_t>() > 0U);
     REQUIRE_FALSE(result.at("commands").at(2).contains("payload_json"));
-    REQUIRE(result.at("commands").at(4).at("result").at("ok").get<bool>());
-    REQUIRE(result.at("commands").at(5).at("event_count").get<std::size_t>() > 0U);
-    REQUIRE(result.at("commands").at(6).at("result").at("run_id") == "host-run");
+    REQUIRE(result.at("commands").at(3).at("graph_json").get<std::string>().find(
+                "openocean.acoustic.bellhop2d") != std::string::npos);
+    REQUIRE(result.at("commands").at(5).at("result").at("ok").get<bool>());
+    REQUIRE(result.at("commands").at(6).at("event_count").get<std::size_t>() > 0U);
+    REQUIRE(result.at("commands").at(7).at("result").at("run_id") == "host-run");
 
     const auto snapshot_path = workspace / "snapshot.json";
     const auto report_path = workspace / "report.html";
     const auto rebuilt_report_path = workspace / "report_rebuilt.html";
+    const auto exported_graph_path = workspace / "exported_graph.json";
     REQUIRE(std::filesystem::is_regular_file(snapshot_path));
     REQUIRE(std::filesystem::is_regular_file(report_path));
     REQUIRE(std::filesystem::is_regular_file(rebuilt_report_path));
+    REQUIRE(std::filesystem::is_regular_file(exported_graph_path));
 
     const auto snapshot = parse_json_file(snapshot_path);
     REQUIRE(snapshot.at("metadata").at("run_id") == "host-run");
