@@ -1,39 +1,64 @@
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RunRequest(BaseModel):
-    run_id: str | None = None
-    workflow_name: str = ""
-    write_report: bool = True
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "run_id": "ui-run-001",
+                "workflow_name": "UI smoke run",
+                "write_report": True,
+            }
+        }
+    )
+
+    run_id: str | None = Field(default=None, description="Optional stable run id.")
+    workflow_name: str = Field(default="", description="Human-readable workflow name.")
+    write_report: bool = Field(default=True, description="Generate HTML report from RunSnapshot.")
 
 
 class PauseRunRequest(BaseModel):
-    reason: str = ""
+    reason: str = Field(default="", description="Operator pause reason.")
 
 
 class ResumeRunRequest(BaseModel):
-    run_id: str | None = None
-    workflow_name: str = ""
-    write_report: bool = True
+    run_id: str | None = Field(default=None, description="New run id for the resumed run.")
+    workflow_name: str = Field(default="", description="Human-readable resumed workflow name.")
+    write_report: bool = Field(default=True, description="Generate HTML report after resume.")
 
 
 class RunResponse(BaseModel):
-    ok: bool
-    run_id: str
-    session_id: str
-    lifecycle: str
-    snapshot_path: str = ""
-    report_path: str = ""
-    result: dict | None = None
-    status: dict | None = None
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "ok": True,
+                "run_id": "ui-run-001",
+                "session_id": "ui.session.1",
+                "lifecycle": "completed",
+                "snapshot_path": "E:/workspace/service_state/runs/ui-run-001/snapshot.json",
+                "report_path": "E:/workspace/service_state/runs/ui-run-001/report.html",
+                "result": {"run_ok": True},
+                "status": None,
+            }
+        }
+    )
+
+    ok: bool = Field(description="True only for accepted starts or completed successful runs.")
+    run_id: str = Field(description="Run id.")
+    session_id: str = Field(description="Session that owns the run.")
+    lifecycle: str = Field(description="Run lifecycle state.")
+    snapshot_path: str = Field(default="", description="RunSnapshot path inside workspace.")
+    report_path: str = Field(default="", description="HTML report path inside workspace.")
+    result: dict | None = Field(default=None, description="Host/Runner status summary.")
+    status: dict | None = Field(default=None, description="Structured failure status, if any.")
 
 
 class EventsResponse(BaseModel):
-    ok: bool = True
-    run_id: str
-    event_count: int
-    dropped_count: int
-    next_sequence: int
-    events: list[dict]
+    ok: bool = Field(default=True, description="True when events were read.")
+    run_id: str = Field(description="Run id.")
+    event_count: int = Field(description="Number of returned events.")
+    dropped_count: int = Field(description="Events dropped from bounded ring buffers.")
+    next_sequence: int = Field(description="Pass this as sequence on the next poll.")
+    events: list[dict] = Field(description="Incremental runtime events.")

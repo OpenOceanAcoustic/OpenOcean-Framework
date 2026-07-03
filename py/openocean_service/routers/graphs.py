@@ -17,7 +17,7 @@ from openocean_service.services.engine_service import EngineService
 router = APIRouter(prefix="/sessions/{session_id}/graph", tags=["graphs"])
 
 
-@router.put("", response_model=SessionResponse)
+@router.put("", response_model=SessionResponse, summary="Replace session graph JSON")
 def set_graph(
     session_id: str,
     request: SetGraphRequest,
@@ -26,12 +26,12 @@ def set_graph(
     return _session_response(service.set_graph(session_id, request.graph_json))
 
 
-@router.get("", response_model=GraphResponse)
+@router.get("", response_model=GraphResponse, summary="Export session graph JSON")
 def get_graph(session_id: str, service: EngineService = Depends(engine_service)) -> dict:
     return service.get_graph(session_id)
 
 
-@router.patch("", response_model=SessionResponse)
+@router.patch("", response_model=SessionResponse, summary="Apply graph patch operations")
 def apply_graph_patch(
     session_id: str,
     request: GraphPatchRequest,
@@ -40,7 +40,7 @@ def apply_graph_patch(
     return _session_response(service.apply_graph_patch(session_id, request.operations))
 
 
-@router.post("/load-installed-sample", response_model=SessionResponse)
+@router.post("/load-installed-sample", response_model=SessionResponse, summary="Load installed plugin sample")
 def load_installed_sample(
     session_id: str,
     request: LoadInstalledSampleRequest,
@@ -56,7 +56,7 @@ def load_installed_sample(
     )
 
 
-@router.post("/validate", response_model=ValidateGraphResponse)
+@router.post("/validate", response_model=ValidateGraphResponse, summary="Validate graph through Runner compile path")
 def validate_graph(session_id: str, service: EngineService = Depends(engine_service)) -> dict:
     result = service.validate_graph(session_id)
     return {

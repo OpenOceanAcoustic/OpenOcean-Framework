@@ -13,12 +13,12 @@ from openocean_service.services.engine_service import EngineService
 router = APIRouter(prefix="/plugins", tags=["plugins"])
 
 
-@router.get("", response_model=PluginListResponse)
+@router.get("", response_model=PluginListResponse, summary="List installed plugins")
 def list_plugins(service: EngineService = Depends(engine_service)) -> dict:
     return service.list_plugins()
 
 
-@router.post("/install", response_model=PluginInstallResponse)
+@router.post("/install", response_model=PluginInstallResponse, summary="Install local .apkg package")
 def install_plugin(
     request: InstallPluginRequest,
     service: EngineService = Depends(engine_service),

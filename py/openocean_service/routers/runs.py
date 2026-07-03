@@ -29,7 +29,7 @@ def _run_response(record: RunRecord) -> dict:
     }
 
 
-@router.post("/sessions/{session_id}/runs", response_model=RunResponse)
+@router.post("/sessions/{session_id}/runs", response_model=RunResponse, summary="Start an interactive run")
 def start_run(
     session_id: str,
     request: RunRequest,
@@ -46,12 +46,12 @@ def start_run(
     return response
 
 
-@router.get("/runs/{run_id}", response_model=RunResponse)
+@router.get("/runs/{run_id}", response_model=RunResponse, summary="Poll run status")
 def get_run(run_id: str, service: EngineService = Depends(engine_service)) -> dict:
     return _run_response(service.get_run(run_id))
 
 
-@router.post("/runs/{run_id}/pause", response_model=RunResponse)
+@router.post("/runs/{run_id}/pause", response_model=RunResponse, summary="Request cooperative pause")
 def pause_run(
     run_id: str,
     request: PauseRunRequest,
@@ -60,12 +60,12 @@ def pause_run(
     return _run_response(service.request_pause(run_id, request.reason))
 
 
-@router.post("/runs/{run_id}/cancel", response_model=RunResponse)
+@router.post("/runs/{run_id}/cancel", response_model=RunResponse, summary="Request cooperative cancellation")
 def cancel_run(run_id: str, service: EngineService = Depends(engine_service)) -> dict:
     return _run_response(service.request_cancel(run_id))
 
 
-@router.post("/runs/{run_id}/resume", response_model=RunResponse)
+@router.post("/runs/{run_id}/resume", response_model=RunResponse, summary="Resume from paused RunSnapshot")
 def resume_run(
     run_id: str,
     request: ResumeRunRequest,
@@ -83,7 +83,7 @@ def resume_run(
     return response
 
 
-@router.get("/runs/{run_id}/events", response_model=EventsResponse)
+@router.get("/runs/{run_id}/events", response_model=EventsResponse, summary="Poll incremental run events")
 def events_since(
     run_id: str,
     sequence: int = 0,
