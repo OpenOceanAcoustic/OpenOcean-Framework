@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class ServiceConfig:
+    repo_root: Path
+    workspace_root: Path
+    plugin_store_root: Path
+    app_host_path: Path
+    command_timeout_seconds: float = 120.0
+    max_stdout_bytes: int = 8 * 1024 * 1024
+    max_stderr_bytes: int = 256 * 1024
+
+    @property
+    def service_state_root(self) -> Path:
+        return self.workspace_root / "service_state"
+
+    @property
+    def scenarios_root(self) -> Path:
+        return self.service_state_root / "scenarios"
+
+    @property
+    def results_root(self) -> Path:
+        return self.service_state_root / "results"
+
+    @property
+    def sessions_root(self) -> Path:
+        return self.service_state_root / "sessions"
+
+    @property
+    def runs_root(self) -> Path:
+        return self.service_state_root / "runs"
+
+
+def load_config() -> ServiceConfig:
+    repo_root = Path(os.getenv("OPENOCEAN_REPO_ROOT", str(_repo_root()))).resolve()
+    workspace_root = Path(
+        os.getenv("OPENOCEAN_SERVICE_WORKSPACE", str(repo_root / "service_workspace"))
+    ).resolve()
+    plugin_store_root = Path(
+        os.getenv("OPENOCEAN_PLUGIN_STORE", str(workspace_root / "plugin_store"))
+    ).resolve()
+    app_host_path = Path(
+        os.getenv(
+            "OPENOCEAN_APP_HOST",
+            str(repo_root / "bin" / "core" / "openocean_app_host.exe"),
+        )
+    ).resolve()
+    return ServiceConfig(
+        repo_root=repo_root,
+        workspace_root=workspace_root,
+        plugin_store_root=plugin_store_root,
+        app_host_path=app_host_path,
+    )

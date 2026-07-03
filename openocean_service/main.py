@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from openocean_service.adapters.app_host import AppHostError
+from openocean_service.config import load_config
+from openocean_service.routers import graphs, health, plugins, reports, runs, sessions
+from openocean_service.services.engine_service import EngineService
+from openocean_service.services.path_guard import PathGuardError
+
+
+def status_payload(code: str, message: str, field_path: str, suggestion: str) -> dict:
+    return {
+        "code": code,
+        "message": message,
+        "field_path": field_path,
+        "suggestion": suggestion,
+    }
+
+
+def create_app() -> FastAPI:
+    config = load_config()
+    app = FastAPI(title="OpenOcean FastAPI Service Adapter", version="0.1.0")
+    app.state.engine_service = EngineService(config)
+
+    app.include_router(health.router)
+    app.include_router(plugins.router)
+    app.include_router(sessions.router)
+    app.include_router(graphs.router)
+    app.include_router(runs.router)
+    app.include_router(reports.router)
+
+    @app.exception_handler(AppHostError)
+    async def app_host_error_handler(_: Request, exc: AppHostError) -> JSONResponse:
+        return JSONResponse(status_code=502, content={"ok": False, "status": exc.status})
+
+    @app.exception_handler(PathGuardError)
+    async def path_guard_error_handler(_: Request, exc: PathGuardError) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "ok": False,
+                "status": status_payload(
+                    "InvalidArgument",
+                    str(exc),
+                    "path",
+                    "Use a valid path inside the configured service boundary.",
+                ),
+            },
+        )
+
+    @app.exception_handler(ValueError)
+    async def value_error_handler(_: Request, exc: ValueError) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "ok": False,
+                "status": status_payload(
+                    "InvalidArgument",
+                    str(exc),
+                    "request",
+                    "Fix the request payload.",
+                ),
+            },
+        )
+
+    @app.exception_handler(KeyError)
+    async def key_error_handler(_: Request, exc: KeyError) -> JSONResponse:
+        return JSONResponse(
+            status_code=404,
+            content={
+                "ok": False,
+                "status": status_payload(
+                    "FileNotFound",
+                    str(exc).strip("'"),
+                    "id",
+                    "Create the session or run before reading it.",
+                ),
+            },
+        )
+
+    @app.exception_handler(FileNotFoundError)
+    async def file_not_found_handler(_: Request, exc: FileNotFoundError) -> JSONResponse:
+        return JSONResponse(
+            status_code=404,
+            content={
+                "ok": False,
+                "status": status_payload(
+                    "FileNotFound",
+                    str(exc),
+                    "file",
+                    "Run the workflow before requesting this artifact.",
+                ),
+            },
+        )
+
+    return app
+
+
+app = create_app()
