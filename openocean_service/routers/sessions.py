@@ -24,7 +24,7 @@ def _session_response(record: SessionRecord) -> dict:
     }
 
 
-@router.post("", response_model=SessionResponse)
+@router.post("", response_model=SessionResponse, summary="Create a UI editing session")
 def create_session(
     request: CreateSessionRequest,
     service: EngineService = Depends(engine_service),
@@ -32,12 +32,12 @@ def create_session(
     return _session_response(service.create_session(request.session_id))
 
 
-@router.get("", response_model=SessionListResponse)
+@router.get("", response_model=SessionListResponse, summary="List UI sessions")
 def list_sessions(service: EngineService = Depends(engine_service)) -> dict:
     return {"ok": True, "sessions": [_session_response(item) for item in service.list_sessions()]}
 
 
-@router.delete("/{session_id}")
+@router.delete("/{session_id}", summary="Close a UI session")
 def delete_session(session_id: str, service: EngineService = Depends(engine_service)) -> dict:
     service.delete_session(session_id)
     return {"ok": True, "session_id": session_id}

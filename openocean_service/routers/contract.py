@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from openocean_service.models.contract import (
+    CONTRACT_VERSION,
+    ContractEndpoint,
+    ContractResponse,
+)
+
+router = APIRouter(tags=["contract"])
+
+
+def _contract_payload() -> ContractResponse:
+    endpoints = [
+        ContractEndpoint(method="GET", path="/health", purpose="Basic service health."),
+        ContractEndpoint(method="GET", path="/ops/health", purpose="Operational health and interactive host state."),
+        ContractEndpoint(method="GET", path="/plugins", purpose="List installed plugins."),
+        ContractEndpoint(method="POST", path="/plugins/install", purpose="Install a local .apkg directory package."),
+        ContractEndpoint(method="POST", path="/sessions", purpose="Create a UI editing session."),
+        ContractEndpoint(method="GET", path="/sessions", purpose="List sessions."),
+        ContractEndpoint(method="DELETE", path="/sessions/{session_id}", purpose="Close a session."),
+        ContractEndpoint(method="PUT", path="/sessions/{session_id}/graph", purpose="Replace session graph JSON."),
+        ContractEndpoint(method="GET", path="/sessions/{session_id}/graph", purpose="Export session graph JSON."),
+        ContractEndpoint(method="PATCH", path="/sessions/{session_id}/graph", purpose="Apply typed graph patch operations."),
+        ContractEndpoint(method="POST", path="/sessions/{session_id}/graph/load-installed-sample", purpose="Load installed plugin sample graph and payload."),
+        ContractEndpoint(method="POST", path="/sessions/{session_id}/graph/validate", purpose="Compile/validate graph without running."),
+        ContractEndpoint(method="POST", path="/sessions/{session_id}/runs", purpose="Start an interactive run."),
+        ContractEndpoint(method="GET", path="/runs/{run_id}", purpose="Poll run status."),
+        ContractEndpoint(method="GET", path="/runs/{run_id}/events", purpose="Poll incremental run events by sequence."),
+        ContractEndpoint(method="POST", path="/runs/{run_id}/pause", purpose="Request cooperative pause."),
+        ContractEndpoint(method="POST", path="/runs/{run_id}/cancel", purpose="Request cooperative cancellation."),
+        ContractEndpoint(method="POST", path="/runs/{run_id}/resume", purpose="Resume from a paused RunSnapshot."),
+        ContractEndpoint(method="GET", path="/runs/{run_id}/snapshot", purpose="Read RunSnapshot JSON content."),
+        ContractEndpoint(method="GET", path="/runs/{run_id}/report", purpose="Read generated HTML report content."),
+    ]
+    return ContractResponse(
+        ok=True,
+        contract_version=CONTRACT_VERSION,
+        service_name="OpenOcean FastAPI UI Control Plane",
+        endpoints=endpoints,
+        lifecycle_states=[
+            "idle",
+            "running",
+            "pausing",
+            "paused",
+            "completed",
+            "failed",
+            "cancelled",
+        ],
+        run_controls=["start", "pause", "cancel", "resume", "status", "events"],
+        event_polling="Use GET /runs/{run_id}/events?sequence=N; keep next_sequence for the next poll.",
+        error_envelope={
+            "ok": False,
+            "status": {
+                "code": "InvalidArgument",
+                "message": "Human-readable failure.",
+                "field_path": "request.field",
+                "suggestion": "Actionable recovery hint.",
+            },
+        },
+        graph_editing={
+            "inputs": ["graph_json", "graph_patch", "payload_json", "field_bindings"],
+            "active_run_rule": "Graph mutations are rejected while the session has running, pausing, or paused work.",
+            "mapping_rule": "Mapping, adapter, and payload choices are represented through graph edges, field bindings, node payload, and plugin schema.",
+        },
+        fact_sources=["RunSnapshot", "HTML report generated from RunSnapshot", "events_since for live observation"],
+    )
+
+
+@router.get("/contract", response_model=ContractResponse, summary="Read the UI control plane contract")
+def contract() -> ContractResponse:
+    return _contract_payload()
+
+
+@router.get("/api/contract", response_model=ContractResponse, summary="Read the UI control plane contract")
+def api_contract() -> ContractResponse:
+    return _contract_payload()
