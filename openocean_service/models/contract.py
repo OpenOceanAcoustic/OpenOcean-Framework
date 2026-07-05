@@ -6,6 +6,7 @@ from openocean_service.models.common import ErrorResponse
 
 
 CONTRACT_VERSION = "post-m20-ui-control-plane-v1"
+APP_CONTROL_CONTRACT_VERSION = "post-m20-application-control-v1"
 
 
 class ContractEndpoint(BaseModel):
@@ -14,12 +15,24 @@ class ContractEndpoint(BaseModel):
     purpose: str = Field(description="UI-facing purpose of this endpoint.")
 
 
+class AppHostCommandDescriptor(BaseModel):
+    name: str = Field(description="Stable app_host command name.")
+    category: str = Field(description="Command category: host, session, plugin, graph, or run.")
+    required_fields: list[str] = Field(default_factory=list, description="Required request fields.")
+    purpose: str = Field(description="Human-readable command purpose.")
+    scenario_safe: bool = Field(default=True, description="True when allowed in scenario mode.")
+    interactive_safe: bool = Field(default=True, description="True when allowed in interactive mode.")
+    mutates_graph: bool = Field(default=False, description="True when command edits session graph state.")
+    controls_run: bool = Field(default=False, description="True when command starts or controls a run.")
+
+
 class ContractResponse(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
                 "ok": True,
                 "contract_version": CONTRACT_VERSION,
+                "app_control_contract_version": APP_CONTROL_CONTRACT_VERSION,
                 "lifecycle_states": [
                     "idle",
                     "running",
@@ -44,3 +57,5 @@ class ContractResponse(BaseModel):
     error_envelope: ErrorResponse = Field(description="Canonical error response shape.")
     graph_editing: dict = Field(description="Graph editing rules and active-run restrictions.")
     fact_sources: list[str] = Field(description="Audited fact sources for run results.")
+    app_control_contract_version: str = Field(description="C++ Application Control command contract version.")
+    app_host_commands: list[AppHostCommandDescriptor] = Field(description="Authoritative app_host command catalog.")
