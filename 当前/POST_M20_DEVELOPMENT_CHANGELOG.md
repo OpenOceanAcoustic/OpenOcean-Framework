@@ -95,6 +95,8 @@ M20 closed framework gate
 | 2026-07-04 | [UI Socket Blueprint v2](后M20开发日志/2026-07-04_UI_Socket_Blueprint_v2.md) | Implemented, awaiting full regression verification | Plugin payload fields become sockets; fixed values use Builtin.Value control nodes; outputs connect to Builtin.Sink nodes through field bindings |
 
 | 2026-07-05 | [Backend Socket Contract Gate v1](后M20开发日志/2026-07-05_Backend_Socket_Contract_Gate_v1.md) | Verified | Backend-owned socket templates, value-control/sink graph mutation APIs, AppHost commands, and FastAPI endpoints |
+| 2026-07-05 | [Post-M20 Completeness Goals](后M20开发日志/2026-07-05_PostM20_Completeness_Goals.md) | Active | Six architecture-deepening goals: Application Control, APKG Validation Gate, SDK Authoring, Process Data Plane, Current Facts Docs, Studio Schema Interpreter |
+| 2026-07-05 | [Application Control Contract v1](后M20开发日志/2026-07-05_Application_Control_Contract_v1.md) | Implemented, awaiting full regression verification | C++ app control command catalog exposed through app_host and surfaced by FastAPI /contract |
 
 ## 2026-07-03 Addendum
 
