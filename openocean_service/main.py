@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from openocean_service.adapters.app_host import AppHostError
 from openocean_service.config import ServiceConfig, load_config
 from openocean_service.models.contract import CONTRACT_VERSION
-from openocean_service.routers import contract, graphs, health, ops, plugins, reports, runs, sessions
+from openocean_service.routers import blueprint, contract, graphs, health, ops, plugins, reports, runs, sessions
 from openocean_service.services.engine_service import EngineService
 from openocean_service.services.logging_config import configure_service_logging
 from openocean_service.services.path_guard import PathGuardError
@@ -30,6 +30,7 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
     app.state.service_logger = logger
 
     app.include_router(contract.router)
+    app.include_router(blueprint.router)
     app.include_router(health.router)
     app.include_router(ops.router)
     app.include_router(plugins.router)

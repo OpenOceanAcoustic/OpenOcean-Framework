@@ -46,6 +46,10 @@ class ServiceConfig:
         return self.service_state_root / "logs"
 
     @property
+    def uploads_root(self) -> Path:
+        return self.service_state_root / "uploads"
+
+    @property
     def service_log_path(self) -> Path:
         return self.logs_root / "openocean_service.log"
 

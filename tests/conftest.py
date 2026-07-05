@@ -62,6 +62,19 @@ def built_tools(repo_root: Path) -> dict[str, Path]:
 
 
 @pytest.fixture
+def core_chain_tools(repo_root: Path) -> dict[str, Path]:
+    tools = {
+        "builder": repo_root / "bin" / "builder" / "openocean_plugin_builder.exe",
+        "app_host": repo_root / "bin" / "core" / "openocean_app_host.exe",
+        "mock_worker": repo_root / "build" / "gcc-debug" / "cpp" / "oo_process_pool_mock_worker.exe",
+    }
+    missing = [str(path) for path in tools.values() if not path.is_file()]
+    if missing:
+        pytest.skip("OpenOcean CoreChain tools are not built: " + ", ".join(missing))
+    return tools
+
+
+@pytest.fixture
 def bellhop_apkg(tmp_path: Path, built_tools: dict[str, Path]) -> Path:
     apkg = tmp_path / "bellhop.apkg"
     subprocess.run(
@@ -75,6 +88,27 @@ def bellhop_apkg(tmp_path: Path, built_tools: dict[str, Path]) -> Path:
         ],
         check=True,
         capture_output=True,
+    )
+    assert apkg.is_dir()
+    yield apkg
+    shutil.rmtree(apkg, ignore_errors=True)
+
+
+@pytest.fixture
+def core_chain_apkg(tmp_path: Path, core_chain_tools: dict[str, Path]) -> Path:
+    apkg = tmp_path / "core-chain.apkg"
+    subprocess.run(
+        [
+            str(core_chain_tools["builder"]),
+            "core-chain",
+            "--output",
+            str(apkg),
+            "--worker",
+            str(core_chain_tools["mock_worker"]),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
     )
     assert apkg.is_dir()
     yield apkg

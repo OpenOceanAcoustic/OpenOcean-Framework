@@ -43,8 +43,11 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     spec = openapi.json()
     for path in [
         "/contract",
+        "/blueprint/node-templates",
         "/sessions",
         "/sessions/{session_id}/graph",
+        "/sessions/{session_id}/graph/socket-control",
+        "/sessions/{session_id}/graph/socket-sink",
         "/sessions/{session_id}/runs",
         "/runs/{run_id}",
         "/runs/{run_id}/events",
@@ -62,6 +65,10 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "RunResponse",
         "EventsResponse",
         "GraphPatchRequest",
+        "GraphMutationResponse",
+        "NodeTemplatesResponse",
+        "SocketControlRequest",
+        "SocketSinkRequest",
         "ContractResponse",
     ]:
         assert schema_name in schemas

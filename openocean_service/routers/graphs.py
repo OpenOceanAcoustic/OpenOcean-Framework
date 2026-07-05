@@ -3,10 +3,13 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from openocean_service.models.graphs import (
+    GraphMutationResponse,
     GraphPatchRequest,
     GraphResponse,
     LoadInstalledSampleRequest,
     SetGraphRequest,
+    SocketControlRequest,
+    SocketSinkRequest,
     ValidateGraphResponse,
 )
 from openocean_service.models.sessions import SessionResponse
@@ -38,6 +41,38 @@ def apply_graph_patch(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return _session_response(service.apply_graph_patch(session_id, request.operations))
+
+
+@router.post("/socket-control", response_model=GraphMutationResponse, summary="Create a value control for a field socket")
+def create_socket_control(
+    session_id: str,
+    request: SocketControlRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.create_socket_control(
+        session_id,
+        request.target_node_id,
+        request.target_pin_id,
+        request.target_field,
+        request.control_kind,
+        request.value,
+    )
+
+
+@router.post("/socket-sink", response_model=GraphMutationResponse, summary="Create a sink for an output field socket")
+def create_socket_sink(
+    session_id: str,
+    request: SocketSinkRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.create_socket_sink(
+        session_id,
+        request.source_node_id,
+        request.source_pin_id,
+        request.source_field,
+        request.sink_kind,
+        request.path,
+    )
 
 
 @router.post("/load-installed-sample", response_model=SessionResponse, summary="Load installed plugin sample")
