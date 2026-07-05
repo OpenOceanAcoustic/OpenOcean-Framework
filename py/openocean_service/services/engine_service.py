@@ -85,6 +85,13 @@ class EngineService:
             "plugin_store_root": str(self.config.plugin_store_root),
         }
 
+    def app_control_contract(self) -> dict:
+        command = self._host_command({"command": "list_control_commands"})
+        return {
+            "app_control_contract_version": str(command.get("contract_version", "")),
+            "app_host_commands": command.get("commands", []),
+        }
+
     def list_plugins(self) -> dict:
         result = self.adapter.probe()
         return {

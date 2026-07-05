@@ -30,6 +30,16 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     assert "pause" in body["run_controls"]
     assert body["error_envelope"]["status"]["field_path"]
     assert "GET /runs/{run_id}/events" in body["event_polling"]
+    assert body["app_control_contract_version"] == "post-m20-application-control-v1"
+    command_names = {item["name"] for item in body["app_host_commands"]}
+    assert "create_session" in command_names
+    assert "create_value_control_for_socket" in command_names
+    assert "start_run" in command_names
+    assert "request_pause" in command_names
+    assert "events_since" in command_names
+    create_session = next(item for item in body["app_host_commands"] if item["name"] == "create_session")
+    assert create_session["required_fields"] == ["session_id"]
+    assert create_session["category"] == "session"
     endpoint_paths = {item["path"] for item in body["endpoints"]}
     assert "/sessions/{session_id}/graph" in endpoint_paths
     assert "/runs/{run_id}/resume" in endpoint_paths

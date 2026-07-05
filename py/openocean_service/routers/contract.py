@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from openocean_service.models.contract import (
     CONTRACT_VERSION,
     ContractEndpoint,
     ContractResponse,
 )
+from openocean_service.services.dependencies import engine_service
+from openocean_service.services.engine_service import EngineService
 
 router = APIRouter(tags=["contract"])
 
 
-def _contract_payload() -> ContractResponse:
+def _contract_payload(app_control: dict) -> ContractResponse:
     endpoints = [
         ContractEndpoint(method="GET", path="/health", purpose="Basic service health."),
         ContractEndpoint(method="GET", path="/ops/health", purpose="Operational health and interactive host state."),
@@ -71,14 +73,16 @@ def _contract_payload() -> ContractResponse:
             "socket_rule": "Fixed values are represented as Builtin.Value.* control nodes; field connections are represented as edge.field_bindings.",
         },
         fact_sources=["RunSnapshot", "HTML report generated from RunSnapshot", "events_since for live observation"],
+        app_control_contract_version=app_control.get("app_control_contract_version", ""),
+        app_host_commands=app_control.get("app_host_commands", []),
     )
 
 
 @router.get("/contract", response_model=ContractResponse, summary="Read the UI control plane contract")
-def contract() -> ContractResponse:
-    return _contract_payload()
+def contract(service: EngineService = Depends(engine_service)) -> ContractResponse:
+    return _contract_payload(service.app_control_contract())
 
 
 @router.get("/api/contract", response_model=ContractResponse, summary="Read the UI control plane contract")
-def api_contract() -> ContractResponse:
-    return _contract_payload()
+def api_contract(service: EngineService = Depends(engine_service)) -> ContractResponse:
+    return _contract_payload(service.app_control_contract())

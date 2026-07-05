@@ -229,6 +229,15 @@ oo_apply_compiler_warnings(openocean_plugin_installer)
 oo_set_runtime_output(openocean_plugin_installer "${OO_INSTALLER_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_plugin_installer)
 
+add_executable(openocean_apkg_validator
+    "${OO_ROOT}/tools/openocean_apkg_validator/main.cpp"
+)
+target_link_libraries(openocean_apkg_validator PRIVATE openocean_core)
+target_compile_features(openocean_apkg_validator PRIVATE cxx_std_20)
+oo_apply_compiler_warnings(openocean_apkg_validator)
+oo_set_runtime_output(openocean_apkg_validator "${OO_BUILDER_BIN_DIR}")
+oo_copy_mingw_runtime_dlls(openocean_apkg_validator)
+
 configure_file("${OO_ROOT}/sdk/README.md"
                "${CMAKE_BINARY_DIR}/openocean_sdk_README.md"
                COPYONLY)
@@ -255,10 +264,13 @@ add_custom_target(openocean_sdk_bundle ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "$<TARGET_FILE_DIR:openocean_plugin_installer>"
             "${OO_SDK_BUNDLE_DIR}/tools"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "$<TARGET_FILE_DIR:openocean_apkg_validator>"
+            "${OO_SDK_BUNDLE_DIR}/tools"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_BINARY_DIR}/openocean_sdk_README.md"
             "${OO_SDK_BUNDLE_DIR}/README.md"
-    DEPENDS openocean_core openocean_plugin_builder openocean_plugin_installer
+    DEPENDS openocean_core openocean_plugin_builder openocean_plugin_installer openocean_apkg_validator
     COMMENT "Generate copyable OpenOcean SDK bundle at ${OO_SDK_BUNDLE_DIR}"
     VERBATIM
 )
@@ -324,11 +336,15 @@ if(OPENOCEAN_BUILD_TESTS)
         add_dependencies(test_openocean_cli
             openocean_runtime_host
             openocean_plugin_builder
-            openocean_plugin_installer)
+            openocean_plugin_installer
+            openocean_apkg_validator
+            oo_process_pool_mock_worker)
         target_compile_definitions(test_openocean_cli PRIVATE
             "OO_RUNTIME_HOST_PATH=\"$<TARGET_FILE:openocean_runtime_host>\""
             "OO_PLUGIN_BUILDER_PATH=\"$<TARGET_FILE:openocean_plugin_builder>\""
             "OO_PLUGIN_INSTALLER_PATH=\"$<TARGET_FILE:openocean_plugin_installer>\""
+            "OO_APKG_VALIDATOR_PATH=\"$<TARGET_FILE:openocean_apkg_validator>\""
+            "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
             "OO_BELLHOP_WORKER_CANDIDATE=\"${OO_WORKSPACE_ROOT}/OpenOcean-Bellhop/bin/OpenOceanBellhopWorker.exe\""
         )
     endif()
@@ -431,7 +447,7 @@ endif()
 # 安装
 # -----------------------------------------------------------------------------
 include(GNUInstallDirs)
-install(TARGETS openocean_core openocean_cli openocean_app_host openocean_runtime_host openocean_plugin_builder openocean_plugin_installer
+install(TARGETS openocean_core openocean_cli openocean_app_host openocean_runtime_host openocean_plugin_builder openocean_plugin_installer openocean_apkg_validator
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"

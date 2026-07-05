@@ -284,6 +284,43 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
             std::string::npos);
 }
 
+TEST_CASE("openocean_app_host exposes the application control command contract",
+          "[unit][app][host][contract]") {
+    TempRoot temp;
+    const auto workspace = temp.path / "workspace";
+    const auto scenario_path = temp.path / "control_contract_scenario.json";
+    const auto result_path = temp.path / "control_contract_result.json";
+
+    write_text(scenario_path,
+               nlohmann::json{
+                   {"commands", nlohmann::json::array({
+                       nlohmann::json{{"command", "list_control_commands"}},
+                   })},
+               }.dump());
+
+    REQUIRE(invoke_app_host({"scenario", scenario_path.string(),
+                             "--workspace", workspace.string(),
+                             "--out", result_path.string()},
+                            temp.path / "contract.stdout",
+                            temp.path / "contract.stderr") == 0);
+    REQUIRE(read_text(temp.path / "contract.stderr").empty());
+
+    const auto result = parse_json_file(result_path);
+    REQUIRE(result.at("ok").get<bool>());
+    const auto command = result.at("commands").at(0);
+    REQUIRE(command.at("contract_version") == "post-m20-application-control-v1");
+    REQUIRE(command.at("command_count").get<std::size_t>() >= 20U);
+
+    const auto commands_text = command.at("commands").dump();
+    REQUIRE(commands_text.find("\"name\":\"create_session\"") != std::string::npos);
+    REQUIRE(commands_text.find("\"name\":\"create_value_control_for_socket\"") != std::string::npos);
+    REQUIRE(commands_text.find("\"name\":\"start_run\"") != std::string::npos);
+    REQUIRE(commands_text.find("\"name\":\"request_pause\"") != std::string::npos);
+    REQUIRE(commands_text.find("\"name\":\"events_since\"") != std::string::npos);
+    REQUIRE(commands_text.find("\"name\":\"shutdown\"") != std::string::npos);
+    REQUIRE(commands_text.find("\"required_fields\":[\"session_id\"]") != std::string::npos);
+}
+
 TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
           "[unit][app][host][socket][facade]") {
     TempRoot temp;

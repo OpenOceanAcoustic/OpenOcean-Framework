@@ -1,4 +1,5 @@
 #include "openocean/app/openocean_engine.hpp"
+#include "openocean/app/control_contract.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/contracts/field_binding.hpp"
@@ -149,6 +150,20 @@ void print_usage(std::ostream& out) {
         {"node_id", event.node_id},
         {"type", event.type},
         {"message", event.message},
+    };
+}
+
+[[nodiscard]] Json control_command_json(
+    const openocean::app::AppControlCommandDescriptor& command) {
+    return Json{
+        {"name", command.name},
+        {"category", command.category},
+        {"required_fields", command.required_fields},
+        {"purpose", command.purpose},
+        {"scenario_safe", command.scenario_safe},
+        {"interactive_safe", command.interactive_safe},
+        {"mutates_graph", command.mutates_graph},
+        {"controls_run", command.controls_run},
     };
 }
 
@@ -661,6 +676,18 @@ int probe(const ProbeOptions& options) {
         for (const auto& session : engine.list_sessions()) {
             out["sessions"].push_back(session_json(session));
         }
+        return out;
+    }
+
+    if (name == "list_control_commands") {
+        auto out = command_success(name);
+        out["contract_version"] =
+            std::string(openocean::app::kApplicationControlContractVersion);
+        out["commands"] = Json::array();
+        for (const auto& descriptor : openocean::app::application_control_commands()) {
+            out["commands"].push_back(control_command_json(descriptor));
+        }
+        out["command_count"] = openocean::app::application_control_commands().size();
         return out;
     }
 

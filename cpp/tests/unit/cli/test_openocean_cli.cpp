@@ -85,6 +85,12 @@ int invoke_runtime_host(const std::vector<std::string>& args,
     return invoke_tool(OO_RUNTIME_HOST_PATH, args, stdout_path, stderr_path);
 }
 
+int invoke_apkg_validator(const std::vector<std::string>& args,
+                          const std::filesystem::path& stdout_path,
+                          const std::filesystem::path& stderr_path) {
+    return invoke_tool(OO_APKG_VALIDATOR_PATH, args, stdout_path, stderr_path);
+}
+
 int invoke_cli(const std::vector<std::string>& args, std::string& out, std::string& err) {
     std::vector<const char*> raw_args;
     raw_args.reserve(args.size());
@@ -694,6 +700,65 @@ TEST_CASE("openocean_runtime_host: probes an installed plugin store registry",
     const auto missing_error = read_text(missing_stderr);
     REQUIRE(missing_error.find("file does not exist") != std::string::npos);
     REQUIRE(missing_error.find("registry.json") != std::string::npos);
+}
+
+TEST_CASE("openocean_apkg_validator: validates CoreChain SDK package facts",
+          "[unit][cli][apkg][validator][core-chain]") {
+    TempRoot temp;
+    const auto apkg_path = temp.path / "core_chain.apkg";
+    const auto result_path = temp.path / "validator_result.json";
+    const auto worker_path = std::filesystem::path(OO_PROCESS_POOL_MOCK_WORKER_PATH);
+
+    auto stdout_path = temp.path / "builder.stdout";
+    auto stderr_path = temp.path / "builder.stderr";
+    REQUIRE(invoke_tool(OO_PLUGIN_BUILDER_PATH,
+                        {"core-chain",
+                         "--output", apkg_path.string(),
+                         "--worker", worker_path.string()},
+                        stdout_path,
+                        stderr_path) == 0);
+    REQUIRE(std::filesystem::is_directory(apkg_path));
+
+    stdout_path = temp.path / "validator.stdout";
+    stderr_path = temp.path / "validator.stderr";
+    REQUIRE(invoke_apkg_validator({"validate",
+                                   apkg_path.string(),
+                                   "--json", result_path.string()},
+                                  stdout_path,
+                                  stderr_path) == 0);
+    REQUIRE(read_text(stderr_path).empty());
+    REQUIRE(std::filesystem::is_regular_file(result_path));
+
+    const auto output = nlohmann::json::parse(read_text(stdout_path));
+    const auto result = nlohmann::json::parse(read_text(result_path));
+    REQUIRE(output == result);
+    REQUIRE(result.at("ok").get<bool>());
+    REQUIRE(result.at("tool") == "openocean_apkg_validator");
+    REQUIRE(result.at("plugin_id") == "openocean.example.core_chain");
+    REQUIRE(result.at("plugin_version") == "1.0.0");
+    REQUIRE(result.at("abi_version") == "openocean.process.abi.v1");
+    REQUIRE(result.at("package_digest").get<std::string>().find("xxh256:") == 0);
+    REQUIRE(result.at("facts").at("stable_abi_version") == "openocean.stable_abi.v1");
+    REQUIRE(result.at("facts").at("payload_encoding") == "openocean.stable_payload.v1");
+    REQUIRE(result.at("facts").at("interface_count").get<std::size_t>() == 2);
+    REQUIRE(result.at("facts").at("has_process_stub").get<bool>());
+    REQUIRE(result.at("facts").at("has_runtime_binary").get<bool>());
+    REQUIRE(result.at("facts").at("has_editor_yaml").get<bool>());
+    REQUIRE(result.at("facts").at("has_test_payload").get<bool>());
+    REQUIRE(result.at("facts").at("has_sdk_log").get<bool>());
+
+    for (const auto& check : result.at("checks")) {
+        REQUIRE(check.at("passed").get<bool>());
+    }
+
+    stdout_path = temp.path / "missing_validator.stdout";
+    stderr_path = temp.path / "missing_validator.stderr";
+    REQUIRE(invoke_apkg_validator({"validate", (temp.path / "missing.apkg").string()},
+                                  stdout_path,
+                                  stderr_path) != 0);
+    const auto failure = nlohmann::json::parse(read_text(stdout_path));
+    REQUIRE_FALSE(failure.at("ok").get<bool>());
+    REQUIRE(failure.at("status").at("code") == "FileNotFound");
 }
 
 TEST_CASE("openocean_runtime_host: runs installed OOB Bellhop sample through Runner",
