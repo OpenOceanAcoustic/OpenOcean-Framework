@@ -1,8 +1,21 @@
 # OpenOcean FastAPI Service Adapter
 
-This Python package exposes a local FastAPI control layer for the C++ OpenOcean Framework.
+This Python package exposes the local HTTP control plane for the C++ OpenOcean
+Framework. It is a thin adapter, not a second engine.
 
-The v1 service does not call Runner, ProcessPool, SharedArtifactStore, or plugin code directly. It generates headless `openocean_app_host` scenario JSON and lets the C++ Application Facade remain the backend truth source.
+Current default chain:
+
+```text
+FastAPI
+  -> InteractiveAppHostAdapter
+  -> openocean_app_host interactive
+  -> OpenOceanEngine
+  -> Runner
+  -> RunSnapshot / HTML report
+```
+
+The service must not call Runner, ProcessPool, SharedArtifactStore, or plugin
+workers directly. Those remain behind `OpenOceanEngine` and `openocean_app_host`.
 
 ## Run
 
@@ -19,10 +32,23 @@ OPENOCEAN_PLUGIN_STORE
 OPENOCEAN_APP_HOST
 ```
 
-## Boundary
+## Current Capabilities
 
-- Reports come from RunSnapshot-derived HTML.
+- Health, config, state, cleanup, reconcile, and recent-log ops endpoints.
+- Plugin install/list/inspect through AppHost and the framework plugin store.
+- Session create/list/delete and graph set/get/patch.
+- Backend socket helpers for value controls and sink nodes.
+- Graph validation through the Runner compile path.
+- Interactive run start, status polling, event polling, cooperative pause,
+  cancel, resume, snapshot read, and report read.
+
+## Boundaries
+
+- Reports come from RunSnapshot-derived HTML, not service logs.
 - Plugin execution remains process-isolated.
-- Graph patching is delegated to `openocean_app_host export_graph_json`.
-- v1 uses HTTP polling, not WebSocket.
-- v1 does not implement true running-time pause/cancel.
+- Runtime facts remain owned by Runner, RunSnapshot, and AppHost events.
+- HTTP polling is the v1 UI observation mechanism; WebSocket is a later layer.
+- Pause, cancel, and resume are cooperative engine semantics. They are not a
+  promise to forcibly kill arbitrary third-party algorithms mid-call.
+- The legacy AppHost scenario mode remains useful for compatibility tests, but
+  it is not the current service control path.
