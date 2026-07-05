@@ -39,6 +39,20 @@ inline constexpr std::string_view kArithmeticResultTypeId =
 inline constexpr std::string_view kArithmeticInputPinId = "input";
 inline constexpr std::string_view kArithmeticOutputPinId = "output";
 
+inline constexpr std::string_view kCoreChainPluginId =
+    "openocean.example.core_chain";
+inline constexpr std::string_view kCoreChainPluginVersion = "1.0.0";
+inline constexpr std::string_view kCoreChainNodeId =
+    "Example.CoreChain.Sum";
+inline constexpr std::string_view kCoreChainRequestSchemaId =
+    "openocean.core_chain.sum_request.v1";
+inline constexpr std::string_view kCoreChainResultSchemaId =
+    "openocean.core_chain.sum_result.v1";
+inline constexpr std::string_view kCoreChainRequestTypeId =
+    "openocean.core_chain.SumRequest";
+inline constexpr std::string_view kCoreChainResultTypeId =
+    "openocean.core_chain.SumResult";
+
 enum class PluginStubTarget {
     kUnknown = 0,
     kCppSdk,
@@ -70,6 +84,7 @@ enum class GeneratedFileKind {
     kSchemaJson,
     kInterfaceJson,
     kEditorJson,
+    kEditorYaml,
     kCppStub,
     kPythonStub,
     kCommandStub,
@@ -580,6 +595,8 @@ struct PluginSdkPackage {
     const PluginInstallOptions& options);
 
 [[nodiscard]] PluginSdkPackage build_arithmetic_example_plugin_package();
+[[nodiscard]] PluginSdkPackage build_core_chain_process_worker_package(
+    std::string worker_entrypoint);
 [[nodiscard]] PluginSdkPackage build_bellhop2d_process_worker_package(
     std::string worker_entrypoint = "${OPENOCEAN_BELLHOP_WORKER}");
 [[nodiscard]] compiler::ExecutionPlan arithmetic_example_execution_plan(

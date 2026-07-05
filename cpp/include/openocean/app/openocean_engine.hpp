@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,6 +71,84 @@ struct GraphPatch {
     std::vector<GraphPatchOperation> operations;
 };
 
+enum class SocketDirection : std::uint8_t {
+    kInput = 0,
+    kOutput,
+};
+
+enum class SocketValueKind : std::uint8_t {
+    kAuto = 0,
+    kNumber,
+    kString,
+    kBool,
+    kEnum,
+    kJson,
+    kArray,
+    kFilePath,
+};
+
+enum class SocketSinkKind : std::uint8_t {
+    kSaveJson = 0,
+    kSaveArtifact,
+    kPlotPreview,
+};
+
+[[nodiscard]] std::string_view to_string(SocketDirection direction) noexcept;
+[[nodiscard]] std::string_view to_string(SocketValueKind kind) noexcept;
+[[nodiscard]] std::string_view to_string(SocketSinkKind kind) noexcept;
+[[nodiscard]] SocketValueKind socket_value_kind_from_string(
+    std::string_view text) noexcept;
+[[nodiscard]] SocketSinkKind socket_sink_kind_from_string(
+    std::string_view text) noexcept;
+
+struct BlueprintSocketDescriptor {
+    std::string socket_id;
+    std::string node_template_id;
+    std::string pin_id;
+    std::string field_path;
+    SocketDirection direction = SocketDirection::kInput;
+    std::string schema_id;
+    std::string type_id;
+    std::string value_type;
+    bool required = false;
+    std::string widget;
+    std::vector<std::string> enum_values;
+    std::string default_value;
+    bool connectable = true;
+    std::string group;
+    std::string importance = "normal";
+    std::string display_name;
+    std::string description;
+};
+
+struct BlueprintNodeTemplate {
+    std::string node_template_id;
+    std::string manifest_node_id;
+    std::string display_name;
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string abi_version;
+    std::vector<BlueprintSocketDescriptor> sockets;
+};
+
+struct CreateValueControlRequest {
+    std::string session_id;
+    std::string target_node_id;
+    std::string target_pin_id;
+    std::string target_field;
+    SocketValueKind control_kind = SocketValueKind::kAuto;
+    std::string value_json;
+};
+
+struct CreateSocketSinkRequest {
+    std::string session_id;
+    std::string source_node_id;
+    std::string source_pin_id;
+    std::string source_field;
+    SocketSinkKind sink_kind = SocketSinkKind::kSaveJson;
+    std::filesystem::path path;
+};
+
 struct SessionSummary {
     std::string session_id;
     std::string graph_id;
@@ -77,6 +156,13 @@ struct SessionSummary {
     SessionLifecycle lifecycle = SessionLifecycle::kIdle;
     std::string active_run_id;
     std::filesystem::path last_snapshot_path;
+};
+
+struct GraphMutationResult {
+    SessionSummary session;
+    std::string created_node_id;
+    std::string created_edge_id;
+    std::string graph_json;
 };
 
 struct RunOptions {
@@ -159,6 +245,12 @@ public:
                                            const GraphPatch& patch);
     [[nodiscard]] api::RunnerResult validate_graph(
         const std::string& session_id) const;
+    [[nodiscard]] Result<std::vector<BlueprintNodeTemplate>>
+    list_blueprint_node_templates() const;
+    [[nodiscard]] Result<GraphMutationResult> create_value_control_for_socket(
+        const CreateValueControlRequest& request);
+    [[nodiscard]] Result<GraphMutationResult> create_sink_for_socket(
+        const CreateSocketSinkRequest& request);
 
     [[nodiscard]] Result<plugin::InstalledPluginPackage> install_plugin(
         const std::filesystem::path& apkg_root);

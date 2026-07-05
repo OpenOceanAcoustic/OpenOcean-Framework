@@ -6,9 +6,20 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace openocean::plugin {
+
+enum class EditorFieldImportance {
+    kCritical = 0,
+    kPrimary,
+    kNormal,
+    kAdvanced,
+    kHidden,
+};
+
+[[nodiscard]] std::string_view to_string(EditorFieldImportance importance) noexcept;
 
 struct EditorFieldSpec {
     std::string id;
@@ -26,6 +37,7 @@ struct EditorFieldSpec {
     std::size_t display_order = 0;
     std::string group;
     std::string visibility = "normal";
+    EditorFieldImportance importance = EditorFieldImportance::kNormal;
     std::string widget;
     bool connectable = true;
 };

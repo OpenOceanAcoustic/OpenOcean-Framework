@@ -284,6 +284,88 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
             std::string::npos);
 }
 
+TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
+          "[unit][app][host][socket][facade]") {
+    TempRoot temp;
+    const auto workspace = temp.path / "workspace";
+    const auto store = temp.path / "store";
+    const auto apkg = build_mock_bellhop_apkg(temp);
+    const auto scenario_path = temp.path / "socket_scenario.json";
+    const auto result_path = temp.path / "socket_result.json";
+
+    const auto scenario = nlohmann::json{
+        {"commands", nlohmann::json::array({
+            nlohmann::json{{"command", "create_session"}, {"session_id", "socket.host.session"}},
+            nlohmann::json{{"command", "install_plugin"}, {"apkg", apkg.string()}},
+            nlohmann::json{
+                {"command", "load_installed_sample"},
+                {"session_id", "socket.host.session"},
+                {"plugin_id", "openocean.acoustic.bellhop2d"},
+                {"plugin_version", "0.1.0"},
+                {"node_id", "sample_node"},
+            },
+            nlohmann::json{{"command", "list_blueprint_node_templates"}},
+            nlohmann::json{
+                {"command", "create_value_control_for_socket"},
+                {"session_id", "socket.host.session"},
+                {"target_node_id", "sample_node"},
+                {"target_pin_id", "input"},
+                {"target_field", "bellhop_payload.freq"},
+                {"control_kind", "number"},
+                {"value", 60.0},
+            },
+            nlohmann::json{
+                {"command", "create_sink_for_socket"},
+                {"session_id", "socket.host.session"},
+                {"source_node_id", "sample_node"},
+                {"source_pin_id", "output"},
+                {"source_field", "artifacts"},
+                {"sink_kind", "save_artifact"},
+                {"path", "host_bellhop_artifacts.json"},
+            },
+            nlohmann::json{
+                {"command", "export_graph_json"},
+                {"session_id", "socket.host.session"},
+            },
+            nlohmann::json{
+                {"command", "validate_graph"},
+                {"session_id", "socket.host.session"},
+            },
+        })},
+    };
+    write_text(scenario_path, scenario.dump());
+
+    REQUIRE(invoke_app_host({"scenario", scenario_path.string(),
+                             "--workspace", workspace.string(),
+                             "--plugin-store", store.string(),
+                             "--out", result_path.string()},
+                            temp.path / "socket.stdout",
+                            temp.path / "socket.stderr") == 0);
+    REQUIRE(read_text(temp.path / "socket.stderr").empty());
+
+    const auto result = parse_json_file(result_path);
+    REQUIRE(result.at("ok").get<bool>());
+    REQUIRE(result.at("commands").size() == 8);
+    const auto templates = result.at("commands").at(3);
+    REQUIRE(templates.at("template_count").get<std::size_t>() >= 10U);
+    const auto template_text = templates.at("templates").dump();
+    REQUIRE(template_text.find("input::bellhop_payload.freq") != std::string::npos);
+    REQUIRE(template_text.find("output::artifacts") != std::string::npos);
+
+    const auto control = result.at("commands").at(4).at("mutation");
+    REQUIRE_FALSE(control.at("created_node_id").get<std::string>().empty());
+    REQUIRE_FALSE(control.at("created_edge_id").get<std::string>().empty());
+    const auto sink = result.at("commands").at(5).at("mutation");
+    REQUIRE_FALSE(sink.at("created_node_id").get<std::string>().empty());
+    REQUIRE_FALSE(sink.at("created_edge_id").get<std::string>().empty());
+
+    const auto graph_text = result.at("commands").at(6).at("graph_json").get<std::string>();
+    REQUIRE(graph_text.find("Builtin.Value.Number") != std::string::npos);
+    REQUIRE(graph_text.find("Builtin.Sink.SaveArtifact") != std::string::npos);
+    REQUIRE(graph_text.find("bellhop_payload.freq") != std::string::npos);
+    REQUIRE(result.at("commands").at(7).at("validation_ok").get<bool>());
+}
+
 TEST_CASE("openocean_app_host interactive keeps engine state across NDJSON commands",
           "[unit][app][host][interactive]") {
     TempRoot temp;

@@ -51,6 +51,26 @@ contracts::FieldSchema to_field_schema(const EditorFieldSpec& spec) {
     return field;
 }  // LCOV_EXCL_LINE
 
+}  // namespace
+
+std::string_view to_string(EditorFieldImportance importance) noexcept {
+    switch (importance) {
+    case EditorFieldImportance::kCritical:
+        return "critical";
+    case EditorFieldImportance::kPrimary:
+        return "primary";
+    case EditorFieldImportance::kNormal:
+        return "normal";
+    case EditorFieldImportance::kAdvanced:
+        return "advanced";
+    case EditorFieldImportance::kHidden:
+        return "hidden";
+    }
+    return "normal";
+}
+
+namespace {
+
 OrderedJson field_to_editor_json(const EditorFieldSpec& field,
                                  const EditorExportOptions& options) {
     OrderedJson j;
@@ -72,6 +92,7 @@ OrderedJson field_to_editor_json(const EditorFieldSpec& field,
                                   {"display_name", field.display_name},
                                   {"group", field.group},
                                   {"visibility", field.visibility.empty() ? "normal" : field.visibility},
+                                  {"importance", std::string(to_string(field.importance))},
                                   {"widget", field.widget},
                                   {"connectable", field.connectable}};
     }

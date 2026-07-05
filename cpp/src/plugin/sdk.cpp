@@ -1,6 +1,7 @@
 #include "openocean/plugin/sdk.hpp"
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/yaml.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
 #include <nlohmann/json.hpp>
@@ -369,6 +370,7 @@ void add_error(contracts::ContractValidationResult& result,
         {"display_name", field.display_name.empty() ? field.id : field.display_name},
         {"group", field.group},
         {"visibility", field.visibility.empty() ? "normal" : field.visibility},
+        {"importance", std::string(to_string(field.importance))},
         {"widget", field.widget},
         {"connectable", field.connectable},
     };
@@ -586,6 +588,92 @@ void add_error(contracts::ContractValidationResult& result,
         .build();
 }
 
+[[nodiscard]] EditorPayloadSpec core_chain_request_payload() {
+    auto number = [](std::string id,
+                     std::string display_name,
+                     std::string default_value,
+                     std::size_t order) {
+        EditorFieldSpec spec;
+        spec.id = std::move(id);
+        spec.display_name = std::move(display_name);
+        spec.type = contracts::PayloadValueType::kFloat64;
+        spec.required = true;
+        spec.default_value = std::move(default_value);
+        spec.unit = "1";
+        spec.description = "Deterministic numeric input for the CoreChain APKG gate.";
+        spec.display_order = order;
+        spec.group = "Inputs";
+        spec.visibility = "primary";
+        spec.widget = "number";
+        spec.connectable = true;
+        return spec;
+    };
+
+    EditorFieldSpec mode;
+    mode.id = "mode";
+    mode.display_name = "Mode";
+    mode.type = contracts::PayloadValueType::kString;
+    mode.required = false;
+    mode.default_value = "\"sum\"";
+    mode.description = "Mock worker mode. CoreChain v1 uses sum.";
+    mode.display_order = 3;
+    mode.group = "Runtime";
+    mode.visibility = "advanced";
+    mode.widget = "select";
+    mode.enum_values = {"sum"};
+    mode.connectable = true;
+
+    return SdkPayloadBuilder(owned(kCoreChainRequestSchemaId), "1")
+        .description("Stable request payload for the OpenOcean CoreChain APKG gate.")
+        .field(number("lhs", "Left", "1.0", 1))
+        .field(number("rhs", "Right", "1.0", 2))
+        .field(std::move(mode))
+        .build();
+}
+
+[[nodiscard]] EditorPayloadSpec core_chain_result_payload() {
+    EditorFieldSpec result;
+    result.id = "result";
+    result.display_name = "Result";
+    result.type = contracts::PayloadValueType::kFloat64;
+    result.required = true;
+    result.unit = "1";
+    result.description = "Computed sum emitted by the process worker.";
+    result.display_order = 1;
+    result.group = "Outputs";
+    result.visibility = "primary";
+    result.widget = "number";
+    result.connectable = true;
+
+    EditorFieldSpec mode;
+    mode.id = "mode";
+    mode.display_name = "Mode";
+    mode.type = contracts::PayloadValueType::kString;
+    mode.required = false;
+    mode.description = "Worker mode echoed by the mock process worker.";
+    mode.display_order = 2;
+    mode.group = "Outputs";
+    mode.visibility = "normal";
+    mode.widget = "text";
+    mode.connectable = true;
+
+    return SdkPayloadBuilder(owned(kCoreChainResultSchemaId), "1")
+        .description("Stable result payload for the OpenOcean CoreChain APKG gate.")
+        .field(std::move(result))
+        .field(std::move(mode))
+        .build();
+}
+
+[[nodiscard]] EditorNodeSpec core_chain_node() {
+    return SdkNodeBuilder(owned(kCoreChainNodeId), "CoreChain Sum")
+        .domain_role(core::DomainRole::kControl)
+        .input_schema(owned(kCoreChainRequestSchemaId))
+        .output_schema(owned(kCoreChainResultSchemaId))
+        .input_mode(InputMode::kMemory)
+        .streaming_mode(StreamingMode::kNone)
+        .build();
+}
+
 [[nodiscard]] EditorPayloadSpec bellhop_request_payload() {
     auto field = [](std::string id,
                     std::string display_name,
@@ -606,6 +694,33 @@ void add_error(contracts::ContractValidationResult& result,
         spec.display_order = order;
         spec.group = std::move(group);
         spec.visibility = std::move(visibility);
+        if (spec.visibility == "primary") {
+            spec.importance = EditorFieldImportance::kPrimary;
+        } else if (spec.visibility == "advanced") {
+            spec.importance = EditorFieldImportance::kAdvanced;
+        } else if (spec.visibility == "hidden") {
+            spec.importance = EditorFieldImportance::kHidden;
+        }
+        if (spec.id == "bellhop_payload.freq" ||
+            spec.id == "bellhop_payload.RunType" ||
+            spec.id == "bellhop_payload.Pos.recvRange" ||
+            spec.id == "bellhop_payload.Pos.recvDepth" ||
+            spec.id == "bellhop_payload.Pos.srcDepth") {
+            spec.importance = EditorFieldImportance::kCritical;
+        }
+        if (spec.id == "bellhop_payload.RunType") {
+            spec.enum_values = {
+                "Coherent",
+                "Incoherent",
+                "SemiCoherent",
+                "Ray",
+                "Arrivals",
+                "EigenRay",
+                "EigenRayPRay",
+                "EigenRayPArr",
+                "EigenRayPTL",
+            };
+        }
         spec.widget = std::move(widget);
         spec.connectable = true;
         return spec;
@@ -898,6 +1013,8 @@ std::string_view to_string(GeneratedFileKind kind) noexcept {
         return "interface_json";
     case GeneratedFileKind::kEditorJson:
         return "editor_json";
+    case GeneratedFileKind::kEditorYaml:
+        return "editor_yaml";
     case GeneratedFileKind::kCppStub:
         return "cpp_stub";
     case GeneratedFileKind::kPythonStub:
@@ -1871,6 +1988,16 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                       std::filesystem::path("editor") /
                                           "payloads" / (schema_name + ".json"),
                                       payload.editor_json});
+        const auto editor_json = nlohmann::json::parse(payload.editor_json, nullptr, false);
+        if (!editor_json.is_discarded()) {
+            auto editor_yaml = io::json_to_yaml(editor_json);
+            if (editor_yaml.ok()) {
+                files.push_back(GeneratedFile{GeneratedFileKind::kEditorYaml,
+                                              std::filesystem::path("editor") /
+                                                  "payloads" / (schema_name + ".yaml"),
+                                              std::move(editor_yaml).value()});
+            }
+        }
     }
 
     for (const auto& descriptor : package.stubs.descriptors) {
@@ -1953,6 +2080,10 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         files.push_back(GeneratedFile{GeneratedFileKind::kSamplePayload,
                                       std::filesystem::path("samples") /
                                           "input.json",
+                                      sample.dump()});
+        files.push_back(GeneratedFile{GeneratedFileKind::kSamplePayload,
+                                      std::filesystem::path("samples") /
+                                          "test_payload.json",
                                       sample.dump()});
     }
 
@@ -2465,6 +2596,35 @@ PluginSdkPackage build_arithmetic_example_plugin_package() {
     };
     package.stubs.validation = validate_stub_package(package.stubs);
     return package;
+}
+
+PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entrypoint) {
+    SdkLogOptions log;
+    log.enabled = true;
+    log.minimum_level = SdkLogLevel::kDebug;
+    log.capture_stdout = true;
+    log.capture_stderr = true;
+    log.include_payload_summary = true;
+    log.include_artifact_summary = true;
+    log.max_bytes_per_run = 64U * 1024U;
+    log.attributes = {
+        {"gate", "core_chain_full_e2e"},
+        {"worker_protocol", "openocean.process_worker.v1"},
+    };
+
+    return interface_bind(owned(kCoreChainPluginId),
+                          "OpenOcean CoreChain APKG Gate",
+                          owned(kCoreChainPluginVersion))
+        .abi_version("openocean.process.abi.v1")
+        .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
+        .payload(core_chain_request_payload())
+        .payload(core_chain_result_payload())
+        .node(core_chain_node())
+        .executor_kind(SdkExecutorKind::kProcessWorker)
+        .command_entrypoint(std::move(worker_entrypoint))
+        .shared_artifact_capability(false)
+        .sdk_log(std::move(log))
+        .build_package();
 }
 
 PluginSdkPackage build_bellhop2d_process_worker_package(std::string worker_entrypoint) {

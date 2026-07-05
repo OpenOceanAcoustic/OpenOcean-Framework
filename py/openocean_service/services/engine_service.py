@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,14 @@ def _read_json_file(path: Path, label: str, max_bytes: int = 512 * 1024) -> dict
     if not isinstance(parsed, dict):
         raise ValueError(f"{label} must be a JSON object")
     return parsed
+
+
+def _read_text_file(path: Path, label: str, max_bytes: int = 512 * 1024) -> str:
+    if not path.is_file():
+        raise FileNotFoundError(f"{label} not found: {path}")
+    if path.stat().st_size > max_bytes:
+        raise ValueError(f"{label} is too large")
+    return path.read_text(encoding="utf-8")
 
 
 def _resolve_package_relative(install_root: Path, relative_path: str, label: str) -> Path:
@@ -95,6 +105,25 @@ class EngineService:
             "generation": command.get("generation", 0),
         }
 
+    def install_uploaded_apkg(self, uploaded_root: Path) -> dict:
+        apkg = validate_apkg_path(uploaded_root)
+        self.config.uploads_root.mkdir(parents=True, exist_ok=True)
+        staged = self.config.uploads_root / f"staged-{uuid.uuid4().hex}.apkg"
+        shutil.copytree(apkg, staged)
+        return self.install_plugin(str(staged))
+
+    def prepare_upload_root(self) -> Path:
+        self.config.uploads_root.mkdir(parents=True, exist_ok=True)
+        return self.config.uploads_root / f"upload-{uuid.uuid4().hex}"
+
+    def cleanup_upload_root(self, upload_root: Path) -> None:
+        try:
+            resolved = upload_root.resolve()
+            resolved.relative_to(self.config.uploads_root.resolve())
+        except ValueError:
+            return
+        shutil.rmtree(resolved, ignore_errors=True)
+
     def inspect_plugin(self, plugin_id: str, plugin_version: str) -> dict:
         registry = _read_json_file(self.config.plugin_store_root / "registry.json", "plugin store registry")
         packages = registry.get("packages", [])
@@ -136,6 +165,11 @@ class EngineService:
             editor_candidate = _resolve_package_relative(install_root, str(editor_path), "editor payload")
             if editor_candidate.is_file():
                 editor_payload = _read_json_file(editor_candidate, f"editor payload {schema_id}")
+            editor_yaml = ""
+            editor_yaml_path = editor_path.with_suffix(".yaml")
+            editor_yaml_candidate = _resolve_package_relative(install_root, str(editor_yaml_path), "editor payload yaml")
+            if editor_yaml_candidate.is_file():
+                editor_yaml = _read_text_file(editor_yaml_candidate, f"editor payload yaml {schema_id}")
             interfaces.append(
                 {
                     "schema_id": schema_id,
@@ -144,8 +178,17 @@ class EngineService:
                     "path": interface_path,
                     "interface_json": interface_json,
                     "editor_payload": editor_payload,
+                    "editor_yaml": editor_yaml,
                 }
             )
+        sample_payload: dict[str, Any] = {}
+        sample_payload_path = ""
+        for relative in ("samples/test_payload.json", "samples/input.json"):
+            candidate = _resolve_package_relative(install_root, relative, "sample payload")
+            if candidate.is_file():
+                sample_payload = _read_json_file(candidate, relative)
+                sample_payload_path = relative
+                break
 
         return {
             "ok": True,
@@ -155,6 +198,16 @@ class EngineService:
             "package_json": package_json,
             "manifest_json": manifest_json,
             "interfaces": interfaces,
+            "sample_payload_json": sample_payload,
+            "sample_payload_path": sample_payload_path,
+        }
+
+    def list_blueprint_node_templates(self) -> dict:
+        command = self._host_command({"command": "list_blueprint_node_templates"})
+        return {
+            "ok": True,
+            "template_count": int(command.get("template_count", 0)),
+            "templates": command.get("templates", []),
         }
 
     def create_session(self, session_id: str | None = None) -> SessionRecord:
@@ -237,6 +290,71 @@ class EngineService:
         record.sample_plugin_version = ""
         record.sample_node_id = ""
         return self.store.save_session(record)
+
+    def create_socket_control(
+        self,
+        session_id: str,
+        target_node_id: str,
+        target_pin_id: str,
+        target_field: str,
+        control_kind: str | None,
+        value: Any | None,
+    ) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._host_command(
+            {
+                "command": "set_graph_json",
+                "session_id": self._host_session_id(session_id),
+                "graph_json": record.graph_json,
+            }
+        )
+        payload: dict[str, Any] = {
+            "command": "create_value_control_for_socket",
+            "session_id": self._host_session_id(session_id),
+            "target_node_id": target_node_id,
+            "target_pin_id": target_pin_id,
+            "target_field": target_field,
+        }
+        if control_kind:
+            payload["control_kind"] = control_kind
+        if value is not None:
+            payload["value"] = value
+        command = self._host_command(payload)
+        return self._save_graph_mutation(record, command)
+
+    def create_socket_sink(
+        self,
+        session_id: str,
+        source_node_id: str,
+        source_pin_id: str,
+        source_field: str,
+        sink_kind: str,
+        path: str | None,
+    ) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._host_command(
+            {
+                "command": "set_graph_json",
+                "session_id": self._host_session_id(session_id),
+                "graph_json": record.graph_json,
+            }
+        )
+        payload: dict[str, Any] = {
+            "command": "create_sink_for_socket",
+            "session_id": self._host_session_id(session_id),
+            "source_node_id": source_node_id,
+            "source_pin_id": source_pin_id,
+            "source_field": source_field,
+            "sink_kind": sink_kind,
+        }
+        if path:
+            payload["path"] = path
+        command = self._host_command(payload)
+        return self._save_graph_mutation(record, command)
 
     def load_installed_sample(self, session_id: str, plugin_id: str, plugin_version: str, node_id: str) -> SessionRecord:
         record = self.store.get_session(session_id)
@@ -494,6 +612,29 @@ class EngineService:
             return command(payload)
         result = self.adapter.scenario([payload], name=payload.get("command", "command")).result
         return result["commands"][0]
+
+    def _save_graph_mutation(self, record: SessionRecord, command: dict) -> dict:
+        mutation = command.get("mutation", {})
+        if not isinstance(mutation, dict):
+            raise ValueError("app_host socket mutation response is malformed")
+        graph_json = mutation.get("graph_json", "")
+        if not graph_json:
+            raise ValueError("app_host socket mutation did not return graph_json")
+        record.graph_json = str(graph_json)
+        record.graph_revision += 1
+        record.lifecycle = "idle"
+        record.sample_plugin_id = ""
+        record.sample_plugin_version = ""
+        record.sample_node_id = ""
+        self.store.save_session(record)
+        return {
+            "ok": True,
+            "session_id": record.session_id,
+            "graph_revision": record.graph_revision,
+            "created_node_id": str(mutation.get("created_node_id", "")),
+            "created_edge_id": str(mutation.get("created_edge_id", "")),
+            "graph_json": _json_value(record.graph_json),
+        }
 
     def _ensure_host_session(self, record: SessionRecord) -> None:
         try:

@@ -1,4 +1,5 @@
 import type { Edge, Node } from '@xyflow/react';
+import { parse as parseYaml } from 'yaml';
 import type {
   OpenOceanGraph,
   OpenOceanGraphNode,
@@ -174,14 +175,60 @@ function fieldsForSchema(
 ): PortFieldView[] {
   if (!metadata || !schemaId) return [];
   const iface = metadata.interfaces.find((item) => item.schema_id === schemaId);
+  const yamlFields = fieldsFromEditorYaml(iface?.editor_yaml);
+  if (yamlFields.length > 0) return normalizeFields(yamlFields);
   const editorFields = iface?.editor_payload.fields;
   const canonicalFields = iface?.interface_json.canonical_schema?.fields;
   return normalizeFields(editorFields ?? canonicalFields ?? []);
 }
 
+function fieldsFromEditorYaml(editorYaml?: string): PluginPayloadField[] {
+  if (!editorYaml?.trim()) return [];
+  try {
+    const parsed = parseYaml(editorYaml) as unknown;
+    if (!isRecord(parsed)) return [];
+    const fields = parsed.fields;
+    if (!Array.isArray(fields)) return [];
+    return fields.filter(isRecord).map(normalizeYamlField);
+  } catch {
+    return [];
+  }
+}
+
+function normalizeYamlField(field: Record<string, unknown>): PluginPayloadField {
+  const editor = isRecord(field.editor) ? field.editor : {};
+  return {
+    id: stringValue(field.id),
+    display_name: optionalString(field.display_name),
+    display_order: optionalNumber(field.display_order),
+    type: optionalString(field.type),
+    required: optionalBoolean(field.required),
+    default_value: optionalString(field.default_value),
+    unit: optionalString(field.unit),
+    description: optionalString(field.description),
+    enum_values: Array.isArray(field.enum_values)
+      ? field.enum_values.map((item) => String(item))
+      : undefined,
+    editor: {
+      display_order: optionalNumber(editor.display_order),
+      display_name: optionalString(editor.display_name),
+      group: optionalString(editor.group),
+      visibility: optionalString(editor.visibility),
+      importance: optionalString(editor.importance),
+      widget: optionalString(editor.widget),
+      connectable: optionalBoolean(editor.connectable),
+    },
+  };
+}
+
 function normalizeFields(fields: PluginPayloadField[]): PortFieldView[] {
   return [...fields]
-    .sort((left, right) => (left.display_order ?? 9999) - (right.display_order ?? 9999))
+    .sort((left, right) => {
+      const leftRank = importanceRank(left.editor?.importance ?? left.editor?.visibility);
+      const rightRank = importanceRank(right.editor?.importance ?? right.editor?.visibility);
+      if (leftRank !== rightRank) return leftRank - rightRank;
+      return (left.display_order ?? 9999) - (right.display_order ?? 9999);
+    })
     .map((field) => ({
       id: field.id,
       label: field.display_name ?? field.id,
@@ -191,11 +238,41 @@ function normalizeFields(fields: PluginPayloadField[]): PortFieldView[] {
       unit: field.unit,
       group: field.editor?.group ?? 'General',
       visibility: field.editor?.visibility ?? 'normal',
+      importance: field.editor?.importance ?? field.editor?.visibility ?? 'normal',
       widget: field.editor?.widget ?? defaultWidgetForType(field.type),
       connectable: field.editor?.connectable ?? true,
       enumValues: field.enum_values,
       description: field.description,
     }));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === 'string' ? value : String(value ?? '');
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function optionalBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function importanceRank(value?: string) {
+  if (value === 'critical') return 0;
+  if (value === 'primary') return 1;
+  if (value === 'normal') return 2;
+  if (value === 'advanced') return 3;
+  if (value === 'hidden') return 4;
+  return 2;
 }
 
 function defaultWidgetForType(type?: string) {

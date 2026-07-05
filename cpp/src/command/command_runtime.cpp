@@ -463,6 +463,12 @@ void emit_command_diagnostic(runtime::RunContext& context,
             "edges",
             "Connect the command input pin or provide a default command input."));
     }
+    if (context.has_data(node.node_id, input.pin_id, input.schema_id, input.type_id)) {
+        return Result<DataPayload>::Ok(context.get_data(node.node_id,
+                                                        input.pin_id,
+                                                        input.schema_id,
+                                                        input.type_id));
+    }
     if (!context.has_data(binding_it->source_node_id,
                           binding_it->source_pin_id,
                           binding_it->schema_id,

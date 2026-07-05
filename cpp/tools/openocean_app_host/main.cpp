@@ -481,6 +481,53 @@ bool parse_interactive_args(int argc,
     };
 }
 
+[[nodiscard]] Json socket_json(const openocean::app::BlueprintSocketDescriptor& socket) {
+    return Json{
+        {"socket_id", socket.socket_id},
+        {"node_template_id", socket.node_template_id},
+        {"pin_id", socket.pin_id},
+        {"field_path", socket.field_path},
+        {"direction", std::string(openocean::app::to_string(socket.direction))},
+        {"schema_id", socket.schema_id},
+        {"type_id", socket.type_id},
+        {"value_type", socket.value_type},
+        {"required", socket.required},
+        {"widget", socket.widget},
+        {"enum_values", socket.enum_values},
+        {"default_value", socket.default_value},
+        {"connectable", socket.connectable},
+        {"group", socket.group},
+        {"importance", socket.importance},
+        {"display_name", socket.display_name},
+        {"description", socket.description},
+    };
+}
+
+[[nodiscard]] Json node_template_json(const openocean::app::BlueprintNodeTemplate& templ) {
+    Json sockets = Json::array();
+    for (const auto& socket : templ.sockets) {
+        sockets.push_back(socket_json(socket));
+    }
+    return Json{
+        {"node_template_id", templ.node_template_id},
+        {"manifest_node_id", templ.manifest_node_id},
+        {"display_name", templ.display_name},
+        {"plugin_id", templ.plugin_id},
+        {"plugin_version", templ.plugin_version},
+        {"abi_version", templ.abi_version},
+        {"sockets", std::move(sockets)},
+    };
+}
+
+[[nodiscard]] Json graph_mutation_json(const openocean::app::GraphMutationResult& result) {
+    return Json{
+        {"session", session_json(result.session)},
+        {"created_node_id", result.created_node_id},
+        {"created_edge_id", result.created_edge_id},
+        {"graph_json", result.graph_json},
+    };
+}
+
 int probe(const ProbeOptions& options) {
     openocean::app::OpenOceanEngine engine(
         engine_config(options.workspace_root, options.plugin_store_root));
@@ -723,6 +770,52 @@ int probe(const ProbeOptions& options) {
         if (!status.ok()) return command_failure(name, status);
         auto out = command_success(name);
         out["operation_count"] = patch.value().operations.size();
+        return out;
+    }
+
+    if (name == "list_blueprint_node_templates") {
+        auto templates = engine.list_blueprint_node_templates();
+        if (templates.is_error()) return command_failure(name, templates.status());
+        auto out = command_success(name);
+        out["templates"] = Json::array();
+        for (const auto& templ : templates.value()) {
+            out["templates"].push_back(node_template_json(templ));
+        }
+        out["template_count"] = templates.value().size();
+        return out;
+    }
+
+    if (name == "create_value_control_for_socket") {
+        openocean::app::CreateValueControlRequest request;
+        request.session_id = command.value("session_id", std::string{});
+        request.target_node_id = command.value("target_node_id", std::string{});
+        request.target_pin_id = command.value("target_pin_id", std::string{});
+        request.target_field = command.value("target_field", std::string{});
+        request.control_kind = openocean::app::socket_value_kind_from_string(
+            command.value("control_kind", std::string{"auto"}));
+        if (command.contains("value")) request.value_json = json_text_value(command, "value");
+        auto mutation = engine.create_value_control_for_socket(request);
+        if (mutation.is_error()) return command_failure(name, mutation.status());
+        auto out = command_success(name);
+        out["mutation"] = graph_mutation_json(mutation.value());
+        return out;
+    }
+
+    if (name == "create_sink_for_socket") {
+        openocean::app::CreateSocketSinkRequest request;
+        request.session_id = command.value("session_id", std::string{});
+        request.source_node_id = command.value("source_node_id", std::string{});
+        request.source_pin_id = command.value("source_pin_id", std::string{});
+        request.source_field = command.value("source_field", std::string{});
+        request.sink_kind = openocean::app::socket_sink_kind_from_string(
+            command.value("sink_kind", std::string{"save_json"}));
+        if (command.contains("path") && command.at("path").is_string()) {
+            request.path = command.at("path").get<std::string>();
+        }
+        auto mutation = engine.create_sink_for_socket(request);
+        if (mutation.is_error()) return command_failure(name, mutation.status());
+        auto out = command_success(name);
+        out["mutation"] = graph_mutation_json(mutation.value());
         return out;
     }
 

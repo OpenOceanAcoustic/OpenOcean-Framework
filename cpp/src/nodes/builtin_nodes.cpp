@@ -193,6 +193,18 @@ constexpr auto kSinkPlotPreviewId = "Builtin.Sink.PlotPreview";
     BuiltinNodeResult binding_error;
     const auto binding = binding_for(context, node, pin_id, binding_error);
     if (!binding.has_value()) return binding_error;
+    if (context.has_data(node.node_id, std::string(pin_id), input->schema_id, input->type_id)) {
+        payload = context.get_data(node.node_id, std::string(pin_id), input->schema_id, input->type_id);
+        if (payload.size() > options.max_payload_bytes) {
+            return BuiltinNodeResult::failure("OO-NODES-PAYLOAD-001",
+                                              "input payload exceeds builtin payload limit",
+                                              node.node_id,
+                                              std::string(pin_id),
+                                              "payload",
+                                              "Reduce payload size or raise BuiltinRuntimeOptions::max_payload_bytes.");
+        }
+        return BuiltinNodeResult::success();
+    }
     if (!context.has_data(binding->source_node_id,
                           binding->source_pin_id,
                           binding->schema_id,

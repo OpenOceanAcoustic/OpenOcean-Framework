@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -277,6 +278,131 @@ TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through 
     REQUIRE(attrs.at("stable_abi.schema_id") == "openocean.bellhop2d.run_request.v1");
     REQUIRE(read_text(options.report_path).find("openocean.acoustic.bellhop2d") !=
             std::string::npos);
+}
+
+TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph socket mutations",
+          "[unit][app][facade][socket][plugin]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+
+    auto builtin_templates = engine.list_blueprint_node_templates();
+    REQUIRE(builtin_templates.ok());
+    REQUIRE(std::any_of(builtin_templates.value().begin(),
+                        builtin_templates.value().end(),
+                        [](const app::BlueprintNodeTemplate& templ) {
+                            return templ.manifest_node_id == "Builtin.Value.Number";
+                        }));
+    REQUIRE(std::any_of(builtin_templates.value().begin(),
+                        builtin_templates.value().end(),
+                        [](const app::BlueprintNodeTemplate& templ) {
+                            return templ.manifest_node_id == "Builtin.Sink.SaveArtifact";
+                        }));
+
+    install_mock_bellhop_package(engine, temp.path / "bellhop.apkg");
+    auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto plugin_template = std::find_if(
+        templates.value().begin(),
+        templates.value().end(),
+        [](const app::BlueprintNodeTemplate& templ) {
+            return templ.plugin_id == "openocean.acoustic.bellhop2d" &&
+                   templ.manifest_node_id == "OpenOcean.Acoustics.Bellhop2D";
+        });
+    REQUIRE(plugin_template != templates.value().end());
+    REQUIRE(std::any_of(plugin_template->sockets.begin(),
+                        plugin_template->sockets.end(),
+                        [](const app::BlueprintSocketDescriptor& socket) {
+                            return socket.direction == app::SocketDirection::kInput &&
+                                   socket.socket_id == "input::bellhop_payload.freq" &&
+                                   socket.widget == "number";
+                        }));
+    REQUIRE(std::any_of(plugin_template->sockets.begin(),
+                        plugin_template->sockets.end(),
+                        [](const app::BlueprintSocketDescriptor& socket) {
+                            return socket.direction == app::SocketDirection::kOutput &&
+                                   socket.socket_id == "output::artifacts";
+                        }));
+
+    auto graph = plugin::load_installed_sample_graph(temp.path / "plugin_store",
+                                                     "openocean.acoustic.bellhop2d");
+    REQUIRE(graph.ok());
+    auto payload = plugin::load_installed_sample_payload(temp.path / "plugin_store",
+                                                        "openocean.acoustic.bellhop2d");
+    REQUIRE(payload.ok());
+    REQUIRE(engine.create_session("socket.session", std::move(graph).value()).ok());
+
+    app::GraphPatch patch;
+    app::GraphPatchOperation payload_patch;
+    payload_patch.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    payload_patch.node_id = "sample_node";
+    payload_patch.payload_json = std::string(payload.value().begin(), payload.value().end());
+    patch.operations.push_back(std::move(payload_patch));
+    REQUIRE(engine.apply_graph_patch("socket.session", patch).ok());
+
+    app::CreateValueControlRequest control_request;
+    control_request.session_id = "socket.session";
+    control_request.target_node_id = "sample_node";
+    control_request.target_pin_id = "input";
+    control_request.target_field = "bellhop_payload.freq";
+    control_request.value_json = "75.0";
+    auto control = engine.create_value_control_for_socket(control_request);
+    REQUIRE(control.ok());
+    REQUIRE_FALSE(control.value().created_node_id.empty());
+    REQUIRE_FALSE(control.value().created_edge_id.empty());
+
+    auto graph_json = nlohmann::json::parse(control.value().graph_json);
+    const auto control_node = std::find_if(graph_json.at("nodes").begin(),
+                                           graph_json.at("nodes").end(),
+                                           [&](const nlohmann::json& node) {
+                                               return node.at("id") ==
+                                                      control.value().created_node_id;
+                                           });
+    REQUIRE(control_node != graph_json.at("nodes").end());
+    REQUIRE(control_node->at("manifest_node_id") == "Builtin.Value.Number");
+    const auto control_edge = std::find_if(graph_json.at("edges").begin(),
+                                           graph_json.at("edges").end(),
+                                           [&](const nlohmann::json& edge) {
+                                               return edge.at("id") ==
+                                                      control.value().created_edge_id;
+                                           });
+    REQUIRE(control_edge != graph_json.at("edges").end());
+    REQUIRE(control_edge->at("field_bindings").at(0).at("target_field") ==
+            "bellhop_payload.freq");
+    REQUIRE(control_edge->at("field_bindings").at(0).at("source").at("field_path") ==
+            "value");
+
+    REQUIRE(engine.create_value_control_for_socket(control_request).is_error());
+
+    app::CreateValueControlRequest incompatible = control_request;
+    incompatible.target_field = "bellhop_payload.Box_r";
+    incompatible.control_kind = app::SocketValueKind::kBool;
+    incompatible.value_json = "true";
+    REQUIRE(engine.create_value_control_for_socket(incompatible).is_error());
+
+    app::CreateSocketSinkRequest sink_request;
+    sink_request.session_id = "socket.session";
+    sink_request.source_node_id = "sample_node";
+    sink_request.source_pin_id = "output";
+    sink_request.source_field = "artifacts";
+    sink_request.sink_kind = app::SocketSinkKind::kSaveArtifact;
+    sink_request.path = "bellhop_artifacts.json";
+    auto sink = engine.create_sink_for_socket(sink_request);
+    REQUIRE(sink.ok());
+    graph_json = nlohmann::json::parse(sink.value().graph_json);
+    const auto sink_node = std::find_if(graph_json.at("nodes").begin(),
+                                        graph_json.at("nodes").end(),
+                                        [&](const nlohmann::json& node) {
+                                            return node.at("id") == sink.value().created_node_id;
+                                        });
+    REQUIRE(sink_node != graph_json.at("nodes").end());
+    REQUIRE(sink_node->at("manifest_node_id") == "Builtin.Sink.SaveArtifact");
+
+    app::CreateSocketSinkRequest unsafe_sink = sink_request;
+    unsafe_sink.path = "../escape.json";
+    REQUIRE(engine.create_sink_for_socket(unsafe_sink).is_error());
+
+    auto validation = engine.validate_graph("socket.session");
+    REQUIRE(validation.ok());
 }
 
 TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",

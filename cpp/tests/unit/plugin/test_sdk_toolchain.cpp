@@ -459,11 +459,19 @@ TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data 
     REQUIRE(freq != nullptr);
     REQUIRE(freq->at("editor").at("group") == "Source");
     REQUIRE(freq->at("editor").at("visibility") == "primary");
+    REQUIRE(freq->at("editor").at("importance") == "critical");
     REQUIRE(freq->at("editor").at("widget") == "number");
     REQUIRE(freq->at("editor").at("connectable") == true);
-    REQUIRE(find_field("bellhop_payload.RunType") != nullptr);
+    const auto* run_type = find_field("bellhop_payload.RunType");
+    REQUIRE(run_type != nullptr);
+    REQUIRE(run_type->at("editor").at("importance") == "critical");
+    REQUIRE(run_type->at("enum_values").is_array());
     REQUIRE(find_field("bellhop_payload.Pos.recvRange") != nullptr);
     REQUIRE(find_field("bellhop_payload.SSP") != nullptr);
+    const auto* editor_yaml = find_file(files, "editor/payloads/openocean_bellhop2d_run_request_v1.yaml");
+    REQUIRE(editor_yaml != nullptr);
+    REQUIRE(editor_yaml->content.find("\"importance\": \"critical\"") != std::string::npos);
+    REQUIRE(editor_yaml->content.find("\"widget\": \"number\"") != std::string::npos);
 
     const auto* python_request =
         find_file(files,
@@ -480,7 +488,11 @@ TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data 
     REQUIRE(validate_generated_files(files).ok());
     const auto* sample = find_file(files, "samples/input.json");
     REQUIRE(sample != nullptr);
+    const auto* test_payload = find_file(files, "samples/test_payload.json");
+    REQUIRE(test_payload != nullptr);
     const auto sample_json = nlohmann::json::parse(sample->content);
+    const auto test_payload_json = nlohmann::json::parse(test_payload->content);
+    REQUIRE(test_payload_json == sample_json);
     REQUIRE(sample_json.contains("bellhop_payload"));
     REQUIRE(sample_json.at("bellhop_payload").at("RunType") == "Ray");
     REQUIRE(sample_json.at("bellhop_payload").at("RecvRange").at("NRr") == 5);

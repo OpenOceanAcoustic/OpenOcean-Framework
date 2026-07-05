@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cctype>
 #include <deque>
+#include <cmath>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -201,6 +202,623 @@ using Json = nlohmann::ordered_json;
     return policy;
 }
 
+[[nodiscard]] bool contains_nul(std::string_view text) noexcept {
+    return text.find('\0') != std::string_view::npos;
+}
+
+[[nodiscard]] bool unsafe_relative_path(const fs::path& path) {
+    if (path.empty() || path.is_absolute()) return true;
+    const auto text = path.generic_string();
+    if (contains_nul(text)) return true;
+    for (const auto& part : path) {
+        if (part == "..") return true;
+    }
+    return false;
+}
+
+[[nodiscard]] std::string sanitize_id(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char raw : text) {
+        const auto ch = static_cast<unsigned char>(raw);
+        if (std::isalnum(ch) != 0 || ch == '_' || ch == '-' || ch == '.') {
+            out.push_back(raw);
+        } else {
+            out.push_back('_');
+        }
+    }
+    while (!out.empty() && out.front() == '_') out.erase(out.begin());
+    while (!out.empty() && out.back() == '_') out.pop_back();
+    return out.empty() ? "socket" : out;
+}
+
+[[nodiscard]] std::string socket_id(std::string_view pin_id,
+                                    std::string_view field_path) {
+    return std::string(pin_id) + "::" + std::string(field_path);
+}
+
+[[nodiscard]] std::string node_template_id(std::string_view plugin_id,
+                                           std::string_view plugin_version,
+                                           std::string_view manifest_node_id) {
+    if (plugin_id.empty()) return std::string(manifest_node_id);
+    return std::string(plugin_id) + "@" + std::string(plugin_version) +
+           "::" + std::string(manifest_node_id);
+}
+
+[[nodiscard]] std::string pin_id_for_schema(std::string_view prefix,
+                                            std::size_t index,
+                                            std::size_t count) {
+    if (count <= 1U) return std::string(prefix);
+    return std::string(prefix) + std::to_string(index + 1U);
+}
+
+[[nodiscard]] std::string default_widget_for_type(std::string_view type) {
+    if (type == "float64" || type == "int64") return "number";
+    if (type == "bool") return "checkbox";
+    if (type == "json" || type == "array_float64" || type == "tensor_float64" ||
+        type == "object" || type == "array") {
+        return "json";
+    }
+    return "text";
+}
+
+void add_builtin_socket(BlueprintNodeTemplate& node,
+                        std::string pin_id,
+                        std::string field_path,
+                        SocketDirection direction,
+                        std::string schema_id,
+                        std::string type_id,
+                        std::string value_type,
+                        std::string widget,
+                        std::string display_name,
+                        bool required = false,
+                        std::vector<std::string> enum_values = {}) {
+    BlueprintSocketDescriptor socket;
+    socket.pin_id = std::move(pin_id);
+    socket.field_path = std::move(field_path);
+    socket.socket_id = socket_id(socket.pin_id, socket.field_path);
+    socket.node_template_id = node.node_template_id;
+    socket.direction = direction;
+    socket.schema_id = std::move(schema_id);
+    socket.type_id = std::move(type_id);
+    socket.value_type = std::move(value_type);
+    socket.widget = std::move(widget);
+    socket.display_name = std::move(display_name);
+    socket.required = required;
+    socket.connectable = true;
+    socket.enum_values = std::move(enum_values);
+    socket.group = "Builtin";
+    socket.importance = required ? "primary" : "normal";
+    node.sockets.push_back(std::move(socket));
+}
+
+[[nodiscard]] BlueprintNodeTemplate builtin_template(std::string manifest_node_id,
+                                                     std::string display_name) {
+    BlueprintNodeTemplate out;
+    out.node_template_id = node_template_id("openocean.builtin", "0.7.0", manifest_node_id);
+    out.manifest_node_id = std::move(manifest_node_id);
+    out.display_name = std::move(display_name);
+    out.plugin_id = "openocean.builtin";
+    out.plugin_version = "0.7.0";
+    out.abi_version = "m07";
+    return out;
+}
+
+[[nodiscard]] std::vector<BlueprintNodeTemplate> builtin_node_templates() {
+    std::vector<BlueprintNodeTemplate> templates;
+    auto add_value = [&](std::string manifest_node_id,
+                         std::string display_name,
+                         std::string value_type,
+                         std::string widget) {
+        auto node = builtin_template(std::move(manifest_node_id), std::move(display_name));
+        add_builtin_socket(node,
+                           "value",
+                           "value",
+                           SocketDirection::kOutput,
+                           "BuiltinValue",
+                           "builtin.value",
+                           std::move(value_type),
+                           std::move(widget),
+                           "Value",
+                           true);
+        templates.push_back(std::move(node));
+    };
+    add_value("Builtin.Value.Number", "Number", "float64", "number");
+    add_value("Builtin.Value.String", "String", "string", "text");
+    add_value("Builtin.Value.Bool", "Bool", "bool", "checkbox");
+    add_value("Builtin.Value.Enum", "Enum", "string", "select");
+    add_value("Builtin.Value.Json", "JSON", "json", "json");
+    add_value("Builtin.Value.Array", "Array", "array", "array");
+    add_value("Builtin.Value.FilePath", "File Path", "string", "text");
+
+    auto save_json = builtin_template("Builtin.Sink.SaveJson", "Save JSON");
+    add_builtin_socket(save_json, "data", "value", SocketDirection::kInput,
+                       "BuiltinValue", "builtin.value", "json", "json", "Data", true);
+    add_builtin_socket(save_json, "summary", "summary", SocketDirection::kOutput,
+                       "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary", true);
+    templates.push_back(std::move(save_json));
+
+    auto save_artifact = builtin_template("Builtin.Sink.SaveArtifact", "Save Artifact");
+    add_builtin_socket(save_artifact, "artifact", "value", SocketDirection::kInput,
+                       "BuiltinValue", "builtin.value", "json", "json", "Artifact", true);
+    add_builtin_socket(save_artifact, "summary", "summary", SocketDirection::kOutput,
+                       "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary", true);
+    templates.push_back(std::move(save_artifact));
+
+    auto plot = builtin_template("Builtin.Sink.PlotPreview", "Plot Preview");
+    add_builtin_socket(plot, "data", "value", SocketDirection::kInput,
+                       "BuiltinValue", "builtin.value", "json", "json", "Data", true);
+    add_builtin_socket(plot, "summary", "summary", SocketDirection::kOutput,
+                       "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary", true);
+    templates.push_back(std::move(plot));
+    return templates;
+}
+
+[[nodiscard]] std::vector<std::string> string_array(const Json& value) {
+    std::vector<std::string> out;
+    if (!value.is_array()) return out;
+    for (const auto& item : value) {
+        if (item.is_string()) out.push_back(item.get<std::string>());
+    }
+    return out;
+}
+
+[[nodiscard]] BlueprintSocketDescriptor socket_from_field_json(
+    const Json& field,
+    const BlueprintNodeTemplate& node,
+    std::string pin_id,
+    SocketDirection direction,
+    std::string schema_id,
+    std::string type_id) {
+    BlueprintSocketDescriptor out;
+    out.node_template_id = node.node_template_id;
+    out.pin_id = std::move(pin_id);
+    out.field_path = field.value("id", std::string{});
+    out.socket_id = socket_id(out.pin_id, out.field_path);
+    out.direction = direction;
+    out.schema_id = std::move(schema_id);
+    out.type_id = std::move(type_id);
+    out.value_type = field.value("type", std::string{"unknown"});
+    out.required = field.value("required", false);
+    out.default_value = field.value("default_value", std::string{});
+    out.enum_values = string_array(field.value("enum_values", Json::array()));
+    out.display_name = field.value("display_name", out.field_path);
+    out.description = field.value("description", std::string{});
+    if (auto editor = field.find("editor"); editor != field.end() && editor->is_object()) {
+        out.widget = editor->value("widget", default_widget_for_type(out.value_type));
+        out.group = editor->value("group", std::string{"General"});
+        out.importance = editor->value("importance", std::string{});
+        out.connectable = editor->value("connectable", true);
+        if (out.display_name.empty()) out.display_name = editor->value("display_name", out.field_path);
+    } else {
+        out.widget = default_widget_for_type(out.value_type);
+        out.group = "General";
+        out.importance.clear();
+        out.connectable = true;
+    }
+    if (out.importance.empty()) {
+        out.importance = out.required ? "primary" : "normal";
+    }
+    return out;
+}
+
+[[nodiscard]] std::unordered_map<std::string, std::vector<Json>> payload_fields_by_schema(
+    const plugin::ApkgPackage& package) {
+    std::unordered_map<std::string, std::vector<Json>> fields_by_schema;
+    for (const auto& file : package.files) {
+        const auto json = Json::parse(file.content, nullptr, false);
+        if (!json.is_object()) continue;
+        const auto schema_id = json.value("schema_id", std::string{});
+        if (schema_id.empty()) continue;
+        if (auto fields = json.find("fields"); fields != json.end() && fields->is_array()) {
+            fields_by_schema[schema_id] = fields->get<std::vector<Json>>();
+            continue;
+        }
+        if (auto canonical = json.find("canonical_schema");
+            canonical != json.end() && canonical->is_object()) {
+            if (auto fields = canonical->find("fields"); fields != canonical->end() && fields->is_array()) {
+                fields_by_schema.emplace(schema_id, fields->get<std::vector<Json>>());
+            }
+        }
+    }
+    return fields_by_schema;
+}
+
+void append_plugin_templates(const plugin::ApkgPackage& package,
+                             std::vector<BlueprintNodeTemplate>& out) {
+    const auto fields_by_schema = payload_fields_by_schema(package);
+    for (const auto& manifest_node : package.manifest.nodes) {
+        BlueprintNodeTemplate node;
+        node.node_template_id = node_template_id(package.manifest.plugin_id,
+                                                package.manifest.version,
+                                                manifest_node.id);
+        node.manifest_node_id = manifest_node.id;
+        node.display_name = manifest_node.display_name;
+        node.plugin_id = package.manifest.plugin_id;
+        node.plugin_version = package.manifest.version;
+        node.abi_version = package.manifest.abi_version;
+
+        for (std::size_t i = 0; i < manifest_node.input_schemas.size(); ++i) {
+            const auto& schema_id = manifest_node.input_schemas[i];
+            const auto pin_id = pin_id_for_schema("input", i, manifest_node.input_schemas.size());
+            const auto fields_it = fields_by_schema.find(schema_id);
+            if (fields_it == fields_by_schema.end()) continue;
+            for (const auto& field : fields_it->second) {
+                auto socket = socket_from_field_json(field,
+                                                     node,
+                                                     pin_id,
+                                                     SocketDirection::kInput,
+                                                     schema_id,
+                                                     schema_id + ".payload");
+                if (!socket.field_path.empty()) node.sockets.push_back(std::move(socket));
+            }
+        }
+        for (std::size_t i = 0; i < manifest_node.output_schemas.size(); ++i) {
+            const auto& schema_id = manifest_node.output_schemas[i];
+            const auto pin_id = pin_id_for_schema("output", i, manifest_node.output_schemas.size());
+            const auto fields_it = fields_by_schema.find(schema_id);
+            if (fields_it == fields_by_schema.end()) continue;
+            for (const auto& field : fields_it->second) {
+                auto socket = socket_from_field_json(field,
+                                                     node,
+                                                     pin_id,
+                                                     SocketDirection::kOutput,
+                                                     schema_id,
+                                                     schema_id + ".payload");
+                if (!socket.field_path.empty()) node.sockets.push_back(std::move(socket));
+            }
+        }
+        out.push_back(std::move(node));
+    }
+}
+
+[[nodiscard]] bool template_matches_node(const BlueprintNodeTemplate& templ,
+                                         const blueprint::Node& node) {
+    if (templ.manifest_node_id != node.manifest_node_id) return false;
+    if (!node.plugin_id.empty() && templ.plugin_id != node.plugin_id) return false;
+    if (!node.plugin_version.empty() && templ.plugin_version != node.plugin_version) return false;
+    return true;
+}
+
+[[nodiscard]] const BlueprintSocketDescriptor* find_socket(
+    const std::vector<BlueprintNodeTemplate>& templates,
+    const blueprint::Node& node,
+    std::string_view pin_id,
+    std::string_view field_path,
+    SocketDirection direction) {
+    for (const auto& templ : templates) {
+        if (!template_matches_node(templ, node)) continue;
+        for (const auto& socket : templ.sockets) {
+            if (socket.pin_id == pin_id &&
+                socket.field_path == field_path &&
+                socket.direction == direction) {
+                return &socket;
+            }
+        }
+    }
+    return nullptr;
+}
+
+[[nodiscard]] std::string unique_node_id(const blueprint::Graph& graph,
+                                         std::string base) {
+    base = sanitize_id(base);
+    if (graph.find_node(base) == nullptr) return base;
+    for (std::size_t i = 2; i < 1000; ++i) {
+        const auto candidate = base + "-" + std::to_string(i);
+        if (graph.find_node(candidate) == nullptr) return candidate;
+    }
+    return base + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+}
+
+[[nodiscard]] std::string unique_edge_id(const blueprint::Graph& graph,
+                                         std::string base) {
+    base = sanitize_id(base);
+    if (graph.find_edge(base) == nullptr) return base;
+    for (std::size_t i = 2; i < 1000; ++i) {
+        const auto candidate = base + "-" + std::to_string(i);
+        if (graph.find_edge(candidate) == nullptr) return candidate;
+    }
+    return base + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+}
+
+[[nodiscard]] blueprint::Pin graph_pin(std::string id,
+                                       blueprint::PinDirection direction,
+                                       std::string schema_id,
+                                       std::string type_id) {
+    blueprint::Pin pin;
+    pin.id = std::move(id);
+    pin.display_name = pin.id;
+    pin.direction = direction;
+    pin.kind = blueprint::PinKind::kData;
+    pin.schema_id = std::move(schema_id);
+    pin.type_id = std::move(type_id);
+    pin.contract_version = 1;
+    return pin;
+}
+
+[[nodiscard]] blueprint::Node make_value_control_node(std::string node_id,
+                                                      std::string manifest_node_id,
+                                                      std::string display_name,
+                                                      double x,
+                                                      double y) {
+    blueprint::Node node;
+    node.id = std::move(node_id);
+    node.manifest_node_id = std::move(manifest_node_id);
+    node.display_name = std::move(display_name);
+    node.plugin_id = "openocean.builtin";
+    node.plugin_version = "0.7.0";
+    node.abi_version = "m07";
+    node.contract_version = 1;
+    node.outputs.push_back(graph_pin("value",
+                                     blueprint::PinDirection::kOutput,
+                                     "BuiltinValue",
+                                     "builtin.value"));
+    node.metadata.position_x = x;
+    node.metadata.position_y = y;
+    return node;
+}
+
+[[nodiscard]] std::string manifest_node_for_sink_kind(SocketSinkKind kind);
+[[nodiscard]] std::string input_pin_for_sink_kind(SocketSinkKind kind);
+
+[[nodiscard]] blueprint::Node make_sink_node(std::string node_id,
+                                             SocketSinkKind kind,
+                                             double x,
+                                             double y) {
+    blueprint::Node node;
+    node.id = std::move(node_id);
+    node.manifest_node_id = manifest_node_for_sink_kind(kind);
+    node.display_name = kind == SocketSinkKind::kSaveArtifact
+        ? "Save Artifact"
+        : kind == SocketSinkKind::kPlotPreview ? "Plot Preview" : "Save JSON";
+    node.plugin_id = "openocean.builtin";
+    node.plugin_version = "0.7.0";
+    node.abi_version = "m07";
+    node.contract_version = 1;
+    node.inputs.push_back(graph_pin(input_pin_for_sink_kind(kind),
+                                    blueprint::PinDirection::kInput,
+                                    "BuiltinValue",
+                                    "builtin.value"));
+    node.outputs.push_back(graph_pin("summary",
+                                     blueprint::PinDirection::kOutput,
+                                     "BuiltinSinkSummary",
+                                     "builtin.sink_summary"));
+    node.metadata.position_x = x;
+    node.metadata.position_y = y;
+    return node;
+}
+
+[[nodiscard]] blueprint::Edge make_field_binding_edge(std::string edge_id,
+                                                      std::string source_node_id,
+                                                      std::string source_pin_id,
+                                                      std::string target_node_id,
+                                                      std::string target_pin_id,
+                                                      std::string source_field,
+                                                      std::string target_field) {
+    blueprint::Edge edge;
+    edge.id = std::move(edge_id);
+    edge.from_node_id = std::move(source_node_id);
+    edge.from_pin_id = std::move(source_pin_id);
+    edge.to_node_id = std::move(target_node_id);
+    edge.to_pin_id = std::move(target_pin_id);
+    edge.kind = blueprint::EdgeKind::kData;
+    contracts::FieldBinding binding;
+    binding.target_field = std::move(target_field);
+    binding.source = contracts::BindingSource::upstream_field(edge.from_node_id,
+                                                              std::move(source_field));
+    edge.field_bindings.push_back(std::move(binding));
+    return edge;
+}
+
+[[nodiscard]] Json parse_json_or_string(std::string_view text) {
+    if (text.empty()) return nullptr;
+    auto parsed = Json::parse(text, nullptr, false);
+    if (!parsed.is_discarded()) return parsed;
+    return std::string(text);
+}
+
+[[nodiscard]] SocketValueKind infer_value_kind(const BlueprintSocketDescriptor& socket) {
+    if (!socket.enum_values.empty() || socket.widget == "select") return SocketValueKind::kEnum;
+    if (socket.widget == "checkbox" || socket.value_type == "bool") return SocketValueKind::kBool;
+    if (socket.widget == "number" || socket.value_type == "float64" || socket.value_type == "int64") {
+        return SocketValueKind::kNumber;
+    }
+    if (socket.widget == "array" || socket.value_type.find("array") != std::string::npos ||
+        socket.value_type.find("tensor") != std::string::npos) {
+        return SocketValueKind::kArray;
+    }
+    if (socket.widget == "json" || socket.widget == "object" || socket.value_type == "json") {
+        return SocketValueKind::kJson;
+    }
+    const auto field = socket.field_path;
+    if (socket.widget == "file" || field.find("path") != std::string::npos ||
+        field.find("Path") != std::string::npos) {
+        return SocketValueKind::kFilePath;
+    }
+    return SocketValueKind::kString;
+}
+
+[[nodiscard]] bool value_kind_compatible(SocketValueKind kind,
+                                         const BlueprintSocketDescriptor& socket) {
+    const auto inferred = infer_value_kind(socket);
+    if (kind == SocketValueKind::kAuto) return true;
+    if (kind == inferred) return true;
+    if (kind == SocketValueKind::kString && socket.value_type == "string") return true;
+    if (kind == SocketValueKind::kJson && (socket.value_type == "json" || socket.widget == "object")) return true;
+    return false;
+}
+
+[[nodiscard]] std::string manifest_node_for_value_kind(SocketValueKind kind) {
+    switch (kind) {
+        case SocketValueKind::kNumber: return "Builtin.Value.Number";
+        case SocketValueKind::kString: return "Builtin.Value.String";
+        case SocketValueKind::kBool: return "Builtin.Value.Bool";
+        case SocketValueKind::kEnum: return "Builtin.Value.Enum";
+        case SocketValueKind::kJson: return "Builtin.Value.Json";
+        case SocketValueKind::kArray: return "Builtin.Value.Array";
+        case SocketValueKind::kFilePath: return "Builtin.Value.FilePath";
+        case SocketValueKind::kAuto: return "Builtin.Value.Json";
+    }
+    return "Builtin.Value.Json";
+}
+
+[[nodiscard]] Json default_value_for_kind(SocketValueKind kind,
+                                          const BlueprintSocketDescriptor& socket,
+                                          std::string_view override_json) {
+    if (!override_json.empty()) return parse_json_or_string(override_json);
+    if (!socket.default_value.empty()) return parse_json_or_string(socket.default_value);
+    switch (kind) {
+        case SocketValueKind::kNumber: return 0.0;
+        case SocketValueKind::kString: return "";
+        case SocketValueKind::kBool: return false;
+        case SocketValueKind::kEnum: return socket.enum_values.empty() ? "" : socket.enum_values.front();
+        case SocketValueKind::kJson: return Json::object();
+        case SocketValueKind::kArray: return Json::array();
+        case SocketValueKind::kFilePath: return "";
+        case SocketValueKind::kAuto: return Json::object();
+    }
+    return nullptr;
+}
+
+[[nodiscard]] Status validate_control_value(SocketValueKind kind,
+                                            const Json& value,
+                                            const BlueprintSocketDescriptor& socket) {
+    if (kind == SocketValueKind::kNumber) {
+        if (!value.is_number()) {
+            return app_status(ErrorCode::kTypeMismatch,
+                              "socket control value must be numeric",
+                              "value",
+                              "Use a finite number for Number controls.");
+        }
+        const auto number = value.get<double>();
+        if (!std::isfinite(number)) {
+            return app_status(ErrorCode::kInvalidArgument,
+                              "socket control value must be finite",
+                              "value",
+                              "Reject NaN and Infinity before creating the control.");
+        }
+    }
+    if (kind == SocketValueKind::kBool && !value.is_boolean()) {
+        return app_status(ErrorCode::kTypeMismatch,
+                          "socket control value must be boolean",
+                          "value",
+                          "Use true or false for Bool controls.");
+    }
+    if ((kind == SocketValueKind::kString || kind == SocketValueKind::kFilePath ||
+         kind == SocketValueKind::kEnum) && !value.is_string()) {
+        return app_status(ErrorCode::kTypeMismatch,
+                          "socket control value must be a string",
+                          "value",
+                          "Use a JSON string for String, Enum, or FilePath controls.");
+    }
+    if (kind == SocketValueKind::kEnum && !socket.enum_values.empty()) {
+        const auto selected = value.get<std::string>();
+        if (std::find(socket.enum_values.begin(), socket.enum_values.end(), selected) ==
+            socket.enum_values.end()) {
+            return app_status(ErrorCode::kInvalidArgument,
+                              "socket enum value is not in enum_values",
+                              "value",
+                              "Choose one declared enum option from the plugin schema.");
+        }
+    }
+    if (kind == SocketValueKind::kArray && !value.is_array()) {
+        return app_status(ErrorCode::kTypeMismatch,
+                          "socket control value must be an array",
+                          "value",
+                          "Use a JSON array for Array controls.");
+    }
+    return Status::Ok();
+}
+
+[[nodiscard]] bool artifact_like(const BlueprintSocketDescriptor& socket) {
+    const auto text = socket.field_path + " " + socket.value_type + " " + socket.schema_id;
+    return text.find("artifact") != std::string::npos ||
+           text.find("Artifact") != std::string::npos;
+}
+
+[[nodiscard]] Status validate_sink_kind(SocketSinkKind kind,
+                                        const BlueprintSocketDescriptor& socket) {
+    if (kind == SocketSinkKind::kSaveArtifact && !artifact_like(socket)) {
+        return app_status(ErrorCode::kTypeMismatch,
+                          "SaveArtifact sink requires an artifact-like source socket",
+                          "sink_kind",
+                          "Use SaveJson or PlotPreview for ordinary JSON fields.");
+    }
+    if (kind == SocketSinkKind::kSaveJson && artifact_like(socket)) {
+        return app_status(ErrorCode::kTypeMismatch,
+                          "SaveJson sink should not receive artifact descriptors",
+                          "sink_kind",
+                          "Use SaveArtifact for artifact descriptor sockets.");
+    }
+    return Status::Ok();
+}
+
+[[nodiscard]] std::string manifest_node_for_sink_kind(SocketSinkKind kind) {
+    switch (kind) {
+        case SocketSinkKind::kSaveJson: return "Builtin.Sink.SaveJson";
+        case SocketSinkKind::kSaveArtifact: return "Builtin.Sink.SaveArtifact";
+        case SocketSinkKind::kPlotPreview: return "Builtin.Sink.PlotPreview";
+    }
+    return "Builtin.Sink.SaveJson";
+}
+
+[[nodiscard]] std::string input_pin_for_sink_kind(SocketSinkKind kind) {
+    return kind == SocketSinkKind::kSaveArtifact ? "artifact" : "data";
+}
+
+[[nodiscard]] std::string default_sink_path(const BlueprintSocketDescriptor& socket,
+                                           SocketSinkKind kind) {
+    const auto base = sanitize_id(socket.field_path);
+    switch (kind) {
+        case SocketSinkKind::kSaveJson: return base + ".json";
+        case SocketSinkKind::kSaveArtifact: return base + ".artifact.json";
+        case SocketSinkKind::kPlotPreview: return base + ".preview.json";
+    }
+    return base + ".json";
+}
+
+[[nodiscard]] bool target_field_already_bound(const blueprint::Graph& graph,
+                                              std::string_view target_node_id,
+                                              std::string_view target_pin_id,
+                                              std::string_view target_field) {
+    for (const auto& edge : graph.edges) {
+        if (edge.to_node_id != target_node_id || edge.to_pin_id != target_pin_id) continue;
+        for (const auto& binding : edge.field_bindings) {
+            if (binding.target_field == target_field) return true;
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] bool whole_value_pin_connected(const blueprint::Graph& graph,
+                                             std::string_view target_node_id,
+                                             std::string_view target_pin_id,
+                                             std::string_view target_field) {
+    if (target_field != "value") return false;
+    return std::any_of(graph.edges.begin(), graph.edges.end(), [&](const blueprint::Edge& edge) {
+        return edge.to_node_id == target_node_id &&
+               edge.to_pin_id == target_pin_id &&
+               edge.field_bindings.empty();
+    });
+}
+
+[[nodiscard]] bool read_json_path_exists(const Json& object, std::string_view path) {
+    if (!object.is_object() || path.empty()) return false;
+    const Json* cursor = &object;
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        const auto end = path.find('.', start);
+        const auto part = std::string(path.substr(start, end == std::string_view::npos ? path.size() - start : end - start));
+        if (part.empty() || !cursor->is_object()) return false;
+        const auto it = cursor->find(part);
+        if (it == cursor->end()) return false;
+        if (end == std::string_view::npos) return true;
+        cursor = &(*it);
+        start = end + 1U;
+    }
+    return false;
+}
+
 }  // namespace
 
 std::string_view to_string(SessionLifecycle lifecycle) noexcept {
@@ -214,6 +832,54 @@ std::string_view to_string(SessionLifecycle lifecycle) noexcept {
         case SessionLifecycle::kCancelled: return "cancelled";
     }
     return "idle";
+}
+
+std::string_view to_string(SocketDirection direction) noexcept {
+    switch (direction) {
+        case SocketDirection::kInput: return "input";
+        case SocketDirection::kOutput: return "output";
+    }
+    return "input";
+}
+
+std::string_view to_string(SocketValueKind kind) noexcept {
+    switch (kind) {
+        case SocketValueKind::kAuto: return "auto";
+        case SocketValueKind::kNumber: return "number";
+        case SocketValueKind::kString: return "string";
+        case SocketValueKind::kBool: return "bool";
+        case SocketValueKind::kEnum: return "enum";
+        case SocketValueKind::kJson: return "json";
+        case SocketValueKind::kArray: return "array";
+        case SocketValueKind::kFilePath: return "file_path";
+    }
+    return "auto";
+}
+
+std::string_view to_string(SocketSinkKind kind) noexcept {
+    switch (kind) {
+        case SocketSinkKind::kSaveJson: return "save_json";
+        case SocketSinkKind::kSaveArtifact: return "save_artifact";
+        case SocketSinkKind::kPlotPreview: return "plot_preview";
+    }
+    return "save_json";
+}
+
+SocketValueKind socket_value_kind_from_string(std::string_view text) noexcept {
+    if (text == "number") return SocketValueKind::kNumber;
+    if (text == "string") return SocketValueKind::kString;
+    if (text == "bool") return SocketValueKind::kBool;
+    if (text == "enum") return SocketValueKind::kEnum;
+    if (text == "json") return SocketValueKind::kJson;
+    if (text == "array") return SocketValueKind::kArray;
+    if (text == "file_path" || text == "filepath") return SocketValueKind::kFilePath;
+    return SocketValueKind::kAuto;
+}
+
+SocketSinkKind socket_sink_kind_from_string(std::string_view text) noexcept {
+    if (text == "save_artifact") return SocketSinkKind::kSaveArtifact;
+    if (text == "plot_preview") return SocketSinkKind::kPlotPreview;
+    return SocketSinkKind::kSaveJson;
 }
 
 struct OpenOceanEngine::Impl {
@@ -267,6 +933,71 @@ struct OpenOceanEngine::Impl {
 
     [[nodiscard]] SessionSummary make_summary(const SessionState& session) const {
         return session.summary;
+    }
+
+    [[nodiscard]] Result<std::vector<BlueprintNodeTemplate>> list_templates() const {
+        auto out = builtin_node_templates();
+        auto plugins = plugin::list_installed_plugins(config.plugin_store_root);
+        if (plugins.is_error()) {
+            if (plugins.status().code() == ErrorCode::kFileNotFound) {
+                return Result<std::vector<BlueprintNodeTemplate>>::Ok(std::move(out));
+            }
+            return Result<std::vector<BlueprintNodeTemplate>>::Error(plugins.status());
+        }
+        for (const auto& entry : plugins.value()) {
+            auto package = plugin::inspect_apkg_package(entry.install_root);
+            if (package.is_error()) return Result<std::vector<BlueprintNodeTemplate>>::Error(package.status());
+            append_plugin_templates(package.value(), out);
+        }
+        return Result<std::vector<BlueprintNodeTemplate>>::Ok(std::move(out));
+    }
+
+    [[nodiscard]] std::vector<diagnostics::Diagnostic> validate_socket_graph(
+        const blueprint::Graph& graph,
+        const std::unordered_map<std::string, runtime::RunContext::DataPayload>& payloads) const {
+        std::vector<diagnostics::Diagnostic> diagnostics;
+        auto templates = list_templates();
+        if (templates.is_error()) {
+            diagnostics.push_back(diagnostics::Diagnostic::error(
+                "OO-APP-SOCKET-001",
+                templates.status().message()));
+            diagnostics.back().field_path = "blueprint.node_templates";
+            return diagnostics;
+        }
+
+        for (const auto& node : graph.nodes) {
+            auto payload_it = payloads.find(node.id);
+            Json payload_json = Json::object();
+            if (payload_it != payloads.end()) {
+                payload_json = payload_to_json(payload_it->second);
+            }
+            for (const auto& templ : templates.value()) {
+                if (!template_matches_node(templ, node)) continue;
+                for (const auto& socket : templ.sockets) {
+                    if (socket.direction != SocketDirection::kInput || !socket.required) continue;
+                    const bool connected = target_field_already_bound(graph,
+                                                                      node.id,
+                                                                      socket.pin_id,
+                                                                      socket.field_path) ||
+                                           whole_value_pin_connected(graph,
+                                                                     node.id,
+                                                                     socket.pin_id,
+                                                                     socket.field_path);
+                    const bool has_payload = read_json_path_exists(payload_json, socket.field_path);
+                    if (!connected && !has_payload && socket.default_value.empty()) {
+                        auto diagnostic = diagnostics::Diagnostic::error(
+                            "OO-APP-SOCKET-002",
+                            "required input socket is not connected and has no payload/default");
+                        diagnostic.node_id = node.id;
+                        diagnostic.pin_id = socket.pin_id;
+                        diagnostic.field_path = "sockets." + socket.socket_id;
+                        diagnostic.suggestion = "Connect a value control, adapter, upstream plugin, or provide node payload/default.";
+                        diagnostics.push_back(std::move(diagnostic));
+                    }
+                }
+            }
+        }
+        return diagnostics;
     }
 
     void append_event_locked(const std::shared_ptr<RunRecord>& run,
@@ -407,7 +1138,13 @@ struct OpenOceanEngine::Impl {
                         ? ".preview.json"
                         : ".json";
                     sink_path = artifact_root / (node.id + extension);
-                } else if (sink_path.is_relative()) {
+                } else {
+                    if (unsafe_relative_path(sink_path)) {
+                        return app_status(ErrorCode::kInvalidArgument,
+                                          "builtin sink path must be a safe relative artifact path",
+                                          "node_payload.path",
+                                          "Use a relative file name under the run artifact directory.");
+                    }
                     sink_path = artifact_root / sink_path;
                 }
                 builtin_options.save_paths.emplace(node.id, std::move(sink_path));
@@ -496,41 +1233,48 @@ struct OpenOceanEngine::Impl {
             process::ProcessPoolManager pool(process_pool_policy());
             runtime::NodeExecutorRegistry executors;
 
-            auto runtime_status = prepare_runtime(run_id,
-                                                  graph,
-                                                  payloads,
-                                                  artifact_store,
-                                                  pool,
-                                                  executors);
-            if (!runtime_status.ok()) {
-                result.diagnostics.push_back(diagnostics::Diagnostic::error(
-                    "OO-APP-ENGINE-RUNTIME-001",
-                    runtime_status.message()));
+            auto socket_diagnostics = validate_socket_graph(graph, payloads);
+            if (!socket_diagnostics.empty()) {
+                result.diagnostics = std::move(socket_diagnostics);
                 result.status = api::RunnerStatus::kInvalidRequest;
+                result.stage = api::RunnerStage::kRequestValidation;
             } else {
-                api::RunnerRequest request;
-                request.graph = std::move(graph);
-                request.compile_options = plugin::relaxed_runtime_compile_options("app");
-                request.run_id = run_id;
-                request.workflow_name = options.workflow_name.empty()
-                    ? "OpenOcean Facade run"
-                    : options.workflow_name;
-                request.cache_root = options.cache_root.empty()
-                    ? config.cache_root / run_id
-                    : options.cache_root;
-                request.snapshot_path = options.snapshot_path;
-                request.resume_snapshot_path = options.resume_snapshot_path;
-                request.node_executors = &executors;
-                request.run_control = run->control;
-                request.event_sink = [this, run](const runtime::ExecutionEvent& event) {
-                    std::lock_guard<std::mutex> lock(mutex);
-                    append_event_locked(run, event);
-                };
+                auto runtime_status = prepare_runtime(run_id,
+                                                      graph,
+                                                      payloads,
+                                                      artifact_store,
+                                                      pool,
+                                                      executors);
+                if (!runtime_status.ok()) {
+                    result.diagnostics.push_back(diagnostics::Diagnostic::error(
+                        "OO-APP-ENGINE-RUNTIME-001",
+                        runtime_status.message()));
+                    result.status = api::RunnerStatus::kInvalidRequest;
+                    result.stage = api::RunnerStage::kRequestValidation;
+                } else {
+                    api::RunnerRequest request;
+                    request.graph = std::move(graph);
+                    request.compile_options = plugin::relaxed_runtime_compile_options("app");
+                    request.run_id = run_id;
+                    request.workflow_name = options.workflow_name.empty()
+                        ? "OpenOcean Facade run"
+                        : options.workflow_name;
+                    request.cache_root = options.cache_root.empty()
+                        ? config.cache_root / run_id
+                        : options.cache_root;
+                    request.snapshot_path = options.snapshot_path;
+                    request.resume_snapshot_path = options.resume_snapshot_path;
+                    request.node_executors = &executors;
+                    request.run_control = run->control;
+                    request.event_sink = [this, run](const runtime::ExecutionEvent& event) {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        append_event_locked(run, event);
+                    };
 
-                api::Runner runner;
-                result = runner.run(request);
+                    api::Runner runner;
+                    result = runner.run(request);
+                }
             }
-
             pool.shutdown();
             artifact_store.shutdown();
         }
@@ -752,6 +1496,7 @@ Status OpenOceanEngine::apply_graph_patch(const std::string& session_id,
 
 api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id) const {
     blueprint::Graph graph;
+    std::unordered_map<std::string, runtime::RunContext::DataPayload> payloads;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto it = impl_->sessions.find(session_id);
@@ -759,6 +1504,16 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
             return invalid_runner_result("session does not exist: " + session_id, "session_id");
         }
         graph = it->second.graph;
+        payloads = it->second.payloads_by_node_id;
+    }
+
+    auto socket_diagnostics = impl_->validate_socket_graph(graph, payloads);
+    if (!socket_diagnostics.empty()) {
+        api::RunnerResult result;
+        result.stage = api::RunnerStage::kRequestValidation;
+        result.status = api::RunnerStatus::kInvalidRequest;
+        result.diagnostics = std::move(socket_diagnostics);
+        return result;
     }
 
     api::RunnerRequest request;
@@ -766,6 +1521,277 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
     request.compile_options = plugin::relaxed_runtime_compile_options("app-validate");
     api::Runner runner;
     return runner.compile(request);
+}
+
+Result<std::vector<BlueprintNodeTemplate>>
+OpenOceanEngine::list_blueprint_node_templates() const {
+    return impl_->list_templates();
+}
+
+Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
+    const CreateValueControlRequest& request) {
+    if (request.session_id.empty()) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kFieldMissing,
+            "socket-control requires session_id",
+            "session_id",
+            "Create a session before mutating graph sockets."));
+    }
+    if (request.target_node_id.empty() || request.target_pin_id.empty() ||
+        request.target_field.empty()) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kFieldMissing,
+            "socket-control requires target node, pin, and field",
+            "target",
+            "Provide target_node_id, target_pin_id, and target_field."));
+    }
+
+    auto templates = impl_->list_templates();
+    if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
+
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto session_it = impl_->sessions.find(request.session_id);
+    if (session_it == impl_->sessions.end()) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "session does not exist: " + request.session_id,
+            "session_id",
+            "Create a session before creating socket controls."));
+    }
+    if (running(session_it->second.summary.lifecycle) ||
+        session_it->second.summary.lifecycle == SessionLifecycle::kPaused) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "cannot create socket control while session has active work",
+            "session.lifecycle",
+            "Cancel or finish the active run before editing sockets."));
+    }
+
+    auto* target_node = session_it->second.graph.find_node(request.target_node_id);
+    if (target_node == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kPluginNotFound,
+            "target node does not exist: " + request.target_node_id,
+            "target_node_id",
+            "Create or load the target plugin node first."));
+    }
+    auto* target_pin = target_node->find_pin(request.target_pin_id);
+    if (target_pin == nullptr || target_pin->direction != blueprint::PinDirection::kInput) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "target pin is not an input pin",
+            "target_pin_id",
+            "Connect value controls to plugin input field sockets."));
+    }
+    const auto* socket = find_socket(templates.value(),
+                                     *target_node,
+                                     request.target_pin_id,
+                                     request.target_field,
+                                     SocketDirection::kInput);
+    if (socket == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "target field socket is not declared by the node template",
+            "target_field",
+            "Use a field path exported by the plugin editor schema."));
+    }
+    if (target_field_already_bound(session_it->second.graph,
+                                   request.target_node_id,
+                                   request.target_pin_id,
+                                   request.target_field)) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "target field socket is already connected",
+            "target_field",
+            "Remove the existing edge before connecting another value source."));
+    }
+
+    auto kind = request.control_kind == SocketValueKind::kAuto
+        ? infer_value_kind(*socket)
+        : request.control_kind;
+    if (!value_kind_compatible(kind, *socket)) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kTypeMismatch,
+            "requested control kind is incompatible with target socket",
+            "control_kind",
+            "Let the backend infer the control kind or choose a compatible control."));
+    }
+    auto value = default_value_for_kind(kind, *socket, request.value_json);
+    auto value_status = validate_control_value(kind, value, *socket);
+    if (!value_status.ok()) return Result<GraphMutationResult>::Error(value_status);
+
+    const auto control_id = unique_node_id(session_it->second.graph,
+        "control-" + request.target_node_id + "-" + request.target_field);
+    const auto edge_id = unique_edge_id(session_it->second.graph,
+        "edge-" + control_id + "-to-" + request.target_node_id);
+    const auto manifest_node_id = manifest_node_for_value_kind(kind);
+    auto control = make_value_control_node(control_id,
+                                           manifest_node_id,
+                                           std::string(socket->display_name.empty()
+                                               ? socket->field_path
+                                               : socket->display_name) + " Control",
+                                           target_node->metadata.position_x - 260.0,
+                                           target_node->metadata.position_y + 24.0);
+    auto edge = make_field_binding_edge(edge_id,
+                                        control.id,
+                                        "value",
+                                        request.target_node_id,
+                                        request.target_pin_id,
+                                        "value",
+                                        request.target_field);
+
+    Json payload = Json{{"value", std::move(value)}};
+    if (kind == SocketValueKind::kEnum) payload["options"] = socket->enum_values;
+
+    GraphPatch patch;
+    GraphPatchOperation add_node;
+    add_node.kind = GraphPatchKind::kAddNode;
+    add_node.node = std::move(control);
+    patch.operations.push_back(std::move(add_node));
+    GraphPatchOperation set_payload;
+    set_payload.kind = GraphPatchKind::kSetNodePayloadJson;
+    set_payload.node_id = control_id;
+    set_payload.payload_json = payload.dump();
+    patch.operations.push_back(std::move(set_payload));
+    GraphPatchOperation add_edge;
+    add_edge.kind = GraphPatchKind::kAddEdge;
+    add_edge.edge = std::move(edge);
+    patch.operations.push_back(std::move(add_edge));
+
+    auto status = impl_->apply_patch_locked(session_it->second, patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+
+    GraphMutationResult result;
+    result.session = impl_->make_summary(session_it->second);
+    result.created_node_id = control_id;
+    result.created_edge_id = edge_id;
+    result.graph_json = session_it->second.graph.to_json();
+    return Result<GraphMutationResult>::Ok(std::move(result));
+}
+
+Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
+    const CreateSocketSinkRequest& request) {
+    if (request.session_id.empty()) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kFieldMissing,
+            "socket-sink requires session_id",
+            "session_id",
+            "Create a session before mutating graph sockets."));
+    }
+    if (request.source_node_id.empty() || request.source_pin_id.empty() ||
+        request.source_field.empty()) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kFieldMissing,
+            "socket-sink requires source node, pin, and field",
+            "source",
+            "Provide source_node_id, source_pin_id, and source_field."));
+    }
+    if (!request.path.empty() && unsafe_relative_path(request.path)) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "socket sink path must be a safe relative artifact path",
+            "path",
+            "Use a relative file name under the run artifact directory."));
+    }
+
+    auto templates = impl_->list_templates();
+    if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
+
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto session_it = impl_->sessions.find(request.session_id);
+    if (session_it == impl_->sessions.end()) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "session does not exist: " + request.session_id,
+            "session_id",
+            "Create a session before creating socket sinks."));
+    }
+    if (running(session_it->second.summary.lifecycle) ||
+        session_it->second.summary.lifecycle == SessionLifecycle::kPaused) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "cannot create socket sink while session has active work",
+            "session.lifecycle",
+            "Cancel or finish the active run before editing sockets."));
+    }
+
+    auto* source_node = session_it->second.graph.find_node(request.source_node_id);
+    if (source_node == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kPluginNotFound,
+            "source node does not exist: " + request.source_node_id,
+            "source_node_id",
+            "Create or load the source plugin node first."));
+    }
+    auto* source_pin = source_node->find_pin(request.source_pin_id);
+    if (source_pin == nullptr || source_pin->direction != blueprint::PinDirection::kOutput) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "source pin is not an output pin",
+            "source_pin_id",
+            "Connect sinks to plugin output field sockets."));
+    }
+    const auto* socket = find_socket(templates.value(),
+                                     *source_node,
+                                     request.source_pin_id,
+                                     request.source_field,
+                                     SocketDirection::kOutput);
+    if (socket == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "source field socket is not declared by the node template",
+            "source_field",
+            "Use a field path exported by the plugin editor schema."));
+    }
+    auto sink_status = validate_sink_kind(request.sink_kind, *socket);
+    if (!sink_status.ok()) return Result<GraphMutationResult>::Error(sink_status);
+
+    const auto sink_id = unique_node_id(session_it->second.graph,
+        "sink-" + request.source_node_id + "-" + request.source_field);
+    const auto edge_id = unique_edge_id(session_it->second.graph,
+        "edge-" + request.source_node_id + "-to-" + sink_id);
+    auto sink = make_sink_node(sink_id,
+                               request.sink_kind,
+                               source_node->metadata.position_x + 420.0,
+                               source_node->metadata.position_y + 24.0);
+    const auto target_pin = input_pin_for_sink_kind(request.sink_kind);
+    auto edge = make_field_binding_edge(edge_id,
+                                        request.source_node_id,
+                                        request.source_pin_id,
+                                        sink.id,
+                                        target_pin,
+                                        request.source_field,
+                                        "value");
+
+    Json payload = Json::object();
+    payload["path"] = request.path.empty()
+        ? default_sink_path(*socket, request.sink_kind)
+        : request.path.generic_string();
+
+    GraphPatch patch;
+    GraphPatchOperation add_node;
+    add_node.kind = GraphPatchKind::kAddNode;
+    add_node.node = std::move(sink);
+    patch.operations.push_back(std::move(add_node));
+    GraphPatchOperation set_payload;
+    set_payload.kind = GraphPatchKind::kSetNodePayloadJson;
+    set_payload.node_id = sink_id;
+    set_payload.payload_json = payload.dump();
+    patch.operations.push_back(std::move(set_payload));
+    GraphPatchOperation add_edge;
+    add_edge.kind = GraphPatchKind::kAddEdge;
+    add_edge.edge = std::move(edge);
+    patch.operations.push_back(std::move(add_edge));
+
+    auto status = impl_->apply_patch_locked(session_it->second, patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+
+    GraphMutationResult result;
+    result.session = impl_->make_summary(session_it->second);
+    result.created_node_id = sink_id;
+    result.created_edge_id = edge_id;
+    result.graph_json = session_it->second.graph.to_json();
+    return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
 Result<plugin::InstalledPluginPackage> OpenOceanEngine::install_plugin(

@@ -9,6 +9,7 @@ namespace {
 void print_usage(std::ostream& out) {
     out << "Usage:\n"
         << "  openocean_plugin_builder arithmetic --output <package.apkg>\n"
+        << "  openocean_plugin_builder core-chain --output <package.apkg> --worker <oo_process_pool_mock_worker>\n"
         << "  openocean_plugin_builder bellhop --output <package.apkg> --worker <OpenOceanBellhopWorker>\n"
         << "  openocean_plugin_builder inspect <package.apkg>\n";
 }
@@ -63,6 +64,28 @@ int main(int argc, const char* const* argv) {
             return 2;
         }
         auto package = build_bellhop2d_process_worker_package(worker.string());
+        auto built = build_apkg_package(package, output);
+        if (built.is_error()) {
+            std::cerr << built.status().message() << "\n";
+            return 1;
+        }
+        std::cout << "built " << built.value().package_root.string()
+                  << " digest=" << built.value().package_digest << "\n";
+        return 0;
+    }
+
+    if (command == "core-chain") {
+        const auto output = value_after(argc, argv, "--output");
+        const auto worker = value_after(argc, argv, "--worker");
+        if (output.empty()) {
+            std::cerr << "missing --output <package.apkg>\n";
+            return 2;
+        }
+        if (worker.empty()) {
+            std::cerr << "missing --worker <oo_process_pool_mock_worker>\n";
+            return 2;
+        }
+        auto package = build_core_chain_process_worker_package(worker.string());
         auto built = build_apkg_package(package, output);
         if (built.is_error()) {
             std::cerr << built.status().message() << "\n";

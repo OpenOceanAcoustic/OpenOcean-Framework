@@ -10,6 +10,7 @@ export interface PortFieldView {
   unit?: string;
   group: string;
   visibility: 'primary' | 'normal' | 'advanced' | 'hidden' | string;
+  importance?: 'critical' | 'primary' | 'normal' | 'advanced' | 'hidden' | string;
   widget: string;
   connectable: boolean;
   enumValues?: string[];
@@ -180,6 +181,7 @@ function FieldGroups({
 
 function fieldRowClass(field: PortFieldView, connected: boolean): string {
   const classes = ['field-row'];
+  if (field.importance === 'critical') classes.push('critical');
   if (field.visibility === 'primary') classes.push('primary');
   if (connected) classes.push('connected');
   return classes.join(' ');

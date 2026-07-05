@@ -270,8 +270,15 @@ def test_plugin_sample_run_snapshot_report(
     freq_field = next(field for field in request_fields if field["id"] == "bellhop_payload.freq")
     assert freq_field["editor"]["group"] == "Source"
     assert freq_field["editor"]["visibility"] == "primary"
+    assert freq_field["editor"]["importance"] == "critical"
     assert freq_field["editor"]["widget"] == "number"
     assert freq_field["editor"]["connectable"] is True
+    run_type = next(field for field in request_fields if field["id"] == "bellhop_payload.RunType")
+    assert run_type["editor"]["importance"] == "critical"
+    assert "Ray" in run_type["enum_values"]
+    assert '"importance": "critical"' in request_interface["editor_yaml"]
+    assert inspected_body["sample_payload_path"] in {"samples/test_payload.json", "samples/input.json"}
+    assert inspected_body["sample_payload_json"]["bellhop_payload"]["RunType"] == "Ray"
     result_interface = next(
         item
         for item in inspected_body["interfaces"]
@@ -279,12 +286,59 @@ def test_plugin_sample_run_snapshot_report(
     )
     assert "artifacts" in [field["id"] for field in result_interface["editor_payload"]["fields"]]
 
+    templates = client.get("/blueprint/node-templates")
+    assert templates.status_code == 200, templates.text
+    template_body = templates.json()
+    template_text = str(template_body["templates"])
+    assert template_body["template_count"] >= 10
+    assert "input::bellhop_payload.freq" in template_text
+    assert "output::artifacts" in template_text
+    assert "Builtin.Value.Number" in template_text
+    assert "Builtin.Sink.SaveArtifact" in template_text
+
     assert client.post("/sessions", json={"session_id": "oob.session"}).status_code == 200
     loaded = client.post(
         "/sessions/oob.session/graph/load-installed-sample",
         json={"plugin_id": "openocean.acoustic.bellhop2d", "plugin_version": "0.1.0"},
     )
     assert loaded.status_code == 200, loaded.text
+
+    control = client.post(
+        "/sessions/oob.session/graph/socket-control",
+        json={
+            "target_node_id": "sample_node",
+            "target_pin_id": "input",
+            "target_field": "bellhop_payload.freq",
+            "control_kind": "number",
+            "value": 55.0,
+        },
+    )
+    assert control.status_code == 200, control.text
+    assert control.json()["created_node_id"]
+    assert control.json()["created_edge_id"]
+    assert control.json()["graph_revision"] == 2
+
+    sink = client.post(
+        "/sessions/oob.session/graph/socket-sink",
+        json={
+            "source_node_id": "sample_node",
+            "source_pin_id": "output",
+            "source_field": "artifacts",
+            "sink_kind": "save_artifact",
+            "path": "oob_artifacts.json",
+        },
+    )
+    assert sink.status_code == 200, sink.text
+    assert sink.json()["created_node_id"]
+    assert sink.json()["created_edge_id"]
+    assert sink.json()["graph_revision"] == 3
+
+    graph_after_socket = client.get("/sessions/oob.session/graph")
+    assert graph_after_socket.status_code == 200, graph_after_socket.text
+    graph_text = str(graph_after_socket.json()["graph_json"])
+    assert "Builtin.Value.Number" in graph_text
+    assert "Builtin.Sink.SaveArtifact" in graph_text
+    assert "bellhop_payload.freq" in graph_text
 
     validate = client.post("/sessions/oob.session/graph/validate")
     assert validate.status_code == 200, validate.text
@@ -306,6 +360,7 @@ def test_plugin_sample_run_snapshot_report(
     assert snapshot.status_code == 200, snapshot.text
     assert "openocean.acoustic.bellhop2d" in snapshot.json()["content"]
     assert "sdk.log.enabled" in snapshot.json()["content"]
+    assert "bellhop_payload.freq" in snapshot.json()["content"]
 
     report = client.get("/runs/fastapi-oob-run/report")
     assert report.status_code == 200, report.text
@@ -314,6 +369,33 @@ def test_plugin_sample_run_snapshot_report(
     events = client.get("/runs/fastapi-oob-run/events")
     assert events.status_code == 200
     assert events.json()["event_count"] >= 1
+
+
+def test_plugin_upload_install_uses_selected_local_apkg_directory(
+    client: TestClient,
+    core_chain_apkg: Path,
+) -> None:
+    files = []
+    for path in core_chain_apkg.rglob("*"):
+        if not path.is_file():
+            continue
+        relative = Path(core_chain_apkg.name) / path.relative_to(core_chain_apkg)
+        files.append(("files", (relative.as_posix(), path.read_bytes(), "application/octet-stream")))
+    uploaded = client.post("/plugins/install-upload", files=files)
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["plugin_id"] == "openocean.example.core_chain"
+
+    inspected = client.get("/plugins/openocean.example.core_chain/1.0.0/inspect")
+    assert inspected.status_code == 200, inspected.text
+    body = inspected.json()
+    assert body["sample_payload_path"] == "samples/test_payload.json"
+    assert body["sample_payload_json"]["lhs"] == 1.0
+    interface = next(
+        item
+        for item in body["interfaces"]
+        if item["schema_id"] == "openocean.core_chain.sum_request.v1"
+    )
+    assert '"importance":' in interface["editor_yaml"]
 
 
 def test_interactive_run_locks_graph_and_exposes_control_endpoints(
@@ -336,6 +418,32 @@ def test_interactive_run_locks_graph_and_exposes_control_endpoints(
     )
     assert started.status_code == 200, started.text
     assert started.json()["lifecycle"] == "running"
+
+    blocked_control = client.post(
+        "/sessions/interactive.session/graph/socket-control",
+        json={
+            "target_node_id": "sample_node",
+            "target_pin_id": "input",
+            "target_field": "bellhop_payload.freq",
+            "control_kind": "number",
+            "value": 70.0,
+        },
+    )
+    assert blocked_control.status_code == 400
+    assert "active" in blocked_control.json()["status"]["message"]
+
+    blocked_sink = client.post(
+        "/sessions/interactive.session/graph/socket-sink",
+        json={
+            "source_node_id": "sample_node",
+            "source_pin_id": "output",
+            "source_field": "artifacts",
+            "sink_kind": "save_artifact",
+            "path": "blocked.json",
+        },
+    )
+    assert blocked_sink.status_code == 400
+    assert "active" in blocked_sink.json()["status"]["message"]
 
     blocked_patch = client.patch(
         "/sessions/interactive.session/graph",

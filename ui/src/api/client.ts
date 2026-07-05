@@ -57,6 +57,7 @@ export interface PluginPayloadField {
     display_name?: string;
     group?: string;
     visibility?: string;
+    importance?: string;
     widget?: string;
     connectable?: boolean;
     [key: string]: unknown;
@@ -79,6 +80,7 @@ export interface PluginInterfaceMetadata {
     description?: string;
     [key: string]: unknown;
   };
+  editor_yaml?: string;
 }
 
 export interface PluginInspectResponse {
@@ -99,6 +101,8 @@ export interface PluginInspectResponse {
     [key: string]: unknown;
   };
   interfaces: PluginInterfaceMetadata[];
+  sample_payload_json?: Record<string, unknown>;
+  sample_payload_path?: string;
 }
 
 export interface SessionResponse {
@@ -206,6 +210,15 @@ export interface FileContentResponse {
   content: string;
 }
 
+export interface GraphMutationResponse {
+  ok: boolean;
+  session_id: string;
+  graph_revision: number;
+  created_node_id?: string;
+  created_edge_id?: string;
+  graph_json: OpenOceanGraph;
+}
+
 export async function listPlugins(signal?: AbortSignal): Promise<PluginListResponse> {
   const response = await fetch('/api/plugins', { signal });
   await ensureOk(response, 'plugin list failed');
@@ -219,6 +232,20 @@ export async function installPlugin(apkgPath: string): Promise<PluginInstallResp
     body: JSON.stringify({ apkg_path: apkgPath }),
   });
   await ensureOk(response, 'plugin install failed');
+  return response.json() as Promise<PluginInstallResponse>;
+}
+
+export async function uploadPlugin(files: FileList): Promise<PluginInstallResponse> {
+  const form = new FormData();
+  Array.from(files).forEach((file) => {
+    const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+    form.append('files', file, relativePath);
+  });
+  const response = await fetch('/api/plugins/install-upload', {
+    method: 'POST',
+    body: form,
+  });
+  await ensureOk(response, 'plugin upload install failed');
   return response.json() as Promise<PluginInstallResponse>;
 }
 
@@ -280,6 +307,44 @@ export async function applyGraphPatch(
   });
   await ensureOk(response, 'graph patch failed');
   return response.json() as Promise<SessionResponse>;
+}
+
+export async function createSocketControl(
+  sessionId: string,
+  request: {
+    target_node_id: string;
+    target_pin_id: string;
+    target_field: string;
+    control_kind?: string;
+    value?: unknown;
+  },
+): Promise<GraphMutationResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/socket-control`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  await ensureOk(response, 'socket control create failed');
+  return response.json() as Promise<GraphMutationResponse>;
+}
+
+export async function createSocketSink(
+  sessionId: string,
+  request: {
+    source_node_id: string;
+    source_pin_id: string;
+    source_field: string;
+    sink_kind: 'save_json' | 'save_artifact' | 'plot_preview';
+    path?: string;
+  },
+): Promise<GraphMutationResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/socket-sink`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  await ensureOk(response, 'socket sink create failed');
+  return response.json() as Promise<GraphMutationResponse>;
 }
 
 export async function validateGraph(sessionId: string): Promise<ValidateGraphResponse> {

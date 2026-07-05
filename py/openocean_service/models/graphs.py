@@ -52,6 +52,90 @@ class GraphPatchRequest(BaseModel):
     operations: list[dict[str, Any]] = Field(default_factory=list, description="Typed graph patch operations.")
 
 
+class BlueprintSocketDescriptor(BaseModel):
+    socket_id: str = Field(description="Stable socket id: <pin_id>::<field_path>.")
+    node_template_id: str = Field(description="Owning node template id.")
+    pin_id: str = Field(description="Blueprint pin id that owns this field socket.")
+    field_path: str = Field(description="Dot-path field inside the pin payload.")
+    direction: str = Field(description="Socket direction: input or output.")
+    schema_id: str = Field(description="Payload schema id.")
+    type_id: str = Field(description="Pin or payload type id.")
+    value_type: str = Field(description="Field value type from plugin schema.")
+    required: bool = Field(default=False, description="True when the field must be provided.")
+    widget: str = Field(default="", description="Recommended UI widget.")
+    enum_values: list[str] = Field(default_factory=list, description="Allowed enum values.")
+    default_value: str = Field(default="", description="Serialized default value, if any.")
+    connectable: bool = Field(default=True, description="Whether UI may connect this field socket.")
+    group: str = Field(default="", description="Editor grouping label.")
+    display_name: str = Field(default="", description="Human-readable field name.")
+    description: str = Field(default="", description="Human-readable field help.")
+
+
+class BlueprintNodeTemplate(BaseModel):
+    node_template_id: str = Field(description="Stable backend template id.")
+    manifest_node_id: str = Field(description="Manifest node kind.")
+    display_name: str = Field(description="Human-readable node template name.")
+    plugin_id: str = Field(description="Owning plugin id.")
+    plugin_version: str = Field(description="Owning plugin version.")
+    abi_version: str = Field(description="ABI version recorded by the package.")
+    sockets: list[BlueprintSocketDescriptor] = Field(default_factory=list, description="Field-level sockets.")
+
+
+class NodeTemplatesResponse(BaseModel):
+    ok: bool = Field(default=True, description="True when templates were listed.")
+    template_count: int = Field(description="Number of returned node templates.")
+    templates: list[BlueprintNodeTemplate] = Field(description="Installed plugin and builtin node templates.")
+
+
+class SocketControlRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "target_node_id": "sample_node",
+                "target_pin_id": "input",
+                "target_field": "bellhop_payload.freq",
+                "control_kind": "number",
+                "value": 50.0,
+            }
+        }
+    )
+
+    target_node_id: str = Field(description="Target plugin node id.")
+    target_pin_id: str = Field(description="Target input pin id.")
+    target_field: str = Field(description="Target field path, e.g. bellhop_payload.freq.")
+    control_kind: str | None = Field(default=None, description="Optional control kind; backend infers when omitted.")
+    value: Any | None = Field(default=None, description="Optional initial value for the created control node.")
+
+
+class SocketSinkRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "source_node_id": "sample_node",
+                "source_pin_id": "output",
+                "source_field": "artifacts",
+                "sink_kind": "save_artifact",
+                "path": "bellhop_artifacts.json",
+            }
+        }
+    )
+
+    source_node_id: str = Field(description="Source plugin node id.")
+    source_pin_id: str = Field(description="Source output pin id.")
+    source_field: str = Field(description="Source field path, e.g. artifacts.")
+    sink_kind: str = Field(description="save_json, save_artifact, or plot_preview.")
+    path: str | None = Field(default=None, description="Optional safe relative artifact path.")
+
+
+class GraphMutationResponse(BaseModel):
+    ok: bool = Field(default=True, description="True when graph mutation succeeded.")
+    session_id: str = Field(description="Mutated UI session id.")
+    graph_revision: int = Field(description="New graph revision.")
+    created_node_id: str = Field(description="Node id created by the backend.")
+    created_edge_id: str = Field(description="Edge id created by the backend.")
+    graph_json: dict[str, Any] | str = Field(description="Updated Blueprint Graph JSON.")
+
+
 class LoadInstalledSampleRequest(BaseModel):
     plugin_id: str = Field(description="Installed plugin id.")
     plugin_version: str = Field(default="", description="Plugin version, or latest/default if omitted.")

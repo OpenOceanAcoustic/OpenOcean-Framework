@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from pathlib import Path
+import shutil
+
+from fastapi import APIRouter, Depends, File, UploadFile
 
 from openocean_service.models.plugins import (
     InstallPluginRequest,
@@ -10,8 +13,35 @@ from openocean_service.models.plugins import (
 )
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
+from openocean_service.services.path_guard import PathGuardError
 
 router = APIRouter(prefix="/plugins", tags=["plugins"])
+
+
+def _safe_upload_relative_path(filename: str) -> Path:
+    normalized = filename.replace("\\", "/").lstrip("/")
+    if not normalized:
+        raise PathGuardError("uploaded package file has an empty name")
+    path = Path(normalized)
+    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+        raise PathGuardError(f"uploaded package file has an unsafe path: {filename}")
+    return path
+
+
+def _find_uploaded_apkg_root(upload_root: Path) -> Path:
+    if (upload_root / "package.json").is_file():
+        return upload_root
+    candidates = [path.parent for path in upload_root.rglob("package.json")]
+    if len(candidates) != 1:
+        raise PathGuardError("uploaded .apkg must contain exactly one package.json")
+    candidate = candidates[0]
+    if candidate.suffix != ".apkg":
+        normalized = upload_root / f"{candidate.name}.apkg"
+        if normalized.exists():
+            raise PathGuardError("uploaded package root cannot be normalized safely")
+        shutil.move(str(candidate), str(normalized))
+        candidate = normalized
+    return candidate
 
 
 @router.get("", response_model=PluginListResponse, summary="List installed plugins")
@@ -25,6 +55,38 @@ def install_plugin(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.install_plugin(request.apkg_path)
+
+
+@router.post(
+    "/install-upload",
+    response_model=PluginInstallResponse,
+    summary="Upload and install a local .apkg directory package",
+)
+async def install_uploaded_plugin(
+    files: list[UploadFile] = File(..., description="Files selected from a local .apkg directory."),
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    if not files:
+        raise PathGuardError("uploaded .apkg contains no files")
+    upload_root = service.prepare_upload_root()
+    try:
+        for item in files:
+            relative = _safe_upload_relative_path(item.filename or "")
+            target = (upload_root / relative).resolve()
+            try:
+                target.relative_to(upload_root.resolve())
+            except ValueError as exc:
+                raise PathGuardError(f"uploaded file escapes package root: {item.filename}") from exc
+            target.parent.mkdir(parents=True, exist_ok=True)
+            content = await item.read()
+            if len(content) > 128 * 1024 * 1024:
+                raise PathGuardError(f"uploaded file is too large: {item.filename}")
+            target.write_bytes(content)
+        apkg_root = _find_uploaded_apkg_root(upload_root)
+        result = service.install_uploaded_apkg(apkg_root)
+    finally:
+        service.cleanup_upload_root(upload_root)
+    return result
 
 
 @router.get(
