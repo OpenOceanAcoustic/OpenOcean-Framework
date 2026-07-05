@@ -1,4 +1,5 @@
 #include "openocean/plugin/sdk.hpp"
+#include "openocean/plugin/sdk_authoring.hpp"
 
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/wire/stable_abi.hpp"
@@ -205,6 +206,75 @@ TEST_CASE("SDK Toolchain: interface_bind emits stable package and generated file
     REQUIRE(python != files.end());
     REQUIRE(python->content.find("BaseModel") != std::string::npos);
     REQUIRE(python->content.find("lhs: float") != std::string::npos);
+}
+
+TEST_CASE("SDK Toolchain: authoring index summarizes generated package facts",
+          "[unit][plugin][sdk][toolchain][authoring]") {
+    auto package = interface_bind("openocean.example.sdk_authoring",
+                                  "SDK Authoring Example",
+                                  "1.0.0")
+        .abi_version("m20-sdk")
+        .payload(toolchain_payload())
+        .node(toolchain_node())
+        .executor_kind(SdkExecutorKind::kProcessWorker)
+        .command_entrypoint("${SDK_AUTHORING_WORKER}")
+        .shared_artifact_capability(true)
+        .build_package();
+    REQUIRE(package.ok());
+
+    const auto files = generate_sdk_files(package);
+    const auto index = build_sdk_authoring_index(package, files);
+
+    REQUIRE(index.ok());
+    REQUIRE(index.plugin_id == "openocean.example.sdk_authoring");
+    REQUIRE(index.plugin_version == "1.0.0");
+    REQUIRE(index.stable_abi_version == wire::kStableAbiVersion);
+    REQUIRE(index.payload_encoding == wire::kStablePayloadEncoding);
+    REQUIRE(index.artifacts.size() == files.size());
+
+    const auto* interface_artifact =
+        find_authoring_artifact(index, "interfaces/example_sdk_sum_request_v1.json");
+    REQUIRE(interface_artifact != nullptr);
+    REQUIRE(interface_artifact->role == "stable_interface");
+    REQUIRE(interface_artifact->schema_id == "example.sdk.sum_request.v1");
+    REQUIRE(interface_artifact->interface_hash.find("xxh256:") == 0);
+    REQUIRE(interface_artifact->digest.find("xxh256:") == 0);
+
+    const auto* worker_stub =
+        find_authoring_artifact(index,
+                                "stubs/process/openocean_example_sdk_authoring_Example_Sdk_Sum_process_worker.json");
+    REQUIRE(worker_stub != nullptr);
+    REQUIRE(worker_stub->role == "process_worker_stub");
+    REQUIRE(worker_stub->protocol == "openocean.process_worker.v2");
+
+    const auto* sample_payload = find_authoring_artifact(index, "samples/input.json");
+    REQUIRE(sample_payload != nullptr);
+    REQUIRE(sample_payload->role == "sample_payload");
+    REQUIRE(sample_payload->required_for_package);
+}
+
+TEST_CASE("SDK Toolchain: authoring index rejects missing required generated files",
+          "[unit][plugin][sdk][toolchain][authoring][defensive]") {
+    auto package = interface_bind("openocean.example.sdk_authoring_missing",
+                                  "SDK Authoring Missing Example",
+                                  "1.0.0")
+        .payload(toolchain_payload())
+        .node(toolchain_node())
+        .executor_kind(SdkExecutorKind::kCommandExecutable)
+        .command_entrypoint("${SDK_AUTHORING_TOOL}")
+        .build_package();
+    REQUIRE(package.ok());
+
+    auto files = generate_sdk_files(package);
+    files.erase(std::remove_if(files.begin(), files.end(), [](const auto& file) {
+                    return file.relative_path.generic_string() ==
+                           "interfaces/example_sdk_sum_request_v1.json";
+                }),
+                files.end());
+
+    const auto index = build_sdk_authoring_index(package, files);
+    REQUIRE_FALSE(index.ok());
+    REQUIRE(has_code(index.validation, "OO-SDK-AUTHORING-003"));
 }
 
 TEST_CASE("SDK Toolchain: interface_bind can declare developer log policy",
