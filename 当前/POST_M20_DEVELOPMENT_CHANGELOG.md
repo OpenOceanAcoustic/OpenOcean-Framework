@@ -94,6 +94,8 @@ M20 closed framework gate
 | 2026-07-04 | [Field-Level Payload Blueprint v1](后M20开发日志/2026-07-04_Field_Level_Payload_Blueprint_v1.md) | Verified | Plugin editor schema leaf fields + Runtime payload overlay + React Flow field-level node controls |
 | 2026-07-04 | [UI Socket Blueprint v2](后M20开发日志/2026-07-04_UI_Socket_Blueprint_v2.md) | Implemented, awaiting full regression verification | Plugin payload fields become sockets; fixed values use Builtin.Value control nodes; outputs connect to Builtin.Sink nodes through field bindings |
 
+| 2026-07-05 | [Backend Socket Contract Gate v1](后M20开发日志/2026-07-05_Backend_Socket_Contract_Gate_v1.md) | Verified | Backend-owned socket templates, value-control/sink graph mutation APIs, AppHost commands, and FastAPI endpoints |
+
 ## 2026-07-03 Addendum
 
 | Date | Entry | Status | Fact |
