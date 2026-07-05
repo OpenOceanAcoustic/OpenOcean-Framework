@@ -17,6 +17,8 @@ import '@xyflow/react/dist/style.css';
 
 import {
   applyGraphPatch,
+  createSocketControl,
+  createSocketSink,
   createSession,
   fetchContract,
   getEvents,
@@ -29,9 +31,11 @@ import {
   listPlugins,
   loadInstalledSample,
   startRun,
+  uploadPlugin,
   validateGraph,
   type EventsResponse,
   type FileContentResponse,
+  type OpenOceanGraphNode,
   type PluginInspectResponse,
   type RunResponse,
 } from './api/client';
@@ -63,6 +67,8 @@ function Studio() {
   const [autoLoadedRunId, setAutoLoadedRunId] = useState('');
   const [operationLog, setOperationLog] = useState<string[]>([]);
   const [pluginMetadata, setPluginMetadata] = useState<Record<string, PluginInspectResponse>>({});
+  const [selectedPluginId, setSelectedPluginId] = useState(bellhopPluginId);
+  const [selectedPluginVersion, setSelectedPluginVersion] = useState(bellhopPluginVersion);
   const [selectedNodeId, setSelectedNodeId] = useState('');
   const [nodePayloadDrafts, setNodePayloadDrafts] = useState<Record<string, Record<string, unknown>>>({});
 
@@ -156,13 +162,35 @@ function Studio() {
     [connectedHandles, graphEditDisabled, nodePayloadDrafts, nodes],
   );
   const selectedPlugin = pluginsQuery.data?.packages.find(
-    (item) => item.plugin_id === bellhopPluginId,
-  );
+    (item) => item.plugin_id === selectedPluginId && item.plugin_version === selectedPluginVersion,
+  ) ?? pluginsQuery.data?.packages[0];
+
+  useEffect(() => {
+    if (!selectedPlugin) return;
+    if (selectedPlugin.plugin_id === selectedPluginId && selectedPlugin.plugin_version === selectedPluginVersion) {
+      return;
+    }
+    setSelectedPluginId(selectedPlugin.plugin_id);
+    setSelectedPluginVersion(selectedPlugin.plugin_version);
+  }, [selectedPlugin, selectedPluginId, selectedPluginVersion]);
 
   const installMutation = useMutation({
     mutationFn: () => installPlugin(apkgPath),
     onSuccess: async (installed) => {
       appendLog(`installed ${installed.plugin_id}@${installed.plugin_version}`);
+      setSelectedPluginId(installed.plugin_id);
+      setSelectedPluginVersion(installed.plugin_version);
+      await pluginsQuery.refetch();
+    },
+    onError: appendError,
+  });
+
+  const uploadMutation = useMutation({
+    mutationFn: (files: FileList) => uploadPlugin(files),
+    onSuccess: async (installed) => {
+      appendLog(`uploaded ${installed.plugin_id}@${installed.plugin_version}`);
+      setSelectedPluginId(installed.plugin_id);
+      setSelectedPluginVersion(installed.plugin_version);
       await pluginsQuery.refetch();
     },
     onError: appendError,
@@ -176,10 +204,12 @@ function Studio() {
 
   const loadSampleMutation = useMutation({
     mutationFn: async () => {
-      await loadInstalledSample(sessionId, bellhopPluginId, bellhopPluginVersion);
+      const pluginId = selectedPlugin?.plugin_id ?? selectedPluginId;
+      const pluginVersion = selectedPlugin?.plugin_version ?? selectedPluginVersion;
+      await loadInstalledSample(sessionId, pluginId, pluginVersion);
       const [graphResponse, inspected] = await Promise.all([
         getGraph(sessionId),
-        inspectPlugin(bellhopPluginId, bellhopPluginVersion),
+        inspectPlugin(pluginId, pluginVersion),
       ]);
       return { graphResponse, inspected };
     },
@@ -193,8 +223,47 @@ function Studio() {
       setNodes(converted.nodes);
       setEdges(converted.edges);
       setSelectedNodeId(converted.nodes[0]?.id ?? '');
-      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json));
       appendLog(`loaded sample graph ${graphResponse.graph_json.id}`);
+    },
+    onError: appendError,
+  });
+
+  const addPluginNodeMutation = useMutation({
+    mutationFn: async () => {
+      const pluginId = selectedPlugin?.plugin_id ?? selectedPluginId;
+      const pluginVersion = selectedPlugin?.plugin_version ?? selectedPluginVersion;
+      const inspected = await inspectPlugin(pluginId, pluginVersion);
+      const graphNode = pluginNodeFromInspect(inspected);
+      const operations: Array<Record<string, unknown>> = [
+        {
+          kind: 'add_node',
+          node: graphNode,
+        },
+      ];
+      if (inspected.sample_payload_json && Object.keys(inspected.sample_payload_json).length > 0) {
+        operations.push({
+          kind: 'set_node_payload_json',
+          node_id: graphNode.id,
+          payload_json: JSON.stringify(inspected.sample_payload_json),
+        });
+      }
+      await applyGraphPatch(sessionId, operations);
+      const graphResponse = await getGraph(sessionId);
+      return { graphResponse, inspected, graphNodeId: graphNode.id };
+    },
+    onSuccess: ({ graphResponse, inspected, graphNodeId }) => {
+      const nextMetadata = {
+        ...pluginMetadata,
+        [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected,
+      };
+      setPluginMetadata(nextMetadata);
+      const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
+      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json));
+      setSelectedNodeId(graphNodeId);
+      appendLog(`plugin node added ${graphNodeId}`);
     },
     onError: appendError,
   });
@@ -207,7 +276,7 @@ function Studio() {
 
   const runMutation = useMutation({
     mutationFn: () =>
-      startRun(sessionId, `ui-oob-${Date.now()}`, 'OpenOcean UI OOB smoke'),
+      startRun(sessionId, `ui-manual-${Date.now()}`, 'OpenOcean Studio manual blueprint'),
     onSuccess: (started) => {
       setActiveRunId(started.run_id);
       setEventSequence(0);
@@ -280,62 +349,21 @@ function Studio() {
       appendLog('control creation blocked: active run');
       return;
     }
-    const targetNode = nodes.find((node) => node.id === nodeId);
-    if (!targetNode) return;
-    const control = controlSpecForField(field);
-    const controlId = uniqueNodeId(`control-${nodeId}-${sanitizeId(field.id)}`, nodes);
-    const edgeId = `edge-${controlId}-to-${nodeId}-${sanitizeId(field.id)}`;
-    const payload = controlPayloadForField(field, control.manifestNodeId);
-    const graphNode = builtinValueControlGraphNode(controlId, control.label, control.manifestNodeId, {
-      x: targetNode.position.x - 260,
-      y: targetNode.position.y + 26,
-    });
-    const edge = fieldBindingEdge(
-      edgeId,
-      controlId,
-      'value',
-      nodeId,
-      port.id,
-      'value',
-      field.id,
-    );
+    if (!nodes.some((node) => node.id === nodeId)) return;
     try {
-      await applyGraphPatch(sessionId, [
-        { kind: 'add_node', node: graphNode },
-        { kind: 'set_node_payload_json', node_id: controlId, payload_json: payload },
-        { kind: 'add_edge', edge },
-      ]);
-      setNodePayloadDrafts((current) => ({ ...current, [controlId]: payload }));
-      setNodes((current) => [
-        ...current,
-        {
-          id: controlId,
-          type: 'valueControlNode',
-          position: { x: graphNode.metadata.position_x, y: graphNode.metadata.position_y },
-          data: {
-            label: control.label,
-            nodeId: controlId,
-            manifestNodeId: control.manifestNodeId,
-            valueKind: control.manifestNodeId.replace('Builtin.Value.', ''),
-            value: payload.value,
-          } as unknown as Record<string, unknown>,
-        },
-      ]);
-      setEdges((current) =>
-        addEdge(
-          {
-            id: `${edgeId}-value-${field.id}`,
-            source: controlId,
-            target: nodeId,
-            sourceHandle: 'value::value',
-            targetHandle: `${port.id}::${field.id}`,
-            animated: true,
-            label: `value -> ${field.id}`,
-          },
-          current,
-        ),
-      );
-      appendLog(`control linked ${controlId} -> ${field.id}`);
+      const mutation = await createSocketControl(sessionId, {
+        target_node_id: nodeId,
+        target_pin_id: port.id,
+        target_field: field.id,
+        control_kind: controlKindForField(field),
+        value: parseDefaultValue(field),
+      });
+      const converted = graphToReactFlow(mutation.graph_json, { pluginMetadata });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
+      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+      setSelectedNodeId(mutation.created_node_id ?? nodeId);
+      appendLog(`control linked ${mutation.created_node_id ?? 'control'} -> ${field.id}`);
     } catch (error) {
       appendError(error);
     }
@@ -351,63 +379,21 @@ function Studio() {
       appendLog('sink creation blocked: active run');
       return;
     }
-    const sourceNode = nodes.find((node) => node.id === nodeId);
-    if (!sourceNode) return;
-    const sink = sinkSpecForField(field, sinkKind);
-    const sinkId = uniqueNodeId(`${sink.idPrefix}-${nodeId}-${sanitizeId(field.id)}`, nodes);
-    const edgeId = `edge-${nodeId}-${sanitizeId(field.id)}-to-${sinkId}`;
-    const payload = sink.defaultPayload;
-    const graphNode = builtinSinkGraphNode(sinkId, sink.label, sink.manifestNodeId, sink.inputPinId, {
-      x: sourceNode.position.x + 420,
-      y: sourceNode.position.y + 26,
-    });
-    const edge = fieldBindingEdge(
-      edgeId,
-      nodeId,
-      port.id,
-      sinkId,
-      sink.inputPinId,
-      field.id,
-      'value',
-    );
+    if (!nodes.some((node) => node.id === nodeId)) return;
     try {
-      await applyGraphPatch(sessionId, [
-        { kind: 'add_node', node: graphNode },
-        { kind: 'set_node_payload_json', node_id: sinkId, payload_json: payload },
-        { kind: 'add_edge', edge },
-      ]);
-      setNodePayloadDrafts((current) => ({ ...current, [sinkId]: payload }));
-      setNodes((current) => [
-        ...current,
-        {
-          id: sinkId,
-          type: 'sinkNode',
-          position: { x: graphNode.metadata.position_x, y: graphNode.metadata.position_y },
-          data: {
-            label: sink.label,
-            nodeId: sinkId,
-            manifestNodeId: sink.manifestNodeId,
-            sinkKind: sink.dataKind,
-            inputPinId: sink.inputPinId,
-            path: String(payload.path ?? ''),
-          } as unknown as Record<string, unknown>,
-        },
-      ]);
-      setEdges((current) =>
-        addEdge(
-          {
-            id: `${edgeId}-${field.id}-value`,
-            source: nodeId,
-            target: sinkId,
-            sourceHandle: `${port.id}::${field.id}`,
-            targetHandle: `${sink.inputPinId}::value`,
-            animated: true,
-            label: `${field.id} -> value`,
-          },
-          current,
-        ),
-      );
-      appendLog(`sink linked ${field.id} -> ${sink.label}`);
+      const mutation = await createSocketSink(sessionId, {
+        source_node_id: nodeId,
+        source_pin_id: port.id,
+        source_field: field.id,
+        sink_kind: sinkKindForField(field, sinkKind),
+        path: `${sanitizeId(field.id)}.${sinkKind === 'plot' ? 'preview' : 'json'}`,
+      });
+      const converted = graphToReactFlow(mutation.graph_json, { pluginMetadata });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
+      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+      setSelectedNodeId(mutation.created_node_id ?? nodeId);
+      appendLog(`sink linked ${field.id} -> ${mutation.created_node_id ?? 'sink'}`);
     } catch (error) {
       appendError(error);
     }
@@ -476,23 +462,29 @@ function Studio() {
         const freshSession = `ui.oob.${Date.now()}`;
         setSessionId(freshSession);
         const currentPlugins = await listPlugins();
-        const hasBellhop = currentPlugins.packages.some(
-          (item) => item.plugin_id === bellhopPluginId && item.plugin_version === bellhopPluginVersion,
+        let pluginId = selectedPlugin?.plugin_id ?? selectedPluginId;
+        let pluginVersion = selectedPlugin?.plugin_version ?? selectedPluginVersion;
+        const hasSelected = currentPlugins.packages.some(
+          (item) => item.plugin_id === pluginId && item.plugin_version === pluginVersion,
         );
-        if (hasBellhop) {
-          appendLog(`plugin already installed ${bellhopPluginId}@${bellhopPluginVersion}`);
+        if (hasSelected) {
+          appendLog(`plugin already installed ${pluginId}@${pluginVersion}`);
         } else {
           const installed = await installPlugin(apkgPath);
+          pluginId = installed.plugin_id;
+          pluginVersion = installed.plugin_version;
+          setSelectedPluginId(pluginId);
+          setSelectedPluginVersion(pluginVersion);
           appendLog(`installed ${installed.plugin_id}@${installed.plugin_version}`);
           await pluginsQuery.refetch();
         }
 
         const session = await createSession(freshSession);
         appendLog(`session ready ${session.session_id}`);
-        await loadInstalledSample(freshSession, bellhopPluginId, bellhopPluginVersion);
+        await loadInstalledSample(freshSession, pluginId, pluginVersion);
         const [graphResponse, inspected] = await Promise.all([
           getGraph(freshSession),
-          inspectPlugin(bellhopPluginId, bellhopPluginVersion),
+          inspectPlugin(pluginId, pluginVersion),
         ]);
         const nextMetadata = {
           ...pluginMetadata,
@@ -503,7 +495,7 @@ function Studio() {
         setNodes(converted.nodes);
         setEdges(converted.edges);
         setSelectedNodeId(converted.nodes[0]?.id ?? '');
-        setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+        setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json));
         appendLog(`loaded sample graph ${graphResponse.graph_json.id}`);
 
         const validated = await validateGraph(freshSession);
@@ -511,8 +503,8 @@ function Studio() {
         if (!validated.ok) return;
         const started = await startRun(
           freshSession,
-          `ui-oob-${Date.now()}`,
-          'OpenOcean UI OOB smoke',
+          `ui-manual-${Date.now()}`,
+          `OpenOcean Studio ${pluginId}`,
         );
         setActiveRunId(started.run_id);
         setEventSequence(0);
@@ -530,8 +522,10 @@ function Studio() {
 
   const isBusy =
     installMutation.isPending ||
+    uploadMutation.isPending ||
     sessionMutation.isPending ||
     loadSampleMutation.isPending ||
+    addPluginNodeMutation.isPending ||
     validateMutation.isPending ||
     runMutation.isPending;
 
@@ -545,36 +539,76 @@ function Studio() {
       />
       <main className="workspace">
         <aside className="library">
-          <div className="library-heading">OOB Plugin Gate</div>
+          <div className="library-heading">Plugin Blueprint</div>
           <div className="form-stack">
             <label>
               <span>.apkg path</span>
               <input value={apkgPath} onChange={(event) => setApkgPath(event.target.value)} />
             </label>
             <label>
+              <span>Upload .apkg directory</span>
+              <input
+                type="file"
+                multiple
+                {...{ webkitdirectory: '' }}
+                onChange={(event) => {
+                  if (event.currentTarget.files && event.currentTarget.files.length > 0) {
+                    uploadMutation.mutate(event.currentTarget.files);
+                  }
+                }}
+              />
+            </label>
+            <label>
+              <span>Installed plugin</span>
+              <select
+                value={`${selectedPluginId}@${selectedPluginVersion}`}
+                onChange={(event) => {
+                  const [pluginId, ...versionParts] = event.target.value.split('@');
+                  setSelectedPluginId(pluginId);
+                  setSelectedPluginVersion(versionParts.join('@'));
+                }}
+              >
+                {(pluginsQuery.data?.packages ?? []).map((plugin) => (
+                  <option
+                    value={`${plugin.plugin_id}@${plugin.plugin_version}`}
+                    key={`${plugin.plugin_id}@${plugin.plugin_version}`}
+                  >
+                    {plugin.plugin_id}@{plugin.plugin_version}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
               <span>Session</span>
               <input value={sessionId} onChange={(event) => setSessionId(event.target.value)} />
             </label>
             <button type="button" onClick={() => installMutation.mutate()} disabled={installMutation.isPending}>
-              Install Plugin
+              Install Path
             </button>
             <button type="button" onClick={() => sessionMutation.mutate()} disabled={sessionMutation.isPending}>
               Create Session
             </button>
             <button type="button" onClick={() => loadSampleMutation.mutate()} disabled={loadSampleMutation.isPending}>
-              Load OOB Sample
+              Load Selected Sample
+            </button>
+            <button
+              type="button"
+              onClick={() => addPluginNodeMutation.mutate()}
+              disabled={addPluginNodeMutation.isPending || graphEditDisabled}
+            >
+              Add Selected Plugin Node
             </button>
             <button type="button" onClick={() => validateMutation.mutate()} disabled={validateMutation.isPending}>
               Validate Graph
             </button>
             <button className="primary-wide" type="button" onClick={runAll} disabled={isBusy}>
-              Install + Run OOB
+              Install + Run Selected
             </button>
           </div>
           <section className="panel-section">
             <div className="section-title">Installed</div>
             <div className="plugin-card">
-              <strong>{selectedPlugin ? 'Bellhop ready' : 'Bellhop missing'}</strong>
+              <strong>{selectedPlugin ? selectedPlugin.plugin_id : 'no plugin selected'}</strong>
               <span>{selectedPlugin?.plugin_version ?? 'not installed'}</span>
             </div>
             <div className="small-muted">{pluginsQuery.data?.package_count ?? 0} plugin package(s)</div>
@@ -728,6 +762,51 @@ function shortPath(path?: string) {
   const normalized = path.replaceAll('\\', '/');
   const parts = normalized.split('/');
   return parts.slice(-3).join('/');
+}
+
+function pluginNodeFromInspect(inspected: PluginInspectResponse): OpenOceanGraphNode {
+  const manifestNode = inspected.manifest_json.nodes?.[0];
+  if (!manifestNode?.id) {
+    throw new Error('selected plugin does not declare a runnable node');
+  }
+  const nodeId = `plugin_${sanitizeId(inspected.plugin_id)}_${Date.now()}`;
+  return {
+    id: nodeId,
+    manifest_node_id: manifestNode.id,
+    display_name: manifestNode.display_name ?? manifestNode.id,
+    plugin_id: inspected.plugin_id,
+    plugin_version: inspected.plugin_version,
+    abi_version: String(inspected.manifest_json.abi_version ?? inspected.package_json.abi_version ?? ''),
+    contract_version: 1,
+    input_mode: 'memory',
+    streaming_mode: 'none',
+    metadata: {
+      position_x: 120 + Math.floor(Math.random() * 120),
+      position_y: 120 + Math.floor(Math.random() * 120),
+      comment: 'OpenOcean Studio manually added plugin node.',
+      ui: {},
+    },
+    inputs: (manifestNode.input_schemas ?? []).map((schemaId, index) => graphPort('input', schemaId, index)),
+    outputs: (manifestNode.output_schemas ?? []).map((schemaId, index) => graphPort('output', schemaId, index)),
+  };
+}
+
+function graphPort(direction: 'input' | 'output', schemaId: string, index: number) {
+  const id = index === 0 ? direction : `${direction}_${index + 1}`;
+  const label = index === 0 ? capitalize(direction) : `${capitalize(direction)} ${index + 1}`;
+  return {
+    id,
+    display_name: label,
+    direction,
+    kind: 'data',
+    schema_id: schemaId,
+    contract_version: 1,
+    type_id: `${schemaId}.payload`,
+  };
+}
+
+function capitalize(value: string) {
+  return `${value.slice(0, 1).toUpperCase()}${value.slice(1)}`;
 }
 
 interface SnapshotSummary {
@@ -949,7 +1028,10 @@ function parseSnapshotSummary(content?: string): SnapshotSummary | null {
   }
 }
 
-function payloadDraftsForNodes(nodes: Array<{ id: string; data: unknown }>) {
+function payloadDraftsForNodes(
+  nodes: Array<{ id: string; data: unknown }>,
+  samplePayload: Record<string, unknown> = {},
+) {
   const drafts: Record<string, Record<string, unknown>> = {};
   nodes.forEach((node) => {
     if ((node as { type?: string }).type === 'valueControlNode') {
@@ -964,7 +1046,9 @@ function payloadDraftsForNodes(nodes: Array<{ id: string; data: unknown }>) {
     }
     const data = node.data as PluginNodeData | undefined;
     if (!data) return;
-    drafts[node.id] = defaultPayloadForNode(data);
+    drafts[node.id] = Object.keys(samplePayload).length > 0
+      ? structuredClone(samplePayload)
+      : defaultPayloadForNode(data);
   });
   return drafts;
 }
@@ -1086,189 +1170,32 @@ function groupSocketFields(fields: SocketFieldItem[]): Array<[string, SocketFiel
   return [...grouped.entries()];
 }
 
-function controlSpecForField(field: PortFieldView) {
+function controlKindForField(field: PortFieldView) {
   if (field.enumValues && field.enumValues.length > 0) {
-    return { manifestNodeId: 'Builtin.Value.Enum', label: `${field.label} Enum` };
+    return 'enum';
   }
   if (field.widget === 'checkbox' || field.type === 'bool') {
-    return { manifestNodeId: 'Builtin.Value.Bool', label: `${field.label} Bool` };
+    return 'bool';
   }
   if (field.widget === 'number' || field.type === 'float64' || field.type === 'int64') {
-    return { manifestNodeId: 'Builtin.Value.Number', label: `${field.label} Number` };
+    return 'number';
   }
   if (field.widget === 'array' || field.type.startsWith('array') || field.type.includes('tensor')) {
-    return { manifestNodeId: 'Builtin.Value.Array', label: `${field.label} Array` };
+    return 'array';
   }
   if (field.widget === 'json' || field.widget === 'object' || field.type === 'json') {
-    return { manifestNodeId: 'Builtin.Value.Json', label: `${field.label} JSON` };
+    return 'json';
   }
   if (field.widget === 'file' || field.type.includes('path')) {
-    return { manifestNodeId: 'Builtin.Value.FilePath', label: `${field.label} Path` };
+    return 'file_path';
   }
-  return { manifestNodeId: 'Builtin.Value.String', label: `${field.label} String` };
+  return 'string';
 }
 
-function controlPayloadForField(
-  field: PortFieldView,
-  manifestNodeId: string,
-): Record<string, unknown> {
-  const parsedDefault = parseDefaultValue(field);
-  if (manifestNodeId === 'Builtin.Value.Enum') {
-    const value = typeof parsedDefault === 'string' && parsedDefault
-      ? parsedDefault
-      : field.enumValues?.[0] ?? '';
-    return { value, options: field.enumValues ?? [] };
-  }
-  if (manifestNodeId === 'Builtin.Value.Number') {
-    const value = Number(parsedDefault);
-    return { value: Number.isFinite(value) ? value : 0 };
-  }
-  if (manifestNodeId === 'Builtin.Value.Bool') {
-    return { value: Boolean(parsedDefault) };
-  }
-  if (manifestNodeId === 'Builtin.Value.Array') {
-    return { value: Array.isArray(parsedDefault) ? parsedDefault : [] };
-  }
-  if (manifestNodeId === 'Builtin.Value.Json') {
-    return { value: parsedDefault === '' ? {} : parsedDefault };
-  }
-  return { value: parsedDefault ?? '' };
-}
-
-function sinkSpecForField(field: PortFieldView, sinkKind: 'save' | 'plot') {
-  if (sinkKind === 'plot') {
-    return {
-      manifestNodeId: 'Builtin.Sink.PlotPreview',
-      label: 'Plot Preview',
-      inputPinId: 'data' as const,
-      dataKind: 'plot-preview' as const,
-      idPrefix: 'plot',
-      defaultPayload: { path: `${sanitizeId(field.id)}.preview.json` },
-    };
-  }
+function sinkKindForField(field: PortFieldView, sinkKind: 'save' | 'plot'): 'save_json' | 'save_artifact' | 'plot_preview' {
+  if (sinkKind === 'plot') return 'plot_preview';
   const artifactLike = field.id.toLowerCase().includes('artifact') || field.type.toLowerCase().includes('artifact');
-  if (artifactLike) {
-    return {
-      manifestNodeId: 'Builtin.Sink.SaveArtifact',
-      label: 'Save Artifact',
-      inputPinId: 'artifact' as const,
-      dataKind: 'save-artifact' as const,
-      idPrefix: 'save-artifact',
-      defaultPayload: { path: `${sanitizeId(field.id)}.artifact.json` },
-    };
-  }
-  return {
-    manifestNodeId: 'Builtin.Sink.SaveJson',
-    label: 'Save JSON',
-    inputPinId: 'data' as const,
-    dataKind: 'save-json' as const,
-    idPrefix: 'save-json',
-    defaultPayload: { path: `${sanitizeId(field.id)}.json` },
-  };
-}
-
-function builtinValueControlGraphNode(
-  id: string,
-  label: string,
-  manifestNodeId: string,
-  position: { x: number; y: number },
-) {
-  return {
-    id,
-    manifest_node_id: manifestNodeId,
-    display_name: label,
-    plugin_id: 'openocean.builtin',
-    plugin_version: '0.7.0',
-    abi_version: 'm07',
-    contract_version: 1,
-    inputs: [],
-    outputs: [graphPin('value', 'output', 'BuiltinValue', 'builtin.value')],
-    metadata: graphNodeMetadata(position),
-  };
-}
-
-function builtinSinkGraphNode(
-  id: string,
-  label: string,
-  manifestNodeId: string,
-  inputPinId: 'data' | 'artifact',
-  position: { x: number; y: number },
-) {
-  return {
-    id,
-    manifest_node_id: manifestNodeId,
-    display_name: label,
-    plugin_id: 'openocean.builtin',
-    plugin_version: '0.7.0',
-    abi_version: 'm07',
-    contract_version: 1,
-    inputs: [graphPin(inputPinId, 'input', 'BuiltinValue', 'builtin.value')],
-    outputs: [graphPin('summary', 'output', 'BuiltinSinkSummary', 'builtin.sink_summary')],
-    metadata: graphNodeMetadata(position),
-  };
-}
-
-function graphPin(id: string, direction: 'input' | 'output', schemaId: string, typeId: string) {
-  return {
-    id,
-    display_name: id,
-    direction,
-    kind: 'data',
-    schema_id: schemaId,
-    contract_version: 1,
-    type_id: typeId,
-  };
-}
-
-function graphNodeMetadata(position: { x: number; y: number }) {
-  return {
-    position_x: position.x,
-    position_y: position.y,
-    comment: '',
-    ui: {},
-  };
-}
-
-function fieldBindingEdge(
-  id: string,
-  sourceNodeId: string,
-  sourcePinId: string,
-  targetNodeId: string,
-  targetPinId: string,
-  sourceField: string,
-  targetField: string,
-) {
-  return {
-    id,
-    from_node_id: sourceNodeId,
-    from_pin_id: sourcePinId,
-    to_node_id: targetNodeId,
-    to_pin_id: targetPinId,
-    kind: 'data',
-    field_bindings: [
-      {
-        target_field: targetField,
-        source: {
-          type: 'upstream_field',
-          node_id: sourceNodeId,
-          field_path: sourceField,
-          value: '',
-          parameter_name: '',
-        },
-        mapping: [],
-      },
-    ],
-  };
-}
-
-function uniqueNodeId(base: string, nodes: Node[]): string {
-  const ids = new Set(nodes.map((node) => node.id));
-  if (!ids.has(base)) return base;
-  for (let index = 2; index < 1000; index += 1) {
-    const candidate = `${base}-${index}`;
-    if (!ids.has(candidate)) return candidate;
-  }
-  return `${base}-${Date.now()}`;
+  return artifactLike ? 'save_artifact' : 'save_json';
 }
 
 function sanitizeId(value: string): string {

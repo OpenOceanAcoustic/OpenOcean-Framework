@@ -156,7 +156,8 @@ button {
   font-weight: 700;
 }
 
-.form-stack input {
+.form-stack input,
+.form-stack select {
   width: 100%;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
@@ -515,6 +516,11 @@ button {
 .field-row.primary {
   border-color: #0f766e;
   background: #ecfdf5;
+}
+
+.field-row.critical {
+  border-color: #b45309;
+  background: #fffbeb;
 }
 
 .field-row.connected {
