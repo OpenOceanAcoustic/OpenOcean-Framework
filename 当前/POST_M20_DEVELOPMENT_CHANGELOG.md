@@ -100,6 +100,7 @@ M20 closed framework gate
 | 2026-07-05 | [Studio Schema Interpreter v1](后M20开发日志/2026-07-05_Studio_Schema_Interpreter_v1.md) | Implemented, awaiting full regression verification | UI schema/YAML/default payload/control-sink inference extracted from App.tsx into schemaInterpreter |
 | 2026-07-05 | [SDK Package Authoring Module v1](后M20开发日志/2026-07-05_SDK_Package_Authoring_Module_v1.md) | Implemented, awaiting full regression verification | SDK generated files now have a reusable authoring index for schema/interface/stub/sample/log/runtime facts |
 | 2026-07-05 | [Process Runtime Data Plane Module v1](后M20开发日志/2026-07-05_Process_Runtime_Data_Plane_Module_v1.md) | Implemented, awaiting full regression verification | Process worker, Stable ABI envelope, artifact descriptor, cache, and snapshot facts now share a data-plane materializer |
+| 2026-07-05 | [Current-Facts Documentation Module v1](后M20开发日志/2026-07-05_Current_Facts_Documentation_Module_v1.md) | Implemented, awaiting full regression verification | Current service README and authoritative docs now have a lint gate for stale phrases and mojibake markers |
 
 ## 2026-07-03 Addendum
 

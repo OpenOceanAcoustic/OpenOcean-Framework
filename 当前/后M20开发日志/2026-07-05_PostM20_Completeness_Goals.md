@@ -166,6 +166,15 @@ Acceptance:
 - A small test or script can detect stale phrases such as scenario-only
   FastAPI claims.
 
+Progress:
+
+- 2026-07-05: `Current-Facts Documentation Module v1` added
+  `py/openocean_service/docs_facts.py` and `py/tests/test_current_facts_docs.py`.
+  The test gates `py/README.md` plus authoritative docs-repo current fact
+  files when the docs repository is checked out next to the code repository.
+  `py/README.md` now documents the interactive AppHost FastAPI path, and
+  `CODE_FACT_BASELINE.md` now states positive current fact corrections.
+
 ## Goal 6: Studio Schema Interpreter Module
 
 Primary stream: Application Control / UI.

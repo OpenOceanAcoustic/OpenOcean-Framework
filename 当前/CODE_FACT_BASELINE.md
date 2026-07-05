@@ -134,13 +134,13 @@ resource, runtime, schema, signal, types, versioning
 - `test_process_pool.cpp`：ProcessPool v1 安全基础设施。
 - `test_protocol_worker_runtime.cpp`：协议型 worker 通过 ProcessPool/DAG Runtime/RunSnapshot 的生产形态接入。
 
-## Current Non-Facts
+## Current Fact Corrections
 
-这些内容不是当前代码事实，不能作为 M00-M20 当前验收标准：
+这些修正用于防止后续 agent 把历史计划误读成当前事实：
 
-- React Flow UI 已完成。
-- Bellhop wrapper 是 M14 主线。
-- Core 已统一水声物理 payload。
-- 所有插件都已经通过进程池运行。当前只有显式实现 `openocean.process_worker.v1` 的协议 worker 可以走池化 facade。
-- `.apkg` 是 zip 单文件容器。
-- Python 插件使用 pybind 直接在主进程执行。
+- Studio UI 已有 React Flow 风格的 socket/control/sink 原型和 FastAPI 控制面契约，但它不是 M00-M20 的验收阻塞项。
+- Bellhop 属于 M20+N 领域插件/OOB 验证方向，不再是 M14 Core 主线。
+- Core 不冻结统一水声物理 payload；领域字段由插件 schema、adapter、payload 和 M20+N 算法插件表达。
+- 进程池只服务显式接入的 process worker；one-shot process 仍是安全兜底。
+- `.apkg` v1 是目录包，不是 zip 单文件容器。
+- Python 插件当前通过进程/协议边界接入；pybind 不是默认生产安全边界。
