@@ -97,6 +97,7 @@ M20 closed framework gate
 | 2026-07-05 | [Backend Socket Contract Gate v1](后M20开发日志/2026-07-05_Backend_Socket_Contract_Gate_v1.md) | Verified | Backend-owned socket templates, value-control/sink graph mutation APIs, AppHost commands, and FastAPI endpoints |
 | 2026-07-05 | [Post-M20 Completeness Goals](后M20开发日志/2026-07-05_PostM20_Completeness_Goals.md) | Active | Six architecture-deepening goals: Application Control, APKG Validation Gate, SDK Authoring, Process Data Plane, Current Facts Docs, Studio Schema Interpreter |
 | 2026-07-05 | [Application Control Contract v1](后M20开发日志/2026-07-05_Application_Control_Contract_v1.md) | Implemented, awaiting full regression verification | C++ app control command catalog exposed through app_host and surfaced by FastAPI /contract |
+| 2026-07-05 | [Studio Schema Interpreter v1](后M20开发日志/2026-07-05_Studio_Schema_Interpreter_v1.md) | Implemented, awaiting full regression verification | UI schema/YAML/default payload/control-sink inference extracted from App.tsx into schemaInterpreter |
 
 ## 2026-07-03 Addendum
 
