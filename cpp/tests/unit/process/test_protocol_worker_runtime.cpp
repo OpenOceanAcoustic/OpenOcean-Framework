@@ -377,6 +377,10 @@ TEST_CASE("Protocol worker executor records pool facts in RunSnapshot",
     REQUIRE(attr_or(*node, "process.worker.executable_digest") == "sha256:test-worker");
     REQUIRE(attr_or(*node, "process.worker.environment_fingerprint") == "env:empty");
     REQUIRE_FALSE(attr_or(*node, "process.worker.pid").empty());
+    REQUIRE(attr_or(*node, "data_plane.worker.plugin_id") == spec.pool_key.plugin_id);
+    REQUIRE(attr_or(*node, "data_plane.worker.executable_digest") ==
+            spec.pool_key.executable_digest);
+    REQUIRE(attr_or(*node, "data_plane.cache_identity_fragment").find("xxh256:") == 0);
 
     const auto second_snapshot_path = root.path / "protocol_snapshot_2.json";
     runtime::RunContext second_context("protocol-run-2", "Protocol Worker");
@@ -480,6 +484,10 @@ TEST_CASE("Protocol worker executor records Stable ABI envelope facts in RunSnap
             wire::interface_hash_for_schema(schema));
     REQUIRE(attr_or(*node, "process.worker.output.payload_digest") ==
             wire::payload_digest_for_bytes(envelope.value().inline_payload));
+    REQUIRE(attr_or(*node, "data_plane.output.envelope.schema_id") == schema.schema_id);
+    REQUIRE(attr_or(*node, "data_plane.output.envelope.interface_hash") ==
+            wire::interface_hash_for_schema(schema));
+    REQUIRE(attr_or(*node, "data_plane.cache_identity_fragment").find("xxh256:") == 0);
 }
 
 TEST_CASE("Protocol worker executor rejects cache identity drift",

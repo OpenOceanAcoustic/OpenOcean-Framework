@@ -3,6 +3,7 @@
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/process/plugin_data_plane.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
 #include <nlohmann/json.hpp>
@@ -310,54 +311,81 @@ std::map<std::string, std::string> protocol_worker_snapshot_attributes(
     attributes["process.worker.manifest_node_id"] = spec.pool_key.manifest_node_id;
     attributes["process.worker.stderr_bytes"] =
         std::to_string(result.stderr_text.size());
+    PluginDataPlaneFacts data_plane;
+    data_plane.worker = spec.pool_key;
+    auto materialized = materialize_plugin_data_plane(data_plane);
+    if (materialized.ok()) {
+        for (const auto& [key, value] : materialized.snapshot_attributes) {
+            attributes[key] = value;
+        }
+    }
     return attributes;
 }
 
 namespace {
 
-void merge_stable_envelope_attributes(const Json& envelope_json,
-                                      std::map<std::string, std::string>& attributes) {
+[[nodiscard]] std::optional<wire::PayloadEnvelope> merge_stable_envelope_attributes(
+    const Json& envelope_json,
+    std::map<std::string, std::string>& attributes) {
     auto envelope = wire::payload_envelope_from_json(envelope_json.dump());
-    if (envelope.is_error()) return;
-    attributes["process.worker.output.stable_abi_version"] =
-        envelope.value().stable_abi_version;
-    attributes["process.worker.output.encoding"] = envelope.value().encoding;
-    attributes["process.worker.output.schema_id"] = envelope.value().schema_id;
-    attributes["process.worker.output.schema_version"] = envelope.value().schema_version;
-    attributes["process.worker.output.interface_hash"] = envelope.value().interface_hash;
-    attributes["process.worker.output.payload_digest"] = envelope.value().payload_digest;
-    attributes["process.worker.output.transport"] = envelope.value().transport;
+    if (envelope.is_error()) return std::nullopt;
+    for (const auto& [key, value] :
+         plugin_data_plane_envelope_attributes(envelope.value(),
+                                               "process.worker.output")) {
+        attributes[key] = value;
+    }
+    return envelope.value();
 }
 
 [[nodiscard]] std::map<std::string, std::string> protocol_output_attributes(
+    const ProtocolWorkerRuntimeSpec& spec,
     const ProtocolWorkerPayload& output_payload) {
     std::map<std::string, std::string> attributes;
     const auto text = payload_to_string(output_payload);
     const auto parsed = Json::parse(text, nullptr, false);
     if (parsed.is_discarded() || !parsed.is_object()) return attributes;
 
+    std::optional<wire::PayloadEnvelope> output_envelope;
     if (parsed.value("kind", "") == wire::kPayloadEnvelopeKind) {
-        merge_stable_envelope_attributes(parsed, attributes);
+        output_envelope = merge_stable_envelope_attributes(parsed, attributes);
     } else if (parsed.contains("envelope") && parsed.at("envelope").is_object()) {
-        merge_stable_envelope_attributes(parsed.at("envelope"), attributes);
+        output_envelope = merge_stable_envelope_attributes(parsed.at("envelope"), attributes);
     }
 
     Json descriptor_json;
+    std::optional<artifact::ArtifactDescriptor> output_artifact;
     if (parsed.contains("descriptor") && parsed.at("descriptor").is_object()) {
         descriptor_json = parsed.at("descriptor");
     } else if (parsed.contains("artifact") && parsed.contains("transport")) {
         descriptor_json = parsed;
-    } else {
-        return attributes;
     }
 
-    auto descriptor = artifact::artifact_descriptor_from_json(descriptor_json.dump());
-    if (descriptor.is_error() || !artifact::is_shared_memory_descriptor(descriptor.value())) {
-        return attributes;
+    if (!descriptor_json.is_null()) {
+        auto descriptor = artifact::artifact_descriptor_from_json(descriptor_json.dump());
+        if (descriptor.ok()) {
+            output_artifact = descriptor.value();
+            if (artifact::is_shared_memory_descriptor(descriptor.value())) {
+                for (const auto& [key, value] :
+                     artifact::shared_artifact_snapshot_attributes(descriptor.value())) {
+                    attributes["process.worker.output." + key] = value;
+                }
+            }
+        }
     }
-    for (const auto& [key, value] :
-         artifact::shared_artifact_snapshot_attributes(descriptor.value())) {
-        attributes["process.worker.output." + key] = value;
+
+    if (output_envelope.has_value() || output_artifact.has_value()) {
+        PluginDataPlaneFacts data_plane;
+        data_plane.worker = spec.pool_key;
+        if (output_envelope.has_value()) data_plane.output_envelope = *output_envelope;
+        if (output_artifact.has_value()) {
+            data_plane.output_artifacts.push_back(std::move(*output_artifact));
+        }
+        auto materialized = materialize_plugin_data_plane(data_plane);
+        if (materialized.ok()) {
+            for (const auto& [key, value] : materialized.snapshot_attributes) {
+                attributes[key] = value;
+            }
+        }
     }
     return attributes;
 }
@@ -540,7 +568,7 @@ Status install_protocol_worker_node_executor(
         }
         context.merge_node_provenance_attributes(
             node.node_id,
-            protocol_output_attributes(result.output_payload));
+            protocol_output_attributes(*spec, result.output_payload));
         context.put_data(node.node_id,
                          output->pin_id,
                          output->schema_id,
