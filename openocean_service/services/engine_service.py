@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 from openocean_service.adapters.app_host import AppHostAdapter, AppHostError
 from openocean_service.adapters.interactive_app_host import InteractiveAppHostAdapter
@@ -26,6 +27,28 @@ def _json_text(value: dict | str) -> str:
 def _json_value(text: str) -> dict | str:
     parsed = json.loads(text)
     return parsed if isinstance(parsed, dict) else text
+
+
+def _read_json_file(path: Path, label: str, max_bytes: int = 512 * 1024) -> dict[str, Any]:
+    if not path.is_file():
+        raise FileNotFoundError(f"{label} not found: {path}")
+    if path.stat().st_size > max_bytes:
+        raise ValueError(f"{label} is too large")
+    parsed = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{label} must be a JSON object")
+    return parsed
+
+
+def _resolve_package_relative(install_root: Path, relative_path: str, label: str) -> Path:
+    if not relative_path:
+        raise ValueError(f"{label} path is empty")
+    path = (install_root / relative_path).resolve()
+    try:
+        path.relative_to(install_root)
+    except ValueError as exc:
+        raise ValueError(f"{label} path escapes plugin install root") from exc
+    return path
 
 
 class EngineService:
@@ -70,6 +93,68 @@ class EngineService:
             "abi_version": command.get("abi_version", ""),
             "install_root": command.get("install_root", ""),
             "generation": command.get("generation", 0),
+        }
+
+    def inspect_plugin(self, plugin_id: str, plugin_version: str) -> dict:
+        registry = _read_json_file(self.config.plugin_store_root / "registry.json", "plugin store registry")
+        packages = registry.get("packages", [])
+        if not isinstance(packages, list):
+            raise ValueError("plugin store registry packages must be an array")
+
+        selected: dict[str, Any] | None = None
+        for entry in packages:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("plugin_id") == plugin_id and entry.get("plugin_version") == plugin_version:
+                selected = entry
+                break
+        if selected is None:
+            raise KeyError(f"plugin not installed: {plugin_id}@{plugin_version}")
+
+        install_root = Path(str(selected.get("install_root", ""))).resolve()
+        try:
+            install_root.relative_to(self.config.plugin_store_root.resolve())
+        except ValueError as exc:
+            raise ValueError("plugin install root escapes configured plugin store") from exc
+        if not install_root.is_dir():
+            raise FileNotFoundError(f"plugin install root not found: {install_root}")
+
+        package_json = _read_json_file(install_root / "package.json", "package.json")
+        manifest_json = _read_json_file(install_root / "manifest.json", "manifest.json")
+        interfaces: list[dict[str, Any]] = []
+        for item in package_json.get("interfaces", []):
+            if not isinstance(item, dict):
+                continue
+            schema_id = str(item.get("schema_id", ""))
+            interface_path = str(item.get("path", ""))
+            interface_json = _read_json_file(
+                _resolve_package_relative(install_root, interface_path, "interface"),
+                f"interface {schema_id}",
+            )
+            editor_payload: dict[str, Any] = {}
+            editor_path = Path("editor") / "payloads" / Path(interface_path).name
+            editor_candidate = _resolve_package_relative(install_root, str(editor_path), "editor payload")
+            if editor_candidate.is_file():
+                editor_payload = _read_json_file(editor_candidate, f"editor payload {schema_id}")
+            interfaces.append(
+                {
+                    "schema_id": schema_id,
+                    "schema_version": str(item.get("schema_version", "")),
+                    "interface_hash": str(item.get("interface_hash", "")),
+                    "path": interface_path,
+                    "interface_json": interface_json,
+                    "editor_payload": editor_payload,
+                }
+            )
+
+        return {
+            "ok": True,
+            "plugin_id": plugin_id,
+            "plugin_version": plugin_version,
+            "install_root": str(install_root),
+            "package_json": package_json,
+            "manifest_json": manifest_json,
+            "interfaces": interfaces,
         }
 
     def create_session(self, session_id: str | None = None) -> SessionRecord:

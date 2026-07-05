@@ -17,6 +17,7 @@ def _contract_payload() -> ContractResponse:
         ContractEndpoint(method="GET", path="/ops/health", purpose="Operational health and interactive host state."),
         ContractEndpoint(method="GET", path="/plugins", purpose="List installed plugins."),
         ContractEndpoint(method="POST", path="/plugins/install", purpose="Install a local .apkg directory package."),
+        ContractEndpoint(method="GET", path="/plugins/{plugin_id}/{plugin_version}/inspect", purpose="Read installed plugin manifest and payload interface metadata for UI rendering."),
         ContractEndpoint(method="POST", path="/sessions", purpose="Create a UI editing session."),
         ContractEndpoint(method="GET", path="/sessions", purpose="List sessions."),
         ContractEndpoint(method="DELETE", path="/sessions/{session_id}", purpose="Close a session."),
