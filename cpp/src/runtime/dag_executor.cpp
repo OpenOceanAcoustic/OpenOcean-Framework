@@ -1829,6 +1829,75 @@ JsonPathReadResult read_json_path(const nlohmann::json& root, const std::string&
     return JsonPathReadResult{JsonPathReadCode::kOk, *current, {}, traversed};
 }
 
+Status mapping_status(ErrorCode code,
+                      std::string message,
+                      const compiler::PlanEdge& edge,
+                      const contracts::FieldBinding& binding,
+                      std::string_view suffix,
+                      std::string suggestion);
+
+Status write_json_path(nlohmann::json& root,
+                       const std::string& path,
+                       nlohmann::json value,
+                       const compiler::PlanEdge& edge,
+                       const contracts::FieldBinding& binding) {
+    if (path.empty() || path.front() == '.' || path.back() == '.') {
+        return mapping_status(ErrorCode::kInvalidArgument,
+                              "M16 declarative mapping target path is invalid",
+                              edge,
+                              binding,
+                              ".target_field",
+                              "Use a non-empty dot path without empty segments.");
+    }
+    if (!root.is_object()) {
+        return mapping_status(ErrorCode::kTypeMismatch,
+                              "M16 declarative mapping target payload is not a JSON object",
+                              edge,
+                              binding,
+                              ".target_field",
+                              "Use object payloads for field-level mapping overlays.");
+    }
+
+    nlohmann::json* current = &root;
+    std::stringstream stream(path);
+    std::string token;
+    std::vector<std::string> tokens;
+    while (std::getline(stream, token, '.')) {
+        if (token.empty()) {
+            return mapping_status(ErrorCode::kInvalidArgument,
+                                  "M16 declarative mapping target path is invalid",
+                                  edge,
+                                  binding,
+                                  ".target_field",
+                                  "Use dot paths without empty segments.");
+        }
+        tokens.push_back(std::move(token));
+    }
+
+    for (std::size_t index = 0; index < tokens.size(); ++index) {
+        const bool leaf = index + 1U == tokens.size();
+        const auto& key = tokens[index];
+        if (leaf) {
+            (*current)[key] = std::move(value);
+            return Status::Ok();
+        }
+        auto& next = (*current)[key];
+        if (next.is_null()) {
+            next = nlohmann::json::object();
+        }
+        if (!next.is_object()) {
+            return mapping_status(ErrorCode::kTypeMismatch,
+                                  "M16 declarative mapping target path traversed a non-object value",
+                                  edge,
+                                  binding,
+                                  ".target_field",
+                                  "Do not map into a child field of an existing scalar or array value.");
+        }
+        current = &next;
+    }
+    return Status::Ok();
+}
+
 nlohmann::json fixed_value_to_json(const std::string& value) {
     auto parsed = nlohmann::json::parse(value, nullptr, false);
     if (!parsed.is_discarded()) return parsed;
@@ -2133,6 +2202,23 @@ Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContex
     }
 
     nlohmann::json target = nlohmann::json::object();
+    if (ctx.has_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id)) {
+        const auto existing_payload = ctx.get_data(edge.to_node_id,
+                                                   edge.to_pin_id,
+                                                   downstream_schema,
+                                                   edge.to_type_id);
+        const auto existing_text = std::string(existing_payload.begin(), existing_payload.end());
+        target = nlohmann::json::parse(existing_text, nullptr, false);
+        if (target.is_discarded() || !target.is_object()) {
+            return Status::Error(ErrorCode::kInvalidArgument,
+                                 "M16 declarative mapping target overlay requires JSON object payload",
+                                 "runtime",
+                                 edge.to_node_id,
+                                 edge.to_pin_id,
+                                 "edges." + edge.edge_id + ".target",
+                                 "Provide a UTF-8 JSON object as the node default payload.");
+        }
+    }
     for (const auto& binding : edge.connection.field_bindings) {
         MappingValue value;
         auto status = resolve_binding_source(edge, binding, source_json, value);
@@ -2147,7 +2233,8 @@ Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContex
                                   ".source.field_path",
                                   "Connect a payload that exposes the declared upstream field, add default_value, or use an adapter.");
         }
-        target[binding.target_field] = std::move(value.value);
+        status = write_json_path(target, binding.target_field, std::move(value.value), edge, binding);
+        if (!status.ok()) return status;
     }
 
     const auto output = target.dump();

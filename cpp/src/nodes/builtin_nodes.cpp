@@ -20,10 +20,12 @@ constexpr auto kSchemaValue = "BuiltinValue";
 constexpr auto kSchemaParameters = "BuiltinParameters";
 constexpr auto kSchemaData = "BuiltinData";
 constexpr auto kSchemaUnitValue = "BuiltinUnitValue";
+constexpr auto kSchemaSinkSummary = "BuiltinSinkSummary";
 
 constexpr auto kTypeValue = "builtin.value";
 constexpr auto kTypeParameters = "builtin.parameters";
 constexpr auto kTypeData = "builtin.data";
+constexpr auto kTypeSinkSummary = "builtin.sink_summary";
 constexpr auto kTypeUnitM = "builtin.unit_value.m";
 constexpr auto kTypeUnitKm = "builtin.unit_value.km";
 constexpr auto kTypeUnitS = "builtin.unit_value.s";
@@ -41,6 +43,16 @@ constexpr auto kParameterMapId = "Builtin.ParameterMap";
 constexpr auto kUnitConvertId = "Builtin.UnitConvert";
 constexpr auto kDataLoadId = "Builtin.DataLoad";
 constexpr auto kDataSaveId = "Builtin.DataSave";
+constexpr auto kValueNumberId = "Builtin.Value.Number";
+constexpr auto kValueStringId = "Builtin.Value.String";
+constexpr auto kValueBoolId = "Builtin.Value.Bool";
+constexpr auto kValueEnumId = "Builtin.Value.Enum";
+constexpr auto kValueJsonId = "Builtin.Value.Json";
+constexpr auto kValueArrayId = "Builtin.Value.Array";
+constexpr auto kValueFilePathId = "Builtin.Value.FilePath";
+constexpr auto kSinkSaveJsonId = "Builtin.Sink.SaveJson";
+constexpr auto kSinkSaveArtifactId = "Builtin.Sink.SaveArtifact";
+constexpr auto kSinkPlotPreviewId = "Builtin.Sink.PlotPreview";
 
 [[nodiscard]] BuiltinNodeDescriptor make_descriptor(std::string manifest_node_id,
                                                     std::string display_name,
@@ -404,6 +416,170 @@ public:
 
 private:
     BuiltinNodeDescriptor descriptor_;
+};
+
+enum class ValueControlKind {
+    kNumber,
+    kString,
+    kBool,
+    kEnum,
+    kJson,
+    kArray,
+    kFilePath,
+};
+
+[[nodiscard]] BuiltinNodeResult validate_value_control_payload(const compiler::PlanNode& node,
+                                                               ValueControlKind kind,
+                                                               const nlohmann::json& payload,
+                                                               const BuiltinRuntimeOptions& options) {
+    if (!payload.is_object() || !payload.contains("value")) {
+        return BuiltinNodeResult::failure("OO-NODES-VALUE-001",
+                                          "value control payload must contain a value field",
+                                          node.node_id,
+                                          "value",
+                                          "payload.value",
+                                          "Configure the value control node with {\"value\": ...}.");
+    }
+    const auto& value = payload.at("value");
+    switch (kind) {
+        case ValueControlKind::kNumber:
+            if (!value.is_number() || !std::isfinite(value.get<double>())) {
+                return BuiltinNodeResult::failure("OO-NODES-VALUE-002",
+                                                  "number control value must be finite",
+                                                  node.node_id,
+                                                  "value",
+                                                  "payload.value",
+                                                  "Use a finite numeric value.");
+            }
+            break;
+        case ValueControlKind::kString:
+            if (!value.is_string()) {
+                return BuiltinNodeResult::failure("OO-NODES-VALUE-003",
+                                                  "string control value must be a string",
+                                                  node.node_id,
+                                                  "value",
+                                                  "payload.value",
+                                                  "Use a JSON string value.");
+            }
+            break;
+        case ValueControlKind::kBool:
+            if (!value.is_boolean()) {
+                return BuiltinNodeResult::failure("OO-NODES-VALUE-004",
+                                                  "bool control value must be boolean",
+                                                  node.node_id,
+                                                  "value",
+                                                  "payload.value",
+                                                  "Use true or false.");
+            }
+            break;
+        case ValueControlKind::kEnum:
+            if (!value.is_string()) {
+                return BuiltinNodeResult::failure("OO-NODES-VALUE-005",
+                                                  "enum control value must be a string",
+                                                  node.node_id,
+                                                  "value",
+                                                  "payload.value",
+                                                  "Use one of the configured enum option strings.");
+            }
+            if (payload.contains("options")) {
+                if (!payload.at("options").is_array()) {
+                    return BuiltinNodeResult::failure("OO-NODES-VALUE-006",
+                                                      "enum control options must be an array",
+                                                      node.node_id,
+                                                      "value",
+                                                      "payload.options",
+                                                      "Use an array of allowed enum strings.");
+                }
+                const auto selected = value.get<std::string>();
+                const auto& options_json = payload.at("options");
+                const bool allowed = std::any_of(options_json.begin(), options_json.end(),
+                                                 [&](const nlohmann::json& item) {
+                                                     return item.is_string() &&
+                                                            item.get<std::string>() == selected;
+                                                 });
+                if (!allowed) {
+                    return BuiltinNodeResult::failure("OO-NODES-VALUE-007",
+                                                      "enum control value is not in allowed options",
+                                                      node.node_id,
+                                                      "value",
+                                                      "payload.value",
+                                                      "Choose a value from payload.options.");
+                }
+            }
+            break;
+        case ValueControlKind::kJson:
+            break;
+        case ValueControlKind::kArray:
+            if (!value.is_array()) {
+                return BuiltinNodeResult::failure("OO-NODES-VALUE-008",
+                                                  "array control value must be an array",
+                                                  node.node_id,
+                                                  "value",
+                                                  "payload.value",
+                                                  "Use a JSON array value.");
+            }
+            break;
+        case ValueControlKind::kFilePath:
+            if (!value.is_string()) {
+                return BuiltinNodeResult::failure("OO-NODES-VALUE-009",
+                                                  "file path control value must be a string",
+                                                  node.node_id,
+                                                  "value",
+                                                  "payload.value",
+                                                  "Use a JSON string file path.");
+            }
+            if (auto path_status = validate_path(node,
+                                                 std::filesystem::path(value.get<std::string>()),
+                                                 "OO-NODES-VALUE-010",
+                                                 "payload.value",
+                                                 options);
+                !path_status.ok) {
+                return path_status;
+            }
+            break;
+    }
+    return BuiltinNodeResult::success();
+}
+
+class ValueControlNode final : public BuiltinNode {
+public:
+    ValueControlNode(std::string id, std::string display_name, ValueControlKind kind)
+        : descriptor_(make_descriptor(std::move(id), std::move(display_name), {}, {"value"})),
+          kind_(kind) {}
+
+    [[nodiscard]] const BuiltinNodeDescriptor& descriptor() const noexcept override {
+        return descriptor_;
+    }
+
+    [[nodiscard]] BuiltinNodeResult execute(const compiler::PlanNode& node,
+                                            runtime::RunContext& context,
+                                            const BuiltinRuntimeOptions& options) const override {
+        const compiler::PlanPinContract* output = nullptr;
+        auto status = require_output(node, "value", output);
+        if (!status.ok) return status;
+        status = require_allowed_schema(node, *output, "outputs.value.schema_id", {kSchemaValue});
+        if (!status.ok) return status;
+
+        const auto payload_it = options.constant_payloads.find(node.node_id);
+        if (payload_it == options.constant_payloads.end()) {
+            return BuiltinNodeResult::failure("OO-NODES-VALUE-011",
+                                              "value control payload is not configured",
+                                              node.node_id,
+                                              "value",
+                                              "constant_payloads",
+                                              "Set node payload JSON for this value control.");
+        }
+        nlohmann::json payload;
+        status = parse_json_payload(payload_it->second, node, "value", "OO-NODES-VALUE-012", payload);
+        if (!status.ok) return status;
+        status = validate_value_control_payload(node, kind_, payload, options);
+        if (!status.ok) return status;
+        return write_output(context, node, "value", options, payload_bytes(payload.dump()));
+    }
+
+private:
+    BuiltinNodeDescriptor descriptor_;
+    ValueControlKind kind_;
 };
 
 class ParameterMergeNode final : public BuiltinNode {
@@ -848,6 +1024,186 @@ private:
     BuiltinNodeDescriptor descriptor_;
 };
 
+[[nodiscard]] BuiltinNodeResult write_file_payload(const compiler::PlanNode& node,
+                                                   std::string_view pin_id,
+                                                   const std::filesystem::path& path,
+                                                   const DataPayload& payload,
+                                                   const BuiltinRuntimeOptions& options) {
+    auto status = validate_path(node, path, "OO-NODES-SINK-001", "save_paths", options);
+    if (!status.ok) return status;
+
+    std::error_code ec;
+    const auto parent = path.parent_path();
+    if (!parent.empty() && (!std::filesystem::exists(parent, ec) || ec)) {
+        return BuiltinNodeResult::failure("OO-NODES-SINK-002",
+                                          "sink parent directory does not exist",
+                                          node.node_id,
+                                          std::string(pin_id),
+                                          "save_paths",
+                                          "Create the parent directory before executing the sink node.");
+    }
+    if (std::filesystem::exists(path, ec) && !options.allow_output_overwrite) {
+        return BuiltinNodeResult::failure("OO-NODES-SINK-003",
+                                          "sink output path already exists and overwrite is disabled",
+                                          node.node_id,
+                                          std::string(pin_id),
+                                          "save_paths",
+                                          "Choose a new output path or enable overwrite for this run.");
+    }
+    if (std::filesystem::is_directory(path, ec)) {
+        return BuiltinNodeResult::failure("OO-NODES-SINK-004",
+                                          "sink output path points to a directory",
+                                          node.node_id,
+                                          std::string(pin_id),
+                                          "save_paths",
+                                          "Choose a file path for sink output.");
+    }
+
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output) {
+        return BuiltinNodeResult::failure("OO-NODES-SINK-005",
+                                          "sink output file cannot be opened",
+                                          node.node_id,
+                                          std::string(pin_id),
+                                          "save_paths",
+                                          "Check file permissions before executing the graph.");
+    }
+    if (!payload.empty()) {
+        output.write(reinterpret_cast<const char*>(payload.data()), static_cast<std::streamsize>(payload.size()));
+    }
+    if (!output.good()) {
+        return BuiltinNodeResult::failure("OO-NODES-SINK-006",
+                                          "sink output file cannot be written",
+                                          node.node_id,
+                                          std::string(pin_id),
+                                          "save_paths",
+                                          "Retry after fixing filesystem write errors.");
+    }
+    return BuiltinNodeResult::success();
+}
+
+class SaveJsonSinkNode final : public BuiltinNode {
+public:
+    SaveJsonSinkNode() : descriptor_(make_descriptor(kSinkSaveJsonId, "Save JSON", {"data"}, {"summary"})) {}
+
+    [[nodiscard]] const BuiltinNodeDescriptor& descriptor() const noexcept override {
+        return descriptor_;
+    }
+
+    [[nodiscard]] BuiltinNodeResult execute(const compiler::PlanNode& node,
+                                            runtime::RunContext& context,
+                                            const BuiltinRuntimeOptions& options) const override {
+        const compiler::PlanPinContract* input = nullptr;
+        auto status = require_input(node, "data", input);
+        if (!status.ok) return status;
+        DataPayload payload;
+        status = read_input_payload(context, node, "data", options, payload);
+        if (!status.ok) return status;
+        nlohmann::json parsed;
+        status = parse_json_payload(payload, node, "data", "OO-NODES-SINK-JSON-001", parsed);
+        if (!status.ok) return status;
+
+        const auto path_it = options.save_paths.find(node.node_id);
+        if (path_it == options.save_paths.end()) {
+            return BuiltinNodeResult::failure("OO-NODES-SINK-JSON-002",
+                                              "SaveJson path is not configured",
+                                              node.node_id,
+                                              "data",
+                                              "save_paths",
+                                              "Configure a save path for this sink node.");
+        }
+        status = write_file_payload(node, "data", path_it->second, payload, options);
+        if (!status.ok) return status;
+
+        nlohmann::json summary = {
+            {"kind", "save_json"},
+            {"path", path_it->second.generic_string()},
+            {"bytes", payload.size()},
+            {"input_schema", input->schema_id},
+        };
+        return write_output(context, node, "summary", options, payload_bytes(summary.dump()));
+    }
+
+private:
+    BuiltinNodeDescriptor descriptor_;
+};
+
+class SaveArtifactSinkNode final : public BuiltinNode {
+public:
+    SaveArtifactSinkNode()
+        : descriptor_(make_descriptor(kSinkSaveArtifactId, "Save Artifact", {"artifact"}, {"summary"})) {}
+
+    [[nodiscard]] const BuiltinNodeDescriptor& descriptor() const noexcept override {
+        return descriptor_;
+    }
+
+    [[nodiscard]] BuiltinNodeResult execute(const compiler::PlanNode& node,
+                                            runtime::RunContext& context,
+                                            const BuiltinRuntimeOptions& options) const override {
+        const compiler::PlanPinContract* input = nullptr;
+        auto status = require_input(node, "artifact", input);
+        if (!status.ok) return status;
+        DataPayload payload;
+        status = read_input_payload(context, node, "artifact", options, payload);
+        if (!status.ok) return status;
+
+        nlohmann::json parsed = nlohmann::json::parse(payload_text(payload), nullptr, false);
+        nlohmann::json summary = {
+            {"kind", "save_artifact"},
+            {"bytes", payload.size()},
+            {"input_schema", input->schema_id},
+            {"artifact_descriptor", parsed.is_object() && parsed.contains("artifact")},
+        };
+        const auto path_it = options.save_paths.find(node.node_id);
+        if (path_it != options.save_paths.end()) {
+            status = write_file_payload(node, "artifact", path_it->second, payload, options);
+            if (!status.ok) return status;
+            summary["path"] = path_it->second.generic_string();
+        }
+        return write_output(context, node, "summary", options, payload_bytes(summary.dump()));
+    }
+
+private:
+    BuiltinNodeDescriptor descriptor_;
+};
+
+class PlotPreviewSinkNode final : public BuiltinNode {
+public:
+    PlotPreviewSinkNode()
+        : descriptor_(make_descriptor(kSinkPlotPreviewId, "Plot Preview", {"data"}, {"summary"})) {}
+
+    [[nodiscard]] const BuiltinNodeDescriptor& descriptor() const noexcept override {
+        return descriptor_;
+    }
+
+    [[nodiscard]] BuiltinNodeResult execute(const compiler::PlanNode& node,
+                                            runtime::RunContext& context,
+                                            const BuiltinRuntimeOptions& options) const override {
+        const compiler::PlanPinContract* input = nullptr;
+        auto status = require_input(node, "data", input);
+        if (!status.ok) return status;
+        DataPayload payload;
+        status = read_input_payload(context, node, "data", options, payload);
+        if (!status.ok) return status;
+        auto parsed = nlohmann::json::parse(payload_text(payload), nullptr, false);
+        nlohmann::json summary = {
+            {"kind", "plot_preview"},
+            {"bytes", payload.size()},
+            {"input_schema", input->schema_id},
+            {"json_type", parsed.is_discarded() ? "binary" : parsed.type_name()},
+        };
+        if (parsed.is_object()) {
+            summary["field_count"] = parsed.size();
+        } else if (parsed.is_array()) {
+            summary["item_count"] = parsed.size();
+        }
+        return write_output(context, node, "summary", options, payload_bytes(summary.dump()));
+    }
+
+private:
+    BuiltinNodeDescriptor descriptor_;
+};
+
 }  // namespace
 
 BuiltinNodeResult BuiltinNodeResult::success() noexcept {
@@ -962,6 +1318,16 @@ BuiltinNodeRegistry make_default_builtin_node_registry() {
     add(std::make_shared<UnitConvertNode>());
     add(std::make_shared<DataLoadNode>());
     add(std::make_shared<DataSaveNode>());
+    add(std::make_shared<ValueControlNode>(kValueNumberId, "Number", ValueControlKind::kNumber));
+    add(std::make_shared<ValueControlNode>(kValueStringId, "String", ValueControlKind::kString));
+    add(std::make_shared<ValueControlNode>(kValueBoolId, "Bool", ValueControlKind::kBool));
+    add(std::make_shared<ValueControlNode>(kValueEnumId, "Enum", ValueControlKind::kEnum));
+    add(std::make_shared<ValueControlNode>(kValueJsonId, "JSON", ValueControlKind::kJson));
+    add(std::make_shared<ValueControlNode>(kValueArrayId, "Array", ValueControlKind::kArray));
+    add(std::make_shared<ValueControlNode>(kValueFilePathId, "File Path", ValueControlKind::kFilePath));
+    add(std::make_shared<SaveJsonSinkNode>());
+    add(std::make_shared<SaveArtifactSinkNode>());
+    add(std::make_shared<PlotPreviewSinkNode>());
     return registry;
 }
 
@@ -1009,6 +1375,28 @@ plugin::PluginManifest builtin_plugin_manifest() {
                       core::DomainRole::kControl,
                       {kSchemaData, kSchemaParameters, kSchemaUnitValue},
                       {}),
+        node_manifest(kValueNumberId, "Number", core::DomainRole::kDataSource, {}, {kSchemaValue}),
+        node_manifest(kValueStringId, "String", core::DomainRole::kDataSource, {}, {kSchemaValue}),
+        node_manifest(kValueBoolId, "Bool", core::DomainRole::kDataSource, {}, {kSchemaValue}),
+        node_manifest(kValueEnumId, "Enum", core::DomainRole::kDataSource, {}, {kSchemaValue}),
+        node_manifest(kValueJsonId, "JSON", core::DomainRole::kDataSource, {}, {kSchemaValue}),
+        node_manifest(kValueArrayId, "Array", core::DomainRole::kDataSource, {}, {kSchemaValue}),
+        node_manifest(kValueFilePathId, "File Path", core::DomainRole::kDataSource, {}, {kSchemaValue}),
+        node_manifest(kSinkSaveJsonId,
+                      "Save JSON",
+                      core::DomainRole::kControl,
+                      {kSchemaValue, kSchemaData, kSchemaParameters, kSchemaUnitValue},
+                      {kSchemaSinkSummary}),
+        node_manifest(kSinkSaveArtifactId,
+                      "Save Artifact",
+                      core::DomainRole::kControl,
+                      {kSchemaValue, kSchemaData, kSchemaParameters, kSchemaUnitValue},
+                      {kSchemaSinkSummary}),
+        node_manifest(kSinkPlotPreviewId,
+                      "Plot Preview",
+                      core::DomainRole::kControl,
+                      {kSchemaValue, kSchemaData, kSchemaParameters, kSchemaUnitValue},
+                      {kSchemaSinkSummary}),
     };
     return manifest;
 }
@@ -1041,7 +1429,18 @@ std::vector<schema::Schema> builtin_schemas() {
         field("unit", schema::FieldType::kString, true),
     };
 
-    return {value, parameters, data, unit_value};
+    schema::Schema sink_summary;
+    sink_summary.name = kSchemaSinkSummary;
+    sink_summary.version = 1;
+    sink_summary.description = "Summary emitted by builtin sink and preview nodes.";
+    sink_summary.fields = {
+        field("kind", schema::FieldType::kString, true),
+        field("path", schema::FieldType::kString, false),
+        field("bytes", schema::FieldType::kInt64, false),
+        field("input_schema", schema::FieldType::kString, false),
+    };
+
+    return {value, parameters, data, unit_value, sink_summary};
 }
 
 std::vector<types::PinType> builtin_pin_types() {
@@ -1049,6 +1448,7 @@ std::vector<types::PinType> builtin_pin_types() {
         pin_type(kTypeValue, kSchemaValue),
         pin_type(kTypeParameters, kSchemaParameters),
         pin_type(kTypeData, kSchemaData),
+        pin_type(kTypeSinkSummary, kSchemaSinkSummary),
         pin_type(kTypeUnitM, kSchemaUnitValue, "m"),
         pin_type(kTypeUnitKm, kSchemaUnitValue, "km"),
         pin_type(kTypeUnitS, kSchemaUnitValue, "s"),

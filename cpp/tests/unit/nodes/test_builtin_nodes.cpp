@@ -286,8 +286,14 @@ private:
 TEST_CASE("BuiltinNodeRegistry exposes validated builtin contracts", "[unit][nodes]") {
     auto registry = nodes::make_default_builtin_node_registry();
     const auto descriptors = registry.descriptors();
-    REQUIRE(descriptors.size() == 6);
+    REQUIRE(descriptors.size() == 16);
     REQUIRE(registry.find_node("Builtin.Constant") != nullptr);
+    REQUIRE(registry.find_node("Builtin.Value.Number") != nullptr);
+    REQUIRE(registry.find_node("Builtin.Value.Enum") != nullptr);
+    REQUIRE(registry.find_node("Builtin.Value.Json") != nullptr);
+    REQUIRE(registry.find_node("Builtin.Sink.SaveJson") != nullptr);
+    REQUIRE(registry.find_node("Builtin.Sink.SaveArtifact") != nullptr);
+    REQUIRE(registry.find_node("Builtin.Sink.PlotPreview") != nullptr);
     REQUIRE(registry.find_node("Builtin.ParameterMerge") != nullptr);
     REQUIRE(registry.find_node("Builtin.ParameterMap") != nullptr);
     REQUIRE(registry.find_node("Builtin.UnitConvert") != nullptr);
@@ -335,6 +341,7 @@ TEST_CASE("BuiltinNodeRegistry exposes validated builtin contracts", "[unit][nod
     REQUIRE(has_schema("BuiltinParameters"));
     REQUIRE(has_schema("BuiltinData"));
     REQUIRE(has_schema("BuiltinUnitValue"));
+    REQUIRE(has_schema("BuiltinSinkSummary"));
     REQUIRE(std::any_of(schemas.begin(), schemas.end(), [](const schema::Schema& candidate) {
         return candidate.name == "BuiltinUnitValue" &&
                candidate.find_field("value") != nullptr &&
@@ -345,6 +352,9 @@ TEST_CASE("BuiltinNodeRegistry exposes validated builtin contracts", "[unit][nod
     const auto pin_types = nodes::builtin_pin_types();
     REQUIRE(std::any_of(pin_types.begin(), pin_types.end(), [](const types::PinType& candidate) {
         return candidate.id == "builtin.data" && candidate.schema_id == "BuiltinData";
+    }));
+    REQUIRE(std::any_of(pin_types.begin(), pin_types.end(), [](const types::PinType& candidate) {
+        return candidate.id == "builtin.sink_summary" && candidate.schema_id == "BuiltinSinkSummary";
     }));
     REQUIRE(std::any_of(pin_types.begin(), pin_types.end(), [](const types::PinType& candidate) {
         return candidate.id == "builtin.unit_value.km" &&
@@ -496,6 +506,135 @@ TEST_CASE("Constant fails with a diagnostic when payload is not configured", "[u
     const auto diagnostics = context.diagnostic_sink().collect_all();
     REQUIRE(result.failed == 1);
     REQUIRE(has_code(diagnostics, "OO-NODES-CONSTANT-001"));
+}
+
+TEST_CASE("Value control nodes emit typed value payloads and reject invalid enum values",
+          "[unit][nodes][value_control]") {
+    blueprint::Graph graph;
+    graph.id = "builtin_value_controls";
+    auto number = graph_node("freq", "Builtin.Value.Number");
+    number.outputs.push_back(output_pin("value", "BuiltinValue", "builtin.value"));
+    auto enum_node = graph_node("run_type", "Builtin.Value.Enum");
+    enum_node.outputs.push_back(output_pin("value", "BuiltinValue", "builtin.value"));
+    auto array = graph_node("ranges", "Builtin.Value.Array");
+    array.outputs.push_back(output_pin("value", "BuiltinValue", "builtin.value"));
+    graph.nodes = {number, enum_node, array};
+
+    auto plan = compile_or_fail(graph);
+    nodes::BuiltinRuntimeOptions options;
+    options.constant_payloads["freq"] = bytes(R"({"value":50.0})");
+    options.constant_payloads["run_type"] = bytes(R"({"value":"Ray","options":["Ray","CoherentTL"]})");
+    options.constant_payloads["ranges"] = bytes(R"({"value":[100.0,200.0]})");
+
+    runtime::RunContext context("run_value_controls", "value controls");
+    auto result = execute_or_collect(plan, options, context);
+    INFO(diagnostics_text(context.diagnostic_sink().collect_all()));
+    REQUIRE(result.all_succeeded);
+
+    auto freq = nlohmann::json::parse(text(context.get_data("freq", "value", "BuiltinValue", "builtin.value")));
+    REQUIRE(freq["value"].get<double>() == Catch::Approx(50.0));
+    auto run_type = nlohmann::json::parse(text(context.get_data("run_type", "value", "BuiltinValue", "builtin.value")));
+    REQUIRE(run_type["value"].get<std::string>() == "Ray");
+
+    options.constant_payloads["run_type"] = bytes(R"({"value":"Bad","options":["Ray","CoherentTL"]})");
+    runtime::RunContext failure_context("run_value_control_bad_enum", "bad enum");
+    result = execute_or_collect(plan, options, failure_context);
+    const auto diagnostics = failure_context.diagnostic_sink().collect_all();
+    REQUIRE(result.failed == 1);
+    REQUIRE(has_code(diagnostics, "OO-NODES-VALUE-007"));
+}
+
+TEST_CASE("Sink nodes save JSON and emit summary payloads", "[unit][nodes][sink]") {
+    TempDir temp;
+    const auto output_path = temp.root / "sink.json";
+    blueprint::Graph graph;
+    graph.id = "builtin_sink_save_json";
+
+    auto source = graph_node("source", "Builtin.Value.Json");
+    source.outputs.push_back(output_pin("value", "BuiltinValue", "builtin.value"));
+    auto save = graph_node("save", "Builtin.Sink.SaveJson");
+    save.inputs.push_back(input_pin("data", "BuiltinValue", "builtin.value"));
+    save.outputs.push_back(output_pin("summary", "BuiltinSinkSummary", "builtin.sink_summary"));
+
+    graph.nodes = {source, save};
+    graph.edges = {edge("e_source_save", "source", "value", "save", "data")};
+
+    auto plan = compile_or_fail(graph);
+    nodes::BuiltinRuntimeOptions options;
+    options.constant_payloads["source"] = bytes(R"({"value":{"samples":[1,2,3]}})");
+    options.save_paths["save"] = output_path;
+
+    runtime::RunContext context("run_sink_save_json", "sink save json");
+    const auto result = execute_or_collect(plan, options, context);
+    INFO(diagnostics_text(context.diagnostic_sink().collect_all()));
+    REQUIRE(result.all_succeeded);
+
+    const auto saved = nlohmann::json::parse(file_text(output_path));
+    REQUIRE(saved["value"]["samples"].size() == 3);
+    const auto summary = nlohmann::json::parse(
+        text(context.get_data("save", "summary", "BuiltinSinkSummary", "builtin.sink_summary")));
+    REQUIRE(summary["kind"].get<std::string>() == "save_json");
+    REQUIRE(summary["path"].get<std::string>().find("sink.json") != std::string::npos);
+}
+
+TEST_CASE("Value control field socket drives plugin payload field through declarative mapping",
+          "[unit][nodes][field_binding]") {
+    blueprint::Graph graph;
+    graph.id = "builtin_value_to_plugin_field";
+
+    auto freq = graph_node("freq", "Builtin.Value.Number");
+    freq.outputs.push_back(output_pin("value", "BuiltinValue", "builtin.value"));
+
+    auto consumer = graph_node("consumer", "PayloadConsumer");
+    consumer.plugin_id = "example.consumer";
+    consumer.inputs.push_back(input_pin("in", "vendor.consumer.v1", "m13.consumer"));
+    consumer.outputs.push_back(output_pin("out", "vendor.consumer.output.v1", "m13.consumer.output"));
+
+    auto e = edge("e_freq_consumer", "freq", "value", "consumer", "in");
+    contracts::FieldBinding binding;
+    binding.target_field = "bellhop_payload.freq";
+    binding.source = contracts::BindingSource::upstream_field("freq", "value");
+    e.field_bindings.push_back(std::move(binding));
+
+    graph.nodes = {freq, consumer};
+    graph.edges = {e};
+
+    compiler::GraphCompiler compiler(nodes::builtin_type_registry());
+    compiler::CompileOptions compile_options;
+    compile_options.require_registered_pin_types = false;
+    compile_options.enforce_domain_order = false;
+    compile_options.require_external_input_adapters = false;
+    compile_options.enforce_streaming_contracts = false;
+    auto compiled = compiler.compile(graph, compile_options);
+    INFO(diagnostics_text(compiled.diagnostics));
+    REQUIRE(compiled.ok());
+    REQUIRE(compiled.plan.has_value());
+    REQUIRE(compiled.plan->edges[0].connection.resolution ==
+            compiler::PlanConnectionResolution::kDeclarativeMapping);
+
+    nodes::BuiltinRuntimeOptions options;
+    options.constant_payloads["freq"] = bytes(R"({"value":75.0})");
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(nodes::install_builtin_node_executors(registry, options).ok());
+    nlohmann::json consumer_input;
+    REQUIRE(registry.register_executor("PayloadConsumer", [&](const compiler::PlanNode& node,
+                                                              runtime::RunContext& context) {
+        const auto payload = context.get_data(node.node_id, "in", "vendor.consumer.v1", "m13.consumer");
+        consumer_input = nlohmann::json::parse(text(payload));
+        context.put_data(node.node_id,
+                         "out",
+                         "vendor.consumer.output.v1",
+                         "m13.consumer.output",
+                         bytes(R"({"ok":true})"));
+    }));
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext context("run_value_field_binding", "value field binding");
+    const auto result = executor.execute(*compiled.plan, context);
+    INFO(diagnostics_text(context.diagnostic_sink().collect_all()));
+    REQUIRE(result.all_succeeded);
+    REQUIRE(consumer_input["bellhop_payload"]["freq"].get<double>() == Catch::Approx(75.0));
 }
 
 TEST_CASE("ParameterMerge merges objects and rejects duplicate keys by default", "[unit][nodes]") {

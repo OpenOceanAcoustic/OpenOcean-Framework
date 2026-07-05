@@ -2,6 +2,7 @@
 
 #include "openocean/process/process_pool.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
+#include "openocean/nodes/builtin_nodes.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
@@ -170,6 +171,12 @@ using Json = nlohmann::ordered_json;
     const auto text = parsed.dump();
     return Result<runtime::RunContext::DataPayload>::Ok(
         runtime::RunContext::DataPayload(text.begin(), text.end()));
+}
+
+[[nodiscard]] Json payload_to_json(const runtime::RunContext::DataPayload& payload) {
+    const auto text = std::string(payload.begin(), payload.end());
+    auto parsed = Json::parse(text, nullptr, false);
+    return parsed.is_discarded() ? Json::object() : parsed;
 }
 
 [[nodiscard]] api::RunnerResult invalid_runner_result(std::string message,
@@ -373,6 +380,42 @@ struct OpenOceanEngine::Impl {
                                          artifact::SharedArtifactStore& artifact_store,
                                          process::ProcessPoolManager& pool,
                                          runtime::NodeExecutorRegistry& executors) const {
+        nodes::BuiltinRuntimeOptions builtin_options;
+        builtin_options.allow_output_overwrite = false;
+        builtin_options.max_payload_bytes = 64U * 1024U * 1024U;
+        const auto artifact_root = config.workspace_root / "artifacts" / run_id;
+        auto artifact_dir = ensure_directory(artifact_root, "workspace.artifacts");
+        if (!artifact_dir.ok()) return artifact_dir;
+
+        for (const auto& node : graph.nodes) {
+            if (node.manifest_node_id.rfind("Builtin.Value.", 0) == 0 ||
+                node.manifest_node_id == "Builtin.Constant") {
+                if (auto it = payloads.find(node.id); it != payloads.end()) {
+                    builtin_options.constant_payloads.emplace(node.id, it->second);
+                }
+            }
+            if (node.manifest_node_id.rfind("Builtin.Sink.", 0) == 0) {
+                std::filesystem::path sink_path;
+                if (auto it = payloads.find(node.id); it != payloads.end()) {
+                    auto payload = payload_to_json(it->second);
+                    if (payload.is_object() && payload.contains("path") && payload["path"].is_string()) {
+                        sink_path = payload["path"].get<std::string>();
+                    }
+                }
+                if (sink_path.empty()) {
+                    const auto extension = node.manifest_node_id == "Builtin.Sink.PlotPreview"
+                        ? ".preview.json"
+                        : ".json";
+                    sink_path = artifact_root / (node.id + extension);
+                } else if (sink_path.is_relative()) {
+                    sink_path = artifact_root / sink_path;
+                }
+                builtin_options.save_paths.emplace(node.id, std::move(sink_path));
+            }
+        }
+        auto builtin_install = nodes::install_builtin_node_executors(executors, std::move(builtin_options));
+        if (!builtin_install.ok()) return builtin_install;
+
         process::ProtocolWorkerRuntimeOptions runtime_options;
         runtime_options.pool_manager = &pool;
         runtime_options.require_cache_identity = true;
@@ -380,6 +423,7 @@ struct OpenOceanEngine::Impl {
         std::set<std::pair<std::string, std::string>> resolved_plugins;
         for (const auto& node : graph.nodes) {
             if (node.plugin_id.empty()) continue;
+            if (node.plugin_id == "openocean.builtin") continue;
 
             plugin::RuntimeResolveOptions options;
             options.plugin_store_root = config.plugin_store_root;

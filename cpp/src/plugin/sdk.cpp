@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -363,14 +364,96 @@ void add_error(contracts::ContractValidationResult& result,
     j["shape"] = field.shape;
     j["semantic_tags"] = field.semantic_tags;
     j["description"] = field.description;
+    j["editor"] = OrderedJson{
+        {"display_order", field.display_order},
+        {"display_name", field.display_name.empty() ? field.id : field.display_name},
+        {"group", field.group},
+        {"visibility", field.visibility.empty() ? "normal" : field.visibility},
+        {"widget", field.widget},
+        {"connectable", field.connectable},
+    };
     return j;
+}
+
+[[nodiscard]] bool is_python_keyword(std::string_view value) noexcept {
+    static constexpr std::string_view keywords[] = {
+        "False", "None", "True", "and", "as", "assert", "async", "await",
+        "break", "class", "continue", "def", "del", "elif", "else", "except",
+        "finally", "for", "from", "global", "if", "import", "in", "is",
+        "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try",
+        "while", "with", "yield",
+    };
+    return std::find(std::begin(keywords), std::end(keywords), value) != std::end(keywords);
+}
+
+[[nodiscard]] std::string python_identifier_for(std::string_view field_id) {
+    std::string out;
+    out.reserve(field_id.size());
+    for (char ch : field_id) {
+        const auto uch = static_cast<unsigned char>(ch);
+        if (std::isalnum(uch) || ch == '_') {
+            out.push_back(ch);
+        } else {
+            out.push_back('_');
+        }
+    }
+    if (out.empty() || std::isdigit(static_cast<unsigned char>(out.front()))) {
+        out.insert(out.begin(), '_');
+    }
+    if (is_python_keyword(out)) out += "_";
+    return out;
+}
+
+[[nodiscard]] std::string python_literal_from_json(const OrderedJson& value) {
+    if (value.is_null()) return "None";
+    if (value.is_boolean()) return value.get<bool>() ? "True" : "False";
+    if (value.is_string()) return OrderedJson(value.get<std::string>()).dump();
+    if (value.is_number()) return value.dump();
+    if (value.is_array()) {
+        std::string out = "[";
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            if (i != 0U) out += ", ";
+            out += python_literal_from_json(value.at(i));
+        }
+        out += "]";
+        return out;
+    }
+    if (value.is_object()) {
+        std::string out = "{";
+        bool first = true;
+        for (const auto& [key, item] : value.items()) {
+            if (!first) out += ", ";
+            first = false;
+            out += OrderedJson(key).dump();
+            out += ": ";
+            out += python_literal_from_json(item);
+        }
+        out += "}";
+        return out;
+    }
+    return "None";
+}
+
+[[nodiscard]] bool python_default_literal(const EditorFieldSpec& field, std::string& out) {
+    if (field.default_value.empty()) return false;
+    auto parsed = OrderedJson::parse(field.default_value, nullptr, false);
+    if (!parsed.is_discarded()) {
+        out = python_literal_from_json(parsed);
+        return true;
+    }
+    if (field.type == contracts::PayloadValueType::kString) {
+        out = OrderedJson(field.default_value).dump();
+        return true;
+    }
+    return false;
 }
 
 [[nodiscard]] std::string pydantic_class_source(const EditorPayloadSpec& payload,
                                                 const std::string& class_name) {
     std::string source;
-    source += "from pydantic import BaseModel, Field\n\n";
+    source += "from pydantic import BaseModel, ConfigDict, Field\n\n";
     source += "class " + class_name + "(BaseModel):\n";
+    source += "    model_config = ConfigDict(populate_by_name=True)\n";
     const auto fields = stable_fields(payload);
     if (fields.empty()) {
         source += "    pass\n";
@@ -378,17 +461,18 @@ void add_error(contracts::ContractValidationResult& result,
     }
     for (const auto& field : fields) {
         const auto type = python_type_for(field.type);
-        source += "    " + field.id + ": " + type;
+        const auto identifier = python_identifier_for(field.id);
+        source += "    " + identifier + ": " + type;
         if (!field.required) source += " | None";
         source += " = Field(";
         if (field.required) {
             source += "...";
-        } else if (!field.default_value.empty()) {
-            source += "default=" + field.default_value;
+        } else if (std::string default_literal; python_default_literal(field, default_literal)) {
+            source += "default=" + default_literal;
         } else {
             source += "default=None";
         }
-        source += ", description=\"" + field.description + "\")\n";
+        source += ", alias=\"" + field.id + "\", description=\"" + field.description + "\")\n";
     }
     return source;
 }
@@ -503,13 +587,171 @@ void add_error(contracts::ContractValidationResult& result,
 }
 
 [[nodiscard]] EditorPayloadSpec bellhop_request_payload() {
-    EditorFieldSpec payload;
-    payload.id = "bellhop_payload";
-    payload.display_name = "Bellhop Payload";
-    payload.type = contracts::PayloadValueType::kJson;
-    payload.required = true;
-    payload.description = "Bellhop2DInputView JSON payload owned by the Bellhop plugin.";
-    payload.display_order = 1;
+    auto field = [](std::string id,
+                    std::string display_name,
+                    contracts::PayloadValueType type,
+                    std::string default_value,
+                    std::string group,
+                    std::string visibility,
+                    std::string widget,
+                    std::size_t order,
+                    std::string description = {}) {
+        EditorFieldSpec spec;
+        spec.id = std::move(id);
+        spec.display_name = std::move(display_name);
+        spec.type = type;
+        spec.required = false;
+        spec.default_value = std::move(default_value);
+        spec.description = std::move(description);
+        spec.display_order = order;
+        spec.group = std::move(group);
+        spec.visibility = std::move(visibility);
+        spec.widget = std::move(widget);
+        spec.connectable = true;
+        return spec;
+    };
+
+    auto payload = SdkPayloadBuilder("openocean.bellhop2d.run_request.v1", "1")
+        .description("Bellhop process worker request. Physical fields remain Bellhop-owned.")
+        .field(field("bellhop_payload.NumThreads",
+                     "Num Threads",
+                     contracts::PayloadValueType::kInt64,
+                     "1",
+                     "Runtime",
+                     "primary",
+                     "number",
+                     1,
+                     "Bellhop worker thread count."))
+        .field(field("bellhop_payload.freq",
+                     "Frequency Hz",
+                     contracts::PayloadValueType::kFloat64,
+                     "50.0",
+                     "Source",
+                     "primary",
+                     "number",
+                     2,
+                     "Acoustic frequency in Hz."))
+        .field(field("bellhop_payload.RunType",
+                     "Run Type",
+                     contracts::PayloadValueType::kString,
+                     "\"Ray\"",
+                     "Runtime",
+                     "primary",
+                     "select",
+                     3,
+                     "Bellhop run type."))
+        .field(field("bellhop_payload.Title",
+                     "Title",
+                     contracts::PayloadValueType::kString,
+                     "\"OpenOcean Bellhop 2D SDK smoke\"",
+                     "Runtime",
+                     "normal",
+                     "text",
+                     4))
+        .field(field("bellhop_payload.is_Velocity",
+                     "Velocity Output",
+                     contracts::PayloadValueType::kBool,
+                     "false",
+                     "Output",
+                     "normal",
+                     "checkbox",
+                     5))
+        .field(field("bellhop_payload.Box_r",
+                     "Box Range",
+                     contracts::PayloadValueType::kFloat64,
+                     "1000.0",
+                     "Grid",
+                     "primary",
+                     "number",
+                     6))
+        .field(field("bellhop_payload.Box_z",
+                     "Box Depth",
+                     contracts::PayloadValueType::kFloat64,
+                     "200.0",
+                     "Grid",
+                     "primary",
+                     "number",
+                     7))
+        .field(field("bellhop_payload.deltas",
+                     "Grid Step",
+                     contracts::PayloadValueType::kFloat64,
+                     "10.0",
+                     "Grid",
+                     "normal",
+                     "number",
+                     8))
+        .field(field("bellhop_payload.Beam",
+                     "Beam",
+                     contracts::PayloadValueType::kJson,
+                     R"({"beamType":"Gaussian","beamWidth":"Cart","curvatureType":"Zero","beamShift":"None","gridType":"Rectilinear","sourceType":"Point","nimage":1,"iBeamWindow":4,"component":"P","epsMultiplier":1.0,"rLoop":1.0,"tolerance":1.0e-5})",
+                     "Beam",
+                     "advanced",
+                     "object",
+                     9))
+        .field(field("bellhop_payload.Pos.recvRange",
+                     "Receiver Range",
+                     contracts::PayloadValueType::kJson,
+                     R"({"isLinspace":true,"start":0.0,"end":1000.0,"count":4,"countKey":"NRr","values":[]})",
+                     "Position",
+                     "primary",
+                     "object",
+                     10))
+        .field(field("bellhop_payload.Pos.recvDepth",
+                     "Receiver Depth",
+                     contracts::PayloadValueType::kJson,
+                     R"({"isLinspace":false,"start":0.0,"end":0.0,"count":0,"countKey":"NRz","values":[50.0]})",
+                     "Position",
+                     "primary",
+                     "object",
+                     11))
+        .field(field("bellhop_payload.Pos.srcDepth",
+                     "Source Depth",
+                     contracts::PayloadValueType::kJson,
+                     R"({"isLinspace":false,"start":0.0,"end":0.0,"count":0,"countKey":"NSz","values":[20.0]})",
+                     "Position",
+                     "primary",
+                     "object",
+                     12))
+        .field(field("bellhop_payload.Angles",
+                     "Angles",
+                     contracts::PayloadValueType::kJson,
+                     R"({"isLinspace":true,"start":-10.0,"end":10.0,"numRays":5,"values":[]})",
+                     "Angles",
+                     "primary",
+                     "object",
+                     13))
+        .field(field("bellhop_payload.SSP",
+                     "Sound Speed Profile",
+                     contracts::PayloadValueType::kJson,
+                     R"({"Dim1":{"z":[0.0,200.0],"c":[1500.0,1500.0]},"Dim2":{"C2D":[],"Distance":[]},"AttnUnit":"dB/lambda","interpType":"cLinear","Thorp":false})",
+                     "Environment",
+                     "primary",
+                     "object",
+                     14))
+        .field(field("bellhop_payload.Boundary",
+                     "Boundary",
+                     contracts::PayloadValueType::kJson,
+                     R"({"Surface":{"type":"vacuum","InputType":"None"},"Bottom":{"type":"halfspace","InputType":"None","halfspace":{"Depth":300.0,"AlphaR":1600.0,"AlphaI":0.8,"BetaR":0.0,"BetaI":0.0,"Density":1.8}}})",
+                     "Environment",
+                     "advanced",
+                     "object",
+                     15))
+        .field(field("bellhop_payload.ReflCoef",
+                     "Reflection Coefficients",
+                     contracts::PayloadValueType::kJson,
+                     R"({"Surface":[],"Bottom":[]})",
+                     "Environment",
+                     "advanced",
+                     "object",
+                     16))
+        .field(field("bellhop_payload.SBP",
+                     "Source Beam Pattern",
+                     contracts::PayloadValueType::kJson,
+                     R"({"pat":[],"theta":[]})",
+                     "Source",
+                     "advanced",
+                     "object",
+                     17));
 
     EditorFieldSpec max_bytes;
     max_bytes.id = "max_artifact_bytes";
@@ -518,7 +760,10 @@ void add_error(contracts::ContractValidationResult& result,
     max_bytes.required = false;
     max_bytes.default_value = "268435456";
     max_bytes.description = "Maximum native Bellhop output bytes accepted for one shared artifact.";
-    max_bytes.display_order = 2;
+    max_bytes.display_order = 18;
+    max_bytes.group = "Runtime";
+    max_bytes.visibility = "normal";
+    max_bytes.widget = "number";
 
     EditorFieldSpec keep_files;
     keep_files.id = "keep_materialized_files";
@@ -527,11 +772,12 @@ void add_error(contracts::ContractValidationResult& result,
     keep_files.required = false;
     keep_files.default_value = "false";
     keep_files.description = "Keep temporary .shd/.ray/.arr files for manual debugging.";
-    keep_files.display_order = 3;
+    keep_files.display_order = 19;
+    keep_files.group = "Runtime";
+    keep_files.visibility = "normal";
+    keep_files.widget = "checkbox";
 
-    return SdkPayloadBuilder("openocean.bellhop2d.run_request.v1", "1")
-        .description("Bellhop process worker request. Physical fields remain Bellhop-owned.")
-        .field(std::move(payload))
+    return payload
         .field(std::move(max_bytes))
         .field(std::move(keep_files))
         .build();
@@ -545,6 +791,9 @@ void add_error(contracts::ContractValidationResult& result,
     summary.required = true;
     summary.description = "Run metadata, grid summary, and Bellhop output counters.";
     summary.display_order = 1;
+    summary.group = "Result";
+    summary.visibility = "primary";
+    summary.widget = "json";
 
     EditorFieldSpec artifacts;
     artifacts.id = "artifacts";
@@ -553,6 +802,9 @@ void add_error(contracts::ContractValidationResult& result,
     artifacts.required = true;
     artifacts.description = "Framework-owned shared artifact descriptors for native Bellhop outputs.";
     artifacts.display_order = 2;
+    artifacts.group = "Artifacts";
+    artifacts.visibility = "primary";
+    artifacts.widget = "json";
 
     return SdkPayloadBuilder("openocean.bellhop2d.run_result.v1", "1")
         .description("Bellhop process worker result with framework-owned artifact descriptors.")

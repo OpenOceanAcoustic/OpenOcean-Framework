@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -29,3 +31,22 @@ class PluginInstallResponse(BaseModel):
     abi_version: str = Field(default="", description="Plugin ABI version.")
     install_root: str = Field(default="", description="Install root.")
     generation: int = Field(default=0, description="Registry generation after install.")
+
+
+class PluginInterfaceResponse(BaseModel):
+    schema_id: str = Field(description="Payload schema id.")
+    schema_version: str = Field(default="", description="Payload schema version.")
+    interface_hash: str = Field(default="", description="Stable interface hash.")
+    path: str = Field(default="", description="Interface metadata path relative to install root.")
+    interface_json: dict[str, Any] = Field(default_factory=dict, description="Stable ABI interface metadata.")
+    editor_payload: dict[str, Any] = Field(default_factory=dict, description="Editor-facing payload field metadata.")
+
+
+class PluginInspectResponse(BaseModel):
+    ok: bool = Field(description="True when plugin metadata was read.")
+    plugin_id: str = Field(description="Installed plugin id.")
+    plugin_version: str = Field(description="Installed plugin version.")
+    install_root: str = Field(description="Plugin install root.")
+    package_json: dict[str, Any] = Field(description="Installed package metadata.")
+    manifest_json: dict[str, Any] = Field(description="Plugin manifest metadata.")
+    interfaces: list[PluginInterfaceResponse] = Field(description="Payload interfaces exposed by this plugin.")

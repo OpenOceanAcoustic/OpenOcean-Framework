@@ -24,6 +24,10 @@ struct EditorFieldSpec {
     std::vector<std::string> semantic_tags;
     std::string description;
     std::size_t display_order = 0;
+    std::string group;
+    std::string visibility = "normal";
+    std::string widget;
+    bool connectable = true;
 };
 
 struct EditorPayloadSpec {

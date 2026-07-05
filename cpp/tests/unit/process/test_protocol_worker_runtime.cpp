@@ -158,6 +158,49 @@ compiler::ExecutionPlan protocol_plan(const ProtocolWorkerRuntimeSpec& spec,
     return plan;
 }
 
+compiler::ExecutionPlan protocol_direct_input_plan(const ProtocolWorkerRuntimeSpec& spec) {
+    auto plan = protocol_plan(spec);
+
+    compiler::PlanPinContract input;
+    input.pin_id = spec.input_pin_id;
+    input.schema_id = "ProtocolJson";
+    input.contract_version = 1;
+    input.type_id = "protocol.json";
+    plan.nodes.front().inputs.push_back(input);
+
+    compiler::PlanPinContract output;
+    output.pin_id = "out";
+    output.schema_id = "ProtocolJson";
+    output.contract_version = 1;
+    output.type_id = "protocol.json";
+
+    compiler::PlanNode producer;
+    producer.node_id = "producer";
+    producer.manifest_node_id = "MockJsonProducer";
+    producer.plugin_id = "example.protocol.producer";
+    producer.contract_version = 1;
+    producer.outputs.push_back(std::move(output));
+
+    compiler::PlanEdge edge;
+    edge.edge_id = "e_payload";
+    edge.from_node_id = "producer";
+    edge.from_pin_id = "out";
+    edge.to_node_id = "worker";
+    edge.to_pin_id = spec.input_pin_id;
+    edge.schema_id = "ProtocolJson";
+    edge.contract_version = 1;
+    edge.from_type_id = "protocol.json";
+    edge.to_type_id = "protocol.json";
+    edge.connection.resolution = compiler::PlanConnectionResolution::kDirectBinding;
+    edge.connection.upstream_schema_id = "ProtocolJson";
+    edge.connection.downstream_schema_id = "ProtocolJson";
+
+    plan.nodes.insert(plan.nodes.begin(), std::move(producer));
+    plan.edges.push_back(std::move(edge));
+    plan.topological_order = {"producer", "worker"};
+    return plan;
+}
+
 std::string attr_or(const provenance::NodeExecutionRecord& node,
                     const std::string& key) {
     const auto it = node.attributes.find(key);
@@ -345,6 +388,45 @@ TEST_CASE("Protocol worker executor records pool facts in RunSnapshot",
     const auto* second_node = find_node(second_snapshot.value(), "worker");
     REQUIRE(second_node != nullptr);
     REQUIRE(attr_or(*second_node, "process.worker.reused") == "true");
+}
+
+TEST_CASE("Protocol worker executor overlays materialized inputs on default payload",
+          "[unit][process][protocol_worker][runtime][field-level]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+    ProcessPoolManager pool(test_policy());
+
+    runtime::NodeExecutorRegistry registry;
+    ProtocolWorkerRuntimeOptions options;
+    options.pool_manager = &pool;
+    options.specs_by_node_id.emplace("worker", spec);
+    options.default_input_payload = payload({
+        {"lhs", 8},
+        {"rhs", 99},
+        {"metadata", {{"source", "node-default"}}},
+    });
+    REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
+    REQUIRE(registry.register_executor("MockJsonProducer", [](const compiler::PlanNode& node,
+                                                              runtime::RunContext& context) {
+        context.put_data(node.node_id,
+                         "out",
+                         "ProtocolJson",
+                         "protocol.json",
+                         payload({{"rhs", 3}}));
+    }));
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    auto plan = protocol_direct_input_plan(spec);
+
+    runtime::RunContext context("protocol-run-overlay", "Protocol Worker Field Overlay");
+    const auto result = executor.execute(plan, context);
+
+    REQUIRE(result.all_succeeded);
+    REQUIRE(context.has_data("worker", "output", "ProtocolJson", "protocol.json"));
+    const auto out = context.get_data("worker", "output", "ProtocolJson", "protocol.json");
+    REQUIRE(nlohmann::json::parse(std::string(out.begin(), out.end())).at("result") == 11);
 }
 
 TEST_CASE("Protocol worker executor records Stable ABI envelope facts in RunSnapshot",

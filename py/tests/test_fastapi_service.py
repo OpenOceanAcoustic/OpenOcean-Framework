@@ -21,6 +21,48 @@ def minimal_graph() -> dict:
     }
 
 
+def graph_pin(pin_id: str, direction: str, schema_id: str, type_id: str) -> dict:
+    return {
+        "id": pin_id,
+        "display_name": pin_id,
+        "direction": direction,
+        "kind": "data",
+        "schema_id": schema_id,
+        "contract_version": 1,
+        "type_id": type_id,
+    }
+
+
+def builtin_number_node(node_id: str) -> dict:
+    return {
+        "id": node_id,
+        "manifest_node_id": "Builtin.Value.Number",
+        "display_name": "Number",
+        "plugin_id": "openocean.builtin",
+        "plugin_version": "0.7.0",
+        "abi_version": "m07",
+        "contract_version": 1,
+        "inputs": [],
+        "outputs": [graph_pin("value", "output", "BuiltinValue", "builtin.value")],
+        "metadata": {"position_x": 80, "position_y": 100, "comment": "", "ui": {}},
+    }
+
+
+def builtin_save_json_node(node_id: str) -> dict:
+    return {
+        "id": node_id,
+        "manifest_node_id": "Builtin.Sink.SaveJson",
+        "display_name": "Save JSON",
+        "plugin_id": "openocean.builtin",
+        "plugin_version": "0.7.0",
+        "abi_version": "m07",
+        "contract_version": 1,
+        "inputs": [graph_pin("data", "input", "BuiltinValue", "builtin.value")],
+        "outputs": [graph_pin("summary", "output", "BuiltinSinkSummary", "builtin.sink_summary")],
+        "metadata": {"position_x": 420, "position_y": 100, "comment": "", "ui": {}},
+    }
+
+
 def wait_for_run(client: TestClient, run_id: str, timeout: float = 20.0) -> dict:
     deadline = time() + timeout
     latest: dict = {}
@@ -95,6 +137,92 @@ def test_graph_set_get_patch_validate(client: TestClient) -> None:
     assert "result" in validate.json()
 
 
+def test_builtin_control_socket_sink_run_through_fastapi(
+    client: TestClient,
+    service_config,
+) -> None:
+    assert client.post("/sessions", json={"session_id": "builtin.socket.session"}).status_code == 200
+    set_response = client.put(
+        "/sessions/builtin.socket.session/graph",
+        json={"graph_json": minimal_graph() | {"id": "py.fastapi.builtin.socket"}},
+    )
+    assert set_response.status_code == 200, set_response.text
+
+    patch = client.patch(
+        "/sessions/builtin.socket.session/graph",
+        json={
+            "operations": [
+                {"kind": "add_node", "node": builtin_number_node("freq_control")},
+                {"kind": "add_node", "node": builtin_save_json_node("save_json")},
+                {
+                    "kind": "add_edge",
+                    "edge": {
+                        "id": "edge_freq_to_save",
+                        "from_node_id": "freq_control",
+                        "from_pin_id": "value",
+                        "to_node_id": "save_json",
+                        "to_pin_id": "data",
+                        "kind": "data",
+                        "field_bindings": [
+                            {
+                                "target_field": "value",
+                                "source": {
+                                    "type": "upstream_field",
+                                    "node_id": "freq_control",
+                                    "field_path": "value",
+                                    "value": "",
+                                    "parameter_name": "",
+                                },
+                                "mapping": [],
+                            }
+                        ],
+                    },
+                },
+                {
+                    "kind": "set_node_payload_json",
+                    "node_id": "freq_control",
+                    "payload_json": {"value": 64.0},
+                },
+                {
+                    "kind": "set_node_payload_json",
+                    "node_id": "save_json",
+                    "payload_json": {"path": "fastapi_socket_value.json"},
+                },
+            ]
+        },
+    )
+    assert patch.status_code == 200, patch.text
+
+    validate = client.post("/sessions/builtin.socket.session/graph/validate")
+    assert validate.status_code == 200, validate.text
+    assert validate.json()["ok"] is True
+
+    started = client.post(
+        "/sessions/builtin.socket.session/runs",
+        json={"run_id": "fastapi-builtin-socket-run", "workflow_name": "FastAPI socket control smoke"},
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["lifecycle"] == "running"
+
+    run = wait_for_run(client, "fastapi-builtin-socket-run")
+    assert run["lifecycle"] == "completed", run
+
+    snapshot = client.get("/runs/fastapi-builtin-socket-run/snapshot")
+    assert snapshot.status_code == 200, snapshot.text
+    content = snapshot.json()["content"]
+    assert "Builtin.Value.Number" in content
+    assert "Builtin.Sink.SaveJson" in content
+
+    saved = (
+        service_config.workspace_root
+        / "artifacts"
+        / "fastapi-builtin-socket-run"
+        / "fastapi_socket_value.json"
+    )
+    assert saved.is_file()
+    assert '"value":64.0' in saved.read_text(encoding="utf-8")
+
+
 def test_app_host_missing_is_structured(tmp_path: Path, repo_root: Path) -> None:
     from openocean_service.config import ServiceConfig
     from openocean_service.main import create_app
@@ -124,6 +252,32 @@ def test_plugin_sample_run_snapshot_report(
     plugins = client.get("/plugins")
     assert plugins.status_code == 200
     assert plugins.json()["package_count"] == 1
+
+    inspected = client.get("/plugins/openocean.acoustic.bellhop2d/0.1.0/inspect")
+    assert inspected.status_code == 200, inspected.text
+    inspected_body = inspected.json()
+    assert inspected_body["manifest_json"]["nodes"][0]["id"] == "OpenOcean.Acoustics.Bellhop2D"
+    request_interface = next(
+        item
+        for item in inspected_body["interfaces"]
+        if item["schema_id"] == "openocean.bellhop2d.run_request.v1"
+    )
+    request_fields = request_interface["editor_payload"]["fields"]
+    request_field_ids = [field["id"] for field in request_fields]
+    assert "bellhop_payload.freq" in request_field_ids
+    assert "bellhop_payload.RunType" in request_field_ids
+    assert "bellhop_payload.Pos.recvRange" in request_field_ids
+    freq_field = next(field for field in request_fields if field["id"] == "bellhop_payload.freq")
+    assert freq_field["editor"]["group"] == "Source"
+    assert freq_field["editor"]["visibility"] == "primary"
+    assert freq_field["editor"]["widget"] == "number"
+    assert freq_field["editor"]["connectable"] is True
+    result_interface = next(
+        item
+        for item in inspected_body["interfaces"]
+        if item["schema_id"] == "openocean.bellhop2d.run_result.v1"
+    )
+    assert "artifacts" in [field["id"] for field in result_interface["editor_payload"]["fields"]]
 
     assert client.post("/sessions", json={"session_id": "oob.session"}).status_code == 200
     loaded = client.post(

@@ -87,12 +87,57 @@ blueprint::Node minimal_node(std::string id) {
     return node;
 }
 
+blueprint::Node builtin_value_number_node(std::string id) {
+    blueprint::Node node;
+    node.id = std::move(id);
+    node.manifest_node_id = "Builtin.Value.Number";
+    node.display_name = "Number";
+    node.plugin_id = "openocean.builtin";
+    node.plugin_version = "0.7.0";
+    node.abi_version = "m07";
+    node.outputs.push_back(pin("value", blueprint::PinDirection::kOutput, "BuiltinValue"));
+    node.outputs.back().type_id = "builtin.value";
+    return node;
+}
+
+blueprint::Node builtin_save_json_node(std::string id) {
+    blueprint::Node node;
+    node.id = std::move(id);
+    node.manifest_node_id = "Builtin.Sink.SaveJson";
+    node.display_name = "Save JSON";
+    node.plugin_id = "openocean.builtin";
+    node.plugin_version = "0.7.0";
+    node.abi_version = "m07";
+    node.inputs.push_back(pin("data", blueprint::PinDirection::kInput, "BuiltinValue"));
+    node.inputs.back().type_id = "builtin.value";
+    node.outputs.push_back(pin("summary", blueprint::PinDirection::kOutput, "BuiltinSinkSummary"));
+    node.outputs.back().type_id = "builtin.sink_summary";
+    return node;
+}
+
 blueprint::Graph minimal_graph() {
     blueprint::Graph graph;
     graph.id = "engine.graph";
     graph.metadata.name = "Engine Graph";
     const bool added = graph.add_node(minimal_node("node_a"));
     REQUIRE(added);
+    return graph;
+}
+
+blueprint::Graph builtin_control_sink_graph() {
+    blueprint::Graph graph;
+    graph.id = "engine.builtin.socket.graph";
+    graph.metadata.name = "Engine Builtin Socket Graph";
+    REQUIRE(graph.add_node(builtin_value_number_node("freq_control")));
+    REQUIRE(graph.add_node(builtin_save_json_node("save_json")));
+
+    blueprint::Edge edge;
+    edge.id = "edge_control_to_sink";
+    edge.from_node_id = "freq_control";
+    edge.from_pin_id = "value";
+    edge.to_node_id = "save_json";
+    edge.to_pin_id = "data";
+    REQUIRE(graph.add_edge(std::move(edge)));
     return graph;
 }
 
@@ -232,6 +277,53 @@ TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through 
     REQUIRE(attrs.at("stable_abi.schema_id") == "openocean.bellhop2d.run_request.v1");
     REQUIRE(read_text(options.report_path).find("openocean.acoustic.bellhop2d") !=
             std::string::npos);
+}
+
+TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",
+          "[unit][app][facade][builtin][socket]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+
+    auto session = engine.create_session("builtin.socket.session", builtin_control_sink_graph());
+    REQUIRE(session.ok());
+
+    app::GraphPatch patch;
+    app::GraphPatchOperation value_payload;
+    value_payload.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    value_payload.node_id = "freq_control";
+    value_payload.payload_json = R"({"value":75.5})";
+    patch.operations.push_back(std::move(value_payload));
+
+    app::GraphPatchOperation sink_payload;
+    sink_payload.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    sink_payload.node_id = "save_json";
+    sink_payload.payload_json = R"({"path":"socket_value.json"})";
+    patch.operations.push_back(std::move(sink_payload));
+    REQUIRE(engine.apply_graph_patch("builtin.socket.session", patch).ok());
+
+    app::RunOptions options;
+    options.run_id = "builtin-socket-run";
+    options.workflow_name = "Builtin control to sink";
+    options.snapshot_path = temp.path / "builtin_socket_snapshot.json";
+    options.report_path = temp.path / "builtin_socket_report.html";
+    options.write_report = true;
+
+    auto status = engine.run_blocking("builtin.socket.session", options);
+    REQUIRE(status.ok());
+    REQUIRE(status.value().ok());
+    REQUIRE(std::filesystem::is_regular_file(options.snapshot_path));
+    REQUIRE(std::filesystem::is_regular_file(options.report_path));
+
+    const auto saved_path = temp.path / "workspace" / "artifacts" /
+                           "builtin-socket-run" / "socket_value.json";
+    REQUIRE(std::filesystem::is_regular_file(saved_path));
+    REQUIRE(nlohmann::json::parse(read_text(saved_path)).at("value") == 75.5);
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(options.snapshot_path);
+    REQUIRE(snapshot.ok());
+    REQUIRE(snapshot.value().nodes.size() == 2);
+    REQUIRE(read_text(options.report_path).find("Builtin.Sink.SaveJson") != std::string::npos);
 }
 
 TEST_CASE("OpenOceanEngine reports defensive errors for missing runtime state",

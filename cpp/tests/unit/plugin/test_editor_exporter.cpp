@@ -34,7 +34,15 @@ EditorPayloadSpec sum_request_payload() {
         field("lhs", contracts::PayloadValueType::kFloat64, true, 1),
     };
     payload.fields[0].unit = "1";
+    payload.fields[0].group = "Operands";
+    payload.fields[0].visibility = "normal";
+    payload.fields[0].widget = "number";
+    payload.fields[0].connectable = true;
     payload.fields[1].unit = "1";
+    payload.fields[1].group = "Operands";
+    payload.fields[1].visibility = "primary";
+    payload.fields[1].widget = "number";
+    payload.fields[1].connectable = true;
     return payload;
 }
 
@@ -141,6 +149,10 @@ TEST_CASE("EditorExporter: editor JSON preserves display order and metadata", "[
     REQUIRE(first_field_id_from_payload_json(payload_json) == "lhs");
     REQUIRE(payload_json.find("\"display_order\":1") < payload_json.find("\"display_order\":2"));
     REQUIRE(payload_json.find("\"editor\"") != std::string::npos);
+    REQUIRE(payload_json.find("\"group\":\"Operands\"") != std::string::npos);
+    REQUIRE(payload_json.find("\"visibility\":\"primary\"") != std::string::npos);
+    REQUIRE(payload_json.find("\"widget\":\"number\"") != std::string::npos);
+    REQUIRE(payload_json.find("\"connectable\":true") != std::string::npos);
 
     auto manifest_json = nlohmann::json::parse(result.manifest_json);
     REQUIRE(manifest_json.at("plugin_id") == "openocean.example.arithmetic");

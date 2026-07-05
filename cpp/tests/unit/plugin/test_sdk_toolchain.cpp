@@ -445,6 +445,34 @@ TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data 
     const auto files = generate_sdk_files(package);
     REQUIRE(find_file(files, "schemas/openocean_bellhop2d_run_request_v1.json") != nullptr);
     REQUIRE(find_file(files, "interfaces/openocean_bellhop2d_run_request_v1.json") != nullptr);
+    const auto* editor = find_file(files, "editor/payloads/openocean_bellhop2d_run_request_v1.json");
+    REQUIRE(editor != nullptr);
+    const auto editor_json = nlohmann::json::parse(editor->content);
+    const auto& fields = editor_json.at("fields");
+    auto find_field = [&](const std::string& id) -> const nlohmann::json* {
+        const auto it = std::find_if(fields.begin(), fields.end(), [&](const auto& field) {
+            return field.at("id") == id;
+        });
+        return it == fields.end() ? nullptr : &(*it);
+    };
+    const auto* freq = find_field("bellhop_payload.freq");
+    REQUIRE(freq != nullptr);
+    REQUIRE(freq->at("editor").at("group") == "Source");
+    REQUIRE(freq->at("editor").at("visibility") == "primary");
+    REQUIRE(freq->at("editor").at("widget") == "number");
+    REQUIRE(freq->at("editor").at("connectable") == true);
+    REQUIRE(find_field("bellhop_payload.RunType") != nullptr);
+    REQUIRE(find_field("bellhop_payload.Pos.recvRange") != nullptr);
+    REQUIRE(find_field("bellhop_payload.SSP") != nullptr);
+
+    const auto* python_request =
+        find_file(files,
+                  "stubs/python/openocean_acoustic_bellhop2d_openocean_bellhop2d_run_request_v1_pydantic.py");
+    REQUIRE(python_request != nullptr);
+    REQUIRE(python_request->content.find("bellhop_payload_freq: float | None") !=
+            std::string::npos);
+    REQUIRE(python_request->content.find("alias=\"bellhop_payload.freq\"") !=
+            std::string::npos);
     REQUIRE(find_file(files, "runtime/OpenOceanBellhopWorker.exe") != nullptr);
     REQUIRE(find_file(files, "runtime/libwinpthread-1.dll") != nullptr);
     REQUIRE(find_file(files, "logs/README.md") != nullptr);

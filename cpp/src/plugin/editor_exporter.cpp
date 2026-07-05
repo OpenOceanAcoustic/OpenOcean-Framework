@@ -69,7 +69,11 @@ OrderedJson field_to_editor_json(const EditorFieldSpec& field,
     j["description"] = field.description;
     if (options.include_editor_metadata) {
         j["editor"] = OrderedJson{{"display_order", field.display_order},
-                                  {"display_name", field.display_name}};
+                                  {"display_name", field.display_name},
+                                  {"group", field.group},
+                                  {"visibility", field.visibility.empty() ? "normal" : field.visibility},
+                                  {"widget", field.widget},
+                                  {"connectable", field.connectable}};
     }
     return j;
 }

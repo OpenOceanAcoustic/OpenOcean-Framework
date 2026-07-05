@@ -52,6 +52,7 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "/runs/{run_id}/report",
         "/ops/health",
         "/plugins/install",
+        "/plugins/{plugin_id}/{plugin_version}/inspect",
     ]:
         assert path in spec["paths"]
     schemas = spec["components"]["schemas"]

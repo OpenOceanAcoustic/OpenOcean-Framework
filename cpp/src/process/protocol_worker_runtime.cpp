@@ -97,6 +97,42 @@ using Json = nlohmann::json;
     return it == node.outputs.end() ? nullptr : &(*it);
 }
 
+void merge_json_overlay(Json& base, const Json& overlay) {
+    if (!base.is_object() || !overlay.is_object()) {
+        base = overlay;
+        return;
+    }
+    for (const auto& [key, value] : overlay.items()) {
+        auto it = base.find(key);
+        if (it != base.end() && it->is_object() && value.is_object()) {
+            merge_json_overlay(*it, value);
+        } else {
+            base[key] = value;
+        }
+    }
+}
+
+[[nodiscard]] ProtocolWorkerPayload json_payload(Json value) {
+    const auto text = value.dump();
+    return ProtocolWorkerPayload(text.begin(), text.end());
+}
+
+[[nodiscard]] std::optional<Json> parse_object_payload(const ProtocolWorkerPayload& payload) {
+    const auto text = std::string(payload.begin(), payload.end());
+    auto parsed = Json::parse(text, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) return std::nullopt;
+    return parsed;
+}
+
+[[nodiscard]] ProtocolWorkerPayload overlay_payloads(const ProtocolWorkerPayload& base_payload,
+                                                     const ProtocolWorkerPayload& overlay_payload) {
+    auto base = parse_object_payload(base_payload);
+    auto overlay = parse_object_payload(overlay_payload);
+    if (!base.has_value() || !overlay.has_value()) return overlay_payload;
+    merge_json_overlay(*base, *overlay);
+    return json_payload(std::move(*base));
+}
+
 [[nodiscard]] Result<ProtocolWorkerPayload> input_for_node(
     const ProtocolWorkerRuntimeOptions& options,
     const ProtocolWorkerRuntimeSpec& spec,
@@ -124,6 +160,15 @@ using Json = nlohmann::json;
             "protocol worker input pin does not match runtime spec",
             "input_pin_id",
             "Set ProtocolWorkerRuntimeSpec::input_pin_id to the compiled input pin."));
+    }
+
+    if (context.has_data(node.node_id, input.pin_id, input.schema_id, input.type_id)) {
+        auto materialized = context.get_data(node.node_id,
+                                             input.pin_id,
+                                             input.schema_id,
+                                             input.type_id);
+        materialized = overlay_payloads(default_payload, materialized);
+        return Result<ProtocolWorkerPayload>::Ok(std::move(materialized));
     }
 
     const auto bindings = context.data_input_bindings(node.node_id);

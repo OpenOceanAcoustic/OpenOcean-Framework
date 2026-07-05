@@ -593,7 +593,8 @@ struct M16MappingRun {
 M16MappingRun run_m16_mapping_plan(ExecutionPlan plan,
                                    const nlohmann::json& source_payload,
                                    cache::FileCacheStore* cache_store = nullptr,
-                                   std::filesystem::path snapshot_path = {}) {
+                                   std::filesystem::path snapshot_path = {},
+                                   nlohmann::json target_payload = nullptr) {
     M16MappingRun run;
     DAGExecutor executor;
     NodeExecutorRegistry registry;
@@ -622,6 +623,13 @@ M16MappingRun run_m16_mapping_plan(ExecutionPlan plan,
     }
     if (!snapshot_path.empty()) {
         ctx.set_run_snapshot_path(std::move(snapshot_path));
+    }
+    if (!target_payload.is_null()) {
+        ctx.put_data("consumer",
+                     "in",
+                     "vendor.consumer.v1",
+                     "m13.consumer",
+                     json_payload(target_payload));
     }
     run.result = executor.execute(plan, ctx);
     run.diagnostics = ctx.diagnostic_sink().collect_all();
@@ -1469,6 +1477,41 @@ TEST_CASE("DAGExecutor: M16 declarative mapping records provenance for executed 
     REQUIRE(attrs.at("connection.e_payload.field_bindings.0.mapping.1.argument") == "3.0");
 }
 
+TEST_CASE("DAGExecutor: M16 declarative mapping overlays nested target paths",
+          "[runtime][unit][m16][field-level]") {
+    const nlohmann::json source_payload = {
+        {"source", {{"freq", 75.0}, {"run_type", "Ray"}}},
+    };
+    const nlohmann::json default_payload = {
+        {"bellhop_payload",
+         {
+             {"freq", 50.0},
+             {"RunType", "CoherentTL"},
+             {"Box_r", 1000.0},
+             {"SSP", {{"interpType", "cLinear"}}},
+         }},
+        {"max_artifact_bytes", 1024},
+    };
+
+    auto run = run_m16_mapping_plan(
+        m16_declarative_mapping_plan({
+            upstream_binding("bellhop_payload.freq", "source.freq"),
+            upstream_binding("bellhop_payload.RunType", "source.run_type"),
+        }),
+        source_payload,
+        nullptr,
+        {},
+        default_payload);
+
+    REQUIRE(run.result.all_succeeded);
+    REQUIRE(run.consumer_ran);
+    REQUIRE(run.consumer_input.at("bellhop_payload").at("freq") == 75.0);
+    REQUIRE(run.consumer_input.at("bellhop_payload").at("RunType") == "Ray");
+    REQUIRE(run.consumer_input.at("bellhop_payload").at("Box_r") == 1000.0);
+    REQUIRE(run.consumer_input.at("bellhop_payload").at("SSP").at("interpType") == "cLinear");
+    REQUIRE(run.consumer_input.at("max_artifact_bytes") == 1024);
+}
+
 TEST_CASE("DAGExecutor: M16 declarative mapping rejects unsafe runtime cases",
           "[runtime][unit][m16][defensive]") {
     const nlohmann::json source_payload = {
@@ -1553,6 +1596,35 @@ TEST_CASE("DAGExecutor: M16 declarative mapping rejects unsafe runtime cases",
         REQUIRE_FALSE(run.result.all_succeeded);
         REQUIRE(run.result.failed == 1);
         REQUIRE(has_diagnostic_message_containing(run.diagnostics, "operation is deferred"));
+    }
+
+    SECTION("nested target path cannot traverse an existing scalar") {
+        auto run = run_m16_mapping_plan(
+            m16_declarative_mapping_plan({
+                upstream_binding("bellhop_payload.freq", "scalar"),
+            }),
+            source_payload,
+            nullptr,
+            {},
+            nlohmann::json{{"bellhop_payload", 1}});
+        REQUIRE_FALSE(run.result.all_succeeded);
+        REQUIRE(run.result.failed == 1);
+        REQUIRE(has_diagnostic_message_containing(run.diagnostics,
+                                                  "target path traversed a non-object value"));
+    }
+
+    SECTION("invalid nested target path is rejected") {
+        auto run = run_m16_mapping_plan(
+            m16_declarative_mapping_plan({
+                upstream_binding(".bad", "scalar"),
+            }),
+            source_payload,
+            nullptr,
+            {},
+            nlohmann::json::object());
+        REQUIRE_FALSE(run.result.all_succeeded);
+        REQUIRE(run.result.failed == 1);
+        REQUIRE(has_diagnostic_message_containing(run.diagnostics, "target path is invalid"));
     }
 }
 

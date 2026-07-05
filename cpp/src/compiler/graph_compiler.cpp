@@ -144,6 +144,11 @@ void append_contract_diagnostics(CompileResult& result,
     plan_edge.to_type_id = target_pin.type_id;
     if (auto it = connections.find(edge.id); it != connections.end()) {
         plan_edge.connection = it->second;
+    } else if (!edge.field_bindings.empty()) {
+        plan_edge.connection.resolution = PlanConnectionResolution::kDeclarativeMapping;
+        plan_edge.connection.upstream_schema_id = source_pin.schema_id;
+        plan_edge.connection.downstream_schema_id = target_pin.schema_id;
+        plan_edge.connection.field_bindings = edge.field_bindings;
     }
     return plan_edge;
 }
