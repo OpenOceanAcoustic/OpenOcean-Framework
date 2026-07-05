@@ -136,6 +136,13 @@ Acceptance:
 - Snapshot/cache provenance for payload envelope, artifact descriptor, worker
   digest, and schema/interface hash is generated from one locality.
 
+Progress:
+
+- 2026-07-05: `Process Runtime Data Plane Module v1` added
+  `PluginDataPlaneFacts` / `PluginDataPlaneMaterialization` and integrated
+  protocol worker snapshot provenance with `data_plane.*` attributes and a
+  cache identity fragment.
+
 ## Goal 5: Current-Facts Documentation Module
 
 Primary stream: Application Control / Documentation.
