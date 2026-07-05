@@ -1,0 +1,37 @@
+import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { LineChart, Save } from 'lucide-react';
+
+export interface SinkNodeData {
+  label: string;
+  nodeId: string;
+  manifestNodeId: string;
+  sinkKind: 'save-json' | 'save-artifact' | 'plot-preview';
+  inputPinId: 'data' | 'artifact';
+  path?: string;
+}
+
+export function SinkNode({ data, selected }: NodeProps) {
+  const node = data as unknown as SinkNodeData;
+  const Icon = node.sinkKind === 'plot-preview' ? LineChart : Save;
+  return (
+    <div className={selected ? 'sink-node selected' : 'sink-node'}>
+      <Handle
+        className="field-handle sink-input"
+        type="target"
+        position={Position.Left}
+        id={`${node.inputPinId}::value`}
+      />
+      <div className="mini-node-header">
+        <Icon size={14} aria-hidden="true" />
+        <strong>{node.label}</strong>
+      </div>
+      <div className="sink-path">{node.path || node.sinkKind}</div>
+      <Handle
+        className="field-handle sink-output"
+        type="source"
+        position={Position.Right}
+        id="summary::summary"
+      />
+    </div>
+  );
+}
