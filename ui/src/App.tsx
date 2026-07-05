@@ -41,6 +41,20 @@ import {
 } from './api/client';
 import { initialEdges, initialNodes } from './blueprint/initialGraph';
 import { graphToReactFlow, pluginKey } from './blueprint/toReactFlow';
+import {
+  controlKindForField,
+  controlValueField,
+  formatInputValue,
+  groupSocketFields,
+  normalizeFieldInput,
+  parseDefaultValue,
+  parseFieldHandle,
+  payloadDraftsForNodes,
+  sanitizeId,
+  setPathValue,
+  sinkKindForField,
+  sinkPathField,
+} from './blueprint/schemaInterpreter';
 import { PluginNode, type PluginNodeData, type PortFieldView, type PortView } from './components/PluginNode';
 import { SinkNode, type SinkNodeData } from './components/SinkNode';
 import { Toolbar } from './components/Toolbar';
@@ -865,16 +879,7 @@ function SocketInspector({
 
   if (node.type === 'sinkNode') {
     const data = node.data as unknown as SinkNodeData;
-    const pathField: PortFieldView = {
-      id: 'path',
-      label: 'Output path',
-      type: 'string',
-      required: false,
-      group: 'Sink',
-      visibility: 'primary',
-      widget: 'text',
-      connectable: false,
-    };
+    const pathField = sinkPathField();
     return (
       <div className="field-editor">
         <div className="selected-node-title">
@@ -1028,42 +1033,6 @@ function parseSnapshotSummary(content?: string): SnapshotSummary | null {
   }
 }
 
-function payloadDraftsForNodes(
-  nodes: Array<{ id: string; data: unknown }>,
-  samplePayload: Record<string, unknown> = {},
-) {
-  const drafts: Record<string, Record<string, unknown>> = {};
-  nodes.forEach((node) => {
-    if ((node as { type?: string }).type === 'valueControlNode') {
-      const data = node.data as ValueControlNodeData;
-      drafts[node.id] = { value: data.value ?? '' };
-      return;
-    }
-    if ((node as { type?: string }).type === 'sinkNode') {
-      const data = node.data as SinkNodeData;
-      drafts[node.id] = data.path ? { path: data.path } : {};
-      return;
-    }
-    const data = node.data as PluginNodeData | undefined;
-    if (!data) return;
-    drafts[node.id] = Object.keys(samplePayload).length > 0
-      ? structuredClone(samplePayload)
-      : defaultPayloadForNode(data);
-  });
-  return drafts;
-}
-
-function defaultPayloadForNode(node: PluginNodeData) {
-  const payload: Record<string, unknown> = {};
-  node.inputs.forEach((port) => {
-    port.fields.forEach((field) => {
-      if (field.defaultValue === undefined || field.defaultValue === '') return;
-      setPathValue(payload, field.id, parseDefaultValue(field));
-    });
-  });
-  return payload;
-}
-
 function enrichNodeData(
   node: Node,
   payload: Record<string, unknown>,
@@ -1115,164 +1084,6 @@ function handlesFromEdges(edges: Edge[]): Set<string> {
     if (edge.targetHandle) handles.add(String(edge.targetHandle));
   });
   return handles;
-}
-
-function controlValueField(
-  data: ValueControlNodeData,
-  payload: Record<string, unknown>,
-): PortFieldView {
-  const options = Array.isArray(payload.options)
-    ? payload.options.filter((item): item is string => typeof item === 'string')
-    : undefined;
-  const kind = data.manifestNodeId.replace('Builtin.Value.', '');
-  return {
-    id: 'value',
-    label: 'Value',
-    type: controlTypeName(kind),
-    required: true,
-    group: 'Control',
-    visibility: 'primary',
-    widget: controlWidgetName(kind),
-    connectable: false,
-    enumValues: options,
-  };
-}
-
-function controlTypeName(kind: string): string {
-  if (kind === 'Number') return 'float64';
-  if (kind === 'Bool') return 'bool';
-  if (kind === 'Array') return 'array';
-  if (kind === 'Json') return 'json';
-  return 'string';
-}
-
-function controlWidgetName(kind: string): string {
-  if (kind === 'Number') return 'number';
-  if (kind === 'Bool') return 'checkbox';
-  if (kind === 'Enum') return 'select';
-  if (kind === 'Array') return 'array';
-  if (kind === 'Json') return 'json';
-  return 'text';
-}
-
-interface SocketFieldItem {
-  direction: 'input' | 'output';
-  port: PortView;
-  field: PortFieldView;
-}
-
-function groupSocketFields(fields: SocketFieldItem[]): Array<[string, SocketFieldItem[]]> {
-  const grouped = new Map<string, SocketFieldItem[]>();
-  fields.forEach((item) => {
-    const group = item.field.group || 'General';
-    grouped.set(group, [...(grouped.get(group) ?? []), item]);
-  });
-  return [...grouped.entries()];
-}
-
-function controlKindForField(field: PortFieldView) {
-  if (field.enumValues && field.enumValues.length > 0) {
-    return 'enum';
-  }
-  if (field.widget === 'checkbox' || field.type === 'bool') {
-    return 'bool';
-  }
-  if (field.widget === 'number' || field.type === 'float64' || field.type === 'int64') {
-    return 'number';
-  }
-  if (field.widget === 'array' || field.type.startsWith('array') || field.type.includes('tensor')) {
-    return 'array';
-  }
-  if (field.widget === 'json' || field.widget === 'object' || field.type === 'json') {
-    return 'json';
-  }
-  if (field.widget === 'file' || field.type.includes('path')) {
-    return 'file_path';
-  }
-  return 'string';
-}
-
-function sinkKindForField(field: PortFieldView, sinkKind: 'save' | 'plot'): 'save_json' | 'save_artifact' | 'plot_preview' {
-  if (sinkKind === 'plot') return 'plot_preview';
-  const artifactLike = field.id.toLowerCase().includes('artifact') || field.type.toLowerCase().includes('artifact');
-  return artifactLike ? 'save_artifact' : 'save_json';
-}
-
-function sanitizeId(value: string): string {
-  return value.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'field';
-}
-
-function parseDefaultValue(field: PortFieldView): unknown {
-  if (field.defaultValue === undefined) return '';
-  try {
-    return JSON.parse(field.defaultValue);
-  } catch {
-    return field.defaultValue;
-  }
-}
-
-function normalizeFieldInput(field: PortFieldView, rawValue: unknown): unknown {
-  if (field.widget === 'checkbox' || field.type === 'bool') return Boolean(rawValue);
-  if (field.widget === 'number' || field.type === 'float64' || field.type === 'int64') {
-    const parsed = Number(rawValue);
-    return Number.isFinite(parsed) ? parsed : rawValue;
-  }
-  if (field.widget === 'json' || field.widget === 'array' || field.widget === 'object') {
-    if (typeof rawValue !== 'string') return rawValue;
-    try {
-      return JSON.parse(rawValue);
-    } catch {
-      return rawValue;
-    }
-  }
-  return rawValue;
-}
-
-function setPathValue(payload: Record<string, unknown>, path: string, value: unknown) {
-  const parts = path.split('.').filter(Boolean);
-  if (parts.length === 0) return;
-  let cursor: Record<string, unknown> = payload;
-  parts.slice(0, -1).forEach((part) => {
-    const existing = cursor[part];
-    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
-      cursor[part] = {};
-    }
-    cursor = cursor[part] as Record<string, unknown>;
-  });
-  cursor[parts[parts.length - 1]] = value;
-}
-
-function getPathValue(payload: Record<string, unknown>, path: string): unknown {
-  const parts = path.split('.').filter(Boolean);
-  let cursor: unknown = payload;
-  for (const part of parts) {
-    if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) return '';
-    cursor = (cursor as Record<string, unknown>)[part];
-  }
-  return cursor ?? '';
-}
-
-function formatInputValue(value: unknown): string {
-  if (value === undefined || value === null) return '';
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
-}
-
-function groupEditorFields(fields: PortFieldView[]): Array<[string, PortFieldView[]]> {
-  const grouped = new Map<string, PortFieldView[]>();
-  fields.forEach((field) => {
-    const group = field.group || 'General';
-    grouped.set(group, [...(grouped.get(group) ?? []), field]);
-  });
-  return [...grouped.entries()];
-}
-
-function parseFieldHandle(handle?: string | null) {
-  if (!handle) return null;
-  const [pin, ...fieldParts] = handle.split('::');
-  const field = fieldParts.join('::');
-  if (!pin || !field) return null;
-  return { pin, field };
 }
 
 function artifactPreview(
