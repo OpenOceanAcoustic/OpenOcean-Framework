@@ -87,6 +87,13 @@ M20 closed framework gate
   -> M20+N acoustic domain plugins later
 ```
 
+## 2026-07-04 Addendum
+
+| Date | Entry | Status | Fact |
+| --- | --- | --- | --- |
+| 2026-07-04 | [Field-Level Payload Blueprint v1](后M20开发日志/2026-07-04_Field_Level_Payload_Blueprint_v1.md) | Verified | Plugin editor schema leaf fields + Runtime payload overlay + React Flow field-level node controls |
+| 2026-07-04 | [UI Socket Blueprint v2](后M20开发日志/2026-07-04_UI_Socket_Blueprint_v2.md) | Implemented, awaiting full regression verification | Plugin payload fields become sockets; fixed values use Builtin.Value control nodes; outputs connect to Builtin.Sink nodes through field bindings |
+
 ## 2026-07-03 Addendum
 
 | Date | Entry | Status | Fact |
