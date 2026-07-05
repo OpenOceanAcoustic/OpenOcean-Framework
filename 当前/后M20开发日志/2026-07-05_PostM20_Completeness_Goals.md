@@ -106,6 +106,13 @@ Acceptance:
   Interface.
 - Internal tests can target schema/stub/sample/APKG registry Modules directly.
 
+Progress:
+
+- 2026-07-05: `SDK Package Authoring Module v1` added
+  `SdkAuthoringIndex` / `SdkAuthoringArtifact` over generated SDK files so
+  schema, stable interface, stub, sample, developer log, runtime binary, digest,
+  and protocol facts can be tested from one locality.
+
 ## Goal 4: Process Runtime Data Plane Module
 
 Primary stream: Process Runtime / Data Plane.
