@@ -108,6 +108,12 @@ M20 closed framework gate
 | --- | --- | --- | --- |
 | 2026-07-11 | [Blueprint Document Cache Consistency Gate v1](后M20开发日志/2026-07-11_Blueprint_Document_Cache_Consistency_Gate_v1.md) | Verified and committed | Code `e5acf33`; versioned BlueprintDocument, atomic revisioned patches, configuration-aware cache identity, strict product compiler catalog, snapshot/resume digest checks; CTest 73/73 and Python 20/20 passed |
 
+## 2026-07-12 Addendum
+
+| Date | Entry | Status | Fact |
+| --- | --- | --- | --- |
+| 2026-07-12 | [PBE-1 Production Blueprint Engine](后M20开发日志/2026-07-12_PBE1_Production_Blueprint_Engine.md) | Implementing | Production-closure umbrella over M00-M20; PBE-00 governance and fresh isolated baseline are the entry gate |
+
 ## 2026-07-03 Addendum
 
 | Date | Entry | Status | Fact |

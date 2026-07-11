@@ -65,9 +65,20 @@ M20 后的 SDK、ProcessPool、Pause/Resume、插件安装、远程 worker 等�
 
 每条日志必须包含：状态、代码事实、设计边界、验收命令、未完成项、是否已提交。旧式散落计划若仍有保留价值，先放入 `预归档/YYYY-MM-DD_M20后原始文档预归档/`，再用开发日志固化当前口径。
 
+## PBE-1 Production Closure Rule
+
+PBE-1 是 M00-M20 后的生产级总收口，不是 M21。M00-M20 的 `Closed` 只表示
+`Baseline Closed`；生产成熟度由
+`当前/宏大里程碑/PBE-1_Production_Blueprint_Engine/` 的状态和验收矩阵追踪。
+
+PBE-1 固定采用批处理 DAG、控制/事件流、离散事件调度和可选固定步长时钟域。
+不得把它改写为 Actor/World/global Tick，也不得把具体水声算法塞回 Core。每个阶段必须
+独立测试、记录证据并提交；未通过前一阶段退出门禁时不得把后一阶段标记完成。
+
 ## Context Lifecycle Rule
 
-当前代码只有取消和停止语义，没有一等暂停/恢复语义。后续若实现暂停，必须采用协作式 pause checkpoint：
+当前代码已经实现协作式 pause/resume 与基于 RunSnapshot/cache boundary 的恢复；它不是
+任意调用栈或插件私有状态的强制挂起。后续扩展必须继续采用协作式 pause checkpoint：
 
 - 不做 OS 线程强制挂起。
 - 不暂停任意外部命令进程。

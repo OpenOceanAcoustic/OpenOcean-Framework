@@ -1,0 +1,46 @@
+# PBE-1 Status
+
+Date: 2026-07-12
+
+## Status Vocabulary
+
+- `Pending`: no implementation evidence yet.
+- `Implementing`: code or documentation work is active.
+- `Verified`: phase-specific automated gates passed.
+- `Production Closed`: all phase gates, coverage, soak, and release gates passed.
+
+## Phase Ledger
+
+| Phase | Status | Evidence | Blocking follow-up |
+| --- | --- | --- | --- |
+| PBE-00 Governance | Verified | [2026-07-12 baseline](BASELINE_2026-07-12.md): Debug/Coverage 73/73, line 86.4%, repeatability/resource samples | None |
+| PBE-01 Trace Foundation | Implementing | Design and TDD entry started | Trace contract and persistence tests |
+| PBE-02 Reliability Gate | Pending | None | PBE-01 trace |
+| PBE-03 Asset & Transaction | Pending | None | PBE-02 reliability baseline |
+| PBE-04 Hybrid Scheduler | Pending | None | PBE-03 asset identity and journal |
+| PBE-05 Blueprint Language | Pending | None | PBE-04 execution semantics |
+| PBE-06 Debugger | Pending | None | PBE-01 trace and PBE-04 scheduler |
+| PBE-07 Plugin Certification | Pending | Static `openocean_apkg_validator` already exists | Extend it with isolated dynamic profiles after PBE-02 |
+| PBE-08 Studio Integration | Pending | None | PBE-03/PBE-06 public contracts |
+| PBE-09 Release Certification | Pending | None | PBE-00 through PBE-08 |
+
+## M00-M20 Dual Status
+
+`Baseline Closed` preserves historical acceptance. `Production Closure` tracks
+the additional evidence required by PBE-1.
+
+| Milestone range | Baseline | Production Closure | PBE-1 owner |
+| --- | --- | --- | --- |
+| M00-M01 | Closed | Pending | PBE-00/PBE-02/PBE-09 |
+| M02-M04 | Closed | Pending | PBE-03/PBE-05/PBE-07 |
+| M05-M07 | Closed | Pending | PBE-01/PBE-03/PBE-04/PBE-06 |
+| M08-M09 | Closed | Pending | PBE-02/PBE-07 |
+| M10-M11 | Closed | Pending | PBE-01/PBE-03/PBE-06 |
+| M12-M13 | Closed | Pending | PBE-04/PBE-05/PBE-07 |
+| M14 | Closed as domain boundary | Not a Core blocker | Domain plugin stream |
+| M15-M18 | Closed | Pending | PBE-01/PBE-05/PBE-06/PBE-08 |
+| M19 | Closed | Pending | PBE-07 |
+| M20 | Closed as framework gate | Pending | PBE-02/PBE-09 |
+
+No M00-M20 row may be marked `Production Closed` before PBE-09 records the
+complete release evidence.

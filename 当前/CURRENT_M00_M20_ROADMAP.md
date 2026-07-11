@@ -12,6 +12,12 @@ M00-M20 的职责已经从“水声算法全集”固化为“通用蓝图式仿
 Graph -> Compiler -> Plan -> Runner -> Runtime -> Cache -> Snapshot -> Report
 ```
 
+这里的 `Closed` 是历史 `Baseline Closed`，表示对应基础能力已经进入框架闭环，
+不等于生产级成熟度已经完成。2026-07-12 起由
+[`PBE-1 Production Blueprint Engine`](宏大里程碑/PBE-1_Production_Blueprint_Engine/README.md)
+单独追踪 `Production Closure`。历史状态不回写；只有 PBE-1 全部门禁通过后，
+相关模块才可标记为 `Production Closed`。
+
 ## Milestone Status
 
 | Module | Current scope | Code facts | Status |
@@ -56,6 +62,7 @@ Graph -> Compiler -> Plan -> Runner -> Runtime -> Cache -> Snapshot -> Report
 
 Allowed without changing this roadmap:
 
+- PBE-1 production closure in the fixed phase order recorded by the umbrella milestone.
 - ProcessPool production integration into CommandRuntime/PythonWorker, through the protocol worker facade, with M20 E2E coverage.
 - UI/React Flow integration on top of Runner/Compiler dry-run/RunSnapshot.
 - SDK polish: richer stub generation, installer UX, registry inspection.
@@ -67,3 +74,4 @@ Not allowed without new design audit:
 - CLI/UI direct runtime path that bypasses Runner.
 - Reports generated from temporary logs instead of RunSnapshot.
 - Automatic physical unit conversion in declarative mapping.
+- Replacing the selected discrete-event plus fixed-step model with a global Tick/Actor/World model.
