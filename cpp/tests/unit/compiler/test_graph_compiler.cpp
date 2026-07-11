@@ -5,6 +5,7 @@
 #include "openocean/plugin/manifest.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -630,6 +631,64 @@ TEST_CASE("GraphCompiler: preserves control spec in ExecutionPlan",
 
     const auto round_trip = ExecutionPlan::from_json(result.plan->to_json());
     REQUIRE(round_trip == *result.plan);
+}
+
+TEST_CASE("GraphCompiler: BlueprintDocument configuration participates in plan identity",
+          "[unit][compiler][blueprint_document][cache]") {
+    GraphCompiler compiler(sonar_type_registry());
+    auto left = BlueprintDocument::from_graph(full_sonar_graph()).value();
+    auto right = BlueprintDocument::from_graph(full_sonar_graph()).value();
+    left.node_payloads["manual_source"] = nlohmann::json{{"lhs", 1}, {"rhs", 1}};
+    right.node_payloads["manual_source"] = nlohmann::json{{"lhs", 9}, {"rhs", 1}};
+    REQUIRE(left.refresh_content_digest().ok());
+    REQUIRE(right.refresh_content_digest().ok());
+
+    auto left_result = compiler.compile(left);
+    auto right_result = compiler.compile(right);
+
+    REQUIRE(left_result.ok());
+    REQUIRE(right_result.ok());
+    REQUIRE(left_result.plan->blueprint_digest == left.content_digest);
+    REQUIRE(right_result.plan->blueprint_digest == right.content_digest);
+    REQUIRE(left_result.plan->blueprint_digest != right_result.plan->blueprint_digest);
+    const auto left_source = std::find_if(left_result.plan->nodes.begin(),
+                                          left_result.plan->nodes.end(),
+                                          [](const PlanNode& candidate) {
+                                              return candidate.node_id == "manual_source";
+                                          });
+    const auto right_source = std::find_if(right_result.plan->nodes.begin(),
+                                           right_result.plan->nodes.end(),
+                                           [](const PlanNode& candidate) {
+                                               return candidate.node_id == "manual_source";
+                                           });
+    REQUIRE(left_source != left_result.plan->nodes.end());
+    REQUIRE(right_source != right_result.plan->nodes.end());
+    REQUIRE_FALSE(left_source->configuration_digest.empty());
+    REQUIRE(left_source->configuration_digest != right_source->configuration_digest);
+    REQUIRE(ExecutionPlan::from_json(left_result.plan->to_json()) == *left_result.plan);
+}
+
+TEST_CASE("GraphCompiler: BlueprintDocument payload satisfies unbound required fields",
+          "[unit][compiler][blueprint_document][contracts]") {
+    GraphCompiler compiler;
+    auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+                                       "vendor.detector.input.v1");
+    contracts::FieldBinding samples;
+    samples.target_field = "pressure_samples";
+    samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+    graph.edges[0].field_bindings = {samples};
+
+    auto document = BlueprintDocument::from_graph(std::move(graph)).value();
+    document.node_payloads["consumer"] = nlohmann::json{{"sample_rate_hz", 48000.0}};
+    REQUIRE(document.refresh_content_digest().ok());
+    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+
+    const auto result = compiler.compile(document, options);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.plan.has_value());
+    REQUIRE(result.plan->edges[0].connection.resolution ==
+            PlanConnectionResolution::kDeclarativeMapping);
 }
 
 TEST_CASE("GraphCompiler: rejects unbounded while control node", "[unit][compiler][control][defensive]") {

@@ -120,6 +120,20 @@ export interface GraphResponse {
   graph_json: OpenOceanGraph;
 }
 
+export interface BlueprintDocument {
+  format: 'openocean.blueprint_document';
+  format_version: number;
+  revision: number;
+  content_digest: string;
+  graph: OpenOceanGraph;
+  node_payloads: Record<string, unknown>;
+  parameters: Record<string, unknown>;
+}
+
+export interface BlueprintDocumentResponse extends GraphResponse {
+  blueprint_document_json: BlueprintDocument;
+}
+
 export interface OpenOceanGraph {
   id: string;
   metadata?: {
@@ -294,6 +308,12 @@ export async function getGraph(sessionId: string): Promise<GraphResponse> {
   const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph`);
   await ensureOk(response, 'graph export failed');
   return response.json() as Promise<GraphResponse>;
+}
+
+export async function getBlueprintDocument(sessionId: string): Promise<BlueprintDocumentResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/blueprint`);
+  await ensureOk(response, 'Blueprint document export failed');
+  return response.json() as Promise<BlueprintDocumentResponse>;
 }
 
 export async function applyGraphPatch(

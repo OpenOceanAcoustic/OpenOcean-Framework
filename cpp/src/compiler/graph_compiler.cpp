@@ -327,6 +327,13 @@ void validate_type_edges(const Graph& graph,
                          CompileResult& result) {
     for (const auto& edge : graph.edges) {
         if (edge.kind != EdgeKind::kData) continue;
+        const bool has_option_binding = std::any_of(
+            options.field_bindings.begin(),
+            options.field_bindings.end(),
+            [&](const auto& binding) { return binding.edge_id == edge.id; });
+        if (!edge.field_bindings.empty() || has_option_binding) {
+            continue;
+        }
         const auto* from_pin = graph.find_pin(edge.from_node_id, edge.from_pin_id);
         const auto* to_pin = graph.find_pin(edge.to_node_id, edge.to_pin_id);
         if (from_pin == nullptr || to_pin == nullptr) continue;
@@ -447,6 +454,18 @@ void add_connection_error(CompileResult& result,
     bool ok = true;
     std::unordered_set<std::string> targets;
     for (const auto& binding : bindings) {
+        if (binding.source.type != contracts::BindingSourceType::kUpstreamField &&
+            binding.source.type != contracts::BindingSourceType::kFixedValue) {
+            ok = false;
+            add_connection_error(
+                result,
+                edge,
+                "OO-COMPILER-MAPPING-002",
+                "field binding source is not supported by the current Runtime",
+                "field_bindings." + binding.target_field + ".source.type",
+                "Use upstream_field or fixed_value; graph/runtime parameters remain authoring-only in this release.");
+            continue;
+        }
         auto validation = binding.validate(target_schema);
         if (!validation.ok()) {
             ok = false;
@@ -463,19 +482,89 @@ void add_connection_error(CompileResult& result,
         }
     }
 
-    for (const auto& field : target_schema.fields) {
-        if (!field.required) continue;
-        if (targets.find(field.id) == targets.end()) {
-            ok = false;
-            add_connection_error(result,
-                                 edge,
-                                 "OO-COMPILER-CONTRACT-004",
-                                 "required target payload field is not bound",
-                                 "field_bindings." + field.id,
-                                 "Add a field binding, fixed value, graph param, runtime param, or adapter.");
+    return ok;
+}
+
+[[nodiscard]] bool json_path_exists(const nlohmann::json& object, std::string_view path) {
+    if (!object.is_object() || path.empty()) return false;
+    const nlohmann::json* cursor = &object;
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        const auto end = path.find('.', start);
+        const auto part = std::string(path.substr(
+            start,
+            end == std::string_view::npos ? path.size() - start : end - start));
+        if (part.empty() || !cursor->is_object()) return false;
+        const auto it = cursor->find(part);
+        if (it == cursor->end()) return false;
+        if (end == std::string_view::npos) return true;
+        cursor = &(*it);
+        start = end + 1U;
+    }
+    return false;
+}
+
+void validate_required_payload_fields(
+    const Graph& graph,
+    const CompileOptions& options,
+    const ConnectionMap& connections,
+    const std::map<std::string, nlohmann::json>* node_payloads,
+    CompileResult& result) {
+    std::unordered_set<std::string> whole_pin_inputs;
+    std::unordered_map<std::string, std::string> bound_fields;
+
+    for (const auto& edge : graph.edges) {
+        if (edge.kind != EdgeKind::kData) continue;
+        const auto connection_it = connections.find(edge.id);
+        if (connection_it == connections.end()) continue;
+        const auto pin_key = edge.to_node_id + "\n" + edge.to_pin_id;
+        const auto& connection = connection_it->second;
+        if (connection.resolution == PlanConnectionResolution::kDirectBinding ||
+            connection.resolution == PlanConnectionResolution::kAdapter) {
+            whole_pin_inputs.insert(pin_key);
+            continue;
+        }
+        if (connection.resolution != PlanConnectionResolution::kDeclarativeMapping) continue;
+        for (const auto& binding : connection.field_bindings) {
+            const auto field_key = pin_key + "\n" + binding.target_field;
+            const auto [existing, inserted] = bound_fields.emplace(field_key, edge.id);
+            if (!inserted) {
+                add_connection_error(result,
+                                     edge,
+                                     "OO-COMPILER-CONTRACT-004",
+                                     "required target payload field is bound by multiple edges",
+                                     "field_bindings." + binding.target_field,
+                                     "Keep exactly one source for each downstream payload field; first binding is on edge '" +
+                                         existing->second + "'.");
+            }
         }
     }
-    return ok;
+
+    for (const auto& node : graph.nodes) {
+        const nlohmann::json* payload = nullptr;
+        if (node_payloads != nullptr) {
+            const auto payload_it = node_payloads->find(node.id);
+            if (payload_it != node_payloads->end()) payload = &payload_it->second;
+        }
+        for (const auto& pin : node.inputs) {
+            if (pin.kind != PinKind::kData) continue;
+            const auto* schema = find_payload_schema(options, pin.schema_id);
+            if (schema == nullptr) continue;
+            const auto pin_key = node.id + "\n" + pin.id;
+            const bool whole_value_supplied = whole_pin_inputs.contains(pin_key);
+            for (const auto& field : schema->fields) {
+                if (!field.required || whole_value_supplied || !field.default_value.empty()) continue;
+                if (payload != nullptr && json_path_exists(*payload, field.id)) continue;
+                if (bound_fields.contains(pin_key + "\n" + field.id)) continue;
+                result.add_error("OO-COMPILER-CONTRACT-004",
+                                 "required target payload field is not supplied",
+                                 node.id,
+                                 pin.id,
+                                 "field_bindings." + field.id,
+                                 "Provide the field through BlueprintDocument payload, a field binding, a schema default, or an adapter.");
+            }
+        }
+    }
 }
 
 [[nodiscard]] CompileConnectionResult connection_result_for_edge(const Edge& edge) {
@@ -490,8 +579,9 @@ void add_connection_error(CompileResult& result,
 }
 
 [[nodiscard]] ConnectionMap validate_payload_connections(const Graph& graph,
-                                                         const CompileOptions& options,
-                                                         CompileResult& result) {
+                                                          const CompileOptions& options,
+                                                          const std::map<std::string, nlohmann::json>* node_payloads,
+                                                          CompileResult& result) {
     ConnectionMap connections;
     const bool catalog_ok = validate_payload_schema_catalog(options, result);
     auto adapter_registry = build_adapter_registry(options, result);
@@ -609,6 +699,7 @@ void add_connection_error(CompileResult& result,
         if (!dry_run.validation.ok()) append_contract_diagnostics(result, dry_run.validation, edge);
         result.connections.push_back(std::move(connection_result));
     }
+    validate_required_payload_fields(graph, options, connections, node_payloads, result);
     return connections;
 }
 
@@ -669,6 +760,13 @@ void GraphCompiler::set_type_registry(types::TypeRegistry registry) {
 
 CompileResult GraphCompiler::compile(const blueprint::Graph& graph,
                                      const CompileOptions& options) const {
+    return compile_graph(graph, options, nullptr);
+}
+
+CompileResult GraphCompiler::compile_graph(
+    const blueprint::Graph& graph,
+    const CompileOptions& options,
+    const std::map<std::string, nlohmann::json>* node_payloads) const {
     CompileResult result;
 
     auto graph_validation = graph.validate();
@@ -690,13 +788,61 @@ CompileResult GraphCompiler::compile(const blueprint::Graph& graph,
     validate_type_edges(graph, registry_, options, result);
     ConnectionMap payload_connections;
     if (options.enforce_payload_contracts) {
-        payload_connections = validate_payload_connections(graph, options, result);
+        payload_connections = validate_payload_connections(graph, options, node_payloads, result);
     }
 
     auto order = topological_sort(graph, result);
     if (std::any_of(result.diagnostics.begin(), result.diagnostics.end(), is_error)) return result;
 
     result.plan = build_plan(graph, order, options, payload_connections);
+    return result;
+}
+
+CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& document,
+                                     const CompileOptions& options) const {
+    auto document_status = document.validate();
+    if (!document_status.ok()) {
+        CompileResult result;
+        result.add_error("OO-COMPILER-DOCUMENT-001",
+                         document_status.message(),
+                         document_status.node_id(),
+                         document_status.pin_id(),
+                         document_status.field_path(),
+                         document_status.suggestion());
+        return result;
+    }
+    auto actual_digest = document.compute_content_digest();
+    if (actual_digest.is_error() || actual_digest.value() != document.content_digest) {
+        CompileResult result;
+        result.add_error("OO-COMPILER-DOCUMENT-002",
+                         actual_digest.is_error()
+                             ? actual_digest.status().message()
+                             : "Blueprint document content digest is stale",
+                         {},
+                         {},
+                         "content_digest",
+                         "Refresh or re-import the Blueprint document before compiling.");
+        return result;
+    }
+
+    auto result = compile_graph(document.graph, options, &document.node_payloads);
+    if (!result.plan.has_value()) return result;
+    result.plan->blueprint_digest = document.content_digest;
+    result.plan->blueprint_revision = document.revision;
+    for (auto& node : result.plan->nodes) {
+        auto digest = document.node_configuration_digest(node.node_id);
+        if (digest.is_error()) {
+            result.add_error("OO-COMPILER-DOCUMENT-003",
+                             digest.status().message(),
+                             node.node_id,
+                             {},
+                             digest.status().field_path(),
+                             digest.status().suggestion());
+            result.plan.reset();
+            return result;
+        }
+        node.configuration_digest = std::move(digest).value();
+    }
     return result;
 }
 

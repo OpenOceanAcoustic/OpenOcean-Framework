@@ -36,6 +36,7 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
     app.include_router(plugins.router)
     app.include_router(sessions.router)
     app.include_router(graphs.router)
+    app.include_router(graphs.document_router)
     app.include_router(runs.router)
     app.include_router(reports.router)
 

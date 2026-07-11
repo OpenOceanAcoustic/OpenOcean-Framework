@@ -3,6 +3,7 @@
 /// @brief Blueprint Graph to ExecutionPlan compiler.
 
 #include "execution_plan.hpp"
+#include "openocean/blueprint/document.hpp"
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/contracts/adapter_contract.hpp"
 #include "openocean/contracts/field_binding.hpp"
@@ -11,6 +12,7 @@
 #include "openocean/types/type_registry.hpp"
 
 #include <optional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -69,8 +71,15 @@ public:
 
     [[nodiscard]] CompileResult compile(const blueprint::Graph& graph,
                                         const CompileOptions& options = {}) const;
+    [[nodiscard]] CompileResult compile(const blueprint::BlueprintDocument& document,
+                                        const CompileOptions& options = {}) const;
 
 private:
+    [[nodiscard]] CompileResult compile_graph(
+        const blueprint::Graph& graph,
+        const CompileOptions& options,
+        const std::map<std::string, nlohmann::json>* node_payloads) const;
+
     types::TypeRegistry registry_;
 };
 

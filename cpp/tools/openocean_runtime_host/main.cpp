@@ -1,13 +1,7 @@
-#include "openocean/api/runner.hpp"
-#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/diagnostics/severity.hpp"
 #include "openocean/plugin/runtime_resolver.hpp"
-#include "openocean/process/process_pool.hpp"
-#include "openocean/process/protocol_worker_runtime.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/report/html_report.hpp"
-#include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/version.hpp"
 
 #include <nlohmann/json.hpp>
@@ -25,8 +19,6 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
-
-constexpr std::size_t kSharedArtifactBudgetBytes = 512U * 1024U * 1024U;
 
 void print_usage(std::ostream& out) {
     out << "Usage:\n"
@@ -86,7 +78,7 @@ struct RunSampleOptions {
     };
 }
 
-[[nodiscard]] Json runner_json(const openocean::api::RunnerResult& result) {
+[[nodiscard]] Json run_status_json(const openocean::app::EngineRunStatus& result) {
     Json diagnostics = Json::array();
     for (const auto& diagnostic : result.diagnostics) {
         diagnostics.push_back(diagnostic_json(diagnostic));
@@ -98,13 +90,6 @@ struct RunSampleOptions {
     out["status"] = std::string(openocean::api::to_string(result.status));
     out["snapshot_path"] = result.snapshot_path.string();
     out["diagnostics"] = std::move(diagnostics);
-    if (result.plan.has_value()) {
-        out["plan"] = Json{
-            {"id", result.plan->id},
-            {"graph_id", result.plan->graph_id},
-            {"node_count", result.plan->nodes.size()},
-        };
-    }
     out["execution"] = Json{
         {"all_succeeded", result.execution.all_succeeded},
         {"succeeded", result.execution.succeeded},
@@ -114,9 +99,6 @@ struct RunSampleOptions {
         {"skipped_by_cache", result.execution.skipped_by_cache},
         {"skipped_by_resume", result.execution.skipped_by_resume},
     };
-    if (result.snapshot_status.is_error()) {
-        out["snapshot_status"] = status_json(result.snapshot_status);
-    }
     return out;
 }
 
@@ -258,30 +240,6 @@ bool parse_run_sample_args(int argc,
     return openocean::Status::Ok();
 }
 
-[[nodiscard]] openocean::Status write_text_atomic(const fs::path& path,
-                                                  const std::string& text,
-                                                  std::string field_path) {
-    auto parent = ensure_output_parent(path, field_path);
-    if (!parent.ok()) return parent;
-
-    openocean::resource::AtomicFileWriter writer(path.string());
-    auto status = writer.open();
-    if (!status.ok()) return status;
-    status = writer.write(text.data(), text.size());
-    if (!status.ok()) return status;
-    return writer.commit();
-}
-
-[[nodiscard]] openocean::process::ProcessPoolPolicy runtime_host_pool_policy() {
-    openocean::process::ProcessPoolPolicy policy;
-    policy.max_workers = 1;
-    policy.lease_timeout = std::chrono::milliseconds{5000};
-    policy.idle_ttl = std::chrono::milliseconds{1000};
-    policy.max_requests_per_worker = 1;
-    policy.reset_after_run = false;
-    return policy;
-}
-
 int probe_store(const ProbeOptions& options) {
     auto entries = openocean::plugin::list_installed_plugins(options.store_root);
     if (entries.is_error()) {
@@ -319,111 +277,59 @@ int run_sample(const RunSampleOptions& options) {
         if (!parent_status.ok()) return emit_failure(parent_status, 2, &options);
     }
 
-    openocean::artifact::SharedArtifactBudget budget;
-    budget.max_total_bytes = kSharedArtifactBudgetBytes;
-    budget.max_run_bytes = kSharedArtifactBudgetBytes;
-    budget.max_node_bytes = kSharedArtifactBudgetBytes;
-    openocean::artifact::SharedArtifactStore artifact_store(budget, 1);
-    openocean::process::ProcessPoolManager pool(runtime_host_pool_policy());
-
-    openocean::plugin::RuntimeResolveOptions resolve_options;
-    resolve_options.plugin_store_root = options.store_root;
-    resolve_options.plugin_id = options.plugin_id;
-    resolve_options.plugin_version = options.plugin_version;
-    resolve_options.process_root = snapshot_parent / ".openocean_runtime_host_process_pool";
-    resolve_options.shared_artifacts = &artifact_store;
-    auto resolved = openocean::plugin::resolve_process_worker_runtime(resolve_options);
-    if (resolved.is_error()) return emit_failure(resolved.status(), 2, &options);
-
-    auto graph = openocean::plugin::load_installed_sample_graph(options.store_root,
-                                                               options.plugin_id,
-                                                               options.plugin_version);
-    if (graph.is_error()) return emit_failure(graph.status(), 2, &options);
-
-    auto patch = openocean::plugin::patch_graph_node_for_runtime(graph.value(),
-                                                                 resolved.value().package.manifest,
-                                                                 resolved.value().spec);
-    if (!patch.ok()) return emit_failure(patch, 2, &options);
-
-    auto payload = openocean::plugin::load_installed_sample_payload(options.store_root,
-                                                                   options.plugin_id,
-                                                                   options.plugin_version);
-    if (payload.is_error()) return emit_failure(payload.status(), 2, &options);
-
-    openocean::runtime::NodeExecutorRegistry executors;
-    openocean::process::ProtocolWorkerRuntimeOptions runtime_options;
-    runtime_options.pool_manager = &pool;
-    runtime_options.require_cache_identity = true;
-    runtime_options.default_manifest_node_id = resolved.value().spec.pool_key.manifest_node_id;
-    runtime_options.specs_by_manifest_node_id.emplace(
-        resolved.value().spec.pool_key.manifest_node_id,
-        resolved.value().spec);
-    runtime_options.specs_by_node_id.emplace("sample_node", resolved.value().spec);
-    runtime_options.default_inputs_by_node_id.emplace("sample_node", payload.value());
-
-    auto install_status = openocean::process::install_protocol_worker_node_executor(
-        executors,
-        std::move(runtime_options));
-    if (!install_status.ok()) return emit_failure(install_status, 2, &options);
-
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    openocean::api::RunnerRequest request;
-    request.graph = std::move(graph).value();
-    request.compile_options =
-        openocean::plugin::relaxed_runtime_compile_options("runtime-host-sample");
-    request.run_id = options.run_id.empty()
-        ? "oob-bellhop-sample-" + std::to_string(stamp)
-        : options.run_id;
-    request.workflow_name = options.workflow_name.empty()
-        ? "OOB Bellhop SDK E2E sample"
-        : options.workflow_name;
-    request.cache_root = options.cache_root.empty()
+    openocean::app::EngineConfig config;
+    config.workspace_root = snapshot_parent;
+    config.plugin_store_root = options.store_root;
+    config.cache_root = options.cache_root.empty()
         ? snapshot_parent / ".openocean_runtime_host_cache"
         : options.cache_root;
-    request.snapshot_path = options.snapshot_path;
-    request.node_executors = &executors;
+    config.snapshot_root = snapshot_parent;
+    config.report_root = options.report_path.empty() || options.report_path.parent_path().empty()
+        ? snapshot_parent
+        : options.report_path.parent_path();
+    config.process_pool_root = snapshot_parent / ".openocean_runtime_host_process_pool";
+    openocean::app::OpenOceanEngine engine(std::move(config));
 
-    openocean::api::Runner runner;
-    auto result = runner.run(request);
+    auto resolved = engine.resolve_plugin_runtime(options.plugin_id, options.plugin_version);
+    if (resolved.is_error()) return emit_failure(resolved.status(), 2, &options);
 
-    Json out = runner_json(result);
+    auto sample = engine.load_installed_sample(options.plugin_id, options.plugin_version);
+    if (sample.is_error()) return emit_failure(sample.status(), 2, &options);
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto session_id = "runtime-host-sample-" + std::to_string(stamp);
+    auto session = engine.create_session(session_id);
+    if (session.is_error()) return emit_failure(session.status(), 2, &options);
+    auto set_document = engine.set_blueprint_document_json(
+        session_id,
+        sample.value().blueprint_document_json);
+    if (!set_document.ok()) return emit_failure(set_document, 2, &options);
+
+    openocean::app::RunOptions run_options;
+    run_options.run_id = options.run_id.empty()
+        ? "oob-bellhop-sample-" + std::to_string(stamp)
+        : options.run_id;
+    run_options.workflow_name = options.workflow_name.empty()
+        ? "OOB Bellhop SDK E2E sample"
+        : options.workflow_name;
+    run_options.cache_root = options.cache_root;
+    run_options.snapshot_path = options.snapshot_path;
+    run_options.report_path = options.report_path;
+    run_options.write_report = !options.report_path.empty();
+    auto result = engine.run_blocking(session_id, std::move(run_options));
+    if (result.is_error()) return emit_failure(result.status(), 2, &options);
+
+    Json out = run_status_json(result.value());
     out["plugin_id"] = resolved.value().entry.plugin_id;
     out["plugin_version"] = resolved.value().entry.plugin_version;
     out["abi_version"] = resolved.value().entry.abi_version;
     out["package_digest"] = resolved.value().entry.package_digest;
-    out["run_id"] = request.run_id;
+    out["run_id"] = result.value().run_id;
     out["snapshot_path"] = options.snapshot_path.string();
     out["report_path"] = options.report_path.string();
 
-    if (result.ok() && !options.report_path.empty()) {
-        openocean::provenance::ProvenanceWriter writer;
-        auto snapshot = writer.read_json(options.snapshot_path);
-        if (snapshot.is_error()) {
-            out["ok"] = false;
-            out["report_status"] = status_json(snapshot.status());
-            std::cout << out.dump() << "\n";
-            pool.shutdown();
-            artifact_store.shutdown();
-            return 2;
-        }
-        openocean::report::HtmlReportBuilder builder;
-        auto status = write_text_atomic(options.report_path,
-                                        builder.render(snapshot.value()),
-                                        "report");
-        if (!status.ok()) {
-            out["ok"] = false;
-            out["report_status"] = status_json(status);
-            std::cout << out.dump() << "\n";
-            pool.shutdown();
-            artifact_store.shutdown();
-            return 2;
-        }
-    }
-
     std::cout << out.dump() << "\n";
-    pool.shutdown();
-    artifact_store.shutdown();
-    return result.ok() ? 0 : 2;
+    return result.value().ok() ? 0 : 2;
 }
 
 }  // namespace

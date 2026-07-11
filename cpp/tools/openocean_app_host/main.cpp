@@ -299,6 +299,16 @@ void print_usage(std::ostream& out) {
     }
 
     openocean::app::GraphPatch patch;
+    if (auto revision = command.find("expected_revision"); revision != command.end()) {
+        if (!revision->is_number_unsigned()) {
+            return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
+                openocean::ErrorCode::kTypeMismatch,
+                "graph patch expected_revision must be an unsigned integer",
+                "commands[].expected_revision",
+                "Use the revision returned by the last Blueprint document export."));
+        }
+        patch.expected_revision = revision->get<std::uint64_t>();
+    }
     for (const auto& item : command.at("operations")) {
         if (!item.is_object()) {
             return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
@@ -734,16 +744,28 @@ int probe(const ProbeOptions& options) {
 
         auto sample = engine.load_installed_sample(plugin_id, plugin_version);
         if (sample.is_error()) return command_failure(name, sample.status());
-        auto status = engine.set_graph_json(session_id, sample.value().graph_json);
+        auto current = engine.export_blueprint_document_json(session_id);
+        if (current.is_error()) return command_failure(name, current.status());
+        const auto current_json = Json::parse(current.value(), nullptr, false);
+        if (!current_json.is_object() || !current_json.contains("revision") ||
+            !current_json["revision"].is_number_unsigned()) {
+            return command_failure(name, host_status(openocean::ErrorCode::kCacheCorrupt,
+                                                     "session Blueprint revision is invalid",
+                                                     "session.blueprint.revision",
+                                                     "Recreate the session before loading a sample."));
+        }
+        auto document = openocean::blueprint::BlueprintDocument::from_json(
+            sample.value().blueprint_document_json);
+        if (document.is_error()) return command_failure(name, document.status());
+        if (node_id != document.value().node_payloads.begin()->first) {
+            auto payload = std::move(document.value().node_payloads.begin()->second);
+            document.value().node_payloads.clear();
+            document.value().node_payloads[node_id] = std::move(payload);
+        }
+        document.value().revision = current_json["revision"].get<std::uint64_t>() + 1U;
+        auto status = document.value().refresh_content_digest();
         if (!status.ok()) return command_failure(name, status);
-
-        openocean::app::GraphPatch patch;
-        openocean::app::GraphPatchOperation op;
-        op.kind = openocean::app::GraphPatchKind::kSetNodePayloadJson;
-        op.node_id = node_id;
-        op.payload_json = sample.value().payload_json;
-        patch.operations.push_back(std::move(op));
-        status = engine.apply_graph_patch(session_id, patch);
+        status = engine.set_blueprint_document_json(session_id, document.value().to_json());
         if (!status.ok()) return command_failure(name, status);
 
         auto out = command_success(name);
@@ -784,6 +806,42 @@ int probe(const ProbeOptions& options) {
             auto status = write_text(graph_path, exported.value());
             if (!status.ok()) return command_failure(name, status);
             out["graph_path"] = graph_path.string();
+        }
+        return out;
+    }
+
+    if (name == "set_blueprint_document_json") {
+        const auto session_id = command.value("session_id", std::string{});
+        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        auto document_json = json_text_value(command, "blueprint_document_json");
+        if (document_json.empty()) {
+            const auto document_path = resolve_path(workspace_root, command, "document_path");
+            if (document_path.empty()) {
+                return command_failure(name,
+                                       command_field_missing(name, "blueprint_document_json"));
+            }
+            auto text = read_text_limited(document_path, "commands[].document_path");
+            if (text.is_error()) return command_failure(name, text.status());
+            document_json = std::move(text).value();
+        }
+        auto status = engine.set_blueprint_document_json(session_id, document_json);
+        if (!status.ok()) return command_failure(name, status);
+        return command_success(name);
+    }
+
+    if (name == "export_blueprint_document_json") {
+        const auto session_id = command.value("session_id", std::string{});
+        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        auto exported = engine.export_blueprint_document_json(session_id);
+        if (exported.is_error()) return command_failure(name, exported.status());
+        auto out = command_success(name);
+        out["session_id"] = session_id;
+        out["blueprint_document_json"] = exported.value();
+        const auto document_path = resolve_path(workspace_root, command, "document_path");
+        if (!document_path.empty()) {
+            auto status = write_text(document_path, exported.value());
+            if (!status.ok()) return command_failure(name, status);
+            out["document_path"] = document_path.string();
         }
         return out;
     }

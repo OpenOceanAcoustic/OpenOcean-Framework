@@ -19,6 +19,7 @@
 #include <set>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace openocean::app {
@@ -178,6 +179,70 @@ using Json = nlohmann::ordered_json;
     const auto text = std::string(payload.begin(), payload.end());
     auto parsed = Json::parse(text, nullptr, false);
     return parsed.is_discarded() ? Json::object() : parsed;
+}
+
+[[nodiscard]] std::unordered_map<std::string, runtime::RunContext::DataPayload>
+runtime_payloads(const blueprint::BlueprintDocument& document) {
+    std::unordered_map<std::string, runtime::RunContext::DataPayload> out;
+    out.reserve(document.node_payloads.size());
+    for (const auto& [node_id, payload] : document.node_payloads) {
+        const auto text = payload.dump();
+        out.emplace(node_id,
+                    runtime::RunContext::DataPayload(text.begin(), text.end()));
+    }
+    return out;
+}
+
+struct ProductCompileCatalog {
+    compiler::CompileOptions options;
+    types::TypeRegistry types;
+};
+
+[[nodiscard]] contracts::PayloadSchema builtin_payload_schema(
+    std::string schema_id,
+    std::string field_id) {
+    contracts::PayloadSchema schema;
+    schema.schema_id = std::move(schema_id);
+    schema.schema_version = "1.0.0";
+    contracts::FieldSchema field;
+    field.id = std::move(field_id);
+    field.type = contracts::PayloadValueType::kJson;
+    field.required = false;
+    schema.fields.push_back(std::move(field));
+    return schema;
+}
+
+[[nodiscard]] Result<contracts::PayloadSchema> payload_schema_from_file(
+    const plugin::GeneratedFile& file) {
+    auto raw = Json::parse(file.content, nullptr, false);
+    if (!raw.is_object()) {
+        return Result<contracts::PayloadSchema>::Error(app_status(
+            ErrorCode::kJsonSyntax,
+            "installed package schema file is invalid JSON",
+            file.relative_path.generic_string(),
+            "Rebuild and reinstall the package."));
+    }
+    if (auto canonical = raw.find("canonical_schema");
+        canonical != raw.end() && canonical->is_object()) {
+        raw = *canonical;
+    }
+    auto schema = contracts::PayloadSchema::from_json(raw.dump());
+    if (schema.is_error()) {
+        return Result<contracts::PayloadSchema>::Error(app_status(
+            ErrorCode::kSchemaViolation,
+            schema.status().message(),
+            file.relative_path.generic_string(),
+            "Regenerate the package interface schema."));
+    }
+    const auto validation = schema.value().validate();
+    if (!validation.ok()) {
+        return Result<contracts::PayloadSchema>::Error(app_status(
+            ErrorCode::kSchemaViolation,
+            validation.diagnostics.front().message,
+            file.relative_path.generic_string(),
+            validation.diagnostics.front().suggestion));
+    }
+    return schema;
 }
 
 [[nodiscard]] api::RunnerResult invalid_runner_result(std::string message,
@@ -885,8 +950,7 @@ SocketSinkKind socket_sink_kind_from_string(std::string_view text) noexcept {
 struct OpenOceanEngine::Impl {
     struct SessionState {
         SessionSummary summary;
-        blueprint::Graph graph;
-        std::unordered_map<std::string, runtime::RunContext::DataPayload> payloads_by_node_id;
+        blueprint::BlueprintDocument document;
     };
 
     struct RunRecord {
@@ -950,6 +1014,78 @@ struct OpenOceanEngine::Impl {
             append_plugin_templates(package.value(), out);
         }
         return Result<std::vector<BlueprintNodeTemplate>>::Ok(std::move(out));
+    }
+
+    [[nodiscard]] Result<ProductCompileCatalog> build_compile_catalog() const {
+        ProductCompileCatalog catalog;
+        catalog.options.require_registered_pin_types = true;
+        catalog.options.enforce_domain_order = false;
+        catalog.options.require_external_input_adapters = true;
+        catalog.options.enforce_streaming_contracts = true;
+        catalog.options.enforce_payload_contracts = true;
+
+        catalog.options.payload_schemas.push_back(
+            builtin_payload_schema("BuiltinValue", "value"));
+        catalog.options.payload_schemas.push_back(
+            builtin_payload_schema("BuiltinSinkSummary", "summary"));
+        std::unordered_set<std::string> schema_ids{"BuiltinValue", "BuiltinSinkSummary"};
+
+        auto plugins = plugin::list_installed_plugins(config.plugin_store_root);
+        if (plugins.is_error() && plugins.status().code() != ErrorCode::kFileNotFound) {
+            return Result<ProductCompileCatalog>::Error(plugins.status());
+        }
+        if (plugins.ok()) {
+            for (const auto& entry : plugins.value()) {
+                auto package = plugin::inspect_apkg_package(entry.install_root);
+                if (package.is_error()) {
+                    return Result<ProductCompileCatalog>::Error(package.status());
+                }
+                for (const auto& file : package.value().files) {
+                    const auto path = file.relative_path.generic_string();
+                    const bool schema_path = path.rfind("schemas/", 0U) == 0U;
+                    const bool interface_path = path.rfind("interfaces/", 0U) == 0U;
+                    if (file.kind != plugin::GeneratedFileKind::kSchemaJson &&
+                        file.kind != plugin::GeneratedFileKind::kInterfaceJson &&
+                        !schema_path && !interface_path) {
+                        continue;
+                    }
+                    auto schema = payload_schema_from_file(file);
+                    if (schema.is_error()) {
+                        return Result<ProductCompileCatalog>::Error(schema.status());
+                    }
+                    if (schema_ids.insert(schema.value().schema_id).second) {
+                        catalog.options.payload_schemas.push_back(std::move(schema).value());
+                    }
+                }
+            }
+        }
+
+        auto templates = list_templates();
+        if (templates.is_error()) return Result<ProductCompileCatalog>::Error(templates.status());
+        std::unordered_set<std::string> type_ids;
+        for (const auto& node : templates.value()) {
+            for (const auto& socket : node.sockets) {
+                if (socket.type_id.empty() || socket.schema_id.empty() ||
+                    !type_ids.insert(socket.type_id).second) {
+                    continue;
+                }
+                types::PinType type;
+                type.id = socket.type_id;
+                type.schema_id = socket.schema_id;
+                type.contract_version = 1;
+                type.role = core::DomainRole::kCustom;
+                auto registered = catalog.types.register_type(std::move(type));
+                if (!registered.ok()) {
+                    const auto& diagnostic = registered.diagnostics.front();
+                    return Result<ProductCompileCatalog>::Error(app_status(
+                        ErrorCode::kSchemaViolation,
+                        diagnostic.message,
+                        "compile_catalog.types." + socket.type_id,
+                        diagnostic.suggestion));
+                }
+            }
+        }
+        return Result<ProductCompileCatalog>::Ok(std::move(catalog));
     }
 
     [[nodiscard]] std::vector<diagnostics::Diagnostic> validate_socket_graph(
@@ -1026,10 +1162,20 @@ struct OpenOceanEngine::Impl {
                               "Pause, cancel or wait for the active run before editing.");
         }
 
+        if (patch.expected_revision.has_value() &&
+            *patch.expected_revision != session.document.revision) {
+            return app_status(ErrorCode::kInvalidArgument,
+                              "Blueprint patch revision conflicts with the current document",
+                              "patch.expected_revision",
+                              "Reload the Blueprint document and retry against its current revision.");
+        }
+
+        auto candidate = session.document;
+
         for (const auto& op : patch.operations) {
             switch (op.kind) {
                 case GraphPatchKind::kAddNode:
-                    if (!session.graph.add_node(op.node)) {
+                    if (!candidate.graph.add_node(op.node)) {
                         return app_status(ErrorCode::kInvalidArgument,
                                           "failed to add node",
                                           "patch.operations.node",
@@ -1037,7 +1183,7 @@ struct OpenOceanEngine::Impl {
                     }
                     break;
                 case GraphPatchKind::kUpdateNode: {
-                    auto* node = session.graph.find_node(op.node.id);
+                    auto* node = candidate.graph.find_node(op.node.id);
                     if (node == nullptr) {
                         return app_status(ErrorCode::kPluginNotFound,
                                           "node does not exist: " + op.node.id,
@@ -1048,16 +1194,16 @@ struct OpenOceanEngine::Impl {
                     break;
                 }
                 case GraphPatchKind::kRemoveNode:
-                    if (!session.graph.remove_node(op.node_id)) {
+                    if (!candidate.graph.remove_node(op.node_id)) {
                         return app_status(ErrorCode::kPluginNotFound,
                                           "node does not exist: " + op.node_id,
                                           "patch.operations.node_id",
                                           "Remove only existing nodes.");
                     }
-                    session.payloads_by_node_id.erase(op.node_id);
+                    candidate.node_payloads.erase(op.node_id);
                     break;
                 case GraphPatchKind::kAddEdge:
-                    if (!session.graph.add_edge(op.edge)) {
+                    if (!candidate.graph.add_edge(op.edge)) {
                         return app_status(ErrorCode::kInvalidArgument,
                                           "failed to add edge",
                                           "patch.operations.edge",
@@ -1065,7 +1211,7 @@ struct OpenOceanEngine::Impl {
                     }
                     break;
                 case GraphPatchKind::kRemoveEdge:
-                    if (!session.graph.remove_edge(op.edge_id)) {
+                    if (!candidate.graph.remove_edge(op.edge_id)) {
                         return app_status(ErrorCode::kPluginNotFound,
                                           "edge does not exist: " + op.edge_id,
                                           "patch.operations.edge_id",
@@ -1073,7 +1219,7 @@ struct OpenOceanEngine::Impl {
                     }
                     break;
                 case GraphPatchKind::kSetNodePayloadJson: {
-                    if (session.graph.find_node(op.node_id) == nullptr) {
+                    if (candidate.graph.find_node(op.node_id) == nullptr) {
                         return app_status(ErrorCode::kPluginNotFound,
                                           "node does not exist: " + op.node_id,
                                           "patch.operations.node_id",
@@ -1081,11 +1227,11 @@ struct OpenOceanEngine::Impl {
                     }
                     auto payload = parse_payload_json(op.payload_json);
                     if (payload.is_error()) return payload.status();
-                    session.payloads_by_node_id[op.node_id] = std::move(payload).value();
+                    candidate.node_payloads[op.node_id] = payload_to_json(payload.value());
                     break;
                 }
                 case GraphPatchKind::kSetEdgeFieldBindings: {
-                    auto* edge = const_cast<blueprint::Edge*>(session.graph.find_edge(op.edge_id));
+                    auto* edge = const_cast<blueprint::Edge*>(candidate.graph.find_edge(op.edge_id));
                     if (edge == nullptr) {
                         return app_status(ErrorCode::kPluginNotFound,
                                           "edge does not exist: " + op.edge_id,
@@ -1096,12 +1242,21 @@ struct OpenOceanEngine::Impl {
                     break;
                 }
                 case GraphPatchKind::kSetGraphMetadata:
-                    session.graph.metadata = op.metadata;
+                    candidate.graph.metadata = op.metadata;
                     break;
             }
         }
-        ++session.summary.graph_revision;
-        session.summary.graph_id = session.graph.id;
+
+        auto candidate_status = candidate.validate();
+        if (!candidate_status.ok()) return candidate_status;
+        candidate_status = candidate.refresh_content_digest();
+        if (!candidate_status.ok()) return candidate_status;
+        if (candidate.content_digest == session.document.content_digest) return Status::Ok();
+
+        candidate.revision = session.document.revision + 1U;
+        session.document = std::move(candidate);
+        session.summary.graph_revision = session.document.revision;
+        session.summary.graph_id = session.document.graph.id;
         return Status::Ok();
     }
 
@@ -1202,10 +1357,11 @@ struct OpenOceanEngine::Impl {
 
     [[nodiscard]] EngineRunStatus execute_run(const std::string& session_id,
                                               std::shared_ptr<RunRecord> run,
-                                              blueprint::Graph graph,
-                                              std::unordered_map<std::string, runtime::RunContext::DataPayload> payloads,
+                                              blueprint::BlueprintDocument document,
                                               RunOptions options) {
         const auto run_id = options.run_id;
+        auto graph = document.graph;
+        auto payloads = runtime_payloads(document);
         {
             std::lock_guard<std::mutex> lock(mutex);
             run->status.lifecycle = SessionLifecycle::kRunning;
@@ -1252,27 +1408,47 @@ struct OpenOceanEngine::Impl {
                     result.status = api::RunnerStatus::kInvalidRequest;
                     result.stage = api::RunnerStage::kRequestValidation;
                 } else {
-                    api::RunnerRequest request;
-                    request.graph = std::move(graph);
-                    request.compile_options = plugin::relaxed_runtime_compile_options("app");
-                    request.run_id = run_id;
-                    request.workflow_name = options.workflow_name.empty()
-                        ? "OpenOcean Facade run"
-                        : options.workflow_name;
-                    request.cache_root = options.cache_root.empty()
-                        ? config.cache_root / run_id
-                        : options.cache_root;
-                    request.snapshot_path = options.snapshot_path;
-                    request.resume_snapshot_path = options.resume_snapshot_path;
-                    request.node_executors = &executors;
-                    request.run_control = run->control;
-                    request.event_sink = [this, run](const runtime::ExecutionEvent& event) {
-                        std::lock_guard<std::mutex> lock(mutex);
-                        append_event_locked(run, event);
-                    };
+                    document.graph = graph;
+                    auto document_status = document.refresh_content_digest();
+                    if (!document_status.ok()) {
+                        result.diagnostics.push_back(diagnostics::Diagnostic::error(
+                            "OO-APP-ENGINE-DOCUMENT-001",
+                            document_status.message()));
+                        result.status = api::RunnerStatus::kInvalidRequest;
+                        result.stage = api::RunnerStage::kRequestValidation;
+                    } else {
+                        auto catalog = build_compile_catalog();
+                        if (catalog.is_error()) {
+                            result.diagnostics.push_back(diagnostics::Diagnostic::error(
+                                "OO-APP-ENGINE-CATALOG-001",
+                                catalog.status().message()));
+                            result.status = api::RunnerStatus::kInvalidRequest;
+                            result.stage = api::RunnerStage::kRequestValidation;
+                        } else {
+                            api::RunnerRequest request;
+                            request.blueprint_document = std::move(document);
+                            request.compile_options = catalog.value().options;
+                            request.compile_options.plan_id_prefix = "app";
+                            request.run_id = run_id;
+                            request.workflow_name = options.workflow_name.empty()
+                                ? "OpenOcean Facade run"
+                                : options.workflow_name;
+                            request.cache_root = options.cache_root.empty()
+                                ? config.cache_root / run_id
+                                : options.cache_root;
+                            request.snapshot_path = options.snapshot_path;
+                            request.resume_snapshot_path = options.resume_snapshot_path;
+                            request.node_executors = &executors;
+                            request.run_control = run->control;
+                            request.event_sink = [this, run](const runtime::ExecutionEvent& event) {
+                                std::lock_guard<std::mutex> lock(mutex);
+                                append_event_locked(run, event);
+                            };
 
-                    api::Runner runner;
-                    result = runner.run(request);
+                            api::Runner runner(std::move(catalog).value().types);
+                            result = runner.run(request);
+                        }
+                    }
                 }
             }
             pool.shutdown();
@@ -1322,8 +1498,7 @@ struct OpenOceanEngine::Impl {
     [[nodiscard]] Result<std::shared_ptr<RunRecord>> begin_run_locked(
         const std::string& session_id,
         RunOptions& options,
-        blueprint::Graph& graph,
-        std::unordered_map<std::string, runtime::RunContext::DataPayload>& payloads) {
+        blueprint::BlueprintDocument& document) {
         auto session_it = sessions.find(session_id);
         if (session_it == sessions.end()) {
             return Result<std::shared_ptr<RunRecord>>::Error(app_status(
@@ -1370,8 +1545,7 @@ struct OpenOceanEngine::Impl {
         run->status.snapshot_path = options.snapshot_path;
         run->status.report_path = options.report_path;
 
-        graph = session_it->second.graph;
-        payloads = session_it->second.payloads_by_node_id;
+        document = session_it->second.document;
         session_it->second.summary.lifecycle = SessionLifecycle::kRunning;
         session_it->second.summary.active_run_id = options.run_id;
         runs[options.run_id] = run;
@@ -1405,9 +1579,22 @@ Result<SessionSummary> OpenOceanEngine::create_session(std::string session_id,
     }
 
     Impl::SessionState session;
-    session.graph = std::move(initial_graph);
+    if (initial_graph.id.empty()) {
+        session.document.graph = std::move(initial_graph);
+        auto digest_status = session.document.refresh_content_digest();
+        if (!digest_status.ok()) {
+            return Result<SessionSummary>::Error(std::move(digest_status));
+        }
+    } else {
+        auto document = blueprint::BlueprintDocument::from_graph(std::move(initial_graph));
+        if (document.is_error()) {
+            return Result<SessionSummary>::Error(document.status());
+        }
+        session.document = std::move(document).value();
+    }
     session.summary.session_id = session_id;
-    session.summary.graph_id = session.graph.id;
+    session.summary.graph_id = session.document.graph.id;
+    session.summary.graph_revision = session.document.revision;
     session.summary.lifecycle = SessionLifecycle::kIdle;
     auto summary = session.summary;
     impl_->sessions.emplace(std::move(session_id), std::move(session));
@@ -1462,9 +1649,19 @@ Status OpenOceanEngine::set_graph_json(const std::string& session_id,
                           "session.lifecycle",
                           "Pause, cancel or wait for the active run before editing.");
     }
-    it->second.graph = std::move(graph).value();
-    it->second.summary.graph_id = it->second.graph.id;
-    ++it->second.summary.graph_revision;
+    auto candidate = it->second.document;
+    candidate.graph = std::move(graph).value();
+    candidate.node_payloads.clear();
+    candidate.parameters.clear();
+    auto status = candidate.validate();
+    if (!status.ok()) return status;
+    status = candidate.refresh_content_digest();
+    if (!status.ok()) return status;
+    if (candidate.content_digest == it->second.document.content_digest) return Status::Ok();
+    candidate.revision = it->second.document.revision + 1U;
+    it->second.document = std::move(candidate);
+    it->second.summary.graph_id = it->second.document.graph.id;
+    it->second.summary.graph_revision = it->second.document.revision;
     return Status::Ok();
 }
 
@@ -1478,7 +1675,47 @@ Result<std::string> OpenOceanEngine::export_graph_json(const std::string& sessio
             "session_id",
             "Create a session before exporting its graph."));
     }
-    return Result<std::string>::Ok(it->second.graph.to_json());
+    return Result<std::string>::Ok(it->second.document.graph.to_json());
+}
+
+Status OpenOceanEngine::set_blueprint_document_json(
+    const std::string& session_id,
+    std::string_view document_json) {
+    auto document = blueprint::BlueprintDocument::from_json(document_json);
+    if (document.is_error()) return document.status();
+
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto it = impl_->sessions.find(session_id);
+    if (it == impl_->sessions.end()) {
+        return app_status(ErrorCode::kInvalidArgument,
+                          "session does not exist: " + session_id,
+                          "session_id",
+                          "Create a session before setting its Blueprint document.");
+    }
+    if (running(it->second.summary.lifecycle)) {
+        return app_status(ErrorCode::kInvalidArgument,
+                          "cannot modify Blueprint document while the session is running",
+                          "session.lifecycle",
+                          "Pause, cancel or wait for the active run before editing.");
+    }
+    it->second.document = std::move(document).value();
+    it->second.summary.graph_id = it->second.document.graph.id;
+    it->second.summary.graph_revision = it->second.document.revision;
+    return Status::Ok();
+}
+
+Result<std::string> OpenOceanEngine::export_blueprint_document_json(
+    const std::string& session_id) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto it = impl_->sessions.find(session_id);
+    if (it == impl_->sessions.end()) {
+        return Result<std::string>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "session does not exist: " + session_id,
+            "session_id",
+            "Create a session before exporting its Blueprint document."));
+    }
+    return Result<std::string>::Ok(it->second.document.to_json());
 }
 
 Status OpenOceanEngine::apply_graph_patch(const std::string& session_id,
@@ -1495,7 +1732,7 @@ Status OpenOceanEngine::apply_graph_patch(const std::string& session_id,
 }
 
 api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id) const {
-    blueprint::Graph graph;
+    blueprint::BlueprintDocument document;
     std::unordered_map<std::string, runtime::RunContext::DataPayload> payloads;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -1503,11 +1740,11 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
         if (it == impl_->sessions.end()) {
             return invalid_runner_result("session does not exist: " + session_id, "session_id");
         }
-        graph = it->second.graph;
-        payloads = it->second.payloads_by_node_id;
+        document = it->second.document;
+        payloads = runtime_payloads(document);
     }
 
-    auto socket_diagnostics = impl_->validate_socket_graph(graph, payloads);
+    auto socket_diagnostics = impl_->validate_socket_graph(document.graph, payloads);
     if (!socket_diagnostics.empty()) {
         api::RunnerResult result;
         result.stage = api::RunnerStage::kRequestValidation;
@@ -1517,9 +1754,14 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
     }
 
     api::RunnerRequest request;
-    request.graph = std::move(graph);
-    request.compile_options = plugin::relaxed_runtime_compile_options("app-validate");
-    api::Runner runner;
+    request.blueprint_document = std::move(document);
+    auto catalog = impl_->build_compile_catalog();
+    if (catalog.is_error()) {
+        return invalid_runner_result(catalog.status().message(), "compile_catalog");
+    }
+    request.compile_options = catalog.value().options;
+    request.compile_options.plan_id_prefix = "app-validate";
+    api::Runner runner(std::move(catalog).value().types);
     return runner.compile(request);
 }
 
@@ -1567,7 +1809,7 @@ Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
             "Cancel or finish the active run before editing sockets."));
     }
 
-    auto* target_node = session_it->second.graph.find_node(request.target_node_id);
+    auto* target_node = session_it->second.document.graph.find_node(request.target_node_id);
     if (target_node == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kPluginNotFound,
@@ -1595,7 +1837,7 @@ Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
             "target_field",
             "Use a field path exported by the plugin editor schema."));
     }
-    if (target_field_already_bound(session_it->second.graph,
+    if (target_field_already_bound(session_it->second.document.graph,
                                    request.target_node_id,
                                    request.target_pin_id,
                                    request.target_field)) {
@@ -1620,9 +1862,9 @@ Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
     auto value_status = validate_control_value(kind, value, *socket);
     if (!value_status.ok()) return Result<GraphMutationResult>::Error(value_status);
 
-    const auto control_id = unique_node_id(session_it->second.graph,
+    const auto control_id = unique_node_id(session_it->second.document.graph,
         "control-" + request.target_node_id + "-" + request.target_field);
-    const auto edge_id = unique_edge_id(session_it->second.graph,
+    const auto edge_id = unique_edge_id(session_it->second.document.graph,
         "edge-" + control_id + "-to-" + request.target_node_id);
     const auto manifest_node_id = manifest_node_for_value_kind(kind);
     auto control = make_value_control_node(control_id,
@@ -1665,7 +1907,7 @@ Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
     result.session = impl_->make_summary(session_it->second);
     result.created_node_id = control_id;
     result.created_edge_id = edge_id;
-    result.graph_json = session_it->second.graph.to_json();
+    result.graph_json = session_it->second.document.graph.to_json();
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
@@ -1715,7 +1957,7 @@ Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
             "Cancel or finish the active run before editing sockets."));
     }
 
-    auto* source_node = session_it->second.graph.find_node(request.source_node_id);
+    auto* source_node = session_it->second.document.graph.find_node(request.source_node_id);
     if (source_node == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kPluginNotFound,
@@ -1746,9 +1988,9 @@ Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
     auto sink_status = validate_sink_kind(request.sink_kind, *socket);
     if (!sink_status.ok()) return Result<GraphMutationResult>::Error(sink_status);
 
-    const auto sink_id = unique_node_id(session_it->second.graph,
+    const auto sink_id = unique_node_id(session_it->second.document.graph,
         "sink-" + request.source_node_id + "-" + request.source_field);
-    const auto edge_id = unique_edge_id(session_it->second.graph,
+    const auto edge_id = unique_edge_id(session_it->second.document.graph,
         "edge-" + request.source_node_id + "-to-" + sink_id);
     auto sink = make_sink_node(sink_id,
                                request.sink_kind,
@@ -1790,7 +2032,7 @@ Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
     result.session = impl_->make_summary(session_it->second);
     result.created_node_id = sink_id;
     result.created_edge_id = edge_id;
-    result.graph_json = session_it->second.graph.to_json();
+    result.graph_json = session_it->second.document.graph.to_json();
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
@@ -1853,17 +2095,30 @@ Result<InstalledSample> OpenOceanEngine::load_installed_sample(
     sample.plugin_version = plugin_version;
     sample.graph_json = graph.value().to_json();
     sample.payload_json = std::string(payload.value().begin(), payload.value().end());
+    auto document = blueprint::BlueprintDocument::from_graph(graph.value());
+    if (document.is_error()) return Result<InstalledSample>::Error(document.status());
+    auto payload_json = Json::parse(sample.payload_json, nullptr, false);
+    if (payload_json.is_discarded()) {
+        return Result<InstalledSample>::Error(app_status(
+            ErrorCode::kJsonSyntax,
+            "installed sample payload is not valid JSON",
+            "sample.payload_json",
+            "Rebuild the package with a valid sample payload."));
+    }
+    document.value().node_payloads[sample.sample_node_id] = std::move(payload_json);
+    auto digest_status = document.value().refresh_content_digest();
+    if (!digest_status.ok()) return Result<InstalledSample>::Error(std::move(digest_status));
+    sample.blueprint_document_json = document.value().to_json();
     return Result<InstalledSample>::Ok(std::move(sample));
 }
 
 Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id,
                                              RunOptions options) {
-    blueprint::Graph graph;
-    std::unordered_map<std::string, runtime::RunContext::DataPayload> payloads;
+    blueprint::BlueprintDocument document;
     std::shared_ptr<Impl::RunRecord> run;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
-        auto begin = impl_->begin_run_locked(session_id, options, graph, payloads);
+        auto begin = impl_->begin_run_locked(session_id, options, document);
         if (begin.is_error()) return Result<RunHandle>::Error(begin.status());
         run = std::move(begin).value();
     }
@@ -1872,10 +2127,9 @@ Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id,
     run->worker = std::thread([this,
                                session_id,
                                run,
-                               graph = std::move(graph),
-                               payloads = std::move(payloads),
+                               document = std::move(document),
                                options = std::move(options)]() mutable {
-        (void)impl_->execute_run(session_id, run, std::move(graph), std::move(payloads),
+        (void)impl_->execute_run(session_id, run, std::move(document),
                                  std::move(options));
     });
     return Result<RunHandle>::Ok(RunHandle{session_id, run_id});
@@ -1883,16 +2137,15 @@ Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id,
 
 Result<EngineRunStatus> OpenOceanEngine::run_blocking(const std::string& session_id,
                                                       RunOptions options) {
-    blueprint::Graph graph;
-    std::unordered_map<std::string, runtime::RunContext::DataPayload> payloads;
+    blueprint::BlueprintDocument document;
     std::shared_ptr<Impl::RunRecord> run;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
-        auto begin = impl_->begin_run_locked(session_id, options, graph, payloads);
+        auto begin = impl_->begin_run_locked(session_id, options, document);
         if (begin.is_error()) return Result<EngineRunStatus>::Error(begin.status());
         run = std::move(begin).value();
     }
-    auto status = impl_->execute_run(session_id, run, std::move(graph), std::move(payloads),
+    auto status = impl_->execute_run(session_id, run, std::move(document),
                                      std::move(options));
     return Result<EngineRunStatus>::Ok(std::move(status));
 }

@@ -60,6 +60,7 @@ bool PlanNode::operator==(const PlanNode& rhs) const noexcept {
            dataset_mapping_id == rhs.dataset_mapping_id &&
            input_mode == rhs.input_mode &&
            streaming_mode == rhs.streaming_mode &&
+           configuration_digest == rhs.configuration_digest &&
            inputs == rhs.inputs &&
            outputs == rhs.outputs &&
            control == rhs.control;
@@ -87,6 +88,8 @@ bool ExecutionPlan::operator==(const ExecutionPlan& rhs) const noexcept {
     return id == rhs.id &&
            graph_id == rhs.graph_id &&
            version == rhs.version &&
+           blueprint_digest == rhs.blueprint_digest &&
+           blueprint_revision == rhs.blueprint_revision &&
            nodes == rhs.nodes &&
            edges == rhs.edges &&
            topological_order == rhs.topological_order;
@@ -183,6 +186,9 @@ void to_json(nlohmann::json& j, const PlanNode& node) {
     if (!node.dataset_mapping_id.empty()) j["dataset_mapping_id"] = node.dataset_mapping_id;
     if (!node.input_mode.empty()) j["input_mode"] = node.input_mode;
     if (!node.streaming_mode.empty()) j["streaming_mode"] = node.streaming_mode;
+    if (!node.configuration_digest.empty()) {
+        j["configuration_digest"] = node.configuration_digest;
+    }
     if (!node.control.empty()) j["control"] = node.control;
 }
 
@@ -199,6 +205,7 @@ void from_json(const nlohmann::json& j, PlanNode& node) {
     node.dataset_mapping_id = j.value("dataset_mapping_id", "");
     node.input_mode = j.value("input_mode", "");
     node.streaming_mode = j.value("streaming_mode", "");
+    node.configuration_digest = j.value("configuration_digest", "");
     node.inputs.clear();
     node.outputs.clear();
     if (auto it = j.find("inputs"); it != j.end() && it->is_array()) {
@@ -260,6 +267,8 @@ void to_json(nlohmann::json& j, const ExecutionPlan& plan) {
         {"id", plan.id},
         {"graph_id", plan.graph_id},
         {"version", plan.version},
+        {"blueprint_digest", plan.blueprint_digest},
+        {"blueprint_revision", plan.blueprint_revision},
         {"nodes", plan.nodes},
         {"edges", plan.edges},
         {"topological_order", plan.topological_order},
@@ -271,6 +280,8 @@ void from_json(const nlohmann::json& j, ExecutionPlan& plan) {
     plan.id = j.value("id", "");
     plan.graph_id = j.value("graph_id", "");
     plan.version = j.value("version", 0U);
+    plan.blueprint_digest = j.value("blueprint_digest", "");
+    plan.blueprint_revision = j.value("blueprint_revision", 0ULL);
     plan.nodes.clear();
     plan.edges.clear();
     plan.topological_order.clear();

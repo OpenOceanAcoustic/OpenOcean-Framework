@@ -212,6 +212,168 @@ TEST_CASE("OpenOceanEngine manages sessions and graph patches",
     REQUIRE(engine.close_session("ui.session").is_error());
 }
 
+TEST_CASE("OpenOceanEngine stores BlueprintDocument and applies patches atomically",
+          "[unit][app][facade][blueprint_document][defensive]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.create_session("document.session", minimal_graph()).ok());
+
+    auto before = engine.export_blueprint_document_json("document.session");
+    REQUIRE(before.ok());
+    auto before_json = nlohmann::json::parse(before.value());
+    REQUIRE(before_json.at("revision") == 0);
+
+    app::GraphPatch broken;
+    broken.expected_revision = 0;
+    app::GraphPatchOperation add_node;
+    add_node.kind = app::GraphPatchKind::kAddNode;
+    add_node.node = minimal_node("should_rollback");
+    broken.operations.push_back(std::move(add_node));
+    app::GraphPatchOperation invalid_payload;
+    invalid_payload.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    invalid_payload.node_id = "node_a";
+    invalid_payload.payload_json = "{not-json";
+    broken.operations.push_back(std::move(invalid_payload));
+
+    REQUIRE(engine.apply_graph_patch("document.session", broken).is_error());
+    auto after_failure = engine.export_blueprint_document_json("document.session");
+    REQUIRE(after_failure.ok());
+    REQUIRE(after_failure.value() == before.value());
+
+    app::GraphPatch payload_patch;
+    payload_patch.expected_revision = 0;
+    app::GraphPatchOperation payload;
+    payload.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    payload.node_id = "node_a";
+    payload.payload_json = R"({"lhs":1,"rhs":1})";
+    payload_patch.operations.push_back(std::move(payload));
+    REQUIRE(engine.apply_graph_patch("document.session", payload_patch).ok());
+
+    auto with_payload = engine.export_blueprint_document_json("document.session");
+    REQUIRE(with_payload.ok());
+    auto payload_json = nlohmann::json::parse(with_payload.value());
+    REQUIRE(payload_json.at("revision") == 1);
+    REQUIRE(payload_json.at("node_payloads").at("node_a").at("lhs") == 1);
+    const auto content_digest = payload_json.at("content_digest").get<std::string>();
+    REQUIRE_FALSE(content_digest.empty());
+
+    app::GraphPatch stale;
+    stale.expected_revision = 0;
+    REQUIRE(engine.apply_graph_patch("document.session", stale).is_error());
+
+    app::GraphPatch no_op;
+    no_op.expected_revision = 1;
+    REQUIRE(engine.apply_graph_patch("document.session", no_op).ok());
+    auto after_no_op = engine.export_blueprint_document_json("document.session");
+    REQUIRE(after_no_op.ok());
+    REQUIRE(nlohmann::json::parse(after_no_op.value()).at("revision") == 1);
+
+    app::OpenOceanEngine restored(engine_config(temp));
+    REQUIRE(restored.create_session("restored.session").ok());
+    REQUIRE(restored.set_blueprint_document_json("restored.session", with_payload.value()).ok());
+    auto round_trip = restored.export_blueprint_document_json("restored.session");
+    REQUIRE(round_trip.ok());
+    REQUIRE(round_trip.value() == with_payload.value());
+}
+
+TEST_CASE("OpenOceanEngine invalidates cache when Blueprint node payload changes",
+          "[unit][app][blueprint_document][cache][regression]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.create_session("cache.document.session", builtin_control_sink_graph()).ok());
+
+    auto set_payloads = [&](double value, std::uint64_t expected_revision) {
+        app::GraphPatch patch;
+        patch.expected_revision = expected_revision;
+        app::GraphPatchOperation control;
+        control.kind = app::GraphPatchKind::kSetNodePayloadJson;
+        control.node_id = "freq_control";
+        control.payload_json = nlohmann::json{{"value", value}}.dump();
+        patch.operations.push_back(std::move(control));
+        app::GraphPatchOperation sink;
+        sink.kind = app::GraphPatchKind::kSetNodePayloadJson;
+        sink.node_id = "save_json";
+        sink.payload_json = R"({"path":"cache_result.json"})";
+        patch.operations.push_back(std::move(sink));
+        return engine.apply_graph_patch("cache.document.session", patch);
+    };
+    REQUIRE(set_payloads(1.0, 0).ok());
+
+    const auto shared_cache = temp.path / "shared_cache";
+    auto run = [&](std::string run_id) {
+        app::RunOptions options;
+        options.run_id = std::move(run_id);
+        options.workflow_name = "Blueprint cache identity regression";
+        options.cache_root = shared_cache;
+        options.snapshot_path = temp.path / (options.run_id + ".snapshot.json");
+        return engine.run_blocking("cache.document.session", options);
+    };
+
+    auto first = run("cache-document-one");
+    REQUIRE(first.ok());
+    REQUIRE(first.value().ok());
+    REQUIRE(first.value().execution.skipped_by_cache == 0);
+
+    REQUIRE(set_payloads(9.0, 1).ok());
+    auto changed = run("cache-document-nine");
+    REQUIRE(changed.ok());
+    REQUIRE(changed.value().ok());
+    REQUIRE(changed.value().execution.skipped_by_cache == 0);
+    const auto changed_output = temp.path / "workspace" / "artifacts" /
+                                "cache-document-nine" / "cache_result.json";
+    REQUIRE(nlohmann::json::parse(read_text(changed_output)).at("value") == 9.0);
+
+    auto repeated = run("cache-document-nine-repeat");
+    REQUIRE(repeated.ok());
+    REQUIRE(repeated.value().ok());
+    REQUIRE(repeated.value().execution.skipped_by_cache > 0);
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(temp.path / "cache-document-nine.snapshot.json");
+    REQUIRE(snapshot.ok());
+    REQUIRE_FALSE(snapshot.value().attributes.at("blueprint.content_digest").empty());
+    const auto control_node = std::find_if(snapshot.value().nodes.begin(),
+                                           snapshot.value().nodes.end(),
+                                           [](const auto& node) {
+                                               return node.node_id == "freq_control";
+                                           });
+    REQUIRE(control_node != snapshot.value().nodes.end());
+    REQUIRE_FALSE(control_node->attributes.at("configuration_digest").empty());
+}
+
+TEST_CASE("OpenOceanEngine product compiler rejects unregistered pin types",
+          "[unit][app][compiler][strict][defensive]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    auto graph = builtin_control_sink_graph();
+    REQUIRE(engine.create_session("strict.session", graph).ok());
+
+    app::GraphPatch payloads;
+    app::GraphPatchOperation value;
+    value.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    value.node_id = "freq_control";
+    value.payload_json = R"({"value":1})";
+    payloads.operations.push_back(std::move(value));
+    app::GraphPatchOperation sink;
+    sink.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    sink.node_id = "save_json";
+    sink.payload_json = R"({"path":"strict.json"})";
+    payloads.operations.push_back(std::move(sink));
+    REQUIRE(engine.apply_graph_patch("strict.session", payloads).ok());
+    REQUIRE(engine.validate_graph("strict.session").ok());
+
+    graph.find_node("freq_control")->outputs.front().type_id = "unregistered.type";
+    REQUIRE(engine.set_graph_json("strict.session", graph.to_json()).ok());
+    const auto rejected = engine.validate_graph("strict.session");
+    REQUIRE_FALSE(rejected.ok());
+    REQUIRE(rejected.stage == api::RunnerStage::kCompile);
+    REQUIRE(std::any_of(rejected.diagnostics.begin(),
+                        rejected.diagnostics.end(),
+                        [](const auto& diagnostic) {
+                            return diagnostic.code == "OO-TYPES-REG-002";
+                        }));
+}
+
 TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through Runner",
           "[unit][app][facade][plugin][runtime_host][oob]") {
     TempRoot temp;
@@ -402,6 +564,12 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
     REQUIRE(engine.create_sink_for_socket(unsafe_sink).is_error());
 
     auto validation = engine.validate_graph("socket.session");
+    std::string validation_messages;
+    for (const auto& diagnostic : validation.diagnostics) {
+        validation_messages += diagnostic.code + ": " + diagnostic.message +
+                               " [" + diagnostic.field_path + "]\n";
+    }
+    INFO(validation_messages);
     REQUIRE(validation.ok());
 }
 

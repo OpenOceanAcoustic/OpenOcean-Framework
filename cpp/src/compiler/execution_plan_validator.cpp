@@ -219,6 +219,15 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
                                              {}, base + ".contract_version",
                                              "Use the node manifest contract version emitted by GraphCompiler."));
         }
+        if (!plan.blueprint_digest.empty() && node.configuration_digest.empty()) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-017",
+                "Blueprint-backed PlanNode is missing configuration_digest",
+                node.node_id,
+                {},
+                base + ".configuration_digest",
+                "Compile the complete BlueprintDocument instead of a detached Graph."));
+        }
 
         std::unordered_set<std::string> seen_pin_ids;
         seen_pin_ids.reserve(node.inputs.size() + node.outputs.size());

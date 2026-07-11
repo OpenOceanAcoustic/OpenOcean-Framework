@@ -4,6 +4,7 @@
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
+#include "openocean/blueprint/document.hpp"
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/plugin/runtime_resolver.hpp"
 #include "openocean/plugin/sdk.hpp"
@@ -68,6 +69,7 @@ struct GraphPatchOperation {
 };
 
 struct GraphPatch {
+    std::optional<std::uint64_t> expected_revision;
     std::vector<GraphPatchOperation> operations;
 };
 
@@ -218,6 +220,7 @@ struct InstalledSample {
     std::string plugin_version;
     std::string graph_json;
     std::string payload_json;
+    std::string blueprint_document_json;
     std::string sample_node_id = "sample_node";
 };
 
@@ -240,6 +243,11 @@ public:
     [[nodiscard]] Status set_graph_json(const std::string& session_id,
                                         std::string_view graph_json);
     [[nodiscard]] Result<std::string> export_graph_json(
+        const std::string& session_id) const;
+    [[nodiscard]] Status set_blueprint_document_json(
+        const std::string& session_id,
+        std::string_view document_json);
+    [[nodiscard]] Result<std::string> export_blueprint_document_json(
         const std::string& session_id) const;
     [[nodiscard]] Status apply_graph_patch(const std::string& session_id,
                                            const GraphPatch& patch);

@@ -181,6 +181,72 @@ TEST_CASE("openocean_app_host probe reports empty and installed plugin stores",
             "openocean.acoustic.bellhop2d");
 }
 
+TEST_CASE("openocean_app_host persists BlueprintDocument payload across sessions",
+          "[unit][app][host][blueprint_document]") {
+    TempRoot temp;
+    const auto scenario_path = temp.path / "document_scenario.json";
+    const auto result_path = temp.path / "document_result.json";
+    const auto document_path = temp.path / "workspace" / "document.json";
+    const nlohmann::json graph{
+        {"id", "host.document.graph"},
+        {"metadata", {{"name", "Host document"}, {"version", 1},
+                      {"description", ""}, {"ui", nlohmann::json::object()}}},
+        {"nodes", nlohmann::json::array({nlohmann::json{
+            {"id", "value"},
+            {"manifest_node_id", "Builtin.Value.Number"},
+            {"display_name", "Value"},
+            {"plugin_id", "openocean.builtin"},
+            {"plugin_version", "1.0.0"},
+            {"abi_version", "m07"},
+            {"contract_version", 1},
+            {"inputs", nlohmann::json::array()},
+            {"outputs", nlohmann::json::array()},
+            {"metadata", {{"position_x", 0.0}, {"position_y", 0.0},
+                          {"comment", ""}, {"ui", nlohmann::json::object()}}},
+        }})},
+        {"edges", nlohmann::json::array()},
+        {"subgraphs", nlohmann::json::array()},
+    };
+    write_text(scenario_path, nlohmann::json{
+        {"commands", nlohmann::json::array({
+            nlohmann::json{{"command", "create_session"}, {"session_id", "document.one"}},
+            nlohmann::json{{"command", "set_graph_json"},
+                           {"session_id", "document.one"}, {"graph_json", graph}},
+            nlohmann::json{{"command", "apply_graph_patch"},
+                           {"session_id", "document.one"},
+                           {"expected_revision", 1},
+                           {"operations", nlohmann::json::array({nlohmann::json{
+                               {"kind", "set_node_payload_json"},
+                               {"node_id", "value"},
+                               {"payload_json", nlohmann::json{{"value", 9}}},
+                           }})}},
+            nlohmann::json{{"command", "export_blueprint_document_json"},
+                           {"session_id", "document.one"},
+                           {"document_path", document_path.string()}},
+            nlohmann::json{{"command", "create_session"}, {"session_id", "document.two"}},
+            nlohmann::json{{"command", "set_blueprint_document_json"},
+                           {"session_id", "document.two"},
+                           {"document_path", document_path.string()}},
+            nlohmann::json{{"command", "export_blueprint_document_json"},
+                           {"session_id", "document.two"}},
+        })},
+    }.dump());
+
+    REQUIRE(invoke_app_host({"scenario", scenario_path.string(),
+                             "--workspace", (temp.path / "workspace").string(),
+                             "--plugin-store", (temp.path / "store").string(),
+                             "--out", result_path.string()},
+                            temp.path / "document.stdout",
+                            temp.path / "document.stderr") == 0);
+    const auto result = parse_json_file(result_path);
+    REQUIRE(result.at("ok").get<bool>());
+    const auto document_text = result.at("commands").at(6).at("blueprint_document_json")
+                                   .get<std::string>();
+    const auto document = nlohmann::json::parse(document_text);
+    REQUIRE(document.at("revision") == 2);
+    REQUIRE(document.at("node_payloads").at("value").at("value") == 9);
+}
+
 TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
           "[unit][app][host][oob][facade]") {
     TempRoot temp;

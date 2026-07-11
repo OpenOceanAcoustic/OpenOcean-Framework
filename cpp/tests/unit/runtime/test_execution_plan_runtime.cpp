@@ -2745,6 +2745,56 @@ TEST_CASE("DAGExecutor: second run restores cached node output for downstream no
     }));
 }
 
+TEST_CASE("DAGExecutor: node configuration digest invalidates runtime cache",
+          "[runtime][unit][cache][blueprint_document]") {
+    TempCacheRoot temp;
+    cache::FileCacheStore store(temp.path.string());
+    auto plan = linear_plan();
+    plan.nodes.resize(1);
+    plan.edges.clear();
+    plan.topological_order = {"manual_source"};
+    plan.blueprint_digest = "xxh256:document-v1";
+    plan.nodes.front().configuration_digest = "xxh256:config-1-plus-1";
+
+    int executions = 0;
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("ManualSource", [&](const PlanNode& node, RunContext& ctx) {
+        ++executions;
+        ctx.put_data(node.node_id,
+                     "source",
+                     "SourceState",
+                     "acoustics.SourceState",
+                     {static_cast<std::uint8_t>(executions)});
+    }));
+    executor.set_node_executor_registry(&registry);
+
+    RunContext first_ctx("run-config-one", "configuration cache");
+    first_ctx.set_cache_store(&store);
+    REQUIRE(executor.execute(plan, first_ctx).all_succeeded);
+    const auto first_key = first_ctx.cache_key_for_node("manual_source");
+    REQUIRE(first_key.has_value());
+    REQUIRE(executions == 1);
+
+    plan.nodes.front().configuration_digest = "xxh256:config-9-plus-1";
+    RunContext changed_ctx("run-config-nine", "configuration cache");
+    changed_ctx.set_cache_store(&store);
+    auto changed = executor.execute(plan, changed_ctx);
+    const auto changed_key = changed_ctx.cache_key_for_node("manual_source");
+    REQUIRE(changed.all_succeeded);
+    REQUIRE(changed.skipped_by_cache == 0);
+    REQUIRE(changed_key.has_value());
+    REQUIRE(first_key->fingerprint != changed_key->fingerprint);
+    REQUIRE(executions == 2);
+
+    RunContext repeated_ctx("run-config-nine-repeat", "configuration cache");
+    repeated_ctx.set_cache_store(&store);
+    auto repeated = executor.execute(plan, repeated_ctx);
+    REQUIRE(repeated.all_succeeded);
+    REQUIRE(repeated.skipped_by_cache == 1);
+    REQUIRE(executions == 2);
+}
+
 TEST_CASE("DAGExecutor: upstream payload changes invalidate downstream node cache",
           "[runtime][unit][cache]") {
     TempCacheRoot temp;

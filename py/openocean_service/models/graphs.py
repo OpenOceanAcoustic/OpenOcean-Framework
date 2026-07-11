@@ -49,7 +49,26 @@ class GraphPatchRequest(BaseModel):
         }
     )
 
+    expected_revision: int | None = Field(
+        default=None,
+        ge=0,
+        description="Optimistic-concurrency revision from the latest Blueprint document.",
+    )
     operations: list[dict[str, Any]] = Field(default_factory=list, description="Typed graph patch operations.")
+
+
+class SetBlueprintDocumentRequest(BaseModel):
+    blueprint_document_json: dict[str, Any] | str = Field(
+        description="Versioned openocean.blueprint_document JSON."
+    )
+
+
+class BlueprintDocumentResponse(BaseModel):
+    ok: bool = True
+    session_id: str
+    graph_revision: int
+    blueprint_document_json: dict[str, Any] | str
+    graph_json: dict[str, Any] | str
 
 
 class BlueprintSocketDescriptor(BaseModel):

@@ -25,6 +25,7 @@ def _safe_id(value: str, *, field: str) -> str:
 class SessionRecord:
     session_id: str
     graph_json: str = "{}"
+    blueprint_document_json: str = "{}"
     graph_revision: int = 0
     lifecycle: str = "idle"
     active_run_id: str = ""
@@ -38,6 +39,7 @@ class SessionRecord:
         return {
             "session_id": self.session_id,
             "graph_json": self.graph_json,
+            "blueprint_document_json": self.blueprint_document_json,
             "graph_revision": self.graph_revision,
             "lifecycle": self.lifecycle,
             "active_run_id": self.active_run_id,
@@ -53,6 +55,7 @@ class SessionRecord:
         return cls(
             session_id=data["session_id"],
             graph_json=data.get("graph_json", "{}"),
+            blueprint_document_json=data.get("blueprint_document_json", "{}"),
             graph_revision=int(data.get("graph_revision", 0)),
             lifecycle=data.get("lifecycle", "idle"),
             active_run_id=data.get("active_run_id", ""),

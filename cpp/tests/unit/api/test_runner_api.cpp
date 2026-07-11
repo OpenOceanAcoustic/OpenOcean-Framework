@@ -570,6 +570,80 @@ TEST_CASE("Runner API: cache root participates in repeated product runs",
     REQUIRE(second.execution.skipped_by_cache > 0);
 }
 
+TEST_CASE("Runner API: BlueprintDocument facts enter Snapshot and guard resume",
+          "[unit][runner][blueprint_document][cache][provenance][defensive]") {
+    Runner runner;
+    TempRoot temp;
+    const auto cache_root = temp.path / "cache";
+    const auto paused_snapshot = temp.path / "document_paused.json";
+
+    int literal_calls = 0;
+    runtime::NodeExecutorRegistry paused_registry;
+    REQUIRE(paused_registry.register_executor(
+        "ExampleLiteralPair",
+        [&](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+            ++literal_calls;
+            ctx.put_data(node.node_id,
+                         "out",
+                         "example.arithmetic.sum_request.v1",
+                         "example.arithmetic.SumRequest",
+                         json_payload({{"lhs", 1}, {"rhs", 1}}));
+            ctx.request_pause("document checkpoint");
+        }));
+    REQUIRE(paused_registry.register_executor(
+        "ExampleAdder",
+        [](const compiler::PlanNode&, runtime::RunContext&) {
+            throw std::runtime_error("adder must not run before pause");
+        }));
+
+    auto request = arithmetic_request(&paused_registry, cache_root, paused_snapshot);
+    auto document = blueprint::BlueprintDocument::from_graph(std::move(request.graph)).value();
+    document.node_payloads["literal_pair"] = nlohmann::json{{"lhs", 1}, {"rhs", 1}};
+    REQUIRE(document.refresh_content_digest().ok());
+    request.graph = {};
+    request.blueprint_document = document;
+    request.run_id = "run-document-paused";
+
+    const auto paused = runner.run(request);
+    REQUIRE_FALSE(paused.ok());
+    REQUIRE(paused.execution.paused == 1);
+    REQUIRE(literal_calls == 1);
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(paused_snapshot);
+    REQUIRE(snapshot.ok());
+    REQUIRE(snapshot.value().attributes.at("blueprint.format_version") == "1");
+    REQUIRE(snapshot.value().attributes.at("blueprint.content_digest") ==
+            document.content_digest);
+    const auto literal = std::find_if(snapshot.value().nodes.begin(),
+                                      snapshot.value().nodes.end(),
+                                      [](const auto& node) {
+                                          return node.node_id == "literal_pair";
+                                      });
+    REQUIRE(literal != snapshot.value().nodes.end());
+    REQUIRE_FALSE(literal->attributes.at("configuration_digest").empty());
+
+    auto changed = document;
+    changed.node_payloads["literal_pair"] = nlohmann::json{{"lhs", 9}, {"rhs", 1}};
+    REQUIRE(changed.refresh_content_digest().ok());
+    auto resume = arithmetic_request(&paused_registry,
+                                     cache_root,
+                                     temp.path / "document_resumed.json");
+    resume.graph = {};
+    resume.blueprint_document = std::move(changed);
+    resume.run_id = "run-document-resume-mismatch";
+    resume.resume_snapshot_path = paused_snapshot;
+
+    const auto mismatch = runner.resume(resume);
+    REQUIRE_FALSE(mismatch.ok());
+    REQUIRE(has_code(mismatch.diagnostics, "OO-RUNNER-RESUME-007"));
+
+    auto ambiguous = arithmetic_request(&paused_registry);
+    ambiguous.blueprint_document = document;
+    const auto rejected = runner.run(ambiguous);
+    REQUIRE_FALSE(rejected.ok());
+    REQUIRE(has_code(rejected.diagnostics, "OO-RUNNER-REQUEST-005"));
+}
+
 TEST_CASE("Runner API: resume restores completed nodes from paused snapshot and cache",
           "[unit][runner][lifecycle][cache]") {
     Runner runner;

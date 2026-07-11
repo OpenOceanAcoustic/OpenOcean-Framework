@@ -38,6 +38,7 @@ enum class RunnerStatus {
 };
 
 struct RunnerRequest {
+    std::optional<blueprint::BlueprintDocument> blueprint_document;
     blueprint::Graph graph;
     compiler::CompileOptions compile_options;
     std::string run_id;

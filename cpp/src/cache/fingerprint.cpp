@@ -436,6 +436,8 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     builder.feed_param("plan.id", plan.id);
     builder.feed_param("plan.graph_id", plan.graph_id);
     builder.feed_param("plan.version", static_cast<std::int64_t>(plan.version));
+    builder.feed_param("plan.blueprint_digest", plan.blueprint_digest);
+    builder.feed_param("plan.blueprint_revision", std::to_string(plan.blueprint_revision));
 
     auto nodes = plan.nodes;
     std::sort(nodes.begin(), nodes.end(), [](const auto& lhs, const auto& rhs) {
@@ -460,12 +462,16 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
 
         builder.feed_param(node_prefix + ".manifest_node_id", node.manifest_node_id);
         builder.feed_param(node_prefix + ".plugin_id", node.plugin_id);
+        builder.feed_param(node_prefix + ".plugin_version", node.plugin_version);
+        builder.feed_param(node_prefix + ".abi_version", node.abi_version);
         builder.feed_param(node_prefix + ".contract_version",
                            static_cast<std::int64_t>(node.contract_version));
         builder.feed_param(node_prefix + ".adapter_id", node.adapter_id);
+        builder.feed_param(node_prefix + ".adapter_version", node.adapter_version);
         builder.feed_param(node_prefix + ".dataset_mapping_id", node.dataset_mapping_id);
         builder.feed_param(node_prefix + ".input_mode", node.input_mode);
         builder.feed_param(node_prefix + ".streaming_mode", node.streaming_mode);
+        builder.feed_param(node_prefix + ".configuration_digest", node.configuration_digest);
 
         std::sort(node.inputs.begin(), node.inputs.end(), [](const auto& lhs, const auto& rhs) {
             return lhs.pin_id < rhs.pin_id;

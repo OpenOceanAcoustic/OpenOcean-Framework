@@ -1,6 +1,7 @@
 #include "openocean/api/runner.hpp"
 
 #include "openocean/cache/cache_store.hpp"
+#include "openocean/cache/fingerprint.hpp"
 #include "openocean/compiler/execution_plan_validator.hpp"
 #include "openocean/diagnostics/severity.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
@@ -16,6 +17,19 @@ namespace openocean {
 namespace api {
 
 namespace {
+
+[[nodiscard]] bool graph_supplied(const blueprint::Graph& graph) noexcept {
+    return !graph.id.empty() || !graph.nodes.empty() || !graph.edges.empty();
+}
+
+[[nodiscard]] compiler::CompileResult compile_request(
+    const compiler::GraphCompiler& compiler,
+    const RunnerRequest& request) {
+    if (request.blueprint_document.has_value()) {
+        return compiler.compile(*request.blueprint_document, request.compile_options);
+    }
+    return compiler.compile(request.graph, request.compile_options);
+}
 
 [[nodiscard]] bool is_error(const diagnostics::Diagnostic& diagnostic) noexcept {
     return diagnostic.severity == diagnostics::Severity::kError ||
@@ -117,6 +131,29 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
                                            "Resume after compiling the same graph and options."));
         return diagnostics;
     }
+    if (!plan.blueprint_digest.empty()) {
+        const auto blueprint = snapshot.attributes.find("blueprint.content_digest");
+        if (blueprint == snapshot.attributes.end() || blueprint->second != plan.blueprint_digest) {
+            diagnostics.push_back(runner_error(
+                "OO-RUNNER-RESUME-007",
+                "Resume snapshot Blueprint digest does not match the compiled document",
+                "resume_snapshot_path.attributes.blueprint.content_digest",
+                "Resume with the exact Blueprint document that produced the checkpoint."));
+            return diagnostics;
+        }
+        const auto expected_plan_digest = cache::fingerprint_execution_plan(plan);
+        const auto snapshot_plan_digest = snapshot.attributes.find("plan_digest");
+        if (expected_plan_digest.ok() &&
+            (snapshot_plan_digest == snapshot.attributes.end() ||
+             snapshot_plan_digest->second != expected_plan_digest.value().to_hex())) {
+            diagnostics.push_back(runner_error(
+                "OO-RUNNER-RESUME-008",
+                "Resume snapshot plan digest does not match the compiled plan",
+                "resume_snapshot_path.attributes.plan_digest",
+                "Resume with identical node configuration, contracts and plugin versions."));
+            return diagnostics;
+        }
+    }
 
     checkpoint.checkpoint_id = snapshot.attributes.count("checkpoint.id") == 0
         ? snapshot.metadata.run_id + ".resume"
@@ -176,6 +213,13 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
                                            "RunnerRequest requires node executor registry",
                                            "node_executors",
                                            "Install a NodeExecutorRegistry before running a graph."));
+    }
+    if (request.blueprint_document.has_value() && graph_supplied(request.graph)) {
+        diagnostics.push_back(runner_error(
+            "OO-RUNNER-REQUEST-005",
+            "RunnerRequest cannot contain both BlueprintDocument and legacy Graph",
+            "blueprint_document",
+            "Use BlueprintDocument as the canonical request or Graph as the compatibility input."));
     }
     if (!request.cache_root.empty()) {
         std::error_code ec;
@@ -237,7 +281,7 @@ RunnerResult Runner::compile(const RunnerRequest& request) const {
     result.stage = RunnerStage::kCompile;
     result.snapshot_path = request.snapshot_path;
 
-    auto compile_result = compiler_.compile(request.graph, request.compile_options);
+    auto compile_result = compile_request(compiler_, request);
     result.plan = std::move(compile_result.plan);
     result.diagnostics = std::move(compile_result.diagnostics);
     if (result.plan.has_value()) {

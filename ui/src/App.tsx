@@ -22,7 +22,7 @@ import {
   createSession,
   fetchContract,
   getEvents,
-  getGraph,
+  getBlueprintDocument,
   getReport,
   getRun,
   getSnapshot,
@@ -222,7 +222,7 @@ function Studio() {
       const pluginVersion = selectedPlugin?.plugin_version ?? selectedPluginVersion;
       await loadInstalledSample(sessionId, pluginId, pluginVersion);
       const [graphResponse, inspected] = await Promise.all([
-        getGraph(sessionId),
+        getBlueprintDocument(sessionId),
         inspectPlugin(pluginId, pluginVersion),
       ]);
       return { graphResponse, inspected };
@@ -263,7 +263,7 @@ function Studio() {
         });
       }
       await applyGraphPatch(sessionId, operations);
-      const graphResponse = await getGraph(sessionId);
+      const graphResponse = await getBlueprintDocument(sessionId);
       return { graphResponse, inspected, graphNodeId: graphNode.id };
     },
     onSuccess: ({ graphResponse, inspected, graphNodeId }) => {
@@ -497,7 +497,7 @@ function Studio() {
         appendLog(`session ready ${session.session_id}`);
         await loadInstalledSample(freshSession, pluginId, pluginVersion);
         const [graphResponse, inspected] = await Promise.all([
-          getGraph(freshSession),
+          getBlueprintDocument(freshSession),
           inspectPlugin(pluginId, pluginVersion),
         ]);
         const nextMetadata = {

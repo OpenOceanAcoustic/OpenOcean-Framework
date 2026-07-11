@@ -152,10 +152,6 @@ TypeCheckResult validate_pin_type(const PinType& type) {
         add_type_error(result, "OO-TYPES-003", "contract_version must be greater than zero",
                        "contract_version", "Use the schema contract version declared by M02.");
     }
-    if (type.role == core::DomainRole::kCustom) {
-        add_type_error(result, "OO-TYPES-004", "pin role is unknown or custom", "role",
-                       "Use a canonical DomainRole from core::BuiltinRegistry.");
-    }
     if (type.unit.required && type.unit.unit_id.empty()) {
         add_type_error(result, "OO-TYPES-005", "required unit constraint has no unit_id",
                        "unit.unit_id", "Set the canonical unit id or mark the unit as optional.");

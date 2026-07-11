@@ -68,6 +68,7 @@ struct PlanNode {
     std::string dataset_mapping_id;
     std::string input_mode;
     std::string streaming_mode;
+    std::string configuration_digest;
     std::vector<PlanPinContract> inputs;
     std::vector<PlanPinContract> outputs;
     blueprint::ControlSpec control;
@@ -97,6 +98,8 @@ struct ExecutionPlan {
     std::string id;
     std::string graph_id;
     std::uint32_t version = 0;
+    std::string blueprint_digest;
+    std::uint64_t blueprint_revision = 0;
     std::vector<PlanNode> nodes;
     std::vector<PlanEdge> edges;
     std::vector<std::string> topological_order;

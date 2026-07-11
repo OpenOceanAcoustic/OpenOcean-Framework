@@ -447,6 +447,12 @@ public:
         auto snapshot = builder_->finish(outcome_from_result(result));
         snapshot.metadata.workflow_name = ctx_.workflow_name();
         snapshot.attributes["plan_version"] = std::to_string(plan_.version);
+        if (!plan_.blueprint_digest.empty()) {
+            snapshot.attributes["blueprint.format_version"] = "1";
+            snapshot.attributes["blueprint.revision"] =
+                std::to_string(plan_.blueprint_revision);
+            snapshot.attributes["blueprint.content_digest"] = plan_.blueprint_digest;
+        }
         auto plan_fingerprint = cache::fingerprint_execution_plan(plan_);
         if (plan_fingerprint.ok()) {
             snapshot.attributes["plan_digest"] = plan_fingerprint.value().to_hex();
@@ -462,6 +468,17 @@ public:
         append_pause_checkpoint_attributes(plan_, ctx_, result, snapshot);
         append_resume_checkpoint_attributes(ctx_, result, snapshot);
         append_plan_node_lifecycle_facts(plan_, result, snapshot);
+        for (const auto& plan_node : plan_.nodes) {
+            const auto snapshot_node = std::find_if(
+                snapshot.nodes.begin(),
+                snapshot.nodes.end(),
+                [&](const auto& candidate) { return candidate.node_id == plan_node.node_id; });
+            if (snapshot_node != snapshot.nodes.end() &&
+                !plan_node.configuration_digest.empty()) {
+                snapshot_node->attributes["configuration_digest"] =
+                    plan_node.configuration_digest;
+            }
+        }
 
         provenance::ProvenanceWriter writer;
         auto status = writer.write_json(snapshot, ctx_.run_snapshot_path());
@@ -710,6 +727,8 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
     builder.feed_param("runtime_cache.kind", "execution_plan_node_output");
     builder.feed_param("plan.graph_id", plan.graph_id);
     builder.feed_param("plan.version", static_cast<std::int64_t>(plan.version));
+    builder.feed_param("plan.blueprint_digest", plan.blueprint_digest);
+    builder.feed_param("node.configuration_digest", node.configuration_digest);
     builder.feed_param("node.node_id", node.node_id);
     builder.feed_param("node.manifest_node_id", node.manifest_node_id);
     builder.feed_param("node.plugin_id", node.plugin_id);

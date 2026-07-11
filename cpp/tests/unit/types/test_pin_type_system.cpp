@@ -87,8 +87,20 @@ TEST_CASE("PinType: validation rejects malformed canonical contracts", "[unit][t
     auto result = validate_pin_type(malformed);
 
     REQUIRE_FALSE(result.ok());
-    REQUIRE(result.diagnostics.size() >= 4);
+    REQUIRE(result.diagnostics.size() == 3);
     REQUIRE(result.diagnostics[0].field_path == "id");
+}
+
+TEST_CASE("PinType: custom domain role is valid for general blueprint plugins",
+          "[unit][types][generic-blueprint]") {
+    PinType custom;
+    custom.id = "community.vendor.CustomPayload";
+    custom.schema_id = "community.vendor.custom_payload.v1";
+    custom.role = core::DomainRole::kCustom;
+
+    const auto result = validate_pin_type(custom);
+
+    REQUIRE(result.ok());
 }
 
 TEST_CASE("PinType: enum text conversion is stable and defensive", "[unit][types]") {
