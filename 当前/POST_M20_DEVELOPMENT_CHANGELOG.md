@@ -102,6 +102,12 @@ M20 closed framework gate
 | 2026-07-05 | [Process Runtime Data Plane Module v1](后M20开发日志/2026-07-05_Process_Runtime_Data_Plane_Module_v1.md) | Implemented, awaiting full regression verification | Process worker, Stable ABI envelope, artifact descriptor, cache, and snapshot facts now share a data-plane materializer |
 | 2026-07-05 | [Current-Facts Documentation Module v1](后M20开发日志/2026-07-05_Current_Facts_Documentation_Module_v1.md) | Implemented, awaiting full regression verification | Current service README and authoritative docs now have a lint gate for stale phrases and mojibake markers |
 
+## 2026-07-11 Addendum
+
+| Date | Entry | Status | Fact |
+| --- | --- | --- | --- |
+| 2026-07-11 | [Blueprint Document Cache Consistency Gate v1](后M20开发日志/2026-07-11_Blueprint_Document_Cache_Consistency_Gate_v1.md) | Verified and committed | Code `e5acf33`; versioned BlueprintDocument, atomic revisioned patches, configuration-aware cache identity, strict product compiler catalog, snapshot/resume digest checks; CTest 73/73 and Python 20/20 passed |
+
 ## 2026-07-03 Addendum
 
 | Date | Entry | Status | Fact |
