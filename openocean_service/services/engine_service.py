@@ -250,11 +250,7 @@ class EngineService:
                 "graph_json": text,
             }
         )
-        exported = self._host_command(
-            {"command": "export_graph_json", "session_id": self._host_session_id(session_id)}
-        )
-        record.graph_json = exported["graph_json"]
-        record.graph_revision += 1
+        self._refresh_document_from_host(record)
         record.lifecycle = "idle"
         record.sample_plugin_id = ""
         record.sample_plugin_version = ""
@@ -270,29 +266,57 @@ class EngineService:
             "graph_json": _json_value(record.graph_json),
         }
 
-    def apply_graph_patch(self, session_id: str, operations: list[dict]) -> SessionRecord:
+    def set_blueprint_document(
+        self,
+        session_id: str,
+        blueprint_document_json: dict | str,
+    ) -> dict:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)
+        text = _json_text(blueprint_document_json)
         self._ensure_host_session(record)
         self._host_command(
             {
-                "command": "set_graph_json",
+                "command": "set_blueprint_document_json",
                 "session_id": self._host_session_id(session_id),
-                "graph_json": record.graph_json,
+                "blueprint_document_json": text,
             }
         )
-        self._host_command(
-            {
-                "command": "apply_graph_patch",
-                "session_id": self._host_session_id(session_id),
-                "operations": operations,
-            }
+        self._refresh_document_from_host(record)
+        record.lifecycle = "idle"
+        self.store.save_session(record)
+        return self.get_blueprint_document(session_id)
+
+    def get_blueprint_document(self, session_id: str) -> dict:
+        record = self.store.get_session(session_id)
+        return {
+            "ok": True,
+            "session_id": record.session_id,
+            "graph_revision": record.graph_revision,
+            "blueprint_document_json": _json_value(record.blueprint_document_json),
+            "graph_json": _json_value(record.graph_json),
+        }
+
+    def apply_graph_patch(
+        self,
+        session_id: str,
+        operations: list[dict],
+        expected_revision: int | None = None,
+    ) -> SessionRecord:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        payload: dict[str, Any] = {
+            "command": "apply_graph_patch",
+            "session_id": self._host_session_id(session_id),
+            "operations": operations,
+        }
+        payload["expected_revision"] = (
+            record.graph_revision if expected_revision is None else expected_revision
         )
-        exported = self._host_command(
-            {"command": "export_graph_json", "session_id": self._host_session_id(session_id)}
-        )
-        record.graph_json = exported["graph_json"]
-        record.graph_revision += 1
+        self._host_command(payload)
+        self._refresh_document_from_host(record)
         record.sample_plugin_id = ""
         record.sample_plugin_version = ""
         record.sample_node_id = ""
@@ -310,13 +334,7 @@ class EngineService:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)
         self._ensure_host_session(record)
-        self._host_command(
-            {
-                "command": "set_graph_json",
-                "session_id": self._host_session_id(session_id),
-                "graph_json": record.graph_json,
-            }
-        )
+        self._sync_graph_or_sample_to_host(record)
         payload: dict[str, Any] = {
             "command": "create_value_control_for_socket",
             "session_id": self._host_session_id(session_id),
@@ -343,13 +361,7 @@ class EngineService:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)
         self._ensure_host_session(record)
-        self._host_command(
-            {
-                "command": "set_graph_json",
-                "session_id": self._host_session_id(session_id),
-                "graph_json": record.graph_json,
-            }
-        )
+        self._sync_graph_or_sample_to_host(record)
         payload: dict[str, Any] = {
             "command": "create_sink_for_socket",
             "session_id": self._host_session_id(session_id),
@@ -376,11 +388,7 @@ class EngineService:
                 "node_id": node_id,
             }
         )
-        exported = self._host_command(
-            {"command": "export_graph_json", "session_id": self._host_session_id(session_id)}
-        )
-        record.graph_json = exported["graph_json"]
-        record.graph_revision += 1
+        self._refresh_document_from_host(record)
         record.sample_plugin_id = plugin_id
         record.sample_plugin_version = plugin_version
         record.sample_node_id = node_id
@@ -389,13 +397,7 @@ class EngineService:
     def validate_graph(self, session_id: str) -> dict:
         record = self.store.get_session(session_id)
         self._ensure_host_session(record)
-        self._host_command(
-            {
-                "command": "set_graph_json",
-                "session_id": self._host_session_id(session_id),
-                "graph_json": record.graph_json,
-            }
-        )
+        self._sync_graph_or_sample_to_host(record)
         result = self._host_command(
             {"command": "validate_graph", "session_id": self._host_session_id(session_id)}
         )
@@ -531,7 +533,19 @@ class EngineService:
         commands = [
             {"command": "create_session", "session_id": self._host_session_id(session.session_id)},
         ]
-        if session.sample_plugin_id:
+        try:
+            persisted_document = json.loads(session.blueprint_document_json)
+        except json.JSONDecodeError:
+            persisted_document = {}
+        if isinstance(persisted_document, dict) and persisted_document.get("format") == "openocean.blueprint_document":
+            commands.append(
+                {
+                    "command": "set_blueprint_document_json",
+                    "session_id": self._host_session_id(session.session_id),
+                    "blueprint_document_json": session.blueprint_document_json,
+                }
+            )
+        elif session.sample_plugin_id:
             commands.append(
                 {
                     "command": "load_installed_sample",
@@ -624,11 +638,7 @@ class EngineService:
         mutation = command.get("mutation", {})
         if not isinstance(mutation, dict):
             raise ValueError("app_host socket mutation response is malformed")
-        graph_json = mutation.get("graph_json", "")
-        if not graph_json:
-            raise ValueError("app_host socket mutation did not return graph_json")
-        record.graph_json = str(graph_json)
-        record.graph_revision += 1
+        self._refresh_document_from_host(record)
         record.lifecycle = "idle"
         record.sample_plugin_id = ""
         record.sample_plugin_version = ""
@@ -655,6 +665,19 @@ class EngineService:
 
     def _sync_graph_or_sample_to_host(self, record: SessionRecord) -> None:
         self._ensure_host_session(record)
+        try:
+            document = json.loads(record.blueprint_document_json)
+        except json.JSONDecodeError:
+            document = {}
+        if isinstance(document, dict) and document.get("format") == "openocean.blueprint_document":
+            self._host_command(
+                {
+                    "command": "set_blueprint_document_json",
+                    "session_id": self._host_session_id(record.session_id),
+                    "blueprint_document_json": record.blueprint_document_json,
+                }
+            )
+            return
         if record.sample_plugin_id:
             self._host_command(
                 {
@@ -673,6 +696,26 @@ class EngineService:
                 "graph_json": record.graph_json,
             }
         )
+
+    def _refresh_document_from_host(self, record: SessionRecord) -> None:
+        exported = self._host_command(
+            {
+                "command": "export_blueprint_document_json",
+                "session_id": self._host_session_id(record.session_id),
+            }
+        )
+        text = exported.get("blueprint_document_json", "")
+        if not isinstance(text, str) or not text:
+            raise ValueError("app_host did not return Blueprint document JSON")
+        document = json.loads(text)
+        if not isinstance(document, dict) or document.get("format") != "openocean.blueprint_document":
+            raise ValueError("app_host returned an invalid Blueprint document")
+        graph = document.get("graph")
+        if not isinstance(graph, dict):
+            raise ValueError("Blueprint document graph must be an object")
+        record.blueprint_document_json = text
+        record.graph_json = json.dumps(graph, ensure_ascii=False, separators=(",", ":"))
+        record.graph_revision = int(document.get("revision", 0))
 
     @staticmethod
     def _reject_graph_edit_if_active(record: SessionRecord) -> None:

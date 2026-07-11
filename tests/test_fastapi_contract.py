@@ -41,8 +41,11 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     assert create_session["required_fields"] == ["session_id"]
     assert create_session["category"] == "session"
     endpoint_paths = {item["path"] for item in body["endpoints"]}
+    assert "/sessions/{session_id}/blueprint" in endpoint_paths
     assert "/sessions/{session_id}/graph" in endpoint_paths
     assert "/runs/{run_id}/resume" in endpoint_paths
+    assert body["graph_editing"]["authoring_fact_source"] == "BlueprintDocument v1"
+    assert "expected_revision" in body["graph_editing"]["revision_rule"]
 
     alias = client.get("/api/contract")
     assert alias.status_code == 200
@@ -55,6 +58,7 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "/contract",
         "/blueprint/node-templates",
         "/sessions",
+        "/sessions/{session_id}/blueprint",
         "/sessions/{session_id}/graph",
         "/sessions/{session_id}/graph/socket-control",
         "/sessions/{session_id}/graph/socket-sink",
@@ -75,6 +79,8 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "RunResponse",
         "EventsResponse",
         "GraphPatchRequest",
+        "BlueprintDocumentResponse",
+        "SetBlueprintDocumentRequest",
         "GraphMutationResponse",
         "NodeTemplatesResponse",
         "SocketControlRequest",

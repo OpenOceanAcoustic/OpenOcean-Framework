@@ -3,11 +3,13 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from openocean_service.models.graphs import (
+    BlueprintDocumentResponse,
     GraphMutationResponse,
     GraphPatchRequest,
     GraphResponse,
     LoadInstalledSampleRequest,
     SetGraphRequest,
+    SetBlueprintDocumentRequest,
     SocketControlRequest,
     SocketSinkRequest,
     ValidateGraphResponse,
@@ -18,6 +20,24 @@ from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 
 router = APIRouter(prefix="/sessions/{session_id}/graph", tags=["graphs"])
+document_router = APIRouter(prefix="/sessions/{session_id}/blueprint", tags=["blueprints"])
+
+
+@document_router.put("", response_model=BlueprintDocumentResponse, summary="Replace canonical Blueprint document")
+def set_blueprint_document(
+    session_id: str,
+    request: SetBlueprintDocumentRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.set_blueprint_document(session_id, request.blueprint_document_json)
+
+
+@document_router.get("", response_model=BlueprintDocumentResponse, summary="Export canonical Blueprint document")
+def get_blueprint_document(
+    session_id: str,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.get_blueprint_document(session_id)
 
 
 @router.put("", response_model=SessionResponse, summary="Replace session graph JSON")
@@ -40,7 +60,9 @@ def apply_graph_patch(
     request: GraphPatchRequest,
     service: EngineService = Depends(engine_service),
 ) -> dict:
-    return _session_response(service.apply_graph_patch(session_id, request.operations))
+    return _session_response(
+        service.apply_graph_patch(session_id, request.operations, request.expected_revision)
+    )
 
 
 @router.post("/socket-control", response_model=GraphMutationResponse, summary="Create a value control for a field socket")

@@ -137,6 +137,73 @@ def test_graph_set_get_patch_validate(client: TestClient) -> None:
     assert "result" in validate.json()
 
 
+def test_blueprint_document_survives_service_restart(service_config) -> None:
+    from openocean_service.main import create_app
+
+    graph = minimal_graph()
+    graph["nodes"] = [builtin_number_node("persistent_value")]
+
+    first_app = create_app(service_config)
+    with TestClient(first_app) as first:
+        assert first.post("/sessions", json={"session_id": "document.session"}).status_code == 200
+        set_graph = first.put(
+            "/sessions/document.session/graph",
+            json={"graph_json": graph},
+        )
+        assert set_graph.status_code == 200, set_graph.text
+        payload_patch = first.patch(
+            "/sessions/document.session/graph",
+            json={
+                "expected_revision": 1,
+                "operations": [
+                    {
+                        "kind": "set_node_payload_json",
+                        "node_id": "persistent_value",
+                        "payload_json": {"value": 9},
+                    }
+                ],
+            },
+        )
+        assert payload_patch.status_code == 200, payload_patch.text
+        exported = first.get("/sessions/document.session/blueprint")
+        assert exported.status_code == 200, exported.text
+        assert exported.json()["blueprint_document_json"]["node_payloads"]["persistent_value"]["value"] == 9
+
+    close = getattr(first_app.state.engine_service.adapter, "close", None)
+    if close is not None:
+        close()
+
+    second_app = create_app(service_config)
+    with TestClient(second_app) as second:
+        metadata_patch = second.patch(
+            "/sessions/document.session/graph",
+            json={
+                "expected_revision": 2,
+                "operations": [
+                    {
+                        "kind": "set_graph_metadata",
+                        "metadata": {
+                            "name": "Restored document",
+                            "version": 2,
+                            "description": "payload must survive host restart",
+                            "ui": {},
+                        },
+                    }
+                ],
+            },
+        )
+        assert metadata_patch.status_code == 200, metadata_patch.text
+        restored = second.get("/sessions/document.session/blueprint")
+        assert restored.status_code == 200, restored.text
+        document = restored.json()["blueprint_document_json"]
+        assert document["revision"] == 3
+        assert document["node_payloads"]["persistent_value"]["value"] == 9
+
+    close = getattr(second_app.state.engine_service.adapter, "close", None)
+    if close is not None:
+        close()
+
+
 def test_builtin_control_socket_sink_run_through_fastapi(
     client: TestClient,
     service_config,
