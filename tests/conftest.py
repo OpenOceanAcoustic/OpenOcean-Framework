@@ -28,7 +28,7 @@ def service_config(tmp_path: Path, repo_root: Path) -> ServiceConfig:
         repo_root=repo_root,
         workspace_root=tmp_path / "workspace",
         plugin_store_root=tmp_path / "store",
-        app_host_path=repo_root / "bin" / "core" / "openocean_app_host.exe",
+        app_host_path=repo_root / "bin" / "gcc-debug" / "core" / "openocean_app_host.exe",
         command_timeout_seconds=30.0,
     )
 
@@ -47,7 +47,7 @@ def client(service_config: ServiceConfig) -> TestClient:
 def built_tools(repo_root: Path) -> dict[str, Path]:
     tools = {
         "builder": repo_root / "bin" / "builder" / "openocean_plugin_builder.exe",
-        "app_host": repo_root / "bin" / "core" / "openocean_app_host.exe",
+        "app_host": repo_root / "bin" / "gcc-debug" / "core" / "openocean_app_host.exe",
         "bellhop_worker": Path(
             os.getenv(
                 "OPENOCEAN_BELLHOP_WORKER",
@@ -65,7 +65,7 @@ def built_tools(repo_root: Path) -> dict[str, Path]:
 def core_chain_tools(repo_root: Path) -> dict[str, Path]:
     tools = {
         "builder": repo_root / "bin" / "builder" / "openocean_plugin_builder.exe",
-        "app_host": repo_root / "bin" / "core" / "openocean_app_host.exe",
+        "app_host": repo_root / "bin" / "gcc-debug" / "core" / "openocean_app_host.exe",
         "mock_worker": repo_root / "build" / "gcc-debug" / "cpp" / "oo_process_pool_mock_worker.exe",
     }
     missing = [str(path) for path in tools.values() if not path.is_file()]

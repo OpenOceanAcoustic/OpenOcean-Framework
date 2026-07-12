@@ -41,6 +41,22 @@ def test_ops_health_config_state_and_logs(client: TestClient) -> None:
     assert isinstance(logs.json()["lines"], list)
 
 
+def test_ops_resources_reads_engine_resource_ledger(client: TestClient) -> None:
+    response = client.get("/ops/resources")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert body["quiescent"] is True
+    assert body["sample_count"] >= 1
+    assert body["dropped_count"] == 0
+    assert body["current"]["active_runs"] == 0
+    assert body["current"]["active_process_leases"] == 0
+    assert body["current"]["shared_allocations"] == 0
+    assert body["peak"]["active_runs"] >= 0
+    assert body["status"]["code"] == "Ok"
+
+
 def test_ops_health_degraded_when_app_host_missing(tmp_path: Path, repo_root: Path) -> None:
     app = create_app(
         ServiceConfig(
