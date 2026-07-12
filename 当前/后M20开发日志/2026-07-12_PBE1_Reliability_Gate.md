@@ -1,7 +1,7 @@
 # PBE-02 Reliability Gate
 
 Date: 2026-07-12
-Status: Implementing
+Status: Implementation verified; certification pending
 Depends on: PBE-01 `.ootrace`
 
 ## Goal
@@ -59,3 +59,74 @@ failure; cleanup remains the responsibility of the owning subsystem.
   explicitly tracked release-infrastructure gate.
 - One-hour and eight-hour profiles are not represented as complete until their
   wall-clock runs actually finish.
+
+## Implemented Facts
+
+Code commits:
+
+- `6e0dca9`: bounded `ResourceLedger` foundation;
+- `4bf4193`: exact process lease accounting, Engine `RunResourceBundle`,
+  Runner infrastructure injection, Snapshot/AppHost/FastAPI resource status;
+- `2b9374c`: bounded failure artifact materialization and mandatory cleanup;
+- `a052b4a`: crash/protocol/output/shared-artifact fault isolation matrix;
+- `2cd2840`: auditable smoke/nightly/release runner and Windows pipe shutdown fix;
+- `3fe276c`: deterministic filesystem failure tests and coverage closure.
+
+Public operational facts now include:
+
+- `OpenOceanEngine::resource_status()`;
+- AppHost `resource_status`;
+- FastAPI `GET /ops/resources`;
+- RunSnapshot final/peak resource attributes;
+- `<snapshot_root>/<run_id>.failure_artifacts/manifest.json` for failed runs;
+- `openocean_reliability_runner` with fixed `smoke`, `nightly`, and `release`
+  profiles. A short duration is accepted only with `--test-override` and can
+  never produce `certified=true`.
+
+## Verification Evidence
+
+Date: 2026-07-12
+
+- GCC Debug: `78/78` CTest passed.
+- Python service: `20 passed, 1 skipped`.
+- Studio UI: production TypeScript/Vite build passed; the existing large-chunk
+  warning remains non-blocking for this Core reliability phase.
+- GCC Coverage: `78/78` instrumented tests passed; whole `openocean_core` line
+  coverage is `86.5% (20190/23328)`, function coverage is `91.2%`.
+- New PBE-02 Core sources:
+  - `resource_ledger.cpp`: `95.8% (113/118)`, functions `100%`;
+  - `failure_artifact_materializer.cpp`: `96.69% (146/151)` after documented
+    LCOV exclusions for nondeterministic mid-operation OS failures;
+  - combined new Core source line coverage: `96.28% (259/269)`.
+- Branch collection remains unavailable in the current LCOV aggregate and is
+  still a PBE-09 infrastructure blocker.
+
+Certified smoke report:
+
+```text
+commit: 3fe276c0e2f0b2ee105bfc7c956d4383c89e7b17
+profile: smoke
+seed: 20260712
+duration: 62065 ms
+iterations: 571
+faults: 2284 injected / 2284 expected / 0 unexpected
+peak: 4 active runs, 8 active workers, 7 active leases
+final: all tracked resource counters zero
+trace digest: b160cd196889b81a411a0aa6511fd958b0980f0681219e6b51a44144af6937c3
+snapshot digest: 953ab0e9dfe86edf8b8f3147413d9fc5dc83a6e90f12b0b9bd640ae74b3899cb
+```
+
+Generated smoke artifacts remain under `build/gcc-debug/reliability/` and are
+not committed.
+
+## Remaining Certification Gates
+
+PBE-02 is not phase-closed yet:
+
+- run the `nightly` profile for a real uninterrupted hour;
+- run the `release` profile for a real uninterrupted eight hours;
+- replace the obsolete MSYS2 `gcc-asan/gcc-ubsan` presets with an actually
+  runnable Visual Studio `clang-cl` ASAN lane and WSL GCC UBSAN lane;
+- add a deterministic injected-filesystem backend if mid-copy, mid-enumeration,
+  and atomic-manifest-publish failure branches must be tested rather than
+  explicitly excluded from line coverage.

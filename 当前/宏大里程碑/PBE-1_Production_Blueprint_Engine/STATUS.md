@@ -15,7 +15,7 @@ Date: 2026-07-12
 | --- | --- | --- | --- |
 | PBE-00 Governance | Verified | [2026-07-12 baseline](BASELINE_2026-07-12.md): Debug/Coverage 73/73, line 86.4%, repeatability/resource samples | None |
 | PBE-01 Trace Foundation | Verified | [2026-07-12 trace evidence](../../后M20开发日志/2026-07-12_PBE1_Trace_Foundation.md): Debug/Coverage 75/75, trace lines 95.68%, standard overhead 1.963% | Sanitizer runtime and LCOV branch collection remain release gates |
-| PBE-02 Reliability Gate | Implementing | Trace evidence is available for fault diagnostics | Resource ledger and fault matrix |
+| PBE-02 Reliability Gate | Implementing | [Implementation evidence](../../后M20开发日志/2026-07-12_PBE1_Reliability_Gate.md): 78/78 Debug/Coverage tests, 96.28% new Core lines, certified 60 s smoke, 2284/2284 injected faults, final resources zero | Real 1 h nightly, 8 h release, clang-cl ASAN and WSL UBSAN evidence |
 | PBE-03 Asset & Transaction | Pending | None | PBE-02 reliability baseline |
 | PBE-04 Hybrid Scheduler | Pending | None | PBE-03 asset identity and journal |
 | PBE-05 Blueprint Language | Pending | None | PBE-04 execution semantics |
