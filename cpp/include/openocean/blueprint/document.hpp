@@ -34,6 +34,7 @@ struct BlueprintDocument {
     [[nodiscard]] Status validate(
         std::size_t max_document_bytes = kDefaultMaxBlueprintDocumentBytes) const;
     [[nodiscard]] Result<std::string> compute_content_digest() const;
+    [[nodiscard]] Result<std::string> compute_execution_digest() const;
     [[nodiscard]] Result<std::string> node_configuration_digest(
         std::string_view node_id) const;
     [[nodiscard]] Status refresh_content_digest();

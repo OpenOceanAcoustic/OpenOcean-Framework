@@ -133,13 +133,16 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
         return diagnostics;
     }
     if (!plan.blueprint_digest.empty()) {
-        const auto blueprint = snapshot.attributes.find("blueprint.content_digest");
+        const auto digest_key = plan.blueprint_authoring_digest.empty()
+            ? "blueprint.content_digest"
+            : "blueprint.execution_digest";
+        const auto blueprint = snapshot.attributes.find(digest_key);
         if (blueprint == snapshot.attributes.end() || blueprint->second != plan.blueprint_digest) {
             diagnostics.push_back(runner_error(
                 "OO-RUNNER-RESUME-007",
                 "Resume snapshot Blueprint digest does not match the compiled document",
-                "resume_snapshot_path.attributes.blueprint.content_digest",
-                "Resume with the exact Blueprint document that produced the checkpoint."));
+                std::string("resume_snapshot_path.attributes.") + digest_key,
+                "Resume with the same executable Blueprint semantics."));
             return diagnostics;
         }
         const auto expected_plan_digest = cache::fingerprint_execution_plan(plan);

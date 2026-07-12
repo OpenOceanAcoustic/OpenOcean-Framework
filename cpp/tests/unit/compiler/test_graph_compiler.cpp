@@ -1,4 +1,5 @@
 #include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/cache/fingerprint.hpp"
 #include "openocean/contracts/adapter_contract.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/contracts/payload_schema.hpp"
@@ -648,8 +649,10 @@ TEST_CASE("GraphCompiler: BlueprintDocument configuration participates in plan i
 
     REQUIRE(left_result.ok());
     REQUIRE(right_result.ok());
-    REQUIRE(left_result.plan->blueprint_digest == left.content_digest);
-    REQUIRE(right_result.plan->blueprint_digest == right.content_digest);
+    REQUIRE(left_result.plan->blueprint_authoring_digest == left.content_digest);
+    REQUIRE(right_result.plan->blueprint_authoring_digest == right.content_digest);
+    REQUIRE(left_result.plan->blueprint_digest == left.compute_execution_digest().value());
+    REQUIRE(right_result.plan->blueprint_digest == right.compute_execution_digest().value());
     REQUIRE(left_result.plan->blueprint_digest != right_result.plan->blueprint_digest);
     const auto left_source = std::find_if(left_result.plan->nodes.begin(),
                                           left_result.plan->nodes.end(),
@@ -666,6 +669,28 @@ TEST_CASE("GraphCompiler: BlueprintDocument configuration participates in plan i
     REQUIRE_FALSE(left_source->configuration_digest.empty());
     REQUIRE(left_source->configuration_digest != right_source->configuration_digest);
     REQUIRE(ExecutionPlan::from_json(left_result.plan->to_json()) == *left_result.plan);
+
+    auto layout_only = left;
+    auto* layout_node = layout_only.graph.find_node("manual_source");
+    REQUIRE(layout_node != nullptr);
+    layout_node->metadata.position_x = 999.0;
+    layout_node->metadata.comment = "Studio layout";
+    REQUIRE(layout_only.refresh_content_digest().ok());
+    layout_only.revision = left.revision + 1U;
+    auto layout_result = compiler.compile(layout_only);
+    REQUIRE(layout_result.ok());
+    REQUIRE(layout_result.plan->blueprint_authoring_digest !=
+            left_result.plan->blueprint_authoring_digest);
+    REQUIRE(layout_result.plan->blueprint_digest == left_result.plan->blueprint_digest);
+    const auto layout_source = std::find_if(layout_result.plan->nodes.begin(),
+                                            layout_result.plan->nodes.end(),
+                                            [](const PlanNode& candidate) {
+                                                return candidate.node_id == "manual_source";
+                                            });
+    REQUIRE(layout_source != layout_result.plan->nodes.end());
+    REQUIRE(layout_source->configuration_digest == left_source->configuration_digest);
+    REQUIRE(cache::fingerprint_execution_plan(*layout_result.plan).value() ==
+            cache::fingerprint_execution_plan(*left_result.plan).value());
 }
 
 TEST_CASE("GraphCompiler: BlueprintDocument payload satisfies unbound required fields",

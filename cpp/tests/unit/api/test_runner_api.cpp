@@ -758,6 +758,8 @@ TEST_CASE("Runner API: BlueprintDocument facts enter Snapshot and guard resume",
     REQUIRE(snapshot.value().attributes.at("blueprint.format_version") == "2");
     REQUIRE(snapshot.value().attributes.at("blueprint.content_digest") ==
             document.content_digest);
+    REQUIRE(snapshot.value().attributes.at("blueprint.execution_digest") ==
+            document.compute_execution_digest().value());
     const auto literal = std::find_if(snapshot.value().nodes.begin(),
                                       snapshot.value().nodes.end(),
                                       [](const auto& node) {

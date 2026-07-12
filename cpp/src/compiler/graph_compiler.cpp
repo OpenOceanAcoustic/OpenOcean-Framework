@@ -906,7 +906,17 @@ CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& documen
         ? document.graph.id + ".plan.v2"
         : options.plan_id_prefix + "." + document.graph.id;
     result.plan->simulation = document.simulation;
-    result.plan->blueprint_digest = document.content_digest;
+    auto execution_digest = document.compute_execution_digest();
+    if (execution_digest.is_error()) {
+        result.add_error("OO-COMPILER-DOCUMENT-004",
+                         execution_digest.status().message(),
+                         {}, {}, "execution_digest",
+                         "Fix the executable Blueprint semantics before compiling.");
+        result.plan.reset();
+        return result;
+    }
+    result.plan->blueprint_authoring_digest = document.content_digest;
+    result.plan->blueprint_digest = std::move(execution_digest).value();
     result.plan->blueprint_revision = document.revision;
     for (auto& node : result.plan->nodes) {
         auto digest = document.node_configuration_digest(node.node_id);

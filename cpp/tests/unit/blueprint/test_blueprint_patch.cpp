@@ -73,3 +73,37 @@ TEST_CASE("Blueprint patch rejects stale or partially invalid transactions",
     REQUIRE(original.graph.find_node("new.node") == nullptr);
     REQUIRE(original.revision == 0);
 }
+
+TEST_CASE("Blueprint patch updates node editor metadata atomically",
+          "[unit][blueprint][patch][studio]") {
+    const auto original = fixture();
+    const auto original_execution = original.compute_execution_digest().value();
+
+    blueprint::GraphPatchOperation metadata;
+    metadata.kind = blueprint::GraphPatchKind::kSetNodeMetadata;
+    metadata.node_id = "node";
+    metadata.node_metadata.position_x = 120.5;
+    metadata.node_metadata.position_y = 48.25;
+    metadata.node_metadata.comment = "moved in Studio";
+    metadata.node_metadata.ui["collapsed"] = "false";
+
+    auto applied = blueprint::apply_patch(
+        original,
+        blueprint::GraphPatch{.expected_revision = 0, .operations = {metadata}});
+    REQUIRE(applied.ok());
+    REQUIRE(applied.value().document.revision == 1);
+    const auto* node = applied.value().document.graph.find_node("node");
+    REQUIRE(node != nullptr);
+    REQUIRE(node->metadata.position_x == 120.5);
+    REQUIRE(node->metadata.comment == "moved in Studio");
+    REQUIRE(applied.value().document.content_digest != original.content_digest);
+    REQUIRE(applied.value().document.compute_execution_digest().value() ==
+            original_execution);
+
+    metadata.node_id = "missing";
+    auto rejected = blueprint::apply_patch(
+        original,
+        blueprint::GraphPatch{.expected_revision = 0, .operations = {metadata}});
+    REQUIRE(rejected.is_error());
+    REQUIRE(original.revision == 0);
+}

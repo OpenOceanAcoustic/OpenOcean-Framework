@@ -439,7 +439,6 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     builder.feed_param("plan.graph_id", plan.graph_id);
     builder.feed_param("plan.version", static_cast<std::int64_t>(plan.version));
     builder.feed_param("plan.blueprint_digest", plan.blueprint_digest);
-    builder.feed_param("plan.blueprint_revision", std::to_string(plan.blueprint_revision));
     status = builder.feed_json("plan.simulation", nlohmann::json(plan.simulation));
     if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
 

@@ -21,6 +21,7 @@ enum class GraphPatchKind : std::uint8_t {
     kSetNodePayloadJson,
     kSetEdgeFieldBindings,
     kSetGraphMetadata,
+    kSetNodeMetadata,
 };
 
 struct GraphPatchOperation {
@@ -28,6 +29,7 @@ struct GraphPatchOperation {
     Node node;
     Edge edge;
     GraphMetadata metadata;
+    NodeMetadata node_metadata;
     std::string node_id;
     std::string edge_id;
     std::string payload_json;

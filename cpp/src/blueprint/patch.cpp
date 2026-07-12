@@ -99,6 +99,18 @@ Result<GraphPatchResult> apply_patch(const BlueprintDocument& document,
             case GraphPatchKind::kSetGraphMetadata:
                 candidate.graph.metadata = op.metadata;
                 break;
+            case GraphPatchKind::kSetNodeMetadata: {
+                auto* node = candidate.graph.find_node(op.node_id);
+                if (node == nullptr) {
+                    return Result<GraphPatchResult>::Error(patch_error(
+                        ErrorCode::kPluginNotFound,
+                        "node does not exist: " + op.node_id,
+                        "patch.operations.node_id",
+                        "Set editor metadata only on an existing node."));
+                }
+                node->metadata = op.node_metadata;
+                break;
+            }
         }
     }
 

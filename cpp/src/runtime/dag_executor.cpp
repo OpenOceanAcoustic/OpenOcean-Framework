@@ -505,7 +505,11 @@ public:
             snapshot.attributes["blueprint.format_version"] = "2";
             snapshot.attributes["blueprint.revision"] =
                 std::to_string(plan_.blueprint_revision);
-            snapshot.attributes["blueprint.content_digest"] = plan_.blueprint_digest;
+            snapshot.attributes["blueprint.execution_digest"] = plan_.blueprint_digest;
+            snapshot.attributes["blueprint.content_digest"] =
+                plan_.blueprint_authoring_digest.empty()
+                    ? plan_.blueprint_digest
+                    : plan_.blueprint_authoring_digest;
         }
         auto plan_fingerprint = cache::fingerprint_execution_plan(plan_);
         if (plan_fingerprint.ok()) {

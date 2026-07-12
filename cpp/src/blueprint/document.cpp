@@ -58,6 +58,29 @@ using Json = nlohmann::json;
     };
 }
 
+[[nodiscard]] Node execution_node(Node node) {
+    node.display_name.clear();
+    node.metadata = {};
+    for (auto& pin : node.inputs) pin.display_name.clear();
+    for (auto& pin : node.outputs) pin.display_name.clear();
+    return node;
+}
+
+[[nodiscard]] Json execution_semantic_json(const BlueprintDocument& document) {
+    Graph graph = document.graph;
+    graph.metadata = {};
+    graph.subgraphs.clear();
+    for (auto& node : graph.nodes) node = execution_node(std::move(node));
+    return Json{
+        {"format", document.format},
+        {"format_version", document.format_version},
+        {"graph", std::move(graph)},
+        {"simulation", document.simulation},
+        {"node_payloads", payload_map_json(document.node_payloads)},
+        {"parameters", payload_map_json(document.parameters)},
+    };
+}
+
 [[nodiscard]] Json legacy_v1_semantic_json(const BlueprintDocument& document) {
     return Json{
         {"format", document.format},
@@ -145,6 +168,15 @@ Result<std::string> BlueprintDocument::compute_content_digest() const {
     return Result<std::string>::Ok("xxh256:" + fingerprint.value().to_hex());
 }
 
+Result<std::string> BlueprintDocument::compute_execution_digest() const {
+    cache::FingerprintBuilder builder;
+    auto status = builder.feed_json("blueprint_execution", execution_semantic_json(*this));
+    if (!status.ok()) return Result<std::string>::Error(std::move(status));
+    auto fingerprint = builder.finalize_checked();
+    if (fingerprint.is_error()) return Result<std::string>::Error(fingerprint.status());
+    return Result<std::string>::Ok("xxh256:" + fingerprint.value().to_hex());
+}
+
 Result<std::string> BlueprintDocument::node_configuration_digest(
     std::string_view node_id) const {
     const auto* node = graph.find_node(node_id);
@@ -156,7 +188,7 @@ Result<std::string> BlueprintDocument::node_configuration_digest(
             "Compute configuration identity only for nodes in the document graph."));
     }
     Json configuration{
-        {"node", *node},
+        {"node", execution_node(*node)},
         {"payload", nullptr},
         {"parameters", payload_map_json(parameters)},
     };

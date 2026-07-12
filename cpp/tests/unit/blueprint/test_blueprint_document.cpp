@@ -69,6 +69,41 @@ TEST_CASE("BlueprintDocument: canonical digest ignores JSON object insertion ord
     REQUIRE(left.content_digest != right.content_digest);
 }
 
+TEST_CASE("BlueprintDocument: execution digest excludes editor presentation only",
+          "[unit][blueprint][document][studio][cache]") {
+    auto original = BlueprintDocument::from_graph(one_node_graph()).value();
+    original.node_payloads["value"] = nlohmann::json{{"value", 2.0}};
+    REQUIRE(original.refresh_content_digest().ok());
+    auto original_execution = original.compute_execution_digest();
+    REQUIRE(original_execution.ok());
+
+    auto layout = original;
+    auto* node = layout.graph.find_node("value");
+    REQUIRE(node != nullptr);
+    node->display_name = "Pretty value";
+    node->metadata.position_x = 420.0;
+    node->metadata.position_y = 180.0;
+    node->metadata.comment = "editor-only comment";
+    node->metadata.ui["collapsed"] = "true";
+    layout.graph.metadata.name = "Authoring title";
+    layout.graph.metadata.description = "Editor description";
+    layout.graph.metadata.ui["zoom"] = "1.25";
+    REQUIRE(layout.refresh_content_digest().ok());
+    auto layout_execution = layout.compute_execution_digest();
+    REQUIRE(layout_execution.ok());
+
+    REQUIRE(layout.content_digest != original.content_digest);
+    REQUIRE(layout_execution.value() == original_execution.value());
+    REQUIRE(layout.node_configuration_digest("value").value() ==
+            original.node_configuration_digest("value").value());
+
+    layout.node_payloads["value"]["value"] = 9.0;
+    REQUIRE(layout.refresh_content_digest().ok());
+    REQUIRE(layout.compute_execution_digest().value() != original_execution.value());
+    REQUIRE(layout.node_configuration_digest("value").value() !=
+            original.node_configuration_digest("value").value());
+}
+
 TEST_CASE("BlueprintDocument: legacy Graph JSON migrates without hidden payloads",
           "[unit][blueprint][document][compatibility]") {
     auto parsed = BlueprintDocument::from_json(one_node_graph().to_json());

@@ -139,6 +139,7 @@ struct ExecutionPlan {
     std::string id;
     std::string graph_id;
     std::uint32_t version = 0;
+    std::string blueprint_authoring_digest;
     std::string blueprint_digest;
     std::uint64_t blueprint_revision = 0;
     std::vector<PlanNode> nodes;

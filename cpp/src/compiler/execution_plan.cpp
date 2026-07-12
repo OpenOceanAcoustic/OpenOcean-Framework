@@ -96,6 +96,7 @@ bool ExecutionPlan::operator==(const ExecutionPlan& rhs) const noexcept {
     return id == rhs.id &&
            graph_id == rhs.graph_id &&
            version == rhs.version &&
+           blueprint_authoring_digest == rhs.blueprint_authoring_digest &&
            blueprint_digest == rhs.blueprint_digest &&
            blueprint_revision == rhs.blueprint_revision &&
            nodes == rhs.nodes &&
@@ -331,6 +332,7 @@ void to_json(nlohmann::json& j, const ExecutionPlan& plan) {
         {"id", plan.id},
         {"graph_id", plan.graph_id},
         {"version", plan.version},
+        {"blueprint_authoring_digest", plan.blueprint_authoring_digest},
         {"blueprint_digest", plan.blueprint_digest},
         {"blueprint_revision", plan.blueprint_revision},
         {"nodes", plan.nodes},
@@ -346,6 +348,7 @@ void from_json(const nlohmann::json& j, ExecutionPlan& plan) {
     plan.id = j.value("id", "");
     plan.graph_id = j.value("graph_id", "");
     plan.version = j.value("version", 0U);
+    plan.blueprint_authoring_digest = j.value("blueprint_authoring_digest", "");
     plan.blueprint_digest = j.value("blueprint_digest", "");
     plan.blueprint_revision = j.value("blueprint_revision", 0ULL);
     plan.nodes.clear();
