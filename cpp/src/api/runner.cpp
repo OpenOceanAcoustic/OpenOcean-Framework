@@ -236,6 +236,14 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
                                                "Use a directory for Runtime cache storage."));
         }
     }
+    if (request.trace_config.has_value() && request.trace_config->enabled &&
+        request.trace_config->output_path.empty()) {
+        diagnostics.push_back(runner_error(
+            "OO-RUNNER-REQUEST-TRACE-001",
+            "Enabled trace requires an output path",
+            "trace_config.output_path",
+            "Choose a concrete .ootrace output path before starting Runtime."));
+    }
     return diagnostics;
 }
 
@@ -247,6 +255,7 @@ std::string_view to_string(RunnerStage stage) noexcept {
         case RunnerStage::kRequestValidation: return "request_validation";
         case RunnerStage::kCompile: return "compile";
         case RunnerStage::kRuntime: return "runtime";
+        case RunnerStage::kTrace: return "trace";
         case RunnerStage::kSnapshot: return "snapshot";
         case RunnerStage::kComplete: return "complete";
     }
@@ -260,6 +269,7 @@ std::string_view to_string(RunnerStatus status) noexcept {
         case RunnerStatus::kInvalidRequest: return "invalid_request";
         case RunnerStatus::kCompileFailed: return "compile_failed";
         case RunnerStatus::kRuntimeFailed: return "runtime_failed";
+        case RunnerStatus::kTraceFailed: return "trace_failed";
         case RunnerStatus::kSnapshotFailed: return "snapshot_failed";
     }
     return "unknown";
@@ -336,6 +346,10 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     executor.set_control_runtime_options(request.control_options);
 
     runtime::RunContext context(request.run_id, request.workflow_name);
+    if (request.trace_config.has_value()) {
+        context.set_trace_recorder(
+            std::make_shared<trace::TraceRecorder>(*request.trace_config));
+    }
     if (request.run_control) context.set_external_control(request.run_control);
     if (request.event_sink) context.set_event_sink(request.event_sink);
     if (cache_store != nullptr) context.set_cache_store(cache_store.get());
@@ -347,6 +361,8 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     result.execution = executor.execute(*result.plan, context);
     append_diagnostics(result.diagnostics, context.diagnostic_sink().collect_all());
     result.snapshot_status = context.last_run_snapshot_status();
+    result.trace_status = context.finalize_trace();
+    result.trace_summary = context.trace_summary();
 
     if (!result.execution.all_succeeded) {
         result.stage = RunnerStage::kRuntime;
@@ -356,6 +372,16 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     if (!request.snapshot_path.empty() && result.snapshot_status.is_error()) {
         result.stage = RunnerStage::kSnapshot;
         result.status = RunnerStatus::kSnapshotFailed;
+        return result;
+    }
+    if (result.trace_status.is_error()) {
+        result.stage = RunnerStage::kTrace;
+        result.status = RunnerStatus::kTraceFailed;
+        result.diagnostics.push_back(runner_error(
+            "OO-RUNNER-TRACE-001",
+            result.trace_status.message(),
+            "trace_config.output_path",
+            "Fix the trace path or capacity; audit-critical trace loss is not accepted."));
         return result;
     }
     auto snapshot_diagnostics = validate_snapshot_consistency(request,

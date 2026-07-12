@@ -121,6 +121,13 @@ void print_usage(std::ostream& out) {
         {"status", std::string(openocean::api::to_string(status.status))},
         {"snapshot_path", status.snapshot_path.string()},
         {"report_path", status.report_path.string()},
+        {"trace_path", status.trace_path.string()},
+        {"trace_event_count", status.trace_summary.has_value()
+            ? status.trace_summary->event_count : 0U},
+        {"trace_dropped_telemetry_events", status.trace_summary.has_value()
+            ? status.trace_summary->dropped_telemetry_events : 0U},
+        {"trace_payload_digest", status.trace_summary.has_value()
+            ? status.trace_summary->payload_digest : std::string{}},
         {"event_count", status.event_count},
         {"dropped_event_count", status.dropped_event_count},
         {"execution", Json{
@@ -282,9 +289,11 @@ void print_usage(std::ostream& out) {
     options.workflow_name = command.value("workflow_name", std::string{});
     options.snapshot_path = resolve_path(workspace_root, command, "snapshot");
     options.report_path = resolve_path(workspace_root, command, "report");
+    options.trace_path = resolve_path(workspace_root, command, "trace");
     options.cache_root = resolve_path(workspace_root, command, "cache_root");
     options.resume_snapshot_path = resolve_path(workspace_root, command, "resume_snapshot");
     options.write_report = command.value("write_report", !options.report_path.empty());
+    options.write_trace = command.value("write_trace", !options.trace_path.empty());
     return options;
 }
 

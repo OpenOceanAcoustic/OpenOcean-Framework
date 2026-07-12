@@ -40,6 +40,7 @@ struct EngineConfig {
     std::filesystem::path cache_root;
     std::filesystem::path snapshot_root;
     std::filesystem::path report_root;
+    std::filesystem::path trace_root;
     std::filesystem::path process_pool_root;
     std::size_t shared_artifact_budget_bytes = 512U * 1024U * 1024U;
     std::size_t max_concurrent_runs = 1;
@@ -173,8 +174,10 @@ struct RunOptions {
     std::filesystem::path cache_root;
     std::filesystem::path snapshot_path;
     std::filesystem::path report_path;
+    std::filesystem::path trace_path;
     std::filesystem::path resume_snapshot_path;
     bool write_report = false;
+    bool write_trace = false;
 };
 
 struct RunHandle {
@@ -205,6 +208,8 @@ struct EngineRunStatus {
     runtime::ExecutionResult execution;
     std::filesystem::path snapshot_path;
     std::filesystem::path report_path;
+    std::filesystem::path trace_path;
+    std::optional<trace::TraceSummary> trace_summary;
     std::size_t event_count = 0;
     std::uint64_t dropped_event_count = 0;
     std::vector<diagnostics::Diagnostic> diagnostics;

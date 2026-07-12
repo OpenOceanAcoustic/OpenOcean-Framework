@@ -357,8 +357,13 @@ TEST_CASE("Protocol worker executor records pool facts in RunSnapshot",
     auto plan = protocol_plan(spec);
 
     const auto snapshot_path = root.path / "protocol_snapshot.json";
+    const auto trace_path = root.path / "protocol_trace.ootrace";
     runtime::RunContext context("protocol-run-1", "Protocol Worker");
     context.set_run_snapshot_path(snapshot_path);
+    openocean::trace::TraceSessionConfig trace_config;
+    trace_config.output_path = trace_path;
+    context.set_trace_recorder(
+        std::make_shared<openocean::trace::TraceRecorder>(trace_config));
 
     const auto result = executor.execute(plan, context);
     REQUIRE(result.all_succeeded);
@@ -381,6 +386,19 @@ TEST_CASE("Protocol worker executor records pool facts in RunSnapshot",
     REQUIRE(attr_or(*node, "data_plane.worker.executable_digest") ==
             spec.pool_key.executable_digest);
     REQUIRE(attr_or(*node, "data_plane.cache_identity_fragment").find("xxh256:") == 0);
+    REQUIRE(context.finalize_trace().ok());
+    const auto trace = openocean::trace::read_trace_artifact(trace_path);
+    REQUIRE(trace.ok());
+    REQUIRE(std::any_of(trace.value().events.begin(), trace.value().events.end(),
+                        [](const auto& event) {
+                            return event.channel == openocean::trace::TraceChannel::kProcess &&
+                                   event.name == "process.worker.requested";
+                        }));
+    REQUIRE(std::any_of(trace.value().events.begin(), trace.value().events.end(),
+                        [](const auto& event) {
+                            return event.channel == openocean::trace::TraceChannel::kProcess &&
+                                   event.name == "process.worker.completed";
+                        }));
 
     const auto second_snapshot_path = root.path / "protocol_snapshot_2.json";
     runtime::RunContext second_context("protocol-run-2", "Protocol Worker");

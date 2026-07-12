@@ -29,6 +29,7 @@
 #include "openocean/runtime/task.hpp"
 #include "openocean/runtime/execution_event.hpp"
 #include "openocean/runtime/run_control.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -131,14 +132,14 @@ public:
     ///
     /// EventSink 由 Runtime 串行调用，避免并行 DAG 分支同时写入 UI/CLI/provenance
     /// 收集器。sink 异常不会传播回调度线程，否则可能导致任务无法 mark_completed。
-    void emit_event(const ExecutionEvent& event) const noexcept {
-        std::lock_guard<std::mutex> lock(event_mutex_);
-        if (!event_sink_) return;
-        try {
-            event_sink_(event);
-        } catch (...) {
-        }
-    }
+    void emit_event(const ExecutionEvent& event) const noexcept;
+    [[nodiscard]] Status record_trace_event(trace::TraceEvent event) const noexcept;
+
+    void set_trace_recorder(std::shared_ptr<trace::TraceRecorder> recorder) noexcept;
+    [[nodiscard]] bool trace_enabled() const noexcept;
+    [[nodiscard]] Status finalize_trace() noexcept;
+    [[nodiscard]] std::optional<trace::TraceSummary> trace_summary() const;
+    [[nodiscard]] Status last_trace_status() const;
 
     // -- 运行期 canonical 数据通道 --
     void put_data(const std::string& node_id,
@@ -250,6 +251,9 @@ private:
     // 事件回调
     mutable std::mutex event_mutex_;
     EventSink event_sink_;
+    std::shared_ptr<trace::TraceRecorder> trace_recorder_;
+    std::optional<trace::TraceSummary> trace_summary_;
+    mutable Status last_trace_status_ = Status::Ok();
 
     // 取消控制
     concurrency::CancellationTokenSource cancel_source_;

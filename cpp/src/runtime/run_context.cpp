@@ -5,6 +5,7 @@
 #include "openocean/memory/pool_policy.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace openocean {
@@ -26,6 +27,75 @@ void normalize_node_ids(std::vector<std::string>& ids) {
               ids.end());
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+}
+
+trace::TraceEvent make_trace_event(const ExecutionEvent& event) {
+    trace::TraceEvent trace_event;
+    trace_event.importance = trace::TraceImportance::kAuditCritical;
+    trace_event.run_id = event.run_id;
+    trace_event.node_id = event.node_id;
+    trace_event.attributes["task_id"] = std::to_string(event.task_id);
+    if (!event.graph_id.empty()) trace_event.attributes["graph_id"] = event.graph_id;
+    if (!event.plan_id.empty()) trace_event.attributes["plan_id"] = event.plan_id;
+    if (!event.manifest_node_id.empty()) {
+        trace_event.attributes["manifest_node_id"] = event.manifest_node_id;
+    }
+    if (!event.plugin_id.empty()) trace_event.attributes["plugin_id"] = event.plugin_id;
+    if (!event.schema_id.empty()) trace_event.attributes["schema_id"] = event.schema_id;
+    if (!event.type_id.empty()) trace_event.attributes["type_id"] = event.type_id;
+    if (!event.adapter_id.empty()) trace_event.attributes["adapter_id"] = event.adapter_id;
+    if (!event.dataset_mapping_id.empty()) {
+        trace_event.attributes["dataset_mapping_id"] = event.dataset_mapping_id;
+    }
+    if (!event.node_name.empty()) trace_event.attributes["node_name"] = event.node_name;
+
+    switch (event.type) {
+        case ExecutionEvent::Type::kTaskStarted:
+            trace_event.channel = trace::TraceChannel::kNode;
+            trace_event.name = "node.started";
+            break;
+        case ExecutionEvent::Type::kTaskCompleted:
+            trace_event.channel = trace::TraceChannel::kNode;
+            trace_event.name = "node.completed";
+            break;
+        case ExecutionEvent::Type::kTaskFailed:
+            trace_event.channel = trace::TraceChannel::kNode;
+            trace_event.name = "node.failed";
+            trace_event.attributes["message"] = event.message;
+            break;
+        case ExecutionEvent::Type::kTaskCancelled:
+            trace_event.channel = trace::TraceChannel::kNode;
+            trace_event.name = "node.cancelled";
+            break;
+        case ExecutionEvent::Type::kTaskSkippedByCache:
+            trace_event.channel = trace::TraceChannel::kCache;
+            trace_event.name = "cache.hit";
+            trace_event.attributes["cache_key"] = event.message;
+            break;
+        case ExecutionEvent::Type::kTaskSkippedByResume:
+            trace_event.channel = trace::TraceChannel::kControl;
+            trace_event.name = "resume.node_skipped";
+            trace_event.attributes["checkpoint_id"] = event.message;
+            break;
+        case ExecutionEvent::Type::kRunStarted:
+            trace_event.channel = trace::TraceChannel::kRuntime;
+            trace_event.name = "run.started";
+            break;
+        case ExecutionEvent::Type::kRunCompleted:
+            trace_event.channel = trace::TraceChannel::kRuntime;
+            trace_event.name = "run.completed";
+            break;
+        case ExecutionEvent::Type::kRunCancelled:
+            trace_event.channel = trace::TraceChannel::kControl;
+            trace_event.name = "run.cancelled";
+            break;
+        case ExecutionEvent::Type::kRunPaused:
+            trace_event.channel = trace::TraceChannel::kControl;
+            trace_event.name = "run.paused";
+            trace_event.attributes["reason"] = event.message;
+            break;
+    }
+    return trace_event;
 }
 
 }  // namespace
@@ -59,6 +129,62 @@ diagnostics::DiagnosticSink& RunContext::diagnostic_sink() {
 
 logging::Logger& RunContext::logger() {
     return logger_;
+}
+
+void RunContext::emit_event(const ExecutionEvent& event) const noexcept {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    if (trace_recorder_) {
+        const auto status = trace_recorder_->record(make_trace_event(event));
+        if (!status.ok()) last_trace_status_ = status;
+    }
+    if (!event_sink_) return;
+    try {
+        event_sink_(event);
+    } catch (...) {
+    }
+}
+
+Status RunContext::record_trace_event(trace::TraceEvent event) const noexcept {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    if (!trace_recorder_) return Status::Ok();
+    if (event.run_id.empty()) event.run_id = run_id_;
+    const auto status = trace_recorder_->record(std::move(event));
+    if (!status.ok()) last_trace_status_ = status;
+    return status;
+}
+
+void RunContext::set_trace_recorder(std::shared_ptr<trace::TraceRecorder> recorder) noexcept {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    trace_recorder_ = std::move(recorder);
+    trace_summary_.reset();
+    last_trace_status_ = Status::Ok();
+}
+
+bool RunContext::trace_enabled() const noexcept {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    return trace_recorder_ && trace_recorder_->enabled();
+}
+
+Status RunContext::finalize_trace() noexcept {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    if (!trace_recorder_) return last_trace_status_;
+    auto result = trace_recorder_->finish();
+    if (result.is_error()) {
+        last_trace_status_ = result.status();
+        return last_trace_status_;
+    }
+    trace_summary_ = std::move(result).value();
+    return last_trace_status_;
+}
+
+std::optional<trace::TraceSummary> RunContext::trace_summary() const {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    return trace_summary_;
+}
+
+Status RunContext::last_trace_status() const {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    return last_trace_status_;
 }
 
 void RunContext::put_data(const std::string& node_id,

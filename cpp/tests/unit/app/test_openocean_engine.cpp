@@ -56,6 +56,7 @@ app::EngineConfig engine_config(const TempRoot& temp) {
     config.cache_root = temp.path / "cache";
     config.snapshot_root = temp.path / "snapshots";
     config.report_root = temp.path / "reports";
+    config.trace_root = temp.path / "traces";
     config.process_pool_root = temp.path / "process_pool";
     config.max_concurrent_runs = 1;
     config.event_ring_capacity = 4;
@@ -601,12 +602,16 @@ TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",
     options.snapshot_path = temp.path / "builtin_socket_snapshot.json";
     options.report_path = temp.path / "builtin_socket_report.html";
     options.write_report = true;
+    options.write_trace = true;
 
     auto status = engine.run_blocking("builtin.socket.session", options);
     REQUIRE(status.ok());
     REQUIRE(status.value().ok());
     REQUIRE(std::filesystem::is_regular_file(options.snapshot_path));
     REQUIRE(std::filesystem::is_regular_file(options.report_path));
+    REQUIRE(std::filesystem::is_regular_file(status.value().trace_path));
+    REQUIRE(status.value().trace_summary.has_value());
+    REQUIRE(status.value().trace_summary->critical_event_count >= 6);
 
     const auto saved_path = temp.path / "workspace" / "artifacts" /
                            "builtin-socket-run" / "socket_value.json";
@@ -617,6 +622,8 @@ TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",
     auto snapshot = writer.read_json(options.snapshot_path);
     REQUIRE(snapshot.ok());
     REQUIRE(snapshot.value().nodes.size() == 2);
+    REQUIRE(snapshot.value().attributes.at("trace.path") ==
+            status.value().trace_path.string());
     REQUIRE(read_text(options.report_path).find("Builtin.Sink.SaveJson") != std::string::npos);
 }
 

@@ -9,6 +9,7 @@
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/runtime/run_control.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -24,6 +25,7 @@ enum class RunnerStage {
     kRequestValidation,
     kCompile,
     kRuntime,
+    kTrace,
     kSnapshot,
     kComplete,
 };
@@ -34,6 +36,7 @@ enum class RunnerStatus {
     kInvalidRequest,
     kCompileFailed,
     kRuntimeFailed,
+    kTraceFailed,
     kSnapshotFailed,
 };
 
@@ -51,6 +54,7 @@ struct RunnerRequest {
     const runtime::ControlRuntimeOptions* control_options = nullptr;
     std::shared_ptr<runtime::RunControl> run_control;
     runtime::RunContext::EventSink event_sink;
+    std::optional<trace::TraceSessionConfig> trace_config;
 };
 
 struct RunnerResult {
@@ -61,6 +65,8 @@ struct RunnerResult {
     std::vector<diagnostics::Diagnostic> diagnostics;
     std::filesystem::path snapshot_path;
     Status snapshot_status = Status::Ok();
+    std::optional<trace::TraceSummary> trace_summary;
+    Status trace_status = Status::Ok();
 
     [[nodiscard]] bool ok() const noexcept {
         return status == RunnerStatus::kSucceeded;

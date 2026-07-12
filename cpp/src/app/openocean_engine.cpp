@@ -967,6 +967,7 @@ struct OpenOceanEngine::Impl {
         if (config.cache_root.empty()) config.cache_root = config.workspace_root / "cache";
         if (config.snapshot_root.empty()) config.snapshot_root = config.workspace_root / "snapshots";
         if (config.report_root.empty()) config.report_root = config.workspace_root / "reports";
+        if (config.trace_root.empty()) config.trace_root = config.workspace_root / "traces";
         if (config.process_pool_root.empty()) {
             config.process_pool_root = config.workspace_root / "process_pool";
         }
@@ -1374,6 +1375,9 @@ struct OpenOceanEngine::Impl {
         auto dir_status = ensure_directory(config.cache_root, "cache_root");
         if (dir_status.ok()) dir_status = ensure_directory(config.snapshot_root, "snapshot_root");
         if (dir_status.ok()) dir_status = ensure_directory(config.report_root, "report_root");
+        if (dir_status.ok() && options.write_trace) {
+            dir_status = ensure_directory(config.trace_root, "trace_root");
+        }
         if (dir_status.ok()) dir_status = ensure_directory(config.process_pool_root, "process_pool_root");
         if (!dir_status.ok()) {
             result.diagnostics.push_back(diagnostics::Diagnostic::error(
@@ -1438,6 +1442,10 @@ struct OpenOceanEngine::Impl {
                                 : options.cache_root;
                             request.snapshot_path = options.snapshot_path;
                             request.resume_snapshot_path = options.resume_snapshot_path;
+                            if (options.write_trace) {
+                                request.trace_config = trace::TraceSessionConfig{};
+                                request.trace_config->output_path = options.trace_path;
+                            }
                             request.node_executors = &executors;
                             request.run_control = run->control;
                             request.event_sink = [this, run](const runtime::ExecutionEvent& event) {
@@ -1465,6 +1473,8 @@ struct OpenOceanEngine::Impl {
         final_status.execution = result.execution;
         final_status.snapshot_path = options.snapshot_path;
         final_status.report_path = options.report_path;
+        final_status.trace_path = options.trace_path;
+        final_status.trace_summary = result.trace_summary;
         final_status.diagnostics = result.diagnostics;
 
         if (options.write_report && result.ok()) {
@@ -1536,6 +1546,9 @@ struct OpenOceanEngine::Impl {
         if (options.write_report && options.report_path.empty()) {
             options.report_path = config.report_root / (options.run_id + ".html");
         }
+        if (options.write_trace && options.trace_path.empty()) {
+            options.trace_path = config.trace_root / (options.run_id + ".ootrace");
+        }
 
         auto run = std::make_shared<RunRecord>();
         run->control = std::make_shared<runtime::RunControl>();
@@ -1544,6 +1557,7 @@ struct OpenOceanEngine::Impl {
         run->status.lifecycle = SessionLifecycle::kRunning;
         run->status.snapshot_path = options.snapshot_path;
         run->status.report_path = options.report_path;
+        run->status.trace_path = options.trace_path;
 
         document = session_it->second.document;
         session_it->second.summary.lifecycle = SessionLifecycle::kRunning;

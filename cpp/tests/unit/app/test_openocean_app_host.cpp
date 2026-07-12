@@ -289,7 +289,9 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
                 {"workflow_name", "Headless host smoke"},
                 {"snapshot", "snapshot.json"},
                 {"report", "report.html"},
+                {"trace", "run.ootrace"},
                 {"write_report", true},
+                {"write_trace", true},
             },
             nlohmann::json{
                 {"command", "events_since"},
@@ -329,23 +331,30 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
     REQUIRE(result.at("commands").at(3).at("graph_json").get<std::string>().find(
                 "openocean.acoustic.bellhop2d") != std::string::npos);
     REQUIRE(result.at("commands").at(5).at("result").at("ok").get<bool>());
+    REQUIRE(result.at("commands").at(5).at("result").at("trace_path") ==
+            (workspace / "run.ootrace").string());
+    REQUIRE(result.at("commands").at(5).at("result").at("trace_event_count")
+                .get<std::uint64_t>() >= 4U);
     REQUIRE(result.at("commands").at(6).at("event_count").get<std::size_t>() > 0U);
     REQUIRE(result.at("commands").at(7).at("result").at("run_id") == "host-run");
 
     const auto snapshot_path = workspace / "snapshot.json";
     const auto report_path = workspace / "report.html";
     const auto rebuilt_report_path = workspace / "report_rebuilt.html";
+    const auto trace_path = workspace / "run.ootrace";
     const auto exported_graph_path = workspace / "exported_graph.json";
     REQUIRE(std::filesystem::is_regular_file(snapshot_path));
     REQUIRE(std::filesystem::is_regular_file(report_path));
     REQUIRE(std::filesystem::is_regular_file(rebuilt_report_path));
     REQUIRE(std::filesystem::is_regular_file(exported_graph_path));
+    REQUIRE(std::filesystem::is_regular_file(trace_path));
 
     const auto snapshot = parse_json_file(snapshot_path);
     REQUIRE(snapshot.at("metadata").at("run_id") == "host-run");
     REQUIRE(snapshot.at("nodes").at(0).at("completed").get<bool>());
     REQUIRE(snapshot.at("nodes").at(0).at("plugin_id") ==
             "openocean.acoustic.bellhop2d");
+    REQUIRE(snapshot.at("attributes").at("trace.path") == trace_path.string());
     REQUIRE(read_text(report_path).find("openocean.acoustic.bellhop2d") !=
             std::string::npos);
 }

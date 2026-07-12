@@ -134,6 +134,30 @@ void merge_json_overlay(Json& base, const Json& overlay) {
     return json_payload(std::move(*base));
 }
 
+void record_process_trace(runtime::RunContext& context,
+                          const compiler::PlanNode& node,
+                          const ProtocolWorkerRuntimeSpec& spec,
+                          std::string name,
+                          const ProtocolWorkerRuntimeResult* result = nullptr) {
+    trace::TraceEvent event;
+    event.channel = trace::TraceChannel::kProcess;
+    event.importance = trace::TraceImportance::kAuditCritical;
+    event.name = std::move(name);
+    event.node_id = node.node_id;
+    event.attributes.emplace("plugin_id", spec.pool_key.plugin_id);
+    event.attributes.emplace("plugin_version", spec.pool_key.plugin_version);
+    event.attributes.emplace("protocol", spec.worker.protocol_version);
+    event.attributes.emplace("generation", std::to_string(spec.pool_key.generation));
+    event.attributes.emplace("pooled", spec.use_pool ? "true" : "false");
+    if (result != nullptr) {
+        event.attributes.emplace("status", result->ok() ? "succeeded" : "failed");
+        event.attributes.emplace("worker_id", result->process.worker_id);
+        event.attributes.emplace("process_id", std::to_string(result->process.process_id));
+        if (!result->ok()) event.attributes.emplace("error", result->status.message());
+    }
+    (void)context.record_trace_event(std::move(event));
+}
+
 [[nodiscard]] Result<ProtocolWorkerPayload> input_for_node(
     const ProtocolWorkerRuntimeOptions& options,
     const ProtocolWorkerRuntimeSpec& spec,
@@ -554,11 +578,18 @@ Status install_protocol_worker_node_executor(
         }
 
         ProtocolWorkerRuntime runtime;
+        record_process_trace(context, node, *spec, "process.worker.requested");
         auto result = runtime.run(*spec,
                                   input.value(),
                                   context.run_id() + ":" + node.node_id,
                                   node.node_id,
                                   executor_options->pool_manager);
+        record_process_trace(context,
+                             node,
+                             *spec,
+                             result.ok() ? "process.worker.completed"
+                                         : "process.worker.failed",
+                             &result);
         context.merge_node_provenance_attributes(
             node.node_id,
             protocol_worker_snapshot_attributes(*spec, result.process, result.pooled));

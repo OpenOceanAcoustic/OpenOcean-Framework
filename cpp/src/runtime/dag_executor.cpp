@@ -413,6 +413,34 @@ void emit_snapshot_write_diagnostic(RunContext& ctx, const Status& status) {
     ctx.diagnostic_sink().emit(std::move(diagnostic));
 }
 
+void emit_trace_write_diagnostic(RunContext& ctx, const Status& status) {
+    if (status.ok()) return;
+    diagnostics::Diagnostic diagnostic;
+    diagnostic.severity = diagnostics::Severity::kError;
+    diagnostic.code = "OO-RUNTIME-TRACE-WRITE-001";
+    diagnostic.message = status.message();
+    diagnostic.run_id = ctx.run_id();
+    diagnostic.field_path = "trace_config.output_path";
+    diagnostic.suggestion =
+        "Fix trace persistence or capacity; audit-critical trace loss is not accepted.";
+    ctx.diagnostic_sink().emit(std::move(diagnostic));
+}
+
+void record_scheduler_batch_trace(RunContext& ctx,
+                                  std::size_t ready_count,
+                                  std::size_t pending_count,
+                                  int running_count) {
+    if (!ctx.trace_enabled()) return;
+    trace::TraceEvent event;
+    event.channel = trace::TraceChannel::kScheduler;
+    event.importance = trace::TraceImportance::kTelemetry;
+    event.name = "scheduler.ready_batch";
+    event.attributes.emplace("ready_count", std::to_string(ready_count));
+    event.attributes.emplace("pending_count", std::to_string(pending_count));
+    event.attributes.emplace("running_count", std::to_string(running_count));
+    (void)ctx.record_trace_event(std::move(event));
+}
+
 class RuntimeSnapshotSession {
 public:
     RuntimeSnapshotSession(RunContext& ctx, const compiler::ExecutionPlan& plan)
@@ -443,10 +471,26 @@ public:
     void write(const ExecutionResult& result) {
         if (!enabled_ || !builder_) return;
 
+        const auto trace_status = ctx_.finalize_trace();
+        emit_trace_write_diagnostic(ctx_, trace_status);
         builder_->record_diagnostics(ctx_.diagnostic_sink());
         auto snapshot = builder_->finish(outcome_from_result(result));
         snapshot.metadata.workflow_name = ctx_.workflow_name();
         snapshot.attributes["plan_version"] = std::to_string(plan_.version);
+        if (const auto trace = ctx_.trace_summary(); trace.has_value()) {
+            snapshot.attributes["trace.format_version"] =
+                std::to_string(trace->format_version);
+            snapshot.attributes["trace.path"] = trace->output_path.string();
+            snapshot.attributes["trace.payload_digest"] = trace->payload_digest;
+            snapshot.attributes["trace.event_count"] =
+                std::to_string(trace->event_count);
+            snapshot.attributes["trace.dropped_telemetry_events"] =
+                std::to_string(trace->dropped_telemetry_events);
+            snapshot.attributes["trace.rejected_critical_events"] =
+                std::to_string(trace->rejected_critical_events);
+        } else if (trace_status.is_error()) {
+            snapshot.attributes["trace.error"] = trace_status.message();
+        }
         if (!plan_.blueprint_digest.empty()) {
             snapshot.attributes["blueprint.format_version"] = "1";
             snapshot.attributes["blueprint.revision"] =
@@ -2545,6 +2589,10 @@ ExecutionResult DAGExecutor::execute(
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.workflow_name);
     if (!mark_paused_boundary()) {
         auto initial = scheduler.take_ready_tasks();
+        record_scheduler_batch_trace(ctx,
+                                     initial.size(),
+                                     scheduler.pending_count(),
+                                     running.load(std::memory_order_acquire));
         for (auto id : initial) {
             if (ctx.pause_requested()) break;
             submit_ready(id);
@@ -2565,6 +2613,10 @@ ExecutionResult DAGExecutor::execute(
         }
 
         auto batch = scheduler.take_ready_tasks();
+        record_scheduler_batch_trace(ctx,
+                                     batch.size(),
+                                     scheduler.pending_count(),
+                                     running.load(std::memory_order_acquire));
         for (auto id : batch) {
             if (ctx.pause_requested()) break;
             submit_ready(id);
@@ -3069,7 +3121,12 @@ ExecutionResult DAGExecutor::execute(
 
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.id);
     if (!mark_paused_boundary()) {
-        for (auto id : scheduler.take_ready_tasks()) {
+        auto initial = scheduler.take_ready_tasks();
+        record_scheduler_batch_trace(ctx,
+                                     initial.size(),
+                                     scheduler.pending_count(),
+                                     running.load(std::memory_order_acquire));
+        for (auto id : initial) {
             if (ctx.pause_requested()) break;
             submit_ready(id);
         }
@@ -3086,6 +3143,10 @@ ExecutionResult DAGExecutor::execute(
         }
 
         auto batch = scheduler.take_ready_tasks();
+        record_scheduler_batch_trace(ctx,
+                                     batch.size(),
+                                     scheduler.pending_count(),
+                                     running.load(std::memory_order_acquire));
         for (auto id : batch) {
             if (ctx.pause_requested()) break;
             submit_ready(id);

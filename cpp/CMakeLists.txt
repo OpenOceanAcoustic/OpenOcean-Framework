@@ -19,7 +19,10 @@ set(OO_ROOT    "${CMAKE_CURRENT_SOURCE_DIR}")
 set(OO_3RDPARTY "${OO_ROOT}/third-party")
 set(OO_3RD_INC "${OO_3RDPARTY}/include")
 set(OO_3RD_SRC "${OO_3RDPARTY}/src")
-set(OO_PRODUCT_BIN_ROOT "${CMAKE_SOURCE_DIR}/bin")
+set(OPENOCEAN_PRODUCT_BIN_ROOT "${CMAKE_SOURCE_DIR}/bin" CACHE PATH
+    "Root directory for assembled OpenOcean product artifacts")
+get_filename_component(OO_PRODUCT_BIN_ROOT
+    "${OPENOCEAN_PRODUCT_BIN_ROOT}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
 set(OO_CORE_BIN_DIR "${OO_PRODUCT_BIN_ROOT}/core")
 set(OO_RUNTIME_BIN_DIR "${OO_PRODUCT_BIN_ROOT}/runtime")
 set(OO_BUILDER_BIN_DIR "${OO_PRODUCT_BIN_ROOT}/builder")
@@ -416,6 +419,13 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
     endif()
 
     if(OO_COVERAGE_TOOLS_AVAILABLE)
+        add_custom_target(coverage_reset
+            COMMAND ${CMAKE_COMMAND}
+                    -DCOVERAGE_BUILD_DIR=${CMAKE_BINARY_DIR}
+                    -P ${OO_ROOT}/cmake/ResetCoverageData.cmake
+            COMMENT "Remove stale GCC coverage counters before a test run"
+            VERBATIM
+        )
         add_custom_target(coverage
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
                     ${OO_LCOV_COMMAND} --capture --directory ${OO_COVERAGE_CAPTURE_DIR}
@@ -437,6 +447,7 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             COMMENT "生成代码覆盖率报告 → ${CMAKE_BINARY_DIR}/coverage_report/index.html"
         )
+        message(STATUS "Coverage reset: cmake --build build --target coverage_reset")
         message(STATUS "覆盖率报告: cmake --build build --target coverage")
     else()
         message(STATUS "lcov/genhtml 未安装 — 覆盖率报告不可用")

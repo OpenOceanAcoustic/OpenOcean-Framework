@@ -2,6 +2,7 @@
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/contracts/payload_schema.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -14,6 +15,7 @@
 #include <map>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 using namespace openocean;
@@ -157,7 +159,9 @@ std::string payload_text(const runtime::RunContext::DataPayload& payload) {
     return std::string(payload.begin(), payload.end());
 }
 
-runtime::NodeExecutorRegistry arithmetic_registry(std::int64_t* observed_sum = nullptr) {
+runtime::NodeExecutorRegistry arithmetic_registry(
+    std::int64_t* observed_sum = nullptr,
+    std::chrono::milliseconds execution_delay = std::chrono::milliseconds{0}) {
     runtime::NodeExecutorRegistry registry;
     const bool literal_registered = registry.register_executor(
         "ExampleLiteralPair",
@@ -172,7 +176,8 @@ runtime::NodeExecutorRegistry arithmetic_registry(std::int64_t* observed_sum = n
 
     const bool adder_registered = registry.register_executor(
         "ExampleAdder",
-        [observed_sum](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+        [observed_sum, execution_delay](const compiler::PlanNode& node,
+                                        runtime::RunContext& ctx) {
         if (!ctx.has_data(node.node_id,
                           "in",
                           "example.arithmetic.sum_request.v1",
@@ -186,6 +191,7 @@ runtime::NodeExecutorRegistry arithmetic_registry(std::int64_t* observed_sum = n
         const auto request = nlohmann::json::parse(payload_text(payload));
         const auto sum = request.at("lhs").get<std::int64_t>() +
                          request.at("rhs").get<std::int64_t>();
+        if (execution_delay.count() > 0) std::this_thread::sleep_for(execution_delay);
         if (observed_sum != nullptr) *observed_sum = sum;
         ctx.put_data(node.node_id,
                      "out",
@@ -391,6 +397,7 @@ TEST_CASE("Runner API: enum strings and type registry setter are stable",
     REQUIRE(to_string(RunnerStage::kCompile) == "compile");
     REQUIRE(to_string(RunnerStage::kRuntime) == "runtime");
     REQUIRE(to_string(RunnerStage::kSnapshot) == "snapshot");
+    REQUIRE(to_string(RunnerStage::kTrace) == "trace");
     REQUIRE(to_string(RunnerStage::kComplete) == "complete");
 
     REQUIRE(to_string(RunnerStatus::kUnknown) == "unknown");
@@ -399,6 +406,7 @@ TEST_CASE("Runner API: enum strings and type registry setter are stable",
     REQUIRE(to_string(RunnerStatus::kCompileFailed) == "compile_failed");
     REQUIRE(to_string(RunnerStatus::kRuntimeFailed) == "runtime_failed");
     REQUIRE(to_string(RunnerStatus::kSnapshotFailed) == "snapshot_failed");
+    REQUIRE(to_string(RunnerStatus::kTraceFailed) == "trace_failed");
 
     Runner runner;
     types::TypeRegistry registry;
@@ -410,6 +418,96 @@ TEST_CASE("Runner API: enum strings and type registry setter are stable",
     REQUIRE(registry.register_type(type).ok());
     runner.set_type_registry(std::move(registry));
     REQUIRE(runner.type_registry().find_type("runner.test.type") != nullptr);
+}
+
+void run_trace_overhead_fixture(bool trace_enabled) {
+    TempRoot temp;
+    auto registry = arithmetic_registry(nullptr, std::chrono::milliseconds{200});
+    auto request = arithmetic_request(&registry,
+                                      temp.path / "cache",
+                                      temp.path / "snapshot.json");
+    request.run_id = trace_enabled ? "trace-overhead-enabled"
+                                   : "trace-overhead-disabled";
+    if (trace_enabled) {
+        request.trace_config = trace::TraceSessionConfig{};
+        request.trace_config->output_path = temp.path / "benchmark.ootrace";
+    }
+    Runner runner;
+    const auto result = runner.run(request);
+    REQUIRE(result.ok());
+    REQUIRE(result.trace_summary.has_value() == trace_enabled);
+}
+
+TEST_CASE("Runner API: trace artifact and RunSnapshot facts stay linked",
+          "[unit][runner][trace]") {
+    TempRoot temp;
+    auto registry = arithmetic_registry();
+    const auto snapshot_path = temp.path / "trace-snapshot.json";
+    const auto trace_path = temp.path / "run.ootrace";
+    auto request = arithmetic_request(&registry, temp.path / "cache", snapshot_path);
+    request.trace_config = trace::TraceSessionConfig{};
+    request.trace_config->output_path = trace_path;
+
+    Runner runner;
+    auto result = runner.run(request);
+
+    REQUIRE(result.ok());
+    REQUIRE(result.trace_status.ok());
+    REQUIRE(result.trace_summary.has_value());
+    REQUIRE(result.trace_summary->output_path == trace_path);
+    REQUIRE(result.trace_summary->critical_event_count >= 6);
+    REQUIRE(result.trace_summary->dropped_telemetry_events == 0);
+
+    auto artifact = trace::read_trace_artifact(trace_path);
+    REQUIRE(artifact.ok());
+    REQUIRE(std::any_of(artifact.value().events.begin(),
+                        artifact.value().events.end(),
+                        [](const auto& event) { return event.name == "run.started"; }));
+    REQUIRE(std::any_of(artifact.value().events.begin(),
+                        artifact.value().events.end(),
+                        [](const auto& event) {
+                            return event.channel == trace::TraceChannel::kScheduler &&
+                                   event.name == "scheduler.ready_batch";
+                        }));
+    REQUIRE(std::any_of(artifact.value().events.begin(),
+                        artifact.value().events.end(),
+                        [](const auto& event) {
+                            return event.name == "node.completed" && event.node_id == "adder";
+                        }));
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    REQUIRE(snapshot.ok());
+    REQUIRE(snapshot.value().attributes.at("trace.format_version") == "1");
+    REQUIRE(snapshot.value().attributes.at("trace.payload_digest") ==
+            result.trace_summary->payload_digest);
+    REQUIRE(snapshot.value().attributes.at("trace.path") == trace_path.string());
+    REQUIRE(snapshot.value().attributes.at("trace.event_count") ==
+            std::to_string(result.trace_summary->event_count));
+}
+
+TEST_CASE("Runner trace overhead fixture disabled",
+          "[.benchmark][runner][trace]") {
+    run_trace_overhead_fixture(false);
+}
+
+TEST_CASE("Runner trace overhead fixture standard channels",
+          "[.benchmark][runner][trace]") {
+    run_trace_overhead_fixture(true);
+}
+
+TEST_CASE("Runner API: enabled trace requires a concrete output path",
+          "[unit][runner][trace][defensive]") {
+    auto registry = arithmetic_registry();
+    auto request = arithmetic_request(&registry);
+    request.trace_config = trace::TraceSessionConfig{};
+
+    Runner runner;
+    auto result = runner.run(request);
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status == RunnerStatus::kInvalidRequest);
+    REQUIRE(has_code(result.diagnostics, "OO-RUNNER-REQUEST-TRACE-001"));
 }
 
 TEST_CASE("Runner API: request validation rejects cache roots that are files",
