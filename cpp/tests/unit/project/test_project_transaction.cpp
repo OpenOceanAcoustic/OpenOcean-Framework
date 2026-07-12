@@ -1,0 +1,137 @@
+#include "openocean/project/project_workspace.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <filesystem>
+
+using namespace openocean;
+using namespace openocean::project;
+
+namespace {
+
+struct TempRoot {
+    TempRoot() {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() /
+               ("openocean_project_tx_" + std::to_string(stamp));
+    }
+    ~TempRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+    std::filesystem::path path;
+};
+
+AssetId id(std::string_view value) { return AssetId::parse(value).value(); }
+
+BlueprintAsset asset_fixture() {
+    blueprint::Graph graph;
+    graph.id = "transaction.graph";
+    blueprint::Node node;
+    node.id = "value";
+    node.manifest_node_id = "Builtin.Value.Number";
+    REQUIRE(graph.add_node(std::move(node)));
+    BlueprintAsset asset;
+    asset.asset_id = id("22222222-2222-4222-8222-222222222222");
+    asset.display_name = "Main";
+    asset.document = blueprint::BlueprintDocument::from_graph(std::move(graph)).value();
+    return asset;
+}
+
+ProjectStore create_store(const std::filesystem::path& root) {
+    return ProjectStore::create(ProjectCreateOptions{
+        .root = root,
+        .name = "transactions",
+        .asset_id_generator = [] {
+            return Result<AssetId>::Ok(
+                id("11111111-1111-4111-8111-111111111111"));
+        },
+    }).value();
+}
+
+BlueprintTransaction payload_transaction(std::uint64_t expected_sequence,
+                                         int value) {
+    BlueprintTransaction transaction;
+    transaction.transaction_id = id("33333333-3333-4333-8333-333333333333");
+    transaction.author = "tester";
+    transaction.expected_sequence = expected_sequence;
+    AssetCommand command;
+    command.kind = AssetCommandKind::kApplyGraphPatch;
+    command.asset_id = id("22222222-2222-4222-8222-222222222222");
+    command.expected_revision = 0;
+    blueprint::GraphPatchOperation payload;
+    payload.kind = blueprint::GraphPatchKind::kSetNodePayloadJson;
+    payload.node_id = "value";
+    payload.payload_json = nlohmann::json{{"value", value}}.dump();
+    command.patch.expected_revision = 0;
+    command.patch.operations.push_back(std::move(payload));
+    transaction.commands.push_back(std::move(command));
+    return transaction;
+}
+
+}  // namespace
+
+TEST_CASE("ProjectWorkspace persists transaction history and cross-restart undo redo",
+          "[unit][project][transaction][journal]") {
+    TempRoot temp;
+    {
+        auto store = create_store(temp.path);
+        REQUIRE(store.write_asset(asset_fixture(), "Assets/Blueprints/main.oobp.json").ok());
+        auto workspace = ProjectWorkspace::open(std::move(store));
+        REQUIRE(workspace.ok());
+        auto applied = workspace.value().apply(payload_transaction(0, 9));
+        REQUIRE(applied.ok());
+        REQUIRE(applied.value().sequence == 1);
+        REQUIRE(workspace.value().load_working_asset(
+                    id("22222222-2222-4222-8222-222222222222"))
+                    .value().document.node_payloads.at("value").at("value") == 9);
+
+        auto undone = workspace.value().undo("tester");
+        REQUIRE(undone.ok());
+        REQUIRE(undone.value().sequence == 2);
+        REQUIRE(workspace.value().load_working_asset(
+                    id("22222222-2222-4222-8222-222222222222"))
+                    .value().document.node_payloads.empty());
+
+        auto redone = workspace.value().redo("tester");
+        REQUIRE(redone.ok());
+        REQUIRE(redone.value().sequence == 3);
+        REQUIRE(workspace.value().history().size() == 3);
+    }
+
+    auto reopened_store = ProjectStore::open(temp.path, ProjectOpenMode::kReadWrite);
+    REQUIRE(reopened_store.ok());
+    auto reopened = ProjectWorkspace::open(std::move(reopened_store).value());
+    REQUIRE(reopened.ok());
+    REQUIRE(reopened.value().history().size() == 3);
+    REQUIRE(reopened.value().load_working_asset(
+                id("22222222-2222-4222-8222-222222222222"))
+                .value().document.node_payloads.at("value").at("value") == 9);
+}
+
+TEST_CASE("ProjectWorkspace rejects stale and partially invalid transactions atomically",
+          "[unit][project][transaction][atomic]") {
+    TempRoot temp;
+    auto store = create_store(temp.path);
+    REQUIRE(store.write_asset(asset_fixture(), "Assets/Blueprints/main.oobp.json").ok());
+    auto workspace = ProjectWorkspace::open(std::move(store)).value();
+
+    auto stale = payload_transaction(7, 9);
+    REQUIRE(workspace.apply(std::move(stale)).is_error());
+    REQUIRE(workspace.sequence() == 0);
+
+    auto transaction = payload_transaction(0, 9);
+    AssetCommand invalid;
+    invalid.kind = AssetCommandKind::kRename;
+    invalid.asset_id = id("44444444-4444-4444-8444-444444444444");
+    invalid.relative_path = "Assets/Blueprints/missing.oobp.json";
+    transaction.commands.push_back(std::move(invalid));
+    REQUIRE(workspace.apply(std::move(transaction)).is_error());
+    REQUIRE(workspace.sequence() == 0);
+    REQUIRE(workspace.history().empty());
+    REQUIRE(workspace.load_working_asset(
+                id("22222222-2222-4222-8222-222222222222"))
+                .value().document.node_payloads.empty());
+}

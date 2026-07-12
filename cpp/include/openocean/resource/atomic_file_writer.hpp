@@ -11,6 +11,7 @@
 
 #include "openocean/base/status.hpp"
 
+#include <filesystem>
 #include <string>
 
 namespace openocean {
@@ -34,7 +35,7 @@ namespace resource {
 class AtomicFileWriter {
 public:
     /// @brief 构造（不立即创建文件）。
-    explicit AtomicFileWriter(std::string target_path) noexcept
+    explicit AtomicFileWriter(std::filesystem::path target_path) noexcept
         : target_path_(std::move(target_path)) {}
 
     /// @brief 析构：如果未 commit() 则 rollback()。
@@ -73,11 +74,11 @@ public:
     [[nodiscard]] bool committed() const noexcept { return committed_; }
 
     /// @brief 目标路径。
-    [[nodiscard]] const std::string& target_path() const noexcept { return target_path_; }
+    [[nodiscard]] const std::filesystem::path& target_path() const noexcept { return target_path_; }
 
 private:
-    std::string target_path_;
-    std::string temp_path_;
+    std::filesystem::path target_path_;
+    std::filesystem::path temp_path_;
     std::FILE* file_ = nullptr;
     bool committed_ = false;
 };

@@ -1,173 +1,150 @@
-/// @file atomic_file_writer.cpp
-/// @brief AtomicFileWriter 实现 — 跨平台原子文件写入。
-///
-/// P1 修复：
-///   - <io.h> 移入 _WIN32 条件编译（POSIX 平台不 include）。
-///   - POSIX 分支使用 "wb" 替代非标准 "wbe"（fsync 在 commit 阶段完成）。
-///   - open() 移除 noexcept（make_temp_path 可能抛 bad_alloc，避免 terminate）。
-
 #include "openocean/resource/atomic_file_writer.hpp"
 
 #include <cstdio>
-#include <cstring>
+#include <filesystem>
 #include <random>
 
 #ifdef _WIN32
-#include <io.h>      // _fileno, _commit
+#include <io.h>
 #include <windows.h>
 #else
-#include <unistd.h>  // fsync, fileno, unlink
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
-namespace openocean {
-namespace resource {
-
+namespace openocean::resource {
 namespace {
-    std::string make_temp_path(const std::string& target) {
-        std::random_device rd;
-        std::mt19937 gen(rd());
-        std::uniform_int_distribution<> dist(0, 15);
-        const char hex[] = "0123456789abcdef";
-        char suffix[9] = {};
-        for (int i = 0; i < 8; ++i) suffix[i] = hex[dist(gen)];
-        return target + ".tmp." + std::string(suffix, 8);
+
+[[nodiscard]] std::filesystem::path make_temp_path(
+    const std::filesystem::path& target) {
+    std::random_device source;
+    std::mt19937 generator(source());
+    std::uniform_int_distribution<> distribution(0, 15);
+    constexpr char hex[] = "0123456789abcdef";
+    std::string suffix = ".tmp.";
+    for (int index = 0; index < 16; ++index) {
+        suffix.push_back(hex[distribution(generator)]);
     }
-
-    bool atomic_rename(const std::string& from, const std::string& to) {
-#ifdef _WIN32
-        return MoveFileExA(from.c_str(), to.c_str(),
-                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-#else
-        return rename(from.c_str(), to.c_str()) == 0;
-#endif
-    }
-
-    void remove_file(const std::string& path) noexcept {
-#ifdef _WIN32
-        DeleteFileA(path.c_str());
-#else
-        unlink(path.c_str());
-#endif
-    }
-}  // namespace
-
-// =============================================================================
-// 构造 / 析构
-// =============================================================================
-
-AtomicFileWriter::~AtomicFileWriter() noexcept {
-    rollback();
+    auto path = target;
+    path += std::filesystem::path(suffix);
+    return path;
 }
 
+[[nodiscard]] bool atomic_replace(const std::filesystem::path& from,
+                                  const std::filesystem::path& to) noexcept {
+#ifdef _WIN32
+    return MoveFileExW(from.c_str(), to.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    if (::rename(from.c_str(), to.c_str()) != 0) return false;
+    const int directory = ::open(to.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
+    if (directory < 0) return false;
+    const bool synced = ::fsync(directory) == 0;
+    ::close(directory);
+    return synced;
+#endif
+}
+
+void remove_file(const std::filesystem::path& path) noexcept {
+#ifdef _WIN32
+    (void)DeleteFileW(path.c_str());
+#else
+    (void)::unlink(path.c_str());
+#endif
+}
+
+}  // namespace
+
+AtomicFileWriter::~AtomicFileWriter() noexcept { rollback(); }
+
 AtomicFileWriter::AtomicFileWriter(AtomicFileWriter&& other) noexcept
-    : target_path_(std::move(other.target_path_))
-    , temp_path_(std::move(other.temp_path_))
-    , file_(other.file_)
-    , committed_(other.committed_)
-{
+    : target_path_(std::move(other.target_path_)),
+      temp_path_(std::move(other.temp_path_)),
+      file_(other.file_),
+      committed_(other.committed_) {
     other.file_ = nullptr;
     other.committed_ = false;
 }
 
 AtomicFileWriter& AtomicFileWriter::operator=(AtomicFileWriter&& other) noexcept {
-    if (this != &other) {
-        rollback();
-        target_path_ = std::move(other.target_path_);
-        temp_path_   = std::move(other.temp_path_);
-        file_        = other.file_;
-        committed_   = other.committed_;
-        other.file_      = nullptr;
-        other.committed_ = false;
-    }
+    if (this == &other) return *this;
+    rollback();
+    target_path_ = std::move(other.target_path_);
+    temp_path_ = std::move(other.temp_path_);
+    file_ = other.file_;
+    committed_ = other.committed_;
+    other.file_ = nullptr;
+    other.committed_ = false;
     return *this;
 }
 
-// =============================================================================
-// 操作
-// =============================================================================
-
-Status AtomicFileWriter::open() {  // 移除 noexcept: make_temp_path 可能抛 bad_alloc
-    if (file_) return Status::Error(ErrorCode::kInternal, "AtomicFileWriter: already open");
-
-    temp_path_ = make_temp_path(target_path_);
-
-#ifdef _WIN32
-    if (fopen_s(&file_, temp_path_.c_str(), "wb") != 0) {
-        file_ = nullptr;
+Status AtomicFileWriter::open() {
+    if (file_ != nullptr) {
+        return Status::Error(ErrorCode::kInternal, "AtomicFileWriter is already open");
     }
+    for (int attempt = 0; attempt < 16 && file_ == nullptr; ++attempt) {
+        temp_path_ = make_temp_path(target_path_);
+#ifdef _WIN32
+        if (_wfopen_s(&file_, temp_path_.c_str(), L"wbx") != 0) file_ = nullptr;
 #else
-    file_ = std::fopen(temp_path_.c_str(), "wb");  // "wbe" 是非标准扩展 → "wb"
+        file_ = std::fopen(temp_path_.c_str(), "wbx");
 #endif
-
-    if (!file_) {
-        return Status::Error(ErrorCode::kIoError, "无法创建临时文件: " + temp_path_);
+    }
+    if (file_ == nullptr) {
+        return Status::Error(ErrorCode::kIoError,
+                             "unable to create a unique atomic temporary file");
     }
     return Status::Ok();
 }
 
 Status AtomicFileWriter::write(const void* data, std::size_t size_bytes) noexcept {
-    if (!file_) {
-        return Status::Error(ErrorCode::kInternal, "AtomicFileWriter: not open");
+    if (file_ == nullptr) {
+        return Status::Error(ErrorCode::kInternal, "AtomicFileWriter is not open");
     }
-    if (data == nullptr || size_bytes == 0) {
-        return Status::Ok();
-    }
-
-    std::size_t written = std::fwrite(data, 1, size_bytes, file_);
+    if (data == nullptr || size_bytes == 0U) return Status::Ok();
+    const auto written = std::fwrite(data, 1U, size_bytes, file_);
     if (written != size_bytes) {
         return Status::Error(ErrorCode::kIoError,
-            "写入不完整: " + std::to_string(written) + "/" + std::to_string(size_bytes));
+                             "atomic file write was incomplete: " +
+                                 std::to_string(written) + "/" +
+                                 std::to_string(size_bytes));
     }
     return Status::Ok();
 }
 
 Status AtomicFileWriter::commit() noexcept {
-    if (!file_) {
-        return Status::Error(ErrorCode::kInternal, "AtomicFileWriter: not open");
+    if (file_ == nullptr) {
+        return Status::Error(ErrorCode::kInternal, "AtomicFileWriter is not open");
     }
-
-    // 1. 刷新用户态缓冲
     if (std::fflush(file_) != 0) {
-        return Status::Error(ErrorCode::kIoError, "fflush 失败");
+        return Status::Error(ErrorCode::kIoError, "atomic file fflush failed");
     }
-
-    // 2. 数据持久化（fsync / FlushFileBuffers）
 #ifdef _WIN32
-    int fd = _fileno(file_);
-    if (_commit(fd) != 0) {
-        return Status::Error(ErrorCode::kIoError, "_commit 失败");
+    if (_commit(_fileno(file_)) != 0) {
+        return Status::Error(ErrorCode::kIoError, "atomic file _commit failed");
     }
 #else
-    int fd = fileno(file_);
-    if (fsync(fd) != 0) {
-        return Status::Error(ErrorCode::kIoError, "fsync 失败");
+    if (::fsync(fileno(file_)) != 0) {
+        return Status::Error(ErrorCode::kIoError, "atomic file fsync failed");
     }
 #endif
-
-    // 3. 关闭文件
     std::fclose(file_);
     file_ = nullptr;
-
-    // 4. 原子 rename
-    if (!atomic_rename(temp_path_, target_path_)) {
+    if (!atomic_replace(temp_path_, target_path_)) {
         committed_ = false;
         remove_file(temp_path_);
-        return Status::Error(ErrorCode::kIoError, "rename 失败: " + temp_path_);
+        return Status::Error(ErrorCode::kIoError, "atomic file replace failed");
     }
-
     committed_ = true;
     return Status::Ok();
 }
 
 void AtomicFileWriter::rollback() noexcept {
-    if (file_) {
+    if (file_ != nullptr) {
         std::fclose(file_);
         file_ = nullptr;
     }
-    if (!committed_ && !temp_path_.empty()) {
-        remove_file(temp_path_);
-    }
+    if (!committed_ && !temp_path_.empty()) remove_file(temp_path_);
 }
 
-}  // namespace resource
-}  // namespace openocean
+}  // namespace openocean::resource

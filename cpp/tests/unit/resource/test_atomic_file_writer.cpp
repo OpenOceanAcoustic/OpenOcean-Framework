@@ -46,7 +46,7 @@ TEST_CASE("AtomicFileWriter commits atomically and exposes defensive states",
     const auto target = temp.path / "snapshot.json";
 
     AtomicFileWriter writer(target.string());
-    REQUIRE(writer.target_path() == target.string());
+    REQUIRE(writer.target_path() == target);
     REQUIRE_FALSE(writer.is_open());
     REQUIRE_FALSE(writer.committed());
     REQUIRE(writer.write(nullptr, 0).is_error());
@@ -106,3 +106,19 @@ TEST_CASE("AtomicFileWriter reports open failures for missing parent directories
     AtomicFileWriter writer(target.string());
     REQUIRE(writer.open().is_error());
 }
+
+#ifdef _WIN32
+TEST_CASE("AtomicFileWriter preserves Unicode Windows project paths",
+          "[unit][resource][unicode]") {
+    TempRoot temp;
+    const auto directory = temp.path / L"蓝图项目";
+    std::filesystem::create_directories(directory);
+    const auto target = directory / L"资产.json";
+    AtomicFileWriter writer(target);
+    REQUIRE(writer.open().ok());
+    const std::string body = R"({"unicode":true})";
+    REQUIRE(writer.write(body.data(), body.size()).ok());
+    REQUIRE(writer.commit().ok());
+    REQUIRE(read_text(target) == body);
+}
+#endif

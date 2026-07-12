@@ -1,0 +1,58 @@
+#pragma once
+
+#include "openocean/blueprint/document.hpp"
+#include "openocean/project/asset_id.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace openocean::project {
+
+inline constexpr std::string_view kProjectManifestFormat = "openocean.blueprint_project";
+inline constexpr std::uint32_t kProjectManifestVersion = 1;
+inline constexpr std::string_view kBlueprintAssetFormat = "openocean.blueprint_asset";
+inline constexpr std::uint32_t kBlueprintAssetVersion = 1;
+
+struct AssetReference {
+    AssetId asset_id;
+    std::optional<std::string> expected_type;
+    std::optional<std::string> pinned_digest;
+
+    [[nodiscard]] Status validate() const;
+};
+
+struct BlueprintProjectManifest {
+    std::string format = std::string(kProjectManifestFormat);
+    std::uint32_t format_version = kProjectManifestVersion;
+    AssetId project_id;
+    std::string name;
+    std::string asset_root = "Assets/Blueprints";
+    std::string registry_path = ".openocean/registry.json";
+    std::map<std::string, nlohmann::json> settings;
+
+    [[nodiscard]] Status validate() const;
+    [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] static Result<BlueprintProjectManifest> from_json(std::string_view text);
+};
+
+struct BlueprintAsset {
+    std::string format = std::string(kBlueprintAssetFormat);
+    std::uint32_t format_version = kBlueprintAssetVersion;
+    AssetId asset_id;
+    std::string asset_type = "blueprint";
+    std::string display_name;
+    blueprint::BlueprintDocument document;
+    std::vector<AssetReference> dependencies;
+
+    [[nodiscard]] Status validate() const;
+    [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] static Result<BlueprintAsset> from_json(std::string_view text);
+};
+
+}  // namespace openocean::project
