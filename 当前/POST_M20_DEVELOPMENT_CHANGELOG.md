@@ -47,6 +47,7 @@ Post-M20 changelog 覆盖：
 
 | Date | Entry | Status | Commit / Fact |
 | --- | --- | --- | --- |
+| 2026-07-12 | [PBE-01 Trace Foundation](后M20开发日志/2026-07-12_PBE1_Trace_Foundation.md) | Verified for phase scope | Versioned `.ootrace`, bounded channels, Runner/Snapshot integration, 95.68% trace lines, 1.963% standard overhead |
 | 2026-06-27 | [SDK Toolchain v1](后M20开发日志/2026-06-27_SDK_Toolchain_v1.md) | 已提交并推送 | code `8206e12`, docs `3ea9ea0` |
 | 2026-06-27 | [ProcessPool v1](后M20开发日志/2026-06-27_ProcessPool_v1.md) | 已提交并推送 | code `f3fbf4f`, docs `6c5efbd` |
 | 2026-06-27 | [ProtocolWorkerRuntime Integration](后M20开发日志/2026-06-27_ProtocolWorkerRuntime_Integration.md) | 已提交，待推送 | code `bec79dd`, docs `512e6bf` |

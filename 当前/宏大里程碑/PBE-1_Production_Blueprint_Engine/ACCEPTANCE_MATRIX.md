@@ -24,7 +24,7 @@ ctest --preset gcc-ubsan --output-on-failure
 | Phase | Required evidence | Status |
 | --- | --- | --- |
 | PBE-00 | [73-test, coverage, repeatability and resource baseline](BASELINE_2026-07-12.md) | Verified |
-| PBE-01 | trace round-trip, corruption rejection, channel filtering, bounded buffers, overhead benchmark | Pending |
+| PBE-01 | [trace round-trip, corruption rejection, bounded buffers, process/scheduler channels, 1.963% overhead, 95.68% source lines](../../后M20开发日志/2026-07-12_PBE1_Trace_Foundation.md) | Verified; sanitizer/branch release gates recorded |
 | PBE-02 | crash/hang/protocol/resource fault matrix, one-hour and eight-hour soak reports | Pending |
 | PBE-03 | atomic transaction, stale revision, undo/redo, crash recovery, semantic diff, reference-safe rename | Pending |
 | PBE-04 | event ordering, fixed-step domains, external-event replay, pause/resume/checkpoint, 100-run determinism | Pending |
