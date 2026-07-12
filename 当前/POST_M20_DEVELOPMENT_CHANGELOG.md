@@ -115,6 +115,7 @@ M20 closed framework gate
 | --- | --- | --- | --- |
 | 2026-07-12 | [PBE-1 Production Blueprint Engine](后M20开发日志/2026-07-12_PBE1_Production_Blueprint_Engine.md) | Implementing | Production-closure umbrella over M00-M20; PBE-00 governance and fresh isolated baseline are the entry gate |
 | 2026-07-12 | [PBE-02 Reliability Gate](后M20开发日志/2026-07-12_PBE1_Reliability_Gate.md) | Implementation verified; certification pending | Exact resource ledger, bounded failure evidence, process fault matrix, auditable soak runner; 60 s smoke passed, 1 h/8 h pending |
+| 2026-07-12 | [PBE-03 Asset and Transaction Gate](后M20开发日志/2026-07-12_PBE1_PBE03_Asset_Transaction.md) | Implementation verified; coverage pending | Stable project assets, durable transactions, persistent Undo/Redo, autosave, recovery, irreversible trash purge and asset-level semantic diff; Debug 87/87, Python 21 passed/1 skipped, UI build passed |
 
 ## 2026-07-03 Addendum
 
