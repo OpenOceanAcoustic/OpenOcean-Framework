@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -7,7 +9,7 @@ from fastapi.responses import JSONResponse
 from openocean_service.adapters.app_host import AppHostError
 from openocean_service.config import ServiceConfig, load_config
 from openocean_service.models.contract import CONTRACT_VERSION
-from openocean_service.routers import blueprint, contract, graphs, health, ops, plugins, reports, runs, sessions
+from openocean_service.routers import blueprint, contract, graphs, health, ops, plugins, projects, reports, runs, sessions
 from openocean_service.services.engine_service import EngineService
 from openocean_service.services.logging_config import configure_service_logging
 from openocean_service.services.path_guard import PathGuardError
@@ -25,8 +27,18 @@ def status_payload(code: str, message: str, field_path: str, suggestion: str) ->
 def create_app(config: ServiceConfig | None = None) -> FastAPI:
     config = config or load_config()
     logger = configure_service_logging(config)
-    app = FastAPI(title="OpenOcean FastAPI UI Control Plane", version=CONTRACT_VERSION)
-    app.state.engine_service = EngineService(config, logger=logger)
+    service = EngineService(config, logger=logger)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        close = getattr(service.adapter, "close", None)
+        if close is not None:
+            close()
+
+    app = FastAPI(title="OpenOcean FastAPI UI Control Plane", version=CONTRACT_VERSION,
+                  lifespan=lifespan)
+    app.state.engine_service = service
     app.state.service_logger = logger
 
     app.include_router(contract.router)
@@ -34,6 +46,7 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(ops.router)
     app.include_router(plugins.router)
+    app.include_router(projects.router)
     app.include_router(sessions.router)
     app.include_router(graphs.router)
     app.include_router(graphs.document_router)

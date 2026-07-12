@@ -92,6 +92,41 @@ class EngineService:
             "app_host_commands": command.get("commands", []),
         }
 
+    def project_command(self, payload: dict) -> dict:
+        """Forward project authoring commands; C++ remains the only project fact source."""
+        return self._host_command(payload)
+
+    def bind_session_to_asset(self, session_id: str, project_id: str, asset_id: str) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        project = self._host_command({"command": "project_status", "project_id": project_id})
+        self._host_command(
+            {
+                "command": "bind_session_to_asset",
+                "session_id": self._host_session_id(session_id),
+                "project_id": project_id,
+                "asset_id": asset_id,
+            }
+        )
+        self._refresh_document_from_host(record)
+        document = json.loads(record.blueprint_document_json)
+        record.project_id = project_id
+        project_summary = project.get("project", {})
+        record.project_root_locator = str(project_summary.get("root", ""))
+        record.asset_id = asset_id
+        record.bound_asset_revision = int(document.get("revision", record.graph_revision))
+        record.bound_asset_digest = str(document.get("content_digest", ""))
+        self.store.save_session(record)
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "project_id": project_id,
+            "asset_id": asset_id,
+            "graph_revision": record.graph_revision,
+            "content_digest": record.bound_asset_digest,
+        }
+
     def resource_status(self) -> dict:
         result = self._host_command({"command": "resource_status"})
         def observation(value: object) -> dict:
@@ -682,6 +717,29 @@ class EngineService:
 
     def _sync_graph_or_sample_to_host(self, record: SessionRecord) -> None:
         self._ensure_host_session(record)
+        if record.project_id and record.asset_id:
+            try:
+                self._host_command({"command": "project_status", "project_id": record.project_id})
+            except AppHostError as exc:
+                if exc.status.get("code") != "FileNotFound" or not record.project_root_locator:
+                    raise
+                self._host_command(
+                    {
+                        "command": "open_project",
+                        "project_root": record.project_root_locator,
+                        "mode": "read_write",
+                    }
+                )
+            self._host_command(
+                {
+                    "command": "bind_session_to_asset",
+                    "session_id": self._host_session_id(record.session_id),
+                    "project_id": record.project_id,
+                    "asset_id": record.asset_id,
+                }
+            )
+            self._refresh_document_from_host(record)
+            return
         try:
             document = json.loads(record.blueprint_document_json)
         except json.JSONDecodeError:
