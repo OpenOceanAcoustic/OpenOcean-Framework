@@ -19,6 +19,7 @@
 #include "openocean/base/status.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
+#include "openocean/debug/watch_capture.hpp"
 #include "openocean/versioning/version_lock.hpp"
 
 #include <nlohmann/json.hpp>
@@ -2900,6 +2901,41 @@ ExecutionResult DAGExecutor::execute(
         return true;
     };
 
+    auto debug_boundary = [&](const compiler::PlanNode& node,
+                              debug::DebugBoundaryKind kind,
+                              bool cache_hit = false) {
+        auto controller = ctx.debug_controller();
+        if (!controller) return Status::Ok();
+        debug::DebugBoundary boundary;
+        boundary.kind = kind;
+        boundary.asset_id = plan.language.root_asset_id;
+        boundary.node_id = node.node_id;
+        boundary.cache_hit = cache_hit;
+        const auto captured = debug::capture_node_watches(node, kind, ctx, *controller);
+        if (!captured.ok()) return captured;
+        const auto status = controller->on_boundary(boundary);
+        const auto debug_status = controller->status();
+        trace::TraceEvent event;
+        event.channel = trace::TraceChannel::kDebug;
+        event.importance = trace::TraceImportance::kAuditCritical;
+        event.name = "debug.boundary";
+        event.node_id = node.node_id;
+        event.attributes.emplace("boundary", std::string(debug::to_string(kind)));
+        event.attributes.emplace("debug_session_id", debug_status.debug_session_id);
+        event.attributes.emplace("breakpoint_id", debug_status.breakpoint_id);
+        event.attributes.emplace("cache_hit", cache_hit ? "true" : "false");
+        (void)ctx.record_trace_event(std::move(event));
+        ctx.set_node_provenance_attribute(node.node_id, "debug.session_id",
+                                          debug_status.debug_session_id);
+        ctx.set_node_provenance_attribute(node.node_id, "debug.last_boundary",
+                                          std::string(debug::to_string(kind)));
+        ctx.set_node_provenance_attribute(node.node_id, "debug.breakpoint_hits",
+                                          std::to_string(debug_status.breakpoint_hit_count));
+        if (cache_hit) ctx.set_node_provenance_attribute(
+            node.node_id, "debug.cache_hit_not_entered", "true");
+        return status;
+    };
+
     auto submit_ready = [&](TaskId id) {
         const auto* node = task_nodes.at(id);
         const bool skip_by_resume = ctx.should_skip_resume_completed_node(node->node_id);
@@ -2919,6 +2955,11 @@ ExecutionResult DAGExecutor::execute(
             emit(ExecutionEvent::Type::kTaskFailed, id, materialized.message());
             emit_runtime_contract_diagnostic(ctx, *node, materialized);
             scheduler.mark_completed(id, false);
+            return;
+        }
+        const auto before_debug = debug_boundary(*node, debug::DebugBoundaryKind::kBeforeNode);
+        if (!before_debug.ok()) {
+            scheduler.mark_cancelled(id);
             return;
         }
 
@@ -3002,6 +3043,7 @@ ExecutionResult DAGExecutor::execute(
                 if (restored.ok()) {
                     skipped.fetch_add(1, std::memory_order_relaxed);
                     emit(ExecutionEvent::Type::kTaskSkippedByCache, id, runtime_cache_key->to_string());
+                    (void)debug_boundary(*node, debug::DebugBoundaryKind::kAfterNode, true);
                     scheduler.mark_completed(id, true);
                     return;
                 }
@@ -3027,6 +3069,7 @@ ExecutionResult DAGExecutor::execute(
         if (ctx.is_cached_node(node->node_id)) {
             skipped.fetch_add(1, std::memory_order_relaxed);
             emit(ExecutionEvent::Type::kTaskSkippedByCache, id);
+            (void)debug_boundary(*node, debug::DebugBoundaryKind::kAfterNode, true);
             scheduler.mark_completed(id, true);
             return;
         }
@@ -3175,6 +3218,9 @@ ExecutionResult DAGExecutor::execute(
                     }
                 }
 
+                const auto after_debug = debug_boundary(
+                    *node, debug::DebugBoundaryKind::kAfterNode);
+                if (!after_debug.ok()) ctx.request_cancel();
                 scheduler.mark_completed(id, ok);
                 running.fetch_sub(1, std::memory_order_release);
             });

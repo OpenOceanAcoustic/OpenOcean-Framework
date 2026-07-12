@@ -10,6 +10,10 @@ from openocean_service.models.runs import (
     RunResponse,
     SimulationEventRequest,
     SimulationStatusResponse,
+    DebugRunRequest,
+    DebugBreakpointsRequest,
+    DebugWatchesRequest,
+    DebugStatusResponse,
 )
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
@@ -122,3 +126,68 @@ def get_simulation_status(
     run_id: str, service: EngineService = Depends(engine_service)
 ) -> dict:
     return service.simulation_status(run_id)
+
+
+@router.post("/sessions/{session_id}/debug-runs", response_model=DebugStatusResponse,
+             summary="Start a run-scoped Blueprint debug session")
+def start_debug_run(session_id: str, request: DebugRunRequest,
+                    service: EngineService = Depends(engine_service)) -> dict:
+    return service.start_debug_run(session_id, request.model_dump())
+
+
+@router.get("/debug/{debug_session_id}", response_model=DebugStatusResponse,
+            summary="Read debugger state")
+def debug_status(debug_session_id: str,
+                 service: EngineService = Depends(engine_service)) -> dict:
+    return service.debug_command(debug_session_id, "debug_status")
+
+
+@router.put("/debug/{debug_session_id}/breakpoints", response_model=DebugStatusResponse)
+def set_debug_breakpoints(debug_session_id: str, request: DebugBreakpointsRequest,
+                          service: EngineService = Depends(engine_service)) -> dict:
+    return service.debug_command(debug_session_id, "set_debug_breakpoints", request.model_dump())
+
+
+@router.put("/debug/{debug_session_id}/watches", response_model=DebugStatusResponse)
+def set_debug_watches(debug_session_id: str, request: DebugWatchesRequest,
+                      service: EngineService = Depends(engine_service)) -> dict:
+    return service.debug_command(debug_session_id, "set_debug_watches", request.model_dump())
+
+
+def _debug_action(debug_session_id: str, command: str, service: EngineService) -> dict:
+    return service.debug_command(debug_session_id, command)
+
+
+@router.post("/debug/{debug_session_id}/continue", response_model=DebugStatusResponse)
+def debug_continue(debug_session_id: str, service: EngineService = Depends(engine_service)) -> dict:
+    return _debug_action(debug_session_id, "debug_continue", service)
+
+
+@router.post("/debug/{debug_session_id}/step-into", response_model=DebugStatusResponse)
+def debug_step_into(debug_session_id: str, service: EngineService = Depends(engine_service)) -> dict:
+    return _debug_action(debug_session_id, "debug_step_into", service)
+
+
+@router.post("/debug/{debug_session_id}/step-over", response_model=DebugStatusResponse)
+def debug_step_over(debug_session_id: str, service: EngineService = Depends(engine_service)) -> dict:
+    return _debug_action(debug_session_id, "debug_step_over", service)
+
+
+@router.post("/debug/{debug_session_id}/step-event", response_model=DebugStatusResponse)
+def debug_step_event(debug_session_id: str, service: EngineService = Depends(engine_service)) -> dict:
+    return _debug_action(debug_session_id, "debug_step_event", service)
+
+
+@router.get("/debug/{debug_session_id}/call-stack", response_model=DebugStatusResponse)
+def debug_call_stack(debug_session_id: str, service: EngineService = Depends(engine_service)) -> dict:
+    return _debug_action(debug_session_id, "debug_call_stack", service)
+
+
+@router.get("/debug/{debug_session_id}/watch-values", response_model=DebugStatusResponse)
+def debug_watch_values(debug_session_id: str, service: EngineService = Depends(engine_service)) -> dict:
+    return _debug_action(debug_session_id, "debug_watch_values", service)
+
+
+@router.delete("/debug/{debug_session_id}", response_model=DebugStatusResponse)
+def close_debug_session(debug_session_id: str, service: EngineService = Depends(engine_service)) -> dict:
+    return _debug_action(debug_session_id, "close_debug_session", service)

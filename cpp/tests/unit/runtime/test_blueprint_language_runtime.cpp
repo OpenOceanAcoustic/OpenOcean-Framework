@@ -1,9 +1,12 @@
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/cache/cache_store.hpp"
+#include "openocean/debug/debug_controller.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <chrono>
+#include <thread>
 
 namespace {
 using namespace openocean;
@@ -173,4 +176,31 @@ TEST_CASE("state write enforces the declared cell byte budget before commit",
     const auto result=language.invoke("state-budget","root/budget",{{"value",{1,2}}},context);
     CHECK_FALSE(result.ok());
     CHECK_FALSE(state.contains("root/budget/tiny"));
+}
+
+TEST_CASE("language debugger exposes isolated call frame at an internal node",
+          "[language][debug][call-stack]") {
+    compiler::LanguageProgram program;program.root_asset_id="root";program.digest="program";
+    program.callables.push_back(identity_callable("identity-debug"));
+    runtime::NodeExecutorRegistry executors;runtime::LanguageStateStore state;
+    runtime::RunContext context("language-debug","language");
+    debug::DebugSessionConfig config;config.debug_session_id="debug-language";
+    config.run_id=context.run_id();
+    debug::DebugBreakpoint breakpoint;breakpoint.breakpoint_id="return";
+    breakpoint.kind=debug::DebugBreakpointKind::kBeforeNode;breakpoint.node_id="return";
+    config.breakpoints.push_back(breakpoint);
+    auto controller=debug::DebugController::create(config);REQUIRE(controller.ok());
+    REQUIRE(controller.value()->start().ok());context.set_debug_controller(controller.value());
+    runtime::BlueprintLanguageRuntime language(program,executors,nullptr,state);
+    std::optional<Result<runtime::LanguageInvocationResult>> result;
+    std::jthread worker([&]{result=language.invoke("identity-debug","root/call",{{"value",{4}}},context);});
+    for(int i=0;i<200&&controller.value()->status().state!=debug::DebugSessionState::kPaused;++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(controller.value()->status().state==debug::DebugSessionState::kPaused);
+    const auto stack=controller.value()->call_stack();
+    REQUIRE(stack.size()==1);
+    CHECK(stack.front().asset_id=="identity-debug");
+    CHECK(stack.front().current_node_id=="return");
+    REQUIRE(controller.value()->continue_execution().ok());worker.join();
+    REQUIRE(result.has_value());CHECK(result->ok());
 }

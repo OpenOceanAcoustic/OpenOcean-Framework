@@ -5,6 +5,7 @@
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/compiler/execution_plan.hpp"
+#include "openocean/debug/debug_controller.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <atomic>
 #include <chrono>
@@ -572,6 +573,42 @@ TEST_CASE("DAGExecutor: cooperative pause before scheduling leaves all tasks pen
     REQUIRE_FALSE(result.all_succeeded);
     REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kPaused);
     REQUIRE(ctx.pause_checkpoint_id() == "run-pause-before.pause-before.pause");
+}
+
+TEST_CASE("DAGExecutor: debugger pauses before node without terminating the run",
+          "[runtime][debug]") {
+    auto plan = one_node_plan("debug-node", false);
+    NodeExecutorRegistry registry;
+    std::atomic<bool> executed{false};
+    REQUIRE(registry.register_executor("MockNode", [&](const auto&, auto&) {
+        executed.store(true);
+    }));
+    debug::DebugSessionConfig config;
+    config.debug_session_id = "debug-dag";
+    config.run_id = "run-debug-dag";
+    debug::DebugBreakpoint breakpoint;
+    breakpoint.breakpoint_id="before";
+    breakpoint.kind=debug::DebugBreakpointKind::kBeforeNode;
+    breakpoint.node_id="debug-node";
+    config.breakpoints.push_back(std::move(breakpoint));
+    auto controller = debug::DebugController::create(config);
+    REQUIRE(controller.ok());
+    REQUIRE(controller.value()->start().ok());
+    RunContext context(config.run_id, "debug-dag");
+    context.set_debug_controller(controller.value());
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    std::optional<ExecutionResult> result;
+    std::jthread worker([&] { result = executor.execute(plan, context); });
+    for (int i=0;i<200&&controller.value()->status().state!=debug::DebugSessionState::kPaused;++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(controller.value()->status().state==debug::DebugSessionState::kPaused);
+    CHECK_FALSE(executed.load());
+    REQUIRE(controller.value()->continue_execution().ok());
+    worker.join();
+    REQUIRE(result.has_value());
+    CHECK(result->all_succeeded);
+    CHECK(executed.load());
 }
 
 TEST_CASE("DAGExecutor: cooperative pause after a task stops downstream scheduling",

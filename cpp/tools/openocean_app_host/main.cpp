@@ -360,6 +360,51 @@ void print_usage(std::ostream& out) {
     return options;
 }
 
+[[nodiscard]] openocean::debug::DebugBreakpoint parse_debug_breakpoint(const Json& value) {
+    openocean::debug::DebugBreakpoint out;
+    out.breakpoint_id=value.value("breakpoint_id",std::string{});
+    const auto kind=value.value("kind",std::string{"before_node"});
+    out.kind=kind=="after_node"?openocean::debug::DebugBreakpointKind::kAfterNode:
+        kind=="event"?openocean::debug::DebugBreakpointKind::kEvent:
+        openocean::debug::DebugBreakpointKind::kBeforeNode;
+    out.asset_id=value.value("asset_id",std::string{});out.call_site_path=value.value("call_site_path",std::string{});
+    out.node_id=value.value("node_id",std::string{});out.interface_asset_id=value.value("interface_asset_id",std::string{});
+    out.method_id=value.value("method_id",std::string{});return out;
+}
+
+[[nodiscard]] openocean::debug::DebugWatch parse_debug_watch(const Json& value) {
+    openocean::debug::DebugWatch out;out.watch_id=value.value("watch_id",std::string{});
+    const auto kind=value.value("kind",std::string{"node_input"});
+    if(kind=="node_output")out.kind=openocean::debug::DebugWatchKind::kNodeOutput;
+    else if(kind=="callable_parameter")out.kind=openocean::debug::DebugWatchKind::kCallableParameter;
+    else if(kind=="callable_return")out.kind=openocean::debug::DebugWatchKind::kCallableReturn;
+    else if(kind=="state_cell")out.kind=openocean::debug::DebugWatchKind::kStateCell;
+    else if(kind=="event_payload")out.kind=openocean::debug::DebugWatchKind::kEventPayload;
+    out.asset_id=value.value("asset_id",std::string{});out.call_site_path=value.value("call_site_path",std::string{});
+    out.node_id=value.value("node_id",std::string{});out.pin_id=value.value("pin_id",std::string{});
+    out.field_path=value.value("field_path",std::string{});out.state_id=value.value("state_id",std::string{});return out;
+}
+
+[[nodiscard]] openocean::debug::DebugSessionConfig parse_debug_config(const Json& command) {
+    openocean::debug::DebugSessionConfig config;
+    config.debug_session_id=command.value("debug_session_id",std::string{});
+    config.pause_timeout=std::chrono::milliseconds(command.value("pause_timeout_ms",1800000LL));
+    for(const auto& value:command.value("breakpoints",Json::array()))config.breakpoints.push_back(parse_debug_breakpoint(value));
+    for(const auto& value:command.value("watches",Json::array()))config.watches.push_back(parse_debug_watch(value));
+    return config;
+}
+
+[[nodiscard]] Json debug_status_json(const openocean::debug::DebugSessionStatus& value) {
+    return Json{{"debug_session_id",value.debug_session_id},{"run_id",value.run_id},
+        {"state",std::string(openocean::debug::to_string(value.state))},
+        {"pause_reason",std::string(openocean::debug::to_string(value.pause_reason))},
+        {"step_mode",std::string(openocean::debug::to_string(value.step_mode))},
+        {"breakpoint_id",value.breakpoint_id},{"breakpoint_hit_count",value.breakpoint_hit_count},
+        {"command_sequence",value.command_sequence},{"node_id",value.boundary.node_id},
+        {"boundary",std::string(openocean::debug::to_string(value.boundary.kind))},
+        {"message",value.message}};
+}
+
 [[nodiscard]] openocean::Result<openocean::app::GraphPatch> parse_graph_patch(
     const Json& command) {
     if (!command.contains("operations") || !command.at("operations").is_array()) {
@@ -1342,6 +1387,59 @@ parse_blueprint_transaction(const Json& command) {
         auto out = command_success(name);
         out["run_id"] = run_id;
         return out;
+    }
+
+    if (name == "start_debug_run") {
+        const auto session_id=command.value("session_id",std::string{});
+        if(session_id.empty())return command_failure(name,command_field_missing(name,"session_id"));
+        auto handle=engine.start_debug_run(session_id,parse_debug_config(command),
+                                           run_options_from_command(workspace_root,command));
+        if(!handle.ok())return command_failure(name,handle.status());
+        auto out=command_success(name);out["handle"]=run_handle_json(handle.value());
+        out["debug_session_id"]=command.value("debug_session_id",std::string{"debug."+handle.value().run_id});
+        return out;
+    }
+
+    if (name == "debug_status" || name == "set_debug_breakpoints" ||
+        name == "set_debug_watches" || name == "debug_continue" ||
+        name == "debug_step_into" || name == "debug_step_over" ||
+        name == "debug_step_event" || name == "debug_call_stack" ||
+        name == "debug_watch_values" || name == "close_debug_session") {
+        const auto id=command.value("debug_session_id",std::string{});
+        if(id.empty())return command_failure(name,command_field_missing(name,"debug_session_id"));
+        auto out=command_success(name);
+        if(name=="debug_status"){
+            auto value=engine.debug_status(id);if(!value.ok())return command_failure(name,value.status());
+            out["debug"]=debug_status_json(value.value());
+        }else if(name=="set_debug_breakpoints"){
+            std::vector<openocean::debug::DebugBreakpoint> values;
+            for(const auto& value:command.value("breakpoints",Json::array()))values.push_back(parse_debug_breakpoint(value));
+            auto status=engine.set_debug_breakpoints(id,std::move(values));if(!status.ok())return command_failure(name,status);
+        }else if(name=="set_debug_watches"){
+            std::vector<openocean::debug::DebugWatch> values;
+            for(const auto& value:command.value("watches",Json::array()))values.push_back(parse_debug_watch(value));
+            auto status=engine.set_debug_watches(id,std::move(values));if(!status.ok())return command_failure(name,status);
+        }else if(name=="debug_call_stack"){
+            auto stack=engine.debug_call_stack(id);if(!stack.ok())return command_failure(name,stack.status());
+            out["frames"]=Json::array();for(const auto& frame:stack.value())out["frames"].push_back(
+                Json{{"frame_id",frame.frame_id},{"asset_id",frame.asset_id},{"asset_digest",frame.asset_digest},
+                     {"call_site_path",frame.call_site_path},{"current_node_id",frame.current_node_id}});
+        }else if(name=="debug_watch_values"){
+            auto values=engine.debug_watch_values(id);if(!values.ok())return command_failure(name,values.status());
+            out["values"]=Json::array();for(const auto& value:values.value())out["values"].push_back(
+                Json{{"watch_id",value.watch_id},{"schema_id",value.schema_id},{"type_id",value.type_id},
+                     {"preview",value.preview},{"digest",value.digest},{"bytes",value.bytes},
+                     {"truncated",value.truncated},{"pending",value.pending},{"attributes",value.attributes}});
+        }else{
+            openocean::Status status=openocean::Status::Ok();
+            if(name=="debug_continue")status=engine.debug_continue(id);
+            else if(name=="debug_step_into")status=engine.debug_step_into(id);
+            else if(name=="debug_step_over")status=engine.debug_step_over(id);
+            else if(name=="debug_step_event")status=engine.debug_step_event(id);
+            else status=engine.close_debug_session(id);
+            if(!status.ok())return command_failure(name,status);
+        }
+        out["debug_session_id"]=id;return out;
     }
 
     if (name == "validate_blueprint_asset" || name == "run_blueprint_asset" ||

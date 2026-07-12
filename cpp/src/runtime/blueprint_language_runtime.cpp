@@ -3,6 +3,7 @@
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/cache/cache_store.hpp"
+#include "openocean/debug/watch_capture.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -32,6 +33,88 @@ const blueprint::StateCellSpec* find_state_cell(
 RunContext::DataPayload encode_state_default(const nlohmann::json& value) {
     const auto encoded = value.dump();
     return RunContext::DataPayload(encoded.begin(), encoded.end());
+}
+
+class DebugFrameGuard {
+public:
+    DebugFrameGuard(std::shared_ptr<debug::DebugController> controller,
+                    debug::DebugCallFrame frame)
+        : controller_(std::move(controller)), frame_id_(frame.frame_id),
+          asset_id_(frame.asset_id), call_site_path_(frame.call_site_path) {
+        if (controller_) controller_->push_call_frame(std::move(frame));
+    }
+    ~DebugFrameGuard() {
+        if (!controller_) return;
+        debug::DebugBoundary boundary;
+        boundary.kind = debug::DebugBoundaryKind::kCallableReturn;
+        boundary.asset_id = asset_id_;
+        boundary.call_site_path = call_site_path_;
+        (void)controller_->on_boundary(std::move(boundary));
+        controller_->pop_call_frame(frame_id_);
+    }
+private:
+    std::shared_ptr<debug::DebugController> controller_;
+    std::string frame_id_;
+    std::string asset_id_;
+    std::string call_site_path_;
+};
+
+class DebugNodeGuard {
+public:
+    DebugNodeGuard(std::shared_ptr<debug::DebugController> controller,
+                   debug::DebugBoundary boundary, compiler::PlanNode node,
+                   RunContext& context)
+        : controller_(std::move(controller)), boundary_(std::move(boundary)),
+          node_(std::move(node)), context_(context) {}
+    ~DebugNodeGuard() {
+        if (!controller_) return;
+        boundary_.kind = debug::DebugBoundaryKind::kAfterNode;
+        (void)debug::capture_node_watches(
+            node_, debug::DebugBoundaryKind::kAfterNode, context_, *controller_);
+        (void)controller_->on_boundary(std::move(boundary_));
+    }
+private:
+    std::shared_ptr<debug::DebugController> controller_;
+    debug::DebugBoundary boundary_;
+    compiler::PlanNode node_;
+    RunContext& context_;
+};
+
+Status capture_state_watches(
+    const compiler::CompiledCallable& callable, const compiler::PlanNode& node,
+    std::string_view call_site_path,
+    const std::map<std::string, RunContext::DataPayload>& pending,
+    const LanguageStateStore& store, debug::DebugController& controller) {
+    auto values = controller.watch_values();
+    const auto config = controller.config();
+    for (const auto& watch : config.watches) {
+        if (watch.kind != debug::DebugWatchKind::kStateCell ||
+            watch.state_id != node.language.state_id) continue;
+        const auto* cell = find_state_cell(callable, watch.state_id);
+        if (cell == nullptr) return language_error(
+            ErrorCode::kFieldMissing, "state watch references an undeclared cell");
+        const auto address = std::string(call_site_path) + "/" + watch.state_id;
+        const auto pending_value = pending.find(address);
+        auto bytes = pending_value != pending.end()
+            ? std::optional<RunContext::DataPayload>(pending_value->second)
+            : store.read(address);
+        if (!bytes) bytes = encode_state_default(cell->default_value);
+        hashing::HashBuilder digest;
+        digest.update(bytes->data(), bytes->size());
+        debug::DebugWatchValue value;
+        value.watch_id = watch.watch_id;
+        value.schema_id = cell->schema_id;
+        value.type_id = cell->type_id;
+        value.bytes = bytes->size();
+        value.digest = digest.finalize().to_hex();
+        value.truncated = bytes->size() > config.max_watch_preview_bytes;
+        value.preview.assign(bytes->begin(), bytes->begin() +
+            static_cast<std::ptrdiff_t>(std::min(bytes->size(), config.max_watch_preview_bytes)));
+        value.pending = pending_value != pending.end();
+        values.push_back(std::move(value));
+    }
+    controller.set_watch_values(std::move(values));
+    return Status::Ok();
 }
 
 Result<cache::CacheKey> pure_cache_key(
@@ -173,9 +256,21 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
     std::map<std::string, RunContext::DataPayload> pending;
     auto result = invoke_frame(callable_asset_id, std::move(call_site_path),
                                std::move(inputs), context, pending, 0);
-    if (!result.ok()) return result;
+    if (!result.ok()) {
+        if (auto controller = context.debug_controller()) {
+            debug::DebugBoundary boundary;
+            boundary.kind = debug::DebugBoundaryKind::kStateRollback;
+            (void)controller->on_boundary(std::move(boundary));
+        }
+        return result;
+    }
     auto committed = state_store_.commit(pending);
     if (!committed.ok()) return Result<LanguageInvocationResult>::Error(committed);
+    if (auto controller = context.debug_controller()) {
+        debug::DebugBoundary boundary;
+        boundary.kind = debug::DebugBoundaryKind::kStateCommit;
+        (void)controller->on_boundary(std::move(boundary));
+    }
     result.value().state_digest = state_store_.digest();
     if (key.has_value() && context.cache_store() != nullptr) {
         auto status = context.cache_store()->put(*key, pure_cache_entry(result.value()));
@@ -196,6 +291,18 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         language_error(ErrorCode::kMissingDependency, "compiled callable is missing"));
     const auto invocation = invocation_counters_[call_site_path]++;
     const auto frame_id = call_site_path + "#" + std::to_string(invocation);
+    auto debug_controller = context.debug_controller();
+    DebugFrameGuard frame_guard(debug_controller, {
+        .frame_id=frame_id,.asset_id=callable->asset_id,.asset_digest=callable->asset_digest,
+        .call_site_path=call_site_path,.current_node_id={}});
+    if (debug_controller) {
+        debug::DebugBoundary boundary;
+        boundary.kind = debug::DebugBoundaryKind::kCallableEnter;
+        boundary.asset_id = callable->asset_id;
+        boundary.call_site_path = call_site_path;
+        const auto status = debug_controller->on_boundary(std::move(boundary));
+        if (!status.ok()) return Result<LanguageInvocationResult>::Error(status);
+    }
 
     compiler::ExecutionPlan local;
     local.id = "language." + callable->asset_id;
@@ -219,6 +326,27 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         if (found == local.nodes.end()) return Result<LanguageInvocationResult>::Error(
             language_error(ErrorCode::kCacheCorrupt, "callable topological order is invalid"));
         const auto& node = *found;
+        const auto original_node_id = node.node_id.substr(frame_id.size() + 2);
+        if (debug_controller) debug_controller->update_current_node(frame_id, original_node_id);
+        debug::DebugBoundary node_boundary;
+        node_boundary.kind = debug::DebugBoundaryKind::kBeforeNode;
+        node_boundary.asset_id = callable->asset_id;
+        node_boundary.call_site_path = call_site_path;
+        node_boundary.node_id = original_node_id;
+        auto debug_node = node;
+        debug_node.node_id = original_node_id;
+        if (debug_controller) {
+            const auto captured = debug::capture_node_watches(
+                debug_node, debug::DebugBoundaryKind::kBeforeNode, context, *debug_controller);
+            if (!captured.ok()) return Result<LanguageInvocationResult>::Error(captured);
+            const auto state_captured = capture_state_watches(
+                *callable, node, call_site_path, pending_state, state_store_, *debug_controller);
+            if (!state_captured.ok()) return Result<LanguageInvocationResult>::Error(state_captured);
+            const auto status = debug_controller->on_boundary(node_boundary);
+            if (!status.ok()) return Result<LanguageInvocationResult>::Error(status);
+        }
+        DebugNodeGuard node_guard(debug_controller, std::move(node_boundary),
+                                  std::move(debug_node), context);
         try {
             if (node.language.kind == blueprint::LanguageNodeKind::kEntry ||
                 node.language.kind == blueprint::LanguageNodeKind::kEventEntry) {

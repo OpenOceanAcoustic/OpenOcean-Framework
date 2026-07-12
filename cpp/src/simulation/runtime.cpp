@@ -462,6 +462,16 @@ SimulationExecutionResult SimulationRuntime::execute(
             return Result<std::vector<SimulationEvent>>::Error(
                 ErrorCode::kInvalidArgument, "event targets an unknown or batch-only node");
         }
+        if (auto controller = context.debug_controller()) {
+            debug::DebugBoundary boundary;
+            boundary.kind = debug::DebugBoundaryKind::kBeforeEvent;
+            boundary.asset_id = plan.language.root_asset_id;
+            boundary.node_id = node->node_id;
+            boundary.interface_asset_id = node->language.interface_asset_id;
+            boundary.method_id = node->language.method_id;
+            const auto status = controller->on_boundary(std::move(boundary));
+            if (!status.ok()) return Result<std::vector<SimulationEvent>>::Error(status);
+        }
         activated_nodes.insert(node->node_id);
         trace::TraceEvent dequeued;
         dequeued.channel = trace::TraceChannel::kScheduler;
@@ -616,6 +626,16 @@ SimulationExecutionResult SimulationRuntime::execute(
                                     plan, *node, event);
         completed.run_id = context.run_id();
         context.emit_event(completed);
+        if (auto controller = context.debug_controller()) {
+            debug::DebugBoundary boundary;
+            boundary.kind = debug::DebugBoundaryKind::kAfterEvent;
+            boundary.asset_id = plan.language.root_asset_id;
+            boundary.node_id = node->node_id;
+            boundary.interface_asset_id = node->language.interface_asset_id;
+            boundary.method_id = node->language.method_id;
+            const auto status = controller->on_boundary(std::move(boundary));
+            if (!status.ok()) return Result<std::vector<SimulationEvent>>::Error(status);
+        }
         completed_nodes.insert(node->node_id);
         if (!emitted.empty()) {
             trace::TraceEvent queued;

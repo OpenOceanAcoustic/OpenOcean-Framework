@@ -30,6 +30,7 @@
 #include "openocean/runtime/execution_event.hpp"
 #include "openocean/runtime/run_control.hpp"
 #include "openocean/trace/trace_recorder.hpp"
+#include "openocean/debug/debug_controller.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -143,6 +144,13 @@ public:
     [[nodiscard]] Status finalize_trace() noexcept;
     [[nodiscard]] std::optional<trace::TraceSummary> trace_summary() const;
     [[nodiscard]] Status last_trace_status() const;
+
+    void set_debug_controller(std::shared_ptr<debug::DebugController> controller) noexcept {
+        debug_controller_ = std::move(controller);
+    }
+    [[nodiscard]] std::shared_ptr<debug::DebugController> debug_controller() const noexcept {
+        return debug_controller_;
+    }
 
     // -- 运行期 canonical 数据通道 --
     void put_data(const std::string& node_id,
@@ -258,6 +266,7 @@ private:
     std::shared_ptr<trace::TraceRecorder> trace_recorder_;
     std::optional<trace::TraceSummary> trace_summary_;
     mutable Status last_trace_status_ = Status::Ok();
+    std::shared_ptr<debug::DebugController> debug_controller_;
 
     // 取消控制
     concurrency::CancellationTokenSource cancel_source_;

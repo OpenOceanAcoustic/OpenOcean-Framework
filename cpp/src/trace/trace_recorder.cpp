@@ -150,6 +150,7 @@ Result<TraceChannel> parse_channel(std::string_view text) {
     if (text == "scheduler") return Result<TraceChannel>::Ok(TraceChannel::kScheduler);
     if (text == "control") return Result<TraceChannel>::Ok(TraceChannel::kControl);
     if (text == "diagnostic") return Result<TraceChannel>::Ok(TraceChannel::kDiagnostic);
+    if (text == "debug") return Result<TraceChannel>::Ok(TraceChannel::kDebug);
     return Result<TraceChannel>::Error(corrupt("Trace event has unknown channel"));
 }
 
@@ -241,6 +242,7 @@ std::string_view to_string(TraceChannel channel) noexcept {
         case TraceChannel::kScheduler: return "scheduler";
         case TraceChannel::kControl: return "control";
         case TraceChannel::kDiagnostic: return "diagnostic";
+        case TraceChannel::kDebug: return "debug";
     }
     return "runtime";
 }

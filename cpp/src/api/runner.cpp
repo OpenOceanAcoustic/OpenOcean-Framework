@@ -373,6 +373,7 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     }
     if (request.run_control) context.set_external_control(request.run_control);
     if (request.event_sink) context.set_event_sink(request.event_sink);
+    if (request.debug_controller) context.set_debug_controller(request.debug_controller);
     if (cache_store != nullptr) context.set_cache_store(cache_store.get());
     if (!request.snapshot_path.empty()) context.set_run_snapshot_path(request.snapshot_path);
     if (!request.resume_snapshot_path.empty()) {

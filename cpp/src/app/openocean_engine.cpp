@@ -180,6 +180,35 @@ using Json = nlohmann::ordered_json;
     return writer.write_json(snapshot.value(), snapshot_path);
 }
 
+[[nodiscard]] Status append_debug_facts(
+    const fs::path& snapshot_path, const debug::DebugController& controller) {
+    if (snapshot_path.empty()) return Status::Ok();
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    if (!snapshot.ok()) return snapshot.status();
+    const auto status = controller.status();
+    snapshot.value().attributes["debug.session_id"] = status.debug_session_id;
+    snapshot.value().attributes["debug.state"] = std::string(debug::to_string(status.state));
+    snapshot.value().attributes["debug.pause_reason"] =
+        std::string(debug::to_string(status.pause_reason));
+    snapshot.value().attributes["debug.step_mode"] = std::string(debug::to_string(status.step_mode));
+    snapshot.value().attributes["debug.breakpoint_id"] = status.breakpoint_id;
+    snapshot.value().attributes["debug.breakpoint_hit_count"] =
+        std::to_string(status.breakpoint_hit_count);
+    snapshot.value().attributes["debug.command_sequence"] =
+        std::to_string(status.command_sequence);
+    const auto watches = controller.watch_values();
+    snapshot.value().attributes["debug.watch_count"] = std::to_string(watches.size());
+    for (std::size_t index = 0; index < watches.size(); ++index) {
+        const auto prefix = "debug.watch." + std::to_string(index) + ".";
+        snapshot.value().attributes[prefix + "id"] = watches[index].watch_id;
+        snapshot.value().attributes[prefix + "digest"] = watches[index].digest;
+        snapshot.value().attributes[prefix + "bytes"] = std::to_string(watches[index].bytes);
+        snapshot.value().attributes[prefix + "truncated"] = watches[index].truncated ? "true" : "false";
+    }
+    return writer.write_json(snapshot.value(), snapshot_path);
+}
+
 [[nodiscard]] Status append_failure_artifact_facts(
     const fs::path& snapshot_path,
     const resource::FailureArtifactReport& report) {
@@ -1054,6 +1083,7 @@ struct OpenOceanEngine::Impl {
         std::thread worker;
         std::shared_ptr<RunResourceBundle> resources;
         std::shared_ptr<simulation::SimulationEventControl> simulation_control;
+        std::shared_ptr<debug::DebugController> debug_controller;
     };
 
     explicit Impl(EngineConfig value)
@@ -1102,6 +1132,7 @@ struct OpenOceanEngine::Impl {
             std::lock_guard<std::mutex> lock(mutex);
             for (auto& [_, run] : runs) {
                 if (run->control) run->control->request_cancel();
+                if (run->debug_controller) (void)run->debug_controller->cancel();
                 if (run->worker.joinable()) threads.push_back(std::move(run->worker));
             }
         }
@@ -1546,6 +1577,7 @@ struct OpenOceanEngine::Impl {
                             request.node_executors = &executors;
                             request.stateful_executors = &stateful_executors;
                             request.run_control = run->control;
+                            request.debug_controller = run->debug_controller;
                             request.thread_pool = &run->resources->thread_pool;
                             request.resource_manager = &run->resources->temp_resources;
                             request.event_sink = [this, run](const runtime::ExecutionEvent& event) {
@@ -1618,6 +1650,10 @@ struct OpenOceanEngine::Impl {
         }
 
         const auto lifecycle = lifecycle_from_result(result);
+        if (run->debug_controller) {
+            run->debug_controller->complete(result.ok(),
+                                            result.ok() ? std::string{} : "debug run failed");
+        }
         std::optional<resource::FailureArtifactReport> failure_artifacts;
         if (lifecycle == SessionLifecycle::kFailed) {
             auto materialized = resource::finalize_failure_resources(
@@ -1671,6 +1707,10 @@ struct OpenOceanEngine::Impl {
             !snapshot_ec) {
             resource_status = append_resource_facts(options.snapshot_path,
                                                     final_status.resources);
+            if (resource_status.ok() && run->debug_controller) {
+                resource_status = append_debug_facts(options.snapshot_path,
+                                                     *run->debug_controller);
+            }
             if (resource_status.ok() && failure_artifacts.has_value()) {
                 resource_status = append_failure_artifact_facts(
                     options.snapshot_path, *failure_artifacts);
@@ -1767,6 +1807,15 @@ struct OpenOceanEngine::Impl {
         run->control = std::make_shared<runtime::RunControl>();
         run->simulation_control =
             std::make_shared<simulation::SimulationEventControl>();
+        if (options.debug_config.has_value()) {
+            options.debug_config->run_id = options.run_id;
+            auto controller = debug::DebugController::create(*options.debug_config);
+            if (!controller.ok()) return Result<std::shared_ptr<RunRecord>>::Error(
+                controller.status());
+            auto started = controller.value()->start();
+            if (!started.ok()) return Result<std::shared_ptr<RunRecord>>::Error(started);
+            run->debug_controller = std::move(controller).value();
+        }
         run->status.session_id = session_id;
         run->status.run_id = options.run_id;
         run->status.lifecycle = SessionLifecycle::kRunning;
@@ -3030,6 +3079,16 @@ Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id,
     return Result<RunHandle>::Ok(RunHandle{session_id, run_id});
 }
 
+Result<RunHandle> OpenOceanEngine::start_debug_run(
+    const std::string& session_id, debug::DebugSessionConfig config,
+    RunOptions options) {
+    if (options.run_id.empty()) options.run_id = make_run_id(session_id);
+    if (config.debug_session_id.empty()) config.debug_session_id = "debug." + options.run_id;
+    config.run_id = options.run_id;
+    options.debug_config = std::move(config);
+    return start_run(session_id, std::move(options));
+}
+
 Result<EngineRunStatus> OpenOceanEngine::run_blocking(const std::string& session_id,
                                                       RunOptions options) {
     blueprint::BlueprintDocument document;
@@ -3095,9 +3154,79 @@ Status OpenOceanEngine::request_cancel(const std::string& run_id) {
                           "Cancel only an active run created by the engine.");
     }
     it->second->control->request_cancel();
+    if (it->second->debug_controller) (void)it->second->debug_controller->cancel();
     if (it->second->simulation_control) it->second->simulation_control->close();
     it->second->status.lifecycle = SessionLifecycle::kCancelled;
     return Status::Ok();
+}
+
+Result<debug::DebugSessionStatus> OpenOceanEngine::debug_status(
+    const std::string& id) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (const auto& [_, run] : impl_->runs) if (run->debug_controller &&
+        run->debug_controller->status().debug_session_id == id)
+        return Result<debug::DebugSessionStatus>::Ok(run->debug_controller->status());
+    return Result<debug::DebugSessionStatus>::Error(
+        ErrorCode::kInvalidArgument, "debug session does not exist");
+}
+
+Status OpenOceanEngine::set_debug_breakpoints(
+    const std::string& id, std::vector<debug::DebugBreakpoint> values) {
+    std::shared_ptr<debug::DebugController> controller;
+    { std::lock_guard<std::mutex> lock(impl_->mutex); for (const auto& [_, run] : impl_->runs)
+        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
+            { controller=run->debug_controller;break; } }
+    return controller ? controller->set_breakpoints(std::move(values))
+                      : app_status(ErrorCode::kInvalidArgument,"debug session does not exist",
+                                   "debug_session_id","Use an active debug session id.");
+}
+
+Status OpenOceanEngine::set_debug_watches(
+    const std::string& id, std::vector<debug::DebugWatch> values) {
+    std::shared_ptr<debug::DebugController> controller;
+    { std::lock_guard<std::mutex> lock(impl_->mutex); for (const auto& [_, run] : impl_->runs)
+        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
+            { controller=run->debug_controller;break; } }
+    return controller ? controller->set_watches(std::move(values))
+                      : app_status(ErrorCode::kInvalidArgument,"debug session does not exist",
+                                   "debug_session_id","Use an active debug session id.");
+}
+
+#define OO_DEBUG_COMMAND(method_name, controller_method) \
+Status OpenOceanEngine::method_name(const std::string& id) { \
+    std::shared_ptr<debug::DebugController> controller; \
+    { std::lock_guard<std::mutex> lock(impl_->mutex); for (const auto& [_, run] : impl_->runs) \
+        if (run->debug_controller && run->debug_controller->status().debug_session_id == id) \
+            { controller=run->debug_controller;break; } } \
+    return controller ? controller->controller_method() \
+        : app_status(ErrorCode::kInvalidArgument,"debug session does not exist", \
+                     "debug_session_id","Use an active debug session id."); \
+}
+OO_DEBUG_COMMAND(debug_continue, continue_execution)
+OO_DEBUG_COMMAND(debug_step_into, step_into)
+OO_DEBUG_COMMAND(debug_step_over, step_over)
+OO_DEBUG_COMMAND(debug_step_event, step_event)
+OO_DEBUG_COMMAND(close_debug_session, cancel)
+#undef OO_DEBUG_COMMAND
+
+Result<std::vector<debug::DebugCallFrame>> OpenOceanEngine::debug_call_stack(
+    const std::string& id) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (const auto& [_, run] : impl_->runs) if (run->debug_controller &&
+        run->debug_controller->status().debug_session_id == id)
+        return Result<std::vector<debug::DebugCallFrame>>::Ok(run->debug_controller->call_stack());
+    return Result<std::vector<debug::DebugCallFrame>>::Error(
+        ErrorCode::kInvalidArgument,"debug session does not exist");
+}
+
+Result<std::vector<debug::DebugWatchValue>> OpenOceanEngine::debug_watch_values(
+    const std::string& id) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (const auto& [_, run] : impl_->runs) if (run->debug_controller &&
+        run->debug_controller->status().debug_session_id == id)
+        return Result<std::vector<debug::DebugWatchValue>>::Ok(run->debug_controller->watch_values());
+    return Result<std::vector<debug::DebugWatchValue>>::Error(
+        ErrorCode::kInvalidArgument,"debug session does not exist");
 }
 
 Status OpenOceanEngine::submit_external_event(

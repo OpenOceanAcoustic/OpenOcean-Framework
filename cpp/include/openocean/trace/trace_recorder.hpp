@@ -24,6 +24,7 @@ enum class TraceChannel : std::uint8_t {
     kScheduler,
     kControl,
     kDiagnostic,
+    kDebug,
 };
 
 enum class TraceImportance : std::uint8_t {
@@ -45,7 +46,8 @@ using TraceChannelMask = std::uint32_t;
            channel_mask(TraceChannel::kArtifact) |
            channel_mask(TraceChannel::kScheduler) |
            channel_mask(TraceChannel::kControl) |
-           channel_mask(TraceChannel::kDiagnostic);
+           channel_mask(TraceChannel::kDiagnostic) |
+           channel_mask(TraceChannel::kDebug);
 }
 
 [[nodiscard]] std::string_view to_string(TraceChannel channel) noexcept;

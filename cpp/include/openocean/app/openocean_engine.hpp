@@ -167,6 +167,7 @@ struct RunOptions {
     bool write_report = false;
     bool write_trace = false;
     std::optional<simulation::SimulationRunOptions> simulation_options;
+    std::optional<debug::DebugSessionConfig> debug_config;
 };
 
 struct RunHandle {
@@ -347,6 +348,10 @@ public:
 
     [[nodiscard]] Result<RunHandle> start_run(const std::string& session_id,
                                               RunOptions options = {});
+    [[nodiscard]] Result<RunHandle> start_debug_run(
+        const std::string& session_id,
+        debug::DebugSessionConfig config,
+        RunOptions options = {});
     [[nodiscard]] Result<EngineRunStatus> run_blocking(const std::string& session_id,
                                                        RunOptions options = {});
     [[nodiscard]] Result<RunHandle> resume_run(const std::string& session_id,
@@ -354,6 +359,23 @@ public:
     [[nodiscard]] Status request_pause(const std::string& run_id,
                                        std::string reason = {});
     [[nodiscard]] Status request_cancel(const std::string& run_id);
+    [[nodiscard]] Result<debug::DebugSessionStatus> debug_status(
+        const std::string& debug_session_id) const;
+    [[nodiscard]] Status set_debug_breakpoints(
+        const std::string& debug_session_id,
+        std::vector<debug::DebugBreakpoint> breakpoints);
+    [[nodiscard]] Status set_debug_watches(
+        const std::string& debug_session_id,
+        std::vector<debug::DebugWatch> watches);
+    [[nodiscard]] Status debug_continue(const std::string& debug_session_id);
+    [[nodiscard]] Status debug_step_into(const std::string& debug_session_id);
+    [[nodiscard]] Status debug_step_over(const std::string& debug_session_id);
+    [[nodiscard]] Status debug_step_event(const std::string& debug_session_id);
+    [[nodiscard]] Result<std::vector<debug::DebugCallFrame>> debug_call_stack(
+        const std::string& debug_session_id) const;
+    [[nodiscard]] Result<std::vector<debug::DebugWatchValue>> debug_watch_values(
+        const std::string& debug_session_id) const;
+    [[nodiscard]] Status close_debug_session(const std::string& debug_session_id);
     [[nodiscard]] Status submit_external_event(
         const std::string& run_id, simulation::SimulationEvent event);
     [[nodiscard]] Status close_external_event_input(const std::string& run_id);
