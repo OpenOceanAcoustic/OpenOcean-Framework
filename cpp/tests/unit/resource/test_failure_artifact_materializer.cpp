@@ -5,6 +5,14 @@
 
 #include <filesystem>
 #include <fstream>
+#include <chrono>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace openocean::resource;
@@ -12,9 +20,12 @@ using namespace openocean::resource;
 namespace {
 
 struct TempTree {
-    fs::path root = fs::temp_directory_path() / "oo_failure_artifact_test";
+    fs::path root;
 
     TempTree() {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = fs::temp_directory_path() /
+               ("oo_failure_artifact_test_" + std::to_string(stamp));
         std::error_code ec;
         fs::remove_all(root, ec);
         REQUIRE(fs::create_directories(root));
@@ -142,3 +153,122 @@ TEST_CASE("FailureArtifactMaterializer refuses a pre-existing audit directory",
     CHECK(fs::is_regular_file(destination / "stale.txt"));
     CHECK_FALSE(fs::exists(destination / "manifest.json"));
 }
+
+TEST_CASE("FailureArtifactMaterializer validates budgets roots and source kinds",
+          "[resource][unit][defensive]") {
+    TempTree tree;
+    FailureArtifactLimits no_files;
+    no_files.max_files = 0;
+    CHECK(FailureArtifactMaterializer(no_files).materialize({}, tree.root / "no-files").is_error());
+    FailureArtifactLimits no_bytes;
+    no_bytes.max_total_bytes = 0;
+    CHECK(FailureArtifactMaterializer(no_bytes).materialize({}, tree.root / "no-bytes").is_error());
+    CHECK(FailureArtifactMaterializer{}.materialize({}, {}).is_error());
+
+    const auto parent_file = tree.root / "parent-file";
+    write_file(parent_file, "not a directory");
+    auto bad_destination = FailureArtifactMaterializer{}.materialize(
+        {}, parent_file / "failure_artifacts");
+    REQUIRE(bad_destination.is_error());
+    CHECK(bad_destination.status().code() == openocean::ErrorCode::kIoError);
+
+    const auto source_file = tree.root / "source-file.txt";
+    write_file(source_file, "not a source directory");
+    auto bad_sources = FailureArtifactMaterializer{}.materialize(
+        {tree.root / "missing", source_file}, tree.root / "bad-sources.failure_artifacts");
+    REQUIRE(bad_sources.ok());
+    CHECK(bad_sources.value().copied_files == 0);
+    CHECK(bad_sources.value().error_files == 2);
+    REQUIRE(bad_sources.value().items.size() == 2);
+    CHECK(bad_sources.value().items[0].outcome == FailureArtifactOutcome::kError);
+    CHECK(bad_sources.value().items[1].outcome == FailureArtifactOutcome::kError);
+    CHECK(fs::is_regular_file(bad_sources.value().manifest_path));
+}
+
+TEST_CASE("FailureArtifactMaterializer enforces file count budget",
+          "[resource][unit][defensive]") {
+    TempTree tree;
+    const auto source = tree.root / "worker";
+    write_file(source / "a.txt", "a");
+    write_file(source / "b.txt", "b");
+    FailureArtifactLimits limits;
+    limits.max_files = 1;
+    limits.max_total_bytes = 1024;
+
+    auto report = FailureArtifactMaterializer(limits).materialize(
+        {source}, tree.root / "count.failure_artifacts");
+
+    REQUIRE(report.ok());
+    CHECK(report.value().copied_files == 1);
+    CHECK(report.value().skipped_files == 1);
+    CHECK(report.value().items[1].message.find("file count") != std::string::npos);
+}
+
+TEST_CASE("FailureArtifactMaterializer skips symbolic link entries and rejects link roots",
+          "[resource][unit][defensive]") {
+    TempTree tree;
+    const auto source = tree.root / "worker";
+    const auto external = tree.root / "external.txt";
+    write_file(source / "safe.txt", "safe");
+    write_file(external, "outside");
+    std::error_code ec;
+    fs::create_symlink(external, source / "external-link", ec);
+    if (ec) {
+        SUCCEED("symbolic link creation is unavailable on this Windows configuration");
+        return;
+    }
+
+    auto report = FailureArtifactMaterializer{}.materialize(
+        {source}, tree.root / "links.failure_artifacts");
+    REQUIRE(report.ok());
+    CHECK(report.value().copied_files == 1);
+    CHECK(report.value().skipped_files == 1);
+    CHECK(report.value().items[1].message.find("symbolic") != std::string::npos);
+
+    const auto destination_target = tree.root / "destination-target";
+    fs::create_directories(destination_target);
+    const auto destination_link = tree.root / "destination-link";
+    fs::create_directory_symlink(destination_target, destination_link, ec);
+    REQUIRE_FALSE(ec);
+    auto linked_destination = FailureArtifactMaterializer{}.materialize(
+        {source}, destination_link);
+    REQUIRE(linked_destination.is_error());
+    CHECK(linked_destination.status().message().find("symbolic") != std::string::npos);
+
+    const auto source_link = tree.root / "source-link";
+    fs::create_directory_symlink(source, source_link, ec);
+    REQUIRE_FALSE(ec);
+    auto linked_source = FailureArtifactMaterializer{}.materialize(
+        {source_link}, tree.root / "linked-source.failure_artifacts");
+    REQUIRE(linked_source.ok());
+    CHECK(linked_source.value().error_files == 1);
+}
+
+#ifdef _WIN32
+TEST_CASE("FailureArtifactMaterializer records an exclusively locked source file",
+          "[resource][unit][defensive]") {
+    TempTree tree;
+    const auto source = tree.root / "worker";
+    const auto locked_path = source / "locked.txt";
+    write_file(locked_path, "locked evidence");
+    const HANDLE handle = CreateFileW(locked_path.c_str(),
+                                      GENERIC_READ,
+                                      0,
+                                      nullptr,
+                                      OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL,
+                                      nullptr);
+    REQUIRE(handle != INVALID_HANDLE_VALUE);
+
+    auto report = FailureArtifactMaterializer{}.materialize(
+        {source}, tree.root / "locked.failure_artifacts");
+
+    CloseHandle(handle);
+    REQUIRE(report.ok());
+    CHECK(report.value().copied_files == 0);
+    CHECK(report.value().error_files == 1);
+    REQUIRE(report.value().items.size() == 1);
+    CHECK(report.value().items.front().outcome == FailureArtifactOutcome::kError);
+    CHECK(report.value().items.front().message.find("open") != std::string::npos);
+}
+#endif
