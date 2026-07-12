@@ -20,7 +20,7 @@ Date: 2026-07-12
 | PBE-04 Hybrid Scheduler | Implementing | [Design](PBE-04_HYBRID_SCHEDULER_DESIGN.md) and functional evidence: Document/Plan v2, deterministic scheduler, shared DAG/simulation input materialization, external log, checkpoint/restore, Runner/Engine integration, worker v4; 100-run replay passed | LCOV 95%/90% branch and clang-cl ASAN / WSL UBSAN lanes |
 | PBE-05 Blueprint Language | Implementing | [Design](PBE-05_BLUEPRINT_LANGUAGE_DESIGN.md): Asset v2, ProgramCompiler, Plan v3, CallFrame, explicit state, static interface dispatch and product APIs implemented | Full functional regression, LCOV 95%/90% branch and sanitizer certification |
 | PBE-06 Debugger | Implementing | Run-scoped debugger functional gates passed: CTest 98/98, Python 21/1 skip, UI build, debug Core line coverage 95.5% | Branch collection unavailable; clang-cl ASAN and WSL UBSAN certification |
-| PBE-07 Plugin Certification | Pending | Static `openocean_apkg_validator` already exists | Extend it with isolated dynamic profiles after PBE-02 |
+| PBE-07 Plugin Certification | Implementing | Reusable validator plus static/install/health/smoke/resource profiles; isolated store, Runner snapshot and final quiescence verified; Debug CTest 99/99 | Candidate-declared fault fixture, `fault/full` profiles, coverage and sanitizer certification |
 | PBE-08 Studio Integration | Pending | None | PBE-03/PBE-06 public contracts |
 | PBE-09 Release Certification | Pending | None | PBE-00 through PBE-08 |
 
