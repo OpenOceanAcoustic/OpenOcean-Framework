@@ -2666,18 +2666,19 @@ compiler::ExecutionPlan arithmetic_example_execution_plan(std::string node_id) {
     node.adapter_id = "openocean.sdk.arithmetic.v1";
     node.input_mode = owned(to_string(InputMode::kMemory));
     node.streaming_mode = owned(to_string(StreamingMode::kNone));
-    node.inputs.push_back({owned(kArithmeticInputPinId),
-                           owned(kArithmeticRequestSchemaId),
-                           1,
-                           owned(kArithmeticRequestTypeId),
-                           {},
-                           {}});
-    node.outputs.push_back({owned(kArithmeticOutputPinId),
-                            owned(kArithmeticResultSchemaId),
-                            1,
-                            owned(kArithmeticResultTypeId),
-                            {},
-                            {}});
+    compiler::PlanPinContract input;
+    input.pin_id = owned(kArithmeticInputPinId);
+    input.schema_id = owned(kArithmeticRequestSchemaId);
+    input.contract_version = 1;
+    input.type_id = owned(kArithmeticRequestTypeId);
+    node.inputs.push_back(std::move(input));
+
+    compiler::PlanPinContract output;
+    output.pin_id = owned(kArithmeticOutputPinId);
+    output.schema_id = owned(kArithmeticResultSchemaId);
+    output.contract_version = 1;
+    output.type_id = owned(kArithmeticResultTypeId);
+    node.outputs.push_back(std::move(output));
 
     compiler::ExecutionPlan plan;
     plan.id = "m14_arithmetic_runtime_sample";

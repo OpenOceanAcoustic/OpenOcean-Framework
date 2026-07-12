@@ -286,6 +286,38 @@ TEST_CASE("ProvenanceWriter: rejects incomplete or incompatible snapshots", "[un
         file << bad_version.dump();
     }
     REQUIRE(writer.read_json(bad_version_path).is_error());
+
+    nlohmann::json legacy = successful_snapshot();
+    legacy["schema_version"] = 1;
+    legacy["metadata"]["schema_version"] = 1;
+    legacy.erase("simulation");
+    const auto legacy_path = temp.path / "legacy_v1.json";
+    {
+        std::ofstream file(legacy_path, std::ios::binary);
+        file << legacy.dump();
+    }
+    auto migrated = writer.read_json(legacy_path);
+    REQUIRE(migrated.ok());
+    CHECK(migrated.value().metadata.schema_version == kRunSnapshotSchemaVersion);
+    CHECK_FALSE(migrated.value().simulation.has_value());
+}
+
+TEST_CASE("RunSnapshot v2 preserves structured simulation summary", "[unit][provenance][simulation]") {
+    auto snapshot = successful_snapshot();
+    snapshot.simulation = SimulationSnapshotSummary{
+        .state = "paused",
+        .processed_events = 3,
+        .emitted_events = 2,
+        .pending_events = 1,
+        .current_time_ns = 25,
+        .checkpoint_path = "run.oockpt",
+        .external_event_log_path = "run.ooevents",
+        .external_event_log_digest = "digest"};
+    const nlohmann::json encoded = snapshot;
+    auto decoded = encoded.get<RunSnapshot>();
+    REQUIRE(decoded.simulation.has_value());
+    CHECK(decoded.simulation->current_time_ns == 25);
+    CHECK(decoded.simulation->checkpoint_path == "run.oockpt");
 }
 
 TEST_CASE("RunSnapshotBuilder: out-of-order node events remain auditable", "[unit][provenance]") {

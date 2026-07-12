@@ -4,6 +4,7 @@
 
 #include "graph.hpp"
 #include "openocean/base/result.hpp"
+#include "openocean/simulation/contracts.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -17,7 +18,7 @@ namespace openocean::blueprint {
 
 inline constexpr std::string_view kBlueprintDocumentFormat =
     "openocean.blueprint_document";
-inline constexpr std::uint32_t kBlueprintDocumentFormatVersion = 1;
+inline constexpr std::uint32_t kBlueprintDocumentFormatVersion = 2;
 inline constexpr std::size_t kDefaultMaxBlueprintDocumentBytes = 64U * 1024U * 1024U;
 
 struct BlueprintDocument {
@@ -26,6 +27,7 @@ struct BlueprintDocument {
     std::uint64_t revision = 0;
     std::string content_digest;
     Graph graph;
+    simulation::SimulationSpec simulation;
     std::map<std::string, nlohmann::json> node_payloads;
     std::map<std::string, nlohmann::json> parameters;
 

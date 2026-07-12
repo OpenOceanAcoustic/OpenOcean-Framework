@@ -1,6 +1,7 @@
 #include "openocean/wire/stable_abi.hpp"
 
 #include <nlohmann/json.hpp>
+#include "openocean/hashing/hash_builder.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -23,6 +24,7 @@ using Json = nlohmann::json;
 constexpr const char* kProtocolV1 = "openocean.process_worker.v1";
 constexpr const char* kProtocolV2 = "openocean.process_worker.v2";
 constexpr const char* kProtocolV3 = "openocean.process_worker.v3";
+constexpr const char* kProtocolV4 = "openocean.process_worker.v4";
 
 bool fail_reset = false;
 bool fail_health = false;
@@ -259,7 +261,8 @@ void handle_run(const Json& request) {
 void handle_request(const Json& request) {
     const auto kind = request.value("kind", "");
     const auto protocol = request.value("protocol", "");
-    if (protocol != kProtocolV1 && protocol != kProtocolV2 && protocol != kProtocolV3) {
+    if (protocol != kProtocolV1 && protocol != kProtocolV2 && protocol != kProtocolV3 &&
+        protocol != kProtocolV4) {
         respond_error(request, "bad protocol");
         return;
     }
@@ -269,6 +272,22 @@ void handle_request(const Json& request) {
     }
     if (kind == "run") {
         handle_run(request);
+        return;
+    }
+    if (kind == "sim_init" || kind == "sim_activate" || kind == "sim_restore" ||
+        kind == "sim_finalize") {
+        handle_run(request);
+        return;
+    }
+    if (kind == "sim_checkpoint") {
+        openocean::hashing::HashBuilder state_hash;
+        state_hash.update("AQID");
+        auto response = base_response(request);
+        response["payload"] = Json{{"schema_id", "mock.state.v1"},
+                                   {"schema_version", 1},
+                                   {"state", "AQID"},
+                                   {"digest", state_hash.finalize().to_hex()}};
+        write_response(std::move(response));
         return;
     }
     if (kind == "reset") {

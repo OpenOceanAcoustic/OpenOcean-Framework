@@ -29,6 +29,7 @@ namespace runtime {
 
 // 前向声明
 class RunContext;
+class BlueprintLanguageRuntime;
 
 /// @brief 简化的执行计划（Phase 4 MVP）。
 ///
@@ -83,6 +84,14 @@ private:
     std::unordered_map<std::string, ContractAdapterExecutor> executors_;
 };
 
+/// Materialize all data inputs for one plan node using the same direct,
+/// declarative-mapping, and adapter semantics as DAGExecutor.
+[[nodiscard]] Status materialize_plan_node_inputs(
+    const compiler::ExecutionPlan& plan,
+    const compiler::PlanNode& node,
+    RunContext& context,
+    const ContractAdapterExecutorRegistry* adapter_registry = nullptr);
+
 struct ControlRuntimeOptions {
     using ControlValues = std::vector<control::ControlValue>;
     using WhilePredicate = std::function<control::ControlResult<bool>(
@@ -127,6 +136,9 @@ public:
     void set_control_runtime_options(const ControlRuntimeOptions* options) noexcept {
         control_runtime_options_ = options;
     }
+    void set_blueprint_language_runtime(BlueprintLanguageRuntime* runtime) noexcept {
+        blueprint_language_runtime_ = runtime;
+    }
 
     /// @brief 执行给定的执行计划（使用 Scheduler 进行完整依赖调度）。
     /// @param plan 执行计划（节点列表 + 依赖关系）。
@@ -145,6 +157,7 @@ private:
     const NodeExecutorRegistry* node_executor_registry_ = nullptr;
     const ContractAdapterExecutorRegistry* contract_adapter_executor_registry_ = nullptr;
     const ControlRuntimeOptions* control_runtime_options_ = nullptr;
+    BlueprintLanguageRuntime* blueprint_language_runtime_ = nullptr;
 };
 
 }  // namespace runtime

@@ -136,6 +136,7 @@ RunSnapshotComparison compare_run_snapshots(const RunSnapshot& expected,
     add_difference(comparison.differences, "cache_records", lhs.cache_records, rhs.cache_records);
     add_difference(comparison.differences, "inputs", lhs.inputs, rhs.inputs);
     add_difference(comparison.differences, "outputs", lhs.outputs, rhs.outputs);
+    add_difference(comparison.differences, "simulation", lhs.simulation, rhs.simulation);
     add_difference(comparison.differences, "attributes", lhs.attributes, rhs.attributes);
     return comparison;
 }

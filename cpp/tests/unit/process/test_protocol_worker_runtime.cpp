@@ -109,6 +109,13 @@ ProtocolWorkerRuntimeSpec make_v3_runtime_spec(const std::filesystem::path& root
     return spec;
 }
 
+ProtocolWorkerRuntimeSpec make_v4_runtime_spec(const std::filesystem::path& root) {
+    auto spec = make_runtime_spec(root);
+    spec.pool_key.protocol_version = kProcessWorkerProtocolV4;
+    spec.worker.protocol_version = kProcessWorkerProtocolV4;
+    return spec;
+}
+
 ProtocolWorkerPayload payload(nlohmann::json json) {
     const auto text = json.dump();
     return ProtocolWorkerPayload(text.begin(), text.end());
@@ -217,6 +224,65 @@ const provenance::NodeExecutionRecord* find_node(
 }
 
 }  // namespace
+
+TEST_CASE("process worker v4 keeps a stateful lease for one simulation session",
+          "[process][protocol-worker][simulation]") {
+    require_worker_available();
+    TempRoot temp;
+    ProcessPoolManager pool(test_policy());
+    auto opened = ProtocolWorkerSimulationSession::open(
+        make_v4_runtime_spec(temp.path), pool, "run-1", "node-1",
+        R"({"mode":"normal","lhs":0,"rhs":0})");
+    REQUIRE(opened.ok());
+    auto session = std::move(opened.value());
+    const auto process_id = session.activate(
+        R"({"mode":"normal","lhs":1,"rhs":2})");
+    REQUIRE(process_id.ok());
+    CHECK(nlohmann::json::parse(process_id.payload_json).at("result") == 3);
+    const auto checkpoint = session.checkpoint();
+    REQUIRE(checkpoint.ok());
+    CHECK(nlohmann::json::parse(checkpoint.payload_json).at("schema_id") ==
+          "mock.state.v1");
+    REQUIRE(session.restore(checkpoint.payload_json).ok());
+    REQUIRE(session.finalize().ok());
+    CHECK_FALSE(session.valid());
+    CHECK_FALSE(session.finalize().ok());
+}
+
+TEST_CASE("simulation lifecycle commands are rejected for pre-v4 workers",
+          "[process][protocol-worker][simulation][defensive]") {
+    require_worker_available();
+    TempRoot temp;
+    ProcessPoolManager pool(test_policy());
+    auto opened = ProtocolWorkerSimulationSession::open(
+        make_v3_runtime_spec(temp.path), pool, "run-1", "node-1");
+    CHECK_FALSE(opened.ok());
+}
+
+TEST_CASE("v4 process worker installs as a StatefulExecutor factory",
+          "[process][protocol-worker][simulation][stateful]") {
+    require_worker_available();
+    TempRoot temp;
+    ProcessPoolManager pool(test_policy());
+    simulation::StatefulExecutorFactoryRegistry registry;
+    const auto spec = make_v4_runtime_spec(temp.path);
+    REQUIRE(install_protocol_worker_stateful_executor(
+        registry, spec, pool, "stateful-run").ok());
+    auto executor = registry.create(spec.pool_key.manifest_node_id);
+    REQUIRE(executor.ok());
+    simulation::SimulationEvent event;
+    event.event_id = "activate";
+    event.target_node_id = "node";
+    event.target_pin_id = "trigger";
+    event.time = simulation::SimTime::from_nanoseconds(0).value();
+    const std::string payload_text = R"({"mode":"normal","lhs":4,"rhs":5})";
+    event.payload.assign(payload_text.begin(), payload_text.end());
+    runtime::RunContext context("stateful-run", "worker-v4");
+    auto activated = executor.value()->activate(event, context);
+    REQUIRE(activated.ok());
+    REQUIRE(executor.value()->checkpoint().ok());
+    REQUIRE(executor.value()->finalize().ok());
+}
 
 TEST_CASE("Protocol worker runtime validates identity and cache facts",
           "[unit][process][protocol_worker]") {

@@ -10,6 +10,7 @@
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/runtime/run_control.hpp"
 #include "openocean/trace/trace_recorder.hpp"
+#include "openocean/simulation/runtime.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -42,6 +43,7 @@ enum class RunnerStatus {
 
 struct RunnerRequest {
     std::optional<blueprint::BlueprintDocument> blueprint_document;
+    std::optional<compiler::ExecutionPlan> precompiled_plan;
     blueprint::Graph graph;
     compiler::CompileOptions compile_options;
     std::string run_id;
@@ -57,6 +59,8 @@ struct RunnerRequest {
     std::optional<trace::TraceSessionConfig> trace_config;
     concurrency::ThreadPool* thread_pool = nullptr;
     resource::ResourceManager* resource_manager = nullptr;
+    std::optional<simulation::SimulationRunOptions> simulation_options;
+    const simulation::StatefulExecutorFactoryRegistry* stateful_executors = nullptr;
 };
 
 struct RunnerResult {
@@ -69,6 +73,7 @@ struct RunnerResult {
     Status snapshot_status = Status::Ok();
     std::optional<trace::TraceSummary> trace_summary;
     Status trace_status = Status::Ok();
+    std::optional<simulation::SimulationStatus> simulation_status;
 
     [[nodiscard]] bool ok() const noexcept {
         return status == RunnerStatus::kSucceeded;

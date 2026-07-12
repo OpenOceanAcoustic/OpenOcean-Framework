@@ -6,6 +6,7 @@
 #include "openocean/process/process_pool.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/simulation/stateful_executor.hpp"
 
 #include <filesystem>
 #include <map>
@@ -52,6 +53,33 @@ public:
         ProcessPoolManager* pool_manager) const;
 };
 
+class ProtocolWorkerSimulationSession {
+public:
+    ProtocolWorkerSimulationSession() = default;
+    ProtocolWorkerSimulationSession(const ProtocolWorkerSimulationSession&) = delete;
+    ProtocolWorkerSimulationSession& operator=(const ProtocolWorkerSimulationSession&) = delete;
+    ProtocolWorkerSimulationSession(ProtocolWorkerSimulationSession&&) noexcept = default;
+    ProtocolWorkerSimulationSession& operator=(ProtocolWorkerSimulationSession&&) noexcept = default;
+
+    [[nodiscard]] static Result<ProtocolWorkerSimulationSession> open(
+        const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool,
+        std::string run_id, std::string node_id, std::string init_payload_json = "{}");
+    [[nodiscard]] ProcessRunResult activate(std::string payload_json);
+    [[nodiscard]] ProcessRunResult checkpoint();
+    [[nodiscard]] ProcessRunResult restore(std::string checkpoint_payload_json);
+    [[nodiscard]] ProcessRunResult finalize();
+    [[nodiscard]] bool valid() const noexcept { return lease_.valid() && !finalized_; }
+
+private:
+    [[nodiscard]] ProcessRunResult command(std::string command, std::string payload_json);
+
+    WorkerLease lease_;
+    std::string run_id_;
+    std::string node_id_;
+    std::uint64_t sequence_ = 0;
+    bool finalized_ = false;
+};
+
 struct ProtocolWorkerRuntimeOptions {
     std::unordered_map<std::string, ProtocolWorkerRuntimeSpec> specs_by_node_id;
     std::unordered_map<std::string, ProtocolWorkerRuntimeSpec> specs_by_manifest_node_id;
@@ -78,5 +106,11 @@ protocol_worker_snapshot_attributes(const ProtocolWorkerRuntimeSpec& spec,
 [[nodiscard]] Status install_protocol_worker_node_executor(
     runtime::NodeExecutorRegistry& registry,
     ProtocolWorkerRuntimeOptions options);
+
+[[nodiscard]] Status install_protocol_worker_stateful_executor(
+    simulation::StatefulExecutorFactoryRegistry& registry,
+    const ProtocolWorkerRuntimeSpec& spec,
+    ProcessPoolManager& pool_manager,
+    std::string run_id);
 
 }  // namespace openocean::process

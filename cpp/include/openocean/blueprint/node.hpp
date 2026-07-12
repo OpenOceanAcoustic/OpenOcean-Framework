@@ -3,6 +3,8 @@
 /// @brief Blueprint node contract and UI metadata.
 
 #include "pin.hpp"
+#include "language.hpp"
+#include "openocean/simulation/contracts.hpp"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -71,6 +73,8 @@ struct Node {
     std::vector<Pin> outputs;
     NodeMetadata metadata;
     ControlSpec control;
+    LanguageNodeSpec language;
+    simulation::NodeExecutionSpec execution;
 
     [[nodiscard]] const Pin* find_pin(std::string_view pin_id) const noexcept;
     [[nodiscard]] Pin* find_pin(std::string_view pin_id) noexcept;

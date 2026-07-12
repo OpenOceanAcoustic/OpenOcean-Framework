@@ -1,4 +1,5 @@
 #include "openocean/api/runner.hpp"
+#include "openocean/runtime/blueprint_language_runtime.hpp"
 
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/cache/fingerprint.hpp"
@@ -291,9 +292,13 @@ RunnerResult Runner::compile(const RunnerRequest& request) const {
     result.stage = RunnerStage::kCompile;
     result.snapshot_path = request.snapshot_path;
 
-    auto compile_result = compile_request(compiler_, request);
-    result.plan = std::move(compile_result.plan);
-    result.diagnostics = std::move(compile_result.diagnostics);
+    if (request.precompiled_plan.has_value()) {
+        result.plan = request.precompiled_plan;
+    } else {
+        auto compile_result = compile_request(compiler_, request);
+        result.plan = std::move(compile_result.plan);
+        result.diagnostics = std::move(compile_result.diagnostics);
+    }
     if (result.plan.has_value()) {
         append_diagnostics(result.diagnostics,
                            compiler::validate_execution_plan(*result.plan));
@@ -345,6 +350,18 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     executor.set_contract_adapter_executor_registry(request.adapter_executors);
     executor.set_control_runtime_options(request.control_options);
 
+    runtime::NodeExecutorRegistry empty_language_executors;
+    runtime::LanguageStateStore language_state;
+    std::unique_ptr<runtime::BlueprintLanguageRuntime> language_runtime;
+    if (!result.plan->language.empty()) {
+        const auto& language_executors = request.node_executors != nullptr
+            ? *request.node_executors : empty_language_executors;
+        language_runtime = std::make_unique<runtime::BlueprintLanguageRuntime>(
+            result.plan->language, language_executors, request.adapter_executors,
+            language_state);
+        executor.set_blueprint_language_runtime(language_runtime.get());
+    }
+
     runtime::RunContext context(request.run_id, request.workflow_name);
     if (request.thread_pool != nullptr) context.set_thread_pool(request.thread_pool);
     if (request.resource_manager != nullptr) {
@@ -362,7 +379,28 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
         context.set_resume_checkpoint(std::move(resume_checkpoint));
     }
 
-    result.execution = executor.execute(*result.plan, context);
+    if (result.plan->simulation.enabled) {
+        simulation::SimulationRuntime simulation_runtime;
+        simulation_runtime.set_node_executor_registry(request.node_executors);
+        simulation_runtime.set_adapter_executor_registry(request.adapter_executors);
+        simulation_runtime.set_control_runtime_options(request.control_options);
+        simulation_runtime.set_stateful_executor_registry(request.stateful_executors);
+        simulation_runtime.set_blueprint_language_runtime(language_runtime.get());
+        simulation_runtime.set_language_state_store(
+            language_runtime ? &language_state : nullptr);
+        auto simulation_result = simulation_runtime.execute(
+            *result.plan, context,
+            request.simulation_options.value_or(simulation::SimulationRunOptions{}));
+        result.execution = simulation_result.execution;
+        result.simulation_status = std::move(simulation_result.simulation);
+        if (!simulation_result.status.ok()) {
+            result.diagnostics.push_back(runner_error(
+                "OO-RUNNER-SIMULATION-001", simulation_result.status.message(),
+                "simulation", "Fix the simulation event, clock, checkpoint, or executor contract."));
+        }
+    } else {
+        result.execution = executor.execute(*result.plan, context);
+    }
     append_diagnostics(result.diagnostics, context.diagnostic_sink().collect_all());
     result.snapshot_status = context.last_run_snapshot_status();
     result.trace_status = context.finalize_trace();

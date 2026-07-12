@@ -36,6 +36,9 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     assert "create_value_control_for_socket" in command_names
     assert "start_run" in command_names
     assert "request_pause" in command_names
+    assert "submit_external_event" in command_names
+    assert "close_external_event_input" in command_names
+    assert "simulation_status" in command_names
     assert "events_since" in command_names
     assert "create_project" in command_names
     assert "apply_blueprint_transaction" in command_names
@@ -67,6 +70,9 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "/sessions/{session_id}/runs",
         "/runs/{run_id}",
         "/runs/{run_id}/events",
+        "/runs/{run_id}/simulation/events",
+        "/runs/{run_id}/simulation/close",
+        "/runs/{run_id}/simulation",
         "/runs/{run_id}/snapshot",
         "/runs/{run_id}/report",
         "/ops/health",

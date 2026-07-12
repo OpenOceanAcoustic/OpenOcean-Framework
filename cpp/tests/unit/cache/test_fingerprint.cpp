@@ -27,7 +27,11 @@ ExecutionPlan cache_plan() {
     source.manifest_node_id = "Builtin.Constant";
     source.plugin_id = "openocean.builtin";
     source.contract_version = 1;
-    source.outputs.push_back({"value", "BuiltinParameters", 1, "builtin.parameters", "", ""});
+    PlanPinContract source_output;
+    source_output.pin_id = "value";
+    source_output.schema_id = "BuiltinParameters";
+    source_output.type_id = "builtin.parameters";
+    source.outputs.push_back(std::move(source_output));
 
     PlanNode sink;
     sink.node_id = "sink";
@@ -37,7 +41,11 @@ ExecutionPlan cache_plan() {
     sink.adapter_id = "file_adapter";
     sink.dataset_mapping_id = "mapping_v1";
     sink.input_mode = "memory";
-    sink.inputs.push_back({"data", "BuiltinParameters", 1, "builtin.parameters", "", ""});
+    PlanPinContract sink_input;
+    sink_input.pin_id = "data";
+    sink_input.schema_id = "BuiltinParameters";
+    sink_input.type_id = "builtin.parameters";
+    sink.inputs.push_back(std::move(sink_input));
 
     PlanEdge edge;
     edge.edge_id = "e_source_sink";

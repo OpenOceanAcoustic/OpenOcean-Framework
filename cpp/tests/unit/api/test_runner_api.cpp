@@ -755,7 +755,7 @@ TEST_CASE("Runner API: BlueprintDocument facts enter Snapshot and guard resume",
     provenance::ProvenanceWriter writer;
     auto snapshot = writer.read_json(paused_snapshot);
     REQUIRE(snapshot.ok());
-    REQUIRE(snapshot.value().attributes.at("blueprint.format_version") == "1");
+    REQUIRE(snapshot.value().attributes.at("blueprint.format_version") == "2");
     REQUIRE(snapshot.value().attributes.at("blueprint.content_digest") ==
             document.content_digest);
     const auto literal = std::find_if(snapshot.value().nodes.begin(),
@@ -786,6 +786,61 @@ TEST_CASE("Runner API: BlueprintDocument facts enter Snapshot and guard resume",
     const auto rejected = runner.run(ambiguous);
     REQUIRE_FALSE(rejected.ok());
     REQUIRE(has_code(rejected.diagnostics, "OO-RUNNER-REQUEST-005"));
+}
+
+TEST_CASE("Runner selects hybrid simulation and records scheduler facts",
+          "[runner][simulation]") {
+    TempRoot temp;
+    blueprint::Graph graph;
+    graph.id = "runner-simulation-graph";
+    auto node = graph_node("event-node", "ExampleEventNode");
+    auto trigger = graph_pin("trigger", blueprint::PinDirection::kInput, {}, {});
+    trigger.kind = blueprint::PinKind::kEvent;
+    node.inputs.push_back(std::move(trigger));
+    node.execution.mode = simulation::NodeExecutionMode::kEventDriven;
+    node.execution.time_domain_id = "events";
+    REQUIRE(graph.add_node(std::move(node)));
+
+    blueprint::BlueprintDocument document;
+    document.graph = std::move(graph);
+    document.simulation.enabled = true;
+    document.simulation.time_domains.push_back(simulation::TimeDomainSpec{
+        .id = "events", .mode = simulation::TimeDomainMode::kDiscreteEvent});
+    REQUIRE(document.refresh_content_digest().ok());
+
+    runtime::NodeExecutorRegistry registry;
+    std::size_t activations = 0;
+    REQUIRE(registry.register_executor(
+        "ExampleEventNode",
+        [&](const compiler::PlanNode&, runtime::RunContext&) { ++activations; }));
+    simulation::SimulationRunOptions simulation_options;
+    simulation::SimulationEvent event;
+    event.event_id = "start";
+    event.target_node_id = "event-node";
+    event.target_pin_id = "trigger";
+    event.time = simulation::SimTime::from_nanoseconds(25).value();
+    simulation_options.initial_events.push_back(std::move(event));
+
+    RunnerRequest request;
+    request.blueprint_document = std::move(document);
+    request.compile_options = runner_compile_options();
+    request.run_id = "simulation-run";
+    request.workflow_name = "simulation-workflow";
+    request.snapshot_path = temp.path / "simulation.snapshot.json";
+    request.node_executors = &registry;
+    request.simulation_options = std::move(simulation_options);
+
+    Runner runner;
+    const auto result = runner.run(request);
+    REQUIRE(result.ok());
+    REQUIRE(result.simulation_status.has_value());
+    CHECK(result.simulation_status->processed_events == 1);
+    CHECK(activations == 1);
+    provenance::ProvenanceWriter writer;
+    const auto snapshot = writer.read_json(request.snapshot_path);
+    REQUIRE(snapshot.ok());
+    CHECK(snapshot.value().attributes.at("simulation.enabled") == "true");
+    CHECK(snapshot.value().attributes.at("simulation.current_time_ns") == "25");
 }
 
 TEST_CASE("Runner API: resume restores completed nodes from paused snapshot and cache",

@@ -93,12 +93,14 @@ std::string_view to_string(PinKind kind) noexcept {
     switch (kind) {
         case PinKind::kData: return "data";
         case PinKind::kExec: return "exec";
+        case PinKind::kEvent: return "event";
     }
     return "data";
 }
 
 PinKind pin_kind_from_string(std::string_view text) noexcept {
     if (text == "exec") return PinKind::kExec;
+    if (text == "event") return PinKind::kEvent;
     return PinKind::kData;
 }
 
@@ -106,6 +108,7 @@ std::string_view to_string(EdgeKind kind) noexcept {
     switch (kind) {
         case EdgeKind::kData: return "data";
         case EdgeKind::kExec: return "exec";
+        case EdgeKind::kEvent: return "event";
     }
     return "data";
 }
@@ -135,6 +138,7 @@ ControlNodeKind control_node_kind_from_string(std::string_view text) noexcept {
 
 EdgeKind edge_kind_from_string(std::string_view text) noexcept {
     if (text == "exec") return EdgeKind::kExec;
+    if (text == "event") return EdgeKind::kEvent;
     return EdgeKind::kData;
 }
 
@@ -240,7 +244,9 @@ bool Node::operator==(const Node& rhs) const noexcept {
            inputs == rhs.inputs &&
            outputs == rhs.outputs &&
            metadata == rhs.metadata &&
-           control == rhs.control;
+           control == rhs.control &&
+           language == rhs.language &&
+           execution == rhs.execution;
 }
 
 void to_json(nlohmann::json& j, const NodeMetadata& metadata) {
@@ -312,6 +318,11 @@ void to_json(nlohmann::json& j, const Node& node) {
     if (!node.input_mode.empty()) j["input_mode"] = node.input_mode;
     if (!node.streaming_mode.empty()) j["streaming_mode"] = node.streaming_mode;
     if (!node.control.empty()) j["control"] = node.control;
+    if (!node.language.empty()) j["language"] = node.language;
+    if (node.execution.mode != simulation::NodeExecutionMode::kBatch ||
+        node.execution.stateful || !node.execution.time_domain_id.empty()) {
+        j["execution"] = node.execution;
+    }
 }
 
 void from_json(const nlohmann::json& j, Node& node) {
@@ -349,6 +360,14 @@ void from_json(const nlohmann::json& j, Node& node) {
     }
     if (auto it = j.find("control"); it != j.end()) {
         from_json(*it, node.control);
+    }
+    node.language = LanguageNodeSpec{};
+    if (auto it = j.find("language"); it != j.end() && it->is_object()) {
+        node.language = it->get<LanguageNodeSpec>();
+    }
+    node.execution = simulation::NodeExecutionSpec{};
+    if (auto it = j.find("execution"); it != j.end() && it->is_object()) {
+        node.execution = it->get<simulation::NodeExecutionSpec>();
     }
 }
 
@@ -566,11 +585,13 @@ GraphValidationResult Graph::validate() const {
                              edge.to_node_id, edge.to_pin_id, base + ".to_pin_id",
                              "Reverse the edge or choose an input pin.");
         }
-        const auto edge_pin_kind = edge.kind == EdgeKind::kExec ? PinKind::kExec : PinKind::kData;
+        const auto edge_pin_kind = edge.kind == EdgeKind::kExec ? PinKind::kExec
+            : edge.kind == EdgeKind::kEvent ? PinKind::kEvent
+                                            : PinKind::kData;
         if (from_pin->kind != edge_pin_kind || to_pin->kind != edge_pin_kind) {
             result.add_error("OO-BLUEPRINT-EDGE-007", "edge kind does not match connected pins",
                              edge.from_node_id, edge.from_pin_id, base + ".kind",
-                             "Use data edges for data pins and exec edges for exec pins.");
+                             "Use data, exec, or event edges with matching pin kinds.");
         }
     }
 

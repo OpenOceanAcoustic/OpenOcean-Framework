@@ -19,6 +19,7 @@ enum class PinDirection : std::uint8_t {
 enum class PinKind : std::uint8_t {
     kData = 0,
     kExec,
+    kEvent,
 };
 
 [[nodiscard]] std::string_view to_string(PinDirection direction) noexcept;

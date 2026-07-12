@@ -112,7 +112,7 @@ void print_usage(std::ostream& out) {
     for (const auto& diagnostic : status.diagnostics) {
         diagnostics.push_back(diagnostic_json(diagnostic));
     }
-    return Json{
+    Json result{
         {"ok", status.ok()},
         {"session_id", status.session_id},
         {"run_id", status.run_id},
@@ -141,6 +141,19 @@ void print_usage(std::ostream& out) {
         }},
         {"diagnostics", std::move(diagnostics)},
     };
+    if (status.simulation.has_value()) {
+        result["simulation"] = Json{
+            {"processed_events", status.simulation->processed_events},
+            {"emitted_events", status.simulation->emitted_events},
+            {"pending_events", status.simulation->pending_events},
+            {"checkpoint_path", status.simulation->checkpoint_path.string()},
+            {"external_event_log_path", status.simulation->external_event_log_path.string()},
+            {"external_event_log_digest", status.simulation->external_event_log_digest}};
+        result["simulation"]["current_time_ns"] =
+            status.simulation->current_time_ns.has_value()
+                ? Json(*status.simulation->current_time_ns) : Json(nullptr);
+    }
+    return result;
 }
 
 [[nodiscard]] Json resource_observation_json(
@@ -323,6 +336,27 @@ void print_usage(std::ostream& out) {
     options.resume_snapshot_path = resolve_path(workspace_root, command, "resume_snapshot");
     options.write_report = command.value("write_report", !options.report_path.empty());
     options.write_trace = command.value("write_trace", !options.trace_path.empty());
+    if (command.contains("simulation") && command.at("simulation").is_object()) {
+        const auto& value = command.at("simulation");
+        options.simulation_options = openocean::simulation::SimulationRunOptions{};
+        const auto mode = value.value("external_event_mode", std::string{"disabled"});
+        if (mode == "record") {
+            options.simulation_options->external_event_mode =
+                openocean::simulation::ExternalEventMode::kRecord;
+        } else if (mode == "replay") {
+            options.simulation_options->external_event_mode =
+                openocean::simulation::ExternalEventMode::kReplay;
+        } else if (mode == "live_record") {
+            options.simulation_options->external_event_mode =
+                openocean::simulation::ExternalEventMode::kLiveRecord;
+        }
+        options.simulation_options->external_event_log_path =
+            resolve_path(workspace_root, value, "external_event_log");
+        options.simulation_options->checkpoint_path =
+            resolve_path(workspace_root, value, "checkpoint");
+        options.simulation_options->resume_checkpoint_path =
+            resolve_path(workspace_root, value, "resume_checkpoint");
+    }
     return options;
 }
 
@@ -1307,6 +1341,97 @@ parse_blueprint_transaction(const Json& command) {
         if (!status.ok()) return command_failure(name, status);
         auto out = command_success(name);
         out["run_id"] = run_id;
+        return out;
+    }
+
+    if (name == "validate_blueprint_asset" || name == "run_blueprint_asset" ||
+        name == "inspect_function_signature" || name == "list_interface_bindings") {
+        const auto project_id = command.value("project_id", std::string{});
+        auto asset_id = openocean::project::AssetId::parse(
+            command.value("asset_id", std::string{}));
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (!asset_id.ok()) return command_failure(name, asset_id.status());
+        auto out = command_success(name);
+        if (name == "validate_blueprint_asset") {
+            auto result = engine.validate_blueprint_asset(project_id, asset_id.value());
+            out["result"] = runner_result_json(result);
+            out["validation_ok"] = result.ok();
+        } else if (name == "run_blueprint_asset") {
+            auto result = engine.run_blueprint_asset(
+                project_id, asset_id.value(), run_options_from_command(workspace_root, command));
+            if (!result.ok()) return command_failure(name, result.status());
+            out["result"] = run_status_json(result.value());
+            out["run_ok"] = result.value().ok();
+        } else if (name == "inspect_function_signature") {
+            auto signature = engine.inspect_function_signature(project_id, asset_id.value());
+            if (!signature.ok()) return command_failure(name, signature.status());
+            nlohmann::json serialized = signature.value();
+            out["signature"] = Json::parse(serialized.dump());
+        } else {
+            auto bindings = engine.list_interface_bindings(project_id, asset_id.value());
+            if (!bindings.ok()) return command_failure(name, bindings.status());
+            nlohmann::json serialized = bindings.value();
+            out["bindings"] = Json::parse(serialized.dump());
+        }
+        return out;
+    }
+
+    if (name == "language_program_status") {
+        const auto run_id = command.value("run_id", std::string{});
+        if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
+        auto status = engine.language_program_status(run_id);
+        if (!status.ok()) return command_failure(name, status.status());
+        auto out = command_success(name);
+        out["run_id"] = status.value().run_id;
+        out["root_asset_id"] = status.value().root_asset_id;
+        out["program_digest"] = status.value().program_digest;
+        out["callable_count"] = status.value().callable_count;
+        out["interface_binding_count"] = status.value().interface_binding_count;
+        return out;
+    }
+
+    if (name == "submit_external_event") {
+        const auto run_id = command.value("run_id", std::string{});
+        if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
+        openocean::simulation::SimulationEvent event;
+        event.event_id = command.value("event_id", std::string{});
+        event.target_node_id = command.value("target_node_id", std::string{});
+        event.target_pin_id = command.value("target_pin_id", std::string{});
+        const auto time = openocean::simulation::SimTime::from_nanoseconds(
+            command.value("time_ns", std::int64_t{0}));
+        if (!time.ok()) return command_failure(name, time.status());
+        event.time = time.value();
+        event.priority = command.value("priority", std::int32_t{0});
+        const auto payload = command.value("payload", Json::object()).dump();
+        event.payload.assign(payload.begin(), payload.end());
+        auto status = engine.submit_external_event(run_id, std::move(event));
+        if (!status.ok()) return command_failure(name, status);
+        auto out = command_success(name);
+        out["run_id"] = run_id;
+        return out;
+    }
+
+    if (name == "close_external_event_input") {
+        const auto run_id = command.value("run_id", std::string{});
+        if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
+        auto status = engine.close_external_event_input(run_id);
+        if (!status.ok()) return command_failure(name, status);
+        auto out = command_success(name);
+        out["run_id"] = run_id;
+        return out;
+    }
+
+    if (name == "simulation_status") {
+        const auto run_id = command.value("run_id", std::string{});
+        if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
+        auto status = engine.simulation_status(run_id);
+        if (!status.ok()) return command_failure(name, status.status());
+        auto out = command_success(name);
+        out["processed_events"] = status.value().processed_events;
+        out["emitted_events"] = status.value().emitted_events;
+        out["pending_events"] = status.value().pending_events;
+        out["current_time_ns"] = status.value().current_time_ns.has_value()
+            ? Json(*status.value().current_time_ns) : Json(nullptr);
         return out;
     }
 

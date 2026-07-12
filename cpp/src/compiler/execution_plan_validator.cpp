@@ -60,6 +60,7 @@ void validate_pin_contracts(const PlanNode& node,
                                              base + ".pin_id",
                                              "Plan pin ids must be unique inside each node."));
         }
+        if (pin.kind != blueprint::PinKind::kData) continue;
         if (pin.contract_version == 0) {
             diagnostics.push_back(plan_error("OO-PLAN-VALIDATION-022",
                                              "ExecutionPlan pin contract_version must be greater than zero",
@@ -180,6 +181,32 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
                                          {}, {}, "topological_order",
                                          "Regenerate the plan with GraphCompiler."));
     }
+    if (plan.version == 2U) {
+        const auto simulation_status = plan.simulation.validate();
+        if (!simulation_status.ok()) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-070", simulation_status.message(), {}, {},
+                simulation_status.field_path(), simulation_status.suggestion()));
+        }
+        const bool fixed_domain = std::any_of(
+            plan.simulation.time_domains.begin(), plan.simulation.time_domains.end(),
+            [](const auto& domain) {
+                return domain.mode == simulation::TimeDomainMode::kFixedStep;
+            });
+        if (fixed_domain && !plan.simulation.limits.end_time_ns.has_value() &&
+            !plan.simulation.limits.max_steps.has_value()) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-076",
+                "fixed-step ExecutionPlan requires an explicit horizon",
+                {}, {}, "simulation.limits",
+                "Set end_time_ns or max_steps before compiling the plan."));
+        }
+    } else if (plan.simulation.enabled) {
+        diagnostics.push_back(plan_error(
+            "OO-PLAN-VALIDATION-071",
+            "simulation-enabled ExecutionPlan must use plan version 2",
+            {}, {}, "version", "Recompile the BlueprintDocument with GraphCompiler v2."));
+    }
 
     std::unordered_map<std::string, const PlanNode*> nodes;
     nodes.reserve(plan.nodes.size());
@@ -228,6 +255,38 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
                 base + ".configuration_digest",
                 "Compile the complete BlueprintDocument instead of a detached Graph."));
         }
+        if (plan.version == 2U) {
+            const auto execution_status = node.execution.validate();
+            if (!execution_status.ok()) {
+                diagnostics.push_back(plan_error(
+                    "OO-PLAN-VALIDATION-072", execution_status.message(), node.node_id, {},
+                    execution_status.field_path(), execution_status.suggestion()));
+            } else if (node.execution.mode != simulation::NodeExecutionMode::kBatch) {
+                const auto* domain = plan.simulation.find_time_domain(
+                    node.execution.time_domain_id);
+                if (domain == nullptr) {
+                    diagnostics.push_back(plan_error(
+                        "OO-PLAN-VALIDATION-073",
+                        "scheduled PlanNode references an unknown time domain",
+                        node.node_id, {}, base + ".execution.time_domain_id",
+                        "Recompile against the complete Blueprint simulation contract."));
+                } else if (node.execution.mode == simulation::NodeExecutionMode::kFixedStep &&
+                           domain->mode != simulation::TimeDomainMode::kFixedStep) {
+                    diagnostics.push_back(plan_error(
+                        "OO-PLAN-VALIDATION-074",
+                        "fixed-step PlanNode references a non-fixed time domain",
+                        node.node_id, {}, base + ".execution.time_domain_id",
+                        "Use one fixed_step time domain."));
+                } else if (node.execution.mode == simulation::NodeExecutionMode::kEventDriven &&
+                           domain->mode != simulation::TimeDomainMode::kDiscreteEvent) {
+                    diagnostics.push_back(plan_error(
+                        "OO-PLAN-VALIDATION-075",
+                        "event-driven PlanNode references a non-event time domain",
+                        node.node_id, {}, base + ".execution.time_domain_id",
+                        "Use one discrete_event time domain."));
+                }
+            }
+        }
 
         std::unordered_set<std::string> seen_pin_ids;
         seen_pin_ids.reserve(node.inputs.size() + node.outputs.size());
@@ -271,6 +330,19 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
     for (std::size_t index = 0; index < plan.edges.size(); ++index) {
         const auto& edge = plan.edges[index];
         const auto base = "edges[" + std::to_string(index) + "]";
+        if (plan.version == 2U) {
+            const auto source_node = nodes.find(edge.from_node_id);
+            const auto target_node = nodes.find(edge.to_node_id);
+            if (source_node != nodes.end() && target_node != nodes.end() &&
+                source_node->second->execution.mode != simulation::NodeExecutionMode::kBatch &&
+                target_node->second->execution.mode == simulation::NodeExecutionMode::kBatch) {
+                diagnostics.push_back(plan_error(
+                    "OO-PLAN-VALIDATION-076",
+                    "scheduled PlanNode cannot feed a batch-only PlanNode",
+                    edge.to_node_id, edge.to_pin_id, base,
+                    "Insert an explicit batch boundary adapter or schedule the target node."));
+            }
+        }
         if (edge.edge_id.empty()) {
             diagnostics.push_back(plan_error("OO-PLAN-VALIDATION-040",
                                              "ExecutionPlan edge has empty edge_id",

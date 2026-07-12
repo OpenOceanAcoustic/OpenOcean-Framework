@@ -18,6 +18,7 @@
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/versioning/version_lock.hpp"
 
 #include <nlohmann/json.hpp>
@@ -477,6 +478,14 @@ public:
         auto snapshot = builder_->finish(outcome_from_result(result));
         snapshot.metadata.workflow_name = ctx_.workflow_name();
         snapshot.attributes["plan_version"] = std::to_string(plan_.version);
+        if (!plan_.language.empty()) {
+            snapshot.attributes["language.root_asset_id"] = plan_.language.root_asset_id;
+            snapshot.attributes["language.program_digest"] = plan_.language.digest;
+            snapshot.attributes["language.callable_count"] =
+                std::to_string(plan_.language.callables.size());
+            snapshot.attributes["language.interface_binding_count"] =
+                std::to_string(plan_.language.interface_bindings.size());
+        }
         if (const auto trace = ctx_.trace_summary(); trace.has_value()) {
             snapshot.attributes["trace.format_version"] =
                 std::to_string(trace->format_version);
@@ -492,7 +501,7 @@ public:
             snapshot.attributes["trace.error"] = trace_status.message();
         }
         if (!plan_.blueprint_digest.empty()) {
-            snapshot.attributes["blueprint.format_version"] = "1";
+            snapshot.attributes["blueprint.format_version"] = "2";
             snapshot.attributes["blueprint.revision"] =
                 std::to_string(plan_.blueprint_revision);
             snapshot.attributes["blueprint.content_digest"] = plan_.blueprint_digest;
@@ -2406,6 +2415,22 @@ Status materialize_m13_inputs_for_node(const compiler::PlanNode& node,
 
 }  // namespace
 
+Status materialize_plan_node_inputs(
+    const compiler::ExecutionPlan& plan,
+    const compiler::PlanNode& node,
+    RunContext& context,
+    const ContractAdapterExecutorRegistry* adapter_registry) {
+    IncomingEdgeMap incoming_edges;
+    for (const auto& edge : plan.edges) {
+        if (edge.kind == blueprint::EdgeKind::kData && edge.to_node_id == node.node_id) {
+            incoming_edges[node.node_id].push_back(&edge);
+        }
+    }
+    return materialize_m13_inputs_for_node(
+        node, incoming_edges, context, adapter_registry,
+        AdapterMaterializationMode::kExecuteAdapters);
+}
+
 bool NodeExecutorRegistry::register_executor(std::string manifest_node_id, NodeExecutor executor) {
     if (manifest_node_id.empty() || !executor) return false;
     auto inserted = executors_.emplace(std::move(manifest_node_id), std::move(executor));
@@ -3007,11 +3032,20 @@ ExecutionResult DAGExecutor::execute(
         }
 
         const bool runtime_control_node = is_runtime_control_node(*node, control_runtime_options_);
+        const bool language_call_node =
+            node->language.kind == blueprint::LanguageNodeKind::kCall ||
+            node->language.kind == blueprint::LanguageNodeKind::kInterfaceCall;
         const NodeExecutor* node_executor = nullptr;
-        if (!runtime_control_node && node_executor_registry_ != nullptr) {
+        if (!runtime_control_node && !language_call_node && node_executor_registry_ != nullptr) {
             node_executor = node_executor_registry_->find_executor(node->manifest_node_id);
         }
-        if (!runtime_control_node && node_executor == nullptr) {
+        if (language_call_node && blueprint_language_runtime_ == nullptr) {
+            failed.fetch_add(1, std::memory_order_relaxed);
+            emit(ExecutionEvent::Type::kTaskFailed, id, "missing Blueprint language runtime");
+            scheduler.mark_completed(id, false);
+            return;
+        }
+        if (!runtime_control_node && !language_call_node && node_executor == nullptr) {
             failed.fetch_add(1, std::memory_order_relaxed);
             emit(ExecutionEvent::Type::kTaskFailed, id, "missing node executor");
             emit_runtime_diagnostic(ctx, "OO-RUNTIME-EXECUTOR-001",
@@ -3029,10 +3063,11 @@ ExecutionResult DAGExecutor::execute(
         const auto* registry_for_control = node_executor_registry_;
         const auto* control_options_for_node = control_runtime_options_;
         const auto* adapter_registry_for_node = contract_adapter_executor_registry_;
+        auto* language_runtime_for_node = blueprint_language_runtime_;
         const bool submitted = pool->submit_detached(concurrency::TaskPriority::kNormal,
             [&, id, node, node_executor, runtime_control_node, cache_key_for_write,
              cache_store_for_write, registry_for_control, control_options_for_node,
-             adapter_registry_for_node]() {
+             adapter_registry_for_node, language_call_node, language_runtime_for_node]() {
                 bool ok = false;
                 bool cancelled_status = false;
                 std::string error_msg;
@@ -3055,6 +3090,38 @@ ExecutionResult DAGExecutor::execute(
                         ok = status.ok();
                         cancelled_status = status.code() == ErrorCode::kCancelled;
                         if (!ok) error_msg = status.message();
+                    } else if (language_call_node) {
+                        std::map<std::string, RunContext::DataPayload> inputs;
+                        for (const auto& pin : node->inputs) {
+                            if (ctx.has_data(node->node_id, pin.pin_id,
+                                             pin.schema_id, pin.type_id)) {
+                                inputs[pin.pin_id] = ctx.get_data(
+                                    node->node_id, pin.pin_id, pin.schema_id, pin.type_id);
+                            }
+                        }
+                        auto invoked = language_runtime_for_node->invoke(
+                            node->language.target_asset_id,
+                            plan.language.root_asset_id + "/" + node->node_id,
+                            std::move(inputs), ctx);
+                        ok = invoked.ok();
+                        if (!ok) {
+                            contract_error = invoked.status();
+                            error_msg = invoked.status().message();
+                        } else {
+                            ctx.set_node_provenance_attribute(
+                                node->node_id, "language.frame_id",
+                                invoked.value().frame_id);
+                            ctx.set_node_provenance_attribute(
+                                node->node_id, "language.state_digest",
+                                invoked.value().state_digest);
+                            for (const auto& pin : node->outputs) {
+                                const auto value = invoked.value().outputs.find(pin.pin_id);
+                                if (value != invoked.value().outputs.end()) {
+                                    ctx.put_data(node->node_id, pin.pin_id,
+                                                 pin.schema_id, pin.type_id, value->second);
+                                }
+                            }
+                        }
                     } else {
                         (*node_executor)(*node, ctx);
                         ok = true;

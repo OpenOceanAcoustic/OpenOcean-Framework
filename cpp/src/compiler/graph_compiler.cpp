@@ -105,6 +105,7 @@ void append_contract_diagnostics(CompileResult& result,
         .type_id = pin.type_id,
         .adapter_id = pin.adapter_id,
         .dataset_mapping_id = pin.dataset_mapping_id,
+        .kind = pin.kind,
     };
 }
 
@@ -122,6 +123,8 @@ void append_contract_diagnostics(CompileResult& result,
     plan_node.input_mode = node.input_mode;
     plan_node.streaming_mode = node.streaming_mode;
     plan_node.control = node.control;
+    plan_node.language = node.language;
+    plan_node.execution = node.execution;
     for (const auto& pin : node.inputs) plan_node.inputs.push_back(plan_pin_from_pin(pin));
     for (const auto& pin : node.outputs) plan_node.outputs.push_back(plan_pin_from_pin(pin));
     return plan_node;
@@ -160,6 +163,7 @@ void append_contract_diagnostics(CompileResult& result,
         indegree.emplace(node.id, 0);
     }
     for (const auto& edge : graph.edges) {
+        if (edge.kind == EdgeKind::kEvent) continue;
         if (indegree.find(edge.from_node_id) == indegree.end() ||
             indegree.find(edge.to_node_id) == indegree.end()) {
             continue;
@@ -825,8 +829,83 @@ CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& documen
         return result;
     }
 
+    CompileResult simulation_validation;
+    const auto& sim_spec = document.simulation;
+    bool has_fixed_step = false;
+    for (const auto& node : document.graph.nodes) {
+        const auto execution_status = node.execution.validate();
+        if (!execution_status.ok()) {
+            simulation_validation.add_error("OO-COMPILER-SIMULATION-001",
+                                            execution_status.message(), node.id, {},
+                                            execution_status.field_path(),
+                                            execution_status.suggestion());
+            continue;
+        }
+        if (!sim_spec.enabled &&
+            node.execution.mode != simulation::NodeExecutionMode::kBatch) {
+            simulation_validation.add_error(
+                "OO-COMPILER-SIMULATION-002",
+                "scheduled node requires Blueprint simulation to be enabled",
+                node.id, {}, "execution.mode",
+                "Enable simulation or use batch execution mode.");
+            continue;
+        }
+        if (node.execution.mode == simulation::NodeExecutionMode::kBatch) continue;
+        const auto* domain = sim_spec.find_time_domain(node.execution.time_domain_id);
+        if (domain == nullptr) {
+            simulation_validation.add_error(
+                "OO-COMPILER-SIMULATION-003", "node references an unknown time domain",
+                node.id, {}, "execution.time_domain_id",
+                "Declare the referenced time domain in BlueprintDocument.simulation.");
+            continue;
+        }
+        if (node.execution.mode == simulation::NodeExecutionMode::kFixedStep) {
+            has_fixed_step = true;
+            if (domain->mode != simulation::TimeDomainMode::kFixedStep) {
+                simulation_validation.add_error(
+                    "OO-COMPILER-SIMULATION-004",
+                    "fixed-step node must reference a fixed-step time domain",
+                    node.id, {}, "execution.time_domain_id",
+                    "Use a fixed_step time domain with a positive step.");
+            }
+        } else if (domain->mode != simulation::TimeDomainMode::kDiscreteEvent) {
+            simulation_validation.add_error(
+                "OO-COMPILER-SIMULATION-005",
+                "event-driven node must reference a discrete-event time domain",
+                node.id, {}, "execution.time_domain_id",
+                "Use a discrete_event time domain.");
+        }
+    }
+    for (const auto& edge : document.graph.edges) {
+        const auto* source = document.graph.find_node(edge.from_node_id);
+        const auto* target = document.graph.find_node(edge.to_node_id);
+        if (source != nullptr && target != nullptr &&
+            source->execution.mode != simulation::NodeExecutionMode::kBatch &&
+            target->execution.mode == simulation::NodeExecutionMode::kBatch) {
+            simulation_validation.add_error(
+                "OO-COMPILER-SIMULATION-007",
+                "scheduled node cannot feed a batch-only node",
+                target->id, edge.to_pin_id, "edges." + edge.id,
+                "Move the target into a simulation time domain or add an explicit batch boundary adapter.");
+        }
+    }
+    if (has_fixed_step && !sim_spec.limits.end_time_ns.has_value() &&
+        !sim_spec.limits.max_steps.has_value()) {
+        simulation_validation.add_error(
+            "OO-COMPILER-SIMULATION-006",
+            "fixed-step simulation requires an explicit horizon",
+            {}, {}, "simulation.limits",
+            "Set end_time_ns or max_steps before compiling the simulation.");
+    }
+    if (!simulation_validation.diagnostics.empty()) return simulation_validation;
+
     auto result = compile_graph(document.graph, options, &document.node_payloads);
     if (!result.plan.has_value()) return result;
+    result.plan->version = 2;
+    result.plan->id = options.plan_id_prefix.empty()
+        ? document.graph.id + ".plan.v2"
+        : options.plan_id_prefix + "." + document.graph.id;
+    result.plan->simulation = document.simulation;
     result.plan->blueprint_digest = document.content_digest;
     result.plan->blueprint_revision = document.revision;
     for (auto& node : result.plan->nodes) {

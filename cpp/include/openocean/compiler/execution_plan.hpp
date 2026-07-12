@@ -5,6 +5,7 @@
 #include "openocean/blueprint/edge.hpp"
 #include "openocean/blueprint/node.hpp"
 #include "openocean/contracts/field_binding.hpp"
+#include "openocean/simulation/contracts.hpp"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -23,6 +24,7 @@ struct PlanPinContract {
     std::string type_id;
     std::string adapter_id;
     std::string dataset_mapping_id;
+    blueprint::PinKind kind = blueprint::PinKind::kData;
 
     [[nodiscard]] bool operator==(const PlanPinContract& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PlanPinContract& rhs) const noexcept { return !(*this == rhs); }
@@ -72,6 +74,8 @@ struct PlanNode {
     std::vector<PlanPinContract> inputs;
     std::vector<PlanPinContract> outputs;
     blueprint::ControlSpec control;
+    blueprint::LanguageNodeSpec language;
+    simulation::NodeExecutionSpec execution;
 
     [[nodiscard]] bool operator==(const PlanNode& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PlanNode& rhs) const noexcept { return !(*this == rhs); }
@@ -94,6 +98,43 @@ struct PlanEdge {
     [[nodiscard]] bool operator!=(const PlanEdge& rhs) const noexcept { return !(*this == rhs); }
 };
 
+struct CompiledCallable {
+    std::string asset_id;
+    std::string asset_digest;
+    blueprint::FunctionSignature signature;
+    std::vector<PlanNode> nodes;
+    std::vector<PlanEdge> edges;
+    std::vector<std::string> topological_order;
+    std::vector<blueprint::StateCellSpec> state_cells;
+    [[nodiscard]] bool operator==(const CompiledCallable&) const = default;
+};
+
+struct PlanCallSite {
+    std::string node_id;
+    std::string target_asset_id;
+    std::string interface_asset_id;
+    std::string method_id;
+    [[nodiscard]] bool operator==(const PlanCallSite&) const = default;
+};
+
+struct CompiledInterfaceBinding {
+    std::string interface_asset_id;
+    std::string method_id;
+    std::string implementation_asset_id;
+    std::string implementation_digest;
+    [[nodiscard]] bool operator==(const CompiledInterfaceBinding&) const = default;
+};
+
+struct LanguageProgram {
+    std::string root_asset_id;
+    std::string digest;
+    std::vector<CompiledCallable> callables;
+    std::vector<PlanCallSite> call_sites;
+    std::vector<CompiledInterfaceBinding> interface_bindings;
+    [[nodiscard]] bool empty() const noexcept;
+    [[nodiscard]] bool operator==(const LanguageProgram&) const = default;
+};
+
 struct ExecutionPlan {
     std::string id;
     std::string graph_id;
@@ -103,6 +144,8 @@ struct ExecutionPlan {
     std::vector<PlanNode> nodes;
     std::vector<PlanEdge> edges;
     std::vector<std::string> topological_order;
+    simulation::SimulationSpec simulation;
+    LanguageProgram language;
 
     [[nodiscard]] bool empty() const noexcept;
     [[nodiscard]] bool operator==(const ExecutionPlan& rhs) const noexcept;
@@ -120,6 +163,14 @@ void to_json(nlohmann::json& j, const PlanNode& node);
 void from_json(const nlohmann::json& j, PlanNode& node);
 void to_json(nlohmann::json& j, const PlanEdge& edge);
 void from_json(const nlohmann::json& j, PlanEdge& edge);
+void to_json(nlohmann::json& j, const CompiledCallable& value);
+void from_json(const nlohmann::json& j, CompiledCallable& value);
+void to_json(nlohmann::json& j, const PlanCallSite& value);
+void from_json(const nlohmann::json& j, PlanCallSite& value);
+void to_json(nlohmann::json& j, const CompiledInterfaceBinding& value);
+void from_json(const nlohmann::json& j, CompiledInterfaceBinding& value);
+void to_json(nlohmann::json& j, const LanguageProgram& value);
+void from_json(const nlohmann::json& j, LanguageProgram& value);
 void to_json(nlohmann::json& j, const ExecutionPlan& plan);
 void from_json(const nlohmann::json& j, ExecutionPlan& plan);
 

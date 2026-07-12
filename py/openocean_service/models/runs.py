@@ -17,6 +17,27 @@ class RunRequest(BaseModel):
     run_id: str | None = Field(default=None, description="Optional stable run id.")
     workflow_name: str = Field(default="", description="Human-readable workflow name.")
     write_report: bool = Field(default=True, description="Generate HTML report from RunSnapshot.")
+    external_event_mode: str = Field(default="disabled", description="disabled, record, replay, or live_record.")
+    external_event_log: str = Field(default="", description="Workspace-relative .ooevents path.")
+    checkpoint: str = Field(default="", description="Workspace-relative .oockpt path.")
+
+
+class SimulationEventRequest(BaseModel):
+    event_id: str
+    target_node_id: str
+    target_pin_id: str
+    time_ns: int = Field(ge=0)
+    priority: int = 0
+    payload: object = Field(default_factory=dict)
+
+
+class SimulationStatusResponse(BaseModel):
+    ok: bool = True
+    run_id: str
+    processed_events: int
+    emitted_events: int
+    pending_events: int
+    current_time_ns: int | None = None
 
 
 class PauseRunRequest(BaseModel):

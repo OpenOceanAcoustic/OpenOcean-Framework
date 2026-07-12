@@ -166,6 +166,7 @@ struct RunOptions {
     std::filesystem::path resume_snapshot_path;
     bool write_report = false;
     bool write_trace = false;
+    std::optional<simulation::SimulationRunOptions> simulation_options;
 };
 
 struct RunHandle {
@@ -202,6 +203,7 @@ struct EngineRunStatus {
     std::uint64_t dropped_event_count = 0;
     std::vector<diagnostics::Diagnostic> diagnostics;
     resource::ResourceLedgerSummary resources;
+    std::optional<simulation::SimulationStatus> simulation;
 
     [[nodiscard]] bool ok() const noexcept {
         return lifecycle == SessionLifecycle::kCompleted &&
@@ -232,6 +234,14 @@ struct InstalledSample {
     std::string payload_json;
     std::string blueprint_document_json;
     std::string sample_node_id = "sample_node";
+};
+
+struct LanguageProgramStatus {
+    std::string run_id;
+    std::string root_asset_id;
+    std::string program_digest;
+    std::size_t callable_count = 0;
+    std::size_t interface_binding_count = 0;
 };
 
 class OpenOceanEngine {
@@ -304,6 +314,18 @@ public:
                                            const GraphPatch& patch);
     [[nodiscard]] api::RunnerResult validate_graph(
         const std::string& session_id) const;
+    [[nodiscard]] api::RunnerResult validate_blueprint_asset(
+        const std::string& project_id, const project::AssetId& asset_id);
+    [[nodiscard]] Result<EngineRunStatus> run_blueprint_asset(
+        const std::string& project_id, const project::AssetId& asset_id,
+        RunOptions options = {});
+    [[nodiscard]] Result<blueprint::FunctionSignature> inspect_function_signature(
+        const std::string& project_id, const project::AssetId& asset_id) const;
+    [[nodiscard]] Result<std::vector<blueprint::InterfaceBindingSpec>>
+    list_interface_bindings(const std::string& project_id,
+                            const project::AssetId& asset_id) const;
+    [[nodiscard]] Result<LanguageProgramStatus> language_program_status(
+        const std::string& run_id) const;
     [[nodiscard]] Result<std::vector<BlueprintNodeTemplate>>
     list_blueprint_node_templates() const;
     [[nodiscard]] Result<GraphMutationResult> create_value_control_for_socket(
@@ -332,6 +354,11 @@ public:
     [[nodiscard]] Status request_pause(const std::string& run_id,
                                        std::string reason = {});
     [[nodiscard]] Status request_cancel(const std::string& run_id);
+    [[nodiscard]] Status submit_external_event(
+        const std::string& run_id, simulation::SimulationEvent event);
+    [[nodiscard]] Status close_external_event_input(const std::string& run_id);
+    [[nodiscard]] Result<simulation::SimulationStatus> simulation_status(
+        const std::string& run_id) const;
     [[nodiscard]] Result<EngineRunStatus> run_status(const std::string& run_id) const;
     [[nodiscard]] EngineResourceStatus resource_status() const;
     [[nodiscard]] Result<EngineEvents> events_since(const std::string& run_id,

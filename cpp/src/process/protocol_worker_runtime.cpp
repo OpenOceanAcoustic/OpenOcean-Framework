@@ -5,10 +5,12 @@
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/process/plugin_data_plane.hpp"
 #include "openocean/wire/stable_abi.hpp"
+#include "openocean/hashing/hash_builder.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -498,6 +500,198 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
     one_shot_result.pooled = false;
     one_shot_pool.shutdown();
     return one_shot_result;
+}
+
+Result<ProtocolWorkerSimulationSession> ProtocolWorkerSimulationSession::open(
+    const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool,
+    std::string run_id, std::string node_id, std::string init_payload_json) {
+    if (spec.worker.protocol_version != kProcessWorkerProtocolV4 ||
+        spec.pool_key.protocol_version != kProcessWorkerProtocolV4 ||
+        run_id.empty() || node_id.empty() || contains_nul(run_id) || contains_nul(node_id)) {
+        return Result<ProtocolWorkerSimulationSession>::Error(
+            ErrorCode::kInvalidArgument,
+            "stateful process session requires v4 protocol and valid run/node ids");
+    }
+    auto lease = pool.acquire(spec.pool_key, spec.worker);
+    if (!lease.ok()) return Result<ProtocolWorkerSimulationSession>::Error(lease.status());
+    ProtocolWorkerSimulationSession session;
+    session.lease_ = std::move(lease.value());
+    session.run_id_ = std::move(run_id);
+    session.node_id_ = std::move(node_id);
+    auto initialized = session.command("sim_init", std::move(init_payload_json));
+    if (!initialized.ok()) {
+        session.lease_.invalidate();
+        return Result<ProtocolWorkerSimulationSession>::Error(initialized.status);
+    }
+    return Result<ProtocolWorkerSimulationSession>::Ok(std::move(session));
+}
+
+ProcessRunResult ProtocolWorkerSimulationSession::command(std::string command_name,
+                                                          std::string payload_json) {
+    ProcessRunRequest request;
+    request.request_id = run_id_ + "." + node_id_ + "." +
+                         std::to_string(++sequence_);
+    request.node_id = node_id_;
+    request.command = std::move(command_name);
+    request.payload_json = std::move(payload_json);
+    auto result = lease_.run(request);
+    if (!result.ok()) lease_.invalidate();
+    return result;
+}
+
+ProcessRunResult ProtocolWorkerSimulationSession::activate(std::string payload_json) {
+    return command("sim_activate", std::move(payload_json));
+}
+
+ProcessRunResult ProtocolWorkerSimulationSession::checkpoint() {
+    return command("sim_checkpoint", "{}");
+}
+
+ProcessRunResult ProtocolWorkerSimulationSession::restore(
+    std::string checkpoint_payload_json) {
+    return command("sim_restore", std::move(checkpoint_payload_json));
+}
+
+ProcessRunResult ProtocolWorkerSimulationSession::finalize() {
+    if (finalized_) {
+        ProcessRunResult result;
+        result.status = protocol_error(ErrorCode::kInvalidArgument,
+                                       "simulation worker session is already finalized",
+                                       "session", "Finalize a session only once.");
+        return result;
+    }
+    auto result = command("sim_finalize", "{}");
+    finalized_ = true;
+    return result;
+}
+
+namespace {
+
+class ProcessStatefulExecutor final : public simulation::StatefulExecutor {
+public:
+    ProcessStatefulExecutor(ProtocolWorkerRuntimeSpec spec,
+                            ProcessPoolManager* pool,
+                            std::string run_id,
+                            std::string instance_id)
+        : spec_(std::move(spec)), pool_(pool), run_id_(std::move(run_id)),
+          instance_id_(std::move(instance_id)) {}
+
+    Result<simulation::ActivationResult> activate(
+        const simulation::SimulationEvent& event,
+        runtime::RunContext&) override {
+        auto status = ensure_session();
+        if (!status.ok()) return Result<simulation::ActivationResult>::Error(status);
+        const std::string payload(event.payload.begin(), event.payload.end());
+        auto response = session_->activate(payload.empty() ? "{}" : payload);
+        if (!response.ok()) return Result<simulation::ActivationResult>::Error(response.status);
+        update_digest(response.payload_json);
+        simulation::ActivationResult result;
+        result.output_digest = state_digest_.to_hex();
+        result.state_digest = state_digest_;
+        return Result<simulation::ActivationResult>::Ok(std::move(result));
+    }
+
+    hashing::Digest state_digest() const override { return state_digest_; }
+
+    Result<simulation::StateCheckpointPayload> checkpoint() const override {
+        if (!session_.has_value()) return Result<simulation::StateCheckpointPayload>::Error(
+            ErrorCode::kInvalidArgument, "stateful process session is not initialized");
+        auto response = session_->checkpoint();
+        if (!response.ok()) return Result<simulation::StateCheckpointPayload>::Error(response.status);
+        const auto checkpoint_json = Json::parse(response.payload_json, nullptr, false);
+        if (!checkpoint_json.is_object() ||
+            !checkpoint_json.contains("schema_id") ||
+            !checkpoint_json.contains("schema_version") ||
+            !checkpoint_json.contains("state") ||
+            !checkpoint_json.contains("digest") ||
+            !checkpoint_json.at("state").is_string() ||
+            !checkpoint_json.at("digest").is_string()) {
+            return Result<simulation::StateCheckpointPayload>::Error(
+                ErrorCode::kParseError, "v4 worker checkpoint payload is malformed");
+        }
+        hashing::HashBuilder state_builder;
+        state_builder.update(checkpoint_json.at("state").get<std::string>());
+        if (state_builder.finalize().to_hex() !=
+            checkpoint_json.at("digest").get<std::string>()) {
+            return Result<simulation::StateCheckpointPayload>::Error(
+                ErrorCode::kPluginError, "v4 worker checkpoint digest mismatch");
+        }
+        std::vector<std::uint8_t> bytes(response.payload_json.begin(), response.payload_json.end());
+        hashing::HashBuilder builder;
+        builder.update(bytes.data(), bytes.size());
+        return Result<simulation::StateCheckpointPayload>::Ok({
+            "openocean.process_worker.v4.state", 1, std::move(bytes), builder.finalize()});
+    }
+
+    Status restore(const simulation::StateCheckpointPayload& payload) override {
+        auto status = payload.validate();
+        if (!status.ok()) return status;
+        status = ensure_session();
+        if (!status.ok()) return status;
+        const std::string encoded(payload.bytes.begin(), payload.bytes.end());
+        auto response = session_->restore(encoded);
+        if (!response.ok()) return response.status;
+        state_digest_ = payload.digest;
+        return Status::Ok();
+    }
+
+    Status finalize() override {
+        if (!session_.has_value()) return Status::Ok();
+        auto response = session_->finalize();
+        session_.reset();
+        return response.status;
+    }
+
+private:
+    Status ensure_session() {
+        if (session_.has_value()) return Status::Ok();
+        if (pool_ == nullptr) return Status::Error(ErrorCode::kInvalidArgument,
+                                                   "stateful process pool is missing");
+        auto opened = ProtocolWorkerSimulationSession::open(
+            spec_, *pool_, run_id_, instance_id_);
+        if (!opened.ok()) return opened.status();
+        session_ = std::move(opened.value());
+        return Status::Ok();
+    }
+
+    void update_digest(std::string_view value) {
+        hashing::HashBuilder builder;
+        builder.update(value);
+        state_digest_ = builder.finalize();
+    }
+
+    ProtocolWorkerRuntimeSpec spec_;
+    ProcessPoolManager* pool_ = nullptr;
+    std::string run_id_;
+    std::string instance_id_;
+    mutable std::optional<ProtocolWorkerSimulationSession> session_;
+    hashing::Digest state_digest_;
+};
+
+}  // namespace
+
+Status install_protocol_worker_stateful_executor(
+    simulation::StatefulExecutorFactoryRegistry& registry,
+    const ProtocolWorkerRuntimeSpec& spec,
+    ProcessPoolManager& pool_manager,
+    std::string run_id) {
+    auto status = validate_protocol_worker_runtime_spec(spec);
+    if (!status.ok()) return status;
+    if (spec.worker.protocol_version != kProcessWorkerProtocolV4 || run_id.empty()) {
+        return protocol_error(ErrorCode::kPluginVersionMismatch,
+                              "stateful executor requires process_worker.v4 and a run id",
+                              "protocol_version",
+                              "Publish a v4 worker for scheduled stateful execution.");
+    }
+    auto counter = std::make_shared<std::atomic<std::uint64_t>>(0);
+    return registry.register_factory(
+        spec.pool_key.manifest_node_id,
+        [spec, &pool_manager, run_id = std::move(run_id), counter]() mutable {
+            const auto serial = counter->fetch_add(1, std::memory_order_relaxed) + 1;
+            return std::make_unique<ProcessStatefulExecutor>(
+                spec, &pool_manager, run_id,
+                spec.pool_key.manifest_node_id + "." + std::to_string(serial));
+        });
 }
 
 Status install_protocol_worker_node_executor(

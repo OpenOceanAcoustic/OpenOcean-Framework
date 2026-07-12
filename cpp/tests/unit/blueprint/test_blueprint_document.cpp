@@ -46,7 +46,7 @@ TEST_CASE("BlueprintDocument: round-trip preserves authoring state and semantic 
     auto parsed = BlueprintDocument::from_json(document.to_json());
     REQUIRE(parsed.ok());
     REQUIRE(parsed.value().format == "openocean.blueprint_document");
-    REQUIRE(parsed.value().format_version == 1);
+    REQUIRE(parsed.value().format_version == 2);
     REQUIRE(parsed.value().revision == 3);
     REQUIRE(parsed.value().graph == document.graph);
     REQUIRE(parsed.value().node_payloads == document.node_payloads);

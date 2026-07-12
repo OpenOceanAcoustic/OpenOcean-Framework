@@ -84,7 +84,11 @@ using Json = nlohmann::json;
 Status AssetRegistryEntry::validate() const {
     if (asset_id.empty()) return registry_error(ErrorCode::kFieldMissing, "Registry asset id is required", "asset_id");
     if (!safe_relative_path(relative_path)) return registry_error(ErrorCode::kInvalidArgument, "Registry path must be normalized and project-relative", "relative_path");
-    if (asset_type != "blueprint") return registry_error(ErrorCode::kSchemaViolation, "Unsupported registry asset type", "asset_type");
+    if (asset_type != "blueprint" && asset_type != "workflow_blueprint" &&
+        asset_type != "function_blueprint" && asset_type != "blueprint_interface") {
+        return registry_error(ErrorCode::kSchemaViolation,
+                              "Unsupported registry asset type", "asset_type");
+    }
     if (document_digest.empty() || document_digest.find('\0') != std::string::npos) return registry_error(ErrorCode::kFieldMissing, "Registry document digest is required", "document_digest");
     std::set<AssetId> seen;
     for (const auto& dependency : dependencies) {

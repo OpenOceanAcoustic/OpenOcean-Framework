@@ -266,7 +266,9 @@ Result<ProjectStore> ProjectStore::open(const fs::path& root, ProjectOpenMode mo
         if (path.is_error()) return Result<ProjectStore>::Error(path.status());
         auto asset = read_asset_file(path.value());
         if (asset.is_error()) return Result<ProjectStore>::Error(asset.status());
-        if (asset.value().asset_id != asset_id || asset.value().document.content_digest != entry.document_digest) return Result<ProjectStore>::Error(store_error(ErrorCode::kCacheCorrupt, "Registry does not match the referenced asset", entry.relative_path));
+        const bool digest_matches = asset.value().document.content_digest == entry.document_digest ||
+            asset.value().source_document_digest == entry.document_digest;
+        if (asset.value().asset_id != asset_id || !digest_matches) return Result<ProjectStore>::Error(store_error(ErrorCode::kCacheCorrupt, "Registry does not match the referenced asset", entry.relative_path));
     }
     return Result<ProjectStore>::Ok(ProjectStore(std::move(impl)));
 }
@@ -451,7 +453,9 @@ Result<BlueprintAsset> ProjectStore::load_asset(const AssetId& asset_id) const {
     if (path.is_error()) return Result<BlueprintAsset>::Error(path.status());
     auto asset = read_asset_file(path.value());
     if (asset.is_error()) return asset;
-    if (asset.value().asset_id != asset_id || asset.value().document.content_digest != entry->document_digest) return Result<BlueprintAsset>::Error(store_error(ErrorCode::kCacheCorrupt, "Asset content differs from registry", entry->relative_path));
+    const bool digest_matches = asset.value().document.content_digest == entry->document_digest ||
+        asset.value().source_document_digest == entry->document_digest;
+    if (asset.value().asset_id != asset_id || !digest_matches) return Result<BlueprintAsset>::Error(store_error(ErrorCode::kCacheCorrupt, "Asset content differs from registry", entry->relative_path));
     return asset;
 }
 

@@ -351,6 +351,7 @@ void feed_pin(FingerprintBuilder& builder,
               std::string prefix,
               const compiler::PlanPinContract& pin) {
     builder.feed_param(prefix + ".pin_id", pin.pin_id);
+    builder.feed_param(prefix + ".kind", std::string(blueprint::to_string(pin.kind)));
     builder.feed_param(prefix + ".schema_id", pin.schema_id);
     builder.feed_param(prefix + ".contract_version", static_cast<std::int64_t>(pin.contract_version));
     builder.feed_param(prefix + ".type_id", pin.type_id);
@@ -400,6 +401,7 @@ void feed_connection(FingerprintBuilder& builder,
 Status validate_pin(const compiler::PlanPinContract& pin, const std::string& prefix) {
     auto status = require_text(pin.pin_id, prefix + ".pin_id", "plan pin id is empty");
     if (!status.ok()) return status;
+    if (pin.kind != blueprint::PinKind::kData) return Status::Ok();
     status = require_text(pin.schema_id, prefix + ".schema_id", "plan pin schema id is empty");
     if (!status.ok()) return status;
     status = require_text(pin.type_id, prefix + ".type_id", "plan pin type id is empty");
@@ -438,6 +440,8 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     builder.feed_param("plan.version", static_cast<std::int64_t>(plan.version));
     builder.feed_param("plan.blueprint_digest", plan.blueprint_digest);
     builder.feed_param("plan.blueprint_revision", std::to_string(plan.blueprint_revision));
+    status = builder.feed_json("plan.simulation", nlohmann::json(plan.simulation));
+    if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
 
     auto nodes = plan.nodes;
     std::sort(nodes.begin(), nodes.end(), [](const auto& lhs, const auto& rhs) {
@@ -472,6 +476,8 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
         builder.feed_param(node_prefix + ".input_mode", node.input_mode);
         builder.feed_param(node_prefix + ".streaming_mode", node.streaming_mode);
         builder.feed_param(node_prefix + ".configuration_digest", node.configuration_digest);
+        status = builder.feed_json(node_prefix + ".execution", nlohmann::json(node.execution));
+        if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
 
         std::sort(node.inputs.begin(), node.inputs.end(), [](const auto& lhs, const auto& rhs) {
             return lhs.pin_id < rhs.pin_id;
@@ -509,12 +515,14 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
         status = require_text(edge.to_pin_id, edge_prefix + ".to_pin_id", "plan edge target pin is empty");
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-        status = require_text(edge.schema_id, edge_prefix + ".schema_id", "plan edge schema id is empty");
-        if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-        status = require_text(edge.from_type_id, edge_prefix + ".from_type_id", "plan edge source type is empty");
-        if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-        status = require_text(edge.to_type_id, edge_prefix + ".to_type_id", "plan edge target type is empty");
-        if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
+        if (edge.kind == blueprint::EdgeKind::kData) {
+            status = require_text(edge.schema_id, edge_prefix + ".schema_id", "plan edge schema id is empty");
+            if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
+            status = require_text(edge.from_type_id, edge_prefix + ".from_type_id", "plan edge source type is empty");
+            if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
+            status = require_text(edge.to_type_id, edge_prefix + ".to_type_id", "plan edge target type is empty");
+            if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
+        }
 
         builder.feed_param(edge_prefix + ".from_node_id", edge.from_node_id);
         builder.feed_param(edge_prefix + ".from_pin_id", edge.from_pin_id);

@@ -28,6 +28,7 @@ PlanConnectionResolution plan_connection_resolution_from_string(std::string_view
 
 bool PlanPinContract::operator==(const PlanPinContract& rhs) const noexcept {
     return pin_id == rhs.pin_id &&
+           kind == rhs.kind &&
            schema_id == rhs.schema_id &&
            contract_version == rhs.contract_version &&
            type_id == rhs.type_id &&
@@ -63,7 +64,9 @@ bool PlanNode::operator==(const PlanNode& rhs) const noexcept {
            configuration_digest == rhs.configuration_digest &&
            inputs == rhs.inputs &&
            outputs == rhs.outputs &&
-           control == rhs.control;
+           control == rhs.control &&
+           language == rhs.language &&
+           execution == rhs.execution;
 }
 
 bool PlanEdge::operator==(const PlanEdge& rhs) const noexcept {
@@ -84,6 +87,11 @@ bool ExecutionPlan::empty() const noexcept {
     return id.empty() && graph_id.empty() && nodes.empty() && edges.empty() && topological_order.empty();
 }
 
+bool LanguageProgram::empty() const noexcept {
+    return root_asset_id.empty() && digest.empty() && callables.empty() &&
+           call_sites.empty() && interface_bindings.empty();
+}
+
 bool ExecutionPlan::operator==(const ExecutionPlan& rhs) const noexcept {
     return id == rhs.id &&
            graph_id == rhs.graph_id &&
@@ -92,7 +100,9 @@ bool ExecutionPlan::operator==(const ExecutionPlan& rhs) const noexcept {
            blueprint_revision == rhs.blueprint_revision &&
            nodes == rhs.nodes &&
            edges == rhs.edges &&
-           topological_order == rhs.topological_order;
+           topological_order == rhs.topological_order &&
+           simulation == rhs.simulation &&
+           language == rhs.language;
 }
 
 std::string ExecutionPlan::to_json() const {
@@ -111,6 +121,7 @@ ExecutionPlan ExecutionPlan::from_json(std::string_view json_text) noexcept {
 void to_json(nlohmann::json& j, const PlanPinContract& pin) {
     j = nlohmann::json{
         {"pin_id", pin.pin_id},
+        {"kind", std::string(blueprint::to_string(pin.kind))},
         {"schema_id", pin.schema_id},
         {"contract_version", pin.contract_version},
         {"type_id", pin.type_id},
@@ -122,6 +133,7 @@ void to_json(nlohmann::json& j, const PlanPinContract& pin) {
 void from_json(const nlohmann::json& j, PlanPinContract& pin) {
     if (!j.is_object()) return;
     pin.pin_id = j.value("pin_id", "");
+    pin.kind = blueprint::pin_kind_from_string(j.value("kind", "data"));
     pin.schema_id = j.value("schema_id", "");
     pin.contract_version = j.value("contract_version", 1U);
     pin.type_id = j.value("type_id", "");
@@ -180,6 +192,7 @@ void to_json(nlohmann::json& j, const PlanNode& node) {
         {"contract_version", node.contract_version},
         {"inputs", node.inputs},
         {"outputs", node.outputs},
+        {"execution", node.execution},
     };
     if (!node.adapter_id.empty()) j["adapter_id"] = node.adapter_id;
     if (!node.adapter_version.empty()) j["adapter_version"] = node.adapter_version;
@@ -190,6 +203,7 @@ void to_json(nlohmann::json& j, const PlanNode& node) {
         j["configuration_digest"] = node.configuration_digest;
     }
     if (!node.control.empty()) j["control"] = node.control;
+    if (!node.language.empty()) j["language"] = node.language;
 }
 
 void from_json(const nlohmann::json& j, PlanNode& node) {
@@ -225,6 +239,8 @@ void from_json(const nlohmann::json& j, PlanNode& node) {
     if (auto it = j.find("control"); it != j.end()) {
         blueprint::from_json(*it, node.control);
     }
+    node.language = j.value("language", blueprint::LanguageNodeSpec{});
+    node.execution = j.value("execution", simulation::NodeExecutionSpec{});
 }
 
 void to_json(nlohmann::json& j, const PlanEdge& edge) {
@@ -262,6 +278,54 @@ void from_json(const nlohmann::json& j, PlanEdge& edge) {
     }
 }
 
+void to_json(nlohmann::json& j, const CompiledCallable& v) {
+    j = {{"asset_id", v.asset_id}, {"asset_digest", v.asset_digest},
+         {"signature", v.signature}, {"nodes", v.nodes}, {"edges", v.edges},
+         {"topological_order", v.topological_order}, {"state_cells", v.state_cells}};
+}
+void from_json(const nlohmann::json& j, CompiledCallable& v) {
+    v.asset_id = j.value("asset_id", "");
+    v.asset_digest = j.value("asset_digest", "");
+    v.signature = j.value("signature", blueprint::FunctionSignature{});
+    v.nodes = j.value("nodes", std::vector<PlanNode>{});
+    v.edges = j.value("edges", std::vector<PlanEdge>{});
+    v.topological_order = j.value("topological_order", std::vector<std::string>{});
+    v.state_cells = j.value("state_cells", std::vector<blueprint::StateCellSpec>{});
+}
+void to_json(nlohmann::json& j, const PlanCallSite& v) {
+    j = {{"node_id", v.node_id}, {"target_asset_id", v.target_asset_id},
+         {"interface_asset_id", v.interface_asset_id}, {"method_id", v.method_id}};
+}
+void from_json(const nlohmann::json& j, PlanCallSite& v) {
+    v.node_id = j.value("node_id", "");
+    v.target_asset_id = j.value("target_asset_id", "");
+    v.interface_asset_id = j.value("interface_asset_id", "");
+    v.method_id = j.value("method_id", "");
+}
+void to_json(nlohmann::json& j, const CompiledInterfaceBinding& v) {
+    j = {{"interface_asset_id", v.interface_asset_id}, {"method_id", v.method_id},
+         {"implementation_asset_id", v.implementation_asset_id},
+         {"implementation_digest", v.implementation_digest}};
+}
+void from_json(const nlohmann::json& j, CompiledInterfaceBinding& v) {
+    v.interface_asset_id = j.value("interface_asset_id", "");
+    v.method_id = j.value("method_id", "");
+    v.implementation_asset_id = j.value("implementation_asset_id", "");
+    v.implementation_digest = j.value("implementation_digest", "");
+}
+void to_json(nlohmann::json& j, const LanguageProgram& v) {
+    j = {{"root_asset_id", v.root_asset_id}, {"digest", v.digest},
+         {"callables", v.callables}, {"call_sites", v.call_sites},
+         {"interface_bindings", v.interface_bindings}};
+}
+void from_json(const nlohmann::json& j, LanguageProgram& v) {
+    v.root_asset_id = j.value("root_asset_id", "");
+    v.digest = j.value("digest", "");
+    v.callables = j.value("callables", std::vector<CompiledCallable>{});
+    v.call_sites = j.value("call_sites", std::vector<PlanCallSite>{});
+    v.interface_bindings = j.value("interface_bindings", std::vector<CompiledInterfaceBinding>{});
+}
+
 void to_json(nlohmann::json& j, const ExecutionPlan& plan) {
     j = nlohmann::json{
         {"id", plan.id},
@@ -272,6 +336,8 @@ void to_json(nlohmann::json& j, const ExecutionPlan& plan) {
         {"nodes", plan.nodes},
         {"edges", plan.edges},
         {"topological_order", plan.topological_order},
+        {"simulation", plan.simulation},
+        {"language", plan.language},
     };
 }
 
@@ -302,6 +368,8 @@ void from_json(const nlohmann::json& j, ExecutionPlan& plan) {
     if (auto it = j.find("topological_order"); it != j.end() && it->is_array()) {
         plan.topological_order = it->get<std::vector<std::string>>();
     }
+    plan.simulation = j.value("simulation", simulation::SimulationSpec{});
+    plan.language = j.value("language", LanguageProgram{});
 }
 
 }  // namespace compiler

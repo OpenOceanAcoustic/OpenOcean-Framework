@@ -17,7 +17,7 @@ namespace openocean::project {
 inline constexpr std::string_view kProjectManifestFormat = "openocean.blueprint_project";
 inline constexpr std::uint32_t kProjectManifestVersion = 1;
 inline constexpr std::string_view kBlueprintAssetFormat = "openocean.blueprint_asset";
-inline constexpr std::uint32_t kBlueprintAssetVersion = 1;
+inline constexpr std::uint32_t kBlueprintAssetVersion = 2;
 
 struct AssetReference {
     AssetId asset_id;
@@ -45,10 +45,14 @@ struct BlueprintAsset {
     std::string format = std::string(kBlueprintAssetFormat);
     std::uint32_t format_version = kBlueprintAssetVersion;
     AssetId asset_id;
-    std::string asset_type = "blueprint";
+    std::string asset_type = "workflow_blueprint";
     std::string display_name;
     blueprint::BlueprintDocument document;
+    blueprint::BlueprintLanguageContract language;
     std::vector<AssetReference> dependencies;
+    // Transient import fact used to validate a registry while a v1 document is
+    // normalized to v2 in memory. It is never serialized as authoring state.
+    std::string source_document_digest;
 
     [[nodiscard]] Status validate() const;
     [[nodiscard]] std::string to_json() const;

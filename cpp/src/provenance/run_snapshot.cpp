@@ -341,6 +341,7 @@ bool RunSnapshot::operator==(const RunSnapshot& rhs) const noexcept {
            cache_records == rhs.cache_records &&
            inputs == rhs.inputs &&
            outputs == rhs.outputs &&
+           simulation == rhs.simulation &&
            attributes == rhs.attributes;
 }
 
@@ -690,6 +691,32 @@ void from_json(const nlohmann::json& j, OutputDigest& digest) {
     digest.artifact_uri = string_or(j, "artifact_uri");
 }
 
+void to_json(nlohmann::json& j, const SimulationSnapshotSummary& summary) {
+    j = nlohmann::json{{"state", summary.state},
+                       {"processed_events", summary.processed_events},
+                       {"emitted_events", summary.emitted_events},
+                       {"pending_events", summary.pending_events},
+                       {"checkpoint_path", summary.checkpoint_path},
+                       {"external_event_log_path", summary.external_event_log_path},
+                       {"external_event_log_digest", summary.external_event_log_digest}};
+    j["current_time_ns"] = summary.current_time_ns.has_value()
+        ? nlohmann::json(*summary.current_time_ns) : nlohmann::json(nullptr);
+}
+
+void from_json(const nlohmann::json& j, SimulationSnapshotSummary& summary) {
+    if (!j.is_object()) return;
+    summary.state = string_or(j, "state");
+    summary.processed_events = uint64_or(j, "processed_events");
+    summary.emitted_events = uint64_or(j, "emitted_events");
+    summary.pending_events = uint64_or(j, "pending_events");
+    if (auto it = j.find("current_time_ns"); it != j.end() && it->is_number_integer()) {
+        summary.current_time_ns = it->get<std::int64_t>();
+    }
+    summary.checkpoint_path = string_or(j, "checkpoint_path");
+    summary.external_event_log_path = string_or(j, "external_event_log_path");
+    summary.external_event_log_digest = string_or(j, "external_event_log_digest");
+}
+
 void to_json(nlohmann::json& j, const RunSnapshot& snapshot) {
     j = nlohmann::json{
         {"schema_version", snapshot.metadata.schema_version},
@@ -702,6 +729,7 @@ void to_json(nlohmann::json& j, const RunSnapshot& snapshot) {
         {"outputs", snapshot.outputs},
         {"attributes", snapshot.attributes},
     };
+    if (snapshot.simulation.has_value()) j["simulation"] = *snapshot.simulation;
 }
 
 void from_json(const nlohmann::json& j, RunSnapshot& snapshot) {
@@ -719,6 +747,13 @@ void from_json(const nlohmann::json& j, RunSnapshot& snapshot) {
     snapshot.cache_records = record_array_or<CacheRecord>(j, "cache_records");
     snapshot.inputs = record_array_or<InputDigest>(j, "inputs");
     snapshot.outputs = record_array_or<OutputDigest>(j, "outputs");
+    if (auto it = j.find("simulation"); it != j.end() && it->is_object()) {
+        SimulationSnapshotSummary summary;
+        from_json(*it, summary);
+        snapshot.simulation = std::move(summary);
+    } else {
+        snapshot.simulation.reset();
+    }
     snapshot.attributes = string_map_or(j, "attributes");
 }
 

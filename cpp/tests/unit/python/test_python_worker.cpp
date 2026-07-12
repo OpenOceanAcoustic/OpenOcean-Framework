@@ -224,12 +224,15 @@ compiler::ExecutionPlan single_python_plan(std::string plan_id,
 }
 
 compiler::PlanPinContract plan_input_pin(std::string pin_id = std::string(python::kPythonInputPinId)) {
-    return compiler::PlanPinContract{std::move(pin_id),
-                                     std::string(python::kPythonJsonSchemaId),
-                                     1,
-                                     std::string(python::kPythonJsonTypeId),
-                                     {},
-                                     {}};
+    return compiler::PlanPinContract{
+        .pin_id = std::move(pin_id),
+        .schema_id = std::string(python::kPythonJsonSchemaId),
+        .contract_version = 1,
+        .type_id = std::string(python::kPythonJsonTypeId),
+        .adapter_id = {},
+        .dataset_mapping_id = {},
+        .kind = blueprint::PinKind::kData,
+    };
 }
 
 }  // namespace

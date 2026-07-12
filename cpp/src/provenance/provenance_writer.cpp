@@ -156,7 +156,7 @@ Result<RunSnapshot> ProvenanceWriter::read_json(const std::filesystem::path& pat
         }
 
         const auto schema_version = json.value("schema_version", 0U);
-        if (schema_version != kRunSnapshotSchemaVersion) {
+        if (schema_version == 0U || schema_version > kRunSnapshotSchemaVersion) {
             return read_error(ErrorCode::kSchemaViolation,
                               "Unsupported RunSnapshot schema version: " +
                                   std::to_string(schema_version));
@@ -164,6 +164,9 @@ Result<RunSnapshot> ProvenanceWriter::read_json(const std::filesystem::path& pat
 
         RunSnapshot snapshot;
         from_json(json, snapshot);
+        if (schema_version < kRunSnapshotSchemaVersion) {
+            snapshot.metadata.schema_version = kRunSnapshotSchemaVersion;
+        }
         status = validate_run_snapshot_for_write(snapshot);
         if (status.is_error()) return Result<RunSnapshot>::Error(status);
         return Result<RunSnapshot>::Ok(std::move(snapshot));

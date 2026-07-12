@@ -1,4 +1,5 @@
 #include "openocean/app/openocean_engine.hpp"
+#include "openocean/compiler/blueprint_program_compiler.hpp"
 
 #include "openocean/process/process_pool.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
@@ -1052,6 +1053,7 @@ struct OpenOceanEngine::Impl {
         std::uint64_t dropped_events = 0;
         std::thread worker;
         std::shared_ptr<RunResourceBundle> resources;
+        std::shared_ptr<simulation::SimulationEventControl> simulation_control;
     };
 
     explicit Impl(EngineConfig value)
@@ -1331,7 +1333,9 @@ struct OpenOceanEngine::Impl {
                                          const std::unordered_map<std::string, runtime::RunContext::DataPayload>& payloads,
                                          artifact::SharedArtifactStore& artifact_store,
                                          process::ProcessPoolManager& pool,
-                                         runtime::NodeExecutorRegistry& executors) const {
+                                         runtime::NodeExecutorRegistry& executors,
+                                         simulation::StatefulExecutorFactoryRegistry&
+                                             stateful_executors) const {
         nodes::BuiltinRuntimeOptions builtin_options;
         builtin_options.allow_output_overwrite = false;
         builtin_options.max_payload_bytes = 64U * 1024U * 1024U;
@@ -1379,6 +1383,7 @@ struct OpenOceanEngine::Impl {
         runtime_options.require_cache_identity = true;
 
         std::set<std::pair<std::string, std::string>> resolved_plugins;
+        std::set<std::string> stateful_manifests;
         for (const auto& node : graph.nodes) {
             if (node.plugin_id.empty()) continue;
             if (node.plugin_id == "openocean.builtin") continue;
@@ -1392,6 +1397,15 @@ struct OpenOceanEngine::Impl {
 
             auto resolved = plugin::resolve_process_worker_runtime(options);
             if (resolved.is_error()) return resolved.status();
+            if (node.execution.mode != simulation::NodeExecutionMode::kBatch &&
+                resolved.value().spec.worker.protocol_version !=
+                    process::kProcessWorkerProtocolV4) {
+                return app_status(
+                    ErrorCode::kPluginVersionMismatch,
+                    "scheduled process plugin requires openocean.process_worker.v4",
+                    "node.execution.mode",
+                    "Use v1-v3 plugins only as batch nodes or publish a v4 stateful worker.");
+            }
 
             auto patch = plugin::patch_graph_node_for_runtime(graph,
                                                               resolved.value().package.manifest,
@@ -1405,6 +1419,14 @@ struct OpenOceanEngine::Impl {
                 resolved.value().spec.pool_key.manifest_node_id,
                 resolved.value().spec);
             runtime_options.specs_by_node_id.emplace(node.id, resolved.value().spec);
+            if (resolved.value().spec.worker.protocol_version ==
+                    process::kProcessWorkerProtocolV4 &&
+                stateful_manifests.insert(
+                    resolved.value().spec.pool_key.manifest_node_id).second) {
+                auto stateful_status = process::install_protocol_worker_stateful_executor(
+                    stateful_executors, resolved.value().spec, pool, run_id);
+                if (!stateful_status.ok()) return stateful_status;
+            }
             resolved_plugins.emplace(node.plugin_id, node.plugin_version);
         }
 
@@ -1432,6 +1454,17 @@ struct OpenOceanEngine::Impl {
             std::lock_guard<std::mutex> lock(mutex);
             run->status.lifecycle = SessionLifecycle::kRunning;
         }
+        std::optional<ProjectBinding> project_binding;
+        std::shared_ptr<ProjectHandle> project_handle;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            const auto session = sessions.find(session_id);
+            if (session != sessions.end()) project_binding = session->second.project_binding;
+            if (project_binding.has_value()) {
+                const auto project = projects.find(project_binding->project_id);
+                if (project != projects.end()) project_handle = project->second;
+            }
+        }
 
         api::RunnerResult result;
         result.stage = api::RunnerStage::kRequestValidation;
@@ -1453,6 +1486,7 @@ struct OpenOceanEngine::Impl {
             auto& artifact_store = run->resources->shared_artifacts;
             auto& pool = run->resources->process_pool;
             runtime::NodeExecutorRegistry executors;
+            simulation::StatefulExecutorFactoryRegistry stateful_executors;
 
             auto socket_diagnostics = validate_socket_graph(graph, payloads);
             if (!socket_diagnostics.empty()) {
@@ -1465,7 +1499,8 @@ struct OpenOceanEngine::Impl {
                                                       payloads,
                                                       artifact_store,
                                                       pool,
-                                                      executors);
+                                                      executors,
+                                                      stateful_executors);
                 if (!runtime_status.ok()) {
                     result.diagnostics.push_back(diagnostics::Diagnostic::error(
                         "OO-APP-ENGINE-RUNTIME-001",
@@ -1490,9 +1525,10 @@ struct OpenOceanEngine::Impl {
                             result.status = api::RunnerStatus::kInvalidRequest;
                             result.stage = api::RunnerStage::kRequestValidation;
                         } else {
+                            auto catalog_value = std::move(catalog).value();
                             api::RunnerRequest request;
                             request.blueprint_document = std::move(document);
-                            request.compile_options = catalog.value().options;
+                            request.compile_options = catalog_value.options;
                             request.compile_options.plan_id_prefix = "app";
                             request.run_id = run_id;
                             request.workflow_name = options.workflow_name.empty()
@@ -1508,6 +1544,7 @@ struct OpenOceanEngine::Impl {
                                 request.trace_config->output_path = options.trace_path;
                             }
                             request.node_executors = &executors;
+                            request.stateful_executors = &stateful_executors;
                             request.run_control = run->control;
                             request.thread_pool = &run->resources->thread_pool;
                             request.resource_manager = &run->resources->temp_resources;
@@ -1516,9 +1553,64 @@ struct OpenOceanEngine::Impl {
                                 append_event_locked(run, event);
                                 sample_resources_locked("runtime.event");
                             };
+                            request.simulation_options = options.simulation_options;
+                            if (request.blueprint_document->simulation.enabled) {
+                                if (!request.simulation_options.has_value()) {
+                                    request.simulation_options = simulation::SimulationRunOptions{};
+                                }
+                                request.simulation_options->external_event_control =
+                                    run->simulation_control;
+                                request.simulation_options->status_sink =
+                                    [this, run](const simulation::SimulationStatus& status) {
+                                        std::lock_guard<std::mutex> lock(mutex);
+                                        run->status.simulation = status;
+                                    };
+                            }
 
-                            api::Runner runner(std::move(catalog).value().types);
-                            result = runner.run(request);
+                            bool language_compile_ok = true;
+                            if (project_binding.has_value()) {
+                                if (!project_handle) {
+                                    result.diagnostics.push_back(diagnostics::Diagnostic::error(
+                                        "OO-APP-LANGUAGE-PROJECT-001",
+                                        "Bound Blueprint project is no longer open"));
+                                    result.status = api::RunnerStatus::kInvalidRequest;
+                                    language_compile_ok = false;
+                                } else {
+                                    std::lock_guard<std::mutex> project_lock(project_handle->mutex);
+                                    auto root_asset = project_handle->workspace.load_working_asset(
+                                        project_binding->asset_id);
+                                    if (!root_asset.ok()) {
+                                        result.diagnostics.push_back(
+                                            diagnostics::Diagnostic::from_status(root_asset.status()));
+                                        result.status = api::RunnerStatus::kCompileFailed;
+                                        language_compile_ok = false;
+                                    } else {
+                                        compiler::BlueprintProgramCompiler program_compiler(
+                                            catalog_value.types);
+                                        auto program = program_compiler.compile(
+                                            root_asset.value(),
+                                            project_handle->workspace.store().registry(),
+                                            [&](const project::AssetId& asset_id) {
+                                                return project_handle->workspace.load_working_asset(
+                                                    asset_id);
+                                            }, request.compile_options);
+                                        if (!program.ok()) {
+                                            result.diagnostics.insert(
+                                                result.diagnostics.end(),
+                                                program.diagnostics.begin(),
+                                                program.diagnostics.end());
+                                            result.status = api::RunnerStatus::kCompileFailed;
+                                            language_compile_ok = false;
+                                        } else {
+                                            request.precompiled_plan = std::move(*program.plan);
+                                        }
+                                    }
+                                }
+                            }
+                            if (language_compile_ok) {
+                                api::Runner runner(std::move(catalog_value.types));
+                                result = runner.run(request);
+                            }
                         }
                     }
                 }
@@ -1562,6 +1654,7 @@ struct OpenOceanEngine::Impl {
         final_status.trace_path = options.trace_path;
         final_status.trace_summary = result.trace_summary;
         final_status.diagnostics = result.diagnostics;
+        final_status.simulation = result.simulation_status;
 
         {
             std::lock_guard<std::mutex> lock(mutex);
@@ -1672,6 +1765,8 @@ struct OpenOceanEngine::Impl {
                 "Reduce concurrent runs or available worker counts."));
         }
         run->control = std::make_shared<runtime::RunControl>();
+        run->simulation_control =
+            std::make_shared<simulation::SimulationEventControl>();
         run->status.session_id = session_id;
         run->status.run_id = options.run_id;
         run->status.lifecycle = SessionLifecycle::kRunning;
@@ -2371,6 +2466,8 @@ Status OpenOceanEngine::apply_graph_patch(const std::string& session_id,
 api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id) const {
     blueprint::BlueprintDocument document;
     std::unordered_map<std::string, runtime::RunContext::DataPayload> payloads;
+    std::optional<Impl::ProjectBinding> binding;
+    std::shared_ptr<Impl::ProjectHandle> project_handle;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto it = impl_->sessions.find(session_id);
@@ -2379,6 +2476,11 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
         }
         document = it->second.document;
         payloads = runtime_payloads(document);
+        binding = it->second.project_binding;
+        if (binding.has_value()) {
+            const auto project = impl_->projects.find(binding->project_id);
+            if (project != impl_->projects.end()) project_handle = project->second;
+        }
     }
 
     auto socket_diagnostics = impl_->validate_socket_graph(document.graph, payloads);
@@ -2398,8 +2500,140 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
     }
     request.compile_options = catalog.value().options;
     request.compile_options.plan_id_prefix = "app-validate";
-    api::Runner runner(std::move(catalog).value().types);
+    auto catalog_value = std::move(catalog).value();
+    if (binding.has_value()) {
+        if (!project_handle) {
+            return invalid_runner_result("bound project is not open", "project_id");
+        }
+        std::lock_guard<std::mutex> project_lock(project_handle->mutex);
+        auto root = project_handle->workspace.load_working_asset(binding->asset_id);
+        if (!root.ok()) return invalid_runner_result(root.status().message(), "asset_id");
+        compiler::BlueprintProgramCompiler program_compiler(catalog_value.types);
+        auto program = program_compiler.compile(
+            root.value(), project_handle->workspace.store().registry(),
+            [&](const project::AssetId& asset_id) {
+                return project_handle->workspace.load_working_asset(asset_id);
+            }, request.compile_options);
+        if (!program.ok()) {
+            api::RunnerResult failed;
+            failed.stage = api::RunnerStage::kCompile;
+            failed.status = api::RunnerStatus::kCompileFailed;
+            failed.diagnostics = std::move(program.diagnostics);
+            return failed;
+        }
+        request.precompiled_plan = std::move(*program.plan);
+    }
+    api::Runner runner(std::move(catalog_value.types));
     return runner.compile(request);
+}
+
+api::RunnerResult OpenOceanEngine::validate_blueprint_asset(
+    const std::string& project_id, const project::AssetId& asset_id) {
+    auto generated = project::AssetId::generate();
+    if (!generated.ok()) return invalid_runner_result(generated.status().message(), "session_id");
+    const auto session_id = "pbe05.validate." + generated.value().value();
+    auto created = create_session(session_id);
+    if (!created.ok()) return invalid_runner_result(created.status().message(), "session_id");
+    auto bound = bind_session_to_asset(session_id, project_id, asset_id);
+    if (!bound.ok()) {
+        (void)close_session(session_id);
+        return invalid_runner_result(bound.message(), "asset_id");
+    }
+    auto result = validate_graph(session_id);
+    (void)close_session(session_id);
+    return result;
+}
+
+Result<EngineRunStatus> OpenOceanEngine::run_blueprint_asset(
+    const std::string& project_id, const project::AssetId& asset_id,
+    RunOptions options) {
+    auto generated = project::AssetId::generate();
+    if (!generated.ok()) return Result<EngineRunStatus>::Error(generated.status());
+    const auto session_id = "pbe05.run." + generated.value().value();
+    auto created = create_session(session_id);
+    if (!created.ok()) return Result<EngineRunStatus>::Error(created.status());
+    auto bound = bind_session_to_asset(session_id, project_id, asset_id);
+    if (!bound.ok()) {
+        (void)close_session(session_id);
+        return Result<EngineRunStatus>::Error(bound);
+    }
+    auto result = run_blocking(session_id, std::move(options));
+    (void)close_session(session_id);
+    return result;
+}
+
+Result<blueprint::FunctionSignature> OpenOceanEngine::inspect_function_signature(
+    const std::string& project_id, const project::AssetId& asset_id) const {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<blueprint::FunctionSignature>::Error(
+            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id", "Open the project first."));
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> lock(handle->mutex);
+    auto asset = handle->workspace.load_working_asset(asset_id);
+    if (!asset.ok()) return Result<blueprint::FunctionSignature>::Error(asset.status());
+    if (asset.value().asset_type != "function_blueprint") {
+        return Result<blueprint::FunctionSignature>::Error(app_status(
+            ErrorCode::kTypeMismatch, "asset is not a function blueprint", "asset_type",
+            "Select a function_blueprint asset."));
+    }
+    return Result<blueprint::FunctionSignature>::Ok(asset.value().language.callable);
+}
+
+Result<std::vector<blueprint::InterfaceBindingSpec>>
+OpenOceanEngine::list_interface_bindings(
+    const std::string& project_id, const project::AssetId& asset_id) const {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) {
+            return Result<std::vector<blueprint::InterfaceBindingSpec>>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project first."));
+        }
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> lock(handle->mutex);
+    auto asset = handle->workspace.load_working_asset(asset_id);
+    if (!asset.ok()) return Result<std::vector<blueprint::InterfaceBindingSpec>>::Error(
+        asset.status());
+    return Result<std::vector<blueprint::InterfaceBindingSpec>>::Ok(
+        asset.value().language.interface_bindings);
+}
+
+Result<LanguageProgramStatus> OpenOceanEngine::language_program_status(
+    const std::string& run_id) const {
+    auto status = run_status(run_id);
+    if (!status.ok()) return Result<LanguageProgramStatus>::Error(status.status());
+    if (status.value().snapshot_path.empty()) return Result<LanguageProgramStatus>::Error(
+        app_status(ErrorCode::kFileNotFound, "run has no RunSnapshot", "run_id",
+                   "Wait for the run to publish its snapshot."));
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(status.value().snapshot_path);
+    if (!snapshot.ok()) return Result<LanguageProgramStatus>::Error(snapshot.status());
+    LanguageProgramStatus value;
+    value.run_id = run_id;
+    const auto& attributes = snapshot.value().attributes;
+    if (const auto it = attributes.find("language.root_asset_id"); it != attributes.end())
+        value.root_asset_id = it->second;
+    if (const auto it = attributes.find("language.program_digest"); it != attributes.end())
+        value.program_digest = it->second;
+    try {
+        if (const auto it = attributes.find("language.callable_count"); it != attributes.end())
+            value.callable_count = static_cast<std::size_t>(std::stoull(it->second));
+        if (const auto it = attributes.find("language.interface_binding_count");
+            it != attributes.end())
+            value.interface_binding_count = static_cast<std::size_t>(std::stoull(it->second));
+    } catch (const std::exception&) {
+        return Result<LanguageProgramStatus>::Error(app_status(
+            ErrorCode::kCacheCorrupt, "RunSnapshot language counters are malformed",
+            "snapshot.attributes", "Regenerate the RunSnapshot."));
+    }
+    return Result<LanguageProgramStatus>::Ok(std::move(value));
 }
 
 Result<std::vector<BlueprintNodeTemplate>>
@@ -2861,8 +3095,52 @@ Status OpenOceanEngine::request_cancel(const std::string& run_id) {
                           "Cancel only an active run created by the engine.");
     }
     it->second->control->request_cancel();
+    if (it->second->simulation_control) it->second->simulation_control->close();
     it->second->status.lifecycle = SessionLifecycle::kCancelled;
     return Status::Ok();
+}
+
+Status OpenOceanEngine::submit_external_event(
+    const std::string& run_id, simulation::SimulationEvent event) {
+    std::shared_ptr<simulation::SimulationEventControl> control;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto it = impl_->runs.find(run_id);
+        if (it == impl_->runs.end() || !it->second->simulation_control ||
+            !running(it->second->status.lifecycle)) {
+            return app_status(ErrorCode::kInvalidArgument,
+                              "run does not accept external simulation events: " + run_id,
+                              "run_id",
+                              "Submit events only while a simulation run is active.");
+        }
+        control = it->second->simulation_control;
+    }
+    return control->submit(std::move(event));
+}
+
+Status OpenOceanEngine::close_external_event_input(const std::string& run_id) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto it = impl_->runs.find(run_id);
+    if (it == impl_->runs.end() || !it->second->simulation_control) {
+        return app_status(ErrorCode::kInvalidArgument,
+                          "run does not have simulation input: " + run_id,
+                          "run_id", "Close input only for a run created by the engine.");
+    }
+    it->second->simulation_control->close();
+    return Status::Ok();
+}
+
+Result<simulation::SimulationStatus> OpenOceanEngine::simulation_status(
+    const std::string& run_id) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto it = impl_->runs.find(run_id);
+    if (it == impl_->runs.end() || !it->second->status.simulation.has_value()) {
+        return Result<simulation::SimulationStatus>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "simulation status is not available for run: " + run_id,
+            "run_id", "Query a simulation run after its first status is available."));
+    }
+    return Result<simulation::SimulationStatus>::Ok(*it->second->status.simulation);
 }
 
 Result<EngineRunStatus> OpenOceanEngine::run_status(const std::string& run_id) const {

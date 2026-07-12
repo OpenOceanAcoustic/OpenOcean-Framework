@@ -40,6 +40,9 @@ def _contract_payload(app_control: dict) -> ContractResponse:
         ContractEndpoint(method="POST", path="/runs/{run_id}/pause", purpose="Request cooperative pause."),
         ContractEndpoint(method="POST", path="/runs/{run_id}/cancel", purpose="Request cooperative cancellation."),
         ContractEndpoint(method="POST", path="/runs/{run_id}/resume", purpose="Resume from a paused RunSnapshot."),
+        ContractEndpoint(method="POST", path="/runs/{run_id}/simulation/events", purpose="Submit a bounded external simulation event."),
+        ContractEndpoint(method="POST", path="/runs/{run_id}/simulation/close", purpose="Close external simulation input."),
+        ContractEndpoint(method="GET", path="/runs/{run_id}/simulation", purpose="Read scheduler progress and event counts."),
         ContractEndpoint(method="GET", path="/runs/{run_id}/snapshot", purpose="Read RunSnapshot JSON content."),
         ContractEndpoint(method="GET", path="/runs/{run_id}/report", purpose="Read generated HTML report content."),
     ]

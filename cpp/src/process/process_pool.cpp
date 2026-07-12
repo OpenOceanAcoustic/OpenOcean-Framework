@@ -97,7 +97,8 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 [[nodiscard]] bool supported_process_protocol(std::string_view protocol) noexcept {
     return protocol == kProcessWorkerProtocol ||
            protocol == kProcessWorkerProtocolV2 ||
-           protocol == kProcessWorkerProtocolV3;
+           protocol == kProcessWorkerProtocolV3 ||
+           protocol == kProcessWorkerProtocolV4;
 }
 
 #ifdef _WIN32
@@ -532,7 +533,18 @@ public:
         const auto timeout = request.timeout > std::chrono::milliseconds::zero()
                                  ? request.timeout
                                  : spec_.run_timeout;
-        auto response = transact("run", request.request_id, payload, timeout);
+        const bool simulation_command = request.command == "sim_init" ||
+            request.command == "sim_activate" || request.command == "sim_checkpoint" ||
+            request.command == "sim_restore" || request.command == "sim_finalize";
+        if (request.command != "run" &&
+            (spec_.protocol_version != kProcessWorkerProtocolV4 || !simulation_command)) {
+            result.status = process_error(ErrorCode::kPluginVersionMismatch,
+                                          "process worker command is unsupported by this protocol",
+                                          "command",
+                                          "Use run for v1-v3 or a sim_* command with process_worker.v4.");
+            return result;
+        }
+        auto response = transact(request.command, request.request_id, payload, timeout);
         result.stderr_text = stderr_snapshot();
         result.request_index = request_count_;
         if (!response.ok()) {
@@ -638,7 +650,8 @@ private:
     [[nodiscard]] Status handle_alloc_request(const Json& response,
                                                const std::string& request_id) {
         if (spec_.protocol_version != kProcessWorkerProtocolV2 &&
-            spec_.protocol_version != kProcessWorkerProtocolV3) {
+            spec_.protocol_version != kProcessWorkerProtocolV3 &&
+            spec_.protocol_version != kProcessWorkerProtocolV4) {
             return process_error(ErrorCode::kPluginVersionMismatch,
                                  "process worker allocation messages require a shared-artifact protocol",
                                  "protocol",
@@ -702,7 +715,8 @@ private:
     [[nodiscard]] Status handle_artifact_commit(const Json& response,
                                                  const std::string& request_id) {
         if (spec_.protocol_version != kProcessWorkerProtocolV2 &&
-            spec_.protocol_version != kProcessWorkerProtocolV3) {
+            spec_.protocol_version != kProcessWorkerProtocolV3 &&
+            spec_.protocol_version != kProcessWorkerProtocolV4) {
             return process_error(ErrorCode::kPluginVersionMismatch,
                                  "process worker commit messages require a shared-artifact protocol",
                                  "protocol",
@@ -1105,7 +1119,7 @@ Status validate_process_worker_spec(const ProcessWorkerSpec& spec) {
         return process_error(ErrorCode::kPluginVersionMismatch,
                              "unsupported process worker protocol",
                              "protocol_version",
-                             "Use openocean.process_worker.v1, openocean.process_worker.v2, or openocean.process_worker.v3.");
+                             "Use openocean.process_worker.v1, openocean.process_worker.v2, openocean.process_worker.v3, or openocean.process_worker.v4.");
     }
     const auto positive_timeout = [](std::chrono::milliseconds value) {
         return value > std::chrono::milliseconds::zero() && value <= kMaxTimeout;
@@ -1157,7 +1171,7 @@ Status validate_process_pool_key(const ProcessPoolKey& key) {
         return process_error(ErrorCode::kPluginVersionMismatch,
                              "process pool key protocol is unsupported",
                              "protocol_version",
-                             "Use openocean.process_worker.v1, openocean.process_worker.v2, or openocean.process_worker.v3.");
+                             "Use openocean.process_worker.v1, openocean.process_worker.v2, openocean.process_worker.v3, or openocean.process_worker.v4.");
     }
     return Status::Ok();
 }

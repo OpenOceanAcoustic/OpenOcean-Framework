@@ -14,11 +14,12 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <optional>
 
 namespace openocean {
 namespace provenance {
 
-inline constexpr std::uint32_t kRunSnapshotSchemaVersion = 1;
+inline constexpr std::uint32_t kRunSnapshotSchemaVersion = 3;
 
 enum class RunOutcome : std::uint8_t {
     kUnknown = 0,
@@ -127,6 +128,19 @@ struct OutputDigest {
     [[nodiscard]] bool operator==(const OutputDigest& rhs) const noexcept;
 };
 
+struct SimulationSnapshotSummary {
+    std::string state;
+    std::uint64_t processed_events = 0;
+    std::uint64_t emitted_events = 0;
+    std::uint64_t pending_events = 0;
+    std::optional<std::int64_t> current_time_ns;
+    std::string checkpoint_path;
+    std::string external_event_log_path;
+    std::string external_event_log_digest;
+
+    [[nodiscard]] bool operator==(const SimulationSnapshotSummary&) const = default;
+};
+
 struct RunSnapshot {
     RunMetadata metadata;
     EnvironmentSnapshot environment;
@@ -135,6 +149,7 @@ struct RunSnapshot {
     std::vector<CacheRecord> cache_records;
     std::vector<InputDigest> inputs;
     std::vector<OutputDigest> outputs;
+    std::optional<SimulationSnapshotSummary> simulation;
     std::map<std::string, std::string> attributes;
 
     [[nodiscard]] bool operator==(const RunSnapshot& rhs) const noexcept;
@@ -180,6 +195,8 @@ void to_json(nlohmann::json& j, const InputDigest& digest);
 void from_json(const nlohmann::json& j, InputDigest& digest);
 void to_json(nlohmann::json& j, const OutputDigest& digest);
 void from_json(const nlohmann::json& j, OutputDigest& digest);
+void to_json(nlohmann::json& j, const SimulationSnapshotSummary& summary);
+void from_json(const nlohmann::json& j, SimulationSnapshotSummary& summary);
 void to_json(nlohmann::json& j, const RunSnapshot& snapshot);
 void from_json(const nlohmann::json& j, RunSnapshot& snapshot);
 

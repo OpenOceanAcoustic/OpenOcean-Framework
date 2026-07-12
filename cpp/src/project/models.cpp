@@ -109,13 +109,19 @@ Result<BlueprintProjectManifest> BlueprintProjectManifest::from_json(std::string
 Status BlueprintAsset::validate() const {
     if (format != kBlueprintAssetFormat || format_version != kBlueprintAssetVersion) return model_error(ErrorCode::kSchemaViolation, "Unsupported Blueprint asset format", "format");
     if (asset_id.empty()) return model_error(ErrorCode::kFieldMissing, "Asset id is required", "asset_id");
-    if (asset_type != "blueprint") return model_error(ErrorCode::kSchemaViolation, "PBE-03.1 only accepts blueprint assets", "asset_type");
+    if (asset_type != "workflow_blueprint" && asset_type != "function_blueprint" &&
+        asset_type != "blueprint_interface") {
+        return model_error(ErrorCode::kSchemaViolation,
+                           "Unsupported Blueprint language asset type", "asset_type");
+    }
     if (display_name.empty() || contains_nul(display_name)) return model_error(ErrorCode::kInvalidArgument, "Asset display name is empty or contains NUL", "display_name");
     auto document_status = document.validate();
     if (!document_status.ok()) return document_status;
     auto digest = document.compute_content_digest();
     if (digest.is_error()) return digest.status();
     if (digest.value() != document.content_digest) return model_error(ErrorCode::kCacheCorrupt, "Blueprint asset document digest mismatch", "document.content_digest");
+    auto language_status = language.validate(asset_type);
+    if (!language_status.ok()) return language_status;
     std::set<AssetId> seen;
     for (const auto& dependency : dependencies) {
         auto status = dependency.validate();
@@ -132,6 +138,7 @@ std::string BlueprintAsset::to_json() const {
                 {"asset_id", asset_id.value()}, {"asset_type", asset_type},
                 {"display_name", display_name},
                 {"document", Json::parse(document.to_json())},
+                {"language", language},
                 {"dependencies", std::move(dependencies_json)}}.dump();
 }
 
@@ -141,16 +148,34 @@ Result<BlueprintAsset> BlueprintAsset::from_json(std::string_view text) {
     try {
         BlueprintAsset asset;
         asset.format = value.value("format", "");
-        asset.format_version = value.value("format_version", 0U);
+        const auto source_version = value.value("format_version", 0U);
+        if (source_version != 1U && source_version != kBlueprintAssetVersion) {
+            return Result<BlueprintAsset>::Error(model_error(
+                ErrorCode::kSchemaViolation, "Unsupported Blueprint asset version",
+                "format_version"));
+        }
+        asset.format_version = kBlueprintAssetVersion;
         auto id = AssetId::parse(value.value("asset_id", ""));
         if (id.is_error()) return Result<BlueprintAsset>::Error(id.status());
         asset.asset_id = std::move(id).value();
         asset.asset_type = value.value("asset_type", "");
+        if (source_version == 1U && asset.asset_type == "blueprint") {
+            asset.asset_type = "workflow_blueprint";
+        }
         asset.display_name = value.value("display_name", "");
         if (!value.contains("document") || !value["document"].is_object()) return Result<BlueprintAsset>::Error(model_error(ErrorCode::kFieldMissing, "Blueprint asset document is required", "document"));
+        asset.source_document_digest = value["document"].value("content_digest", "");
         auto document = blueprint::BlueprintDocument::from_json(value["document"].dump());
         if (document.is_error()) return Result<BlueprintAsset>::Error(document.status());
         asset.document = std::move(document).value();
+        if (value.contains("language")) {
+            if (!value["language"].is_object()) {
+                return Result<BlueprintAsset>::Error(model_error(
+                    ErrorCode::kTypeMismatch,
+                    "Blueprint language contract must be an object", "language"));
+            }
+            asset.language = value["language"].get<blueprint::BlueprintLanguageContract>();
+        }
         if (!value.contains("dependencies") || !value["dependencies"].is_array()) return Result<BlueprintAsset>::Error(model_error(ErrorCode::kTypeMismatch, "Blueprint dependencies must be an array", "dependencies"));
         for (const auto& item : value["dependencies"]) {
             auto reference = parse_reference(item);

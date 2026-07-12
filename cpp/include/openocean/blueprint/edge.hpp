@@ -17,6 +17,7 @@ namespace blueprint {
 enum class EdgeKind : std::uint8_t {
     kData = 0,
     kExec,
+    kEvent,
 };
 
 [[nodiscard]] std::string_view to_string(EdgeKind kind) noexcept;
