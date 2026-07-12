@@ -751,6 +751,21 @@ TEST_CASE("openocean_apkg_validator: validates CoreChain SDK package facts",
         REQUIRE(check.at("passed").get<bool>());
     }
 
+    const auto health_root = temp.path / "validator_health";
+    stdout_path = temp.path / "validator_health.stdout";
+    stderr_path = temp.path / "validator_health.stderr";
+    REQUIRE(invoke_apkg_validator({"validate",
+                                   apkg_path.string(),
+                                   "--profile", "health",
+                                   "--isolation-root", health_root.string()},
+                                  stdout_path,
+                                  stderr_path) == 0);
+    const auto health = nlohmann::json::parse(read_text(stdout_path));
+    REQUIRE(health.at("profile") == "health");
+    REQUIRE(health.at("resources").at("quiescent").get<bool>());
+    REQUIRE(health.at("cleanup").at("succeeded").get<bool>());
+    REQUIRE_FALSE(std::filesystem::exists(health_root));
+
     stdout_path = temp.path / "missing_validator.stdout";
     stderr_path = temp.path / "missing_validator.stderr";
     REQUIRE(invoke_apkg_validator({"validate", (temp.path / "missing.apkg").string()},
