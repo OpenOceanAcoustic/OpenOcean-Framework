@@ -505,6 +505,44 @@ class EngineService:
         run = self.store.get_run(run_id)
         return self._sync_run_status(run)
 
+    def start_debug_run(self, session_id: str, request: dict) -> dict:
+        record = self.store.get_session(session_id)
+        if record.active_run_id:
+            raise ValueError("session already has an active run")
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        run = self.store.create_run(request.get("run_id"), session_id)
+        snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
+        command = {
+            "command": "start_debug_run",
+            "session_id": self._host_session_id(session_id),
+            "run_id": run.run_id,
+            "workflow_name": request.get("workflow_name", ""),
+            "snapshot": snapshot_rel,
+            "debug_session_id": request.get("debug_session_id", ""),
+            "breakpoints": request.get("breakpoints", []),
+            "watches": request.get("watches", []),
+            "pause_timeout_ms": request.get("pause_timeout_ms", 1_800_000),
+        }
+        result = self._host_command(command)
+        debug_id = result.get("debug_session_id") or f"debug.{run.run_id}"
+        run.lifecycle = "running"
+        run.snapshot_path = str(self.config.workspace_root / snapshot_rel)
+        self.store.save_run(run)
+        record.lifecycle = "running"
+        record.active_run_id = run.run_id
+        self.store.save_session(record)
+        return {"ok": True, "debug_session_id": debug_id,
+                "debug": {"state": "running", "run_id": run.run_id}}
+
+    def debug_command(self, debug_session_id: str, command: str,
+                      payload: dict | None = None) -> dict:
+        result = self._host_command({"command": command,
+                                     "debug_session_id": debug_session_id,
+                                     **(payload or {})})
+        return {"ok": True, "debug_session_id": debug_session_id,
+                "debug": result.get("debug", result)}
+
     def events_since(self, run_id: str, sequence: int) -> dict:
         self.store.get_run(run_id)
         try:

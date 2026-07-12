@@ -73,6 +73,10 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "/runs/{run_id}/simulation/events",
         "/runs/{run_id}/simulation/close",
         "/runs/{run_id}/simulation",
+        "/sessions/{session_id}/debug-runs",
+        "/debug/{debug_session_id}",
+        "/debug/{debug_session_id}/step-into",
+        "/debug/{debug_session_id}/watch-values",
         "/runs/{run_id}/snapshot",
         "/runs/{run_id}/report",
         "/ops/health",
@@ -97,6 +101,8 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "SocketControlRequest",
         "SocketSinkRequest",
         "ContractResponse",
+        "DebugRunRequest",
+        "DebugStatusResponse",
     ]:
         assert schema_name in schemas
     assert spec["info"]["version"] == CONTRACT_VERSION

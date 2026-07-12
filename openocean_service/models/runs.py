@@ -83,3 +83,45 @@ class EventsResponse(BaseModel):
     dropped_count: int = Field(description="Events dropped from bounded ring buffers.")
     next_sequence: int = Field(description="Pass this as sequence on the next poll.")
     events: list[dict] = Field(description="Incremental runtime events.")
+
+
+class DebugBreakpointModel(BaseModel):
+    breakpoint_id: str
+    kind: str = "before_node"
+    asset_id: str = ""
+    call_site_path: str = ""
+    node_id: str = ""
+    interface_asset_id: str = ""
+    method_id: str = ""
+
+
+class DebugWatchModel(BaseModel):
+    watch_id: str
+    kind: str = "node_input"
+    asset_id: str = ""
+    call_site_path: str = ""
+    node_id: str = ""
+    pin_id: str = ""
+    field_path: str = ""
+    state_id: str = ""
+
+
+class DebugRunRequest(RunRequest):
+    debug_session_id: str = ""
+    breakpoints: list[DebugBreakpointModel] = Field(default_factory=list, max_length=256)
+    watches: list[DebugWatchModel] = Field(default_factory=list, max_length=64)
+    pause_timeout_ms: int = Field(default=1_800_000, gt=0)
+
+
+class DebugBreakpointsRequest(BaseModel):
+    breakpoints: list[DebugBreakpointModel] = Field(default_factory=list, max_length=256)
+
+
+class DebugWatchesRequest(BaseModel):
+    watches: list[DebugWatchModel] = Field(default_factory=list, max_length=64)
+
+
+class DebugStatusResponse(BaseModel):
+    ok: bool = True
+    debug_session_id: str
+    debug: dict = Field(default_factory=dict)
