@@ -55,6 +55,8 @@ struct RunnerRequest {
     std::shared_ptr<runtime::RunControl> run_control;
     runtime::RunContext::EventSink event_sink;
     std::optional<trace::TraceSessionConfig> trace_config;
+    concurrency::ThreadPool* thread_pool = nullptr;
+    resource::ResourceManager* resource_manager = nullptr;
 };
 
 struct RunnerResult {

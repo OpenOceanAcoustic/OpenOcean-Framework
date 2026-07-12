@@ -79,6 +79,9 @@ class OpsService:
             "service_log_bytes": self._file_size(self.config.service_log_path),
         }
 
+    def resource_status(self) -> dict:
+        return self.engine.resource_status()
+
     def list_runs(self, lifecycle: str | None = None) -> dict:
         runs = [
             {

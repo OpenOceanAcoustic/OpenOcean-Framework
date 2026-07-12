@@ -120,7 +120,9 @@ memory::ObjectPool<Task>& RunContext::task_pool() {
 }
 
 resource::ResourceManager& RunContext::resource_manager() {
-    return resource_manager_;
+    return external_resource_manager_ != nullptr
+        ? *external_resource_manager_
+        : owned_resource_manager_;
 }
 
 diagnostics::DiagnosticSink& RunContext::diagnostic_sink() {

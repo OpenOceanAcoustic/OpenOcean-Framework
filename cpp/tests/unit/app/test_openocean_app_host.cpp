@@ -370,6 +370,7 @@ TEST_CASE("openocean_app_host exposes the application control command contract",
                nlohmann::json{
                    {"commands", nlohmann::json::array({
                        nlohmann::json{{"command", "list_control_commands"}},
+                       nlohmann::json{{"command", "resource_status"}},
                    })},
                }.dump());
 
@@ -392,8 +393,12 @@ TEST_CASE("openocean_app_host exposes the application control command contract",
     REQUIRE(commands_text.find("\"name\":\"start_run\"") != std::string::npos);
     REQUIRE(commands_text.find("\"name\":\"request_pause\"") != std::string::npos);
     REQUIRE(commands_text.find("\"name\":\"events_since\"") != std::string::npos);
+    REQUIRE(commands_text.find("\"name\":\"resource_status\"") != std::string::npos);
     REQUIRE(commands_text.find("\"name\":\"shutdown\"") != std::string::npos);
     REQUIRE(commands_text.find("\"required_fields\":[\"session_id\"]") != std::string::npos);
+    const auto resources = result.at("commands").at(1);
+    REQUIRE(resources.at("quiescent").get<bool>());
+    REQUIRE(resources.at("current").at("active_runs") == 0);
 }
 
 TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",

@@ -1,7 +1,9 @@
 #include "openocean/api/runner.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/contracts/payload_schema.hpp"
+#include "openocean/concurrency/thread_pool.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/resource/resource_manager.hpp"
 #include "openocean/trace/trace_recorder.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -508,6 +510,50 @@ TEST_CASE("Runner API: enabled trace requires a concrete output path",
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.status == RunnerStatus::kInvalidRequest);
     REQUIRE(has_code(result.diagnostics, "OO-RUNNER-REQUEST-TRACE-001"));
+}
+
+TEST_CASE("Runner API: product infrastructure is injected into RunContext",
+          "[unit][runner][reliability]") {
+    concurrency::ThreadPoolOptions pool_options;
+    pool_options.num_workers = 1;
+    pool_options.num_io_workers = 1;
+    concurrency::ThreadPool pool(pool_options);
+    resource::ResourceManager resources;
+    concurrency::ThreadPool* observed_pool = nullptr;
+    resource::ResourceManager* observed_resources = nullptr;
+
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor(
+        "ExampleLiteralPair",
+        [&](const compiler::PlanNode& node, runtime::RunContext& context) {
+            observed_pool = context.thread_pool();
+            observed_resources = &context.resource_manager();
+            context.put_data(node.node_id,
+                             "out",
+                             "example.arithmetic.sum_request.v1",
+                             "example.arithmetic.SumRequest",
+                             json_payload({{"lhs", 1}, {"rhs", 1}}));
+        }));
+    REQUIRE(registry.register_executor(
+        "ExampleAdder",
+        [](const compiler::PlanNode& node, runtime::RunContext& context) {
+            context.put_data(node.node_id,
+                             "out",
+                             "example.arithmetic.sum_result.v1",
+                             "example.arithmetic.SumResult",
+                             json_payload({{"sum", 2}}));
+        }));
+
+    auto request = arithmetic_request(&registry);
+    request.thread_pool = &pool;
+    request.resource_manager = &resources;
+    Runner runner;
+    const auto result = runner.run(request);
+
+    REQUIRE(result.ok());
+    REQUIRE(observed_pool == &pool);
+    REQUIRE(observed_resources == &resources);
+    pool.shutdown();
 }
 
 TEST_CASE("Runner API: request validation rejects cache roots that are files",

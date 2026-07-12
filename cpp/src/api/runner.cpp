@@ -346,6 +346,10 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     executor.set_control_runtime_options(request.control_options);
 
     runtime::RunContext context(request.run_id, request.workflow_name);
+    if (request.thread_pool != nullptr) context.set_thread_pool(request.thread_pool);
+    if (request.resource_manager != nullptr) {
+        context.set_resource_manager(request.resource_manager);
+    }
     if (request.trace_config.has_value()) {
         context.set_trace_recorder(
             std::make_shared<trace::TraceRecorder>(*request.trace_config));

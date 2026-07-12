@@ -34,6 +34,7 @@ const std::vector<AppControlCommandDescriptor>& application_control_commands() {
         {"build_report", "run", {"snapshot", "report"}, "Build an HTML report from a RunSnapshot.", true, true, false, true},
         {"events_since", "run", {"run_id"}, "Read incremental live events for a run.", true, true, false, true},
         {"run_status", "run", {"run_id"}, "Read current run status.", true, true, false, true},
+        {"resource_status", "run", {}, "Read engine resource ledger and quiescence facts."},
     };
     return commands;
 }

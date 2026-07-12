@@ -8,6 +8,7 @@ from openocean_service.models.ops import (
     OpsConfigResponse,
     OpsHealthResponse,
     OpsRunsResponse,
+    OpsResourcesResponse,
     OpsStateResponse,
     RecentLogsResponse,
     ReconcileRequest,
@@ -37,6 +38,11 @@ def config(service: OpsService = Depends(ops_service)) -> dict:
 @router.get("/state", response_model=OpsStateResponse)
 def state(service: OpsService = Depends(ops_service)) -> dict:
     return service.state_summary()
+
+
+@router.get("/resources", response_model=OpsResourcesResponse)
+def resources(service: OpsService = Depends(ops_service)) -> dict:
+    return service.resource_status()
 
 
 @router.get("/runs", response_model=OpsRunsResponse)

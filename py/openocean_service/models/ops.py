@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from openocean_service.models.common import StatusPayload
+
 
 class OpsCheck(BaseModel):
     name: str
@@ -40,6 +42,28 @@ class OpsStateResponse(BaseModel):
     results: int
     run_artifact_dirs: int
     service_log_bytes: int
+
+
+class ResourceObservationResponse(BaseModel):
+    active_runs: int
+    queued_thread_tasks: int
+    active_thread_tasks: int
+    active_process_workers: int
+    idle_process_workers: int
+    active_process_leases: int
+    shared_allocations: int
+    shared_bytes: int
+    managed_temp_directories: int
+
+
+class OpsResourcesResponse(BaseModel):
+    ok: bool
+    quiescent: bool
+    status: StatusPayload
+    current: ResourceObservationResponse
+    peak: ResourceObservationResponse
+    sample_count: int
+    dropped_count: int
 
 
 class OpsRunSummary(BaseModel):

@@ -112,6 +112,9 @@ public:
 
     // -- 资源 --
     [[nodiscard]] resource::ResourceManager& resource_manager();
+    void set_resource_manager(resource::ResourceManager* manager) noexcept {
+        external_resource_manager_ = manager;
+    }
 
     // -- 诊断/日志 --
     [[nodiscard]] diagnostics::DiagnosticSink& diagnostic_sink();
@@ -243,7 +246,8 @@ private:
     // 基础设施对象
     concurrency::ThreadPool* thread_pool_ = nullptr;  // 外部注入
     memory::ObjectPool<Task> task_pool_;
-    resource::ResourceManager resource_manager_;
+    resource::ResourceManager owned_resource_manager_;
+    resource::ResourceManager* external_resource_manager_ = nullptr;
     diagnostics::DiagnosticSink diagnostic_sink_;
     logging::Logger logger_;
     cache::CacheStore* cache_store_ = nullptr;

@@ -143,6 +143,33 @@ void print_usage(std::ostream& out) {
     };
 }
 
+[[nodiscard]] Json resource_observation_json(
+    const openocean::resource::ResourceObservation& value) {
+    return Json{
+        {"active_runs", value.active_runs},
+        {"queued_thread_tasks", value.queued_thread_tasks},
+        {"active_thread_tasks", value.active_thread_tasks},
+        {"active_process_workers", value.active_process_workers},
+        {"idle_process_workers", value.idle_process_workers},
+        {"active_worker_leases", value.active_worker_leases},
+        {"shared_allocations", value.shared_allocations},
+        {"shared_bytes", value.shared_bytes},
+        {"managed_temp_directories", value.managed_temp_directories},
+    };
+}
+
+[[nodiscard]] Json resource_status_json(
+    const openocean::app::EngineResourceStatus& status) {
+    return Json{
+        {"quiescent", status.quiescence_status.ok()},
+        {"status", status_json(status.quiescence_status)},
+        {"current", resource_observation_json(status.current.observation)},
+        {"peak", resource_observation_json(status.peak)},
+        {"sample_count", status.samples.size()},
+        {"dropped_samples", status.dropped_samples},
+    };
+}
+
 [[nodiscard]] Json run_handle_json(const openocean::app::RunHandle& handle) {
     return Json{
         {"session_id", handle.session_id},
@@ -1013,6 +1040,14 @@ int probe(const ProbeOptions& options) {
         auto out = command_success(name);
         out["result"] = run_status_json(status.value());
         out["run_ok"] = status.value().ok();
+        return out;
+    }
+
+    if (name == "resource_status") {
+        auto out = command_success(name);
+        const auto status = engine.resource_status();
+        const auto resources = resource_status_json(status);
+        for (const auto& [key, value] : resources.items()) out[key] = value;
         return out;
     }
 

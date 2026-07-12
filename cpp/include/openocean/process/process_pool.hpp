@@ -71,6 +71,8 @@ struct ProcessPoolStats {
     std::size_t workers_destroyed = 0;
     std::size_t leases_acquired = 0;
     std::size_t leases_timed_out = 0;
+    std::size_t active_leases = 0;
+    std::size_t peak_active_leases = 0;
     std::size_t protocol_failures = 0;
     std::size_t run_timeouts = 0;
     std::size_t idle_workers = 0;

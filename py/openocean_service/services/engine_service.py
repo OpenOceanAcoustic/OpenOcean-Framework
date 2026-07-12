@@ -92,6 +92,23 @@ class EngineService:
             "app_host_commands": command.get("commands", []),
         }
 
+    def resource_status(self) -> dict:
+        result = self._host_command({"command": "resource_status"})
+        def observation(value: object) -> dict:
+            fields = dict(value) if isinstance(value, dict) else {}
+            fields["active_process_leases"] = int(fields.pop("active_worker_leases", 0))
+            return fields
+
+        return {
+            "ok": True,
+            "quiescent": bool(result.get("quiescent", False)),
+            "status": result.get("status", {}),
+            "current": observation(result.get("current")),
+            "peak": observation(result.get("peak")),
+            "sample_count": int(result.get("sample_count", 0)),
+            "dropped_count": int(result.get("dropped_samples", 0)),
+        }
+
     def list_plugins(self) -> dict:
         result = self.adapter.probe()
         return {

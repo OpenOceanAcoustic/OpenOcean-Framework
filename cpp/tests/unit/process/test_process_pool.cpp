@@ -399,13 +399,19 @@ TEST_CASE("Process pool returns structured lease timeout at worker limit", "[uni
     const auto key = make_key();
     const auto spec = make_spec(root.path);
 
-    auto first = pool.acquire(key, spec);
-    REQUIRE(first.ok());
+    {
+        auto first = pool.acquire(key, spec);
+        REQUIRE(first.ok());
+        REQUIRE(pool.stats().active_leases == 1);
+        REQUIRE(pool.stats().peak_active_leases == 1);
 
-    auto second = pool.acquire(key, spec);
-    REQUIRE(second.is_error());
-    REQUIRE(second.status().code() == ErrorCode::kTimeout);
-    REQUIRE(pool.stats().leases_timed_out == 1);
+        auto second = pool.acquire(key, spec);
+        REQUIRE(second.is_error());
+        REQUIRE(second.status().code() == ErrorCode::kTimeout);
+        REQUIRE(pool.stats().leases_timed_out == 1);
+    }
+    REQUIRE(pool.stats().active_leases == 0);
+    REQUIRE(pool.stats().peak_active_leases == 1);
 }
 
 TEST_CASE("Process pool destroys unsafe workers before reuse", "[unit][process]") {
@@ -583,10 +589,12 @@ TEST_CASE("Process pool shutdown clears idle workers", "[unit][process]") {
     {
         auto lease = pool.acquire(key, spec);
         REQUIRE(lease.ok());
+        REQUIRE(pool.stats().active_leases == 1);
         auto result = lease.value().run(run_request("before-shutdown", {{"lhs", 10}, {"rhs", 20}}));
         REQUIRE(result.ok());
     }
 
+    REQUIRE(pool.stats().active_leases == 0);
     REQUIRE(pool.stats().idle_workers == 1);
     pool.shutdown();
     const auto stats = pool.stats();

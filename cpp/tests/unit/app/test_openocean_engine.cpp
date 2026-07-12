@@ -624,6 +624,15 @@ TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",
     REQUIRE(snapshot.value().nodes.size() == 2);
     REQUIRE(snapshot.value().attributes.at("trace.path") ==
             status.value().trace_path.string());
+    REQUIRE(snapshot.value().attributes.at("resource.final.quiescent") == "true");
+    REQUIRE(snapshot.value().attributes.at("resource.final.active_runs") == "0");
+    REQUIRE(status.value().resources.current.observation.quiescent());
+    REQUIRE(status.value().resources.peak.active_runs >= 1);
+    REQUIRE(status.value().resources.peak.active_thread_tasks >= 1);
+    const auto engine_resources = engine.resource_status();
+    REQUIRE(engine_resources.current.observation.quiescent());
+    REQUIRE(engine_resources.quiescence_status.ok());
+    REQUIRE(engine_resources.peak.active_runs >= 1);
     REQUIRE(read_text(options.report_path).find("Builtin.Sink.SaveJson") != std::string::npos);
 }
 

@@ -2,6 +2,7 @@
 
 #include "openocean/api/runner.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/concurrency/thread_pool.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/blueprint/document.hpp"
@@ -10,6 +11,7 @@
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/runtime/execution_event.hpp"
 #include "openocean/runtime/run_control.hpp"
+#include "openocean/resource/resource_ledger.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -45,6 +47,9 @@ struct EngineConfig {
     std::size_t shared_artifact_budget_bytes = 512U * 1024U * 1024U;
     std::size_t max_concurrent_runs = 1;
     std::size_t event_ring_capacity = 4096;
+    std::size_t process_max_workers = 8;
+    std::size_t thread_pool_workers = 0;
+    std::size_t thread_pool_io_workers = 0;
 };
 
 enum class GraphPatchKind : std::uint8_t {
@@ -213,11 +218,16 @@ struct EngineRunStatus {
     std::size_t event_count = 0;
     std::uint64_t dropped_event_count = 0;
     std::vector<diagnostics::Diagnostic> diagnostics;
+    resource::ResourceLedgerSummary resources;
 
     [[nodiscard]] bool ok() const noexcept {
         return lifecycle == SessionLifecycle::kCompleted &&
                status == api::RunnerStatus::kSucceeded;
     }
+};
+
+struct EngineResourceStatus : resource::ResourceLedgerSummary {
+    Status quiescence_status = Status::Ok();
 };
 
 struct InstalledSample {
@@ -287,6 +297,7 @@ public:
                                        std::string reason = {});
     [[nodiscard]] Status request_cancel(const std::string& run_id);
     [[nodiscard]] Result<EngineRunStatus> run_status(const std::string& run_id) const;
+    [[nodiscard]] EngineResourceStatus resource_status() const;
     [[nodiscard]] Result<EngineEvents> events_since(const std::string& run_id,
                                                     std::uint64_t sequence) const;
     [[nodiscard]] Status build_report(const std::filesystem::path& snapshot_path,

@@ -145,6 +145,39 @@ using Json = nlohmann::ordered_json;
     return write_text_atomic(report_path, builder.render(snapshot.value()), "report_path");
 }
 
+[[nodiscard]] Status append_resource_facts(
+    const fs::path& snapshot_path,
+    const resource::ResourceLedgerSummary& resources) {
+    if (snapshot_path.empty()) return Status::Ok();
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    if (snapshot.is_error()) return snapshot.status();
+    const auto& current = resources.current.observation;
+    snapshot.value().attributes["resource.final.quiescent"] =
+        current.quiescent() ? "true" : "false";
+    snapshot.value().attributes["resource.final.active_runs"] =
+        std::to_string(current.active_runs);
+    snapshot.value().attributes["resource.final.active_thread_tasks"] =
+        std::to_string(current.active_thread_tasks);
+    snapshot.value().attributes["resource.final.active_worker_leases"] =
+        std::to_string(current.active_worker_leases);
+    snapshot.value().attributes["resource.final.shared_allocations"] =
+        std::to_string(current.shared_allocations);
+    snapshot.value().attributes["resource.final.shared_bytes"] =
+        std::to_string(current.shared_bytes);
+    snapshot.value().attributes["resource.final.managed_temp_directories"] =
+        std::to_string(current.managed_temp_directories);
+    snapshot.value().attributes["resource.peak.active_runs"] =
+        std::to_string(resources.peak.active_runs);
+    snapshot.value().attributes["resource.peak.active_thread_tasks"] =
+        std::to_string(resources.peak.active_thread_tasks);
+    snapshot.value().attributes["resource.peak.active_worker_leases"] =
+        std::to_string(resources.peak.active_worker_leases);
+    snapshot.value().attributes["resource.peak.shared_bytes"] =
+        std::to_string(resources.peak.shared_bytes);
+    return writer.write_json(snapshot.value(), snapshot_path);
+}
+
 [[nodiscard]] Result<blueprint::Graph> parse_graph_json(std::string_view graph_json) {
     auto parsed = Json::parse(graph_json, nullptr, false);
     if (!parsed.is_object()) {
@@ -257,14 +290,33 @@ struct ProductCompileCatalog {
     return result;
 }
 
-[[nodiscard]] process::ProcessPoolPolicy process_pool_policy() {
+[[nodiscard]] process::ProcessPoolPolicy process_pool_policy(std::size_t max_workers = 1) {
     process::ProcessPoolPolicy policy;
-    policy.max_workers = 1;
+    policy.max_workers = std::max<std::size_t>(1, max_workers);
     policy.lease_timeout = std::chrono::milliseconds{5000};
     policy.idle_ttl = std::chrono::milliseconds{1000};
     policy.max_requests_per_worker = 1;
     policy.reset_after_run = false;
     return policy;
+}
+
+[[nodiscard]] concurrency::ThreadPoolOptions thread_pool_options(
+    const EngineConfig& config) {
+    concurrency::ThreadPoolOptions options;
+    options.num_workers = config.thread_pool_workers;
+    options.num_io_workers = config.thread_pool_io_workers;
+    options.thread_name_prefix = "oo-engine";
+    options.enable_detailed_stats = true;
+    return options;
+}
+
+[[nodiscard]] artifact::SharedArtifactBudget shared_artifact_budget(
+    const EngineConfig& config) {
+    artifact::SharedArtifactBudget budget;
+    budget.max_total_bytes = config.shared_artifact_budget_bytes;
+    budget.max_run_bytes = config.shared_artifact_budget_bytes;
+    budget.max_node_bytes = config.shared_artifact_budget_bytes;
+    return budget;
 }
 
 [[nodiscard]] bool contains_nul(std::string_view text) noexcept {
@@ -953,6 +1005,18 @@ struct OpenOceanEngine::Impl {
         blueprint::BlueprintDocument document;
     };
 
+    struct RunResourceBundle {
+        explicit RunResourceBundle(const EngineConfig& config)
+            : thread_pool(thread_pool_options(config))
+            , process_pool(process_pool_policy(config.process_max_workers))
+            , shared_artifacts(shared_artifact_budget(config), 1) {}
+
+        concurrency::ThreadPool thread_pool;
+        process::ProcessPoolManager process_pool;
+        artifact::SharedArtifactStore shared_artifacts;
+        resource::ResourceManager temp_resources;
+    };
+
     struct RunRecord {
         EngineRunStatus status;
         std::shared_ptr<runtime::RunControl> control;
@@ -960,6 +1024,7 @@ struct OpenOceanEngine::Impl {
         std::uint64_t next_sequence = 1;
         std::uint64_t dropped_events = 0;
         std::thread worker;
+        std::shared_ptr<RunResourceBundle> resources;
     };
 
     explicit Impl(EngineConfig value)
@@ -995,6 +1060,40 @@ struct OpenOceanEngine::Impl {
     std::unordered_map<std::string, std::shared_ptr<RunRecord>> runs;
     std::vector<std::shared_ptr<artifact::SharedArtifactStore>> resolver_artifact_stores;
     std::size_t active_runs = 0;
+    mutable resource::ResourceLedger resource_ledger;
+
+    [[nodiscard]] resource::ResourceObservation observe_resources_locked() const {
+        resource::ResourceObservation observation;
+        observation.active_runs = active_runs;
+        for (const auto& [_, run] : runs) {
+            if (!run->resources) continue;
+            const auto thread_stats = run->resources->thread_pool.stats();
+            observation.queued_thread_tasks += thread_stats.global_queue_size +
+                                               thread_stats.total_local_queue_size;
+            observation.active_thread_tasks += thread_stats.active_cpu_workers +
+                                               thread_stats.active_io_workers;
+            const auto process_stats = run->resources->process_pool.stats();
+            observation.active_process_workers += process_stats.active_workers;
+            observation.idle_process_workers += process_stats.idle_workers;
+            observation.active_worker_leases += process_stats.active_leases;
+            const auto artifact_stats = run->resources->shared_artifacts.stats();
+            observation.shared_allocations += artifact_stats.active_allocations;
+            observation.shared_bytes += artifact_stats.total_bytes;
+            observation.managed_temp_directories +=
+                run->resources->temp_resources.active_resource_count();
+        }
+        for (const auto& store : resolver_artifact_stores) {
+            if (!store) continue;
+            const auto stats = store->stats();
+            observation.shared_allocations += stats.active_allocations;
+            observation.shared_bytes += stats.total_bytes;
+        }
+        return observation;
+    }
+
+    void sample_resources_locked(std::string label) const {
+        (void)resource_ledger.record(std::move(label), observe_resources_locked());
+    }
 
     [[nodiscard]] SessionSummary make_summary(const SessionState& session) const {
         return session.summary;
@@ -1385,12 +1484,8 @@ struct OpenOceanEngine::Impl {
                 dir_status.message()));
             result.status = api::RunnerStatus::kInvalidRequest;
         } else {
-            artifact::SharedArtifactBudget budget;
-            budget.max_total_bytes = config.shared_artifact_budget_bytes;
-            budget.max_run_bytes = config.shared_artifact_budget_bytes;
-            budget.max_node_bytes = config.shared_artifact_budget_bytes;
-            artifact::SharedArtifactStore artifact_store(budget, 1);
-            process::ProcessPoolManager pool(process_pool_policy());
+            auto& artifact_store = run->resources->shared_artifacts;
+            auto& pool = run->resources->process_pool;
             runtime::NodeExecutorRegistry executors;
 
             auto socket_diagnostics = validate_socket_graph(graph, payloads);
@@ -1448,9 +1543,12 @@ struct OpenOceanEngine::Impl {
                             }
                             request.node_executors = &executors;
                             request.run_control = run->control;
+                            request.thread_pool = &run->resources->thread_pool;
+                            request.resource_manager = &run->resources->temp_resources;
                             request.event_sink = [this, run](const runtime::ExecutionEvent& event) {
                                 std::lock_guard<std::mutex> lock(mutex);
                                 append_event_locked(run, event);
+                                sample_resources_locked("runtime.event");
                             };
 
                             api::Runner runner(std::move(catalog).value().types);
@@ -1459,9 +1557,15 @@ struct OpenOceanEngine::Impl {
                     }
                 }
             }
-            pool.shutdown();
-            artifact_store.shutdown();
         }
+
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            sample_resources_locked("run.draining");
+        }
+        run->resources->process_pool.shutdown();
+        run->resources->shared_artifacts.shutdown();
+        run->resources->thread_pool.shutdown(std::chrono::milliseconds{5000});
 
         const auto lifecycle = lifecycle_from_result(result);
         EngineRunStatus final_status;
@@ -1477,6 +1581,30 @@ struct OpenOceanEngine::Impl {
         final_status.trace_summary = result.trace_summary;
         final_status.diagnostics = result.diagnostics;
 
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (active_runs > 0U) --active_runs;
+            sample_resources_locked("run.finished");
+            final_status.resources = resource_ledger.summary();
+            final_status.event_count = run->events.size();
+            final_status.dropped_event_count = run->dropped_events;
+        }
+
+        Status resource_status = Status::Ok();
+        std::error_code snapshot_ec;
+        if (std::filesystem::is_regular_file(options.snapshot_path, snapshot_ec) &&
+            !snapshot_ec) {
+            resource_status = append_resource_facts(options.snapshot_path,
+                                                    final_status.resources);
+        }
+        if (!resource_status.ok()) {
+            final_status.lifecycle = SessionLifecycle::kFailed;
+            final_status.status = api::RunnerStatus::kSnapshotFailed;
+            final_status.diagnostics.push_back(diagnostics::Diagnostic::error(
+                "OO-APP-ENGINE-RESOURCE-SNAPSHOT-001",
+                resource_status.message()));
+        }
+
         if (options.write_report && result.ok()) {
             auto report_status = write_report_from_snapshot(options.snapshot_path,
                                                             options.report_path);
@@ -1491,8 +1619,6 @@ struct OpenOceanEngine::Impl {
 
         {
             std::lock_guard<std::mutex> lock(mutex);
-            final_status.event_count = run->events.size();
-            final_status.dropped_event_count = run->dropped_events;
             run->status = final_status;
 
             if (auto session_it = sessions.find(session_id); session_it != sessions.end()) {
@@ -1500,7 +1626,6 @@ struct OpenOceanEngine::Impl {
                 session_it->second.summary.active_run_id.clear();
                 session_it->second.summary.last_snapshot_path = final_status.snapshot_path;
             }
-            if (active_runs > 0U) --active_runs;
         }
         return final_status;
     }
@@ -1551,6 +1676,15 @@ struct OpenOceanEngine::Impl {
         }
 
         auto run = std::make_shared<RunRecord>();
+        try {
+            run->resources = std::make_shared<RunResourceBundle>(config);
+        } catch (const std::exception&) {
+            return Result<std::shared_ptr<RunRecord>>::Error(app_status(
+                ErrorCode::kResourceExhausted,
+                "unable to allocate run infrastructure",
+                "run.resources",
+                "Reduce concurrent runs or available worker counts."));
+        }
         run->control = std::make_shared<runtime::RunControl>();
         run->status.session_id = session_id;
         run->status.run_id = options.run_id;
@@ -1564,6 +1698,7 @@ struct OpenOceanEngine::Impl {
         session_it->second.summary.active_run_id = options.run_id;
         runs[options.run_id] = run;
         ++active_runs;
+        sample_resources_locked("run.started");
         return Result<std::shared_ptr<RunRecord>>::Ok(std::move(run));
     }
 };
@@ -2229,6 +2364,19 @@ Result<EngineRunStatus> OpenOceanEngine::run_status(const std::string& run_id) c
             "Query only a run created by the engine."));
     }
     return Result<EngineRunStatus>::Ok(it->second->status);
+}
+
+EngineResourceStatus OpenOceanEngine::resource_status() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->sample_resources_locked("engine.status");
+    const auto summary = impl_->resource_ledger.summary();
+    EngineResourceStatus status;
+    static_cast<resource::ResourceLedgerSummary&>(status) = summary;
+    status.quiescence_status = summary.current.observation.quiescent()
+        ? Status::Ok()
+        : Status::Error(ErrorCode::kResourceExhausted,
+                        "Engine resources are not quiescent");
+    return status;
 }
 
 Result<EngineEvents> OpenOceanEngine::events_since(const std::string& run_id,

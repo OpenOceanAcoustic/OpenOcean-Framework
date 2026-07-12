@@ -974,6 +974,7 @@ void release_worker(const std::shared_ptr<PoolState>& state,
     }
 
     std::lock_guard<std::mutex> lock(state->mutex);
+    if (state->stats.active_leases > 0U) --state->stats.active_leases;
     auto& bucket = state->buckets[key.to_string()];
     if (!return_to_pool || state->shutting_down) {
         worker->kill();
@@ -1239,6 +1240,10 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
                 bucket.idle.pop_front();
                 ++state->stats.workers_reused;
                 ++state->stats.leases_acquired;
+                ++state->stats.active_leases;
+                state->stats.peak_active_leases =
+                    std::max(state->stats.peak_active_leases,
+                             state->stats.active_leases);
                 return Result<WorkerLease>::Ok(
                     WorkerLease(state_, std::move(worker), key, true));
             }
@@ -1278,6 +1283,10 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
         std::lock_guard<std::mutex> lock(state->mutex);
         ++state->stats.workers_started;
         ++state->stats.leases_acquired;
+        ++state->stats.active_leases;
+        state->stats.peak_active_leases =
+            std::max(state->stats.peak_active_leases,
+                     state->stats.active_leases);
     }
     return Result<WorkerLease>::Ok(WorkerLease(state_, std::move(worker), key, false));
 }
