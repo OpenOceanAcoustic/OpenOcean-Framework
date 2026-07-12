@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 
 from openocean_service.models.projects import (
     AssetBindingRequest,
@@ -122,3 +122,40 @@ def diff_assets(project_id: str, request: AssetDiffRequest,
                 service: EngineService = Depends(engine_service)) -> dict:
     return service.project_command({"command": "diff_blueprint_assets", "project_id": project_id,
                                     **request.model_dump()})
+
+
+@router.get("/projects/{project_id}/assets/{asset_id}/function-signature")
+def function_signature(project_id: str, asset_id: str,
+                       service: EngineService = Depends(engine_service)) -> dict:
+    return service.project_command({"command": "inspect_function_signature",
+                                    "project_id": project_id, "asset_id": asset_id})
+
+
+@router.get("/projects/{project_id}/assets/{asset_id}/interface-bindings")
+def interface_bindings(project_id: str, asset_id: str,
+                       service: EngineService = Depends(engine_service)) -> dict:
+    return service.project_command({"command": "list_interface_bindings",
+                                    "project_id": project_id, "asset_id": asset_id})
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/validate")
+def validate_asset(project_id: str, asset_id: str,
+                   service: EngineService = Depends(engine_service)) -> dict:
+    return service.project_command({"command": "validate_blueprint_asset",
+                                    "project_id": project_id, "asset_id": asset_id})
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/run")
+def run_asset(project_id: str, asset_id: str,
+              options: dict = Body(default_factory=dict),
+              service: EngineService = Depends(engine_service)) -> dict:
+    return service.project_command({"command": "run_blueprint_asset",
+                                    "project_id": project_id, "asset_id": asset_id,
+                                    **options})
+
+
+@router.get("/runs/{run_id}/language")
+def language_status(run_id: str,
+                    service: EngineService = Depends(engine_service)) -> dict:
+    return service.project_command({"command": "language_program_status",
+                                    "run_id": run_id})

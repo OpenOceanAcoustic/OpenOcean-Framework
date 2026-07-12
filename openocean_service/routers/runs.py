@@ -8,6 +8,8 @@ from openocean_service.models.runs import (
     ResumeRunRequest,
     RunRequest,
     RunResponse,
+    SimulationEventRequest,
+    SimulationStatusResponse,
 )
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
@@ -40,6 +42,9 @@ def start_run(
         request.run_id,
         request.workflow_name,
         request.write_report,
+        request.external_event_mode,
+        request.external_event_log,
+        request.checkpoint,
     )
     response = _run_response(run)
     response["ok"] = True
@@ -90,3 +95,30 @@ def events_since(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.events_since(run_id, sequence)
+
+
+@router.post("/runs/{run_id}/simulation/events", summary="Submit a bounded external simulation event")
+def submit_simulation_event(
+    run_id: str,
+    request: SimulationEventRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.submit_external_event(run_id, request.model_dump())
+
+
+@router.post("/runs/{run_id}/simulation/close", summary="Close external simulation input")
+def close_simulation_input(
+    run_id: str, service: EngineService = Depends(engine_service)
+) -> dict:
+    return service.close_external_event_input(run_id)
+
+
+@router.get(
+    "/runs/{run_id}/simulation",
+    response_model=SimulationStatusResponse,
+    summary="Read simulation scheduler status",
+)
+def get_simulation_status(
+    run_id: str, service: EngineService = Depends(engine_service)
+) -> dict:
+    return service.simulation_status(run_id)

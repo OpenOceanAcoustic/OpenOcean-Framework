@@ -455,7 +455,11 @@ class EngineService:
         )
         return {"ok": True, **result}
 
-    def start_run(self, session_id: str, run_id: str | None, workflow_name: str, write_report: bool) -> RunRecord:
+    def start_run(
+        self, session_id: str, run_id: str | None, workflow_name: str,
+        write_report: bool, external_event_mode: str = "disabled",
+        external_event_log: str = "", checkpoint: str = "",
+    ) -> RunRecord:
         record = self.store.get_session(session_id)
         if record.active_run_id:
             raise ValueError("session already has an active run")
@@ -469,8 +473,7 @@ class EngineService:
         run.report_path = str(self.config.workspace_root / report_rel) if write_report else ""
         self._sync_graph_or_sample_to_host(record)
         try:
-            self._host_command(
-                {
+            command = {
                     "command": "start_run",
                     "session_id": self._host_session_id(session_id),
                     "run_id": run.run_id,
@@ -479,7 +482,13 @@ class EngineService:
                     "report": report_rel,
                     "write_report": write_report,
                 }
-            )
+            if external_event_mode != "disabled" or external_event_log or checkpoint:
+                command["simulation"] = {
+                    "external_event_mode": external_event_mode,
+                    "external_event_log": external_event_log,
+                    "checkpoint": checkpoint,
+                }
+            self._host_command(command)
         except Exception:
             run.lifecycle = "failed"
             self.store.save_run(run)
@@ -535,6 +544,25 @@ class EngineService:
         self.store.save_session(session)
         self.events.push(run_id, "service.run.cancel_requested", "cancel requested")
         return run
+
+    def submit_external_event(self, run_id: str, event: dict) -> dict:
+        self.store.get_run(run_id)
+        result = self._host_command(
+            {"command": "submit_external_event", "run_id": run_id, **event}
+        )
+        return {"ok": True, "run_id": run_id, **result}
+
+    def close_external_event_input(self, run_id: str) -> dict:
+        self.store.get_run(run_id)
+        result = self._host_command(
+            {"command": "close_external_event_input", "run_id": run_id}
+        )
+        return {"ok": True, "run_id": run_id, **result}
+
+    def simulation_status(self, run_id: str) -> dict:
+        self.store.get_run(run_id)
+        result = self._host_command({"command": "simulation_status", "run_id": run_id})
+        return {"ok": True, "run_id": run_id, **result}
 
     def resume_run(self, run_id: str, new_run_id: str | None, workflow_name: str, write_report: bool) -> RunRecord:
         paused = self._sync_run_status(self.store.get_run(run_id))
