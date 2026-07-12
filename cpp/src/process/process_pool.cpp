@@ -590,6 +590,8 @@ public:
             TerminateProcess(process_handle_.get(), 1U);
             WaitForSingleObject(process_handle_.get(), INFINITE);
         }
+        if (stdout_read_.valid()) (void)CancelIoEx(stdout_read_.get(), nullptr);
+        if (stderr_read_.valid()) (void)CancelIoEx(stderr_read_.get(), nullptr);
         stdin_write_.reset();
         stdout_read_.reset();
         stderr_read_.reset();

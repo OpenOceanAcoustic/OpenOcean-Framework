@@ -241,6 +241,30 @@ oo_apply_compiler_warnings(openocean_apkg_validator)
 oo_set_runtime_output(openocean_apkg_validator "${OO_BUILDER_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_apkg_validator)
 
+if(OPENOCEAN_BUILD_TESTS)
+    execute_process(
+        COMMAND git rev-parse HEAD
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE OO_GIT_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(NOT OO_GIT_COMMIT)
+        set(OO_GIT_COMMIT "unknown")
+    endif()
+    add_executable(openocean_reliability_runner
+        "${OO_ROOT}/tools/openocean_reliability_runner/main.cpp"
+    )
+    target_link_libraries(openocean_reliability_runner PRIVATE openocean_core)
+    target_compile_features(openocean_reliability_runner PRIVATE cxx_std_20)
+    target_compile_definitions(openocean_reliability_runner PRIVATE
+        "OO_GIT_COMMIT=\"${OO_GIT_COMMIT}\""
+    )
+    oo_apply_compiler_warnings(openocean_reliability_runner)
+    oo_set_runtime_output(openocean_reliability_runner "${OO_CORE_BIN_DIR}")
+    oo_copy_mingw_runtime_dlls(openocean_reliability_runner)
+endif()
+
 configure_file("${OO_ROOT}/sdk/README.md"
                "${CMAKE_BINARY_DIR}/openocean_sdk_README.md"
                COPYONLY)
@@ -316,6 +340,16 @@ if(OPENOCEAN_BUILD_TESTS)
     if(TARGET test_process_pool)
         add_dependencies(test_process_pool oo_process_pool_mock_worker)
         target_compile_definitions(test_process_pool PRIVATE
+            "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
+        )
+    endif()
+
+    if(TARGET test_reliability_runner)
+        add_dependencies(test_reliability_runner
+            openocean_reliability_runner
+            oo_process_pool_mock_worker)
+        target_compile_definitions(test_reliability_runner PRIVATE
+            "OO_RELIABILITY_RUNNER_PATH=\"$<TARGET_FILE:openocean_reliability_runner>\""
             "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
         )
     endif()
