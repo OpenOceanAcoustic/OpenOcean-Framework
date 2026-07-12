@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -121,6 +122,14 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
         return;
     }
 
+    if (payload.value("mode", "") == "incomplete_artifact_commit") {
+        auto response = base_response(request);
+        response["kind"] = "run_result";
+        response["payload"] = Json{{"mode", "incomplete_artifact_commit"}};
+        write_response(std::move(response));
+        return;
+    }
+
     std::string error;
     if (!write_shared_memory(shared_name, text, error)) {
         respond_error(request, error);
@@ -131,8 +140,12 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     commit["kind"] = "artifact_commit";
     commit["payload"] = Json{
         {"lease_id", lease_id},
-        {"digest", payload.value("digest", "sha256:mock-shared-artifact")},
-        {"bytes_written", text.size()},
+        {"digest", payload.value("mode", "") == "shared_artifact_digest_mismatch"
+                       ? "openocean-hash256:0000000000000000000000000000000000000000000000000000000000000000"
+                       : payload.value("digest", "sha256:mock-shared-artifact")},
+        {"bytes_written", payload.value("mode", "") == "shared_artifact_bytes_mismatch"
+                              ? text.size() + 1U
+                              : text.size()},
     };
     write_response(std::move(commit));
 
@@ -192,6 +205,14 @@ void handle_run(const Json& request) {
         std::cout.flush();
         return;
     }
+    if (mode == "abrupt_exit") {
+        std::_Exit(17);
+    }
+    if (mode == "stderr_overflow") {
+        std::cerr << std::string(payload.value("bytes", std::size_t{8192}), 'e');
+        std::cerr.flush();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
     if (mode == "mismatch") {
         auto response = base_response(request);
         response["request_id"] = "wrong-request-id";
@@ -213,7 +234,10 @@ void handle_run(const Json& request) {
     if (mode == "health_failure") {
         fail_health = true;
     }
-    if (mode == "shared_artifact") {
+    if (mode == "shared_artifact" ||
+        mode == "shared_artifact_bytes_mismatch" ||
+        mode == "shared_artifact_digest_mismatch" ||
+        mode == "incomplete_artifact_commit") {
         handle_shared_artifact_run(request, payload);
         return;
     }

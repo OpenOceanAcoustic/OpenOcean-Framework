@@ -1,5 +1,7 @@
 #include "openocean/artifact/shared_artifact_store.hpp"
 
+#include "openocean/hashing/hash_builder.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -516,6 +518,26 @@ Status SharedArtifactStore::commit(const SharedArtifactCommitRequest& request) {
                             "shared artifact commit size does not match allocation",
                             "bytes_written",
                             "Commit exactly the allocated byte count for v1.");
+    }
+    constexpr std::string_view kVerifiedDigestPrefix = "openocean-hash256:";
+    if (request.digest.starts_with(kVerifiedDigestPrefix)) {
+        const auto expected = request.digest.substr(kVerifiedDigestPrefix.size());
+        if (expected.size() != hashing::Digest::kSize * 2U) {
+            return shared_error(ErrorCode::kInvalidArgument,
+                                "shared artifact verified digest has invalid length",
+                                "digest",
+                                "Provide openocean-hash256 followed by exactly 64 hex characters.");
+        }
+        auto mapping = map_handle(it->second.handle, it->second.bytes);
+        if (mapping.is_error()) return mapping.status();
+        hashing::HashBuilder hash;
+        hash.update(mapping.value().data(), mapping.value().size());
+        if (hash.finalize().to_hex() != expected) {
+            return shared_error(ErrorCode::kInvalidArgument,
+                                "shared artifact digest does not match mapped bytes",
+                                "digest",
+                                "Recompute the digest after writing the complete artifact.");
+        }
     }
     it->second.committed = true;
     it->second.allocation.descriptor.artifact.digest = request.digest;

@@ -10,6 +10,7 @@
 #include <limits>
 #include <mutex>
 #include <sstream>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -178,6 +179,7 @@ void read_windows_stream(HANDLE handle,
                          std::deque<std::string>& lines,
                          std::string& text,
                          bool& truncated,
+                         bool& closed,
                          std::mutex& mutex,
                          std::condition_variable& cv) {
     std::array<char, 256> buffer{};
@@ -212,6 +214,11 @@ void read_windows_stream(HANDLE handle,
         lines.push_back(std::move(current));
         cv.notify_all();
     }
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        closed = true;
+    }
+    cv.notify_all();
 }
 #else
 void read_posix_stream(int fd,
@@ -220,6 +227,7 @@ void read_posix_stream(int fd,
                        std::deque<std::string>& lines,
                        std::string& text,
                        bool& truncated,
+                       bool& closed,
                        std::mutex& mutex,
                        std::condition_variable& cv) {
     std::array<char, 256> buffer{};
@@ -254,6 +262,11 @@ void read_posix_stream(int fd,
         lines.push_back(std::move(current));
         cv.notify_all();
     }
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        closed = true;
+    }
+    cv.notify_all();
     ::close(fd);
 }
 #endif
@@ -375,6 +388,7 @@ public:
                                      std::ref(stdout_lines_),
                                      std::ref(stdout_unused_text_),
                                      std::ref(stdout_truncated_),
+                                     std::ref(stdout_closed_),
                                      std::ref(io_mutex_),
                                      std::ref(line_cv_));
         stderr_thread_ = std::thread(read_windows_stream,
@@ -384,6 +398,7 @@ public:
                                      std::ref(stderr_unused_lines_),
                                      std::ref(stderr_text_),
                                      std::ref(stderr_truncated_),
+                                     std::ref(stderr_closed_),
                                      std::ref(stderr_mutex_),
                                      std::ref(stderr_cv_));
 #else
@@ -456,6 +471,7 @@ public:
                                      std::ref(stdout_lines_),
                                      std::ref(stdout_unused_text_),
                                      std::ref(stdout_truncated_),
+                                     std::ref(stdout_closed_),
                                      std::ref(io_mutex_),
                                      std::ref(line_cv_));
         stderr_thread_ = std::thread(read_posix_stream,
@@ -465,6 +481,7 @@ public:
                                      std::ref(stderr_unused_lines_),
                                      std::ref(stderr_text_),
                                      std::ref(stderr_truncated_),
+                                     std::ref(stderr_closed_),
                                      std::ref(stderr_mutex_),
                                      std::ref(stderr_cv_));
 #endif
@@ -520,6 +537,15 @@ public:
         result.request_index = request_count_;
         if (!response.ok()) {
             result.status = response.status;
+            result.worker_destroyed = true;
+            return result;
+        }
+        if (stderr_truncated()) {
+            result.status = process_error(ErrorCode::kResourceExhausted,
+                                          "process worker stderr exceeds max_stderr_bytes",
+                                          "max_stderr_bytes",
+                                          "Reduce worker diagnostics or raise the audited stderr limit.");
+            kill();
             result.worker_destroyed = true;
             return result;
         }
@@ -653,6 +679,7 @@ private:
                                         status.message());
             return status;
         }
+        pending_artifact_leases_.insert(allocated.value().lease_id);
 
         Json descriptor = Json::parse(
             artifact::artifact_descriptor_to_json(allocated.value().descriptor),
@@ -699,6 +726,7 @@ private:
                                         status.message());
             return status;
         }
+        pending_artifact_leases_.erase(commit.lease_id);
         auto descriptor = spec_.shared_artifacts->descriptor_for_lease(commit.lease_id);
         Json payload_out;
         if (descriptor.ok()) {
@@ -717,6 +745,10 @@ private:
                                              std::string request_id,
                                              const Json& payload,
                                              std::chrono::milliseconds timeout) {
+        struct PendingCleanup {
+            PersistentProcessWorker* worker;
+            ~PendingCleanup() { worker->release_pending_artifacts(); }
+        } pending_cleanup{this};
         TransactionResult result;
         if (timeout <= std::chrono::milliseconds::zero() || timeout > kMaxTimeout) {
             result.status = process_error(ErrorCode::kInvalidArgument,
@@ -794,6 +826,16 @@ private:
                 continue;
             }
 
+            if (!pending_artifact_leases_.empty()) {
+                result.status = process_error(
+                    ErrorCode::kMissingDependency,
+                    "process worker returned before committing allocated artifacts",
+                    "artifact_commit",
+                    "Commit every framework allocation before returning run_result.");
+                kill();
+                return result;
+            }
+
             if (!response.value("ok", false)) {
                 result.status = process_error(ErrorCode::kPluginError,
                                               response.value("message", "process worker returned ok=false"),
@@ -849,7 +891,7 @@ private:
     [[nodiscard]] Result<std::string> read_line(std::chrono::milliseconds timeout) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
         std::unique_lock<std::mutex> lock(io_mutex_);
-        while (stdout_lines_.empty() && !stdout_truncated_) {
+        while (stdout_lines_.empty() && !stdout_truncated_ && !stdout_closed_) {
             if (line_cv_.wait_until(lock, deadline) == std::cv_status::timeout) {
                 return Result<std::string>::Error(process_error(
                     ErrorCode::kTimeout,
@@ -865,6 +907,13 @@ private:
                 "max_message_bytes",
                 "Emit one compact NDJSON response or use artifacts."));
         }
+        if (stdout_lines_.empty() && stdout_closed_) {
+            return Result<std::string>::Error(process_error(
+                ErrorCode::kRuntimeError,
+                "process worker closed stdout before responding",
+                "stdout",
+                "Inspect worker crash diagnostics and acquire a fresh worker."));
+        }
         auto line = std::move(stdout_lines_.front());
         stdout_lines_.pop_front();
         return Result<std::string>::Ok(std::move(line));
@@ -873,6 +922,20 @@ private:
     [[nodiscard]] std::string stderr_snapshot() const {
         std::lock_guard<std::mutex> lock(stderr_mutex_);
         return stderr_text_;
+    }
+
+    [[nodiscard]] bool stderr_truncated() const {
+        std::lock_guard<std::mutex> lock(stderr_mutex_);
+        return stderr_truncated_;
+    }
+
+    void release_pending_artifacts() noexcept {
+        if (spec_.shared_artifacts != nullptr) {
+            for (const auto& lease_id : pending_artifact_leases_) {
+                (void)spec_.shared_artifacts->release(lease_id);
+            }
+        }
+        pending_artifact_leases_.clear();
     }
 
     ProcessWorkerSpec spec_;
@@ -890,12 +953,15 @@ private:
     std::deque<std::string> stdout_lines_;
     std::string stdout_unused_text_;
     bool stdout_truncated_ = false;
+    bool stdout_closed_ = false;
 
     mutable std::mutex stderr_mutex_;
     std::condition_variable stderr_cv_;
     std::deque<std::string> stderr_unused_lines_;
     std::string stderr_text_;
     bool stderr_truncated_ = false;
+    bool stderr_closed_ = false;
+    std::set<std::string> pending_artifact_leases_;
 
     std::thread stdout_thread_;
     std::thread stderr_thread_;

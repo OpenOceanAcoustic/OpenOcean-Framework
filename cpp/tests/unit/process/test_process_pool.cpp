@@ -606,3 +606,114 @@ TEST_CASE("Process pool shutdown clears idle workers", "[unit][process]") {
     REQUIRE(after_shutdown.is_error());
     REQUIRE(after_shutdown.status().code() == ErrorCode::kCancelled);
 }
+
+TEST_CASE("PBE02 process fault matrix returns to a healthy quiescent pool",
+          "[unit][process][reliability][defensive]") {
+    require_worker_available();
+
+    const auto run_v1_fault = [](const nlohmann::json& fault_payload,
+                                 ErrorCode expected_code,
+                                 std::size_t stderr_limit = 8U * 1024U) {
+        TempRoot root;
+        ProcessPoolPolicy policy;
+        policy.max_workers = 1;
+        policy.lease_timeout = 250ms;
+        policy.reset_after_run = true;
+        ProcessPoolManager pool(policy);
+        auto spec = make_spec(root.path);
+        spec.max_stderr_bytes = stderr_limit;
+        const auto key = make_key();
+        {
+            auto lease = pool.acquire(key, spec);
+            REQUIRE(lease.ok());
+            auto failed = lease.value().run(run_request("fault", fault_payload));
+            REQUIRE_FALSE(failed.ok());
+            CHECK(failed.status.code() == expected_code);
+            CHECK(failed.worker_destroyed);
+        }
+        CHECK(pool.stats().active_leases == 0);
+        {
+            auto lease = pool.acquire(key, spec);
+            REQUIRE(lease.ok());
+            CHECK_FALSE(lease.value().reused());
+            auto healthy = lease.value().run(
+                run_request("healthy", {{"lhs", 20}, {"rhs", 22}}));
+            REQUIRE(healthy.ok());
+            CHECK(nlohmann::json::parse(healthy.payload_json).at("result") == 42);
+        }
+        pool.shutdown();
+        CHECK(pool.stats().active_leases == 0);
+        CHECK(pool.stats().active_workers == 0);
+    };
+
+    SECTION("abrupt worker exit") {
+        run_v1_fault({{"mode", "abrupt_exit"}}, ErrorCode::kRuntimeError);
+    }
+    SECTION("stderr overflow") {
+        run_v1_fault({{"mode", "stderr_overflow"}, {"bytes", 4096}},
+                     ErrorCode::kResourceExhausted,
+                     128);
+    }
+
+    const auto run_v2_fault = [](const nlohmann::json& fault_payload,
+                                 ErrorCode expected_code,
+                                 std::size_t budget_bytes) {
+        TempRoot root;
+        SharedArtifactBudget budget;
+        budget.max_total_bytes = budget_bytes;
+        budget.max_run_bytes = budget_bytes;
+        budget.max_node_bytes = budget_bytes;
+        SharedArtifactStore store(budget, 31);
+        ProcessPoolPolicy policy;
+        policy.max_workers = 1;
+        policy.lease_timeout = 250ms;
+        policy.reset_after_run = true;
+        ProcessPoolManager pool(policy);
+        auto spec = make_v2_spec(root.path, store);
+        const auto key = make_v2_key(31);
+        {
+            auto lease = pool.acquire(key, spec);
+            REQUIRE(lease.ok());
+            auto failed = lease.value().run(run_request("artifact-fault", fault_payload));
+            REQUIRE_FALSE(failed.ok());
+            CHECK(failed.status.code() == expected_code);
+            CHECK(failed.worker_destroyed);
+        }
+        CHECK(pool.stats().active_leases == 0);
+        CHECK(store.stats().active_allocations == 0);
+        {
+            auto lease = pool.acquire(key, spec);
+            REQUIRE(lease.ok());
+            CHECK_FALSE(lease.value().reused());
+            auto healthy = lease.value().run(
+                run_request("healthy-after-artifact", {{"lhs", 19}, {"rhs", 23}}));
+            REQUIRE(healthy.ok());
+            CHECK(nlohmann::json::parse(healthy.payload_json).at("result") == 42);
+        }
+        pool.shutdown();
+        store.shutdown();
+        CHECK(pool.stats().active_leases == 0);
+        CHECK(store.stats().active_allocations == 0);
+    };
+
+    SECTION("incomplete artifact commit") {
+        run_v2_fault({{"mode", "incomplete_artifact_commit"}, {"text", "abc"}},
+                     ErrorCode::kMissingDependency,
+                     1024);
+    }
+    SECTION("artifact byte count mismatch") {
+        run_v2_fault({{"mode", "shared_artifact_bytes_mismatch"}, {"text", "abc"}},
+                     ErrorCode::kInvalidArgument,
+                     1024);
+    }
+    SECTION("artifact digest mismatch") {
+        run_v2_fault({{"mode", "shared_artifact_digest_mismatch"}, {"text", "abc"}},
+                     ErrorCode::kInvalidArgument,
+                     1024);
+    }
+    SECTION("artifact allocation budget exhaustion") {
+        run_v2_fault({{"mode", "shared_artifact"}, {"text", std::string(64, 'x')}},
+                     ErrorCode::kResourceExhausted,
+                     16);
+    }
+}
