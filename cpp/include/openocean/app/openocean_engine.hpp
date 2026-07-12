@@ -1,6 +1,7 @@
 #pragma once
 
 #include "openocean/api/runner.hpp"
+#include "openocean/blueprint/patch.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/concurrency/thread_pool.hpp"
 #include "openocean/base/result.hpp"
@@ -9,11 +10,14 @@
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/plugin/runtime_resolver.hpp"
 #include "openocean/plugin/sdk.hpp"
+#include "openocean/project/blueprint_diff.hpp"
+#include "openocean/project/project_workspace.hpp"
 #include "openocean/runtime/execution_event.hpp"
 #include "openocean/runtime/run_control.hpp"
 #include "openocean/resource/resource_ledger.hpp"
 
 #include <cstdint>
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -50,34 +54,13 @@ struct EngineConfig {
     std::size_t process_max_workers = 8;
     std::size_t thread_pool_workers = 0;
     std::size_t thread_pool_io_workers = 0;
+    std::chrono::milliseconds project_autosave_interval{30000};
+    std::size_t project_autosave_transaction_threshold = 20;
 };
 
-enum class GraphPatchKind : std::uint8_t {
-    kAddNode = 0,
-    kUpdateNode,
-    kRemoveNode,
-    kAddEdge,
-    kRemoveEdge,
-    kSetNodePayloadJson,
-    kSetEdgeFieldBindings,
-    kSetGraphMetadata,
-};
-
-struct GraphPatchOperation {
-    GraphPatchKind kind = GraphPatchKind::kAddNode;
-    blueprint::Node node;
-    blueprint::Edge edge;
-    blueprint::GraphMetadata metadata;
-    std::string node_id;
-    std::string edge_id;
-    std::string payload_json;
-    std::vector<contracts::FieldBinding> field_bindings;
-};
-
-struct GraphPatch {
-    std::optional<std::uint64_t> expected_revision;
-    std::vector<GraphPatchOperation> operations;
-};
+using GraphPatchKind = blueprint::GraphPatchKind;
+using GraphPatchOperation = blueprint::GraphPatchOperation;
+using GraphPatch = blueprint::GraphPatch;
 
 enum class SocketDirection : std::uint8_t {
     kInput = 0,
@@ -226,6 +209,18 @@ struct EngineRunStatus {
     }
 };
 
+struct ProjectSummary {
+    std::string project_id;
+    std::string name;
+    std::filesystem::path root;
+    project::ProjectOpenMode mode = project::ProjectOpenMode::kReadOnly;
+    std::uint64_t journal_sequence = 0;
+    std::size_t active_asset_count = 0;
+    std::size_t transactions_since_autosave = 0;
+    bool autosave_healthy = true;
+    std::string autosave_error;
+};
+
 struct EngineResourceStatus : resource::ResourceLedgerSummary {
     Status quiescence_status = Status::Ok();
 };
@@ -254,6 +249,47 @@ public:
         blueprint::Graph initial_graph = {});
     [[nodiscard]] Status close_session(const std::string& session_id);
     [[nodiscard]] std::vector<SessionSummary> list_sessions() const;
+
+    [[nodiscard]] Result<ProjectSummary> create_project(
+        const std::filesystem::path& root,
+        std::string name);
+    [[nodiscard]] Result<ProjectSummary> open_project(
+        const std::filesystem::path& root,
+        project::ProjectOpenMode mode = project::ProjectOpenMode::kReadWrite);
+    [[nodiscard]] Status close_project(const std::string& project_id);
+    [[nodiscard]] Result<ProjectSummary> project_status(
+        const std::string& project_id) const;
+    [[nodiscard]] Result<std::vector<project::WorkingAssetSummary>>
+    list_blueprint_assets(const std::string& project_id,
+                          bool include_deleted = false) const;
+    [[nodiscard]] Result<project::TransactionResult> apply_blueprint_transaction(
+        const std::string& project_id,
+        project::BlueprintTransaction transaction);
+    [[nodiscard]] Result<project::TransactionResult> undo_project_transaction(
+        const std::string& project_id, std::string author);
+    [[nodiscard]] Result<project::TransactionResult> redo_project_transaction(
+        const std::string& project_id, std::string author);
+    [[nodiscard]] Result<std::vector<project::TransactionRecord>> project_history(
+        const std::string& project_id) const;
+    [[nodiscard]] Status bind_session_to_asset(const std::string& session_id,
+                                               const std::string& project_id,
+                                               const project::AssetId& asset_id);
+    [[nodiscard]] Status save_project_checkpoint(const std::string& project_id);
+    [[nodiscard]] Result<project::RecoveryCandidate> autosave_blueprint_asset(
+        const std::string& project_id, const project::AssetId& asset_id);
+    [[nodiscard]] Result<std::vector<project::RecoveryCandidate>>
+    project_recovery_candidates(const std::string& project_id) const;
+    [[nodiscard]] Result<project::TransactionResult> recover_blueprint_asset(
+        const std::string& project_id, const project::AssetId& candidate_id,
+        std::string author);
+    [[nodiscard]] Status discard_project_recovery_candidate(
+        const std::string& project_id, const project::AssetId& candidate_id);
+    [[nodiscard]] Result<std::size_t> empty_project_trash(
+        const std::string& project_id);
+    [[nodiscard]] Result<project::BlueprintDiff> diff_blueprint_assets(
+        const std::string& project_id,
+        const project::AssetId& before,
+        const project::AssetId& after) const;
 
     [[nodiscard]] Status set_graph_json(const std::string& session_id,
                                         std::string_view graph_json);

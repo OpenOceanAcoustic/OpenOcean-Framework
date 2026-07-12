@@ -32,6 +32,11 @@ class SessionRecord:
     sample_plugin_id: str = ""
     sample_plugin_version: str = ""
     sample_node_id: str = ""
+    project_id: str = ""
+    project_root_locator: str = ""
+    asset_id: str = ""
+    bound_asset_revision: int = 0
+    bound_asset_digest: str = ""
     created_unix: float = 0.0
     updated_unix: float = 0.0
 
@@ -46,6 +51,11 @@ class SessionRecord:
             "sample_plugin_id": self.sample_plugin_id,
             "sample_plugin_version": self.sample_plugin_version,
             "sample_node_id": self.sample_node_id,
+            "project_id": self.project_id,
+            "project_root_locator": self.project_root_locator,
+            "asset_id": self.asset_id,
+            "bound_asset_revision": self.bound_asset_revision,
+            "bound_asset_digest": self.bound_asset_digest,
             "created_unix": self.created_unix,
             "updated_unix": self.updated_unix,
         }
@@ -62,6 +72,11 @@ class SessionRecord:
             sample_plugin_id=data.get("sample_plugin_id", ""),
             sample_plugin_version=data.get("sample_plugin_version", ""),
             sample_node_id=data.get("sample_node_id", ""),
+            project_id=data.get("project_id", ""),
+            project_root_locator=data.get("project_root_locator", ""),
+            asset_id=data.get("asset_id", ""),
+            bound_asset_revision=int(data.get("bound_asset_revision", 0)),
+            bound_asset_digest=data.get("bound_asset_digest", ""),
             created_unix=float(data.get("created_unix", 0.0)),
             updated_unix=float(data.get("updated_unix", 0.0)),
         )

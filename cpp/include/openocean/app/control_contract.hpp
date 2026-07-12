@@ -7,7 +7,7 @@
 namespace openocean::app {
 
 inline constexpr std::string_view kApplicationControlContractVersion =
-    "post-m20-application-control-v1";
+    "pbe1-application-control-v2";
 
 struct AppControlCommandDescriptor {
     std::string name;
@@ -18,6 +18,8 @@ struct AppControlCommandDescriptor {
     bool interactive_safe = true;
     bool mutates_graph = false;
     bool controls_run = false;
+    bool mutates_project = false;
+    bool requires_write_lock = false;
 };
 
 [[nodiscard]] const std::vector<AppControlCommandDescriptor>&

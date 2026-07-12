@@ -198,6 +198,8 @@ void print_usage(std::ostream& out) {
         {"interactive_safe", command.interactive_safe},
         {"mutates_graph", command.mutates_graph},
         {"controls_run", command.controls_run},
+        {"mutates_project", command.mutates_project},
+        {"requires_write_lock", command.requires_write_lock},
     };
 }
 
@@ -686,6 +688,123 @@ int probe(const ProbeOptions& options) {
                        "Add the required command field.");
 }
 
+[[nodiscard]] Json project_summary_json(const openocean::app::ProjectSummary& summary) {
+    return Json{{"project_id", summary.project_id},
+                {"name", summary.name},
+                {"root", summary.root.string()},
+                {"mode", summary.mode == openocean::project::ProjectOpenMode::kReadWrite
+                    ? "read_write" : "read_only"},
+                {"journal_sequence", summary.journal_sequence},
+                {"active_asset_count", summary.active_asset_count},
+                {"transactions_since_autosave", summary.transactions_since_autosave},
+                {"autosave_healthy", summary.autosave_healthy},
+                {"autosave_error", summary.autosave_error}};
+}
+
+[[nodiscard]] Json asset_summary_json(const openocean::project::WorkingAssetSummary& summary) {
+    return Json{{"asset_id", summary.asset_id.value()},
+                {"relative_path", summary.relative_path},
+                {"display_name", summary.display_name},
+                {"revision", summary.revision},
+                {"content_digest", summary.content_digest},
+                {"deleted", summary.deleted}};
+}
+
+[[nodiscard]] Json transaction_result_json(const openocean::project::TransactionResult& result) {
+    Json affected = Json::array();
+    for (const auto& asset_id : result.affected_assets) affected.push_back(asset_id.value());
+    return Json{{"transaction_id", result.transaction_id.value()},
+                {"sequence", result.sequence},
+                {"record_hash", result.record_hash},
+                {"affected_assets", std::move(affected)}};
+}
+
+[[nodiscard]] Json transaction_record_json(const openocean::project::TransactionRecord& record) {
+    Json affected = Json::array();
+    for (const auto& asset_id : record.affected_assets) affected.push_back(asset_id.value());
+    return Json{{"transaction_id", record.transaction_id.value()},
+                {"sequence", record.sequence},
+                {"author", record.author},
+                {"timestamp_utc_ms", record.timestamp_utc_ms},
+                {"relation", static_cast<std::uint32_t>(record.relation)},
+                {"target_transaction_id", record.target_transaction_id.has_value()
+                    ? Json(record.target_transaction_id->value()) : Json(nullptr)},
+                {"previous_hash", record.previous_hash},
+                {"record_hash", record.record_hash},
+                {"affected_assets", std::move(affected)}};
+}
+
+[[nodiscard]] openocean::Result<openocean::project::BlueprintTransaction>
+parse_blueprint_transaction(const Json& command) {
+    if (!command.contains("transaction") || !command["transaction"].is_object()) {
+        return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+            command_field_missing("apply_blueprint_transaction", "transaction"));
+    }
+    const auto& value = command["transaction"];
+    openocean::project::BlueprintTransaction transaction;
+    auto transaction_id = value.value("transaction_id", std::string{});
+    if (transaction_id.empty()) {
+        auto generated = openocean::project::AssetId::generate();
+        if (generated.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(generated.status());
+        transaction.transaction_id = std::move(generated).value();
+    } else {
+        auto parsed = openocean::project::AssetId::parse(transaction_id);
+        if (parsed.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(parsed.status());
+        transaction.transaction_id = std::move(parsed).value();
+    }
+    transaction.author = value.value("author", std::string{"app_host"});
+    if (value.contains("expected_sequence")) {
+        if (!value["expected_sequence"].is_number_unsigned()) {
+            return openocean::Result<openocean::project::BlueprintTransaction>::Error(host_status(
+                openocean::ErrorCode::kTypeMismatch, "expected_sequence must be unsigned",
+                "transaction.expected_sequence", "Use the latest project journal sequence."));
+        }
+        transaction.expected_sequence = value["expected_sequence"].get<std::uint64_t>();
+    }
+    if (!value.contains("commands") || !value["commands"].is_array()) {
+        return openocean::Result<openocean::project::BlueprintTransaction>::Error(host_status(
+            openocean::ErrorCode::kFieldMissing, "transaction commands are required",
+            "transaction.commands", "Provide one or more asset commands."));
+    }
+    for (const auto& item : value["commands"]) {
+        if (!item.is_object()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(host_status(
+            openocean::ErrorCode::kTypeMismatch, "asset command must be an object",
+            "transaction.commands", "Use typed asset command objects."));
+        auto asset_id = openocean::project::AssetId::parse(item.value("asset_id", std::string{}));
+        if (asset_id.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(asset_id.status());
+        openocean::project::AssetCommand asset_command;
+        asset_command.asset_id = std::move(asset_id).value();
+        const auto kind = item.value("kind", std::string{});
+        if (kind == "create" || kind == "replace_document") {
+            asset_command.kind = kind == "create"
+                ? openocean::project::AssetCommandKind::kCreate
+                : openocean::project::AssetCommandKind::kReplaceDocument;
+            if (!item.contains("asset")) return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+                command_field_missing(kind, "asset"));
+            auto asset = openocean::project::BlueprintAsset::from_json(
+                item["asset"].is_string() ? item["asset"].get<std::string>() : item["asset"].dump());
+            if (asset.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(asset.status());
+            asset_command.asset = std::move(asset).value();
+        } else if (kind == "apply_graph_patch") {
+            asset_command.kind = openocean::project::AssetCommandKind::kApplyGraphPatch;
+            auto patch = parse_graph_patch(item);
+            if (patch.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(patch.status());
+            asset_command.patch = std::move(patch).value();
+        } else if (kind == "rename") asset_command.kind = openocean::project::AssetCommandKind::kRename;
+        else if (kind == "delete") asset_command.kind = openocean::project::AssetCommandKind::kDelete;
+        else if (kind == "restore") asset_command.kind = openocean::project::AssetCommandKind::kRestore;
+        else if (kind == "set_metadata") asset_command.kind = openocean::project::AssetCommandKind::kSetMetadata;
+        else return openocean::Result<openocean::project::BlueprintTransaction>::Error(host_status(
+            openocean::ErrorCode::kInvalidArgument, "unknown asset command kind: " + kind,
+            "transaction.commands.kind", "Use a supported project asset command."));
+        if (item.contains("expected_revision")) asset_command.expected_revision = item["expected_revision"].get<std::uint64_t>();
+        asset_command.relative_path = item.value("relative_path", std::string{});
+        asset_command.display_name = item.value("display_name", std::string{});
+        transaction.commands.push_back(std::move(asset_command));
+    }
+    return openocean::Result<openocean::project::BlueprintTransaction>::Ok(std::move(transaction));
+}
+
 [[nodiscard]] std::optional<Json> execute_command(openocean::app::OpenOceanEngine& engine,
                                                   const fs::path& workspace_root,
                                                   const Json& command) {
@@ -752,6 +871,193 @@ int probe(const ProbeOptions& options) {
         out["sessions"] = Json::array();
         for (const auto& session : engine.list_sessions()) {
             out["sessions"].push_back(session_json(session));
+        }
+        return out;
+    }
+
+    if (name == "create_project" || name == "open_project") {
+        const auto project_root = resolve_path(workspace_root, command, "project_root");
+        if (project_root.empty()) return command_failure(name, command_field_missing(name, "project_root"));
+        openocean::Result<openocean::app::ProjectSummary> result = [&] {
+            if (name == "create_project") {
+                const auto project_name = command.value("name", std::string{});
+                if (project_name.empty()) return openocean::Result<openocean::app::ProjectSummary>::Error(
+                    command_field_missing(name, "name"));
+                return engine.create_project(project_root, project_name);
+            }
+            const auto mode = command.value("mode", std::string{"read_write"}) == "read_only"
+                ? openocean::project::ProjectOpenMode::kReadOnly
+                : openocean::project::ProjectOpenMode::kReadWrite;
+            return engine.open_project(project_root, mode);
+        }();
+        if (result.is_error()) return command_failure(name, result.status());
+        auto out = command_success(name);
+        out["project"] = project_summary_json(result.value());
+        return out;
+    }
+
+    if (name == "close_project") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto status = engine.close_project(project_id);
+        return status.ok() ? std::optional<Json>(command_success(name))
+                           : std::optional<Json>(command_failure(name, status));
+    }
+
+    if (name == "project_status") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto status = engine.project_status(project_id);
+        if (status.is_error()) return command_failure(name, status.status());
+        auto out = command_success(name);
+        out["project"] = project_summary_json(status.value());
+        return out;
+    }
+
+    if (name == "list_blueprint_assets") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto assets = engine.list_blueprint_assets(project_id, command.value("include_deleted", false));
+        if (assets.is_error()) return command_failure(name, assets.status());
+        auto out = command_success(name);
+        out["assets"] = Json::array();
+        for (const auto& asset : assets.value()) out["assets"].push_back(asset_summary_json(asset));
+        return out;
+    }
+
+    if (name == "apply_blueprint_transaction") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto transaction = parse_blueprint_transaction(command);
+        if (transaction.is_error()) return command_failure(name, transaction.status());
+        auto result = engine.apply_blueprint_transaction(project_id, std::move(transaction).value());
+        if (result.is_error()) return command_failure(name, result.status());
+        auto out = command_success(name);
+        out["transaction"] = transaction_result_json(result.value());
+        return out;
+    }
+
+    if (name == "undo_project_transaction" || name == "redo_project_transaction") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        const auto author = command.value("author", std::string{"app_host"});
+        auto result = name == "undo_project_transaction"
+            ? engine.undo_project_transaction(project_id, author)
+            : engine.redo_project_transaction(project_id, author);
+        if (result.is_error()) return command_failure(name, result.status());
+        auto out = command_success(name);
+        out["transaction"] = transaction_result_json(result.value());
+        return out;
+    }
+
+    if (name == "project_history") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto history = engine.project_history(project_id);
+        if (history.is_error()) return command_failure(name, history.status());
+        auto out = command_success(name);
+        out["transactions"] = Json::array();
+        for (const auto& record : history.value()) out["transactions"].push_back(transaction_record_json(record));
+        return out;
+    }
+
+    if (name == "bind_session_to_asset") {
+        const auto session_id = command.value("session_id", std::string{});
+        const auto project_id = command.value("project_id", std::string{});
+        auto asset_id = openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
+        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (asset_id.is_error()) return command_failure(name, asset_id.status());
+        auto status = engine.bind_session_to_asset(session_id, project_id, asset_id.value());
+        return status.ok() ? std::optional<Json>(command_success(name))
+                           : std::optional<Json>(command_failure(name, status));
+    }
+
+    if (name == "save_project_checkpoint") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto status = engine.save_project_checkpoint(project_id);
+        return status.ok() ? std::optional<Json>(command_success(name))
+                           : std::optional<Json>(command_failure(name, status));
+    }
+
+    if (name == "autosave_blueprint_asset") {
+        const auto project_id = command.value("project_id", std::string{});
+        auto asset_id = openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (asset_id.is_error()) return command_failure(name, asset_id.status());
+        auto candidate = engine.autosave_blueprint_asset(project_id, asset_id.value());
+        if (candidate.is_error()) return command_failure(name, candidate.status());
+        auto out = command_success(name);
+        out["candidate_id"] = candidate.value().candidate_id.value();
+        out["asset_id"] = candidate.value().asset_id.value();
+        out["sequence"] = candidate.value().sequence;
+        out["transaction_hash"] = candidate.value().transaction_hash;
+        return out;
+    }
+
+    if (name == "project_recovery_candidates") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto candidates = engine.project_recovery_candidates(project_id);
+        if (candidates.is_error()) return command_failure(name, candidates.status());
+        auto out = command_success(name);
+        out["candidates"] = Json::array();
+        for (const auto& candidate : candidates.value()) {
+            out["candidates"].push_back(Json{{"candidate_id", candidate.candidate_id.value()},
+                                              {"asset_id", candidate.asset_id.value()},
+                                              {"sequence", candidate.sequence},
+                                              {"transaction_hash", candidate.transaction_hash}});
+        }
+        return out;
+    }
+
+    if (name == "recover_blueprint_asset" || name == "discard_project_recovery_candidate") {
+        const auto project_id = command.value("project_id", std::string{});
+        auto candidate_id = openocean::project::AssetId::parse(command.value("candidate_id", std::string{}));
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (candidate_id.is_error()) return command_failure(name, candidate_id.status());
+        if (name == "discard_project_recovery_candidate") {
+            auto status = engine.discard_project_recovery_candidate(project_id, candidate_id.value());
+            return status.ok() ? std::optional<Json>(command_success(name))
+                               : std::optional<Json>(command_failure(name, status));
+        }
+        auto result = engine.recover_blueprint_asset(
+            project_id, candidate_id.value(), command.value("author", std::string{"app_host"}));
+        if (result.is_error()) return command_failure(name, result.status());
+        auto out = command_success(name);
+        out["transaction"] = transaction_result_json(result.value());
+        return out;
+    }
+
+    if (name == "empty_project_trash") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto result = engine.empty_project_trash(project_id);
+        if (result.is_error()) return command_failure(name, result.status());
+        auto out = command_success(name);
+        out["purged_count"] = result.value();
+        return out;
+    }
+
+    if (name == "diff_blueprint_assets") {
+        const auto project_id = command.value("project_id", std::string{});
+        auto before = openocean::project::AssetId::parse(command.value("before_asset_id", std::string{}));
+        auto after = openocean::project::AssetId::parse(command.value("after_asset_id", std::string{}));
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (before.is_error()) return command_failure(name, before.status());
+        if (after.is_error()) return command_failure(name, after.status());
+        auto diff = engine.diff_blueprint_assets(project_id, before.value(), after.value());
+        if (diff.is_error()) return command_failure(name, diff.status());
+        auto out = command_success(name);
+        out["entries"] = Json::array();
+        for (const auto& entry : diff.value().entries) {
+            out["entries"].push_back(Json{{"kind", static_cast<std::uint32_t>(entry.kind)},
+                                            {"object_kind", entry.object_kind},
+                                            {"object_id", entry.object_id},
+                                            {"field_path", entry.field_path},
+                                            {"before_digest", entry.before_digest},
+                                            {"after_digest", entry.after_digest}});
         }
         return out;
     }

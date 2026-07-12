@@ -215,21 +215,6 @@ using Json = nlohmann::ordered_json;
     return Result<blueprint::Graph>::Ok(blueprint::Graph::from_json(parsed.dump()));
 }
 
-[[nodiscard]] Result<runtime::RunContext::DataPayload> parse_payload_json(
-    std::string_view payload_json) {
-    auto parsed = Json::parse(payload_json, nullptr, false);
-    if (parsed.is_discarded()) {
-        return Result<runtime::RunContext::DataPayload>::Error(app_status(
-            ErrorCode::kJsonSyntax,
-            "node payload is not valid JSON",
-            "payload_json",
-            "Send a UTF-8 JSON payload or a stable envelope JSON object."));
-    }
-    const auto text = parsed.dump();
-    return Result<runtime::RunContext::DataPayload>::Ok(
-        runtime::RunContext::DataPayload(text.begin(), text.end()));
-}
-
 [[nodiscard]] Json payload_to_json(const runtime::RunContext::DataPayload& payload) {
     const auto text = std::string(payload.begin(), payload.end());
     auto parsed = Json::parse(text, nullptr, false);
@@ -1022,9 +1007,29 @@ SocketSinkKind socket_sink_kind_from_string(std::string_view text) noexcept {
 }
 
 struct OpenOceanEngine::Impl {
+    struct ProjectBinding {
+        std::string project_id;
+        project::AssetId asset_id;
+        std::uint64_t loaded_revision = 0;
+        std::string loaded_digest;
+    };
+
     struct SessionState {
         SessionSummary summary;
         blueprint::BlueprintDocument document;
+        std::optional<ProjectBinding> project_binding;
+        bool transaction_in_progress = false;
+    };
+
+    struct ProjectHandle {
+        explicit ProjectHandle(project::ProjectWorkspace value)
+            : workspace(std::move(value)), last_autosave_at(std::chrono::steady_clock::now()) {}
+        mutable std::mutex mutex;
+        project::ProjectWorkspace workspace;
+        std::chrono::steady_clock::time_point last_autosave_at;
+        std::size_t transactions_since_autosave = 0;
+        bool autosave_healthy = true;
+        std::string autosave_error;
     };
 
     struct RunResourceBundle {
@@ -1062,6 +1067,33 @@ struct OpenOceanEngine::Impl {
         if (config.event_ring_capacity == 0U) config.event_ring_capacity = 1;
     }
 
+    void maybe_autosave_locked(ProjectHandle& handle,
+                               const std::vector<project::AssetId>& affected_assets) {
+        ++handle.transactions_since_autosave;
+        const auto now = std::chrono::steady_clock::now();
+        const bool count_due = config.project_autosave_transaction_threshold != 0U &&
+            handle.transactions_since_autosave >= config.project_autosave_transaction_threshold;
+        const bool time_due = config.project_autosave_interval.count() >= 0 &&
+            now - handle.last_autosave_at >= config.project_autosave_interval;
+        if (!count_due && !time_due) return;
+
+        std::set<project::AssetId> unique_assets(affected_assets.begin(), affected_assets.end());
+        for (const auto& asset_id : unique_assets) {
+            auto active = handle.workspace.load_working_asset(asset_id);
+            if (active.is_error()) continue;
+            auto autosave = handle.workspace.autosave(asset_id);
+            if (autosave.is_error()) {
+                handle.autosave_healthy = false;
+                handle.autosave_error = autosave.status().message();
+                return;
+            }
+        }
+        handle.transactions_since_autosave = 0;
+        handle.last_autosave_at = now;
+        handle.autosave_healthy = true;
+        handle.autosave_error.clear();
+    }
+
     ~Impl() {
         std::vector<std::thread> threads;
         {
@@ -1079,6 +1111,7 @@ struct OpenOceanEngine::Impl {
     EngineConfig config;
     mutable std::mutex mutex;
     std::unordered_map<std::string, SessionState> sessions;
+    std::unordered_map<std::string, std::shared_ptr<ProjectHandle>> projects;
     std::unordered_map<std::string, std::shared_ptr<RunRecord>> runs;
     std::vector<std::shared_ptr<artifact::SharedArtifactStore>> resolver_artifact_stores;
     std::size_t active_runs = 0;
@@ -1284,99 +1317,10 @@ struct OpenOceanEngine::Impl {
                               "Pause, cancel or wait for the active run before editing.");
         }
 
-        if (patch.expected_revision.has_value() &&
-            *patch.expected_revision != session.document.revision) {
-            return app_status(ErrorCode::kInvalidArgument,
-                              "Blueprint patch revision conflicts with the current document",
-                              "patch.expected_revision",
-                              "Reload the Blueprint document and retry against its current revision.");
-        }
-
-        auto candidate = session.document;
-
-        for (const auto& op : patch.operations) {
-            switch (op.kind) {
-                case GraphPatchKind::kAddNode:
-                    if (!candidate.graph.add_node(op.node)) {
-                        return app_status(ErrorCode::kInvalidArgument,
-                                          "failed to add node",
-                                          "patch.operations.node",
-                                          "Use a non-empty unique node id.");
-                    }
-                    break;
-                case GraphPatchKind::kUpdateNode: {
-                    auto* node = candidate.graph.find_node(op.node.id);
-                    if (node == nullptr) {
-                        return app_status(ErrorCode::kPluginNotFound,
-                                          "node does not exist: " + op.node.id,
-                                          "patch.operations.node.id",
-                                          "Add the node before updating it.");
-                    }
-                    *node = op.node;
-                    break;
-                }
-                case GraphPatchKind::kRemoveNode:
-                    if (!candidate.graph.remove_node(op.node_id)) {
-                        return app_status(ErrorCode::kPluginNotFound,
-                                          "node does not exist: " + op.node_id,
-                                          "patch.operations.node_id",
-                                          "Remove only existing nodes.");
-                    }
-                    candidate.node_payloads.erase(op.node_id);
-                    break;
-                case GraphPatchKind::kAddEdge:
-                    if (!candidate.graph.add_edge(op.edge)) {
-                        return app_status(ErrorCode::kInvalidArgument,
-                                          "failed to add edge",
-                                          "patch.operations.edge",
-                                          "Use a non-empty unique edge id.");
-                    }
-                    break;
-                case GraphPatchKind::kRemoveEdge:
-                    if (!candidate.graph.remove_edge(op.edge_id)) {
-                        return app_status(ErrorCode::kPluginNotFound,
-                                          "edge does not exist: " + op.edge_id,
-                                          "patch.operations.edge_id",
-                                          "Remove only existing edges.");
-                    }
-                    break;
-                case GraphPatchKind::kSetNodePayloadJson: {
-                    if (candidate.graph.find_node(op.node_id) == nullptr) {
-                        return app_status(ErrorCode::kPluginNotFound,
-                                          "node does not exist: " + op.node_id,
-                                          "patch.operations.node_id",
-                                          "Set payload only on an existing node.");
-                    }
-                    auto payload = parse_payload_json(op.payload_json);
-                    if (payload.is_error()) return payload.status();
-                    candidate.node_payloads[op.node_id] = payload_to_json(payload.value());
-                    break;
-                }
-                case GraphPatchKind::kSetEdgeFieldBindings: {
-                    auto* edge = const_cast<blueprint::Edge*>(candidate.graph.find_edge(op.edge_id));
-                    if (edge == nullptr) {
-                        return app_status(ErrorCode::kPluginNotFound,
-                                          "edge does not exist: " + op.edge_id,
-                                          "patch.operations.edge_id",
-                                          "Set bindings only on an existing edge.");
-                    }
-                    edge->field_bindings = op.field_bindings;
-                    break;
-                }
-                case GraphPatchKind::kSetGraphMetadata:
-                    candidate.graph.metadata = op.metadata;
-                    break;
-            }
-        }
-
-        auto candidate_status = candidate.validate();
-        if (!candidate_status.ok()) return candidate_status;
-        candidate_status = candidate.refresh_content_digest();
-        if (!candidate_status.ok()) return candidate_status;
-        if (candidate.content_digest == session.document.content_digest) return Status::Ok();
-
-        candidate.revision = session.document.revision + 1U;
-        session.document = std::move(candidate);
+        auto applied = blueprint::apply_patch(session.document, patch);
+        if (applied.is_error()) return applied.status();
+        if (!applied.value().changed) return Status::Ok();
+        session.document = std::move(applied).value().document;
         session.summary.graph_revision = session.document.revision;
         session.summary.graph_id = session.document.graph.id;
         return Status::Ok();
@@ -1801,7 +1745,8 @@ Status OpenOceanEngine::close_session(const std::string& session_id) {
                           "session_id",
                           "Close only existing sessions.");
     }
-    if (running(it->second.summary.lifecycle)) {
+    if (running(it->second.summary.lifecycle) ||
+        it->second.summary.lifecycle == SessionLifecycle::kPaused) {
         return app_status(ErrorCode::kInvalidArgument,
                           "cannot close a running session",
                           "session.lifecycle",
@@ -1821,6 +1766,476 @@ std::vector<SessionSummary> OpenOceanEngine::list_sessions() const {
     return out;
 }
 
+Result<ProjectSummary> OpenOceanEngine::create_project(const fs::path& root,
+                                                       std::string name) {
+    auto store = project::ProjectStore::create(project::ProjectCreateOptions{
+        .root = root, .name = std::move(name), .asset_id_generator = {}});
+    if (store.is_error()) return Result<ProjectSummary>::Error(store.status());
+    auto workspace = project::ProjectWorkspace::open(std::move(store).value());
+    if (workspace.is_error()) return Result<ProjectSummary>::Error(workspace.status());
+    auto handle = std::make_shared<Impl::ProjectHandle>(std::move(workspace).value());
+    const auto project_id = handle->workspace.store().manifest().project_id.value();
+    ProjectSummary summary{
+        .project_id = project_id,
+        .name = handle->workspace.store().manifest().name,
+        .root = handle->workspace.store().root(),
+        .mode = handle->workspace.store().mode(),
+        .journal_sequence = handle->workspace.sequence(),
+        .active_asset_count = handle->workspace.list_working_assets().size(),
+        .transactions_since_autosave = 0,
+        .autosave_healthy = true,
+        .autosave_error = {},
+    };
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->projects.contains(project_id)) return Result<ProjectSummary>::Error(app_status(
+        ErrorCode::kInvalidArgument, "project is already open: " + project_id,
+        "project_id", "Reuse or close the existing project handle."));
+    impl_->projects.emplace(project_id, std::move(handle));
+    return Result<ProjectSummary>::Ok(std::move(summary));
+}
+
+Result<ProjectSummary> OpenOceanEngine::open_project(
+    const fs::path& root, project::ProjectOpenMode mode) {
+    auto store = project::ProjectStore::open(root, mode);
+    if (store.is_error()) return Result<ProjectSummary>::Error(store.status());
+    auto workspace = project::ProjectWorkspace::open(std::move(store).value());
+    if (workspace.is_error()) return Result<ProjectSummary>::Error(workspace.status());
+    auto handle = std::make_shared<Impl::ProjectHandle>(std::move(workspace).value());
+    const auto project_id = handle->workspace.store().manifest().project_id.value();
+    ProjectSummary summary{
+        .project_id = project_id,
+        .name = handle->workspace.store().manifest().name,
+        .root = handle->workspace.store().root(),
+        .mode = handle->workspace.store().mode(),
+        .journal_sequence = handle->workspace.sequence(),
+        .active_asset_count = handle->workspace.list_working_assets().size(),
+        .transactions_since_autosave = 0,
+        .autosave_healthy = true,
+        .autosave_error = {},
+    };
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->projects.contains(project_id)) return Result<ProjectSummary>::Error(app_status(
+        ErrorCode::kInvalidArgument, "project is already open: " + project_id,
+        "project_id", "Reuse or close the existing project handle."));
+    impl_->projects.emplace(project_id, std::move(handle));
+    return Result<ProjectSummary>::Ok(std::move(summary));
+}
+
+Status OpenOceanEngine::close_project(const std::string& project_id) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto found = impl_->projects.find(project_id);
+    if (found == impl_->projects.end()) return app_status(
+        ErrorCode::kFileNotFound, "project is not open: " + project_id,
+        "project_id", "Open the project before closing it.");
+    for (const auto& [unused, session] : impl_->sessions) {
+        (void)unused;
+        if (session.project_binding.has_value() && session.project_binding->project_id == project_id) {
+            return app_status(ErrorCode::kInvalidArgument, "project still has bound sessions",
+                              "project_id", "Close bound sessions before closing the project.");
+        }
+    }
+    impl_->projects.erase(found);
+    return Status::Ok();
+}
+
+Result<ProjectSummary> OpenOceanEngine::project_status(const std::string& project_id) const {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<ProjectSummary>::Error(app_status(
+            ErrorCode::kFileNotFound, "project is not open: " + project_id,
+            "project_id", "Open the project before querying it."));
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return Result<ProjectSummary>::Ok(ProjectSummary{
+        .project_id = project_id,
+        .name = handle->workspace.store().manifest().name,
+        .root = handle->workspace.store().root(),
+        .mode = handle->workspace.store().mode(),
+        .journal_sequence = handle->workspace.sequence(),
+        .active_asset_count = handle->workspace.list_working_assets().size(),
+        .transactions_since_autosave = handle->transactions_since_autosave,
+        .autosave_healthy = handle->autosave_healthy,
+        .autosave_error = handle->autosave_error,
+    });
+}
+
+Result<std::vector<project::WorkingAssetSummary>>
+OpenOceanEngine::list_blueprint_assets(const std::string& project_id,
+                                       bool include_deleted) const {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) {
+            return Result<std::vector<project::WorkingAssetSummary>>::Error(app_status(
+                ErrorCode::kFileNotFound, "project is not open: " + project_id,
+                "project_id", "Open the project before listing assets."));
+        }
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return Result<std::vector<project::WorkingAssetSummary>>::Ok(
+        handle->workspace.list_working_assets(include_deleted));
+}
+
+Result<project::TransactionResult> OpenOceanEngine::apply_blueprint_transaction(
+    const std::string& project_id, project::BlueprintTransaction transaction) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    std::vector<project::AssetId> affected;
+    for (const auto& command : transaction.commands) affected.push_back(command.asset_id);
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<project::TransactionResult>::Error(
+            app_status(ErrorCode::kFileNotFound, "project is not open: " + project_id,
+                       "project_id", "Open the project before applying transactions."));
+        handle = found->second;
+        for (auto& [unused, session] : impl_->sessions) {
+            (void)unused;
+            if (!session.project_binding.has_value() ||
+                session.project_binding->project_id != project_id ||
+                std::find(affected.begin(), affected.end(), session.project_binding->asset_id) == affected.end()) continue;
+            if (running(session.summary.lifecycle) ||
+                session.summary.lifecycle == SessionLifecycle::kPaused ||
+                session.transaction_in_progress) {
+                return Result<project::TransactionResult>::Error(app_status(
+                    ErrorCode::kInvalidArgument, "project asset has active session work",
+                    "session.lifecycle", "Finish or cancel runs before editing the asset."));
+            }
+            session.transaction_in_progress = true;
+        }
+    }
+
+    Result<project::TransactionResult> result = [&] {
+        std::lock_guard<std::mutex> project_lock(handle->mutex);
+        auto applied = handle->workspace.apply(std::move(transaction));
+        if (applied.ok()) impl_->maybe_autosave_locked(*handle, applied.value().affected_assets);
+        return applied;
+    }();
+    std::map<project::AssetId, blueprint::BlueprintDocument> refreshed;
+    if (result.ok()) {
+        std::lock_guard<std::mutex> project_lock(handle->mutex);
+        for (const auto& asset_id : result.value().affected_assets) {
+            auto asset = handle->workspace.load_working_asset(asset_id);
+            if (asset.ok()) refreshed.emplace(asset_id, std::move(asset).value().document);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        for (auto& [unused, session] : impl_->sessions) {
+            (void)unused;
+            if (!session.project_binding.has_value() ||
+                session.project_binding->project_id != project_id) continue;
+            session.transaction_in_progress = false;
+            const auto document = refreshed.find(session.project_binding->asset_id);
+            if (document == refreshed.end()) continue;
+            session.document = document->second;
+            session.summary.graph_id = session.document.graph.id;
+            session.summary.graph_revision = session.document.revision;
+            session.project_binding->loaded_revision = session.document.revision;
+            session.project_binding->loaded_digest = session.document.content_digest;
+        }
+    }
+    return result;
+}
+
+Result<project::TransactionResult> OpenOceanEngine::undo_project_transaction(
+    const std::string& project_id, std::string author) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<project::TransactionResult>::Error(
+            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                       "Open the project before Undo."));
+        for (const auto& [unused, session] : impl_->sessions) {
+            (void)unused;
+            if (session.project_binding.has_value() && session.project_binding->project_id == project_id &&
+                (running(session.summary.lifecycle) || session.summary.lifecycle == SessionLifecycle::kPaused)) {
+                return Result<project::TransactionResult>::Error(app_status(
+                    ErrorCode::kInvalidArgument, "project has active session work",
+                    "session.lifecycle", "Finish or cancel runs before Undo."));
+            }
+        }
+        handle = found->second;
+    }
+    project::TransactionResult output;
+    std::map<project::AssetId, blueprint::BlueprintDocument> refreshed;
+    {
+        std::lock_guard<std::mutex> project_lock(handle->mutex);
+        auto result = handle->workspace.undo(std::move(author));
+        if (result.is_error()) return result;
+        output = result.value();
+        impl_->maybe_autosave_locked(*handle, output.affected_assets);
+        for (const auto& asset_id : output.affected_assets) {
+            auto asset = handle->workspace.load_working_asset(asset_id);
+            if (asset.ok()) refreshed.emplace(asset_id, std::move(asset).value().document);
+        }
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (auto& [unused, session] : impl_->sessions) {
+        (void)unused;
+        if (!session.project_binding.has_value() || session.project_binding->project_id != project_id) continue;
+        const auto value = refreshed.find(session.project_binding->asset_id);
+        if (value == refreshed.end()) continue;
+        session.document = value->second;
+        session.summary.graph_id = session.document.graph.id;
+        session.summary.graph_revision = session.document.revision;
+        session.project_binding->loaded_revision = session.document.revision;
+        session.project_binding->loaded_digest = session.document.content_digest;
+    }
+    return Result<project::TransactionResult>::Ok(std::move(output));
+}
+
+Result<project::TransactionResult> OpenOceanEngine::redo_project_transaction(
+    const std::string& project_id, std::string author) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<project::TransactionResult>::Error(
+            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                       "Open the project before Redo."));
+        for (const auto& [unused, session] : impl_->sessions) {
+            (void)unused;
+            if (session.project_binding.has_value() && session.project_binding->project_id == project_id &&
+                (running(session.summary.lifecycle) || session.summary.lifecycle == SessionLifecycle::kPaused)) {
+                return Result<project::TransactionResult>::Error(app_status(
+                    ErrorCode::kInvalidArgument, "project has active session work",
+                    "session.lifecycle", "Finish or cancel runs before Redo."));
+            }
+        }
+        handle = found->second;
+    }
+    project::TransactionResult output;
+    std::map<project::AssetId, blueprint::BlueprintDocument> refreshed;
+    {
+        std::lock_guard<std::mutex> project_lock(handle->mutex);
+        auto result = handle->workspace.redo(std::move(author));
+        if (result.is_error()) return result;
+        output = result.value();
+        impl_->maybe_autosave_locked(*handle, output.affected_assets);
+        for (const auto& asset_id : output.affected_assets) {
+            auto asset = handle->workspace.load_working_asset(asset_id);
+            if (asset.ok()) refreshed.emplace(asset_id, std::move(asset).value().document);
+        }
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (auto& [unused, session] : impl_->sessions) {
+        (void)unused;
+        if (!session.project_binding.has_value() || session.project_binding->project_id != project_id) continue;
+        const auto value = refreshed.find(session.project_binding->asset_id);
+        if (value == refreshed.end()) continue;
+        session.document = value->second;
+        session.summary.graph_id = session.document.graph.id;
+        session.summary.graph_revision = session.document.revision;
+        session.project_binding->loaded_revision = session.document.revision;
+        session.project_binding->loaded_digest = session.document.content_digest;
+    }
+    return Result<project::TransactionResult>::Ok(std::move(output));
+}
+
+Result<std::vector<project::TransactionRecord>> OpenOceanEngine::project_history(
+    const std::string& project_id) const {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<std::vector<project::TransactionRecord>>::Error(
+            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                       "Open the project before reading history."));
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return Result<std::vector<project::TransactionRecord>>::Ok(handle->workspace.history());
+}
+
+Status OpenOceanEngine::bind_session_to_asset(const std::string& session_id,
+                                              const std::string& project_id,
+                                              const project::AssetId& asset_id) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return app_status(
+            ErrorCode::kFileNotFound, "project is not open", "project_id",
+            "Open the project before binding sessions.");
+        handle = found->second;
+    }
+    blueprint::BlueprintDocument document;
+    {
+        std::lock_guard<std::mutex> project_lock(handle->mutex);
+        auto asset = handle->workspace.load_working_asset(asset_id);
+        if (asset.is_error()) return asset.status();
+        document = std::move(asset).value().document;
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto session = impl_->sessions.find(session_id);
+    if (session == impl_->sessions.end()) return app_status(
+        ErrorCode::kInvalidArgument, "session does not exist", "session_id",
+        "Create a session before binding a project asset.");
+    if (running(session->second.summary.lifecycle) ||
+        session->second.summary.lifecycle == SessionLifecycle::kPaused) {
+        return app_status(ErrorCode::kInvalidArgument, "session has active work",
+                          "session.lifecycle", "Finish or cancel runs before rebinding.");
+    }
+    session->second.document = document;
+    session->second.summary.graph_id = document.graph.id;
+    session->second.summary.graph_revision = document.revision;
+    session->second.project_binding = Impl::ProjectBinding{
+        .project_id = project_id,
+        .asset_id = asset_id,
+        .loaded_revision = document.revision,
+        .loaded_digest = document.content_digest,
+    };
+    return Status::Ok();
+}
+
+Status OpenOceanEngine::save_project_checkpoint(const std::string& project_id) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return app_status(
+            ErrorCode::kFileNotFound, "project is not open", "project_id",
+            "Open the project before saving checkpoints.");
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return handle->workspace.save_checkpoint();
+}
+
+Result<project::RecoveryCandidate> OpenOceanEngine::autosave_blueprint_asset(
+    const std::string& project_id, const project::AssetId& asset_id) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<project::RecoveryCandidate>::Error(
+            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                       "Open the project before autosave."));
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return handle->workspace.autosave(asset_id);
+}
+
+Result<std::vector<project::RecoveryCandidate>>
+OpenOceanEngine::project_recovery_candidates(const std::string& project_id) const {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<std::vector<project::RecoveryCandidate>>::Error(
+            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                       "Open the project before listing recovery candidates."));
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return handle->workspace.recovery_candidates();
+}
+
+Result<project::TransactionResult> OpenOceanEngine::recover_blueprint_asset(
+    const std::string& project_id, const project::AssetId& candidate_id,
+    std::string author) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<project::TransactionResult>::Error(
+            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                       "Open the project before recovery."));
+        handle = found->second;
+    }
+    project::TransactionResult output;
+    std::map<project::AssetId, blueprint::BlueprintDocument> refreshed;
+    {
+        std::lock_guard<std::mutex> project_lock(handle->mutex);
+        auto result = handle->workspace.recover(candidate_id, std::move(author));
+        if (result.is_error()) return result;
+        output = result.value();
+        impl_->maybe_autosave_locked(*handle, output.affected_assets);
+        for (const auto& asset_id : output.affected_assets) {
+            auto asset = handle->workspace.load_working_asset(asset_id);
+            if (asset.ok()) refreshed.emplace(asset_id, std::move(asset).value().document);
+        }
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (auto& [unused, session] : impl_->sessions) {
+        (void)unused;
+        if (!session.project_binding.has_value() ||
+            session.project_binding->project_id != project_id) continue;
+        const auto value = refreshed.find(session.project_binding->asset_id);
+        if (value == refreshed.end()) continue;
+        session.document = value->second;
+        session.summary.graph_id = session.document.graph.id;
+        session.summary.graph_revision = session.document.revision;
+        session.project_binding->loaded_revision = session.document.revision;
+        session.project_binding->loaded_digest = session.document.content_digest;
+    }
+    return Result<project::TransactionResult>::Ok(std::move(output));
+}
+
+Status OpenOceanEngine::discard_project_recovery_candidate(
+    const std::string& project_id, const project::AssetId& candidate_id) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return app_status(
+            ErrorCode::kFileNotFound, "project is not open", "project_id",
+            "Open the project before discarding recovery data.");
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return handle->workspace.discard_recovery_candidate(candidate_id);
+}
+
+Result<std::size_t> OpenOceanEngine::empty_project_trash(
+    const std::string& project_id) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<std::size_t>::Error(app_status(
+            ErrorCode::kFileNotFound, "project is not open", "project_id",
+            "Open the project before emptying its trash."));
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return handle->workspace.empty_trash();
+}
+
+Result<project::BlueprintDiff> OpenOceanEngine::diff_blueprint_assets(
+    const std::string& project_id, const project::AssetId& before,
+    const project::AssetId& after) const {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) return Result<project::BlueprintDiff>::Error(
+            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                       "Open the project before diffing assets."));
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    auto left = handle->workspace.load_working_asset(before);
+    if (left.is_error()) return Result<project::BlueprintDiff>::Error(left.status());
+    auto right = handle->workspace.load_working_asset(after);
+    if (right.is_error()) return Result<project::BlueprintDiff>::Error(right.status());
+    const auto summaries = handle->workspace.list_working_assets();
+    const auto path_for = [&](const project::AssetId& asset_id) {
+        const auto found = std::find_if(summaries.begin(), summaries.end(),
+            [&](const auto& summary) { return summary.asset_id == asset_id; });
+        return found == summaries.end() ? std::string{} : found->relative_path;
+    };
+    return project::diff_blueprint_assets(left.value(), path_for(before),
+                                          right.value(), path_for(after));
+}
+
 Status OpenOceanEngine::set_graph_json(const std::string& session_id,
                                        std::string_view graph_json) {
     auto graph = parse_graph_json(graph_json);
@@ -1834,11 +2249,18 @@ Status OpenOceanEngine::set_graph_json(const std::string& session_id,
                           "session_id",
                           "Create a session before setting its graph.");
     }
-    if (running(it->second.summary.lifecycle)) {
+    if (running(it->second.summary.lifecycle) ||
+        it->second.summary.lifecycle == SessionLifecycle::kPaused) {
         return app_status(ErrorCode::kInvalidArgument,
                           "cannot modify graph while the session is running",
                           "session.lifecycle",
                           "Pause, cancel or wait for the active run before editing.");
+    }
+    if (it->second.project_binding.has_value()) {
+        return app_status(ErrorCode::kInvalidArgument,
+                          "project-bound session graph must be changed by transaction",
+                          "session.project_binding",
+                          "Use apply_graph_patch so the change enters the project journal.");
     }
     auto candidate = it->second.document;
     candidate.graph = std::move(graph).value();
@@ -1883,11 +2305,18 @@ Status OpenOceanEngine::set_blueprint_document_json(
                           "session_id",
                           "Create a session before setting its Blueprint document.");
     }
-    if (running(it->second.summary.lifecycle)) {
+    if (running(it->second.summary.lifecycle) ||
+        it->second.summary.lifecycle == SessionLifecycle::kPaused) {
         return app_status(ErrorCode::kInvalidArgument,
                           "cannot modify Blueprint document while the session is running",
                           "session.lifecycle",
                           "Pause, cancel or wait for the active run before editing.");
+    }
+    if (it->second.project_binding.has_value()) {
+        return app_status(ErrorCode::kInvalidArgument,
+                          "project-bound document cannot be replaced outside a transaction",
+                          "session.project_binding",
+                          "Use a replace_document project transaction.");
     }
     it->second.document = std::move(document).value();
     it->second.summary.graph_id = it->second.document.graph.id;
@@ -1911,15 +2340,32 @@ Result<std::string> OpenOceanEngine::export_blueprint_document_json(
 
 Status OpenOceanEngine::apply_graph_patch(const std::string& session_id,
                                           const GraphPatch& patch) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    auto it = impl_->sessions.find(session_id);
-    if (it == impl_->sessions.end()) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "session does not exist: " + session_id,
-                          "session_id",
-                          "Create a session before patching its graph.");
+    std::optional<Impl::ProjectBinding> binding;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        auto it = impl_->sessions.find(session_id);
+        if (it == impl_->sessions.end()) {
+            return app_status(ErrorCode::kInvalidArgument,
+                              "session does not exist: " + session_id,
+                              "session_id",
+                              "Create a session before patching its graph.");
+        }
+        binding = it->second.project_binding;
+        if (!binding.has_value()) return impl_->apply_patch_locked(it->second, patch);
     }
-    return impl_->apply_patch_locked(it->second, patch);
+    auto transaction_id = project::AssetId::generate();
+    if (transaction_id.is_error()) return transaction_id.status();
+    project::BlueprintTransaction transaction;
+    transaction.transaction_id = std::move(transaction_id).value();
+    transaction.author = "engine:" + session_id;
+    project::AssetCommand command;
+    command.kind = project::AssetCommandKind::kApplyGraphPatch;
+    command.asset_id = binding->asset_id;
+    command.expected_revision = binding->loaded_revision;
+    command.patch = patch;
+    transaction.commands.push_back(std::move(command));
+    auto applied = apply_blueprint_transaction(binding->project_id, std::move(transaction));
+    return applied.ok() ? Status::Ok() : applied.status();
 }
 
 api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id) const {
@@ -1982,7 +2428,7 @@ Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
     auto templates = impl_->list_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
 
-    std::lock_guard<std::mutex> lock(impl_->mutex);
+    std::unique_lock<std::mutex> lock(impl_->mutex);
     auto session_it = impl_->sessions.find(request.session_id);
     if (session_it == impl_->sessions.end()) {
         return Result<GraphMutationResult>::Error(app_status(
@@ -2091,8 +2537,20 @@ Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
     add_edge.edge = std::move(edge);
     patch.operations.push_back(std::move(add_edge));
 
-    auto status = impl_->apply_patch_locked(session_it->second, patch);
-    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    if (session_it->second.project_binding.has_value()) {
+        patch.expected_revision = session_it->second.document.revision;
+        lock.unlock();
+        auto status = apply_graph_patch(request.session_id, patch);
+        if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+        lock.lock();
+        session_it = impl_->sessions.find(request.session_id);
+        if (session_it == impl_->sessions.end()) return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "session closed during socket mutation",
+                       "session_id", "Retry against an active session."));
+    } else {
+        auto status = impl_->apply_patch_locked(session_it->second, patch);
+        if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    }
 
     GraphMutationResult result;
     result.session = impl_->make_summary(session_it->second);
@@ -2130,7 +2588,7 @@ Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
     auto templates = impl_->list_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
 
-    std::lock_guard<std::mutex> lock(impl_->mutex);
+    std::unique_lock<std::mutex> lock(impl_->mutex);
     auto session_it = impl_->sessions.find(request.session_id);
     if (session_it == impl_->sessions.end()) {
         return Result<GraphMutationResult>::Error(app_status(
@@ -2216,8 +2674,20 @@ Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
     add_edge.edge = std::move(edge);
     patch.operations.push_back(std::move(add_edge));
 
-    auto status = impl_->apply_patch_locked(session_it->second, patch);
-    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    if (session_it->second.project_binding.has_value()) {
+        patch.expected_revision = session_it->second.document.revision;
+        lock.unlock();
+        auto status = apply_graph_patch(request.session_id, patch);
+        if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+        lock.lock();
+        session_it = impl_->sessions.find(request.session_id);
+        if (session_it == impl_->sessions.end()) return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "session closed during socket mutation",
+                       "session_id", "Retry against an active session."));
+    } else {
+        auto status = impl_->apply_patch_locked(session_it->second, patch);
+        if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    }
 
     GraphMutationResult result;
     result.session = impl_->make_summary(session_it->second);
@@ -2409,7 +2879,7 @@ Result<EngineRunStatus> OpenOceanEngine::run_status(const std::string& run_id) c
 }
 
 EngineResourceStatus OpenOceanEngine::resource_status() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
+    std::unique_lock<std::mutex> lock(impl_->mutex);
     impl_->sample_resources_locked("engine.status");
     const auto summary = impl_->resource_ledger.summary();
     EngineResourceStatus status;

@@ -1,4 +1,5 @@
 #include "openocean/plugin/sdk.hpp"
+#include "openocean/project/models.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -179,6 +180,79 @@ TEST_CASE("openocean_app_host probe reports empty and installed plugin stores",
     REQUIRE(output.at("package_count") == 1);
     REQUIRE(output.at("packages").at(0).at("plugin_id") ==
             "openocean.acoustic.bellhop2d");
+}
+
+TEST_CASE("openocean_app_host scenario drives durable project asset transactions",
+          "[unit][app][host][project]") {
+    TempRoot temp;
+    const auto workspace = temp.path / "workspace";
+    const auto project_root = workspace / "projects/demo";
+    const auto create_scenario = temp.path / "create_project.json";
+    const auto create_result = temp.path / "create_project_result.json";
+    write_text(create_scenario, nlohmann::json{{"commands", nlohmann::json::array({
+        nlohmann::json{{"command", "create_project"},
+                       {"project_root", project_root.string()}, {"name", "demo"}},
+    })}}.dump());
+    REQUIRE(invoke_app_host({"scenario", create_scenario.string(),
+                             "--workspace", workspace.string(),
+                             "--out", create_result.string()},
+                            temp.path / "create.stdout", temp.path / "create.stderr") == 0);
+    const auto created = parse_json_file(create_result);
+    const auto project_id = created.at("commands").at(0).at("project").at("project_id")
+                                .get<std::string>();
+
+    auto asset_id = project::AssetId::parse(
+        "22222222-2222-4222-8222-222222222222").value();
+    blueprint::Graph graph;
+    graph.id = "host.project.graph";
+    blueprint::Node node;
+    node.id = "value";
+    node.manifest_node_id = "Builtin.Value.Number";
+    REQUIRE(graph.add_node(std::move(node)));
+    project::BlueprintAsset asset;
+    asset.asset_id = asset_id;
+    asset.display_name = "Main";
+    asset.document = blueprint::BlueprintDocument::from_graph(std::move(graph)).value();
+
+    const auto scenario_path = temp.path / "project_scenario.json";
+    const auto result_path = temp.path / "project_result.json";
+    write_text(scenario_path, nlohmann::json{{"commands", nlohmann::json::array({
+        nlohmann::json{{"command", "open_project"},
+                       {"project_root", project_root.string()}},
+        nlohmann::json{{"command", "create_session"}, {"session_id", "project.session"}},
+        nlohmann::json{{"command", "apply_blueprint_transaction"},
+                       {"project_id", project_id},
+                       {"transaction", nlohmann::json{
+                           {"transaction_id", "33333333-3333-4333-8333-333333333333"},
+                           {"author", "test"}, {"expected_sequence", 0},
+                           {"commands", nlohmann::json::array({nlohmann::json{
+                               {"kind", "create"}, {"asset_id", asset_id.value()},
+                               {"relative_path", "Assets/Blueprints/main.oobp.json"},
+                               {"asset", nlohmann::json::parse(asset.to_json())},
+                           }})},
+                       }}},
+        nlohmann::json{{"command", "bind_session_to_asset"},
+                       {"session_id", "project.session"}, {"project_id", project_id},
+                       {"asset_id", asset_id.value()}},
+        nlohmann::json{{"command", "apply_graph_patch"},
+                       {"session_id", "project.session"}, {"expected_revision", 0},
+                       {"operations", nlohmann::json::array({nlohmann::json{
+                           {"kind", "set_node_payload_json"}, {"node_id", "value"},
+                           {"payload_json", nlohmann::json{{"value", 9}}},
+                       }})}},
+        nlohmann::json{{"command", "project_history"}, {"project_id", project_id}},
+        nlohmann::json{{"command", "save_project_checkpoint"}, {"project_id", project_id}},
+        nlohmann::json{{"command", "empty_project_trash"}, {"project_id", project_id}},
+    })}}.dump());
+    REQUIRE(invoke_app_host({"scenario", scenario_path.string(),
+                             "--workspace", workspace.string(),
+                             "--out", result_path.string()},
+                            temp.path / "project.stdout", temp.path / "project.stderr") == 0);
+    const auto result = parse_json_file(result_path);
+    REQUIRE(result.at("ok").get<bool>());
+    REQUIRE(result.at("commands").at(5).at("transactions").size() == 2);
+    REQUIRE(result.at("commands").at(7).at("purged_count") == 0);
+    REQUIRE(std::filesystem::exists(project_root / "Assets/Blueprints/main.oobp.json"));
 }
 
 TEST_CASE("openocean_app_host persists BlueprintDocument payload across sessions",
@@ -384,7 +458,7 @@ TEST_CASE("openocean_app_host exposes the application control command contract",
     const auto result = parse_json_file(result_path);
     REQUIRE(result.at("ok").get<bool>());
     const auto command = result.at("commands").at(0);
-    REQUIRE(command.at("contract_version") == "post-m20-application-control-v1");
+    REQUIRE(command.at("contract_version") == "pbe1-application-control-v2");
     REQUIRE(command.at("command_count").get<std::size_t>() >= 20U);
 
     const auto commands_text = command.at("commands").dump();
