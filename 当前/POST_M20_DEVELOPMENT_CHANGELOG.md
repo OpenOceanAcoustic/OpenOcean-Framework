@@ -1,5 +1,9 @@
 # Post-M20 Development Changelog
 
+- 2026-07-12: PBE-06 Blueprint Debugger v1 implemented with Engine-owned
+  run-scoped sessions, safe node/event/callable boundaries, stepping, bounded
+  watches, call stacks and AppHost/FastAPI controls. Certification pending.
+
 Date policy introduced: 2026-06-27
 
 本文是 M20 后基础设施切片的统一入口。M00-M20 已作为通用蓝图式仿真框架闭环收口；M20 后不再继续用散落的里程碑执行计划目录承载 SDK、ProcessPool、Pause/Resume 等横向能力，而是按日期追加开发更改日志。
