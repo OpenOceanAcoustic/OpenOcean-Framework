@@ -21,6 +21,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include <filesystem>
 
 namespace openocean {
 namespace resource {
@@ -72,6 +73,9 @@ public:
 
     /// @brief 当前活跃的托管资源数。
     [[nodiscard]] std::size_t active_resource_count() const noexcept;
+
+    /// @brief Return a locked value snapshot of all currently managed directories.
+    [[nodiscard]] std::vector<std::filesystem::path> managed_temp_directories() const;
 
     /// @brief 释放所有标记为可清理的临时资源。
     void cleanup();

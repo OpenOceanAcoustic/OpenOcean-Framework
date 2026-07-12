@@ -636,6 +636,48 @@ TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",
     REQUIRE(read_text(options.report_path).find("Builtin.Sink.SaveJson") != std::string::npos);
 }
 
+TEST_CASE("OpenOceanEngine materializes bounded failure artifacts before cleanup",
+          "[unit][app][resource][defensive]") {
+    TempRoot temp;
+    const auto config = engine_config(temp);
+    app::OpenOceanEngine engine(config);
+    REQUIRE(engine.create_session("failure.artifact.session", builtin_control_sink_graph()).ok());
+
+    app::GraphPatch payloads;
+    app::GraphPatchOperation control;
+    control.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    control.node_id = "freq_control";
+    control.payload_json = R"({"value":50.0})";
+    payloads.operations.push_back(std::move(control));
+    app::GraphPatchOperation sink;
+    sink.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    sink.node_id = "save_json";
+    sink.payload_json = R"({"path":"occupied.json"})";
+    payloads.operations.push_back(std::move(sink));
+    REQUIRE(engine.apply_graph_patch("failure.artifact.session", payloads).ok());
+
+    const std::string run_id = "failure-artifact-run";
+    const auto occupied = config.workspace_root / "artifacts" / run_id / "occupied.json";
+    write_text(occupied, "do not overwrite");
+    app::RunOptions options;
+    options.run_id = run_id;
+    options.snapshot_path = config.snapshot_root / (run_id + ".json");
+
+    auto result = engine.run_blocking("failure.artifact.session", options);
+
+    REQUIRE(result.ok());
+    CHECK(result.value().lifecycle == app::SessionLifecycle::kFailed);
+    const auto failure_root = config.snapshot_root / (run_id + ".failure_artifacts");
+    CHECK(std::filesystem::is_regular_file(failure_root / "manifest.json"));
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(options.snapshot_path);
+    REQUIRE(snapshot.ok());
+    CHECK(snapshot.value().attributes.at("failure_artifacts.manifest") ==
+          (failure_root / "manifest.json").generic_string());
+    CHECK(snapshot.value().attributes.at("failure_artifacts.copied_files") == "0");
+    CHECK(result.value().resources.current.observation.quiescent());
+}
+
 TEST_CASE("OpenOceanEngine reports defensive errors for missing runtime state",
           "[unit][app][facade][defensive]") {
     TempRoot temp;

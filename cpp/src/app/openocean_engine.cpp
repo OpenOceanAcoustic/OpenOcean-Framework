@@ -6,6 +6,7 @@
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
+#include "openocean/resource/failure_artifact_materializer.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -175,6 +176,27 @@ using Json = nlohmann::ordered_json;
         std::to_string(resources.peak.active_worker_leases);
     snapshot.value().attributes["resource.peak.shared_bytes"] =
         std::to_string(resources.peak.shared_bytes);
+    return writer.write_json(snapshot.value(), snapshot_path);
+}
+
+[[nodiscard]] Status append_failure_artifact_facts(
+    const fs::path& snapshot_path,
+    const resource::FailureArtifactReport& report) {
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(snapshot_path);
+    if (snapshot.is_error()) return snapshot.status();
+    snapshot.value().attributes["failure_artifacts.root"] =
+        report.artifact_root.generic_string();
+    snapshot.value().attributes["failure_artifacts.manifest"] =
+        report.manifest_path.generic_string();
+    snapshot.value().attributes["failure_artifacts.copied_files"] =
+        std::to_string(report.copied_files);
+    snapshot.value().attributes["failure_artifacts.skipped_files"] =
+        std::to_string(report.skipped_files);
+    snapshot.value().attributes["failure_artifacts.error_files"] =
+        std::to_string(report.error_files);
+    snapshot.value().attributes["failure_artifacts.copied_bytes"] =
+        std::to_string(report.copied_bytes);
     return writer.write_json(snapshot.value(), snapshot_path);
 }
 
@@ -1559,6 +1581,23 @@ struct OpenOceanEngine::Impl {
             }
         }
 
+        const auto lifecycle = lifecycle_from_result(result);
+        std::optional<resource::FailureArtifactReport> failure_artifacts;
+        if (lifecycle == SessionLifecycle::kFailed) {
+            auto materialized = resource::finalize_failure_resources(
+                run->resources->temp_resources,
+                config.snapshot_root / (run_id + ".failure_artifacts"));
+            if (materialized.ok()) {
+                failure_artifacts = std::move(materialized).value();
+            } else {
+                result.diagnostics.push_back(diagnostics::Diagnostic::error(
+                    "OO-APP-ENGINE-FAILURE-ARTIFACT-001",
+                    materialized.status().message()));
+            }
+        } else {
+            run->resources->temp_resources.force_release_all();
+        }
+
         {
             std::lock_guard<std::mutex> lock(mutex);
             sample_resources_locked("run.draining");
@@ -1567,7 +1606,6 @@ struct OpenOceanEngine::Impl {
         run->resources->shared_artifacts.shutdown();
         run->resources->thread_pool.shutdown(std::chrono::milliseconds{5000});
 
-        const auto lifecycle = lifecycle_from_result(result);
         EngineRunStatus final_status;
         final_status.session_id = session_id;
         final_status.run_id = run_id;
@@ -1596,6 +1634,10 @@ struct OpenOceanEngine::Impl {
             !snapshot_ec) {
             resource_status = append_resource_facts(options.snapshot_path,
                                                     final_status.resources);
+            if (resource_status.ok() && failure_artifacts.has_value()) {
+                resource_status = append_failure_artifact_facts(
+                    options.snapshot_path, *failure_artifacts);
+            }
         }
         if (!resource_status.ok()) {
             final_status.lifecycle = SessionLifecycle::kFailed;

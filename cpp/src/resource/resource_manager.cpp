@@ -94,6 +94,14 @@ std::size_t ResourceManager::active_resource_count() const noexcept {
     return temp_dirs_.size();
 }
 
+std::vector<std::filesystem::path> ResourceManager::managed_temp_directories() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::filesystem::path> paths;
+    paths.reserve(temp_dirs_.size());
+    for (const auto& dir : temp_dirs_) paths.emplace_back(dir.path);
+    return paths;
+}
+
 void ResourceManager::cleanup() {
     std::lock_guard<std::mutex> lock(mutex_);
 
