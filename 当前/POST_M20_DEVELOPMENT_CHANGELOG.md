@@ -48,6 +48,7 @@ Post-M20 changelog 覆盖：
 | Date | Entry | Status | Commit / Fact |
 | --- | --- | --- | --- |
 | 2026-07-12 | [PBE-01 Trace Foundation](后M20开发日志/2026-07-12_PBE1_Trace_Foundation.md) | Verified for phase scope | Versioned `.ootrace`, bounded channels, Runner/Snapshot integration, 95.68% trace lines, 1.963% standard overhead |
+| 2026-07-12 | [PBE-05 Blueprint Language v1](后M20开发日志/2026-07-12_PBE1_PBE05_Blueprint_Language.md) | Implementing | Typed function assets, ExecutionPlan v3, CallFrame, transactional state and static interface dispatch |
 | 2026-06-27 | [SDK Toolchain v1](后M20开发日志/2026-06-27_SDK_Toolchain_v1.md) | 已提交并推送 | code `8206e12`, docs `3ea9ea0` |
 | 2026-06-27 | [ProcessPool v1](后M20开发日志/2026-06-27_ProcessPool_v1.md) | 已提交并推送 | code `f3fbf4f`, docs `6c5efbd` |
 | 2026-06-27 | [ProtocolWorkerRuntime Integration](后M20开发日志/2026-06-27_ProtocolWorkerRuntime_Integration.md) | 已提交，待推送 | code `bec79dd`, docs `512e6bf` |
@@ -116,6 +117,7 @@ M20 closed framework gate
 | 2026-07-12 | [PBE-1 Production Blueprint Engine](后M20开发日志/2026-07-12_PBE1_Production_Blueprint_Engine.md) | Implementing | Production-closure umbrella over M00-M20; PBE-00 governance and fresh isolated baseline are the entry gate |
 | 2026-07-12 | [PBE-02 Reliability Gate](后M20开发日志/2026-07-12_PBE1_Reliability_Gate.md) | Implementation verified; certification pending | Exact resource ledger, bounded failure evidence, process fault matrix, auditable soak runner; 60 s smoke passed, 1 h/8 h pending |
 | 2026-07-12 | [PBE-03 Asset and Transaction Gate](后M20开发日志/2026-07-12_PBE1_PBE03_Asset_Transaction.md) | Implementation verified; coverage pending | Stable project assets, durable transactions, persistent Undo/Redo, autosave, recovery, irreversible trash purge and asset-level semantic diff; Debug 87/87, Python 21 passed/1 skipped, UI build passed |
+| 2026-07-12 | [PBE-04 Hybrid Simulation Scheduler](后M20开发日志/2026-07-12_PBE1_PBE04_Hybrid_Scheduler.md) | Functional gates passed; certification pending | Document/Plan v2, deterministic events, fixed-step domains, durable external events, stateful checkpoint/replay, Runner/Engine integration and worker v4; LCOV/sanitizer/100-run certification deferred |
 
 ## 2026-07-03 Addendum
 

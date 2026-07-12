@@ -27,8 +27,8 @@ ctest --preset gcc-ubsan --output-on-failure
 | PBE-01 | [trace round-trip, corruption rejection, bounded buffers, process/scheduler channels, 1.963% overhead, 95.68% source lines](../../后M20开发日志/2026-07-12_PBE1_Trace_Foundation.md) | Verified; sanitizer/branch release gates recorded |
 | PBE-02 | crash/hang/protocol/resource fault matrix, one-hour and eight-hour soak reports | Implementation gate passed; 60 s certified smoke passed; 1 h/8 h and sanitizer certification pending |
 | PBE-03 | atomic transaction, stale revision, undo/redo, crash recovery, semantic diff, reference-safe rename | Pending |
-| PBE-04 | event ordering, fixed-step domains, external-event replay, pause/resume/checkpoint, 100-run determinism | Pending |
-| PBE-05 | function graph, nested call, interface dispatch, explicit state, scope and recursion rejection | Pending |
+| PBE-04 | event ordering, fixed-step domains, external-event replay, pause/resume/checkpoint, 100-run determinism | Functional implementation and 100-run replay passed; coverage and sanitizer certification pending |
+| PBE-05 | function graph, nested call, interface dispatch, explicit state, scope and recursion rejection | Implementation present; fresh full functional and coverage evidence pending |
 | PBE-06 | breakpoint, node/event stepping, continue, field watch, call stack, process-boundary behavior | Pending |
 | PBE-07 | extend existing static validator with install/health/smoke/fault/resource profiles in an isolated temporary store | Pending |
 | PBE-08 | Studio asset browser, journal actions, live execution state, trace timeline, watch panel | Pending |

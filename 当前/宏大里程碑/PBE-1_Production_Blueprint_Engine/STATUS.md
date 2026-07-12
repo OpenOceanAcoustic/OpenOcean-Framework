@@ -17,8 +17,8 @@ Date: 2026-07-12
 | PBE-01 Trace Foundation | Verified | [2026-07-12 trace evidence](../../后M20开发日志/2026-07-12_PBE1_Trace_Foundation.md): Debug/Coverage 75/75, trace lines 95.68%, standard overhead 1.963% | Sanitizer runtime and LCOV branch collection remain release gates |
 | PBE-02 Reliability Gate | Implementing | [Implementation evidence](../../后M20开发日志/2026-07-12_PBE1_Reliability_Gate.md): 78/78 Debug/Coverage tests, 96.28% new Core lines, certified 60 s smoke, 2284/2284 injected faults, final resources zero | Real 1 h nightly, 8 h release, clang-cl ASAN and WSL UBSAN evidence |
 | PBE-03 Asset & Transaction | Implementing | [Implementation evidence](PBE-03_ASSET_TRANSACTION_DESIGN.md): Debug 87/87, Python 21 passed/1 skipped, UI build passed | LCOV line/branch gate intentionally pending |
-| PBE-04 Hybrid Scheduler | Pending | None | PBE-03 asset identity and journal |
-| PBE-05 Blueprint Language | Pending | None | PBE-04 execution semantics |
+| PBE-04 Hybrid Scheduler | Implementing | [Design](PBE-04_HYBRID_SCHEDULER_DESIGN.md) and functional evidence: Document/Plan v2, deterministic scheduler, shared DAG/simulation input materialization, external log, checkpoint/restore, Runner/Engine integration, worker v4; 100-run replay passed | LCOV 95%/90% branch and clang-cl ASAN / WSL UBSAN lanes |
+| PBE-05 Blueprint Language | Implementing | [Design](PBE-05_BLUEPRINT_LANGUAGE_DESIGN.md): Asset v2, ProgramCompiler, Plan v3, CallFrame, explicit state, static interface dispatch and product APIs implemented | Full functional regression, LCOV 95%/90% branch and sanitizer certification |
 | PBE-06 Debugger | Pending | None | PBE-01 trace and PBE-04 scheduler |
 | PBE-07 Plugin Certification | Pending | Static `openocean_apkg_validator` already exists | Extend it with isolated dynamic profiles after PBE-02 |
 | PBE-08 Studio Integration | Pending | None | PBE-03/PBE-06 public contracts |
