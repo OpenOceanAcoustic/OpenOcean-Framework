@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 
 import { BreakpointsPanel } from './BreakpointsPanel';
 import { CallStackPanel } from './CallStackPanel';
@@ -11,8 +12,8 @@ describe('Studio panels', () => {
   it('renders actionable empty states before a debug run starts', () => {
     render(
       <>
-        <BreakpointsPanel breakpoints={[]} />
-        <WatchPanel watches={[]} />
+        <BreakpointsPanel breakpoints={[]} selectedNodeId="" editable onAdd={vi.fn()} onRemove={vi.fn()} />
+        <WatchPanel watches={[]} selectedNodeId="" editable onAdd={vi.fn()} onRemove={vi.fn()} />
         <CallStackPanel frames={[]} />
       </>,
     );
@@ -32,5 +33,19 @@ describe('Studio panels', () => {
 
     expect(screen.getByText('Trace service unavailable')).toBeInTheDocument();
     expect(screen.getByText('Simulation status unavailable')).toBeInTheDocument();
+  });
+
+  it('creates debugger controls only for a selected node', async () => {
+    const user = userEvent.setup();
+    const addBreakpoint = vi.fn();
+    const addWatch = vi.fn();
+    render(<>
+      <BreakpointsPanel breakpoints={[]} selectedNodeId="node-a" editable onAdd={addBreakpoint} onRemove={vi.fn()} />
+      <WatchPanel watches={[]} selectedNodeId="node-a" editable onAdd={addWatch} onRemove={vi.fn()} />
+    </>);
+    await user.click(screen.getByRole('button', { name: 'Before node' }));
+    await user.click(screen.getByRole('button', { name: 'Watch selected input' }));
+    expect(addBreakpoint).toHaveBeenCalledWith('before_node');
+    expect(addWatch).toHaveBeenCalledTimes(1);
   });
 });

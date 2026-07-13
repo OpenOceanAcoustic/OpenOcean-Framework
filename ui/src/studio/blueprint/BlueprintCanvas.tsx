@@ -19,6 +19,7 @@ export function BlueprintCanvas({
   onNodesChange,
   onEdgesChange,
   onNodeSelect,
+  onNodeDragStop,
   onConnect,
 }: {
   nodes: Node[];
@@ -27,6 +28,7 @@ export function BlueprintCanvas({
   onNodesChange: OnNodesChange<Node>;
   onEdgesChange: OnEdgesChange<Edge>;
   onNodeSelect: (nodeId: string) => void;
+  onNodeDragStop?: (node: Node) => void;
   onConnect: (connection: Connection) => void;
 }) {
   return (
@@ -38,6 +40,7 @@ export function BlueprintCanvas({
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={(_, node) => onNodeSelect(node.id)}
+        onNodeDragStop={(_, node) => onNodeDragStop?.(node)}
         onConnect={onConnect}
         fitView
         minZoom={0.35}

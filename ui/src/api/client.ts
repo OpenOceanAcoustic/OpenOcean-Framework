@@ -251,27 +251,37 @@ export interface DebugBreakpointRequest {
 
 export interface DebugWatchRequest {
   watch_id: string;
-  kind: 'node_input' | 'node_output' | 'callable_parameter' | 'callable_return' | 'state' | 'event_payload';
+  kind: 'node_input' | 'node_output' | 'callable_parameter' | 'callable_return' | 'state_cell' | 'event_payload';
   asset_id?: string;
   call_site_path?: string;
   node_id?: string;
   pin_id?: string;
   field_path?: string;
   state_id?: string;
+  interface_asset_id?: string;
+  method_id?: string;
 }
 
 export interface TraceSummaryResponse {
   ok: boolean;
   run_id: string;
-  event_count: number;
-  dropped_count: number;
-  channels: Record<string, number>;
-  trace_digest?: string;
+  summary: {
+    format_version: number;
+    event_count: number;
+    critical_event_count: number;
+    telemetry_event_count: number;
+    dropped_telemetry_events: number;
+    filtered_events: number;
+    rejected_critical_events: number;
+    file_size_bytes: number;
+    payload_digest: string;
+  };
 }
 
 export interface TraceEventPage {
   ok: boolean;
   run_id: string;
+  summary: TraceSummaryResponse['summary'];
   events: Array<Record<string, unknown>>;
   next_sequence: number;
   exhausted: boolean;
@@ -279,26 +289,60 @@ export interface TraceEventPage {
 
 export interface ProjectResponse {
   ok: boolean;
-  project_id: string;
-  project_root?: string;
-  read_only?: boolean;
-  status?: Record<string, unknown>;
+  project: {
+    project_id: string;
+    name: string;
+    root: string;
+    mode: 'read_write' | 'read_only';
+    journal_sequence: number;
+    active_asset_count: number;
+    autosave_healthy: boolean;
+    autosave_error: string;
+  };
 }
 
 export interface ProjectAssetEntry {
   asset_id: string;
   relative_path: string;
-  asset_type: string;
+  asset_type: 'workflow_blueprint' | 'function_blueprint' | 'blueprint_interface';
   display_name: string;
-  document_digest: string;
+  content_digest: string;
   revision: number;
   deleted?: boolean;
 }
 
 export interface ProjectAssetListResponse {
   ok: boolean;
-  project_id: string;
   assets: ProjectAssetEntry[];
+}
+
+export interface ProjectHistoryResponse {
+  ok: boolean;
+  transactions: Array<{
+    transaction_id: string;
+    sequence: number;
+    author: string;
+    timestamp_utc_ms: number;
+    relation: number;
+    affected_assets: string[];
+  }>;
+}
+
+export interface ProjectAssetResponse {
+  ok: boolean;
+  asset: {
+    asset_id: string;
+    asset_type: ProjectAssetEntry['asset_type'];
+    display_name: string;
+    document: BlueprintDocument;
+    language: Record<string, unknown>;
+  };
+}
+
+export interface NodeTemplateResponse {
+  ok: boolean;
+  template_count: number;
+  templates: Array<Record<string, unknown>>;
 }
 
 export interface GraphMutationResponse {
@@ -396,11 +440,12 @@ export async function getBlueprintDocument(sessionId: string): Promise<Blueprint
 export async function applyGraphPatch(
   sessionId: string,
   operations: Array<Record<string, unknown>>,
+  expectedRevision?: number,
 ): Promise<SessionResponse> {
   const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ operations }),
+    body: JSON.stringify({ operations, ...(expectedRevision === undefined ? {} : { expected_revision: expectedRevision }) }),
   });
   await ensureOk(response, 'graph patch failed');
   return response.json() as Promise<SessionResponse>;
@@ -464,6 +509,7 @@ export async function startRun(
       run_id: runId,
       workflow_name: workflowName,
       write_report: true,
+      write_trace: true,
     }),
   });
   await ensureOk(response, 'run start failed');
@@ -566,12 +612,106 @@ export async function getTraceEvents(
   return response.json() as Promise<TraceEventPage>;
 }
 
+export async function createProject(projectRoot: string, name: string): Promise<ProjectResponse> {
+  const response = await fetch('/api/projects', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project_root: projectRoot, name }),
+  });
+  await ensureOk(response, 'project create failed');
+  return response.json() as Promise<ProjectResponse>;
+}
+
+export async function openProject(projectRoot: string): Promise<ProjectResponse> {
+  const response = await fetch('/api/projects/open', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project_root: projectRoot, mode: 'read_write' }),
+  });
+  await ensureOk(response, 'project open failed');
+  return response.json() as Promise<ProjectResponse>;
+}
+
+export async function createProjectAsset(
+  projectId: string,
+  request: { asset_type: ProjectAssetEntry['asset_type']; display_name: string; relative_path?: string; language?: Record<string, unknown> },
+): Promise<Record<string, unknown>> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+  });
+  await ensureOk(response, 'project asset create failed');
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function getProjectAsset(projectId: string, assetId: string): Promise<ProjectAssetResponse> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`);
+  await ensureOk(response, 'project asset read failed');
+  return response.json() as Promise<ProjectAssetResponse>;
+}
+
+export async function bindSessionToAsset(sessionId: string, projectId: string, assetId: string): Promise<Record<string, unknown>> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/asset-binding`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project_id: projectId, asset_id: assetId }),
+  });
+  await ensureOk(response, 'asset session binding failed');
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function listProjectNodeTemplates(projectId: string): Promise<NodeTemplateResponse> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/node-templates`);
+  await ensureOk(response, 'project node templates failed');
+  return response.json() as Promise<NodeTemplateResponse>;
+}
+
 export async function debugAction(
   debugSessionId: string,
   action: 'continue' | 'step-into' | 'step-over' | 'step-event',
 ): Promise<DebugStatusResponse> {
   const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/${action}`, { method: 'POST' });
   await ensureOk(response, `debug ${action} failed`);
+  return response.json() as Promise<DebugStatusResponse>;
+}
+
+export async function startDebugRun(
+  sessionId: string,
+  runId: string,
+  debugSessionId: string,
+  breakpoints: DebugBreakpointRequest[],
+  watches: DebugWatchRequest[],
+): Promise<DebugStatusResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/debug-runs`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      run_id: runId,
+      workflow_name: 'OpenOcean Studio debug run',
+      write_trace: true,
+      debug_session_id: debugSessionId,
+      breakpoints,
+      watches,
+    }),
+  });
+  await ensureOk(response, 'debug run start failed');
+  return response.json() as Promise<DebugStatusResponse>;
+}
+
+export async function getDebugStatus(debugSessionId: string, signal?: AbortSignal): Promise<DebugStatusResponse> {
+  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}`, { signal });
+  await ensureOk(response, 'debug status failed');
+  return response.json() as Promise<DebugStatusResponse>;
+}
+
+export async function setDebugBreakpoints(debugSessionId: string, breakpoints: DebugBreakpointRequest[]): Promise<DebugStatusResponse> {
+  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/breakpoints`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ breakpoints }),
+  });
+  await ensureOk(response, 'debug breakpoint update failed');
+  return response.json() as Promise<DebugStatusResponse>;
+}
+
+export async function setDebugWatches(debugSessionId: string, watches: DebugWatchRequest[]): Promise<DebugStatusResponse> {
+  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/watches`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ watches }),
+  });
+  await ensureOk(response, 'debug watch update failed');
   return response.json() as Promise<DebugStatusResponse>;
 }
 
@@ -613,6 +753,12 @@ export async function redoProject(projectId: string, author = 'OpenOcean Studio'
   });
   await ensureOk(response, 'project redo failed');
   return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function getProjectHistory(projectId: string): Promise<ProjectHistoryResponse> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/transactions`);
+  await ensureOk(response, 'project history failed');
+  return response.json() as Promise<ProjectHistoryResponse>;
 }
 
 async function ensureOk(response: Response, prefix: string): Promise<void> {

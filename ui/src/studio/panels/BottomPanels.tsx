@@ -1,6 +1,6 @@
 import { CircleCheck, FileClock, TerminalSquare } from 'lucide-react';
 
-import type { FileContentResponse } from '../../api/client';
+import type { FileContentResponse, ProjectHistoryResponse } from '../../api/client';
 import { artifactPreview, type SnapshotSummary } from '../scratch/scratchModel';
 import type { StudioProblem } from '../studioState';
 import { PanelEmptyState } from './PanelEmptyState';
@@ -42,6 +42,15 @@ export function OutputPanel({
   );
 }
 
-export function HistoryPanel() {
-  return <PanelEmptyState icon={<FileClock size={18} />} title="No project history" detail="Scratch sessions are ephemeral. Open a project to inspect journal-backed Undo/Redo transactions." />;
+export function HistoryPanel({ transactions }: { transactions: ProjectHistoryResponse['transactions'] }) {
+  if (transactions.length === 0) {
+    return <PanelEmptyState icon={<FileClock size={18} />} title="No project history" detail="Open a project and commit an asset transaction to populate durable history." />;
+  }
+  return <div className="studio-panel-list">{[...transactions].reverse().map((transaction) => (
+    <div className="studio-list-row" key={transaction.transaction_id}>
+      <code>{transaction.sequence}</code>
+      <div><strong>{transaction.author}</strong><span>{transaction.affected_assets.length} asset(s)</span></div>
+      <span className="studio-state-chip">{transaction.relation === 1 ? 'undo' : transaction.relation === 2 ? 'redo' : 'commit'}</span>
+    </div>
+  ))}</div>;
 }
