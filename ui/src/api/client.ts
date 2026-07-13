@@ -224,6 +224,83 @@ export interface FileContentResponse {
   content: string;
 }
 
+export interface SimulationStatusResponse {
+  ok: boolean;
+  run_id: string;
+  processed_events: number;
+  emitted_events: number;
+  pending_events: number;
+  current_time_ns: number | null;
+}
+
+export interface DebugStatusResponse {
+  ok: boolean;
+  debug_session_id: string;
+  debug: Record<string, unknown>;
+}
+
+export interface DebugBreakpointRequest {
+  breakpoint_id: string;
+  kind: 'before_node' | 'after_node' | 'event';
+  asset_id?: string;
+  call_site_path?: string;
+  node_id?: string;
+  interface_asset_id?: string;
+  method_id?: string;
+}
+
+export interface DebugWatchRequest {
+  watch_id: string;
+  kind: 'node_input' | 'node_output' | 'callable_parameter' | 'callable_return' | 'state' | 'event_payload';
+  asset_id?: string;
+  call_site_path?: string;
+  node_id?: string;
+  pin_id?: string;
+  field_path?: string;
+  state_id?: string;
+}
+
+export interface TraceSummaryResponse {
+  ok: boolean;
+  run_id: string;
+  event_count: number;
+  dropped_count: number;
+  channels: Record<string, number>;
+  trace_digest?: string;
+}
+
+export interface TraceEventPage {
+  ok: boolean;
+  run_id: string;
+  events: Array<Record<string, unknown>>;
+  next_sequence: number;
+  exhausted: boolean;
+}
+
+export interface ProjectResponse {
+  ok: boolean;
+  project_id: string;
+  project_root?: string;
+  read_only?: boolean;
+  status?: Record<string, unknown>;
+}
+
+export interface ProjectAssetEntry {
+  asset_id: string;
+  relative_path: string;
+  asset_type: string;
+  display_name: string;
+  document_digest: string;
+  revision: number;
+  deleted?: boolean;
+}
+
+export interface ProjectAssetListResponse {
+  ok: boolean;
+  project_id: string;
+  assets: ProjectAssetEntry[];
+}
+
 export interface GraphMutationResponse {
   ok: boolean;
   session_id: string;
@@ -421,6 +498,121 @@ export async function getReport(runId: string): Promise<FileContentResponse> {
   const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/report`);
   await ensureOk(response, 'report read failed');
   return response.json() as Promise<FileContentResponse>;
+}
+
+export async function pauseRun(runId: string, reason = ''): Promise<RunResponse> {
+  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/pause`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  await ensureOk(response, 'run pause failed');
+  return response.json() as Promise<RunResponse>;
+}
+
+export async function cancelRun(runId: string): Promise<RunResponse> {
+  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
+  await ensureOk(response, 'run cancel failed');
+  return response.json() as Promise<RunResponse>;
+}
+
+export async function resumeRun(runId: string, nextRunId?: string): Promise<RunResponse> {
+  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/resume`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ run_id: nextRunId, workflow_name: 'OpenOcean Studio resumed run', write_report: true }),
+  });
+  await ensureOk(response, 'run resume failed');
+  return response.json() as Promise<RunResponse>;
+}
+
+export async function getSimulationStatus(runId: string, signal?: AbortSignal): Promise<SimulationStatusResponse> {
+  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/simulation`, { signal });
+  await ensureOk(response, 'simulation status failed');
+  return response.json() as Promise<SimulationStatusResponse>;
+}
+
+export async function submitSimulationEvent(runId: string, event: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/simulation/events`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(event),
+  });
+  await ensureOk(response, 'simulation event submit failed');
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function closeSimulationInput(runId: string): Promise<Record<string, unknown>> {
+  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/simulation/close`, { method: 'POST' });
+  await ensureOk(response, 'simulation input close failed');
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function getTraceSummary(runId: string, signal?: AbortSignal): Promise<TraceSummaryResponse> {
+  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/trace/summary`, { signal });
+  await ensureOk(response, 'trace summary failed');
+  return response.json() as Promise<TraceSummaryResponse>;
+}
+
+export async function getTraceEvents(
+  runId: string,
+  afterSequence = 0,
+  limit = 500,
+  signal?: AbortSignal,
+): Promise<TraceEventPage> {
+  const params = new URLSearchParams({ after_sequence: String(afterSequence), limit: String(Math.min(1000, Math.max(1, limit))) });
+  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/trace?${params}`, { signal });
+  await ensureOk(response, 'trace query failed');
+  return response.json() as Promise<TraceEventPage>;
+}
+
+export async function debugAction(
+  debugSessionId: string,
+  action: 'continue' | 'step-into' | 'step-over' | 'step-event',
+): Promise<DebugStatusResponse> {
+  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/${action}`, { method: 'POST' });
+  await ensureOk(response, `debug ${action} failed`);
+  return response.json() as Promise<DebugStatusResponse>;
+}
+
+export async function getDebugCallStack(debugSessionId: string): Promise<DebugStatusResponse> {
+  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/call-stack`);
+  await ensureOk(response, 'debug call stack failed');
+  return response.json() as Promise<DebugStatusResponse>;
+}
+
+export async function getDebugWatchValues(debugSessionId: string): Promise<DebugStatusResponse> {
+  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/watch-values`);
+  await ensureOk(response, 'debug watches failed');
+  return response.json() as Promise<DebugStatusResponse>;
+}
+
+export async function getProject(projectId: string): Promise<ProjectResponse> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
+  await ensureOk(response, 'project status failed');
+  return response.json() as Promise<ProjectResponse>;
+}
+
+export async function listProjectAssets(projectId: string, includeDeleted = false): Promise<ProjectAssetListResponse> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets?include_deleted=${includeDeleted}`);
+  await ensureOk(response, 'project asset list failed');
+  return response.json() as Promise<ProjectAssetListResponse>;
+}
+
+export async function undoProject(projectId: string, author = 'OpenOcean Studio'): Promise<Record<string, unknown>> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/transactions/undo`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ author }),
+  });
+  await ensureOk(response, 'project undo failed');
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function redoProject(projectId: string, author = 'OpenOcean Studio'): Promise<Record<string, unknown>> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/transactions/redo`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ author }),
+  });
+  await ensureOk(response, 'project redo failed');
+  return response.json() as Promise<Record<string, unknown>>;
 }
 
 async function ensureOk(response: Response, prefix: string): Promise<void> {
