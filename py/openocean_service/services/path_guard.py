@@ -23,7 +23,7 @@ def resolve_under(root: Path, value: str | Path) -> Path:
 def validate_apkg_path(value: str | Path) -> Path:
     path = Path(value).resolve()
     if path.suffix != ".apkg":
-        raise PathGuardError("plugin package must use .apkg directory extension")
-    if not path.is_dir():
+        raise PathGuardError("plugin package must use .apkg extension")
+    if not path.is_file() and not path.is_dir():
         raise PathGuardError(f"plugin package does not exist: {path}")
     return path

@@ -5,6 +5,9 @@ from fastapi import APIRouter, Depends
 from openocean_service.models.graphs import (
     BlueprintDocumentResponse,
     GraphMutationResponse,
+    CreateNodeFromTemplateRequest,
+    ConnectSocketsRequest,
+    UpdateNodeFieldRequest,
     GraphPatchRequest,
     GraphResponse,
     LoadInstalledSampleRequest,
@@ -95,6 +98,47 @@ def create_socket_sink(
         request.sink_kind,
         request.path,
     )
+
+
+@router.post("/nodes", response_model=GraphMutationResponse, summary="Create a plugin node from a backend template")
+def create_node_from_template(
+    session_id: str,
+    request: CreateNodeFromTemplateRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.create_node_from_template(
+        session_id, request.template_id, request.position_x, request.position_y
+    )
+
+
+@router.post("/connections", response_model=GraphMutationResponse, summary="Connect two declared field sockets")
+def connect_sockets(
+    session_id: str,
+    request: ConnectSocketsRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.connect_blueprint_sockets(session_id, request.model_dump())
+
+
+@router.put("/nodes/{node_id}/fields", response_model=GraphMutationResponse, summary="Set an unconnected plugin input field")
+def update_node_field(
+    session_id: str,
+    node_id: str,
+    request: UpdateNodeFieldRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.update_node_field_value(
+        session_id, node_id, request.pin_id, request.field_path, request.value
+    )
+
+
+@router.delete("/connections/{edge_id}", response_model=GraphMutationResponse, summary="Remove a Blueprint connection")
+def remove_connection(
+    session_id: str,
+    edge_id: str,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.remove_blueprint_connection(session_id, edge_id)
 
 
 @router.post("/load-installed-sample", response_model=SessionResponse, summary="Load installed plugin sample")

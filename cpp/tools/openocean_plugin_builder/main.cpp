@@ -11,6 +11,7 @@ void print_usage(std::ostream& out) {
         << "  openocean_plugin_builder arithmetic --output <package.apkg>\n"
         << "  openocean_plugin_builder core-chain --output <package.apkg> --worker <oo_process_pool_mock_worker>\n"
         << "  openocean_plugin_builder bellhop --output <package.apkg> --worker <OpenOceanBellhopWorker>\n"
+        << "  openocean_plugin_builder pack <package-directory.apkg> --output <archive.apkg>\n"
         << "  openocean_plugin_builder inspect <package.apkg>\n";
 }
 
@@ -35,6 +36,25 @@ int main(int argc, const char* const* argv) {
     }
 
     const std::string command = argv[1];
+    if (command == "pack") {
+        if (argc < 3) {
+            std::cerr << "missing <package-directory.apkg>\n";
+            return 2;
+        }
+        const auto output = value_after(argc, argv, "--output");
+        if (output.empty()) {
+            std::cerr << "missing --output <archive.apkg>\n";
+            return 2;
+        }
+        auto packed = pack_apkg_archive(argv[2], output);
+        if (packed.is_error()) {
+            std::cerr << packed.status().message() << "\n";
+            return 1;
+        }
+        std::cout << "packed " << packed.value().package_root.string()
+                  << " digest=" << packed.value().package_digest << "\n";
+        return 0;
+    }
     if (command == "arithmetic") {
         const auto output = value_after(argc, argv, "--output");
         if (output.empty()) {

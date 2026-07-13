@@ -12,6 +12,8 @@ const appHost = resolve(repoRoot, 'bin/gcc-debug/core/openocean_app_host.exe');
 const python = process.env.OPENOCEAN_E2E_PYTHON
   ?? 'C:/Users/ly/AppData/Local/Programs/Python/Python312/python.exe';
 const outputLimit = 256 * 1024;
+const oobPluginDist = process.env.OPENOCEAN_OOB_PLUGIN_DIST
+  ?? 'E:/phD_sysu/Framework/OpenOcean-OOB-Plugin/dist';
 
 assertTestWorkspace(workspace);
 await rm(workspace, { recursive: true, force: true });
@@ -50,8 +52,8 @@ try {
   await waitFor(uiBase, 30_000);
 
   const playwrightCommand = process.platform === 'win32'
-    ? [process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', 'npx playwright test --config playwright.real.config.ts']]
-    : ['npx', ['playwright', 'test', '--config', 'playwright.real.config.ts']];
+    ? [process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `npx playwright test ${process.env.OPENOCEAN_E2E_SPEC ?? ''} --config playwright.real.config.ts`]]
+    : ['npx', ['playwright', 'test', ...(process.env.OPENOCEAN_E2E_SPEC ? [process.env.OPENOCEAN_E2E_SPEC] : []), '--config', 'playwright.real.config.ts']];
   const result = spawnSync(
     playwrightCommand[0],
     playwrightCommand[1],
@@ -61,6 +63,7 @@ try {
         ...env,
         PBE08_E2E_BASE_URL: uiBase,
         PBE08_E2E_WORKSPACE: workspace.replaceAll('\\', '/'),
+        OPENOCEAN_OOB_PLUGIN_DIST: oobPluginDist.replaceAll('\\', '/'),
       },
       stdio: 'inherit',
     },

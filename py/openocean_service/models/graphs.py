@@ -98,6 +98,7 @@ class BlueprintNodeTemplate(BaseModel):
     plugin_id: str = Field(description="Owning plugin id.")
     plugin_version: str = Field(description="Owning plugin version.")
     abi_version: str = Field(description="ABI version recorded by the package.")
+    category: str = Field(default="algorithm", description="algorithm, adapter, output, language, or compatibility.")
     language_node_kind: str = Field(default="", description="Blueprint language node kind, when applicable.")
     target_asset_id: str = Field(default="", description="Target function or interface AssetId, when applicable.")
     interface_method_id: str = Field(default="", description="Target interface method, when applicable.")
@@ -116,7 +117,7 @@ class SocketControlRequest(BaseModel):
             "example": {
                 "target_node_id": "sample_node",
                 "target_pin_id": "input",
-                "target_field": "bellhop_payload.freq",
+                "target_field": "sample_count",
                 "control_kind": "number",
                 "value": 50.0,
             }
@@ -125,7 +126,7 @@ class SocketControlRequest(BaseModel):
 
     target_node_id: str = Field(description="Target plugin node id.")
     target_pin_id: str = Field(description="Target input pin id.")
-    target_field: str = Field(description="Target field path, e.g. bellhop_payload.freq.")
+    target_field: str = Field(description="Target field path, e.g. sample_count.")
     control_kind: str | None = Field(default=None, description="Optional control kind; backend infers when omitted.")
     value: Any | None = Field(default=None, description="Optional initial value for the created control node.")
 
@@ -138,7 +139,7 @@ class SocketSinkRequest(BaseModel):
                 "source_pin_id": "output",
                 "source_field": "artifacts",
                 "sink_kind": "save_artifact",
-                "path": "bellhop_artifacts.json",
+                "path": "results/oob-output.dat",
             }
         }
     )
@@ -157,6 +158,27 @@ class GraphMutationResponse(BaseModel):
     created_node_id: str = Field(description="Node id created by the backend.")
     created_edge_id: str = Field(description="Edge id created by the backend.")
     graph_json: dict[str, Any] | str = Field(description="Updated Blueprint Graph JSON.")
+
+
+class CreateNodeFromTemplateRequest(BaseModel):
+    template_id: str
+    position_x: float = 0.0
+    position_y: float = 0.0
+
+
+class ConnectSocketsRequest(BaseModel):
+    source_node_id: str
+    source_pin_id: str
+    source_field: str
+    target_node_id: str
+    target_pin_id: str
+    target_field: str
+
+
+class UpdateNodeFieldRequest(BaseModel):
+    pin_id: str
+    field_path: str
+    value: Any
 
 
 class LoadInstalledSampleRequest(BaseModel):

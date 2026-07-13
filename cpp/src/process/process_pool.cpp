@@ -120,6 +120,31 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     }
     return command;
 }
+
+[[nodiscard]] std::vector<char> build_windows_environment(
+    const std::unordered_map<std::string, std::string>& overrides) {
+    std::map<std::string, std::string> merged;
+    LPCH current = GetEnvironmentStringsA();
+    if (current != nullptr) {
+        for (const char* entry = current; *entry != '\0'; entry += std::strlen(entry) + 1U) {
+            const std::string text(entry);
+            const auto separator = text.find('=', text.starts_with('=') ? 1U : 0U);
+            if (separator != std::string::npos) {
+                merged[text.substr(0, separator)] = text.substr(separator + 1U);
+            }
+        }
+        FreeEnvironmentStringsA(current);
+    }
+    for (const auto& [key, value] : overrides) merged[key] = value;
+    std::vector<char> block;
+    for (const auto& [key, value] : merged) {
+        const auto entry = key + "=" + value;
+        block.insert(block.end(), entry.begin(), entry.end());
+        block.push_back('\0');
+    }
+    block.push_back('\0');
+    return block;
+}
 #endif
 
 #ifndef _WIN32
@@ -348,13 +373,14 @@ public:
         command_buffer.push_back('\0');
         std::string executable = spec_.executable.string();
         std::string working_directory = worker_dir_.string();
+        auto environment_block = build_windows_environment(spec_.environment);
         const BOOL created = CreateProcessA(executable.c_str(),
                                             command_buffer.data(),
                                             nullptr,
                                             nullptr,
                                             TRUE,
                                             CREATE_NO_WINDOW,
-                                            nullptr,
+                                            environment_block.data(),
                                             working_directory.c_str(),
                                             &startup_info,
                                             &process_info);

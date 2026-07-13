@@ -916,3 +916,53 @@ TEST_CASE("OpenOceanEngine run and report requests fail safely at facade boundar
     REQUIRE(status.value().status == api::RunnerStatus::kInvalidRequest);
     REQUIRE_FALSE(status.value().diagnostics.empty());
 }
+TEST_CASE("OpenOceanEngine mutates plugin nodes through high level socket contract",
+          "[unit][app][socket][plugin]") {
+    TempRoot temp;
+    const auto apkg = temp.path / "arithmetic-socket.apkg";
+    REQUIRE(plugin::build_apkg_package(
+                plugin::build_arithmetic_example_plugin_package(), apkg).ok());
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.install_plugin(apkg).ok());
+    REQUIRE(engine.create_session("socket-plugin").ok());
+
+    auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto it = std::find_if(templates.value().begin(), templates.value().end(),
+        [](const auto& item) {
+            return item.plugin_id == plugin::kArithmeticExamplePluginId;
+        });
+    REQUIRE(it != templates.value().end());
+
+    app::CreateNodeFromTemplateRequest create;
+    create.session_id = "socket-plugin";
+    create.template_id = it->node_template_id;
+    create.position_x = 120.0;
+    create.position_y = 80.0;
+    auto first = engine.create_node_from_template(create);
+    INFO((first.ok() ? "ok" : first.status().message()));
+    REQUIRE(first.ok());
+    auto second = engine.create_node_from_template(create);
+    REQUIRE(second.ok());
+
+    app::UpdateNodeFieldValueRequest value;
+    value.session_id = "socket-plugin";
+    value.node_id = first.value().created_node_id;
+    value.pin_id = "input";
+    value.field_path = "lhs";
+    value.value_json = "9";
+    REQUIRE(engine.update_node_field_value(value).ok());
+
+    app::ConnectBlueprintSocketsRequest connect;
+    connect.session_id = "socket-plugin";
+    connect.source_node_id = first.value().created_node_id;
+    connect.source_pin_id = "output";
+    connect.source_field = "sum";
+    connect.target_node_id = second.value().created_node_id;
+    connect.target_pin_id = "input";
+    connect.target_field = "lhs";
+    auto connected = engine.connect_blueprint_sockets(connect);
+    REQUIRE(connected.ok());
+    REQUIRE(engine.remove_blueprint_connection(
+                "socket-plugin", connected.value().created_edge_id).ok());
+}

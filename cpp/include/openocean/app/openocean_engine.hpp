@@ -48,6 +48,7 @@ struct EngineConfig {
     std::filesystem::path report_root;
     std::filesystem::path trace_root;
     std::filesystem::path process_pool_root;
+    std::filesystem::path export_root;
     std::size_t shared_artifact_budget_bytes = 512U * 1024U * 1024U;
     std::size_t max_concurrent_runs = 1;
     std::size_t event_ring_capacity = 4096;
@@ -119,6 +120,7 @@ struct BlueprintNodeTemplate {
     std::string plugin_id;
     std::string plugin_version;
     std::string abi_version;
+    std::string category = "algorithm";
     std::string language_node_kind;
     std::string target_asset_id;
     std::string interface_method_id;
@@ -213,6 +215,31 @@ struct EngineRunStatus {
         return lifecycle == SessionLifecycle::kCompleted &&
                status == api::RunnerStatus::kSucceeded;
     }
+};
+
+struct CreateNodeFromTemplateRequest {
+    std::string session_id;
+    std::string template_id;
+    double position_x = 0.0;
+    double position_y = 0.0;
+};
+
+struct ConnectBlueprintSocketsRequest {
+    std::string session_id;
+    std::string source_node_id;
+    std::string source_pin_id;
+    std::string source_field;
+    std::string target_node_id;
+    std::string target_pin_id;
+    std::string target_field;
+};
+
+struct UpdateNodeFieldValueRequest {
+    std::string session_id;
+    std::string node_id;
+    std::string pin_id;
+    std::string field_path;
+    std::string value_json;
 };
 
 struct ProjectSummary {
@@ -370,6 +397,14 @@ public:
         const CreateValueControlRequest& request);
     [[nodiscard]] Result<GraphMutationResult> create_sink_for_socket(
         const CreateSocketSinkRequest& request);
+    [[nodiscard]] Result<GraphMutationResult> create_node_from_template(
+        const CreateNodeFromTemplateRequest& request);
+    [[nodiscard]] Result<GraphMutationResult> connect_blueprint_sockets(
+        const ConnectBlueprintSocketsRequest& request);
+    [[nodiscard]] Result<GraphMutationResult> update_node_field_value(
+        const UpdateNodeFieldValueRequest& request);
+    [[nodiscard]] Result<GraphMutationResult> remove_blueprint_connection(
+        const std::string& session_id, const std::string& edge_id);
 
     [[nodiscard]] Result<plugin::InstalledPluginPackage> install_plugin(
         const std::filesystem::path& apkg_root);

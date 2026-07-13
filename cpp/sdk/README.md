@@ -13,12 +13,15 @@ repository.
 - `lib`: `openocean_core` static library from the same build.
 - `tools`: SDK tools, including `openocean_plugin_builder` and
   `openocean_plugin_installer`.
+- `cmake/OpenOceanSDKConfig.cmake`: copyable CMake package entrypoint. Use
+  `find_package(OpenOceanSDK CONFIG REQUIRED)` and link `OpenOceanSDK::Core`.
 
 ## Boundaries
 
 - Use `interface_bind` to declare plugin id, version, ABI, schemas, payload
   fields, node metadata, executor kind, and shared artifact capability.
-- Use `openocean_plugin_builder` to build `.apkg` directory packages.
+- Use `pack_apkg_archive` (or the builder `pack` command) to publish compressed
+  APKG v2 archives. Directory packages remain a compatibility authoring form.
 - Use `openocean_plugin_installer` to install `.apkg` packages into a plugin
   store.
 - Runtime execution still goes through Runner, ProcessPool, VersionLock,

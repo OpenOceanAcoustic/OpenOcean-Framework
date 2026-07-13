@@ -279,7 +279,8 @@ bool run_fault_matrix(ApkgValidationReport& report,
             report.plugin_id,
             report.plugin_version,
             options.isolation_root / "process" / "fault" / fault.id,
-            &shared_store};
+            &shared_store,
+            {}};
         auto resolved = resolve_process_worker_runtime(resolve_options);
         bool expected_failure = false;
         if (resolved.is_error()) {
@@ -529,7 +530,8 @@ ApkgValidationReport ApkgValidator::validate(const ApkgValidationOptions& option
         RuntimeResolveOptions resolve_options{store_root, report.plugin_id,
                                                report.plugin_version,
                                                options.isolation_root / "process",
-                                               &shared_store};
+                                               &shared_store,
+                                               {}};
         auto resolved = resolve_process_worker_runtime(resolve_options);
         if (resolved.is_error()) {
             report.status = resolved.status();

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 
 class InstallPluginRequest(BaseModel):
-    apkg_path: str = Field(description="Absolute or service-accepted path to a local .apkg directory package.")
+    apkg_path: str = Field(description="Absolute or service-accepted path to a compressed .apkg file or legacy directory package.")
 
 
 class PluginEntry(BaseModel):

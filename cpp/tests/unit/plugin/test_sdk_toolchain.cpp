@@ -776,6 +776,32 @@ TEST_CASE("SDK Toolchain: apkg roundtrip installs into registry generation",
     REQUIRE(run.all_succeeded);
 }
 
+TEST_CASE("SDK Toolchain: compressed apkg v2 roundtrip installs atomically",
+          "[unit][plugin][sdk][toolchain][archive]") {
+    TempRoot temp;
+    const auto directory = temp.path / "source.apkg";
+    const auto archive = temp.path / "arithmetic.apkg";
+    REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(),
+                               directory).ok());
+
+    auto packed = pack_apkg_archive(directory, archive);
+    REQUIRE(packed.ok());
+    REQUIRE(std::filesystem::is_regular_file(archive));
+    REQUIRE_FALSE(std::filesystem::is_directory(archive));
+
+    auto inspected = inspect_apkg_package(archive);
+    REQUIRE(inspected.ok());
+    REQUIRE(inspected.value().package_digest == packed.value().package_digest);
+
+    PluginInstallOptions options;
+    options.plugin_store_root = temp.path / "store";
+    auto installed = install_apkg_package(archive, options);
+    REQUIRE(installed.ok());
+    REQUIRE(std::filesystem::is_regular_file(installed.value().install_root /
+                                             "package.json"));
+    REQUIRE_FALSE(std::filesystem::exists(options.plugin_store_root / ".staging"));
+}
+
 TEST_CASE("SDK Toolchain: inspector rejects corrupted or malicious packages",
           "[unit][plugin][sdk][toolchain][defensive]") {
     TempRoot temp;
@@ -916,5 +942,9 @@ TEST_CASE("SDK Toolchain: installer validates store options and replacement poli
     std::ifstream registry_file(options.plugin_store_root / "registry.json");
     REQUIRE(registry_file.is_open());
     const auto registry = nlohmann::json::parse(registry_file);
-    REQUIRE(registry.at("packages").size() == 2);
+    REQUIRE(registry.at("packages").size() == 1);
+    REQUIRE(registry.at("packages").at(0).at("plugin_id") ==
+            replacement.value().manifest.plugin_id);
+    REQUIRE(registry.at("packages").at(0).at("package_digest") ==
+            replacement.value().package_digest);
 }

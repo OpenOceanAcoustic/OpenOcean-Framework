@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { addEdge, type Connection, type Node, useEdgesState, useNodesState } from '@xyflow/react';
+import { type Connection, type Node, useEdgesState, useNodesState } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
 import {
@@ -10,8 +10,8 @@ import {
   createProject,
   createProjectAsset,
   createSession,
-  createSocketControl,
-  createSocketSink,
+  createNodeFromTemplate,
+  connectBlueprintSockets,
   fetchContract,
   getBlueprintDocument,
   getDebugCallStack,
@@ -27,6 +27,7 @@ import {
   inspectPlugin,
   installPlugin,
   listPlugins,
+  listNodeTemplates,
   listProjectAssets,
   loadInstalledSample,
   pauseRun,
@@ -39,6 +40,7 @@ import {
   startDebugRun,
   startRun,
   uploadPlugin,
+  updateNodeFieldValue,
   undoProject,
   validateGraph,
   type EventsResponse,
@@ -50,17 +52,13 @@ import {
 } from '../api/client';
 import { initialEdges, initialNodes } from '../blueprint/initialGraph';
 import {
-  controlKindForField,
   normalizeFieldInput,
-  parseDefaultValue,
   parseFieldHandle,
   payloadDraftsForNodes,
-  sanitizeId,
   setPathValue,
-  sinkKindForField,
 } from '../blueprint/schemaInterpreter';
 import { graphToReactFlow, pluginKey } from '../blueprint/toReactFlow';
-import { PluginNode, type PluginNodeData, type PortFieldView, type PortView } from '../components/PluginNode';
+import { PluginNode, type PluginNodeData, type PortFieldView } from '../components/PluginNode';
 import { SinkNode, type SinkNodeData } from '../components/SinkNode';
 import { Toolbar } from '../components/Toolbar';
 import { ValueControlNode } from '../components/ValueControlNode';
@@ -79,7 +77,6 @@ import {
   enrichNodeData,
   handlesFromEdges,
   parseSnapshotSummary,
-  pluginNodeFromInspect,
   shortPath,
   toTraceEvents,
 } from './scratch/scratchModel';
@@ -87,10 +84,10 @@ import { useStudio } from './StudioContext';
 import { StudioShell } from './StudioShell';
 import type { StudioProblem, StudioSimulationStatus } from './studioState';
 
-const bellhopPluginId = 'openocean.acoustic.bellhop2d';
-const bellhopPluginVersion = '0.1.0';
+const defaultPluginId = 'openocean.demo.oob';
+const defaultPluginVersion = '1.0.0';
 const defaultApkgPath =
-  'E:/phD_sysu/Framework/OpenOcean-Bellhop/build/apkg/openocean.acoustic.bellhop2d-0.1.0.apkg';
+  'E:/phD_sysu/Framework/OpenOcean-OOB-Plugin/dist/oob_demo.apkg';
 
 export function ScratchStudio() {
   const { state: studioState, dispatch } = useStudio();
@@ -108,8 +105,8 @@ export function ScratchStudio() {
   const [autoLoadedRunId, setAutoLoadedRunId] = useState('');
   const [operationLog, setOperationLog] = useState<string[]>([]);
   const [pluginMetadata, setPluginMetadata] = useState<Record<string, PluginInspectResponse>>({});
-  const [selectedPluginId, setSelectedPluginId] = useState(bellhopPluginId);
-  const [selectedPluginVersion, setSelectedPluginVersion] = useState(bellhopPluginVersion);
+  const [selectedPluginId, setSelectedPluginId] = useState(defaultPluginId);
+  const [selectedPluginVersion, setSelectedPluginVersion] = useState(defaultPluginVersion);
   const [nodePayloadDrafts, setNodePayloadDrafts] = useState<Record<string, Record<string, unknown>>>({});
   const [projectRoot, setProjectRoot] = useState('E:/phD_sysu/Framework/OpenOceanProjects/OpenOceanProject');
   const [project, setProject] = useState<ProjectResponse['project'] | null>(null);
@@ -120,6 +117,10 @@ export function ScratchStudio() {
     queryKey: ['plugins'],
     queryFn: ({ signal }) => listPlugins(signal),
     refetchInterval: 8000,
+  });
+  const nodeTemplatesQuery = useQuery({
+    queryKey: ['blueprint-node-templates', pluginsQuery.data?.packages.length ?? 0],
+    queryFn: ({ signal }) => listNodeTemplates(signal),
   });
   const projectAssetsQuery = useQuery({
     queryKey: ['project-assets', project?.project_id],
@@ -286,8 +287,7 @@ export function ScratchStudio() {
     connectedHandles,
     graphEditDisabled,
     runtimeStates,
-    createControlForField,
-    createSinkForField,
+    updateInlineField,
   ));
   const selectedPlugin = pluginsQuery.data?.packages.find(
     (item) => item.plugin_id === selectedPluginId && item.plugin_version === selectedPluginVersion,
@@ -360,30 +360,24 @@ export function ScratchStudio() {
     },
     onError: appendError,
   });
-  const addPluginNodeMutation = useMutation({
-    mutationFn: async () => {
-      const pluginId = selectedPlugin?.plugin_id ?? selectedPluginId;
-      const pluginVersion = selectedPlugin?.plugin_version ?? selectedPluginVersion;
-      const inspected = await inspectPlugin(pluginId, pluginVersion);
-      const graphNode = pluginNodeFromInspect(inspected);
-      const operations: Array<Record<string, unknown>> = [{ kind: 'add_node', node: graphNode }];
-      if (inspected.sample_payload_json && Object.keys(inspected.sample_payload_json).length > 0) {
-        operations.push({ kind: 'set_node_payload_json', node_id: graphNode.id, payload_json: JSON.stringify(inspected.sample_payload_json) });
-      }
-      await applyGraphPatch(sessionId, operations);
-      const graphResponse = await getBlueprintDocument(sessionId);
-      return { graphResponse, inspected, graphNodeId: graphNode.id };
+  const createTemplateNodeMutation = useMutation({
+    mutationFn: async ({ templateId, x, y }: { templateId: string; x: number; y: number }) => {
+      const template = nodeTemplatesQuery.data?.templates.find((item) => item.node_template_id === templateId);
+      if (!template) throw new Error('node template is no longer available');
+      const inspected = await inspectPlugin(template.plugin_id, template.plugin_version);
+      const mutation = await createNodeFromTemplate(sessionId, templateId, x, y);
+      return { mutation, inspected };
     },
-    onSuccess: ({ graphResponse, inspected, graphNodeId }) => {
+    onSuccess: ({ mutation, inspected }) => {
       const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
       setPluginMetadata(nextMetadata);
-      const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata });
+      const converted = graphToReactFlow(mutation.graph_json, { pluginMetadata: nextMetadata });
       setNodes(converted.nodes);
       setEdges(converted.edges);
-      setGraphRevision(graphResponse.graph_revision);
-      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json));
-      selectNode(graphNodeId);
-      appendLog(`plugin node added ${graphNodeId}`);
+      setGraphRevision(mutation.graph_revision);
+      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+      selectNode(mutation.created_node_id ?? '');
+      appendLog(`node created ${inspected.plugin_id}`);
     },
     onError: appendError,
   });
@@ -537,7 +531,7 @@ export function ScratchStudio() {
   });
 
   const isBusy = installMutation.isPending || uploadMutation.isPending || sessionMutation.isPending
-    || loadSampleMutation.isPending || addPluginNodeMutation.isPending || validateMutation.isPending || runMutation.isPending
+    || loadSampleMutation.isPending || createTemplateNodeMutation.isPending || validateMutation.isPending || runMutation.isPending
     || createProjectMutation.isPending || openProjectMutation.isPending || createAssetMutation.isPending;
 
   function selectNode(nodeId: string) {
@@ -676,78 +670,41 @@ export function ScratchStudio() {
     }
   }
 
-  async function createControlForField(nodeId: string, port: PortView, field: PortFieldView) {
-    if (graphEditDisabled) return appendLog('control creation blocked: active run');
-    if (!nodes.some((node) => node.id === nodeId)) return;
-    try {
-      const mutation = await createSocketControl(sessionId, {
-        target_node_id: nodeId,
-        target_pin_id: port.id,
-        target_field: field.id,
-        control_kind: controlKindForField(field),
-        value: parseDefaultValue(field),
-      });
-      const converted = graphToReactFlow(mutation.graph_json, { pluginMetadata });
-      setNodes(converted.nodes);
-      setEdges(converted.edges);
-      setGraphRevision(mutation.graph_revision);
-      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
-      selectNode(mutation.created_node_id ?? nodeId);
-      appendLog(`control linked ${mutation.created_node_id ?? 'control'} -> ${field.id}`);
-    } catch (error) {
-      appendError(error);
-    }
-  }
-
-  async function createSinkForField(nodeId: string, port: PortView, field: PortFieldView, sinkKind: 'save' | 'plot') {
-    if (graphEditDisabled) return appendLog('sink creation blocked: active run');
-    if (!nodes.some((node) => node.id === nodeId)) return;
-    try {
-      const mutation = await createSocketSink(sessionId, {
-        source_node_id: nodeId,
-        source_pin_id: port.id,
-        source_field: field.id,
-        sink_kind: sinkKindForField(field, sinkKind),
-        path: `${sanitizeId(field.id)}.${sinkKind === 'plot' ? 'preview' : 'json'}`,
-      });
-      const converted = graphToReactFlow(mutation.graph_json, { pluginMetadata });
-      setNodes(converted.nodes);
-      setEdges(converted.edges);
-      setGraphRevision(mutation.graph_revision);
-      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
-      selectNode(mutation.created_node_id ?? nodeId);
-      appendLog(`sink linked ${field.id} -> ${mutation.created_node_id ?? 'sink'}`);
-    } catch (error) {
-      appendError(error);
-    }
-  }
-
   async function connectFields(connection: Connection) {
     if (graphEditDisabled) return appendLog('field connection blocked: active run');
     const sourceHandle = parseFieldHandle(connection.sourceHandle);
     const targetHandle = parseFieldHandle(connection.targetHandle);
     if (!connection.source || !connection.target || !sourceHandle || !targetHandle) return appendLog('field connection ignored: missing endpoint');
-    const edgeId = `ui-${connection.source}-${sourceHandle.pin}-${connection.target}-${targetHandle.pin}`;
     try {
-      const result = await applyGraphPatch(sessionId, [{
-        kind: 'add_edge',
-        edge: {
-          id: edgeId,
-          from_node_id: connection.source,
-          from_pin_id: sourceHandle.pin,
-          to_node_id: connection.target,
-          to_pin_id: targetHandle.pin,
-          kind: 'data',
-          field_bindings: [{
-            target_field: targetHandle.field,
-            source: { type: 'upstream_field', node_id: connection.source, field_path: sourceHandle.field, value: '', parameter_name: '' },
-            mapping: [],
-          }],
-        },
-      }]);
+      const result = await connectBlueprintSockets(sessionId, {
+        source_node_id: connection.source,
+        source_pin_id: sourceHandle.pin,
+        source_field: sourceHandle.field,
+        target_node_id: connection.target,
+        target_pin_id: targetHandle.pin,
+        target_field: targetHandle.field,
+      });
+      const converted = graphToReactFlow(result.graph_json, { pluginMetadata });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
       setGraphRevision(result.graph_revision);
-      setEdges((current) => addEdge({ ...connection, id: `${edgeId}-${sourceHandle.field}-${targetHandle.field}`, animated: true, label: `${sourceHandle.field} -> ${targetHandle.field}` }, current));
       appendLog(`field linked ${sourceHandle.field} -> ${targetHandle.field}`);
+    } catch (error) {
+      appendError(error);
+    }
+  }
+
+  async function updateInlineField(nodeId: string, pinId: string, field: PortFieldView, value: unknown) {
+    if (graphEditDisabled) return appendLog('field edit blocked: active run');
+    try {
+      const mutation = await updateNodeFieldValue(sessionId, nodeId, pinId, field.id, value);
+      setGraphRevision(mutation.graph_revision);
+      setNodePayloadDrafts((current) => {
+        const payload = structuredClone(current[nodeId] ?? {});
+        setPathValue(payload, field.id, value);
+        return { ...current, [nodeId]: payload };
+      });
+      appendLog(`field updated ${nodeId}.${field.id}`);
     } catch (error) {
       appendError(error);
     }
@@ -877,6 +834,7 @@ export function ScratchStudio() {
           apkgPath={apkgPath}
           sessionId={sessionId}
           plugins={pluginsQuery.data?.packages ?? []}
+          templates={nodeTemplatesQuery.data?.templates.filter((item) => item.category !== 'compatibility') ?? []}
           selectedPluginKey={`${selectedPluginId}@${selectedPluginVersion}`}
           busy={isBusy}
           graphEditDisabled={graphEditDisabled}
@@ -887,7 +845,7 @@ export function ScratchStudio() {
           onInstall={() => installMutation.mutate()}
           onCreateSession={() => sessionMutation.mutate()}
           onLoadSample={() => loadSampleMutation.mutate()}
-          onAddPluginNode={() => addPluginNodeMutation.mutate()}
+          onTemplateAdd={(templateId) => createTemplateNodeMutation.mutate({ templateId, x: 160, y: 140 })}
           onValidate={() => validateMutation.mutate()}
           onRunAll={runAll}
         />
@@ -902,6 +860,7 @@ export function ScratchStudio() {
           onNodeSelect={selectNode}
           onNodeDragStop={(node) => void persistNodePosition(node)}
           onConnect={(connection) => void connectFields(connection)}
+          onTemplateDrop={(templateId, position) => createTemplateNodeMutation.mutate({ templateId, ...position })}
         />
       }
       inspector={

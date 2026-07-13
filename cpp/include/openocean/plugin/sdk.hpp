@@ -100,6 +100,7 @@ enum class GeneratedFileKind {
     kSampleGraph,
     kSamplePayload,
     kDeveloperLog,
+    kLicense,
     kDigestJson,
 };
 
@@ -567,6 +568,7 @@ public:
     InterfaceBindBuilder& command_entrypoint(std::string value);
     InterfaceBindBuilder& shared_artifact_capability(bool enabled = true);
     InterfaceBindBuilder& sdk_log(SdkLogOptions options);
+    InterfaceBindBuilder& license_text(std::string value);
     InterfaceBindBuilder& certification_fault_fixture(
         CertificationFaultFixture fixture);
 
@@ -579,6 +581,7 @@ private:
     std::string command_entrypoint_ = "${OPENOCEAN_PLUGIN_EXECUTABLE}";
     bool shared_artifacts_ = false;
     SdkLogOptions sdk_log_;
+    std::string license_text_;
     std::optional<CertificationFaultFixture> certification_fault_fixture_;
 };
 
@@ -588,6 +591,7 @@ struct PluginSdkPackage {
     PluginStubPackage stubs;
     SdkLogOptions sdk_log;
     std::optional<CertificationFaultFixture> certification_fault_fixture;
+    std::string license_text;
 
     [[nodiscard]] bool ok() const noexcept {
         return export_result.ok() && stubs.ok();
@@ -634,6 +638,9 @@ struct PluginSdkPackage {
     const PluginSdkPackage& package,
     const std::filesystem::path& package_root,
     const ApkgBuildOptions& options = {});
+[[nodiscard]] Result<ApkgPackage> pack_apkg_archive(
+    const std::filesystem::path& package_root,
+    const std::filesystem::path& archive_path);
 [[nodiscard]] Result<ApkgPackage> inspect_apkg_package(
     const std::filesystem::path& package_root);
 [[nodiscard]] Result<InstalledPluginPackage> install_apkg_package(

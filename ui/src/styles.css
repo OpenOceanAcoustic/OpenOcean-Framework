@@ -1252,6 +1252,15 @@ button {
   gap: 7px;
 }
 
+.template-library { display: grid; gap: 12px; margin-top: 14px; }
+.template-group { display: grid; gap: 6px; }
+.template-group h4 { margin: 0; font-size: 11px; text-transform: uppercase; color: #667788; }
+.template-item { display: grid; grid-template-columns: 18px 1fr; align-items: center; width: 100%; padding: 7px 8px; border: 1px solid #c5d0d9; background: #fff; text-align: left; cursor: grab; }
+.template-item span { display: grid; min-width: 0; }
+.template-item strong, .template-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.template-item small { color: #6b7782; font-size: 10px; }
+.node-field-editor { min-width: 72px; max-width: 128px; height: 24px; font-size: 11px; }
+
 .scratch-action-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

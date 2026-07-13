@@ -85,6 +85,8 @@ void add_error(contracts::ContractValidationResult& result,
         return "sample_payload";
     case GeneratedFileKind::kDeveloperLog:
         return "developer_log";
+    case GeneratedFileKind::kLicense:
+        return "legal_license";
     case GeneratedFileKind::kDigestJson:
         return "digest";
     case GeneratedFileKind::kUnknown:
@@ -110,6 +112,7 @@ void add_error(contracts::ContractValidationResult& result,
     case GeneratedFileKind::kEditorYaml:
     case GeneratedFileKind::kRuntimeBinary:
     case GeneratedFileKind::kDeveloperLog:
+    case GeneratedFileKind::kLicense:
     case GeneratedFileKind::kDigestJson:
     case GeneratedFileKind::kUnknown:
         return false;

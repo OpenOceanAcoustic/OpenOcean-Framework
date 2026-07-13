@@ -6,8 +6,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <archive.h>
+#include <archive_entry.h>
+
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -25,6 +30,8 @@ namespace {
 using OrderedJson = nlohmann::ordered_json;
 
 inline constexpr std::uint64_t kMaxSdkLogBytesPerRun = 16U * 1024U * 1024U;
+inline constexpr std::uint64_t kMaxApkgArchiveBytes = 512U * 1024U * 1024U;
+inline constexpr std::size_t kMaxApkgArchiveEntries = 4096U;
 
 [[nodiscard]] std::string owned(std::string_view value) {
     return std::string(value);
@@ -1031,12 +1038,32 @@ std::string_view to_string(GeneratedFileKind kind) noexcept {
         return "sample_payload";
     case GeneratedFileKind::kDeveloperLog:
         return "developer_log";
+    case GeneratedFileKind::kLicense:
+        return "license";
     case GeneratedFileKind::kDigestJson:
         return "digest_json";
     case GeneratedFileKind::kUnknown:
         return "unknown";
     }
     return "unknown";
+}
+
+[[nodiscard]] Status archive_status(std::string message,
+                                    archive* handle,
+                                    std::string field = "archive_path") {
+    const char* detail = handle == nullptr ? nullptr : archive_error_string(handle);
+    if (detail != nullptr && *detail != '\0') message += ": " + std::string(detail);
+    return sdk_status(ErrorCode::kIoError,
+                      std::move(message),
+                      std::move(field),
+                      "Rebuild the APKG archive and verify filesystem permissions.");
+}
+
+[[nodiscard]] std::filesystem::path archive_staging_path(
+    const std::filesystem::path&) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    return std::filesystem::temp_directory_path() /
+           ("openocean_apkg_" + std::to_string(stamp));
 }
 
 std::string_view to_string(CertificationFaultKind kind) noexcept {
@@ -1530,6 +1557,11 @@ InterfaceBindBuilder& InterfaceBindBuilder::sdk_log(SdkLogOptions options) {
     return *this;
 }
 
+InterfaceBindBuilder& InterfaceBindBuilder::license_text(std::string value) {
+    license_text_ = std::move(value);
+    return *this;
+}
+
 InterfaceBindBuilder& InterfaceBindBuilder::certification_fault_fixture(
     CertificationFaultFixture fixture) {
     certification_fault_fixture_ = std::move(fixture);
@@ -1547,6 +1579,7 @@ PluginSdkPackage InterfaceBindBuilder::build_package() const {
                                                shared_artifacts_,
                                                sdk_log_);
     package.certification_fault_fixture = certification_fault_fixture_;
+    package.license_text = license_text_;
     if (package.certification_fault_fixture.has_value()) {
         package.stubs.validation.merge(validate_certification_fault_fixture(
             *package.certification_fault_fixture));
@@ -2258,17 +2291,26 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                     std::filesystem::path("runtime") / executable.filename(),
                     read_binary_file_content(executable)});
 
-                const auto winpthread = executable.parent_path() / "libwinpthread-1.dll";
-                if (std::filesystem::is_regular_file(winpthread, ec) &&
-                    !ec &&
-                    !unsafe_relative_path(winpthread.filename())) {
-                    files.push_back(GeneratedFile{
-                        GeneratedFileKind::kRuntimeBinary,
-                        std::filesystem::path("runtime") / winpthread.filename(),
-                        read_binary_file_content(winpthread)});
+                for (const auto* runtime_name : {
+                         "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll"}) {
+                    const auto runtime = executable.parent_path() / runtime_name;
+                    if (std::filesystem::is_regular_file(runtime, ec) &&
+                        !ec && !unsafe_relative_path(runtime.filename())) {
+                        files.push_back(GeneratedFile{
+                            GeneratedFileKind::kRuntimeBinary,
+                            std::filesystem::path("runtime") / runtime.filename(),
+                            read_binary_file_content(runtime)});
+                    }
+                    ec.clear();
                 }
             }
         }
+    }
+
+    if (!package.license_text.empty()) {
+        files.push_back(GeneratedFile{GeneratedFileKind::kLicense,
+                                      "LICENSE.txt",
+                                      package.license_text});
     }
 
     if (options.include_samples && !package.spec.nodes.empty()) {
@@ -2462,8 +2504,175 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
     return Result<ApkgPackage>::Ok(std::move(built));
 }
 
+Result<ApkgPackage> pack_apkg_archive(
+    const std::filesystem::path& package_root,
+    const std::filesystem::path& archive_path) {
+    if (archive_path.empty() || archive_path.extension() != ".apkg") {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "compressed APKG path must use the .apkg extension",
+            "archive_path",
+            "Choose a fresh file path ending in .apkg."));
+    }
+    auto inspected = inspect_apkg_package(package_root);
+    if (inspected.is_error()) return inspected;
+    std::error_code ec;
+    if (std::filesystem::exists(archive_path, ec)) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "compressed APKG output already exists",
+            "archive_path",
+            "Choose a fresh output file."));
+    }
+    std::filesystem::create_directories(archive_path.parent_path(), ec);
+    if (ec) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kIoError, "failed to create APKG output directory",
+            "archive_path", "Choose a writable output directory."));
+    }
+
+    archive* writer = archive_write_new();
+    if (writer == nullptr) {
+        return Result<ApkgPackage>::Error(archive_status(
+            "failed to allocate APKG archive writer", nullptr));
+    }
+    archive_write_set_format_zip(writer);
+    archive_write_set_options(writer, "zip:compression=deflate");
+    if (archive_write_open_filename(writer, archive_path.string().c_str()) != ARCHIVE_OK) {
+        auto status = archive_status("failed to open compressed APKG output", writer);
+        archive_write_free(writer);
+        return Result<ApkgPackage>::Error(std::move(status));
+    }
+
+    auto package = std::move(inspected).value();
+    for (const auto& file : package.files) {
+        if (unsafe_relative_path(file.relative_path)) {
+            archive_write_close(writer);
+            archive_write_free(writer);
+            std::filesystem::remove(archive_path, ec);
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument, "APKG contains an unsafe archive path",
+                rel_string(file.relative_path), "Only package safe relative files."));
+        }
+        archive_entry* entry = archive_entry_new();
+        const auto relative = rel_string(file.relative_path);
+        archive_entry_set_pathname_utf8(entry, relative.c_str());
+        archive_entry_set_filetype(entry, AE_IFREG);
+        archive_entry_set_perm(entry, 0644);
+        archive_entry_set_size(entry, static_cast<la_int64_t>(file.content.size()));
+        const bool header_ok = archive_write_header(writer, entry) == ARCHIVE_OK;
+        const auto written = header_ok && !file.content.empty()
+                                 ? archive_write_data(writer, file.content.data(), file.content.size())
+                                 : static_cast<la_ssize_t>(file.content.size());
+        archive_entry_free(entry);
+        if (!header_ok || written != static_cast<la_ssize_t>(file.content.size())) {
+            auto status = archive_status("failed to write compressed APKG entry", writer,
+                                         relative);
+            archive_write_close(writer);
+            archive_write_free(writer);
+            std::filesystem::remove(archive_path, ec);
+            return Result<ApkgPackage>::Error(std::move(status));
+        }
+    }
+    if (archive_write_close(writer) != ARCHIVE_OK) {
+        auto status = archive_status("failed to finalize compressed APKG", writer);
+        archive_write_free(writer);
+        std::filesystem::remove(archive_path, ec);
+        return Result<ApkgPackage>::Error(std::move(status));
+    }
+    archive_write_free(writer);
+    package.package_root = archive_path;
+    return Result<ApkgPackage>::Ok(std::move(package));
+}
+
+[[nodiscard]] Result<std::filesystem::path> extract_apkg_archive(
+    const std::filesystem::path& archive_path) {
+    const auto staging = archive_staging_path(archive_path);
+    std::error_code ec;
+    std::filesystem::create_directories(staging, ec);
+    if (ec) {
+        return Result<std::filesystem::path>::Error(sdk_status(
+            ErrorCode::kIoError, "failed to create APKG extraction staging directory",
+            "archive_path", "Verify temporary directory permissions."));
+    }
+    archive* reader = archive_read_new();
+    archive_read_support_format_zip(reader);
+    archive_read_support_filter_all(reader);
+    if (archive_read_open_filename(reader, archive_path.string().c_str(), 10240) != ARCHIVE_OK) {
+        auto status = archive_status("failed to open compressed APKG", reader);
+        archive_read_free(reader);
+        std::filesystem::remove_all(staging, ec);
+        return Result<std::filesystem::path>::Error(std::move(status));
+    }
+
+    std::set<std::string> paths;
+    std::uint64_t total_bytes = 0;
+    std::size_t entries = 0;
+    archive_entry* entry = nullptr;
+    while (archive_read_next_header(reader, &entry) == ARCHIVE_OK) {
+        const char* raw = archive_entry_pathname_utf8(entry);
+        const std::filesystem::path relative = raw == nullptr ? std::filesystem::path{} : raw;
+        const auto key = rel_string(relative.lexically_normal());
+        const auto type = archive_entry_filetype(entry);
+        const auto declared_size = archive_entry_size(entry);
+        if (raw == nullptr || key.empty() || unsafe_relative_path(relative) ||
+            type != AE_IFREG || archive_entry_symlink(entry) != nullptr ||
+            archive_entry_hardlink(entry) != nullptr || !paths.insert(key).second ||
+            ++entries > kMaxApkgArchiveEntries || declared_size < 0 ||
+            total_bytes + static_cast<std::uint64_t>(declared_size) > kMaxApkgArchiveBytes) {
+            archive_read_close(reader);
+            archive_read_free(reader);
+            std::filesystem::remove_all(staging, ec);
+            return Result<std::filesystem::path>::Error(sdk_status(
+                ErrorCode::kInvalidArgument,
+                "compressed APKG contains an unsafe or unsupported entry",
+                key.empty() ? "archive.entry" : key,
+                "Use unique regular relative files within APKG limits."));
+        }
+        total_bytes += static_cast<std::uint64_t>(declared_size);
+        const auto output = staging / relative.lexically_normal();
+        std::filesystem::create_directories(output.parent_path(), ec);
+        if (ec) break;
+        std::ofstream stream(output, std::ios::binary | std::ios::trunc);
+        if (!stream.is_open()) {
+            ec = std::make_error_code(std::errc::io_error);
+            break;
+        }
+        std::array<char, 16384> buffer{};
+        la_ssize_t count = 0;
+        while ((count = archive_read_data(reader, buffer.data(), buffer.size())) > 0) {
+            stream.write(buffer.data(), count);
+            if (!stream.good()) {
+                ec = std::make_error_code(std::errc::io_error);
+                break;
+            }
+        }
+        if (count < 0 || ec) break;
+    }
+    archive_read_close(reader);
+    archive_read_free(reader);
+    if (ec || entries == 0) {
+        std::filesystem::remove_all(staging, ec);
+        return Result<std::filesystem::path>::Error(sdk_status(
+            ErrorCode::kIoError, "failed to extract compressed APKG",
+            "archive_path", "Rebuild the archive and verify temporary storage."));
+    }
+    return Result<std::filesystem::path>::Ok(staging);
+}
+
 Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_root) {
     std::error_code ec;
+    if (std::filesystem::is_regular_file(package_root, ec) && !ec) {
+        auto extracted = extract_apkg_archive(package_root);
+        if (extracted.is_error()) {
+            return Result<ApkgPackage>::Error(extracted.status());
+        }
+        const auto staging = std::move(extracted).value();
+        auto result = inspect_apkg_package(staging);
+        std::filesystem::remove_all(staging, ec);
+        if (result.ok()) result.value().package_root = package_root;
+        return result;
+    }
     if (!std::filesystem::exists(package_root, ec) ||
         !std::filesystem::is_directory(package_root, ec) ||
         ec) {
@@ -2671,7 +2880,8 @@ Result<InstalledPluginPackage> install_apkg_package(
     const auto install_root = options.plugin_store_root / plugin_dir / version_dir;
 
     std::error_code ec;
-    if (std::filesystem::exists(install_root, ec) && !ec) {
+    const bool replacing = std::filesystem::exists(install_root, ec) && !ec;
+    if (replacing) {
         if (options.reject_existing) {
             return Result<InstalledPluginPackage>::Error(sdk_status(
                 ErrorCode::kPluginVersionMismatch,
@@ -2679,36 +2889,36 @@ Result<InstalledPluginPackage> install_apkg_package(
                 "plugin_id",
                 "Install a different plugin version or explicitly choose replacement outside SDK v1 defaults."));
         }
-        std::filesystem::remove_all(install_root, ec);
-        if (ec) {
-            return Result<InstalledPluginPackage>::Error(sdk_status(
-                ErrorCode::kIoError,
-                "failed to remove existing SDK plugin install root",
-                install_root.string(),
-                "Check plugin store permissions."));
-        }
     }
 
-    std::filesystem::create_directories(install_root, ec);
+    const auto staging_parent = options.plugin_store_root / ".staging";
+    const auto transaction_token =
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto staging_root = staging_parent / ("i-" + transaction_token);
+    std::filesystem::create_directories(staging_root, ec);
     if (ec) {
         return Result<InstalledPluginPackage>::Error(sdk_status(
             ErrorCode::kIoError,
-            "failed to create SDK plugin install root",
-            install_root.string(),
+            "failed to create isolated plugin staging root",
+            staging_root.string(),
             "Choose a writable plugin store root."));
     }
 
     for (const auto& file : package.files) {
         if (unsafe_relative_path(file.relative_path)) {
+            std::filesystem::remove_all(staging_root, ec);
             return Result<InstalledPluginPackage>::Error(sdk_status(
                 ErrorCode::kInvalidArgument,
                 "SDK package contains unsafe install path",
                 rel_string(file.relative_path),
                 "Rebuild the package with safe relative paths."));
         }
-        auto status = write_text_file(install_root / file.relative_path,
+        auto status = write_text_file(staging_root / file.relative_path,
                                       file.content);
-        if (!status.ok()) return Result<InstalledPluginPackage>::Error(std::move(status));
+        if (!status.ok()) {
+            std::filesystem::remove_all(staging_root, ec);
+            return Result<InstalledPluginPackage>::Error(std::move(status));
+        }
     }
 
     const auto registry_path = options.plugin_store_root / "registry.json";
@@ -2734,18 +2944,63 @@ Result<InstalledPluginPackage> install_apkg_package(
         }
     }
 
+    OrderedJson retained_packages = OrderedJson::array();
     for (const auto& entry : registry["packages"]) {
-        if (!entry.is_object()) continue;
-        if (entry.value("plugin_id", "") == package.manifest.plugin_id &&
-            entry.value("plugin_version", "") == package.manifest.version &&
-            options.reject_existing) {
+        const bool matches = entry.is_object() &&
+            entry.value("plugin_id", "") == package.manifest.plugin_id &&
+            entry.value("plugin_version", "") == package.manifest.version;
+        if (matches && options.reject_existing) {
             return Result<InstalledPluginPackage>::Error(sdk_status(
                 ErrorCode::kPluginVersionMismatch,
                 "plugin package version is already registered",
                 "registry.json.packages",
                 "Install a different plugin version or use a clean plugin store."));
         }
+        if (!matches) retained_packages.push_back(entry);
     }
+    registry["packages"] = std::move(retained_packages);
+
+    std::filesystem::create_directories(install_root.parent_path(), ec);
+    const auto backup_root = staging_parent / ("b-" + transaction_token);
+    if (replacing) {
+        std::filesystem::remove_all(backup_root, ec);
+        ec.clear();
+        std::filesystem::rename(install_root, backup_root, ec);
+        if (ec) {
+            std::filesystem::remove_all(staging_root, ec);
+            return Result<InstalledPluginPackage>::Error(sdk_status(
+                ErrorCode::kIoError, "failed to stage existing plugin replacement",
+                install_root.string(), "Close plugin files and retry installation."));
+        }
+    }
+    std::filesystem::rename(staging_root, install_root, ec);
+    if (ec) {
+        if (replacing) {
+            std::error_code restore_ec;
+            std::filesystem::rename(backup_root, install_root, restore_ec);
+        }
+        std::filesystem::remove_all(staging_root, ec);
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kIoError, "failed to atomically publish plugin package",
+            install_root.string(), "Verify plugin store permissions and retry."));
+    }
+    const auto rollback_install = [&] {
+        std::error_code rollback_ec;
+        std::filesystem::remove_all(install_root, rollback_ec);
+        if (replacing && std::filesystem::exists(backup_root, rollback_ec)) {
+            rollback_ec.clear();
+            std::filesystem::rename(backup_root, install_root, rollback_ec);
+        }
+        std::filesystem::remove_all(staging_parent, rollback_ec);
+    };
+    const auto rollback_registry = [&] {
+        std::error_code rollback_ec;
+        if (registry_text.ok()) {
+            (void)write_text_file(registry_path, registry_text.value());
+        } else {
+            std::filesystem::remove(registry_path, rollback_ec);
+        }
+    };
 
     OrderedJson registry_entry{
         {"plugin_id", package.manifest.plugin_id},
@@ -2771,7 +3026,10 @@ Result<InstalledPluginPackage> install_apkg_package(
     registry["packages"].push_back(std::move(registry_entry));
 
     auto status = write_text_file(registry_path, registry.dump());
-    if (!status.ok()) return Result<InstalledPluginPackage>::Error(std::move(status));
+    if (!status.ok()) {
+        rollback_install();
+        return Result<InstalledPluginPackage>::Error(std::move(status));
+    }
 
     std::uint64_t generation = 0;
     if (options.hot_reload != nullptr) {
@@ -2789,11 +3047,16 @@ Result<InstalledPluginPackage> install_apkg_package(
             auto installed_generation =
                 options.hot_reload->install_generation(std::move(manifests));
             if (installed_generation.is_error()) {
+                rollback_registry();
+                rollback_install();
                 return Result<InstalledPluginPackage>::Error(installed_generation.status());
             }
             generation = installed_generation.value();
         }
     }
+
+    std::filesystem::remove_all(backup_root, ec);
+    std::filesystem::remove_all(staging_parent, ec);
 
     InstalledPluginPackage installed;
     installed.install_root = install_root;

@@ -250,7 +250,8 @@ struct PackageRuntimeFacts {
     const PluginStoreEntry& entry,
     const Json& stub,
     const fs::path& process_root,
-    artifact::SharedArtifactStore* artifact_store) {
+    artifact::SharedArtifactStore* artifact_store,
+    const std::unordered_map<std::string, std::string>& environment) {
     auto executable = resolve_installed_executable(entry.install_root, stub);
     if (executable.is_error()) {
         return Result<process::ProtocolWorkerRuntimeSpec>::Error(executable.status());
@@ -279,7 +280,13 @@ struct PackageRuntimeFacts {
     }
 
     const auto executable_digest = digest_for_runtime_executable(package, executable.value());
-    constexpr auto environment_fingerprint = "env:none";
+    hashing::HashBuilder environment_hash;
+    for (const auto& [key, value] : environment) {
+        environment_hash.update(key);
+        environment_hash.update(value);
+    }
+    const auto environment_fingerprint = environment.empty()
+        ? std::string("env:none") : environment_hash.finalize().to_hex();
 
     process::ProcessPoolKey key;
     key.plugin_id = entry.plugin_id;
@@ -299,6 +306,7 @@ struct PackageRuntimeFacts {
     worker.cache_identity = cache_identity;
     worker.executable_digest = executable_digest;
     worker.environment_fingerprint = environment_fingerprint;
+    worker.environment = environment;
     worker.init_timeout = std::chrono::milliseconds{30000};
     worker.run_timeout = std::chrono::milliseconds{120000};
     worker.control_timeout = std::chrono::milliseconds{5000};
@@ -414,7 +422,8 @@ Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
                                             entry.value(),
                                             stub.value(),
                                             options.process_root,
-                                            options.shared_artifacts);
+                                            options.shared_artifacts,
+                                            options.environment);
     if (spec.is_error()) return Result<ResolvedPluginRuntime>::Error(spec.status());
 
     ResolvedPluginRuntime resolved;

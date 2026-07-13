@@ -342,7 +342,17 @@ export interface ProjectAssetResponse {
 export interface NodeTemplateResponse {
   ok: boolean;
   template_count: number;
-  templates: Array<Record<string, unknown>>;
+  templates: BlueprintNodeTemplate[];
+}
+
+export interface BlueprintNodeTemplate {
+  node_template_id: string;
+  manifest_node_id: string;
+  display_name: string;
+  plugin_id: string;
+  plugin_version: string;
+  category: 'algorithm' | 'adapter' | 'output' | 'language' | 'compatibility' | string;
+  sockets: Array<Record<string, unknown>>;
 }
 
 export interface GraphMutationResponse {
@@ -544,6 +554,44 @@ export async function getReport(runId: string): Promise<FileContentResponse> {
   const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/report`);
   await ensureOk(response, 'report read failed');
   return response.json() as Promise<FileContentResponse>;
+}
+
+export async function listNodeTemplates(signal?: AbortSignal): Promise<NodeTemplateResponse> {
+  const response = await fetch('/api/blueprint/node-templates', { signal });
+  await ensureOk(response, 'node template list failed');
+  return response.json() as Promise<NodeTemplateResponse>;
+}
+
+export async function createNodeFromTemplate(
+  sessionId: string, templateId: string, positionX: number, positionY: number,
+): Promise<GraphMutationResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ template_id: templateId, position_x: positionX, position_y: positionY }),
+  });
+  await ensureOk(response, 'plugin node create failed');
+  return response.json() as Promise<GraphMutationResponse>;
+}
+
+export async function connectBlueprintSockets(
+  sessionId: string, request: Record<string, string>,
+): Promise<GraphMutationResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+  });
+  await ensureOk(response, 'socket connection failed');
+  return response.json() as Promise<GraphMutationResponse>;
+}
+
+export async function updateNodeFieldValue(
+  sessionId: string, nodeId: string, pinId: string, fieldPath: string, value: unknown,
+): Promise<GraphMutationResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes/${encodeURIComponent(nodeId)}/fields`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin_id: pinId, field_path: fieldPath, value }),
+  });
+  await ensureOk(response, 'node field update failed');
+  return response.json() as Promise<GraphMutationResponse>;
 }
 
 export async function pauseRun(runId: string, reason = ''): Promise<RunResponse> {

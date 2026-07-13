@@ -2,7 +2,7 @@ import type { Edge, Node } from '@xyflow/react';
 
 import type { FileContentResponse, OpenOceanGraphNode, PluginInspectResponse } from '../../api/client';
 import { sanitizeId } from '../../blueprint/schemaInterpreter';
-import type { PluginNodeData, PortFieldView, PortView } from '../../components/PluginNode';
+import type { PluginNodeData, PortFieldView } from '../../components/PluginNode';
 import type { SinkNodeData } from '../../components/SinkNode';
 import type { ValueControlNodeData } from '../../components/ValueControlNode';
 import type { NodeRuntimeStateMap } from '../runtimeStatus';
@@ -73,8 +73,7 @@ export function enrichNodeData(
   connectedHandles: Set<string>,
   disabled: boolean,
   runtimeStates: NodeRuntimeStateMap,
-  onCreateControl: (nodeId: string, port: PortView, field: PortFieldView) => void,
-  onCreateSink: (nodeId: string, port: PortView, field: PortFieldView, sinkKind: 'save' | 'plot') => void,
+  onFieldValueChange: (nodeId: string, pinId: string, field: PortFieldView, value: unknown) => void,
 ): Node {
   const runtimeStatus = runtimeStates[node.id] ?? 'idle';
   const className = [typeof node.className === 'string' ? node.className : '', `runtime-node-${runtimeStatus}`]
@@ -85,7 +84,7 @@ export function enrichNodeData(
     return {
       ...node,
       className,
-      data: { ...data, disabled, runtimeStatus, connectedHandles: [...connectedHandles], onCreateControl, onCreateSink } as unknown as Record<string, unknown>,
+      data: { ...data, disabled, runtimeStatus, payload, connectedHandles: [...connectedHandles], onFieldValueChange } as unknown as Record<string, unknown>,
     };
   }
   if (node.type === 'valueControlNode') {

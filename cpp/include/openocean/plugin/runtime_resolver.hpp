@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace openocean::plugin {
@@ -30,6 +31,7 @@ struct RuntimeResolveOptions {
     std::string plugin_version;
     std::filesystem::path process_root;
     artifact::SharedArtifactStore* shared_artifacts = nullptr;
+    std::unordered_map<std::string, std::string> environment;
 };
 
 struct ResolvedPluginRuntime {

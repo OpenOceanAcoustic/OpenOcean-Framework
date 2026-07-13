@@ -218,15 +218,19 @@ void print_usage(std::ostream& out) {
 
 [[nodiscard]] openocean::app::EngineConfig engine_config(const fs::path& workspace_root,
                                                          const fs::path& plugin_store_root) {
+    std::error_code ec;
+    auto normalized_workspace = fs::weakly_canonical(workspace_root, ec);
+    if (ec) normalized_workspace = fs::absolute(workspace_root).lexically_normal();
     openocean::app::EngineConfig config;
-    config.workspace_root = workspace_root;
+    config.workspace_root = normalized_workspace;
     config.plugin_store_root = plugin_store_root.empty()
-        ? workspace_root / "plugin_store"
+        ? normalized_workspace / "plugin_store"
         : plugin_store_root;
-    config.cache_root = workspace_root / "cache";
-    config.snapshot_root = workspace_root / "snapshots";
-    config.report_root = workspace_root / "reports";
-    config.process_pool_root = workspace_root / "process_pool";
+    config.cache_root = normalized_workspace / "cache";
+    config.snapshot_root = normalized_workspace / "snapshots";
+    config.report_root = normalized_workspace / "reports";
+    config.process_pool_root = normalized_workspace / "process_pool";
+    config.export_root = normalized_workspace / "exports";
     config.max_concurrent_runs = 1;
     config.event_ring_capacity = 4096;
     return config;
@@ -711,6 +715,7 @@ bool parse_interactive_args(int argc,
         {"plugin_id", templ.plugin_id},
         {"plugin_version", templ.plugin_version},
         {"abi_version", templ.abi_version},
+        {"category", templ.category},
         {"language_node_kind", templ.language_node_kind},
         {"target_asset_id", templ.target_asset_id},
         {"interface_method_id", templ.interface_method_id},
@@ -1566,6 +1571,59 @@ parse_blueprint_transaction(const Json& command) {
         if (!status.ok()) return command_failure(name, status);
         auto out = command_success(name);
         out["run_id"] = run_id;
+        return out;
+    }
+
+    if (name == "create_node_from_template") {
+        openocean::app::CreateNodeFromTemplateRequest request;
+        request.session_id = command.value("session_id", std::string{});
+        request.template_id = command.value("template_id", std::string{});
+        request.position_x = command.value("position_x", 0.0);
+        request.position_y = command.value("position_y", 0.0);
+        auto mutation = engine.create_node_from_template(request);
+        if (mutation.is_error()) return command_failure(name, mutation.status());
+        auto out = command_success(name);
+        out["mutation"] = graph_mutation_json(mutation.value());
+        return out;
+    }
+
+    if (name == "connect_blueprint_sockets") {
+        openocean::app::ConnectBlueprintSocketsRequest request;
+        request.session_id = command.value("session_id", std::string{});
+        request.source_node_id = command.value("source_node_id", std::string{});
+        request.source_pin_id = command.value("source_pin_id", std::string{});
+        request.source_field = command.value("source_field", std::string{});
+        request.target_node_id = command.value("target_node_id", std::string{});
+        request.target_pin_id = command.value("target_pin_id", std::string{});
+        request.target_field = command.value("target_field", std::string{});
+        auto mutation = engine.connect_blueprint_sockets(request);
+        if (mutation.is_error()) return command_failure(name, mutation.status());
+        auto out = command_success(name);
+        out["mutation"] = graph_mutation_json(mutation.value());
+        return out;
+    }
+
+    if (name == "update_node_field_value") {
+        openocean::app::UpdateNodeFieldValueRequest request;
+        request.session_id = command.value("session_id", std::string{});
+        request.node_id = command.value("node_id", std::string{});
+        request.pin_id = command.value("pin_id", std::string{});
+        request.field_path = command.value("field_path", std::string{});
+        if (command.contains("value")) request.value_json = command.at("value").dump();
+        auto mutation = engine.update_node_field_value(request);
+        if (mutation.is_error()) return command_failure(name, mutation.status());
+        auto out = command_success(name);
+        out["mutation"] = graph_mutation_json(mutation.value());
+        return out;
+    }
+
+    if (name == "remove_blueprint_connection") {
+        const auto session_id = command.value("session_id", std::string{});
+        const auto edge_id = command.value("edge_id", std::string{});
+        auto mutation = engine.remove_blueprint_connection(session_id, edge_id);
+        if (mutation.is_error()) return command_failure(name, mutation.status());
+        auto out = command_success(name);
+        out["mutation"] = graph_mutation_json(mutation.value());
         return out;
     }
 

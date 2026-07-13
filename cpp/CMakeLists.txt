@@ -145,7 +145,21 @@ endif()
 # openocean_core — 核心静态库
 # -----------------------------------------------------------------------------
 find_package(yaml-cpp CONFIG REQUIRED)
+get_filename_component(OO_TOOLCHAIN_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+get_filename_component(OO_TOOLCHAIN_PREFIX "${OO_TOOLCHAIN_BIN}" DIRECTORY)
+find_path(OO_LIBARCHIVE_INCLUDE_DIR archive.h
+    HINTS "${OO_TOOLCHAIN_PREFIX}/include")
+find_library(OO_LIBARCHIVE_LIBRARY NAMES archive libarchive
+    HINTS "${OO_TOOLCHAIN_PREFIX}/lib")
+if(NOT OO_LIBARCHIVE_INCLUDE_DIR OR NOT OO_LIBARCHIVE_LIBRARY)
+    message(FATAL_ERROR "libarchive is required (install the matching MSYS2 UCRT package)")
+endif()
+add_library(OpenOceanLibArchive UNKNOWN IMPORTED)
+set_target_properties(OpenOceanLibArchive PROPERTIES
+    IMPORTED_LOCATION "${OO_LIBARCHIVE_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${OO_LIBARCHIVE_INCLUDE_DIR}")
 message(STATUS "Third-party library: yaml-cpp (system package)")
+message(STATUS "Third-party library: libarchive (system package)")
 
 add_library(openocean_core STATIC)
 oo_set_archive_output(openocean_core "${OO_CORE_BIN_DIR}/lib")
@@ -176,7 +190,7 @@ if(OO_USE_MIMALLOC)
     endif()
 endif()
 
-target_link_libraries(openocean_core PUBLIC yaml-cpp::yaml-cpp)
+target_link_libraries(openocean_core PUBLIC yaml-cpp::yaml-cpp OpenOceanLibArchive)
 
 # -----------------------------------------------------------------------------
 # 源文件
@@ -275,6 +289,7 @@ add_custom_target(openocean_sdk_bundle ALL
             "${OO_SDK_BUNDLE_DIR}/include"
             "${OO_SDK_BUNDLE_DIR}/third-party/include"
             "${OO_SDK_BUNDLE_DIR}/lib"
+            "${OO_SDK_BUNDLE_DIR}/cmake"
             "${OO_SDK_BUNDLE_DIR}/tools"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${OO_ROOT}/include/openocean"
@@ -285,6 +300,12 @@ add_custom_target(openocean_sdk_bundle ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:openocean_core>"
             "${OO_SDK_BUNDLE_DIR}/lib/$<TARGET_FILE_NAME:openocean_core>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:mimalloc-static>"
+            "${OO_SDK_BUNDLE_DIR}/lib/$<TARGET_FILE_NAME:mimalloc-static>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${OO_ROOT}/sdk/OpenOceanSDKConfig.cmake"
+            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanSDKConfig.cmake"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "$<TARGET_FILE_DIR:openocean_plugin_builder>"
             "${OO_SDK_BUNDLE_DIR}/tools"

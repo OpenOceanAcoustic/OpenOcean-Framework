@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from time import sleep, time
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi.testclient import TestClient
 
@@ -85,6 +86,9 @@ def test_health_and_session_lifecycle(client: TestClient) -> None:
     created = client.post("/sessions", json={"session_id": "py.session"})
     assert created.status_code == 200
     assert created.json()["session_id"] == "py.session"
+    document = client.get("/sessions/py.session/blueprint")
+    assert document.status_code == 200
+    assert document.json()["graph_json"]["id"] == "host.py.session.graph"
 
     duplicate = client.post("/sessions", json={"session_id": "py.session"})
     assert duplicate.status_code == 400
@@ -509,6 +513,25 @@ def test_plugin_upload_install_uses_selected_local_apkg_directory(
         if item["schema_id"] == "openocean.core_chain.sum_request.v1"
     )
     assert '"importance":' in interface["editor_yaml"]
+
+
+def test_plugin_upload_install_accepts_compressed_apkg(
+    client: TestClient,
+    core_chain_apkg: Path,
+    tmp_path: Path,
+) -> None:
+    archive = tmp_path / "core-chain-compressed.apkg"
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as package:
+        for path in core_chain_apkg.rglob("*"):
+            if path.is_file():
+                package.write(path, path.relative_to(core_chain_apkg).as_posix())
+
+    uploaded = client.post(
+        "/plugins/install-upload",
+        files={"files": (archive.name, archive.read_bytes(), "application/zip")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["plugin_id"] == "openocean.example.core_chain"
 
 
 def test_interactive_run_locks_graph_and_exposes_control_endpoints(

@@ -247,6 +247,14 @@ void handle_run(const Json& request) {
         handle_stable_envelope_run(request, payload);
         return;
     }
+    if (mode == "echo_env") {
+        const auto name = payload.value("name", "");
+        const char* value = name.empty() ? nullptr : std::getenv(name.c_str());
+        auto response = base_response(request);
+        response["payload"] = Json{{"name", name}, {"value", value == nullptr ? "" : value}};
+        write_response(std::move(response));
+        return;
+    }
 
     const auto lhs = payload.value("lhs", 1);
     const auto rhs = payload.value("rhs", 1);

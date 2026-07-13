@@ -414,6 +414,23 @@ TEST_CASE("Process pool returns structured lease timeout at worker limit", "[uni
     REQUIRE(pool.stats().peak_active_leases == 1);
 }
 
+TEST_CASE("Process pool applies declared worker environment", "[unit][process][environment]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_spec(root.path);
+    spec.environment["OPENOCEAN_TEST_ENV"] = "isolated-value";
+    spec.environment_fingerprint = "env:test";
+    auto key = make_key();
+    key.environment_fingerprint = spec.environment_fingerprint;
+    ProcessPoolManager pool;
+    auto lease = pool.acquire(key, spec);
+    REQUIRE(lease.ok());
+    auto result = lease.value().run(run_request(
+        "environment", {{"mode", "echo_env"}, {"name", "OPENOCEAN_TEST_ENV"}}));
+    REQUIRE(result.ok());
+    REQUIRE(nlohmann::json::parse(result.payload_json).at("value") == "isolated-value");
+}
+
 TEST_CASE("Process pool destroys unsafe workers before reuse", "[unit][process]") {
     require_worker_available();
 

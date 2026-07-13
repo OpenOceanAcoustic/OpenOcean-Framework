@@ -1022,6 +1022,45 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     return false;
 }
 
+[[nodiscard]] Status write_json_path(Json& object,
+                                     std::string_view path,
+                                     Json value) {
+    if (!object.is_object() || path.empty()) {
+        return app_status(ErrorCode::kInvalidArgument,
+                          "field path requires an object and a non-empty path",
+                          "field_path",
+                          "Use a dot-separated plugin field path.");
+    }
+    Json* cursor = &object;
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        const auto end = path.find('.', start);
+        const auto part = std::string(path.substr(
+            start, end == std::string_view::npos ? path.size() - start : end - start));
+        if (part.empty()) {
+            return app_status(ErrorCode::kInvalidArgument,
+                              "field path contains an empty segment",
+                              "field_path",
+                              "Use non-empty dot-separated field names.");
+        }
+        if (end == std::string_view::npos) {
+            (*cursor)[part] = std::move(value);
+            return Status::Ok();
+        }
+        auto& next = (*cursor)[part];
+        if (next.is_null()) next = Json::object();
+        if (!next.is_object()) {
+            return app_status(ErrorCode::kTypeMismatch,
+                              "field path traverses a non-object value",
+                              "field_path",
+                              "Use a valid leaf path from the plugin schema.");
+        }
+        cursor = &next;
+        start = end + 1U;
+    }
+    return Status::Ok();
+}
+
 }  // namespace
 
 std::string_view to_string(SessionLifecycle lifecycle) noexcept {
@@ -1474,6 +1513,9 @@ struct OpenOceanEngine::Impl {
             options.plugin_version = node.plugin_version;
             options.process_root = config.process_pool_root / run_id;
             options.shared_artifacts = &artifact_store;
+            if (!config.export_root.empty()) {
+                options.environment["OPENOCEAN_EXPORT_ROOT"] = config.export_root.string();
+            }
 
             auto resolved = plugin::resolve_process_worker_runtime(options);
             if (resolved.is_error()) return resolved.status();
@@ -1908,11 +1950,11 @@ Result<SessionSummary> OpenOceanEngine::create_session(std::string session_id,
 
     Impl::SessionState session;
     if (initial_graph.id.empty()) {
-        session.document.graph = std::move(initial_graph);
-        auto digest_status = session.document.refresh_content_digest();
-        if (!digest_status.ok()) {
-            return Result<SessionSummary>::Error(std::move(digest_status));
-        }
+        initial_graph.id = session_id + ".graph";
+        if (initial_graph.metadata.name.empty()) initial_graph.metadata.name = session_id;
+        auto document = blueprint::BlueprintDocument::from_graph(std::move(initial_graph));
+        if (document.is_error()) return Result<SessionSummary>::Error(document.status());
+        session.document = std::move(document).value();
     } else {
         auto document = blueprint::BlueprintDocument::from_graph(std::move(initial_graph));
         if (document.is_error()) {
@@ -2869,7 +2911,23 @@ Result<LanguageProgramStatus> OpenOceanEngine::language_program_status(
 
 Result<std::vector<BlueprintNodeTemplate>>
 OpenOceanEngine::list_blueprint_node_templates() const {
-    return impl_->list_templates();
+    auto templates = impl_->list_templates();
+    if (templates.ok()) {
+        for (auto& item : templates.value()) {
+            if (item.plugin_id == "openocean.language") {
+                item.category = "language";
+            } else if (item.plugin_id.find("adapter") != std::string::npos ||
+                item.manifest_node_id.find("Adapter") != std::string::npos) {
+                item.category = "adapter";
+            } else if (item.plugin_id == "openocean.official.file_export" ||
+                       item.manifest_node_id.find("Export") != std::string::npos) {
+                item.category = "output";
+            } else if (item.plugin_id == "openocean.builtin") {
+                item.category = "compatibility";
+            }
+        }
+    }
+    return templates;
 }
 
 Result<std::vector<BlueprintNodeTemplate>>
@@ -2939,6 +2997,235 @@ OpenOceanEngine::list_blueprint_node_templates(const std::string& project_id) co
         }
     }
     return templates;
+}
+
+Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
+    const CreateNodeFromTemplateRequest& request) {
+    if (request.session_id.empty() || request.template_id.empty()) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kFieldMissing, "session_id and template_id are required",
+            "template_id", "Choose an installed node template for an active session."));
+    }
+    auto templates = list_blueprint_node_templates();
+    if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
+    const auto templ_it = std::find_if(templates.value().begin(), templates.value().end(),
+        [&](const auto& item) { return item.node_template_id == request.template_id; });
+    if (templ_it == templates.value().end() || templ_it->category == "compatibility") {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kPluginNotFound, "node template is not available for product authoring",
+            "template_id", "Install the plugin or select a visible plugin template."));
+    }
+    auto document_text = export_blueprint_document_json(request.session_id);
+    if (document_text.is_error()) return Result<GraphMutationResult>::Error(document_text.status());
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
+
+    blueprint::Node node;
+    node.id = unique_node_id(document.value().graph, templ_it->manifest_node_id);
+    node.manifest_node_id = templ_it->manifest_node_id;
+    node.display_name = templ_it->display_name;
+    node.plugin_id = templ_it->plugin_id;
+    node.plugin_version = templ_it->plugin_version;
+    node.abi_version = templ_it->abi_version;
+    node.contract_version = 1;
+    node.metadata.position_x = request.position_x;
+    node.metadata.position_y = request.position_y;
+    Json default_payload = Json::object();
+    for (const auto& socket : templ_it->sockets) {
+        auto& pins = socket.direction == SocketDirection::kInput ? node.inputs : node.outputs;
+        if (std::none_of(pins.begin(), pins.end(), [&](const auto& pin) {
+                return pin.id == socket.pin_id;
+            })) {
+            pins.push_back(graph_pin(socket.pin_id,
+                socket.direction == SocketDirection::kInput
+                    ? blueprint::PinDirection::kInput : blueprint::PinDirection::kOutput,
+                socket.schema_id, socket.type_id));
+        }
+        if (socket.direction == SocketDirection::kInput && !socket.default_value.empty()) {
+            auto default_status = write_json_path(
+                default_payload, socket.field_path, parse_json_or_string(socket.default_value));
+            if (!default_status.ok()) {
+                return Result<GraphMutationResult>::Error(std::move(default_status));
+            }
+        }
+    }
+
+    GraphPatch patch;
+    patch.expected_revision = document.value().revision;
+    GraphPatchOperation operation;
+    operation.kind = GraphPatchKind::kAddNode;
+    operation.node = node;
+    patch.operations.push_back(std::move(operation));
+    if (!default_payload.empty()) {
+        GraphPatchOperation payload_operation;
+        payload_operation.kind = GraphPatchKind::kSetNodePayloadJson;
+        payload_operation.node_id = node.id;
+        payload_operation.payload_json = default_payload.dump();
+        patch.operations.push_back(std::move(payload_operation));
+    }
+    const auto status = apply_graph_patch(request.session_id, patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    auto graph = export_graph_json(request.session_id);
+    GraphMutationResult result;
+    result.created_node_id = node.id;
+    result.graph_json = graph.ok() ? graph.value() : std::string{};
+    for (const auto& session : list_sessions()) {
+        if (session.session_id == request.session_id) result.session = session;
+    }
+    return Result<GraphMutationResult>::Ok(std::move(result));
+}
+
+Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
+    const ConnectBlueprintSocketsRequest& request) {
+    auto templates = list_blueprint_node_templates();
+    if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
+    auto document_text = export_blueprint_document_json(request.session_id);
+    if (document_text.is_error()) return Result<GraphMutationResult>::Error(document_text.status());
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
+    const auto* source = document.value().graph.find_node(request.source_node_id);
+    const auto* target = document.value().graph.find_node(request.target_node_id);
+    if (source == nullptr || target == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kPluginNotFound, "socket endpoint node does not exist", "node_id",
+            "Create both nodes before connecting their sockets."));
+    }
+    const auto* source_socket = find_socket(templates.value(), *source, request.source_pin_id,
+                                            request.source_field, SocketDirection::kOutput);
+    const auto* target_socket = find_socket(templates.value(), *target, request.target_pin_id,
+                                            request.target_field, SocketDirection::kInput);
+    if (source_socket == nullptr || target_socket == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "source or target socket is not declared",
+            "socket", "Use sockets returned by the node template catalog."));
+    }
+    if (!source_socket->connectable || !target_socket->connectable ||
+        (source_socket->value_type != target_socket->value_type &&
+         source_socket->schema_id != target_socket->schema_id)) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kTypeMismatch, "socket value contracts are incompatible", "socket",
+            "Insert an explicit adapter plugin between incompatible sockets."));
+    }
+    if (target_field_already_bound(document.value().graph, request.target_node_id,
+                                   request.target_pin_id, request.target_field)) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "target field socket is already connected",
+            "target_field", "Remove the existing connection first."));
+    }
+    const auto edge_id = unique_edge_id(document.value().graph,
+        "edge-" + request.source_node_id + "-to-" + request.target_node_id);
+    auto edge = make_field_binding_edge(edge_id, request.source_node_id,
+        request.source_pin_id, request.target_node_id, request.target_pin_id,
+        request.source_field, request.target_field);
+    GraphPatch patch;
+    patch.expected_revision = document.value().revision;
+    GraphPatchOperation operation;
+    operation.kind = GraphPatchKind::kAddEdge;
+    operation.edge = std::move(edge);
+    patch.operations.push_back(std::move(operation));
+    auto status = apply_graph_patch(request.session_id, patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    GraphMutationResult result;
+    result.created_edge_id = edge_id;
+    auto graph = export_graph_json(request.session_id);
+    result.graph_json = graph.ok() ? graph.value() : std::string{};
+    for (const auto& session : list_sessions()) if (session.session_id == request.session_id) result.session = session;
+    return Result<GraphMutationResult>::Ok(std::move(result));
+}
+
+Result<GraphMutationResult> OpenOceanEngine::update_node_field_value(
+    const UpdateNodeFieldValueRequest& request) {
+    if (request.field_path.empty() || request.field_path.find('\0') != std::string::npos) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "field_path must be a non-empty safe dotted path",
+            "field_path", "Use a field path declared by the plugin schema."));
+    }
+    auto templates = list_blueprint_node_templates();
+    if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
+    auto document_text = export_blueprint_document_json(request.session_id);
+    if (document_text.is_error()) return Result<GraphMutationResult>::Error(document_text.status());
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
+    const auto* node = document.value().graph.find_node(request.node_id);
+    if (node == nullptr || find_socket(templates.value(), *node, request.pin_id,
+                                      request.field_path, SocketDirection::kInput) == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "input field is not declared by the node template",
+            "field_path", "Use an editable input socket from the template catalog."));
+    }
+    Json value = Json::parse(request.value_json, nullptr, false);
+    if (value.is_discarded()) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kJsonSyntax, "field value is not valid JSON", "value",
+            "Send the editor value as valid JSON."));
+    }
+    Json payload = Json::object();
+    const auto existing = document.value().node_payloads.find(request.node_id);
+    if (existing != document.value().node_payloads.end()) payload = existing->second;
+    Json* cursor = &payload;
+    std::size_t begin = 0;
+    while (true) {
+        const auto end = request.field_path.find('.', begin);
+        const auto part = request.field_path.substr(begin, end - begin);
+        if (part.empty()) {
+            return Result<GraphMutationResult>::Error(app_status(
+                ErrorCode::kInvalidArgument, "field_path contains an empty segment",
+                "field_path", "Use dot-separated object field names."));
+        }
+        if (end == std::string::npos) {
+            (*cursor)[part] = std::move(value);
+            break;
+        }
+        auto& next = (*cursor)[part];
+        if (next.is_null()) next = Json::object();
+        if (!next.is_object()) {
+            return Result<GraphMutationResult>::Error(app_status(
+                ErrorCode::kTypeMismatch, "field_path traverses a non-object value",
+                "field_path", "Replace the parent value with an object or use a valid leaf path."));
+        }
+        cursor = &next;
+        begin = end + 1;
+    }
+    GraphPatch patch;
+    patch.expected_revision = document.value().revision;
+    GraphPatchOperation operation;
+    operation.kind = GraphPatchKind::kSetNodePayloadJson;
+    operation.node_id = request.node_id;
+    operation.payload_json = payload.dump();
+    patch.operations.push_back(std::move(operation));
+    auto status = apply_graph_patch(request.session_id, patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    GraphMutationResult result;
+    auto graph = export_graph_json(request.session_id);
+    result.graph_json = graph.ok() ? graph.value() : std::string{};
+    for (const auto& session : list_sessions()) if (session.session_id == request.session_id) result.session = session;
+    return Result<GraphMutationResult>::Ok(std::move(result));
+}
+
+Result<GraphMutationResult> OpenOceanEngine::remove_blueprint_connection(
+    const std::string& session_id, const std::string& edge_id) {
+    auto document_text = export_blueprint_document_json(session_id);
+    if (document_text.is_error()) return Result<GraphMutationResult>::Error(document_text.status());
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
+    if (document.value().graph.find_edge(edge_id) == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "connection edge does not exist", "edge_id",
+            "Refresh the graph before removing a connection."));
+    }
+    GraphPatch patch;
+    patch.expected_revision = document.value().revision;
+    GraphPatchOperation operation;
+    operation.kind = GraphPatchKind::kRemoveEdge;
+    operation.edge_id = edge_id;
+    patch.operations.push_back(std::move(operation));
+    auto status = apply_graph_patch(session_id, patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    GraphMutationResult result;
+    auto graph = export_graph_json(session_id);
+    result.graph_json = graph.ok() ? graph.value() : std::string{};
+    for (const auto& session : list_sessions()) if (session.session_id == session_id) result.session = session;
+    return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
 Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
@@ -3261,6 +3548,9 @@ Result<plugin::ResolvedPluginRuntime> OpenOceanEngine::resolve_plugin_runtime(
     options.plugin_version = plugin_version;
     options.process_root = impl_->config.process_pool_root / ".resolve";
     options.shared_artifacts = store.get();
+    if (!impl_->config.export_root.empty()) {
+        options.environment["OPENOCEAN_EXPORT_ROOT"] = impl_->config.export_root.string();
+    }
     auto resolved = plugin::resolve_process_worker_runtime(options);
     if (resolved.is_error()) return resolved;
 
