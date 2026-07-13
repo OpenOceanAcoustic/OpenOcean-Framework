@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Activity,
   Braces,
@@ -60,6 +60,7 @@ const bottomTabs: Array<{ id: BottomPanelId; label: string; icon: typeof CircleA
 
 export function StudioShell(props: StudioShellProps) {
   const { state, dispatch } = useStudio();
+  const [mobileDrawer, setMobileDrawer] = useState<'left' | 'right' | null>(null);
   const leftLabel = leftTabs.find((tab) => tab.id === state.leftPanel)?.label ?? 'Project Explorer';
   const rightLabel = rightTabs.find((tab) => tab.id === state.rightPanel)?.label ?? 'Inspector';
   const bottomLabel = bottomTabs.find((tab) => tab.id === state.bottomPanel)?.label ?? 'Problems';
@@ -68,7 +69,83 @@ export function StudioShell(props: StudioShellProps) {
     <div className="studio-shell">
       <header className="studio-command-bar" aria-label="Studio command bar">
         {props.commandBar}
+        <nav className="studio-mobile-actions" aria-label="Mobile workspace panels">
+          <button
+            type="button"
+            aria-label="Open project drawer"
+            title="Project and node library"
+            onClick={() => setMobileDrawer((current) => current === 'left' ? null : 'left')}
+          >
+            <FolderTree size={17} />
+          </button>
+          <button
+            type="button"
+            aria-label="Open details drawer"
+            title="Inspector and debug panels"
+            onClick={() => setMobileDrawer((current) => current === 'right' ? null : 'right')}
+          >
+            <Braces size={17} />
+          </button>
+        </nav>
       </header>
+      {mobileDrawer ? (
+        <>
+          <button
+            className="studio-mobile-scrim"
+            type="button"
+            aria-label="Close workspace drawer"
+            onClick={() => setMobileDrawer(null)}
+          />
+          <aside
+            className={`studio-mobile-drawer studio-mobile-drawer-${mobileDrawer}`}
+            aria-label={mobileDrawer === 'left' ? 'Mobile project drawer' : 'Mobile details drawer'}
+          >
+            <div className="studio-mobile-drawer-heading">
+              <strong>{mobileDrawer === 'left' ? leftLabel : rightLabel}</strong>
+              <button type="button" aria-label="Close workspace drawer" onClick={() => setMobileDrawer(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            {mobileDrawer === 'left' ? (
+              <>
+                <nav className="studio-mobile-drawer-tabs" aria-label="Mobile workspace views">
+                  {leftTabs.map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={state.leftPanel === tab.id ? 'active' : ''}
+                      onClick={() => dispatch({ type: 'panel/set-left', panel: tab.id })}
+                    >
+                      <tab.icon size={15} />
+                      <span>{tab.label}</span>
+                    </button>
+                  ))}
+                </nav>
+                <div className="studio-mobile-drawer-content">
+                  {state.leftPanel === 'project' ? props.projectExplorer : props.nodeLibrary}
+                </div>
+              </>
+            ) : (
+              <>
+                <nav className="studio-mobile-drawer-tabs" aria-label="Mobile detail views">
+                  {rightTabs.map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={state.rightPanel === tab.id ? 'active' : ''}
+                      onClick={() => dispatch({ type: 'panel/set-right', panel: tab.id })}
+                    >
+                      <tab.icon size={15} />
+                      <span>{tab.label}</span>
+                    </button>
+                  ))}
+                </nav>
+                <div className="studio-mobile-drawer-content">{rightContent(state.rightPanel, props)}</div>
+              </>
+            )}
+          </aside>
+        </>
+      ) : null}
       <PanelGroup className="studio-workspace" direction="vertical" autoSaveId="openocean-studio-vertical">
         <Panel defaultSize={74} minSize={45}>
           <PanelGroup direction="horizontal" autoSaveId="openocean-studio-horizontal">

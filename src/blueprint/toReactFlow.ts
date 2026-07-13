@@ -33,20 +33,20 @@ export function graphToReactFlow(
       return {
         ...base,
         type: 'valueControlNode',
-        data: valueControlNodeData(node, payload) as unknown as Record<string, unknown>,
+        data: { ...valueControlNodeData(node, payload), authoringMetadata: node.metadata ?? {} } as unknown as Record<string, unknown>,
       };
     }
     if (isSink(node)) {
       return {
         ...base,
         type: 'sinkNode',
-        data: sinkNodeData(node, payload) as unknown as Record<string, unknown>,
+        data: { ...sinkNodeData(node, payload), authoringMetadata: node.metadata ?? {} } as unknown as Record<string, unknown>,
       };
     }
     return {
       ...base,
       type: 'pluginNode',
-      data: pluginNodeData(node, options.pluginMetadata) as unknown as Record<string, unknown>,
+      data: { ...pluginNodeData(node, options.pluginMetadata), authoringMetadata: node.metadata ?? {} } as unknown as Record<string, unknown>,
     };
   });
 

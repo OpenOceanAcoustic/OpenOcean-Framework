@@ -32,6 +32,9 @@ export interface StudioWatch {
   digest?: string;
   bytes?: number;
   truncated?: boolean;
+  nodeId?: string;
+  pinId?: string;
+  fieldPath?: string;
 }
 
 export interface StudioCallFrame {
