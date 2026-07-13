@@ -21,6 +21,7 @@ export function BlueprintCanvas({
   onNodeSelect,
   onNodeDragStop,
   onConnect,
+  onTemplateDrop,
 }: {
   nodes: Node[];
   edges: Edge[];
@@ -30,6 +31,7 @@ export function BlueprintCanvas({
   onNodeSelect: (nodeId: string) => void;
   onNodeDragStop?: (node: Node) => void;
   onConnect: (connection: Connection) => void;
+  onTemplateDrop?: (templateId: string, position: { x: number; y: number }) => void;
 }) {
   return (
     <section className="canvas-region" aria-label="Blueprint canvas">
@@ -42,6 +44,19 @@ export function BlueprintCanvas({
         onNodeClick={(_, node) => onNodeSelect(node.id)}
         onNodeDragStop={(_, node) => onNodeDragStop?.(node)}
         onConnect={onConnect}
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('application/openocean-node-template')) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+          }
+        }}
+        onDrop={(event) => {
+          const templateId = event.dataTransfer.getData('application/openocean-node-template');
+          if (!templateId) return;
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          onTemplateDrop?.(templateId, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+        }}
         fitView
         minZoom={0.35}
         maxZoom={1.8}

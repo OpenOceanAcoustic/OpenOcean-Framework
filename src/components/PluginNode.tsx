@@ -1,5 +1,4 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { LineChart, Plus, Save } from 'lucide-react';
 import type { NodeRuntimeState } from '../studio/runtimeStatus';
 
 export interface PortFieldView {
@@ -36,8 +35,8 @@ export interface PluginNodeData {
   disabled?: boolean;
   runtimeStatus?: NodeRuntimeState;
   connectedHandles?: string[];
-  onCreateControl?: (nodeId: string, port: PortView, field: PortFieldView) => void;
-  onCreateSink?: (nodeId: string, port: PortView, field: PortFieldView, sinkKind: 'save' | 'plot') => void;
+  payload?: Record<string, unknown>;
+  onFieldValueChange?: (nodeId: string, pinId: string, field: PortFieldView, value: unknown) => void;
 }
 
 export function PluginNode({ data, selected }: NodeProps) {
@@ -133,47 +132,8 @@ function FieldGroups({
                 ) : null}
                 <span title={field.description || field.id}>{field.label}</span>
                 <code>{field.type}{field.unit ? ` ${field.unit}` : ''}</code>
-                {direction === 'input' && field.connectable ? (
-                  <button
-                    className="field-action nodrag"
-                    type="button"
-                    title="Create a value control and connect it to this field"
-                    disabled={node.disabled}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      node.onCreateControl?.(node.nodeId, port, field);
-                    }}
-                  >
-                    <Plus size={12} aria-hidden="true" />
-                  </button>
-                ) : null}
-                {direction === 'output' && field.connectable ? (
-                  <div className="field-actions">
-                    <button
-                      className="field-action nodrag"
-                      type="button"
-                      title="Connect this output field to a Save sink"
-                      disabled={node.disabled}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        node.onCreateSink?.(node.nodeId, port, field, 'save');
-                      }}
-                    >
-                      <Save size={12} aria-hidden="true" />
-                    </button>
-                    <button
-                      className="field-action nodrag"
-                      type="button"
-                      title="Connect this output field to a Plot Preview sink"
-                      disabled={node.disabled}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        node.onCreateSink?.(node.nodeId, port, field, 'plot');
-                      }}
-                    >
-                      <LineChart size={12} aria-hidden="true" />
-                    </button>
-                  </div>
+                {direction === 'input' && !(node.connectedHandles?.includes(`${port.id}::${field.id}`) ?? false) ? (
+                  <FieldEditor node={node} port={port} field={field} />
                 ) : null}
               </div>
             ))}
@@ -182,6 +142,41 @@ function FieldGroups({
       ))}
     </div>
   );
+}
+
+function FieldEditor({ node, port, field }: { node: PluginNodeData; port: PortView; field: PortFieldView }) {
+  const current = pathValue(node.payload ?? {}, field.id) ?? defaultFieldValue(field);
+  const commit = (value: unknown) => node.onFieldValueChange?.(node.nodeId, port.id, field, value);
+  if (field.enumValues?.length) {
+    return <select className="node-field-editor nodrag" value={String(current ?? '')} disabled={node.disabled}
+      onChange={(event) => commit(event.target.value)}>
+      {field.enumValues.map((value) => <option value={value} key={value}>{value}</option>)}
+    </select>;
+  }
+  if (field.widget === 'checkbox' || field.type === 'bool') {
+    return <input className="node-field-editor nodrag" type="checkbox" checked={Boolean(current)}
+      disabled={node.disabled} onChange={(event) => commit(event.target.checked)} />;
+  }
+  return <input className="node-field-editor nodrag" type={field.widget === 'number' || ['float64', 'int64'].includes(field.type) ? 'number' : 'text'}
+    defaultValue={typeof current === 'object' ? JSON.stringify(current) : String(current ?? '')}
+    disabled={node.disabled}
+    onBlur={(event) => {
+      const raw = event.target.value;
+      if (field.widget === 'number' || ['float64', 'int64'].includes(field.type)) commit(Number(raw));
+      else if (field.widget === 'json' || field.widget === 'array' || field.type === 'json') {
+        try { commit(JSON.parse(raw)); } catch { /* Inspector validation keeps the previous value. */ }
+      } else commit(raw);
+    }} />;
+}
+
+function pathValue(root: Record<string, unknown>, path: string): unknown {
+  return path.split('.').reduce<unknown>((value, part) =>
+    typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[part] : undefined, root);
+}
+
+function defaultFieldValue(field: PortFieldView): unknown {
+  if (field.defaultValue === undefined || field.defaultValue === '') return '';
+  try { return JSON.parse(field.defaultValue); } catch { return field.defaultValue; }
 }
 
 function fieldRowClass(field: PortFieldView, connected: boolean): string {
