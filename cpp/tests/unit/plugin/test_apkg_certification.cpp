@@ -40,6 +40,32 @@ std::filesystem::path build_candidate(const TempRoot& temp) {
     return root;
 }
 
+std::filesystem::path build_candidate_without_fault_fixture(const TempRoot& temp) {
+    const std::filesystem::path worker = OO_PROCESS_POOL_MOCK_WORKER_PATH;
+    REQUIRE(std::filesystem::is_regular_file(worker));
+    auto package = build_core_chain_process_worker_package(worker.string());
+    REQUIRE(package.ok());
+    package.certification_fault_fixture.reset();
+    const auto root = temp.path / "candidate-without-fault-fixture.apkg";
+    auto built = build_apkg_package(package, root);
+    REQUIRE(built.ok());
+    return root;
+}
+
+std::filesystem::path build_candidate_with_one_fault(const TempRoot& temp) {
+    const std::filesystem::path worker = OO_PROCESS_POOL_MOCK_WORKER_PATH;
+    REQUIRE(std::filesystem::is_regular_file(worker));
+    auto package = build_core_chain_process_worker_package(worker.string());
+    REQUIRE(package.ok());
+    REQUIRE(package.certification_fault_fixture.has_value());
+    const auto bad_json = package.certification_fault_fixture->cases.at(2);
+    package.certification_fault_fixture->cases = {bad_json};
+    const auto root = temp.path / "candidate-with-one-fault.apkg";
+    auto built = build_apkg_package(package, root);
+    REQUIRE(built.ok());
+    return root;
+}
+
 const ApkgValidationCheck* find_check(const ApkgValidationReport& report,
                                       std::string_view id) {
     for (const auto& check : report.checks) {
@@ -209,4 +235,93 @@ TEST_CASE("APKG certification: isolation cannot overlap a formal plugin store",
     const auto* check = find_check(report, "isolation.boundary");
     REQUIRE(check != nullptr);
     REQUIRE_FALSE(check->passed);
+}
+
+TEST_CASE("APKG certification: fault profile fails closed without a declared fixture",
+          "[unit][plugin][certification][fault][defensive]") {
+    TempRoot temp;
+    ApkgValidationOptions options;
+    options.package_root = build_candidate_without_fault_fixture(temp);
+    options.profile = ApkgValidationProfile::kFault;
+    options.isolation_root = temp.path / "isolated_fault_missing";
+
+    const auto report = ApkgValidator{}.validate(options);
+    INFO(apkg_validation_report_to_json(report).dump(2));
+    REQUIRE_FALSE(report.ok());
+    const auto* fixture = find_check(report, "fault.fixture");
+    REQUIRE(fixture != nullptr);
+    REQUIRE_FALSE(fixture->passed);
+    REQUIRE(report.status.code() == ErrorCode::kFieldMissing);
+}
+
+TEST_CASE("APKG certification: fault profile executes only declared cases and recovers",
+          "[unit][plugin][certification][fault][integration]") {
+    TempRoot temp;
+    ApkgValidationOptions options;
+    options.package_root = build_candidate(temp);
+    options.profile = ApkgValidationProfile::kFault;
+    options.isolation_root = temp.path / "isolated_fault";
+    options.cleanup_isolation_root = false;
+
+    const auto report = ApkgValidator{}.validate(options);
+    INFO(apkg_validation_report_to_json(report).dump(2));
+    REQUIRE(report.ok());
+    REQUIRE(report.facts.at("fault.fixture_format") ==
+            kCertificationFaultFixtureFormat);
+    REQUIRE(report.facts.at("fault.fixture_version") == "1");
+    REQUIRE(report.facts.at("fault.case_count") == "5");
+
+    for (const auto* id : {"crash", "timeout", "bad-json", "request-id",
+                           "output-limit"}) {
+        const auto prefix = std::string("fault.") + id;
+        REQUIRE(find_check(report, prefix + ".expected_failure") != nullptr);
+        REQUIRE(find_check(report, prefix + ".post_fault_quiescent") != nullptr);
+        REQUIRE(find_check(report, prefix + ".healthy_recovery") != nullptr);
+        REQUIRE(find_check(report, prefix + ".final_quiescent") != nullptr);
+        REQUIRE(find_check(report, prefix + ".expected_failure")->passed);
+        REQUIRE(find_check(report, prefix + ".post_fault_quiescent")->passed);
+        REQUIRE(find_check(report, prefix + ".healthy_recovery")->passed);
+        REQUIRE(find_check(report, prefix + ".final_quiescent")->passed);
+    }
+    REQUIRE(report.resources.quiescent());
+}
+
+TEST_CASE("APKG certification: fault profile never invents undeclared cases",
+          "[unit][plugin][certification][fault][defensive]") {
+    TempRoot temp;
+    ApkgValidationOptions options;
+    options.package_root = build_candidate_with_one_fault(temp);
+    options.profile = ApkgValidationProfile::kFault;
+    options.isolation_root = temp.path / "isolated_one_fault";
+
+    const auto report = ApkgValidator{}.validate(options);
+    INFO(apkg_validation_report_to_json(report).dump(2));
+    REQUIRE(report.ok());
+    REQUIRE(report.facts.at("fault.case_count") == "1");
+    REQUIRE(report.facts.at("fault.executed_case_ids") == "bad-json");
+    REQUIRE(find_check(report, "fault.bad-json.expected_failure") != nullptr);
+    REQUIRE(find_check(report, "fault.crash.expected_failure") == nullptr);
+    REQUIRE(find_check(report, "fault.timeout.expected_failure") == nullptr);
+}
+
+TEST_CASE("APKG certification: full profile composes every certification phase",
+          "[unit][plugin][certification][full][integration]") {
+    TempRoot temp;
+    ApkgValidationOptions options;
+    options.package_root = build_candidate(temp);
+    options.profile = ApkgValidationProfile::kFull;
+    options.isolation_root = temp.path / "isolated_full";
+
+    const auto report = ApkgValidator{}.validate(options);
+    INFO(apkg_validation_report_to_json(report).dump(2));
+    REQUIRE(report.ok());
+    REQUIRE(find_check(report, "static.package.inspect") != nullptr);
+    REQUIRE(find_check(report, "install.isolated_store") != nullptr);
+    REQUIRE(find_check(report, "health.worker_handshake") != nullptr);
+    REQUIRE(find_check(report, "smoke.runner") != nullptr);
+    REQUIRE(find_check(report, "fault.fixture") != nullptr);
+    REQUIRE(find_check(report, "fault.crash.expected_failure") != nullptr);
+    REQUIRE(find_check(report, "resource.full_quiescent") != nullptr);
+    REQUIRE(report.resources.quiescent());
+    REQUIRE(report.cleanup.succeeded);
 }

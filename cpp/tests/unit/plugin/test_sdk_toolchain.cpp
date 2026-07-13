@@ -577,6 +577,72 @@ TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data 
     REQUIRE(graph_json.at("nodes").at(0).at("outputs").at(0).at("id") == "output");
 }
 
+TEST_CASE("SDK Toolchain: CoreChain package declares a digested certification fault fixture",
+          "[unit][plugin][sdk][certification]") {
+    TempRoot temp;
+    const auto worker = temp.path / "CoreChainWorker.exe";
+    write_text(worker, std::string("MZ\0worker", 9));
+
+    auto package = build_core_chain_process_worker_package(worker.string());
+    REQUIRE(package.ok());
+    REQUIRE(package.certification_fault_fixture.has_value());
+    REQUIRE(package.certification_fault_fixture->format ==
+            kCertificationFaultFixtureFormat);
+    REQUIRE(package.certification_fault_fixture->format_version ==
+            kCertificationFaultFixtureVersion);
+
+    const auto files = generate_sdk_files(package);
+    const auto* fixture_file = find_file(
+        files, std::string(kCertificationFaultFixturePath));
+    REQUIRE(fixture_file != nullptr);
+
+    const auto fixture = nlohmann::ordered_json::parse(fixture_file->content);
+    REQUIRE(fixture.at("format") == kCertificationFaultFixtureFormat);
+    REQUIRE(fixture.at("format_version") == kCertificationFaultFixtureVersion);
+    REQUIRE(fixture.at("cases").size() == 5);
+    REQUIRE(fixture.at("cases").at(0).at("kind") == "worker_crash");
+    REQUIRE(fixture.at("cases").at(1).at("kind") == "run_timeout");
+    REQUIRE(fixture.at("cases").at(2).at("kind") == "malformed_json");
+    REQUIRE(fixture.at("cases").at(3).at("kind") == "request_id_mismatch");
+    REQUIRE(fixture.at("cases").at(4).at("kind") == "output_limit");
+
+    auto built = build_apkg_package(package, temp.path / "core-chain-faults.apkg");
+    REQUIRE(built.ok());
+    REQUIRE(built.value().file_digests.contains(
+        std::string(kCertificationFaultFixturePath)));
+
+    const auto metadata = nlohmann::ordered_json::parse(
+        find_file(built.value().files, "package.json")->content);
+    REQUIRE(metadata.at("certification").at("fault_fixture_path") ==
+            kCertificationFaultFixturePath);
+    REQUIRE(metadata.at("certification").at("fault_fixture_version") ==
+            kCertificationFaultFixtureVersion);
+
+    const auto inspected = inspect_apkg_package(built.value().package_root);
+    REQUIRE(inspected.ok());
+}
+
+TEST_CASE("SDK Toolchain: certification fault fixture parser rejects malformed field types",
+          "[unit][plugin][sdk][certification][defensive]") {
+    const auto malformed = certification_fault_fixture_from_json(R"({
+        "format":"openocean.apkg.certification_fault_fixture",
+        "format_version":"one",
+        "healthy_payload":{},
+        "cases":[{"id":"crash","kind":"worker_crash","payload":{},
+                   "timeout_ms":1000,"max_message_bytes":1024}]
+    })");
+    REQUIRE(malformed.is_error());
+    REQUIRE(malformed.status().field_path() == "certification_fault_fixture");
+
+    const auto non_object_case = certification_fault_fixture_from_json(R"({
+        "format":"openocean.apkg.certification_fault_fixture",
+        "format_version":1,
+        "healthy_payload":{},
+        "cases":[false]
+    })");
+    REQUIRE(non_object_case.is_error());
+}
+
 TEST_CASE("SDK Toolchain: validation rejects unsafe declarations and files",
           "[unit][plugin][sdk][toolchain][defensive]") {
     auto invalid_package = interface_bind("openocean.invalid.sdk",

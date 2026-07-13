@@ -127,6 +127,20 @@ bool static_checks(ApkgValidationReport& report, const ApkgPackage& package) {
                                      [](const auto& file) {
         return file.relative_path.generic_string().rfind("runtime/", 0) == 0;
     });
+    const auto* fault_file = file_at(package, kCertificationFaultFixturePath);
+    const auto certification = metadata.value("certification", Json::object());
+    const bool fault_declared = certification.is_object() &&
+        certification.value("fault_fixture_path", std::string{}) ==
+            kCertificationFaultFixturePath;
+    bool fault_fixture_valid = fault_file == nullptr && !fault_declared;
+    if (fault_file != nullptr && fault_declared) {
+        const auto parsed = certification_fault_fixture_from_json(fault_file->content);
+        fault_fixture_valid = parsed.ok() &&
+            certification.value("fault_fixture_format", std::string{}) ==
+                kCertificationFaultFixtureFormat &&
+            certification.value("fault_fixture_version", 0U) ==
+                kCertificationFaultFixtureVersion;
+    }
     check(report, "static.package.metadata", "static", metadata.is_object(),
           "package.json", error(ErrorCode::kParseError, "invalid package.json"));
     check(report, "static.stable_abi", "static", abi == wire::kStableAbiVersion,
@@ -142,6 +156,12 @@ bool static_checks(ApkgValidationReport& report, const ApkgPackage& package) {
     check(report, "static.runtime", "static", (process || command) && (!process || runtime),
           process ? "process" : (command ? "command" : "missing"),
           error(ErrorCode::kFieldMissing, "missing runtime stub or process binary"));
+    check(report, "static.certification_fault_fixture", "static",
+          fault_fixture_valid,
+          fault_file == nullptr ? "not declared" :
+                                  std::string(kCertificationFaultFixturePath),
+          error(ErrorCode::kSchemaViolation,
+                "certification fault fixture declaration is inconsistent"));
     report.facts["stable_abi_version"] = abi;
     report.facts["payload_encoding"] = encoding;
     report.facts["runtime_kind"] = process ? "process" : (command ? "command" : "unknown");
@@ -157,8 +177,225 @@ bool static_checks(ApkgValidationReport& report, const ApkgPackage& package) {
     report.facts["has_sdk_log"] =
         has_file(package, "logs/README.md") &&
         has_file(package, "logs/openocean_sdk.log.example") ? "true" : "false";
+    report.facts["has_certification_fault_fixture"] =
+        fault_file != nullptr ? "true" : "false";
     return std::all_of(report.checks.begin(), report.checks.end(),
                        [](const auto& item) { return item.passed; });
+}
+
+bool pool_and_store_quiescent(const process::ProcessPoolStats& pool,
+                              const artifact::SharedArtifactStats& shared) {
+    return pool.active_leases == 0 && pool.active_workers == 0 &&
+           shared.active_allocations == 0 && shared.total_bytes == 0;
+}
+
+void update_resource_summary(ApkgValidationReport& report,
+                             const process::ProcessPoolStats& pool,
+                             const artifact::SharedArtifactStats& shared) {
+    report.resources.peak_active_leases = std::max(
+        report.resources.peak_active_leases, pool.peak_active_leases);
+    report.resources.peak_shared_bytes = std::max(
+        report.resources.peak_shared_bytes, shared.peak_bytes);
+    report.resources.final_active_leases = pool.active_leases;
+    report.resources.final_active_workers = pool.active_workers;
+    report.resources.final_shared_allocations = shared.active_allocations;
+    report.resources.final_shared_bytes = shared.total_bytes;
+}
+
+void retain_first_failure(ApkgValidationReport& report) {
+    if (report.status.ok() && !report.checks.empty() &&
+        !report.checks.back().passed) {
+        report.status = report.checks.back().status;
+    }
+}
+
+bool run_fault_matrix(ApkgValidationReport& report,
+                      const ApkgValidationOptions& options,
+                      const ApkgPackage& package,
+                      const fs::path& store_root) {
+    const auto* fixture_file = file_at(package, kCertificationFaultFixturePath);
+    if (fixture_file == nullptr) {
+        const auto status = error(
+            ErrorCode::kFieldMissing,
+            "fault profile requires a candidate-declared certification fixture");
+        check(report, "fault.fixture", "fault", false,
+              "candidate package did not declare a fault fixture", status);
+        retain_first_failure(report);
+        return false;
+    }
+
+    const auto metadata = package_metadata(package);
+    const auto certification = metadata.value("certification", Json::object());
+    const bool declaration_matches = certification.is_object() &&
+        certification.value("fault_fixture_path", std::string{}) ==
+            kCertificationFaultFixturePath &&
+        certification.value("fault_fixture_format", std::string{}) ==
+            kCertificationFaultFixtureFormat &&
+        certification.value("fault_fixture_version", 0U) ==
+            kCertificationFaultFixtureVersion;
+    auto fixture_result = certification_fault_fixture_from_json(
+        fixture_file->content);
+    if (!declaration_matches || fixture_result.is_error()) {
+        const auto status = fixture_result.is_error()
+            ? fixture_result.status()
+            : error(ErrorCode::kSchemaViolation,
+                    "fault fixture metadata does not match package declaration");
+        check(report, "fault.fixture", "fault", false,
+              "fault fixture declaration or content is invalid", status);
+        retain_first_failure(report);
+        return false;
+    }
+
+    const auto fixture = std::move(fixture_result).value();
+    check(report, "fault.fixture", "fault", true,
+          std::string(kCertificationFaultFixturePath));
+    report.facts["fault.fixture_format"] = fixture.format;
+    report.facts["fault.fixture_version"] =
+        std::to_string(fixture.format_version);
+    report.facts["fault.case_count"] = std::to_string(fixture.cases.size());
+    std::string executed_case_ids;
+    for (const auto& fault : fixture.cases) {
+        if (!executed_case_ids.empty()) executed_case_ids.push_back(',');
+        executed_case_ids += fault.id;
+    }
+    report.facts["fault.executed_case_ids"] = std::move(executed_case_ids);
+
+    bool all_passed = true;
+    for (const auto& fault : fixture.cases) {
+        const auto prefix = "fault." + fault.id;
+        artifact::SharedArtifactBudget budget{
+            options.shared_artifact_budget_bytes,
+            options.shared_artifact_budget_bytes,
+            options.shared_artifact_budget_bytes};
+        artifact::SharedArtifactStore shared_store(budget, 1);
+        process::ProcessPoolPolicy policy;
+        policy.max_workers = 1;
+        policy.lease_timeout = options.health_timeout;
+        policy.reset_after_run = true;
+        process::ProcessPoolManager pool(policy);
+
+        RuntimeResolveOptions resolve_options{
+            store_root,
+            report.plugin_id,
+            report.plugin_version,
+            options.isolation_root / "process" / "fault" / fault.id,
+            &shared_store};
+        auto resolved = resolve_process_worker_runtime(resolve_options);
+        bool expected_failure = false;
+        if (resolved.is_error()) {
+            check(report, prefix + ".expected_failure", "fault", false,
+                  "runtime resolution failed before the declared fault was executed",
+                  resolved.status());
+            retain_first_failure(report);
+            all_passed = false;
+        } else {
+            auto worker = resolved.value().spec.worker;
+            worker.init_timeout = options.health_timeout;
+            worker.control_timeout = options.health_timeout;
+            worker.run_timeout = std::chrono::milliseconds(fault.timeout_ms);
+            worker.max_stdout_bytes = options.max_stdout_bytes;
+            worker.max_stderr_bytes = options.max_stderr_bytes;
+            worker.max_message_bytes = std::min(
+                options.max_message_bytes, fault.max_message_bytes);
+
+            process::ProcessRunResult fault_result;
+            {
+                auto lease = pool.acquire(resolved.value().spec.pool_key, worker);
+                if (lease.is_error()) {
+                    fault_result.status = lease.status();
+                } else {
+                    process::ProcessRunRequest request;
+                    request.request_id = "certification-fault-" + fault.id;
+                    request.node_id = "apkg-certification";
+                    request.payload_json = fault.payload_json;
+                    request.timeout = std::chrono::milliseconds(fault.timeout_ms);
+                    fault_result = lease.value().run(request);
+                }
+            }
+            expected_failure = !fault_result.ok() &&
+                               fault_result.worker_destroyed;
+            check(report, prefix + ".expected_failure", "fault",
+                  expected_failure,
+                  expected_failure
+                      ? std::string(to_string(fault.kind)) +
+                            " produced a bounded structured failure"
+                      : std::string(to_string(fault.kind)) +
+                            " did not destroy the failing worker",
+                  error(ErrorCode::kPluginError,
+                        "declared certification fault did not fail safely"));
+            if (!expected_failure) {
+                retain_first_failure(report);
+                all_passed = false;
+            }
+
+            const auto post_fault_pool = pool.stats();
+            const auto post_fault_shared = shared_store.stats();
+            const bool post_fault_quiescent = pool_and_store_quiescent(
+                post_fault_pool, post_fault_shared);
+            check(report, prefix + ".post_fault_quiescent", "resource",
+                  post_fault_quiescent,
+                  post_fault_quiescent
+                      ? "failed worker resources drained before recovery"
+                      : "failed worker retained resources",
+                  error(ErrorCode::kResourceExhausted,
+                        "fault case did not drain before recovery"));
+            if (!post_fault_quiescent) {
+                retain_first_failure(report);
+                all_passed = false;
+            }
+
+            bool healthy_recovery = false;
+            if (expected_failure && post_fault_quiescent) {
+                auto lease = pool.acquire(resolved.value().spec.pool_key, worker);
+                if (lease.ok()) {
+                    process::ProcessRunRequest request;
+                    request.request_id = "certification-recovery-" + fault.id;
+                    request.node_id = "apkg-certification";
+                    request.payload_json = fixture.healthy_payload_json;
+                    request.timeout = options.health_timeout;
+                    const auto healthy = lease.value().run(request);
+                    healthy_recovery = healthy.ok();
+                }
+            }
+            check(report, prefix + ".healthy_recovery", "fault",
+                  healthy_recovery,
+                  healthy_recovery
+                      ? "fresh worker completed the immediate healthy request"
+                      : "healthy request failed after the declared fault",
+                  error(ErrorCode::kPluginError,
+                        "fault case contaminated the following healthy request"));
+            if (!healthy_recovery) {
+                retain_first_failure(report);
+                all_passed = false;
+            }
+        }
+
+        pool.shutdown();
+        shared_store.shutdown();
+        const auto final_pool = pool.stats();
+        const auto final_shared = shared_store.stats();
+        update_resource_summary(report, final_pool, final_shared);
+        const bool final_quiescent = pool_and_store_quiescent(
+            final_pool, final_shared);
+        check(report, prefix + ".final_quiescent", "resource",
+              final_quiescent,
+              final_quiescent ? "fault case resources fully drained" :
+                                "fault case resources remain after shutdown",
+              error(ErrorCode::kResourceExhausted,
+                    "fault case did not reach final quiescence"));
+        if (!final_quiescent) {
+            retain_first_failure(report);
+            all_passed = false;
+        }
+    }
+
+    check(report, "fault.matrix", "fault", all_passed,
+          all_passed ? "all candidate-declared fault cases passed" :
+                       "one or more declared fault cases failed",
+          error(ErrorCode::kPluginError,
+                "candidate-declared certification fault matrix failed"));
+    if (!all_passed) retain_first_failure(report);
+    return all_passed;
 }
 
 Json status_json(const Status& status) {
@@ -460,10 +697,16 @@ ApkgValidationReport ApkgValidator::validate(const ApkgValidationOptions& option
         }
     }
     if (report.status.ok() && needs_fault(options.profile)) {
-        report.status = error(ErrorCode::kNotImplemented,
-                              "fault profile requires package certification fault capabilities");
-        check(report, "fault.matrix", "fault", false,
-              "candidate does not expose a certification fault fixture", report.status);
+        (void)run_fault_matrix(report, options, package, store_root);
+    }
+    if (options.profile == ApkgValidationProfile::kFull) {
+        const bool quiescent = report.resources.quiescent();
+        check(report, "resource.full_quiescent", "resource", quiescent,
+              quiescent ? "full profile resources drained" :
+                          "full profile resources remain",
+              error(ErrorCode::kResourceExhausted,
+                    "full certification profile did not reach quiescence"));
+        if (!quiescent) retain_first_failure(report);
     }
     if (options.cleanup_isolation_root) {
         report.cleanup.attempted = true;

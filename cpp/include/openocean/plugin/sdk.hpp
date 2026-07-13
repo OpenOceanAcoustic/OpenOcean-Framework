@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -52,6 +53,12 @@ inline constexpr std::string_view kCoreChainRequestTypeId =
     "openocean.core_chain.SumRequest";
 inline constexpr std::string_view kCoreChainResultTypeId =
     "openocean.core_chain.SumResult";
+
+inline constexpr std::string_view kCertificationFaultFixtureFormat =
+    "openocean.apkg.certification_fault_fixture";
+inline constexpr std::uint32_t kCertificationFaultFixtureVersion = 1;
+inline constexpr std::string_view kCertificationFaultFixturePath =
+    "certification/fault_fixture.json";
 
 enum class PluginStubTarget {
     kUnknown = 0,
@@ -97,6 +104,41 @@ enum class GeneratedFileKind {
 };
 
 [[nodiscard]] std::string_view to_string(GeneratedFileKind kind) noexcept;
+
+enum class CertificationFaultKind : std::uint8_t {
+    kUnknown = 0,
+    kWorkerCrash,
+    kRunTimeout,
+    kMalformedJson,
+    kRequestIdMismatch,
+    kOutputLimit,
+};
+
+[[nodiscard]] std::string_view to_string(CertificationFaultKind kind) noexcept;
+[[nodiscard]] CertificationFaultKind certification_fault_kind_from_string(
+    std::string_view text) noexcept;
+
+struct CertificationFaultCase {
+    std::string id;
+    CertificationFaultKind kind = CertificationFaultKind::kUnknown;
+    std::string payload_json = "{}";
+    std::uint64_t timeout_ms = 1000;
+    std::size_t max_message_bytes = 1024U * 1024U;
+};
+
+struct CertificationFaultFixture {
+    std::string format = std::string(kCertificationFaultFixtureFormat);
+    std::uint32_t format_version = kCertificationFaultFixtureVersion;
+    std::string healthy_payload_json = R"({"lhs":20,"rhs":22})";
+    std::vector<CertificationFaultCase> cases;
+};
+
+[[nodiscard]] contracts::ContractValidationResult
+validate_certification_fault_fixture(const CertificationFaultFixture& fixture);
+[[nodiscard]] nlohmann::ordered_json certification_fault_fixture_to_json(
+    const CertificationFaultFixture& fixture);
+[[nodiscard]] Result<CertificationFaultFixture>
+certification_fault_fixture_from_json(std::string_view text);
 
 enum class SdkLogLevel {
     kUnknown = 0,
@@ -525,6 +567,8 @@ public:
     InterfaceBindBuilder& command_entrypoint(std::string value);
     InterfaceBindBuilder& shared_artifact_capability(bool enabled = true);
     InterfaceBindBuilder& sdk_log(SdkLogOptions options);
+    InterfaceBindBuilder& certification_fault_fixture(
+        CertificationFaultFixture fixture);
 
     [[nodiscard]] EditorPluginSpec build_spec() const;
     [[nodiscard]] PluginSdkPackage build_package() const;
@@ -535,6 +579,7 @@ private:
     std::string command_entrypoint_ = "${OPENOCEAN_PLUGIN_EXECUTABLE}";
     bool shared_artifacts_ = false;
     SdkLogOptions sdk_log_;
+    std::optional<CertificationFaultFixture> certification_fault_fixture_;
 };
 
 struct PluginSdkPackage {
@@ -542,6 +587,7 @@ struct PluginSdkPackage {
     EditorExportResult export_result;
     PluginStubPackage stubs;
     SdkLogOptions sdk_log;
+    std::optional<CertificationFaultFixture> certification_fault_fixture;
 
     [[nodiscard]] bool ok() const noexcept {
         return export_result.ok() && stubs.ok();
