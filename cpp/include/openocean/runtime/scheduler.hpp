@@ -104,6 +104,12 @@ public:
     /// @brief 是否所有任务已调度完毕（无 Pending/Running/Ready 任务）。
     [[nodiscard]] bool all_done() const noexcept;
 
+    /// @brief Return true only when unfinished tasks have no runnable or cancellable work.
+    ///
+    /// The ready/cancelled queues are inspected under the scheduler lock so an executor cannot
+    /// misclassify work published by a worker at the completion boundary as a dependency deadlock.
+    [[nodiscard]] bool is_stranded(std::size_t active_workers) const noexcept;
+
     /// @brief 等待新任务就绪或超时。
     /// @param timeout_ms 最大等待毫秒数。
     /// @return true 如果有新就绪任务或取消任务，false 如果超时。

@@ -11,6 +11,7 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/runtime/scheduler.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -2969,6 +2970,41 @@ TEST_CASE("DAGExecutor: serializes EventSink callbacks from parallel ExecutionPl
     REQUIRE(result.all_succeeded);
     REQUIRE(event_count.load(std::memory_order_acquire) >= 6);
     REQUIRE(max_active_callbacks.load(std::memory_order_acquire) == 1);
+}
+
+TEST_CASE("DAGExecutor: does not strand a ready dependent at worker completion",
+          "[runtime][unit][scheduler]") {
+    DAGExecutor executor;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("ManualSource", [](const PlanNode& n, RunContext& ctx) {
+        ctx.put_data(n.node_id, "source", "SourceState", "acoustics.SourceState", {1});
+    }));
+    REQUIRE(registry.register_executor("ResultWriter", [](const PlanNode&, RunContext&) {}));
+    executor.set_node_executor_registry(&registry);
+
+    const auto plan = source_sink_plan();
+    for (int iteration = 0; iteration < 100; ++iteration) {
+        RunContext ctx("run-scheduler-boundary-" + std::to_string(iteration), "scheduler-boundary");
+        const auto result = executor.execute(plan, ctx);
+        INFO("iteration=" << iteration);
+        REQUIRE(result.all_succeeded);
+        const auto diagnostics = ctx.diagnostic_sink().collect_all();
+        REQUIRE(std::none_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+            return diagnostic.code == "OO-RUNTIME-SCHEDULER-001";
+        }));
+    }
+}
+
+TEST_CASE("Scheduler: ready work is not reported as stranded", "[runtime][unit][scheduler]") {
+    Scheduler scheduler;
+    scheduler.register_task(1, {});
+    scheduler.register_task(2, {1});
+    REQUIRE(scheduler.take_ready_tasks() == std::vector<TaskId>{1});
+
+    scheduler.mark_completed(1, true);
+
+    REQUIRE_FALSE(scheduler.is_stranded(0));
+    REQUIRE(scheduler.take_ready_tasks() == std::vector<TaskId>{2});
 }
 
 TEST_CASE("NodeExecutorRegistry: rejects duplicate executors and can clear", "[runtime][unit]") {

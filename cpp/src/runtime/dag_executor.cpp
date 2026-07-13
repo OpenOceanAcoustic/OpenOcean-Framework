@@ -3279,8 +3279,8 @@ ExecutionResult DAGExecutor::execute(
             && running.load(std::memory_order_acquire) > 0) {
             scheduler.wait_for_work(10);
         } else if (batch.empty() && cancel_batch.empty()
-                   && running.load(std::memory_order_acquire) == 0
-                   && !scheduler.all_done()) {
+                   && scheduler.is_stranded(static_cast<std::size_t>(
+                       running.load(std::memory_order_acquire)))) {
             const auto stranded = scheduler.pending_count();
             failed.fetch_add(stranded == 0 ? 1 : stranded, std::memory_order_relaxed);
             emit_runtime_diagnostic(ctx, "OO-RUNTIME-SCHEDULER-001",

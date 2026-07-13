@@ -146,6 +146,13 @@ bool Scheduler::all_done() const noexcept {
     return pending_count() == 0;
 }
 
+bool Scheduler::is_stranded(std::size_t active_workers) const noexcept {
+    std::unique_lock<std::mutex> lock(mutex_);
+    return active_workers == 0 &&
+           completed_count_.load(std::memory_order_acquire) < tasks_.size() &&
+           ready_list_.empty() && cancelled_list_.empty();
+}
+
 bool Scheduler::wait_for_work(int timeout_ms) {
     std::unique_lock<std::mutex> lock(mutex_);
     return cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this] {
