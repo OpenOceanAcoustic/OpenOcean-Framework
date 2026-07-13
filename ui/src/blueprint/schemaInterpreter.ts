@@ -89,7 +89,10 @@ export function payloadDraftsForNodes(
       return;
     }
     const data = node.data as PluginNodeData | undefined;
-    if (!data) return;
+    if (!data || !Array.isArray(data.inputs)) {
+      drafts[node.id] = {};
+      return;
+    }
     drafts[node.id] = Object.keys(samplePayload).length > 0
       ? structuredClone(samplePayload)
       : defaultPayloadForNode(data);

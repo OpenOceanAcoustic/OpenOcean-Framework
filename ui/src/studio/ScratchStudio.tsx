@@ -60,8 +60,8 @@ import {
   sinkKindForField,
 } from '../blueprint/schemaInterpreter';
 import { graphToReactFlow, pluginKey } from '../blueprint/toReactFlow';
-import { PluginNode, type PortFieldView, type PortView } from '../components/PluginNode';
-import { SinkNode } from '../components/SinkNode';
+import { PluginNode, type PluginNodeData, type PortFieldView, type PortView } from '../components/PluginNode';
+import { SinkNode, type SinkNodeData } from '../components/SinkNode';
 import { Toolbar } from '../components/Toolbar';
 import { ValueControlNode } from '../components/ValueControlNode';
 import { BlueprintCanvas } from './blueprint/BlueprintCanvas';
@@ -188,11 +188,11 @@ export function ScratchStudio() {
     if (!activeAsset || activeAsset.sessionId === sessionId) return;
 
     let canceled = false;
-    setSessionId(activeAsset.sessionId);
     void getBlueprintDocument(activeAsset.sessionId)
       .then((document) => {
         if (canceled) return;
         const converted = graphToReactFlow(document.graph_json, { pluginMetadata });
+        setSessionId(activeAsset.sessionId);
         setNodes(converted.nodes);
         setEdges(converted.edges);
         setGraphRevision(document.graph_revision);
@@ -207,7 +207,7 @@ export function ScratchStudio() {
     return () => {
       canceled = true;
     };
-  }, [project, sessionId, studioState.activeAssetId, studioState.openAssets]);
+  }, [project, studioState.activeAssetId, studioState.openAssets]);
 
   useEffect(() => {
     dispatch({ type: 'service/set-health', health: contractQuery.error ? 'degraded' : contractQuery.data ? 'ready' : 'connecting' });
@@ -573,14 +573,22 @@ export function ScratchStudio() {
   }
 
   function addWatch() {
-    if (!selectedNodeId) return;
+    if (!selectedNodeId || !selectedNode) return;
+    const data = selectedNode.data as unknown as Partial<PluginNodeData & SinkNodeData>;
+    const pinId = selectedNode.type === 'sinkNode'
+      ? data.inputPinId
+      : Array.isArray(data.inputs) ? data.inputs[0]?.id : undefined;
+    if (!pinId) {
+      appendLog(`error: selected node has no declared input socket: ${selectedNodeId}`);
+      return;
+    }
     const watch = {
-      id: `input.${selectedNodeId}`,
-      label: `${selectedNodeId}.input`,
-      path: `${selectedNodeId}.input`,
+      id: `${pinId}.${selectedNodeId}`,
+      label: `${selectedNodeId}.${pinId}`,
+      path: `${selectedNodeId}.${pinId}`,
       status: 'unavailable' as const,
       nodeId: selectedNodeId,
-      pinId: 'input',
+      pinId,
       fieldPath: '',
     };
     const next = [...studioState.watches.filter((item) => item.id !== watch.id), watch];
@@ -588,7 +596,7 @@ export function ScratchStudio() {
     if (debugSessionId && debugStatusQuery.data?.debug.state === 'paused') {
       void setDebugWatches(debugSessionId, next.map((item) => ({
         watch_id: item.id, kind: 'node_input', node_id: item.nodeId ?? '',
-        pin_id: item.pinId ?? 'input', field_path: item.fieldPath ?? '',
+        pin_id: item.pinId ?? '', field_path: item.fieldPath ?? '',
       }))).catch(appendError);
     }
   }
@@ -599,7 +607,7 @@ export function ScratchStudio() {
     if (debugSessionId && debugStatusQuery.data?.debug.state === 'paused') {
       void setDebugWatches(debugSessionId, next.map((item) => ({
         watch_id: item.id, kind: 'node_input', node_id: item.nodeId ?? '',
-        pin_id: item.pinId ?? 'input', field_path: item.fieldPath ?? '',
+        pin_id: item.pinId ?? '', field_path: item.fieldPath ?? '',
       }))).catch(appendError);
     }
   }

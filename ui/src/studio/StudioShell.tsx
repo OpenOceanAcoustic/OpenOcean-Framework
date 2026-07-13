@@ -263,6 +263,7 @@ function AssetTabs() {
             <button
               type="button"
               role="tab"
+              data-session-id={asset.sessionId}
               aria-label={asset.name}
               aria-selected={state.activeAssetId === asset.assetId}
               onClick={() => dispatch({ type: 'asset/activate', assetId: asset.assetId })}

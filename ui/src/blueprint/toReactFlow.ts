@@ -74,7 +74,7 @@ export function graphToReactFlow(
   });
 
   return {
-    nodes: nodes.length > 0 ? nodes : fallbackNodes(graph),
+    nodes,
     edges,
   };
 }
@@ -84,16 +84,6 @@ interface FieldBindingLike {
   source?: {
     field_path?: string;
   };
-}
-
-function fallbackNodes(graph: OpenOceanGraph): Node[] {
-  return [
-    {
-      id: graph.id || 'empty-graph',
-      position: { x: 120, y: 120 },
-      data: { label: graph.metadata?.name ?? graph.id ?? 'Empty Graph' },
-    },
-  ];
 }
 
 function pluginNodeData(

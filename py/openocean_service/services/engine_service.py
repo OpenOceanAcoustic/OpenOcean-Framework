@@ -518,6 +518,8 @@ class EngineService:
         self._sync_graph_or_sample_to_host(record)
         run = self.store.create_run(request.get("run_id"), session_id)
         snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
+        run_root = self.config.workspace_root / "service_state" / "runs" / run.run_id
+        run_root.mkdir(parents=True, exist_ok=True)
         command = {
             "command": "start_debug_run",
             "session_id": self._host_session_id(session_id),
