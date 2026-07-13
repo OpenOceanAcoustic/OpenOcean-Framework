@@ -19,10 +19,13 @@ debug::DebugBreakpoint before(std::string id, std::string node) {
     return value;
 }
 
-debug::DebugBoundary node_boundary(debug::DebugBoundaryKind kind, std::string node) {
+debug::DebugBoundary node_boundary(debug::DebugBoundaryKind kind, std::string node,
+                                   std::string asset = {}, std::string call_site = {}) {
     debug::DebugBoundary value;
     value.kind = kind;
     value.node_id = std::move(node);
+    value.asset_id = std::move(asset);
+    value.call_site_path = std::move(call_site);
     return value;
 }
 }  // namespace
@@ -114,7 +117,47 @@ TEST_CASE("debug step over pauses after the current node", "[debug][step]") {
     REQUIRE(controller->cancel().ok());after.join();
 }
 
-TEST_CASE("debug step into pauses at callable entry and step event pauses after activation",
+TEST_CASE("debug step over ignores same-named nodes in nested call frames",
+          "[debug][step][call-frame]") {
+    debug::DebugSessionConfig config;
+    config.debug_session_id = "debug-frame-safe-step-over";
+    config.run_id = "run-frame-safe-step-over";
+    config.breakpoints = {before("bp", "call")};
+    auto created = debug::DebugController::create(config);
+    REQUIRE(created.ok());
+    auto controller = created.value();
+    REQUIRE(controller->start().ok());
+
+    std::jthread origin([&] {
+        (void)controller->on_boundary(node_boundary(
+            debug::DebugBoundaryKind::kBeforeNode, "call", "root", "root"));
+    });
+    for (int i = 0; i < 100 &&
+         controller->status().state != debug::DebugSessionState::kPaused; ++i) {
+        std::this_thread::sleep_for(1ms);
+    }
+    REQUIRE(controller->step_over().ok());
+    origin.join();
+
+    CHECK(controller->on_boundary(node_boundary(
+        debug::DebugBoundaryKind::kAfterNode, "call", "child", "root/call")).ok());
+    CHECK(controller->status().state == debug::DebugSessionState::kRunning);
+
+    std::jthread parent_after([&] {
+        (void)controller->on_boundary(node_boundary(
+            debug::DebugBoundaryKind::kAfterNode, "call", "root", "root"));
+    });
+    for (int i = 0; i < 100 &&
+         controller->status().state != debug::DebugSessionState::kPaused; ++i) {
+        std::this_thread::sleep_for(1ms);
+    }
+    CHECK(controller->status().boundary.asset_id == "root");
+    CHECK(controller->status().boundary.call_site_path == "root");
+    REQUIRE(controller->cancel().ok());
+    parent_after.join();
+}
+
+TEST_CASE("debug step into pauses at the child callable first node and step event pauses after activation",
           "[debug][step][simulation]") {
     debug::DebugSessionConfig config;
     config.debug_session_id="debug-step-into";config.run_id="run-step-into";
@@ -127,11 +170,15 @@ TEST_CASE("debug step into pauses at callable entry and step event pauses after 
         std::this_thread::sleep_for(1ms);
     REQUIRE(controller->step_into().ok());first.join();
     debug::DebugBoundary enter;enter.kind=debug::DebugBoundaryKind::kCallableEnter;
-    enter.call_site_path="root/call";
-    std::jthread child([&]{(void)controller->on_boundary(enter);});
+    enter.asset_id="child";enter.call_site_path="root/call";
+    REQUIRE(controller->on_boundary(enter).ok());
+    CHECK(controller->status().state==debug::DebugSessionState::kRunning);
+    std::jthread child([&]{(void)controller->on_boundary(node_boundary(
+        debug::DebugBoundaryKind::kBeforeNode,"entry","child","root/call"));});
     for(int i=0;i<100&&controller->status().state!=debug::DebugSessionState::kPaused;++i)
         std::this_thread::sleep_for(1ms);
-    CHECK(controller->status().boundary.kind==debug::DebugBoundaryKind::kCallableEnter);
+    CHECK(controller->status().boundary.kind==debug::DebugBoundaryKind::kBeforeNode);
+    CHECK(controller->status().boundary.node_id=="entry");
     REQUIRE(controller->step_event().ok());child.join();
     debug::DebugBoundary event;event.kind=debug::DebugBoundaryKind::kAfterEvent;
     std::jthread event_thread([&]{(void)controller->on_boundary(event);});

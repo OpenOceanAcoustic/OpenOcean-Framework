@@ -382,7 +382,9 @@ void print_usage(std::ostream& out) {
     else if(kind=="event_payload")out.kind=openocean::debug::DebugWatchKind::kEventPayload;
     out.asset_id=value.value("asset_id",std::string{});out.call_site_path=value.value("call_site_path",std::string{});
     out.node_id=value.value("node_id",std::string{});out.pin_id=value.value("pin_id",std::string{});
-    out.field_path=value.value("field_path",std::string{});out.state_id=value.value("state_id",std::string{});return out;
+    out.field_path=value.value("field_path",std::string{});out.state_id=value.value("state_id",std::string{});
+    out.interface_asset_id=value.value("interface_asset_id",std::string{});
+    out.method_id=value.value("method_id",std::string{});return out;
 }
 
 [[nodiscard]] openocean::debug::DebugSessionConfig parse_debug_config(const Json& command) {

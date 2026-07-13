@@ -104,6 +104,8 @@ class DebugWatchModel(BaseModel):
     pin_id: str = ""
     field_path: str = ""
     state_id: str = ""
+    interface_asset_id: str = ""
+    method_id: str = ""
 
 
 class DebugRunRequest(RunRequest):

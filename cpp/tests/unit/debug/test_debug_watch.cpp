@@ -80,3 +80,58 @@ TEST_CASE("debug output watch marks artifact descriptors without expanding them"
     CHECK(controller.value()->watch_values().front().attributes.at("representation")==
           "artifact_descriptor");
 }
+
+TEST_CASE("debug event watch captures a bounded payload at the declared interface method",
+          "[debug][watch][event]") {
+    debug::DebugSessionConfig config;
+    config.debug_session_id = "watch-event";
+    config.run_id = "run-event";
+    config.max_watch_preview_bytes = 3;
+    debug::DebugWatch watch;
+    watch.watch_id = "event-value";
+    watch.kind = debug::DebugWatchKind::kEventPayload;
+    watch.interface_asset_id = "interface.asset";
+    watch.method_id = "on_sample";
+    watch.field_path = "sample.value";
+    config.watches = {watch};
+    auto controller = debug::DebugController::create(config);
+    REQUIRE(controller.ok());
+
+    const std::string json = R"({"sample":{"value":12345}})";
+    runtime::RunContext::DataPayload payload(json.begin(), json.end());
+    REQUIRE(debug::capture_event_watches(
+        "interface.asset", "on_sample", payload, *controller.value()).ok());
+    const auto values = controller.value()->watch_values();
+    REQUIRE(values.size() == 1);
+    CHECK(values.front().bytes == 5);
+    CHECK(values.front().preview == "123");
+    CHECK(values.front().truncated);
+    CHECK(values.front().attributes.at("representation") == "event_payload");
+
+    REQUIRE(debug::capture_event_watches(
+        "other.asset", "on_sample", payload, *controller.value()).ok());
+    CHECK(controller.value()->watch_values().empty());
+}
+
+TEST_CASE("debug event watch rejects incomplete identity and invalid field paths",
+          "[debug][watch][event][defensive]") {
+    debug::DebugSessionConfig config;
+    config.debug_session_id = "watch-event-bad";
+    config.run_id = "run-event-bad";
+    debug::DebugWatch watch;
+    watch.watch_id = "event-value";
+    watch.kind = debug::DebugWatchKind::kEventPayload;
+    config.watches = {watch};
+    REQUIRE_FALSE(debug::DebugController::create(config).ok());
+
+    watch.interface_asset_id = "interface.asset";
+    watch.method_id = "on_sample";
+    watch.field_path = "missing.value";
+    config.watches = {watch};
+    auto controller = debug::DebugController::create(config);
+    REQUIRE(controller.ok());
+    const std::string json = R"({"sample":{"value":1}})";
+    runtime::RunContext::DataPayload payload(json.begin(), json.end());
+    REQUIRE_FALSE(debug::capture_event_watches(
+        "interface.asset", "on_sample", payload, *controller.value()).ok());
+}

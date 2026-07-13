@@ -42,6 +42,10 @@ Status validate_watches(const std::vector<DebugWatch>& values, std::size_t limit
         if (!ids.insert(value.watch_id).second) return invalid("duplicate debug watch id");
         if (value.field_path.find('\0') != std::string::npos)
             return invalid("debug watch field path is malformed");
+        if (value.kind == DebugWatchKind::kEventPayload &&
+            (value.interface_asset_id.empty() || value.method_id.empty())) {
+            return invalid("event payload watch requires interface and method ids");
+        }
     }
     return Status::Ok();
 }
@@ -102,11 +106,25 @@ bool DebugController::should_pause_locked(const DebugBoundary& boundary, std::st
     }
     if (status_.step_mode == DebugStepMode::kStepOver) {
         return boundary.kind == DebugBoundaryKind::kAfterNode &&
+               boundary.asset_id == step_origin_.asset_id &&
+               boundary.call_site_path == step_origin_.call_site_path &&
                boundary.node_id == step_origin_.node_id;
     }
-    if (status_.step_mode == DebugStepMode::kStepInto &&
-        (boundary.kind == DebugBoundaryKind::kCallableEnter ||
-         (boundary.kind == DebugBoundaryKind::kAfterNode && boundary.node_id == step_origin_.node_id))) return true;
+    if (status_.step_mode == DebugStepMode::kStepInto) {
+        if (boundary.kind == DebugBoundaryKind::kCallableEnter) {
+            step_into_call_site_ = boundary.call_site_path;
+            return false;
+        }
+        if (!step_into_call_site_.empty() &&
+            boundary.kind == DebugBoundaryKind::kBeforeNode &&
+            boundary.call_site_path == step_into_call_site_) {
+            return true;
+        }
+        return boundary.kind == DebugBoundaryKind::kAfterNode &&
+               boundary.asset_id == step_origin_.asset_id &&
+               boundary.call_site_path == step_origin_.call_site_path &&
+               boundary.node_id == step_origin_.node_id;
+    }
     if (status_.step_mode == DebugStepMode::kStepEvent)
         return boundary.kind == DebugBoundaryKind::kAfterEvent;
     const auto found = std::find_if(config_.breakpoints.begin(), config_.breakpoints.end(),
@@ -146,6 +164,7 @@ Status DebugController::resume_locked(DebugStepMode mode) {
     if (status_.state != DebugSessionState::kPaused) return invalid("debug session is not paused");
     suppressed_boundary_ = boundary_key(status_.boundary);
     step_origin_ = status_.boundary;
+    step_into_call_site_.clear();
     status_.step_mode = mode;
     status_.state = DebugSessionState::kRunning;
     ++status_.command_sequence;

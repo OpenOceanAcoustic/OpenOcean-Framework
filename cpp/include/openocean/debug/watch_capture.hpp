@@ -12,4 +12,10 @@ namespace openocean::debug {
     runtime::RunContext& context,
     DebugController& controller);
 
+[[nodiscard]] Status capture_event_watches(
+    std::string_view interface_asset_id,
+    std::string_view method_id,
+    const runtime::RunContext::DataPayload& payload,
+    DebugController& controller);
+
 }  // namespace openocean::debug

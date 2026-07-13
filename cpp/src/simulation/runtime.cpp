@@ -1,5 +1,7 @@
 #include "openocean/simulation/runtime.hpp"
 
+#include "openocean/debug/watch_capture.hpp"
+
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -463,6 +465,14 @@ SimulationExecutionResult SimulationRuntime::execute(
                 ErrorCode::kInvalidArgument, "event targets an unknown or batch-only node");
         }
         if (auto controller = context.debug_controller()) {
+            const auto captured = debug::capture_event_watches(
+                node->language.interface_asset_id,
+                node->language.method_id,
+                event.payload,
+                *controller);
+            if (!captured.ok()) {
+                return Result<std::vector<SimulationEvent>>::Error(captured);
+            }
             debug::DebugBoundary boundary;
             boundary.kind = debug::DebugBoundaryKind::kBeforeEvent;
             boundary.asset_id = plan.language.root_asset_id;

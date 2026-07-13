@@ -92,4 +92,40 @@ Status capture_node_watches(const compiler::PlanNode& node,
     return Status::Ok();
 }
 
+Status capture_event_watches(std::string_view interface_asset_id,
+                             std::string_view method_id,
+                             const runtime::RunContext::DataPayload& payload,
+                             DebugController& controller) {
+    const auto config = controller.config();
+    std::vector<DebugWatchValue> captured;
+    for (const auto& watch : config.watches) {
+        if (watch.kind != DebugWatchKind::kEventPayload ||
+            watch.interface_asset_id != interface_asset_id ||
+            watch.method_id != method_id) {
+            continue;
+        }
+        std::string rendered(payload.begin(), payload.end());
+        if (!watch.field_path.empty()) {
+            auto selected = select_json_field(payload, watch.field_path);
+            if (!selected.ok()) return selected.status();
+            rendered = std::move(selected).value();
+        }
+        hashing::HashBuilder digest;
+        digest.update(rendered);
+        DebugWatchValue value;
+        value.watch_id = watch.watch_id;
+        value.type_id = "openocean.simulation.event_payload";
+        value.schema_id = std::string(interface_asset_id) + ":" +
+                          std::string(method_id);
+        value.bytes = rendered.size();
+        value.digest = digest.finalize().to_hex();
+        value.truncated = rendered.size() > config.max_watch_preview_bytes;
+        value.preview = rendered.substr(0, config.max_watch_preview_bytes);
+        value.attributes.emplace("representation", "event_payload");
+        captured.push_back(std::move(value));
+    }
+    controller.set_watch_values(std::move(captured));
+    return Status::Ok();
+}
+
 }  // namespace openocean::debug

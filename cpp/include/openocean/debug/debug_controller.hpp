@@ -58,6 +58,8 @@ struct DebugWatch {
     std::string pin_id;
     std::string field_path;
     std::string state_id;
+    std::string interface_asset_id;
+    std::string method_id;
 };
 
 struct DebugBoundary {
@@ -154,6 +156,7 @@ private:
     std::vector<DebugWatchValue> watch_values_;
     std::string suppressed_boundary_;
     DebugBoundary step_origin_;
+    std::string step_into_call_site_;
 };
 
 }  // namespace openocean::debug

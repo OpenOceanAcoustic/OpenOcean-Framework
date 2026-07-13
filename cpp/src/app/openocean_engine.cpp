@@ -197,6 +197,32 @@ using Json = nlohmann::ordered_json;
         std::to_string(status.breakpoint_hit_count);
     snapshot.value().attributes["debug.command_sequence"] =
         std::to_string(status.command_sequence);
+    snapshot.value().attributes["debug.boundary.kind"] =
+        std::string(debug::to_string(status.boundary.kind));
+    snapshot.value().attributes["debug.boundary.asset_id"] =
+        status.boundary.asset_id;
+    snapshot.value().attributes["debug.boundary.call_site_path"] =
+        status.boundary.call_site_path;
+    snapshot.value().attributes["debug.boundary.node_id"] =
+        status.boundary.node_id;
+    snapshot.value().attributes["debug.boundary.interface_asset_id"] =
+        status.boundary.interface_asset_id;
+    snapshot.value().attributes["debug.boundary.method_id"] =
+        status.boundary.method_id;
+    const auto call_stack = controller.call_stack();
+    snapshot.value().attributes["debug.call_stack_count"] =
+        std::to_string(call_stack.size());
+    for (std::size_t index = 0; index < call_stack.size(); ++index) {
+        const auto prefix = "debug.call_stack." + std::to_string(index) + ".";
+        snapshot.value().attributes[prefix + "frame_id"] = call_stack[index].frame_id;
+        snapshot.value().attributes[prefix + "asset_id"] = call_stack[index].asset_id;
+        snapshot.value().attributes[prefix + "asset_digest"] =
+            call_stack[index].asset_digest;
+        snapshot.value().attributes[prefix + "call_site_path"] =
+            call_stack[index].call_site_path;
+        snapshot.value().attributes[prefix + "current_node_id"] =
+            call_stack[index].current_node_id;
+    }
     const auto watches = controller.watch_values();
     snapshot.value().attributes["debug.watch_count"] = std::to_string(watches.size());
     for (std::size_t index = 0; index < watches.size(); ++index) {

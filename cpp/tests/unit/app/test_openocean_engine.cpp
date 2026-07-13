@@ -12,6 +12,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 using namespace openocean;
@@ -634,6 +635,79 @@ TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",
     REQUIRE(engine_resources.quiescence_status.ok());
     REQUIRE(engine_resources.peak.active_runs >= 1);
     REQUIRE(read_text(options.report_path).find("Builtin.Sink.SaveJson") != std::string::npos);
+}
+
+TEST_CASE("OpenOceanEngine drives a debug run and persists bounded debug facts",
+          "[unit][app][debug][integration]") {
+    using namespace std::chrono_literals;
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.create_session("debug.session", builtin_control_sink_graph()).ok());
+
+    app::GraphPatch patch;
+    app::GraphPatchOperation value_payload;
+    value_payload.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    value_payload.node_id = "freq_control";
+    value_payload.payload_json = R"({"value":75.5})";
+    patch.operations.push_back(std::move(value_payload));
+    app::GraphPatchOperation sink_payload;
+    sink_payload.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    sink_payload.node_id = "save_json";
+    sink_payload.payload_json = R"({"path":"debug_value.json"})";
+    patch.operations.push_back(std::move(sink_payload));
+    REQUIRE(engine.apply_graph_patch("debug.session", patch).ok());
+
+    debug::DebugSessionConfig debug_config;
+    debug_config.debug_session_id = "debug-engine-session";
+    debug::DebugBreakpoint breakpoint;
+    breakpoint.breakpoint_id = "before-control";
+    breakpoint.kind = debug::DebugBreakpointKind::kBeforeNode;
+    breakpoint.node_id = "freq_control";
+    debug_config.breakpoints = {breakpoint};
+
+    app::RunOptions options;
+    options.run_id = "debug-engine-run";
+    options.snapshot_path = temp.path / "debug_snapshot.json";
+    options.write_trace = true;
+    auto started = engine.start_debug_run("debug.session", debug_config, options);
+    REQUIRE(started.ok());
+
+    debug::DebugSessionStatus paused;
+    for (int attempt = 0; attempt < 500; ++attempt) {
+        auto status = engine.debug_status("debug-engine-session");
+        REQUIRE(status.ok());
+        paused = status.value();
+        if (paused.state == debug::DebugSessionState::kPaused) break;
+        std::this_thread::sleep_for(2ms);
+    }
+    REQUIRE(paused.state == debug::DebugSessionState::kPaused);
+    CHECK(paused.boundary.node_id == "freq_control");
+    REQUIRE(engine.debug_continue("debug-engine-session").ok());
+
+    app::EngineRunStatus completed;
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        auto status = engine.run_status("debug-engine-run");
+        REQUIRE(status.ok());
+        completed = status.value();
+        if (completed.lifecycle == app::SessionLifecycle::kCompleted ||
+            completed.lifecycle == app::SessionLifecycle::kFailed ||
+            completed.lifecycle == app::SessionLifecycle::kCancelled) {
+            break;
+        }
+        std::this_thread::sleep_for(2ms);
+    }
+    REQUIRE(completed.ok());
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(options.snapshot_path);
+    REQUIRE(snapshot.ok());
+    CHECK(snapshot.value().attributes.at("debug.session_id") ==
+          "debug-engine-session");
+    CHECK(snapshot.value().attributes.at("debug.breakpoint_hit_count") == "1");
+    CHECK(snapshot.value().attributes.at("debug.boundary.node_id") ==
+          "freq_control");
+    CHECK(snapshot.value().attributes.contains("debug.call_stack_count"));
+    CHECK(snapshot.value().attributes.contains("debug.watch_count"));
 }
 
 TEST_CASE("OpenOceanEngine materializes bounded failure artifacts before cleanup",
