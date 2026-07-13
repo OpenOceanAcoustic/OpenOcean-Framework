@@ -137,6 +137,31 @@ def test_graph_set_get_patch_validate(client: TestClient) -> None:
     assert "result" in validate.json()
 
 
+def test_debug_run_creates_snapshot_parent_before_engine_start(
+    client: TestClient,
+    service_config,
+) -> None:
+    assert client.post("/sessions", json={"session_id": "debug.directory.session"}).status_code == 200
+    assert client.put(
+        "/sessions/debug.directory.session/graph",
+        json={"graph_json": minimal_graph()},
+    ).status_code == 200
+
+    started = client.post(
+        "/sessions/debug.directory.session/debug-runs",
+        json={
+            "run_id": "debug-directory-run",
+            "debug_session_id": "debug.debug-directory-run",
+            "workflow_name": "debug directory regression",
+            "breakpoints": [],
+            "watches": [],
+        },
+    )
+
+    assert started.status_code == 200, started.text
+    assert (service_config.runs_root / "debug-directory-run").is_dir()
+
+
 def test_blueprint_document_survives_service_restart(service_config) -> None:
     from openocean_service.main import create_app
 
