@@ -31,7 +31,7 @@ ctest --preset gcc-ubsan --output-on-failure
 | PBE-05 | function graph, nested call, interface dispatch, explicit state, scope and recursion rejection | Implementation present; fresh full functional and coverage evidence pending |
 | PBE-06 | breakpoint, node/event stepping, continue, field watch, call stack, process-boundary behavior | Implementing: frame-safe stepping and event Watch repairs are regression-tested; browser E2E, replay, coverage and sanitizer evidence remain open |
 | PBE-07 | extend existing static validator with install/health/smoke/fault/resource profiles in an isolated temporary store | Implementing: all functional profiles including candidate-declared fault/full are committed and regression-tested; certification coverage and sanitizer evidence remain open |
-| PBE-08 | Studio asset browser, journal actions, live execution state, trace timeline, watch panel | Implementing: functional backend/service/UI slices and responsive Playwright shell are verified; real service browser E2E, large-graph and coverage/sanitizer gates remain open |
+| PBE-08 | Studio asset browser, journal actions, live execution state, trace timeline, watch panel | Implementing: real service browser E2E and 500-node/1000-edge functional gate passed; remaining UX, coverage and sanitizer gates remain open |
 | PBE-09 | full builds, tests, coverage, sanitizers, soak, product bundle and final audit | Pending |
 
 ## Quantitative Budgets

@@ -23,9 +23,9 @@ Status: Implementing
 | Bounded run-owned Trace query | Implemented, regression-verified | Engine validates terminal run ownership and trace digest; AppHost/FastAPI expose bounded summary and paged channel queries |
 | Resizable project workspace | Implemented, UI-verified | Fixed resizable desktop shell plus narrow-screen project/details drawers; Playwright covers 1440x900, 1280x720 and 430x820 |
 | Transactional Blueprint editor | Partially implemented | Project create/open, asset create/open, revision-aware node metadata, journal Undo/Redo and session/document restoration on tab activation exist; per-asset viewport restoration, recovery and language-contract editors remain open |
-| Runtime/debug/simulation integration | Partially implemented | Runtime node state, Debug start/continue/step controls, breakpoint/watch/call-stack panels and simulation status are wired; real browser-to-FastAPI debug E2E remains open |
+| Runtime/debug/simulation integration | Functionally verified | Real browser chain completed run, Snapshot/report/Trace, breakpoint, schema Watch, Call Stack, Step Over and Continue; richer simulation UX remains open |
 | Trace timeline | Partially implemented | Terminal trace pages, channel lanes, filtering and diagnostics are available; timeline pan/zoom virtualization is not yet certified |
-| Browser E2E and coverage | Partially implemented | Mocked-control-plane Playwright 4/4 passed; real FastAPI/AppHost browser chain, 500-node/1000-edge fixture, coverage and sanitizer gates remain open |
+| Browser E2E and coverage | Functional E2E verified | Mocked Playwright 4/4 and real FastAPI/AppHost Playwright 1/1 passed, including 500-node/1000-edge rendering and teardown; coverage and sanitizer gates remain open |
 
 No UI screenshot or endpoint presence alone closes PBE-08. The complete
 Studio-to-FastAPI-to-AppHost-to-Engine chain must be exercised.
@@ -36,16 +36,18 @@ Fresh verification on 2026-07-13:
 
 - GCC Debug build completed.
 - CTest: `100/100` passed.
-- Python/FastAPI: `22 passed, 1 skipped`.
-- Vitest: `15/15` passed.
+- Python/FastAPI: `23 passed, 1 skipped`.
+- Vitest: `17/17` passed.
 - Vite production build completed; bundle-size warning remains non-blocking.
 - Playwright: `4/4` passed across wide, desktop and narrow layouts.
+- Real-service Playwright: `1/1` passed across project, transaction, runtime,
+  debugger, Trace and 500-node/1000-edge gates.
 - `git diff --check` passed; only line-ending conversion warnings were emitted.
 
-This evidence supports a functional Studio integration slice, not PBE-08
-`Verified`. The phase remains `Implementing` until the real browser service
-chain, large-graph fixture, line/branch coverage and sanitizer gates are
-recorded.
+This evidence supports the functional browser/service integration gate, not
+PBE-08 `Verified`. The phase remains `Implementing` until the remaining asset
+viewport/language/recovery UX, Trace virtualization, line/branch coverage and
+sanitizer gates are recorded.
 
 ## Precondition Correction
 
