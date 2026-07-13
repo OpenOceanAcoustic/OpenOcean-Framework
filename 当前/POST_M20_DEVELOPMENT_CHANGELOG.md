@@ -134,3 +134,16 @@ M20 closed framework gate
 | 2026-07-03 | [UI Control Plane Contract v1](后M20开发日志/2026-07-03_UI_Control_Plane_Contract_v1.md) | Implemented, Python-tested | `/contract` + OpenAPI DTO examples + FastAPI-only UI-ready E2E contract gate |
 
 SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作为 context lifecycle 基础设施切片处理，不应把它混入水声算法开发。
+# 2026-07-13 - OOB Demo Visual Closure v1
+
+- Froze PBE feature expansion in favor of the immediate product loop.
+- Added copyable SDK CMake package support and compressed APKG v2.
+- Established the external three-plugin OOB demo workspace.
+- Verified the backend chain through AppHost, Runner, Snapshot and Report.
+- Real Chromium/Playwright drag/drop closure passed: three compressed APKGs,
+  inline payload fields, two socket connections, strict validate/run, and a
+  128-byte artifact with SHA-256
+  `e1312aa2f532b2c9519b30ca083b48ffd3baccfb4dd98a068c1486dc8c53ce5c`.
+- Full repository regression passed: CTest 100/100, Python 24 passed with 1
+  intentional skip, UI production build passed, and real Chromium E2E 2/2.
+- Status: functionally verified; release certification remains a separate gate.
