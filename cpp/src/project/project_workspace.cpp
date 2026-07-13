@@ -470,6 +470,15 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
     for (auto& command : transaction.commands) {
         touched.insert(command.asset_id);
         auto found = candidate.find(command.asset_id);
+        if (command.kind != AssetCommandKind::kCreate &&
+            command.expected_revision.has_value() &&
+            found != candidate.end() && found->second.asset.has_value() &&
+            *command.expected_revision != found->second.asset->document.revision) {
+            return Result<TransactionResult>::Error(workspace_error(
+                ErrorCode::kInvalidArgument, "asset revision conflict",
+                "commands.expected_revision",
+                "Reload the asset and retry against its current revision."));
+        }
         switch (command.kind) {
             case AssetCommandKind::kCreate:
                 if (found != candidate.end() || !command.asset.has_value() ||
@@ -490,12 +499,6 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
                     return Result<TransactionResult>::Error(workspace_error(
                         ErrorCode::kFileNotFound, "transaction asset does not exist", "commands.asset_id",
                         "Apply patches only to active project assets."));
-                }
-                if (command.expected_revision.has_value() &&
-                    *command.expected_revision != found->second.asset->document.revision) {
-                    return Result<TransactionResult>::Error(workspace_error(
-                        ErrorCode::kInvalidArgument, "asset revision conflict", "commands.expected_revision",
-                        "Reload the asset and retry against its current revision."));
                 }
                 command.patch.expected_revision = found->second.asset->document.revision;
                 auto applied = blueprint::apply_patch(found->second.asset->document, command.patch);
@@ -860,6 +863,7 @@ std::vector<WorkingAssetSummary> ProjectWorkspace::list_working_assets(
         summary.relative_path = state.relative_path;
         summary.deleted = state.deleted;
         if (state.asset.has_value()) {
+            summary.asset_type = state.asset->asset_type;
             summary.display_name = state.asset->display_name;
             summary.revision = state.asset->document.revision;
             summary.content_digest = state.asset->document.content_digest;

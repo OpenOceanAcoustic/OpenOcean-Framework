@@ -83,6 +83,7 @@ struct RecoveryCandidate {
 
 struct WorkingAssetSummary {
     AssetId asset_id;
+    std::string asset_type;
     std::string relative_path;
     std::string display_name;
     std::uint64_t revision = 0;

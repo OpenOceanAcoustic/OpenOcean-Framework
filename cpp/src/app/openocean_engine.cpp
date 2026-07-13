@@ -531,6 +531,29 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
     add_builtin_socket(plot, "summary", "summary", SocketDirection::kOutput,
                        "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary", true);
     templates.push_back(std::move(plot));
+
+    const auto add_language = [&](std::string manifest_node_id,
+                                  std::string display_name,
+                                  std::string language_kind) {
+        BlueprintNodeTemplate node;
+        node.node_template_id = node_template_id(
+            "openocean.language", "1", manifest_node_id);
+        node.manifest_node_id = std::move(manifest_node_id);
+        node.display_name = std::move(display_name);
+        node.plugin_id = "openocean.language";
+        node.plugin_version = "1";
+        node.abi_version = "pbe05";
+        node.language_node_kind = std::move(language_kind);
+        templates.push_back(std::move(node));
+    };
+    add_language("Language.Entry", "Entry", "entry");
+    add_language("Language.Return", "Return", "return");
+    add_language("Language.Call", "Call Function", "call");
+    add_language("Language.InterfaceCall", "Call Interface", "interface_call");
+    add_language("Language.EventEntry", "Event Entry", "event_entry");
+    add_language("Language.EventEmit", "Emit Event", "event_emit");
+    add_language("Language.StateRead", "Read State", "state_read");
+    add_language("Language.StateWrite", "Write State", "state_write");
     return templates;
 }
 
@@ -2051,6 +2074,139 @@ OpenOceanEngine::list_blueprint_assets(const std::string& project_id,
         handle->workspace.list_working_assets(include_deleted));
 }
 
+Result<project::BlueprintAsset> OpenOceanEngine::get_blueprint_asset(
+    const std::string& project_id,
+    const project::AssetId& asset_id) const {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto found = impl_->projects.find(project_id);
+        if (found == impl_->projects.end()) {
+            return Result<project::BlueprintAsset>::Error(app_status(
+                ErrorCode::kFileNotFound,
+                "project is not open: " + project_id,
+                "project_id",
+                "Open the project before reading assets."));
+        }
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return handle->workspace.load_working_asset(asset_id);
+}
+
+Result<project::TransactionResult> OpenOceanEngine::create_blueprint_asset(
+    const std::string& project_id,
+    project::BlueprintAsset asset,
+    fs::path relative_path,
+    std::string author,
+    std::optional<std::uint64_t> expected_sequence) {
+    auto transaction_id = project::AssetId::generate();
+    if (!transaction_id.ok()) {
+        return Result<project::TransactionResult>::Error(transaction_id.status());
+    }
+    project::BlueprintTransaction transaction;
+    transaction.transaction_id = std::move(transaction_id).value();
+    transaction.author = std::move(author);
+    transaction.expected_sequence = expected_sequence;
+    project::AssetCommand command;
+    command.kind = project::AssetCommandKind::kCreate;
+    command.asset_id = asset.asset_id;
+    command.relative_path = std::move(relative_path);
+    command.asset = std::move(asset);
+    transaction.commands.push_back(std::move(command));
+    return apply_blueprint_transaction(project_id, std::move(transaction));
+}
+
+Result<project::TransactionResult> OpenOceanEngine::rename_blueprint_asset(
+    const std::string& project_id,
+    const project::AssetId& asset_id,
+    std::string display_name,
+    fs::path relative_path,
+    std::string author,
+    std::optional<std::uint64_t> expected_revision) {
+    auto transaction_id = project::AssetId::generate();
+    if (!transaction_id.ok()) {
+        return Result<project::TransactionResult>::Error(transaction_id.status());
+    }
+    project::BlueprintTransaction transaction;
+    transaction.transaction_id = std::move(transaction_id).value();
+    transaction.author = std::move(author);
+    project::AssetCommand command;
+    command.kind = project::AssetCommandKind::kRename;
+    command.asset_id = asset_id;
+    command.expected_revision = expected_revision;
+    command.display_name = std::move(display_name);
+    command.relative_path = std::move(relative_path);
+    transaction.commands.push_back(std::move(command));
+    return apply_blueprint_transaction(project_id, std::move(transaction));
+}
+
+Result<project::TransactionResult> OpenOceanEngine::delete_blueprint_asset(
+    const std::string& project_id,
+    const project::AssetId& asset_id,
+    std::string author,
+    std::optional<std::uint64_t> expected_revision) {
+    auto transaction_id = project::AssetId::generate();
+    if (!transaction_id.ok()) {
+        return Result<project::TransactionResult>::Error(transaction_id.status());
+    }
+    project::BlueprintTransaction transaction;
+    transaction.transaction_id = std::move(transaction_id).value();
+    transaction.author = std::move(author);
+    project::AssetCommand command;
+    command.kind = project::AssetCommandKind::kDelete;
+    command.asset_id = asset_id;
+    command.expected_revision = expected_revision;
+    transaction.commands.push_back(std::move(command));
+    return apply_blueprint_transaction(project_id, std::move(transaction));
+}
+
+Result<project::TransactionResult> OpenOceanEngine::restore_blueprint_asset(
+    const std::string& project_id,
+    const project::AssetId& asset_id,
+    std::string author) {
+    auto transaction_id = project::AssetId::generate();
+    if (!transaction_id.ok()) {
+        return Result<project::TransactionResult>::Error(transaction_id.status());
+    }
+    project::BlueprintTransaction transaction;
+    transaction.transaction_id = std::move(transaction_id).value();
+    transaction.author = std::move(author);
+    project::AssetCommand command;
+    command.kind = project::AssetCommandKind::kRestore;
+    command.asset_id = asset_id;
+    transaction.commands.push_back(std::move(command));
+    return apply_blueprint_transaction(project_id, std::move(transaction));
+}
+
+Result<project::TransactionResult>
+OpenOceanEngine::update_blueprint_language_contract(
+    const std::string& project_id,
+    const project::AssetId& asset_id,
+    blueprint::BlueprintLanguageContract language,
+    std::string author,
+    std::optional<std::uint64_t> expected_revision) {
+    auto asset = get_blueprint_asset(project_id, asset_id);
+    if (!asset.ok()) return Result<project::TransactionResult>::Error(asset.status());
+    asset.value().language = std::move(language);
+    const auto valid = asset.value().validate();
+    if (!valid.ok()) return Result<project::TransactionResult>::Error(valid);
+    auto transaction_id = project::AssetId::generate();
+    if (!transaction_id.ok()) {
+        return Result<project::TransactionResult>::Error(transaction_id.status());
+    }
+    project::BlueprintTransaction transaction;
+    transaction.transaction_id = std::move(transaction_id).value();
+    transaction.author = std::move(author);
+    project::AssetCommand command;
+    command.kind = project::AssetCommandKind::kReplaceDocument;
+    command.asset_id = asset_id;
+    command.expected_revision = expected_revision;
+    command.asset = std::move(asset).value();
+    transaction.commands.push_back(std::move(command));
+    return apply_blueprint_transaction(project_id, std::move(transaction));
+}
+
 Result<project::TransactionResult> OpenOceanEngine::apply_blueprint_transaction(
     const std::string& project_id, project::BlueprintTransaction transaction) {
     std::shared_ptr<Impl::ProjectHandle> handle;
@@ -2716,6 +2872,75 @@ OpenOceanEngine::list_blueprint_node_templates() const {
     return impl_->list_templates();
 }
 
+Result<std::vector<BlueprintNodeTemplate>>
+OpenOceanEngine::list_blueprint_node_templates(const std::string& project_id) const {
+    auto templates = impl_->list_templates();
+    if (!templates.ok()) return templates;
+    auto assets = list_blueprint_assets(project_id, false);
+    if (!assets.ok()) {
+        return Result<std::vector<BlueprintNodeTemplate>>::Error(assets.status());
+    }
+    for (const auto& summary : assets.value()) {
+        auto asset = get_blueprint_asset(project_id, summary.asset_id);
+        if (!asset.ok()) {
+            return Result<std::vector<BlueprintNodeTemplate>>::Error(asset.status());
+        }
+        if (asset.value().asset_type == "function_blueprint") {
+            BlueprintNodeTemplate node;
+            node.node_template_id = "language.asset." + summary.asset_id.value() + ".call";
+            node.manifest_node_id = "Language.Call";
+            node.display_name = "Call " + asset.value().display_name;
+            node.plugin_id = "openocean.language";
+            node.plugin_version = "1";
+            node.abi_version = "pbe05";
+            node.language_node_kind = "call";
+            node.target_asset_id = summary.asset_id.value();
+            for (const auto& parameter : asset.value().language.callable.parameters) {
+                BlueprintSocketDescriptor socket;
+                socket.node_template_id = node.node_template_id;
+                socket.pin_id = parameter.id;
+                socket.field_path = "value";
+                socket.socket_id = socket_id(socket.pin_id, socket.field_path);
+                socket.direction = parameter.direction ==
+                    blueprint::FunctionParameterDirection::kInput
+                    ? SocketDirection::kInput : SocketDirection::kOutput;
+                socket.schema_id = parameter.schema_id;
+                socket.type_id = parameter.type_id;
+                socket.value_type = parameter.type_id;
+                socket.required = parameter.required;
+                socket.widget = default_widget_for_type(parameter.type_id);
+                socket.connectable = true;
+                socket.group = "Function";
+                socket.importance = parameter.required ? "primary" : "normal";
+                socket.display_name = parameter.id;
+                if (parameter.default_value.has_value()) {
+                    socket.default_value = parameter.default_value->dump();
+                }
+                node.sockets.push_back(std::move(socket));
+            }
+            templates.value().push_back(std::move(node));
+        } else if (asset.value().asset_type == "blueprint_interface") {
+            for (const auto& method : asset.value().language.interface_methods) {
+                BlueprintNodeTemplate node;
+                node.node_template_id = "language.asset." + summary.asset_id.value() +
+                                        ".interface." + method.method_id;
+                node.manifest_node_id = method.kind == blueprint::InterfaceMethodKind::kEvent
+                    ? "Language.EventEmit" : "Language.InterfaceCall";
+                node.display_name = asset.value().display_name + "." + method.method_id;
+                node.plugin_id = "openocean.language";
+                node.plugin_version = "1";
+                node.abi_version = "pbe05";
+                node.language_node_kind = method.kind == blueprint::InterfaceMethodKind::kEvent
+                    ? "event_emit" : "interface_call";
+                node.target_asset_id = summary.asset_id.value();
+                node.interface_method_id = method.method_id;
+                templates.value().push_back(std::move(node));
+            }
+        }
+    }
+    return templates;
+}
+
 Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
     const CreateValueControlRequest& request) {
     if (request.session_id.empty()) {
@@ -3342,6 +3567,62 @@ Result<EngineEvents> OpenOceanEngine::events_since(const std::string& run_id,
         if (event.sequence > sequence) out.events.push_back(event);
     }
     return Result<EngineEvents>::Ok(std::move(out));
+}
+
+Result<trace::TraceSummary> OpenOceanEngine::trace_summary(
+    const std::string& run_id) const {
+    fs::path path;
+    std::optional<trace::TraceSummary> recorded;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        const auto it = impl_->runs.find(run_id);
+        if (it == impl_->runs.end()) {
+            return Result<trace::TraceSummary>::Error(app_status(
+                ErrorCode::kInvalidArgument,
+                "run does not exist: " + run_id,
+                "run_id",
+                "Query Trace only for a run created by the engine."));
+        }
+        const auto lifecycle = it->second->status.lifecycle;
+        if (lifecycle != SessionLifecycle::kCompleted &&
+            lifecycle != SessionLifecycle::kFailed &&
+            lifecycle != SessionLifecycle::kCancelled) {
+            return Result<trace::TraceSummary>::Error(app_status(
+                ErrorCode::kInvalidArgument,
+                "Trace artifact is not finalized for run: " + run_id,
+                "run_id",
+                "Use events_since while the run is active, then query Trace at a terminal state."));
+        }
+        path = it->second->status.trace_path;
+        recorded = it->second->status.trace_summary;
+    }
+    if (path.empty() || !recorded.has_value()) {
+        return Result<trace::TraceSummary>::Error(app_status(
+            ErrorCode::kFileNotFound,
+            "run did not produce a Trace artifact: " + run_id,
+            "run_id",
+            "Start the run with write_trace enabled."));
+    }
+    auto artifact = trace::read_trace_artifact(path);
+    if (!artifact.ok()) return Result<trace::TraceSummary>::Error(artifact.status());
+    if (artifact.value().summary.payload_digest != recorded->payload_digest) {
+        return Result<trace::TraceSummary>::Error(app_status(
+            ErrorCode::kCacheCorrupt,
+            "Trace artifact digest does not match the run record",
+            "run_id",
+            "Treat the Trace as damaged and preserve the RunSnapshot for audit."));
+    }
+    return Result<trace::TraceSummary>::Ok(std::move(artifact).value().summary);
+}
+
+Result<trace::TraceEventPage> OpenOceanEngine::trace_events(
+    const std::string& run_id,
+    const trace::TraceEventQuery& query) const {
+    auto summary = trace_summary(run_id);
+    if (!summary.ok()) return Result<trace::TraceEventPage>::Error(summary.status());
+    auto artifact = trace::read_trace_artifact(summary.value().output_path);
+    if (!artifact.ok()) return Result<trace::TraceEventPage>::Error(artifact.status());
+    return trace::query_trace_artifact(artifact.value(), query);
 }
 
 Status OpenOceanEngine::build_report(const fs::path& snapshot_path,

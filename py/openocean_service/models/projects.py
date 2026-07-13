@@ -26,6 +26,34 @@ class AssetListResponse(BaseModel):
     assets: list[dict[str, Any]]
 
 
+class AssetResponse(BaseModel):
+    ok: bool = True
+    asset: dict[str, Any]
+
+
+class CreateBlueprintAssetRequest(BaseModel):
+    asset_id: str | None = None
+    asset_type: str = Field(pattern="^(workflow_blueprint|function_blueprint|blueprint_interface)$")
+    display_name: str = Field(min_length=1)
+    relative_path: str | None = None
+    language: dict[str, Any] | None = None
+    author: str = "fastapi"
+    expected_sequence: int | None = Field(default=None, ge=0)
+
+
+class UpdateBlueprintAssetRequest(BaseModel):
+    display_name: str = Field(min_length=1)
+    relative_path: str = Field(min_length=1)
+    author: str = "fastapi"
+    expected_revision: int | None = Field(default=None, ge=0)
+
+
+class UpdateBlueprintLanguageRequest(BaseModel):
+    language: dict[str, Any]
+    author: str = "fastapi"
+    expected_revision: int | None = Field(default=None, ge=0)
+
+
 class BlueprintTransactionRequest(BaseModel):
     transaction: dict[str, Any] = Field(description="C++ BlueprintTransaction command envelope.")
 
@@ -62,4 +90,3 @@ class AssetDiffRequest(BaseModel):
 class AssetDiffResponse(BaseModel):
     ok: bool = True
     entries: list[dict[str, Any]]
-

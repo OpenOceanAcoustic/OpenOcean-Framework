@@ -119,6 +119,9 @@ struct BlueprintNodeTemplate {
     std::string plugin_id;
     std::string plugin_version;
     std::string abi_version;
+    std::string language_node_kind;
+    std::string target_asset_id;
+    std::string interface_method_id;
     std::vector<BlueprintSocketDescriptor> sockets;
 };
 
@@ -273,6 +276,38 @@ public:
     [[nodiscard]] Result<std::vector<project::WorkingAssetSummary>>
     list_blueprint_assets(const std::string& project_id,
                           bool include_deleted = false) const;
+    [[nodiscard]] Result<project::BlueprintAsset> get_blueprint_asset(
+        const std::string& project_id,
+        const project::AssetId& asset_id) const;
+    [[nodiscard]] Result<project::TransactionResult> create_blueprint_asset(
+        const std::string& project_id,
+        project::BlueprintAsset asset,
+        std::filesystem::path relative_path,
+        std::string author,
+        std::optional<std::uint64_t> expected_sequence = std::nullopt);
+    [[nodiscard]] Result<project::TransactionResult> rename_blueprint_asset(
+        const std::string& project_id,
+        const project::AssetId& asset_id,
+        std::string display_name,
+        std::filesystem::path relative_path,
+        std::string author,
+        std::optional<std::uint64_t> expected_revision = std::nullopt);
+    [[nodiscard]] Result<project::TransactionResult> delete_blueprint_asset(
+        const std::string& project_id,
+        const project::AssetId& asset_id,
+        std::string author,
+        std::optional<std::uint64_t> expected_revision = std::nullopt);
+    [[nodiscard]] Result<project::TransactionResult> restore_blueprint_asset(
+        const std::string& project_id,
+        const project::AssetId& asset_id,
+        std::string author);
+    [[nodiscard]] Result<project::TransactionResult>
+    update_blueprint_language_contract(
+        const std::string& project_id,
+        const project::AssetId& asset_id,
+        blueprint::BlueprintLanguageContract language,
+        std::string author,
+        std::optional<std::uint64_t> expected_revision = std::nullopt);
     [[nodiscard]] Result<project::TransactionResult> apply_blueprint_transaction(
         const std::string& project_id,
         project::BlueprintTransaction transaction);
@@ -329,6 +364,8 @@ public:
         const std::string& run_id) const;
     [[nodiscard]] Result<std::vector<BlueprintNodeTemplate>>
     list_blueprint_node_templates() const;
+    [[nodiscard]] Result<std::vector<BlueprintNodeTemplate>>
+    list_blueprint_node_templates(const std::string& project_id) const;
     [[nodiscard]] Result<GraphMutationResult> create_value_control_for_socket(
         const CreateValueControlRequest& request);
     [[nodiscard]] Result<GraphMutationResult> create_sink_for_socket(
@@ -385,6 +422,11 @@ public:
     [[nodiscard]] EngineResourceStatus resource_status() const;
     [[nodiscard]] Result<EngineEvents> events_since(const std::string& run_id,
                                                     std::uint64_t sequence) const;
+    [[nodiscard]] Result<trace::TraceSummary> trace_summary(
+        const std::string& run_id) const;
+    [[nodiscard]] Result<trace::TraceEventPage> trace_events(
+        const std::string& run_id,
+        const trace::TraceEventQuery& query = {}) const;
     [[nodiscard]] Status build_report(const std::filesystem::path& snapshot_path,
                                       const std::filesystem::path& report_path) const;
 

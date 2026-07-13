@@ -613,6 +613,21 @@ TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",
     REQUIRE(std::filesystem::is_regular_file(status.value().trace_path));
     REQUIRE(status.value().trace_summary.has_value());
     REQUIRE(status.value().trace_summary->critical_event_count >= 6);
+    auto trace_summary = engine.trace_summary("builtin-socket-run");
+    REQUIRE(trace_summary.ok());
+    CHECK(trace_summary.value().payload_digest ==
+          status.value().trace_summary->payload_digest);
+    trace::TraceEventQuery trace_query;
+    trace_query.limit = 2;
+    trace_query.channels = {trace::TraceChannel::kNode};
+    auto trace_page = engine.trace_events("builtin-socket-run", trace_query);
+    REQUIRE(trace_page.ok());
+    REQUIRE(trace_page.value().events.size() == 2);
+    CHECK_FALSE(trace_page.value().exhausted);
+    trace_query.after_sequence = trace_page.value().next_sequence;
+    auto next_trace_page = engine.trace_events("builtin-socket-run", trace_query);
+    REQUIRE(next_trace_page.ok());
+    CHECK(next_trace_page.value().next_sequence >= trace_query.after_sequence);
 
     const auto saved_path = temp.path / "workspace" / "artifacts" /
                            "builtin-socket-run" / "socket_value.json";
@@ -682,6 +697,7 @@ TEST_CASE("OpenOceanEngine drives a debug run and persists bounded debug facts",
     }
     REQUIRE(paused.state == debug::DebugSessionState::kPaused);
     CHECK(paused.boundary.node_id == "freq_control");
+    REQUIRE_FALSE(engine.trace_summary("debug-engine-run").ok());
     REQUIRE(engine.debug_continue("debug-engine-session").ok());
 
     app::EngineRunStatus completed;
@@ -765,6 +781,8 @@ TEST_CASE("OpenOceanEngine reports defensive errors for missing runtime state",
     REQUIRE(engine.request_cancel("missing-run").is_error());
     REQUIRE(engine.run_status("missing-run").is_error());
     REQUIRE(engine.events_since("missing-run", 0).is_error());
+    REQUIRE(engine.trace_summary("missing-run").is_error());
+    REQUIRE(engine.trace_events("missing-run", {}).is_error());
 }
 
 TEST_CASE("OpenOceanEngine graph editing API covers defensive patch matrix",

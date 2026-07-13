@@ -109,6 +109,21 @@ struct TraceReadLimits {
     std::size_t max_string_bytes = 64U * 1024U;
 };
 
+struct TraceEventQuery {
+    std::uint64_t after_sequence = 0;
+    std::size_t limit = 500;
+    std::vector<TraceChannel> channels;
+    std::string node_id;
+    std::string event_name;
+};
+
+struct TraceEventPage {
+    TraceSummary summary;
+    std::vector<TraceEvent> events;
+    std::uint64_t next_sequence = 0;
+    bool exhausted = true;
+};
+
 class TraceRecorder {
 public:
     explicit TraceRecorder(TraceSessionConfig config);
@@ -131,5 +146,9 @@ private:
 [[nodiscard]] Result<TraceArtifact> read_trace_artifact(
     const std::filesystem::path& path,
     TraceReadLimits limits = {}) noexcept;
+
+[[nodiscard]] Result<TraceEventPage> query_trace_artifact(
+    const TraceArtifact& artifact,
+    const TraceEventQuery& query) noexcept;
 
 }  // namespace openocean::trace

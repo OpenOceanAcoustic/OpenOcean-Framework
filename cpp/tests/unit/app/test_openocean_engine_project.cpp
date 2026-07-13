@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 
@@ -140,4 +141,84 @@ TEST_CASE("OpenOceanEngine autosaves at the configured transaction threshold and
     const auto status = engine.project_status(project_summary.project_id).value();
     REQUIRE(status.autosave_healthy);
     REQUIRE(status.transactions_since_autosave == 0);
+}
+
+TEST_CASE("OpenOceanEngine typed asset facade preserves journal and stable AssetId",
+          "[unit][app][project][asset][typed]") {
+    TempRoot temp;
+    app::EngineConfig config;
+    config.workspace_root = temp.path / "workspace";
+    config.plugin_store_root = temp.path / "plugins";
+    app::OpenOceanEngine engine(config);
+    const auto project_summary = engine.create_project(temp.path / "project", "typed").value();
+
+    const auto asset_id = project::AssetId::generate().value();
+    auto asset = asset_fixture(asset_id);
+    asset.asset_type = "function_blueprint";
+    asset.language.callable.kind = blueprint::CallableKind::kProcedure;
+    asset.language.callable.signature_id = "typed.function";
+    asset.language.callable.version = 1;
+    auto created = engine.create_blueprint_asset(
+        project_summary.project_id,
+        asset,
+        "Assets/Blueprints/typed.oobp.json",
+        "studio",
+        0);
+    REQUIRE(created.ok());
+
+    auto loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
+    REQUIRE(loaded.ok());
+    CHECK(loaded.value().asset_id == asset_id);
+    CHECK(loaded.value().language.callable.signature_id == "typed.function");
+
+    REQUIRE(engine.rename_blueprint_asset(
+        project_summary.project_id,
+        asset_id,
+        "Renamed Function",
+        "Assets/Blueprints/renamed.oobp.json",
+        "studio",
+        0).ok());
+    loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
+    REQUIRE(loaded.ok());
+    CHECK(loaded.value().display_name == "Renamed Function");
+    REQUIRE(engine.rename_blueprint_asset(
+        project_summary.project_id,
+        asset_id,
+        "Stale Rename",
+        "Assets/Blueprints/stale.oobp.json",
+        "studio",
+        99).is_error());
+    loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
+    REQUIRE(loaded.ok());
+    CHECK(loaded.value().display_name == "Renamed Function");
+
+    auto language = loaded.value().language;
+    language.callable.version = 2;
+    REQUIRE(engine.update_blueprint_language_contract(
+        project_summary.project_id, asset_id, language, "studio", 0).ok());
+    loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
+    REQUIRE(loaded.ok());
+    CHECK(loaded.value().language.callable.version == 2);
+    auto templates = engine.list_blueprint_node_templates(project_summary.project_id);
+    REQUIRE(templates.ok());
+    const auto call_template = std::find_if(
+        templates.value().begin(), templates.value().end(),
+        [&](const auto& item) { return item.target_asset_id == asset_id.value(); });
+    REQUIRE(call_template != templates.value().end());
+    CHECK(call_template->language_node_kind == "call");
+
+    REQUIRE(engine.delete_blueprint_asset(
+        project_summary.project_id, asset_id, "studio", 0).ok());
+    REQUIRE(engine.get_blueprint_asset(project_summary.project_id, asset_id).is_error());
+    auto assets = engine.list_blueprint_assets(project_summary.project_id, true);
+    REQUIRE(assets.ok());
+    REQUIRE(assets.value().size() == 1);
+    CHECK(assets.value().front().deleted);
+
+    REQUIRE(engine.restore_blueprint_asset(
+        project_summary.project_id, asset_id, "studio").ok());
+    loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
+    REQUIRE(loaded.ok());
+    CHECK(loaded.value().asset_id == asset_id);
+    REQUIRE(engine.project_history(project_summary.project_id).value().size() == 5);
 }

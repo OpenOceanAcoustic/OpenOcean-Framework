@@ -360,6 +360,47 @@ void print_usage(std::ostream& out) {
     return options;
 }
 
+[[nodiscard]] Json trace_summary_json(const openocean::trace::TraceSummary& summary) {
+    return Json{{"format_version", summary.format_version},
+                {"event_count", summary.event_count},
+                {"critical_event_count", summary.critical_event_count},
+                {"telemetry_event_count", summary.telemetry_event_count},
+                {"dropped_telemetry_events", summary.dropped_telemetry_events},
+                {"filtered_events", summary.filtered_events},
+                {"rejected_critical_events", summary.rejected_critical_events},
+                {"file_size_bytes", summary.file_size_bytes},
+                {"payload_digest", summary.payload_digest}};
+}
+
+[[nodiscard]] Json trace_event_json(const openocean::trace::TraceEvent& event) {
+    return Json{{"sequence", event.sequence},
+                {"monotonic_ns", event.monotonic_ns},
+                {"thread_id", event.thread_id},
+                {"channel", std::string(openocean::trace::to_string(event.channel))},
+                {"importance", std::string(openocean::trace::to_string(event.importance))},
+                {"name", event.name},
+                {"run_id", event.run_id},
+                {"node_id", event.node_id},
+                {"span_id", event.span_id},
+                {"parent_span_id", event.parent_span_id},
+                {"attributes", event.attributes}};
+}
+
+[[nodiscard]] std::optional<openocean::trace::TraceChannel> trace_channel(
+    std::string_view value) {
+    using openocean::trace::TraceChannel;
+    if (value == "runtime") return TraceChannel::kRuntime;
+    if (value == "node") return TraceChannel::kNode;
+    if (value == "cache") return TraceChannel::kCache;
+    if (value == "process") return TraceChannel::kProcess;
+    if (value == "artifact") return TraceChannel::kArtifact;
+    if (value == "scheduler") return TraceChannel::kScheduler;
+    if (value == "control") return TraceChannel::kControl;
+    if (value == "diagnostic") return TraceChannel::kDiagnostic;
+    if (value == "debug") return TraceChannel::kDebug;
+    return std::nullopt;
+}
+
 [[nodiscard]] openocean::debug::DebugBreakpoint parse_debug_breakpoint(const Json& value) {
     openocean::debug::DebugBreakpoint out;
     out.breakpoint_id=value.value("breakpoint_id",std::string{});
@@ -471,6 +512,17 @@ void print_usage(std::ostream& out) {
             op.kind = openocean::app::GraphPatchKind::kSetNodePayloadJson;
             op.node_id = item.value("node_id", std::string{});
             op.payload_json = json_text_value(item, "payload_json");
+        } else if (kind == "set_node_metadata") {
+            op.kind = openocean::app::GraphPatchKind::kSetNodeMetadata;
+            op.node_id = item.value("node_id", std::string{});
+            if (!item.contains("metadata") || !item.at("metadata").is_object()) {
+                return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
+                    openocean::ErrorCode::kFieldMissing,
+                    "set_node_metadata requires metadata object",
+                    "commands[].operations[].metadata",
+                    "Provide serialized node authoring metadata."));
+            }
+            openocean::blueprint::from_json(item.at("metadata"), op.node_metadata);
         } else if (kind == "set_edge_field_bindings") {
             op.kind = openocean::app::GraphPatchKind::kSetEdgeFieldBindings;
             op.edge_id = item.value("edge_id", std::string{});
@@ -659,6 +711,9 @@ bool parse_interactive_args(int argc,
         {"plugin_id", templ.plugin_id},
         {"plugin_version", templ.plugin_version},
         {"abi_version", templ.abi_version},
+        {"language_node_kind", templ.language_node_kind},
+        {"target_asset_id", templ.target_asset_id},
+        {"interface_method_id", templ.interface_method_id},
         {"sockets", std::move(sockets)},
     };
 }
@@ -784,6 +839,7 @@ int probe(const ProbeOptions& options) {
 
 [[nodiscard]] Json asset_summary_json(const openocean::project::WorkingAssetSummary& summary) {
     return Json{{"asset_id", summary.asset_id.value()},
+                {"asset_type", summary.asset_type},
                 {"relative_path", summary.relative_path},
                 {"display_name", summary.display_name},
                 {"revision", summary.revision},
@@ -1003,6 +1059,125 @@ parse_blueprint_transaction(const Json& command) {
         auto out = command_success(name);
         out["assets"] = Json::array();
         for (const auto& asset : assets.value()) out["assets"].push_back(asset_summary_json(asset));
+        return out;
+    }
+
+    if (name == "get_blueprint_asset") {
+        const auto project_id = command.value("project_id", std::string{});
+        auto asset_id = openocean::project::AssetId::parse(
+            command.value("asset_id", std::string{}));
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (!asset_id.ok()) return command_failure(name, asset_id.status());
+        auto asset = engine.get_blueprint_asset(project_id, asset_id.value());
+        if (!asset.ok()) return command_failure(name, asset.status());
+        auto out = command_success(name);
+        out["asset"] = Json::parse(asset.value().to_json());
+        return out;
+    }
+
+    if (name == "create_blueprint_asset") {
+        const auto project_id = command.value("project_id", std::string{});
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        openocean::project::BlueprintAsset asset;
+        if (command.contains("asset")) {
+            auto parsed = openocean::project::BlueprintAsset::from_json(
+                command.at("asset").is_string()
+                    ? command.at("asset").get<std::string>()
+                    : command.at("asset").dump());
+            if (!parsed.ok()) return command_failure(name, parsed.status());
+            asset = std::move(parsed).value();
+        } else {
+            const auto requested_id = command.value("asset_id", std::string{});
+            auto asset_id = requested_id.empty()
+                ? openocean::project::AssetId::generate()
+                : openocean::project::AssetId::parse(requested_id);
+            if (!asset_id.ok()) return command_failure(name, asset_id.status());
+            asset.asset_id = std::move(asset_id).value();
+            asset.asset_type = command.value("asset_type", std::string{"workflow_blueprint"});
+            asset.display_name = command.value("display_name", std::string{});
+            openocean::blueprint::Graph graph;
+            graph.id = "asset." + asset.asset_id.value();
+            auto document = openocean::blueprint::BlueprintDocument::from_graph(std::move(graph));
+            if (!document.ok()) return command_failure(name, document.status());
+            asset.document = std::move(document).value();
+            if (command.contains("language")) {
+                try {
+                    asset.language = command.at("language").get<
+                        openocean::blueprint::BlueprintLanguageContract>();
+                } catch (const Json::exception&) {
+                    return command_failure(name, host_status(
+                        openocean::ErrorCode::kSchemaViolation,
+                        "language contract is malformed", "language",
+                        "Use the typed Blueprint language contract schema."));
+                }
+            }
+        }
+        auto relative_path = fs::path(command.value(
+            "relative_path",
+            "Assets/Blueprints/" + asset.asset_id.value() + ".oobp.json"));
+        std::optional<std::uint64_t> expected_sequence;
+        if (command.contains("expected_sequence")) {
+            expected_sequence = command.at("expected_sequence").get<std::uint64_t>();
+        }
+        const auto asset_id_text = asset.asset_id.value();
+        auto result = engine.create_blueprint_asset(
+            project_id, std::move(asset), std::move(relative_path),
+            command.value("author", std::string{"app_host"}), expected_sequence);
+        if (!result.ok()) return command_failure(name, result.status());
+        auto out = command_success(name);
+        out["asset_id"] = asset_id_text;
+        out["transaction"] = transaction_result_json(result.value());
+        return out;
+    }
+
+    if (name == "rename_blueprint_asset" || name == "delete_blueprint_asset" ||
+        name == "restore_blueprint_asset" ||
+        name == "update_blueprint_language_contract") {
+        const auto project_id = command.value("project_id", std::string{});
+        auto asset_id = openocean::project::AssetId::parse(
+            command.value("asset_id", std::string{}));
+        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (!asset_id.ok()) return command_failure(name, asset_id.status());
+        const auto author = command.value("author", std::string{"app_host"});
+        std::optional<std::uint64_t> expected_revision;
+        if (command.contains("expected_revision")) {
+            expected_revision = command.at("expected_revision").get<std::uint64_t>();
+        }
+        openocean::Result<openocean::project::TransactionResult> result = [&] {
+            if (name == "rename_blueprint_asset") {
+                return engine.rename_blueprint_asset(
+                    project_id, asset_id.value(),
+                    command.value("display_name", std::string{}),
+                    command.value("relative_path", std::string{}),
+                    author, expected_revision);
+            }
+            if (name == "delete_blueprint_asset") {
+                return engine.delete_blueprint_asset(
+                    project_id, asset_id.value(), author, expected_revision);
+            }
+            if (name == "restore_blueprint_asset") {
+                return engine.restore_blueprint_asset(project_id, asset_id.value(), author);
+            }
+            if (!command.contains("language") || !command.at("language").is_object()) {
+                return openocean::Result<openocean::project::TransactionResult>::Error(
+                    command_field_missing(name, "language"));
+            }
+            try {
+                auto language = command.at("language").get<
+                    openocean::blueprint::BlueprintLanguageContract>();
+                return engine.update_blueprint_language_contract(
+                    project_id, asset_id.value(), std::move(language), author,
+                    expected_revision);
+            } catch (const Json::exception&) {
+                return openocean::Result<openocean::project::TransactionResult>::Error(
+                    host_status(openocean::ErrorCode::kSchemaViolation,
+                                "language contract is malformed", "language",
+                                "Use the typed Blueprint language contract schema."));
+            }
+        }();
+        if (!result.ok()) return command_failure(name, result.status());
+        auto out = command_success(name);
+        out["transaction"] = transaction_result_json(result.value());
         return out;
     }
 
@@ -1282,7 +1457,10 @@ parse_blueprint_transaction(const Json& command) {
     }
 
     if (name == "list_blueprint_node_templates") {
-        auto templates = engine.list_blueprint_node_templates();
+        const auto project_id = command.value("project_id", std::string{});
+        auto templates = project_id.empty()
+            ? engine.list_blueprint_node_templates()
+            : engine.list_blueprint_node_templates(project_id);
         if (templates.is_error()) return command_failure(name, templates.status());
         auto out = command_success(name);
         out["templates"] = Json::array();
@@ -1560,6 +1738,58 @@ parse_blueprint_transaction(const Json& command) {
         for (const auto& event : events.value().events) {
             out["events"].push_back(event_json(event));
         }
+        return out;
+    }
+
+    if (name == "trace_summary" || name == "trace_events") {
+        const auto run_id = command.value("run_id", std::string{});
+        if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
+        if (name == "trace_summary") {
+            auto summary = engine.trace_summary(run_id);
+            if (!summary.ok()) return command_failure(name, summary.status());
+            auto out = command_success(name);
+            out["summary"] = trace_summary_json(summary.value());
+            return out;
+        }
+        openocean::trace::TraceEventQuery query;
+        query.after_sequence = command.value("after_sequence", std::uint64_t{0});
+        query.limit = command.value("limit", std::size_t{500});
+        query.node_id = command.value("node_id", std::string{});
+        query.event_name = command.value("event_name", std::string{});
+        if (command.contains("channels")) {
+            if (!command.at("channels").is_array()) {
+                return command_failure(name, host_status(
+                    openocean::ErrorCode::kTypeMismatch,
+                    "trace channels must be an array",
+                    "channels",
+                    "Use runtime, node, cache, process, artifact, scheduler, control, diagnostic, or debug."));
+            }
+            for (const auto& item : command.at("channels")) {
+                if (!item.is_string()) {
+                    return command_failure(name, host_status(
+                        openocean::ErrorCode::kTypeMismatch,
+                        "trace channel must be a string", "channels", "Use stable channel names."));
+                }
+                const auto parsed = trace_channel(item.get<std::string>());
+                if (!parsed.has_value()) {
+                    return command_failure(name, host_status(
+                        openocean::ErrorCode::kInvalidArgument,
+                        "unknown trace channel: " + item.get<std::string>(),
+                        "channels", "Use a channel declared by the Trace contract."));
+                }
+                query.channels.push_back(*parsed);
+            }
+        }
+        auto page = engine.trace_events(run_id, query);
+        if (!page.ok()) return command_failure(name, page.status());
+        auto out = command_success(name);
+        out["summary"] = trace_summary_json(page.value().summary);
+        out["events"] = Json::array();
+        for (const auto& event : page.value().events) {
+            out["events"].push_back(trace_event_json(event));
+        }
+        out["next_sequence"] = page.value().next_sequence;
+        out["exhausted"] = page.value().exhausted;
         return out;
     }
 

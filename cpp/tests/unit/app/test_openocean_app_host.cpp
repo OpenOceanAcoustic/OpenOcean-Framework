@@ -293,6 +293,12 @@ TEST_CASE("openocean_app_host persists BlueprintDocument payload across sessions
                                {"kind", "set_node_payload_json"},
                                {"node_id", "value"},
                                {"payload_json", nlohmann::json{{"value", 9}}},
+                           }, nlohmann::json{
+                               {"kind", "set_node_metadata"},
+                               {"node_id", "value"},
+                               {"metadata", {{"position_x", 321.0}, {"position_y", 123.0},
+                                             {"comment", "studio-position"},
+                                             {"ui", nlohmann::json::object()}}},
                            }})}},
             nlohmann::json{{"command", "export_blueprint_document_json"},
                            {"session_id", "document.one"},
@@ -319,6 +325,81 @@ TEST_CASE("openocean_app_host persists BlueprintDocument payload across sessions
     const auto document = nlohmann::json::parse(document_text);
     REQUIRE(document.at("revision") == 2);
     REQUIRE(document.at("node_payloads").at("value").at("value") == 9);
+    REQUIRE(document.at("graph").at("nodes").at(0).at("metadata").at("position_x") == 321.0);
+    REQUIRE(document.at("graph").at("nodes").at(0).at("metadata").at("comment") == "studio-position");
+}
+
+TEST_CASE("openocean_app_host exposes typed asset lifecycle commands",
+          "[unit][app][host][project][asset][typed]") {
+    TempRoot temp;
+    const auto workspace = temp.path / "workspace";
+    const auto project_root = workspace / "projects/typed";
+    const auto create_scenario = temp.path / "typed_create_project.json";
+    const auto create_result = temp.path / "typed_create_project_result.json";
+    write_text(create_scenario, nlohmann::json{{"commands", nlohmann::json::array({
+        nlohmann::json{{"command", "create_project"},
+                       {"project_root", project_root.string()}, {"name", "typed"}},
+    })}}.dump());
+    REQUIRE(invoke_app_host({"scenario", create_scenario.string(),
+                             "--workspace", workspace.string(),
+                             "--out", create_result.string()},
+                            temp.path / "typed_create.stdout",
+                            temp.path / "typed_create.stderr") == 0);
+    const auto project_id = parse_json_file(create_result)
+        .at("commands").at(0).at("project").at("project_id").get<std::string>();
+    const std::string asset_id = "44444444-4444-4444-8444-444444444444";
+    const nlohmann::json language{
+        {"callable", {{"kind", "procedure"}, {"signature_id", "typed.fn"},
+                      {"version", 1}, {"parameters", nlohmann::json::array()}}},
+        {"state_cells", nlohmann::json::array()},
+        {"interface_methods", nlohmann::json::array()},
+        {"interface_bindings", nlohmann::json::array()},
+    };
+    auto updated_language = language;
+    updated_language["callable"]["version"] = 2;
+
+    const auto scenario_path = temp.path / "typed_asset_scenario.json";
+    const auto result_path = temp.path / "typed_asset_result.json";
+    write_text(scenario_path, nlohmann::json{{"commands", nlohmann::json::array({
+        nlohmann::json{{"command", "open_project"},
+                       {"project_root", project_root.string()}},
+        nlohmann::json{{"command", "create_blueprint_asset"},
+                       {"project_id", project_id}, {"asset_id", asset_id},
+                       {"asset_type", "function_blueprint"},
+                       {"display_name", "Function"}, {"language", language},
+                       {"expected_sequence", 0}},
+        nlohmann::json{{"command", "get_blueprint_asset"},
+                       {"project_id", project_id}, {"asset_id", asset_id}},
+        nlohmann::json{{"command", "rename_blueprint_asset"},
+                       {"project_id", project_id}, {"asset_id", asset_id},
+                       {"display_name", "Renamed"},
+                       {"relative_path", "Assets/Blueprints/renamed.oobp.json"},
+                       {"expected_revision", 0}},
+        nlohmann::json{{"command", "update_blueprint_language_contract"},
+                       {"project_id", project_id}, {"asset_id", asset_id},
+                       {"language", updated_language}, {"expected_revision", 0}},
+        nlohmann::json{{"command", "delete_blueprint_asset"},
+                       {"project_id", project_id}, {"asset_id", asset_id},
+                       {"expected_revision", 0}},
+        nlohmann::json{{"command", "restore_blueprint_asset"},
+                       {"project_id", project_id}, {"asset_id", asset_id}},
+        nlohmann::json{{"command", "get_blueprint_asset"},
+                       {"project_id", project_id}, {"asset_id", asset_id}},
+        nlohmann::json{{"command", "project_history"}, {"project_id", project_id}},
+    })}}.dump());
+    REQUIRE(invoke_app_host({"scenario", scenario_path.string(),
+                             "--workspace", workspace.string(),
+                             "--out", result_path.string()},
+                            temp.path / "typed_asset.stdout",
+                            temp.path / "typed_asset.stderr") == 0);
+    const auto result = parse_json_file(result_path);
+    REQUIRE(result.at("ok").get<bool>());
+    REQUIRE(result.at("commands").at(1).at("asset_id") == asset_id);
+    REQUIRE(result.at("commands").at(2).at("asset").at("asset_id") == asset_id);
+    REQUIRE(result.at("commands").at(7).at("asset").at("display_name") == "Renamed");
+    REQUIRE(result.at("commands").at(7).at("asset").at("language")
+                .at("callable").at("version") == 2);
+    REQUIRE(result.at("commands").at(8).at("transactions").size() == 5);
 }
 
 TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
@@ -377,6 +458,16 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
                 {"run_id", "host-run"},
             },
             nlohmann::json{
+                {"command", "trace_summary"},
+                {"run_id", "host-run"},
+            },
+            nlohmann::json{
+                {"command", "trace_events"},
+                {"run_id", "host-run"},
+                {"limit", 2},
+                {"channels", nlohmann::json::array({"node"})},
+            },
+            nlohmann::json{
                 {"command", "build_report"},
                 {"snapshot", "snapshot.json"},
                 {"report", "report_rebuilt.html"},
@@ -399,7 +490,7 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
 
     const auto result = parse_json_file(result_path);
     REQUIRE(result.at("ok").get<bool>());
-    REQUIRE(result.at("commands").size() == 10);
+    REQUIRE(result.at("commands").size() == 12);
     REQUIRE(result.at("commands").at(2).at("payload_bytes").get<std::size_t>() > 0U);
     REQUIRE_FALSE(result.at("commands").at(2).contains("payload_json"));
     REQUIRE(result.at("commands").at(3).at("graph_json").get<std::string>().find(
@@ -411,6 +502,14 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
                 .get<std::uint64_t>() >= 4U);
     REQUIRE(result.at("commands").at(6).at("event_count").get<std::size_t>() > 0U);
     REQUIRE(result.at("commands").at(7).at("result").at("run_id") == "host-run");
+    REQUIRE(result.at("commands").at(8).at("summary").at("event_count")
+                .get<std::uint64_t>() >= 4U);
+    REQUIRE(result.at("commands").at(9).at("events").size() > 0);
+    REQUIRE(result.at("commands").at(9).at("events").size() <= 2);
+    for (const auto& event : result.at("commands").at(9).at("events")) {
+        REQUIRE(event.at("channel") == "node");
+    }
+    REQUIRE(result.at("commands").at(9).contains("exhausted"));
 
     const auto snapshot_path = workspace / "snapshot.json";
     const auto report_path = workspace / "report.html";

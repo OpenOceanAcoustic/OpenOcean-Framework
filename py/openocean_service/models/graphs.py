@@ -86,6 +86,7 @@ class BlueprintSocketDescriptor(BaseModel):
     default_value: str = Field(default="", description="Serialized default value, if any.")
     connectable: bool = Field(default=True, description="Whether UI may connect this field socket.")
     group: str = Field(default="", description="Editor grouping label.")
+    importance: str = Field(default="normal", description="primary, normal, advanced, or hidden editor importance.")
     display_name: str = Field(default="", description="Human-readable field name.")
     description: str = Field(default="", description="Human-readable field help.")
 
@@ -97,6 +98,9 @@ class BlueprintNodeTemplate(BaseModel):
     plugin_id: str = Field(description="Owning plugin id.")
     plugin_version: str = Field(description="Owning plugin version.")
     abi_version: str = Field(description="ABI version recorded by the package.")
+    language_node_kind: str = Field(default="", description="Blueprint language node kind, when applicable.")
+    target_asset_id: str = Field(default="", description="Target function or interface AssetId, when applicable.")
+    interface_method_id: str = Field(default="", description="Target interface method, when applicable.")
     sockets: list[BlueprintSocketDescriptor] = Field(default_factory=list, description="Field-level sockets.")
 
 

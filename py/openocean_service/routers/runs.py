@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from openocean_service.models.runs import (
     EventsResponse,
@@ -14,6 +14,8 @@ from openocean_service.models.runs import (
     DebugBreakpointsRequest,
     DebugWatchesRequest,
     DebugStatusResponse,
+    TraceEventsResponse,
+    TraceSummaryResponse,
 )
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
@@ -46,6 +48,7 @@ def start_run(
         request.run_id,
         request.workflow_name,
         request.write_report,
+        request.write_trace,
         request.external_event_mode,
         request.external_event_log,
         request.checkpoint,
@@ -99,6 +102,42 @@ def events_since(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.events_since(run_id, sequence)
+
+
+@router.get(
+    "/runs/{run_id}/trace/summary",
+    response_model=TraceSummaryResponse,
+    summary="Read finalized run-owned Trace summary",
+)
+def trace_summary(
+    run_id: str,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.trace_summary(run_id)
+
+
+@router.get(
+    "/runs/{run_id}/trace",
+    response_model=TraceEventsResponse,
+    summary="Read a bounded page from a finalized run-owned Trace",
+)
+def trace_events(
+    run_id: str,
+    after_sequence: int = Query(default=0, ge=0),
+    limit: int = Query(default=500, ge=1, le=1000),
+    channels: list[str] | None = Query(default=None),
+    node_id: str = "",
+    event_name: str = "",
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.trace_events(
+        run_id,
+        after_sequence=after_sequence,
+        limit=limit,
+        channels=channels or [],
+        node_id=node_id,
+        event_name=event_name,
+    )
 
 
 @router.post("/runs/{run_id}/simulation/events", summary="Submit a bounded external simulation event")
