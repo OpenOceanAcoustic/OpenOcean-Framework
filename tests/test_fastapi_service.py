@@ -413,7 +413,11 @@ def test_plugin_sample_run_snapshot_report(
 
     started = client.post(
         "/sessions/oob.session/runs",
-        json={"run_id": "fastapi-oob-run", "workflow_name": "FastAPI OOB smoke"},
+        json={
+            "run_id": "fastapi-oob-run",
+            "workflow_name": "FastAPI OOB smoke",
+            "write_trace": True,
+        },
     )
     assert started.status_code == 200, started.text
     assert started.json()["lifecycle"] == "running"
@@ -436,6 +440,23 @@ def test_plugin_sample_run_snapshot_report(
     events = client.get("/runs/fastapi-oob-run/events")
     assert events.status_code == 200
     assert events.json()["event_count"] >= 1
+
+    trace_summary = client.get("/runs/fastapi-oob-run/trace/summary")
+    assert trace_summary.status_code == 200, trace_summary.text
+    assert trace_summary.json()["summary"]["event_count"] >= 1
+
+    trace = client.get(
+        "/runs/fastapi-oob-run/trace",
+        params={"limit": 2, "channels": ["node"]},
+    )
+    assert trace.status_code == 200, trace.text
+    assert 0 < len(trace.json()["events"]) <= 2
+    assert all(event["channel"] == "node" for event in trace.json()["events"])
+
+    invalid_trace = client.get(
+        "/runs/fastapi-oob-run/trace", params={"limit": 1001}
+    )
+    assert invalid_trace.status_code == 422
 
 
 def test_plugin_upload_install_uses_selected_local_apkg_directory(
@@ -579,3 +600,91 @@ def test_interactive_cancel_request_is_forwarded_to_host(
 
     run = wait_for_run(client, "interactive-cancel-run")
     assert run["lifecycle"] in {"cancelled", "completed", "failed"}, run
+
+
+def test_typed_project_asset_lifecycle_stays_on_engine_transactions(
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    created_project = client.post(
+        "/projects",
+        json={"project_root": str(tmp_path / "typed-project"), "name": "typed"},
+    )
+    assert created_project.status_code == 200, created_project.text
+    project_id = created_project.json()["project"]["project_id"]
+    asset_id = "55555555-5555-4555-8555-555555555555"
+    language = {
+        "callable": {
+            "kind": "procedure",
+            "signature_id": "fastapi.typed.fn",
+            "version": 1,
+            "parameters": [],
+        },
+        "state_cells": [],
+        "interface_methods": [],
+        "interface_bindings": [],
+    }
+    created = client.post(
+        f"/projects/{project_id}/assets",
+        json={
+            "asset_id": asset_id,
+            "asset_type": "function_blueprint",
+            "display_name": "Function",
+            "language": language,
+            "expected_sequence": 0,
+        },
+    )
+    assert created.status_code == 200, created.text
+
+    loaded = client.get(f"/projects/{project_id}/assets/{asset_id}")
+    assert loaded.status_code == 200, loaded.text
+    assert loaded.json()["asset"]["asset_id"] == asset_id
+
+    renamed = client.patch(
+        f"/projects/{project_id}/assets/{asset_id}",
+        json={
+            "display_name": "Renamed",
+            "relative_path": "Assets/Blueprints/renamed.oobp.json",
+            "expected_revision": 0,
+        },
+    )
+    assert renamed.status_code == 200, renamed.text
+
+    stale = client.patch(
+        f"/projects/{project_id}/assets/{asset_id}",
+        json={
+            "display_name": "Stale",
+            "relative_path": "Assets/Blueprints/stale.oobp.json",
+            "expected_revision": 99,
+        },
+    )
+    assert stale.status_code == 409, stale.text
+
+    language["callable"]["version"] = 2
+    updated = client.put(
+        f"/projects/{project_id}/assets/{asset_id}/language",
+        json={"language": language, "expected_revision": 0},
+    )
+    assert updated.status_code == 200, updated.text
+
+    templates = client.get(f"/projects/{project_id}/node-templates")
+    assert templates.status_code == 200, templates.text
+    assert any(
+        item.get("target_asset_id") == asset_id
+        for item in templates.json()["templates"]
+    ), templates.json()
+
+    deleted = client.request(
+        "DELETE",
+        f"/projects/{project_id}/assets/{asset_id}?expected_revision=0",
+        json={"author": "test"},
+    )
+    assert deleted.status_code == 200, deleted.text
+    restored = client.post(
+        f"/projects/{project_id}/assets/{asset_id}/restore",
+        json={"author": "test"},
+    )
+    assert restored.status_code == 200, restored.text
+    reloaded = client.get(f"/projects/{project_id}/assets/{asset_id}")
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["asset"]["display_name"] == "Renamed"

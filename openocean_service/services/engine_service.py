@@ -261,8 +261,11 @@ class EngineService:
             "sample_payload_path": sample_payload_path,
         }
 
-    def list_blueprint_node_templates(self) -> dict:
-        command = self._host_command({"command": "list_blueprint_node_templates"})
+    def list_blueprint_node_templates(self, project_id: str = "") -> dict:
+        payload = {"command": "list_blueprint_node_templates"}
+        if project_id:
+            payload["project_id"] = project_id
+        command = self._host_command(payload)
         return {
             "ok": True,
             "template_count": int(command.get("template_count", 0)),
@@ -457,7 +460,8 @@ class EngineService:
 
     def start_run(
         self, session_id: str, run_id: str | None, workflow_name: str,
-        write_report: bool, external_event_mode: str = "disabled",
+        write_report: bool, write_trace: bool = False,
+        external_event_mode: str = "disabled",
         external_event_log: str = "", checkpoint: str = "",
     ) -> RunRecord:
         record = self.store.get_session(session_id)
@@ -481,6 +485,7 @@ class EngineService:
                     "snapshot": snapshot_rel,
                     "report": report_rel,
                     "write_report": write_report,
+                    "write_trace": write_trace,
                 }
             if external_event_mode != "disabled" or external_event_log or checkpoint:
                 command["simulation"] = {
@@ -523,6 +528,7 @@ class EngineService:
             "breakpoints": request.get("breakpoints", []),
             "watches": request.get("watches", []),
             "pause_timeout_ms": request.get("pause_timeout_ms", 1_800_000),
+            "write_trace": request.get("write_trace", False),
         }
         result = self._host_command(command)
         debug_id = result.get("debug_session_id") or f"debug.{run.run_id}"
@@ -557,6 +563,36 @@ class EngineService:
             data["ok"] = True
             data["run_id"] = run_id
             return data
+
+    def trace_summary(self, run_id: str) -> dict:
+        self.store.get_run(run_id)
+        data = self._host_command({"command": "trace_summary", "run_id": run_id})
+        return {"ok": True, "run_id": run_id, "summary": data["summary"]}
+
+    def trace_events(
+        self,
+        run_id: str,
+        *,
+        after_sequence: int,
+        limit: int,
+        channels: list[str],
+        node_id: str,
+        event_name: str,
+    ) -> dict:
+        self.store.get_run(run_id)
+        command: dict[str, Any] = {
+            "command": "trace_events",
+            "run_id": run_id,
+            "after_sequence": after_sequence,
+            "limit": limit,
+            "channels": channels,
+        }
+        if node_id:
+            command["node_id"] = node_id
+        if event_name:
+            command["event_name"] = event_name
+        data = self._host_command(command)
+        return {"ok": True, "run_id": run_id, **data}
 
     def request_pause(self, run_id: str, reason: str) -> RunRecord:
         run = self.store.get_run(run_id)

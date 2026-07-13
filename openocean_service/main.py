@@ -55,7 +55,16 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
 
     @app.exception_handler(AppHostError)
     async def app_host_error_handler(_: Request, exc: AppHostError) -> JSONResponse:
-        return JSONResponse(status_code=502, content={"ok": False, "status": exc.status})
+        code = str(exc.status.get("code", ""))
+        field_path = str(exc.status.get("field_path", ""))
+        message = str(exc.status.get("message", "")).lower()
+        if code == "InvalidArgument" and (
+            "revision" in field_path or "sequence" in field_path or "conflict" in message
+        ):
+            http_status = 409
+        else:
+            http_status = 502
+        return JSONResponse(status_code=http_status, content={"ok": False, "status": exc.status})
 
     @app.exception_handler(PathGuardError)
     async def path_guard_error_handler(_: Request, exc: PathGuardError) -> JSONResponse:

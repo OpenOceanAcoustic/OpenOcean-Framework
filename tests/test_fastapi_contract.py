@@ -70,6 +70,8 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "/sessions/{session_id}/runs",
         "/runs/{run_id}",
         "/runs/{run_id}/events",
+        "/runs/{run_id}/trace/summary",
+        "/runs/{run_id}/trace",
         "/runs/{run_id}/simulation/events",
         "/runs/{run_id}/simulation/close",
         "/runs/{run_id}/simulation",
@@ -84,6 +86,10 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "/plugins/{plugin_id}/{plugin_version}/inspect",
         "/projects",
         "/projects/{project_id}/assets",
+        "/projects/{project_id}/assets/{asset_id}",
+        "/projects/{project_id}/assets/{asset_id}/restore",
+        "/projects/{project_id}/assets/{asset_id}/language",
+        "/projects/{project_id}/node-templates",
         "/projects/{project_id}/transactions",
     ]:
         assert path in spec["paths"]
@@ -93,6 +99,8 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "ErrorResponse",
         "RunResponse",
         "EventsResponse",
+        "TraceSummaryResponse",
+        "TraceEventsResponse",
         "GraphPatchRequest",
         "BlueprintDocumentResponse",
         "SetBlueprintDocumentRequest",
@@ -103,6 +111,10 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "ContractResponse",
         "DebugRunRequest",
         "DebugStatusResponse",
+        "AssetResponse",
+        "CreateBlueprintAssetRequest",
+        "UpdateBlueprintAssetRequest",
+        "UpdateBlueprintLanguageRequest",
     ]:
         assert schema_name in schemas
     assert spec["info"]["version"] == CONTRACT_VERSION

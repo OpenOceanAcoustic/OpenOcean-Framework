@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Body, Depends, Query
 
 from openocean_service.models.projects import (
@@ -7,15 +9,20 @@ from openocean_service.models.projects import (
     AssetDiffRequest,
     AssetDiffResponse,
     AssetListResponse,
+    AssetResponse,
     AuthorRequest,
     BlueprintTransactionRequest,
     CreateProjectRequest,
+    CreateBlueprintAssetRequest,
     OpenProjectRequest,
     ProjectResponse,
     RecoveryListResponse,
     TransactionHistoryResponse,
     TransactionResponse,
+    UpdateBlueprintAssetRequest,
+    UpdateBlueprintLanguageRequest,
 )
+from openocean_service.models.graphs import NodeTemplatesResponse
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 
@@ -47,6 +54,79 @@ def list_assets(project_id: str, include_deleted: bool = Query(False),
                 service: EngineService = Depends(engine_service)) -> dict:
     return service.project_command({"command": "list_blueprint_assets", "project_id": project_id,
                                     "include_deleted": include_deleted})
+
+
+@router.post("/projects/{project_id}/assets", response_model=TransactionResponse)
+def create_asset(
+    project_id: str,
+    request: CreateBlueprintAssetRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    payload = {"command": "create_blueprint_asset", "project_id": project_id,
+               **request.model_dump(exclude_none=True)}
+    result = service.project_command(payload)
+    return {"ok": True, "transaction": result["transaction"]}
+
+
+@router.get("/projects/{project_id}/assets/{asset_id}", response_model=AssetResponse)
+def get_asset(project_id: str, asset_id: str,
+              service: EngineService = Depends(engine_service)) -> dict:
+    return service.project_command({"command": "get_blueprint_asset",
+                                    "project_id": project_id, "asset_id": asset_id})
+
+
+@router.patch("/projects/{project_id}/assets/{asset_id}", response_model=TransactionResponse)
+def rename_asset(
+    project_id: str,
+    asset_id: str,
+    request: UpdateBlueprintAssetRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    result = service.project_command({"command": "rename_blueprint_asset",
+                                      "project_id": project_id, "asset_id": asset_id,
+                                      **request.model_dump(exclude_none=True)})
+    return {"ok": True, "transaction": result["transaction"]}
+
+
+@router.delete("/projects/{project_id}/assets/{asset_id}", response_model=TransactionResponse)
+def delete_asset(project_id: str, asset_id: str, request: AuthorRequest,
+                 expected_revision: int | None = Query(default=None, ge=0),
+                 service: EngineService = Depends(engine_service)) -> dict:
+    payload: dict[str, Any] = {"command": "delete_blueprint_asset",
+                              "project_id": project_id, "asset_id": asset_id,
+                              "author": request.author}
+    if expected_revision is not None:
+        payload["expected_revision"] = expected_revision
+    result = service.project_command(payload)
+    return {"ok": True, "transaction": result["transaction"]}
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/restore", response_model=TransactionResponse)
+def restore_asset(project_id: str, asset_id: str, request: AuthorRequest,
+                  service: EngineService = Depends(engine_service)) -> dict:
+    result = service.project_command({"command": "restore_blueprint_asset",
+                                      "project_id": project_id, "asset_id": asset_id,
+                                      "author": request.author})
+    return {"ok": True, "transaction": result["transaction"]}
+
+
+@router.put("/projects/{project_id}/assets/{asset_id}/language", response_model=TransactionResponse)
+def update_language(
+    project_id: str,
+    asset_id: str,
+    request: UpdateBlueprintLanguageRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    result = service.project_command({"command": "update_blueprint_language_contract",
+                                      "project_id": project_id, "asset_id": asset_id,
+                                      **request.model_dump(exclude_none=True)})
+    return {"ok": True, "transaction": result["transaction"]}
+
+
+@router.get("/projects/{project_id}/node-templates", response_model=NodeTemplatesResponse)
+def project_node_templates(project_id: str,
+                           service: EngineService = Depends(engine_service)) -> dict:
+    return service.list_blueprint_node_templates(project_id)
 
 
 @router.post("/projects/{project_id}/transactions", response_model=TransactionResponse)

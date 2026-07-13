@@ -17,6 +17,7 @@ class RunRequest(BaseModel):
     run_id: str | None = Field(default=None, description="Optional stable run id.")
     workflow_name: str = Field(default="", description="Human-readable workflow name.")
     write_report: bool = Field(default=True, description="Generate HTML report from RunSnapshot.")
+    write_trace: bool = Field(default=False, description="Generate a finalized run-owned .ootrace artifact.")
     external_event_mode: str = Field(default="disabled", description="disabled, record, replay, or live_record.")
     external_event_log: str = Field(default="", description="Workspace-relative .ooevents path.")
     checkpoint: str = Field(default="", description="Workspace-relative .oockpt path.")
@@ -83,6 +84,21 @@ class EventsResponse(BaseModel):
     dropped_count: int = Field(description="Events dropped from bounded ring buffers.")
     next_sequence: int = Field(description="Pass this as sequence on the next poll.")
     events: list[dict] = Field(description="Incremental runtime events.")
+
+
+class TraceSummaryResponse(BaseModel):
+    ok: bool = True
+    run_id: str
+    summary: dict = Field(description="Bounded summary of the finalized run-owned Trace artifact.")
+
+
+class TraceEventsResponse(BaseModel):
+    ok: bool = True
+    run_id: str
+    summary: dict
+    events: list[dict]
+    next_sequence: int
+    exhausted: bool
 
 
 class DebugBreakpointModel(BaseModel):

@@ -37,6 +37,8 @@ def _contract_payload(app_control: dict) -> ContractResponse:
         ContractEndpoint(method="POST", path="/sessions/{session_id}/runs", purpose="Start an interactive run."),
         ContractEndpoint(method="GET", path="/runs/{run_id}", purpose="Poll run status."),
         ContractEndpoint(method="GET", path="/runs/{run_id}/events", purpose="Poll incremental run events by sequence."),
+        ContractEndpoint(method="GET", path="/runs/{run_id}/trace/summary", purpose="Read the finalized run-owned Trace summary."),
+        ContractEndpoint(method="GET", path="/runs/{run_id}/trace", purpose="Read a bounded filtered Trace page."),
         ContractEndpoint(method="POST", path="/runs/{run_id}/pause", purpose="Request cooperative pause."),
         ContractEndpoint(method="POST", path="/runs/{run_id}/cancel", purpose="Request cooperative cancellation."),
         ContractEndpoint(method="POST", path="/runs/{run_id}/resume", purpose="Resume from a paused RunSnapshot."),
@@ -45,6 +47,13 @@ def _contract_payload(app_control: dict) -> ContractResponse:
         ContractEndpoint(method="GET", path="/runs/{run_id}/simulation", purpose="Read scheduler progress and event counts."),
         ContractEndpoint(method="GET", path="/runs/{run_id}/snapshot", purpose="Read RunSnapshot JSON content."),
         ContractEndpoint(method="GET", path="/runs/{run_id}/report", purpose="Read generated HTML report content."),
+        ContractEndpoint(method="POST", path="/projects/{project_id}/assets", purpose="Create a durable Blueprint asset."),
+        ContractEndpoint(method="GET", path="/projects/{project_id}/assets/{asset_id}", purpose="Read a durable Blueprint asset."),
+        ContractEndpoint(method="PATCH", path="/projects/{project_id}/assets/{asset_id}", purpose="Rename or move an asset through a transaction."),
+        ContractEndpoint(method="DELETE", path="/projects/{project_id}/assets/{asset_id}", purpose="Move an asset to project trash."),
+        ContractEndpoint(method="POST", path="/projects/{project_id}/assets/{asset_id}/restore", purpose="Restore an asset from project trash."),
+        ContractEndpoint(method="PUT", path="/projects/{project_id}/assets/{asset_id}/language", purpose="Update a typed Blueprint language contract."),
+        ContractEndpoint(method="GET", path="/projects/{project_id}/node-templates", purpose="List project-aware builtin, plugin and language node templates."),
     ]
     return ContractResponse(
         ok=True,
@@ -60,7 +69,7 @@ def _contract_payload(app_control: dict) -> ContractResponse:
             "failed",
             "cancelled",
         ],
-        run_controls=["start", "pause", "cancel", "resume", "status", "events"],
+        run_controls=["start", "pause", "cancel", "resume", "status", "events", "debug", "trace"],
         event_polling="Use GET /runs/{run_id}/events?sequence=N; keep next_sequence for the next poll.",
         error_envelope={
             "ok": False,
@@ -79,7 +88,7 @@ def _contract_payload(app_control: dict) -> ContractResponse:
             "socket_rule": "Fixed values are represented as Builtin.Value.* control nodes; field connections are represented as edge.field_bindings.",
             "revision_rule": "Canonical graph patches supply expected_revision and commit atomically; stale revisions are rejected.",
         },
-        fact_sources=["RunSnapshot", "HTML report generated from RunSnapshot", "events_since for live observation"],
+        fact_sources=["RunSnapshot", "HTML report generated from RunSnapshot", "run-owned .ootrace for bounded diagnostics", "events_since for live observation"],
         app_control_contract_version=app_control.get("app_control_contract_version", ""),
         app_host_commands=app_control.get("app_host_commands", []),
     )
