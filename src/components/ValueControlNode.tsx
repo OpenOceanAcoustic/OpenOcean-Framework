@@ -1,4 +1,5 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
+import type { NodeRuntimeState } from '../studio/runtimeStatus';
 
 export interface ValueControlNodeData {
   label: string;
@@ -6,6 +7,7 @@ export interface ValueControlNodeData {
   manifestNodeId: string;
   valueKind: string;
   value: unknown;
+  runtimeStatus?: NodeRuntimeState;
 }
 
 export function ValueControlNode({ data, selected }: NodeProps) {
@@ -14,7 +16,7 @@ export function ValueControlNode({ data, selected }: NodeProps) {
     <div className={selected ? 'value-control-node selected' : 'value-control-node'}>
       <div className="mini-node-header">
         <strong>{node.label}</strong>
-        <span>{node.valueKind}</span>
+        <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>{node.runtimeStatus ?? node.valueKind}</span>
       </div>
       <div className="value-display">{formatValue(node.value)}</div>
       <Handle

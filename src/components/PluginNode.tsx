@@ -1,5 +1,6 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { LineChart, Plus, Save } from 'lucide-react';
+import type { NodeRuntimeState } from '../studio/runtimeStatus';
 
 export interface PortFieldView {
   id: string;
@@ -33,6 +34,7 @@ export interface PluginNodeData {
   inputs: PortView[];
   outputs: PortView[];
   disabled?: boolean;
+  runtimeStatus?: NodeRuntimeState;
   connectedHandles?: string[];
   onCreateControl?: (nodeId: string, port: PortView, field: PortFieldView) => void;
   onCreateSink?: (nodeId: string, port: PortView, field: PortFieldView, sinkKind: 'save' | 'plot') => void;
@@ -46,7 +48,10 @@ export function PluginNode({ data, selected }: NodeProps) {
   return (
     <div className={selected ? 'plugin-node selected' : 'plugin-node'}>
       <div className="plugin-node-header">
-        <strong>{node.label}</strong>
+        <div className="node-title-line">
+          <strong>{node.label}</strong>
+          <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>{node.runtimeStatus ?? 'idle'}</span>
+        </div>
         <span>{node.pluginId ? `${node.pluginId}@${node.pluginVersion ?? 'unknown'}` : node.nodeId}</span>
       </div>
       <div className="plugin-node-body">
