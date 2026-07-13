@@ -29,9 +29,9 @@ ctest --preset gcc-ubsan --output-on-failure
 | PBE-03 | atomic transaction, stale revision, undo/redo, crash recovery, semantic diff, reference-safe rename | Pending |
 | PBE-04 | event ordering, fixed-step domains, external-event replay, pause/resume/checkpoint, 100-run determinism | Functional implementation and 100-run replay passed; coverage and sanitizer certification pending |
 | PBE-05 | function graph, nested call, interface dispatch, explicit state, scope and recursion rejection | Implementation present; fresh full functional and coverage evidence pending |
-| PBE-06 | breakpoint, node/event stepping, continue, field watch, call stack, process-boundary behavior | Functional regression and 95.5% debug Core lines passed; branch and sanitizer certification blocked by current toolchain |
-| PBE-07 | extend existing static validator with install/health/smoke/fault/resource profiles in an isolated temporary store | Implementing: static/install/health/smoke/resource pass; fault/full and release evidence pending |
-| PBE-08 | Studio asset browser, journal actions, live execution state, trace timeline, watch panel | Pending |
+| PBE-06 | breakpoint, node/event stepping, continue, field watch, call stack, process-boundary behavior | Implementing: controller and primary runtime boundaries exist; frame-safe stepping, event Watch, Snapshot/Trace completeness and product E2E remain open per 2026-07-13 audit |
+| PBE-07 | extend existing static validator with install/health/smoke/fault/resource profiles in an isolated temporary store | Implementing: static/install/health/smoke/resource committed; candidate-declared fault/full is uncommitted and unverified at audit time |
+| PBE-08 | Studio asset browser, journal actions, live execution state, trace timeline, watch panel | Implementing |
 | PBE-09 | full builds, tests, coverage, sanitizers, soak, product bundle and final audit | Pending |
 
 ## Quantitative Budgets
