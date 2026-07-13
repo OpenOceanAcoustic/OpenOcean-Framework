@@ -168,7 +168,10 @@ class EngineService:
         apkg = validate_apkg_path(uploaded_root)
         self.config.uploads_root.mkdir(parents=True, exist_ok=True)
         staged = self.config.uploads_root / f"staged-{uuid.uuid4().hex}.apkg"
-        shutil.copytree(apkg, staged)
+        if apkg.is_file():
+            shutil.copy2(apkg, staged)
+        else:
+            shutil.copytree(apkg, staged)
         return self.install_plugin(str(staged))
 
     def prepare_upload_root(self) -> Path:
@@ -276,6 +279,8 @@ class EngineService:
         record = self.store.create_session(session_id)
         try:
             self._ensure_host_session(record)
+            self._refresh_document_from_host(record)
+            self.store.save_session(record)
         except Exception:
             self.store.delete_session(record.session_id)
             raise
@@ -428,6 +433,63 @@ class EngineService:
         if path:
             payload["path"] = path
         command = self._host_command(payload)
+        return self._save_graph_mutation(record, command)
+
+    def create_node_from_template(
+        self, session_id: str, template_id: str, position_x: float, position_y: float
+    ) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        command = self._host_command({
+            "command": "create_node_from_template",
+            "session_id": self._host_session_id(session_id),
+            "template_id": template_id,
+            "position_x": position_x,
+            "position_y": position_y,
+        })
+        return self._save_graph_mutation(record, command)
+
+    def connect_blueprint_sockets(self, session_id: str, connection: dict[str, Any]) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        command = self._host_command({
+            "command": "connect_blueprint_sockets",
+            "session_id": self._host_session_id(session_id),
+            **connection,
+        })
+        return self._save_graph_mutation(record, command)
+
+    def update_node_field_value(
+        self, session_id: str, node_id: str, pin_id: str, field_path: str, value: Any
+    ) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        command = self._host_command({
+            "command": "update_node_field_value",
+            "session_id": self._host_session_id(session_id),
+            "node_id": node_id,
+            "pin_id": pin_id,
+            "field_path": field_path,
+            "value": value,
+        })
+        return self._save_graph_mutation(record, command)
+
+    def remove_blueprint_connection(self, session_id: str, edge_id: str) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        command = self._host_command({
+            "command": "remove_blueprint_connection",
+            "session_id": self._host_session_id(session_id),
+            "edge_id": edge_id,
+        })
         return self._save_graph_mutation(record, command)
 
     def load_installed_sample(self, session_id: str, plugin_id: str, plugin_version: str, node_id: str) -> SessionRecord:

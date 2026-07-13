@@ -29,6 +29,11 @@ def _safe_upload_relative_path(filename: str) -> Path:
 
 
 def _find_uploaded_apkg_root(upload_root: Path) -> Path:
+    archives = [path for path in upload_root.iterdir() if path.is_file() and path.suffix == ".apkg"]
+    if archives:
+        if len(archives) != 1 or len(list(upload_root.iterdir())) != 1:
+            raise PathGuardError("upload must contain exactly one compressed .apkg archive")
+        return archives[0]
     if (upload_root / "package.json").is_file():
         return upload_root
     candidates = [path.parent for path in upload_root.rglob("package.json")]
@@ -60,10 +65,10 @@ def install_plugin(
 @router.post(
     "/install-upload",
     response_model=PluginInstallResponse,
-    summary="Upload and install a local .apkg directory package",
+    summary="Upload and install a compressed .apkg package",
 )
 async def install_uploaded_plugin(
-    files: list[UploadFile] = File(..., description="Files selected from a local .apkg directory."),
+    files: list[UploadFile] = File(..., description="One compressed .apkg file or a legacy directory package."),
     service: EngineService = Depends(engine_service),
 ) -> dict:
     if not files:
