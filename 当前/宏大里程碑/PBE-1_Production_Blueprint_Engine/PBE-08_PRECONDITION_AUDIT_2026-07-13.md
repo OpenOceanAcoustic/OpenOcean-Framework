@@ -73,3 +73,15 @@ PBE-08 可以继续实现与调试器无关的基础切片，例如作者态/执
 - 任何阶段只有在设计矩阵、自动化证据、覆盖率和配置的 sanitizer 证据完整后，
   才能标记 `Verified`。
 
+## 2026-07-13 修复补记
+
+以上发现保留为审计时点记录。随后完成并复核了以下功能修复：
+
+- PBE-06 Step Over 同时匹配 asset、call-site 和 node 身份。
+- PBE-06 Step Into 在子 CallFrame 的首个可执行节点暂停。
+- Event payload Watch 使用显式 interface/method 身份。
+- Debug Snapshot 写入当前 boundary 和有界 call-stack 摘要。
+- PBE-07 candidate-declared fault fixture 与 `fault/full` profile 已实现并进入全量回归。
+
+这些修复不等于 PBE-06/PBE-07 已 `Verified`。确定性重放、真实产品链 E2E、
+覆盖率以及配置的 sanitizer 证据仍是开放认证项。
