@@ -183,6 +183,33 @@ export function ScratchStudio() {
   }, [dispatch, graphRevision, project, sessionId]);
 
   useEffect(() => {
+    if (!project || !studioState.activeAssetId || studioState.activeAssetId === 'scratch.oob') return;
+    const activeAsset = studioState.openAssets.find((asset) => asset.assetId === studioState.activeAssetId);
+    if (!activeAsset || activeAsset.sessionId === sessionId) return;
+
+    let canceled = false;
+    setSessionId(activeAsset.sessionId);
+    void getBlueprintDocument(activeAsset.sessionId)
+      .then((document) => {
+        if (canceled) return;
+        const converted = graphToReactFlow(document.graph_json, { pluginMetadata });
+        setNodes(converted.nodes);
+        setEdges(converted.edges);
+        setGraphRevision(document.graph_revision);
+        setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+        selectNode(converted.nodes[0]?.id ?? '');
+        appendLog(`asset activated ${activeAsset.name}`);
+      })
+      .catch((error) => {
+        if (!canceled) appendError(error);
+      });
+
+    return () => {
+      canceled = true;
+    };
+  }, [project, sessionId, studioState.activeAssetId, studioState.openAssets]);
+
+  useEffect(() => {
     dispatch({ type: 'service/set-health', health: contractQuery.error ? 'degraded' : contractQuery.data ? 'ready' : 'connecting' });
   }, [contractQuery.data, contractQuery.error, dispatch]);
 
