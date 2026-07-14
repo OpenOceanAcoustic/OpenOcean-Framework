@@ -14,8 +14,8 @@ export function SimulationPanel({
     return (
       <PanelEmptyState
         icon={<TimerReset size={18} />}
-        title="Simulation status unavailable"
-        detail="The current backend does not expose a simulation clock for this run."
+        title="仿真状态不可用"
+        detail="当前后端没有为本次运行提供仿真时钟。"
       />
     );
   }
@@ -23,18 +23,18 @@ export function SimulationPanel({
     return (
       <PanelEmptyState
         icon={<TimerReset size={18} />}
-        title="No simulation clock"
-        detail="Batch workflows remain valid; hybrid scheduler facts appear for simulation runs."
+        title="尚未启用仿真时钟"
+        detail="批处理工作流仍然有效；仿真运行时将显示混合调度事实。"
       />
     );
   }
   return (
     <dl className="simulation-facts">
-      <div><dt>Simulation time</dt><dd>{status.simulationTimeNs} ns</dd></div>
-      <div><dt>Processed</dt><dd>{status.processedEvents}</dd></div>
-      <div><dt>Emitted</dt><dd>{status.emittedEvents}</dd></div>
-      <div><dt>Pending</dt><dd>{status.pendingEvents}</dd></div>
-      <div><dt>Input</dt><dd>{status.inputClosed ? 'closed' : 'open'}</dd></div>
+      <div><dt>仿真时间</dt><dd>{status.simulationTimeNs} ns</dd></div>
+      <div><dt>已处理事件</dt><dd>{status.processedEvents}</dd></div>
+      <div><dt>已发出事件</dt><dd>{status.emittedEvents}</dd></div>
+      <div><dt>待处理事件</dt><dd>{status.pendingEvents}</dd></div>
+      <div><dt>输入</dt><dd>{status.inputClosed ? '已关闭' : '已开启'}</dd></div>
     </dl>
   );
 }

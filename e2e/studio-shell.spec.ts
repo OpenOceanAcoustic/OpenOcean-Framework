@@ -15,13 +15,13 @@ test.beforeEach(async ({ page }) => {
 
 test('renders the fixed Studio regions and debugger controls', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByText('OpenOcean Studio')).toBeVisible();
-  await expect(page.getByRole('main', { name: 'Blueprint workspace' })).toBeVisible();
-  await expect(page.getByRole('complementary', { name: 'Project Explorer' })).toBeVisible();
-  await page.getByRole('button', { name: 'Breakpoints' }).click();
-  await expect(page.getByText('No breakpoints configured')).toBeVisible();
-  await page.getByRole('button', { name: 'Trace' }).click();
-  await expect(page.getByText('No trace events')).toBeVisible();
+  await expect(page.getByText('OpenOcean 蓝图工作台')).toBeVisible();
+  await expect(page.getByRole('main', { name: '蓝图工作区' })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: '项目资源' })).toBeVisible();
+  await page.getByRole('button', { name: '断点' }).click();
+  await expect(page.getByText('尚未配置断点')).toBeVisible();
+  await page.getByRole('button', { name: '运行追踪' }).click();
+  await expect(page.getByText('暂无追踪事件')).toBeVisible();
 });
 
 for (const viewport of [
@@ -38,14 +38,14 @@ for (const viewport of [
     );
     expect(overflow).toBeLessThanOrEqual(1);
     if (viewport.name === 'narrow') {
-      await expect(page.getByRole('complementary', { name: 'Project Explorer' })).toBeHidden();
-      await page.getByRole('button', { name: 'Open project drawer' }).click();
-      const mobileDrawer = page.getByRole('complementary', { name: 'Mobile project drawer' });
+      await expect(page.getByRole('complementary', { name: '项目资源' })).toBeHidden();
+      await page.getByRole('button', { name: '打开项目抽屉' }).click();
+      const mobileDrawer = page.getByRole('complementary', { name: '移动项目抽屉' });
       await expect(mobileDrawer).toBeVisible();
-      await page.getByRole('button', { name: 'Node Library' }).last().click();
-      await expect(mobileDrawer.getByText('Direct local plugin-chain validation.')).toBeVisible();
-      await page.getByRole('button', { name: 'Close workspace drawer' }).last().click();
-      await expect(page.getByRole('complementary', { name: 'Mobile project drawer' })).toBeHidden();
+      await page.getByRole('button', { name: '节点库' }).last().click();
+      await expect(mobileDrawer.getByText('本地蓝图插件链路校验。')).toBeVisible();
+      await page.getByRole('button', { name: '关闭工作区抽屉' }).last().click();
+      await expect(page.getByRole('complementary', { name: '移动项目抽屉' })).toBeHidden();
     }
     await page.screenshot({ path: `test-results/studio-${viewport.name}.png`, fullPage: true });
   });

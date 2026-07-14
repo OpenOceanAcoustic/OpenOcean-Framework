@@ -21,6 +21,7 @@ export function BlueprintCanvas({
   onNodeSelect,
   onNodeDragStop,
   onConnect,
+  onEdgesDelete,
   onTemplateDrop,
 }: {
   nodes: Node[];
@@ -31,10 +32,11 @@ export function BlueprintCanvas({
   onNodeSelect: (nodeId: string) => void;
   onNodeDragStop?: (node: Node) => void;
   onConnect: (connection: Connection) => void;
+  onEdgesDelete?: (edges: Edge[]) => void;
   onTemplateDrop?: (templateId: string, position: { x: number; y: number }) => void;
 }) {
   return (
-    <section className="canvas-region" aria-label="Blueprint canvas">
+    <section className="canvas-region" aria-label="蓝图画布">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -44,6 +46,8 @@ export function BlueprintCanvas({
         onNodeClick={(_, node) => onNodeSelect(node.id)}
         onNodeDragStop={(_, node) => onNodeDragStop?.(node)}
         onConnect={onConnect}
+        onEdgesDelete={onEdgesDelete}
+        deleteKeyCode={['Backspace', 'Delete']}
         onDragOver={(event) => {
           if (event.dataTransfer.types.includes('application/openocean-node-template')) {
             event.preventDefault();

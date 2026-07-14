@@ -36,8 +36,8 @@ describe('ProjectExplorer', () => {
 
     await user.click(screen.getByRole('treeitem', { name: /Main/ }));
     expect(onOpenAsset).toHaveBeenCalledWith(expect.objectContaining({ asset_id: 'asset-1' }));
-    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await user.click(screen.getByRole('button', { name: '创建项目' }));
     expect(onCreateProject).toHaveBeenCalledWith('OpenOceanProject');
-    expect(screen.getByText(/journal 3/)).toBeVisible();
+    expect(screen.getByText(/日志序号 3/)).toBeVisible();
   });
 });

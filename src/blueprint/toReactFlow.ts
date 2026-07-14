@@ -1,5 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
 import type {
+  BlueprintNodeTemplate,
   OpenOceanGraph,
   OpenOceanGraphNode,
   OpenOceanGraphPort,
@@ -13,6 +14,7 @@ import type { ValueControlNodeData } from '../components/ValueControlNode';
 export interface GraphToReactFlowOptions {
   pluginMetadata?: Record<string, PluginInspectResponse>;
   payloadDrafts?: Record<string, Record<string, unknown>>;
+  nodeTemplates?: BlueprintNodeTemplate[];
 }
 
 export function graphToReactFlow(
@@ -46,7 +48,7 @@ export function graphToReactFlow(
     return {
       ...base,
       type: 'pluginNode',
-      data: { ...pluginNodeData(node, options.pluginMetadata), authoringMetadata: node.metadata ?? {} } as unknown as Record<string, unknown>,
+      data: { ...pluginNodeData(node, options.pluginMetadata, options.nodeTemplates), authoringMetadata: node.metadata ?? {} } as unknown as Record<string, unknown>,
     };
   });
 
@@ -57,19 +59,37 @@ export function graphToReactFlow(
     if (!source || !target) return;
     const sourcePin = String(edge.from_pin_id ?? edge.source_pin ?? '');
     const targetPin = String(edge.to_pin_id ?? edge.target_pin ?? '');
-    const fieldBinding = Array.isArray(edge.field_bindings) ? edge.field_bindings[0] as FieldBindingLike : undefined;
-    const sourceField = fieldBinding?.source?.field_path;
-    const targetField = fieldBinding?.target_field;
-    edges.push({
-      id: edge.id || `${source}-${target}-${index}`,
-      source,
-      target,
-      sourceHandle: sourcePin && sourceField ? `${sourcePin}::${sourceField}` : sourcePin || undefined,
-      targetHandle: targetPin && targetField ? `${targetPin}::${targetField}` : targetPin || undefined,
-      label: sourceField && targetField
-        ? `${sourceField} -> ${targetField}`
-        : sourcePin && targetPin ? `${sourcePin} -> ${targetPin}` : undefined,
-      animated: Boolean(edge.field_bindings && edge.field_bindings.length > 0),
+    const backendEdgeId = edge.id || `${source}-${target}-${index}`;
+    const bindings = Array.isArray(edge.field_bindings)
+      ? edge.field_bindings as FieldBindingLike[]
+      : [];
+    if (bindings.length === 0) {
+      edges.push({
+        id: backendEdgeId,
+        source,
+        target,
+        sourceHandle: sourcePin || undefined,
+        targetHandle: targetPin || undefined,
+        label: sourcePin && targetPin ? `${sourcePin} -> ${targetPin}` : undefined,
+        data: { backendEdgeId },
+      });
+      return;
+    }
+    bindings.forEach((fieldBinding, bindingIndex) => {
+      const sourceField = fieldBinding.source?.field_path;
+      const targetField = fieldBinding.target_field;
+      edges.push({
+        id: bindings.length === 1 ? backendEdgeId : `${backendEdgeId}::binding::${bindingIndex}`,
+        source,
+        target,
+        sourceHandle: sourcePin && sourceField ? `${sourcePin}::${sourceField}` : sourcePin || undefined,
+        targetHandle: targetPin && targetField ? `${targetPin}::${targetField}` : targetPin || undefined,
+        label: sourceField && targetField
+          ? `${sourceField} -> ${targetField}`
+          : sourcePin && targetPin ? `${sourcePin} -> ${targetPin}` : undefined,
+        animated: true,
+        data: { backendEdgeId },
+      });
     });
   });
 
@@ -89,13 +109,29 @@ interface FieldBindingLike {
 function pluginNodeData(
   node: OpenOceanGraphNode,
   pluginMetadata?: Record<string, PluginInspectResponse>,
+  nodeTemplates?: BlueprintNodeTemplate[],
 ): PluginNodeData {
   const metadata = node.plugin_id && node.plugin_version
     ? pluginMetadata?.[pluginKey(node.plugin_id, node.plugin_version)]
     : undefined;
   const manifestNode = metadata?.manifest_json.nodes?.find((item) => item.id === node.manifest_node_id);
+  const template = nodeTemplates?.find((item) =>
+    item.plugin_id === node.plugin_id &&
+    item.plugin_version === node.plugin_version &&
+    item.manifest_node_id === node.manifest_node_id);
+  const typeLabel = template?.display_name ?? manifestNode?.display_name ?? node.display_name
+    ?? node.kind ?? node.executor_kind ?? node.id;
+  const instanceAlias = typeof node.metadata?.ui?.instance_alias === 'string'
+    ? node.metadata.ui.instance_alias.trim()
+    : '';
   return {
-    label: node.display_name ?? manifestNode?.display_name ?? node.kind ?? node.executor_kind ?? node.id,
+    label: instanceAlias || typeLabel,
+    typeLabel,
+    instanceAlias,
+    pluginDisplayName: template?.plugin_display_name
+      || metadata?.manifest_json.name
+      || node.plugin_id
+      || 'Unknown plugin',
     nodeId: node.id,
     manifestNodeId: node.manifest_node_id,
     pluginId: node.plugin_id,

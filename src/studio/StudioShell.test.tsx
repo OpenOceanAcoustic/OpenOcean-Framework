@@ -19,11 +19,11 @@ describe('StudioShell', () => {
   it('renders the fixed workspace regions and open asset tabs', () => {
     renderShell();
 
-    expect(screen.getByRole('banner', { name: 'Studio command bar' })).toBeInTheDocument();
-    expect(screen.getByRole('complementary', { name: 'Project Explorer' })).toBeInTheDocument();
-    expect(screen.getByRole('main', { name: 'Blueprint workspace' })).toBeInTheDocument();
-    expect(screen.getByRole('complementary', { name: 'Inspector' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Problems' })).toBeInTheDocument();
+    expect(screen.getByRole('banner', { name: 'Studio 命令栏' })).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: '项目资源' })).toBeInTheDocument();
+    expect(screen.getByRole('main', { name: '蓝图工作区' })).toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: '属性检查器' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: '问题' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Scratch Blueprint' })).toHaveAttribute('aria-selected', 'true');
   });
 
@@ -31,9 +31,9 @@ describe('StudioShell', () => {
     const user = userEvent.setup();
     renderShell();
 
-    await user.click(screen.getByRole('button', { name: 'Node Library' }));
-    await user.click(screen.getByRole('button', { name: 'Watch' }));
-    await user.click(screen.getByRole('button', { name: 'Trace' }));
+    await user.click(screen.getByRole('button', { name: '节点库' }));
+    await user.click(screen.getByRole('button', { name: '监视' }));
+    await user.click(screen.getByRole('button', { name: '运行追踪' }));
 
     expect(screen.getByText('node-library-slot')).toBeVisible();
     expect(screen.getByText('watch-slot')).toBeVisible();
@@ -45,13 +45,13 @@ describe('StudioShell', () => {
     const user = userEvent.setup();
     renderShell();
 
-    await user.click(screen.getByRole('button', { name: 'Collapse bottom panel' }));
+    await user.click(screen.getByRole('button', { name: '折叠底部面板' }));
     expect(screen.queryByText('problems-slot')).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Problems' }).parentElement).toHaveAttribute('data-panel-size', '4.0');
+    expect(screen.getByRole('region', { name: '问题' }).parentElement).toHaveAttribute('data-panel-size', '4.0');
 
-    await user.click(screen.getByRole('button', { name: 'Expand bottom panel' }));
+    await user.click(screen.getByRole('button', { name: '展开底部面板' }));
     expect(screen.getByText('problems-slot')).toBeVisible();
-    expect(screen.getByRole('region', { name: 'Problems' }).parentElement).not.toHaveAttribute('data-panel-size', '4.0');
+    expect(screen.getByRole('region', { name: '问题' }).parentElement).not.toHaveAttribute('data-panel-size', '4.0');
   });
 });
 

@@ -1,7 +1,8 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { NodeRuntimeState } from '../studio/runtimeStatus';
+import { NodeDeleteButton, type NodeDeleteAction } from './NodeDeleteButton';
 
-export interface ValueControlNodeData {
+export interface ValueControlNodeData extends NodeDeleteAction {
   label: string;
   nodeId: string;
   manifestNodeId: string;
@@ -16,7 +17,10 @@ export function ValueControlNode({ data, selected }: NodeProps) {
     <div className={selected ? 'value-control-node selected' : 'value-control-node'}>
       <div className="mini-node-header">
         <strong>{node.label}</strong>
-        <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>{node.runtimeStatus ?? node.valueKind}</span>
+        <div className="node-card-actions">
+          <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>{node.runtimeStatus ?? node.valueKind}</span>
+          <NodeDeleteButton nodeId={node.nodeId} label={node.label} action={node} />
+        </div>
       </div>
       <div className="value-display">{formatValue(node.value)}</div>
       <Handle

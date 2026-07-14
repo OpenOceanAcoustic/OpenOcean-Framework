@@ -1,5 +1,7 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { NodeRuntimeState } from '../studio/runtimeStatus';
+import { fieldLabel, groupLabel, runtimeStateLabel } from '../i18n/zh-CN';
+import { NodeDeleteButton, type NodeDeleteAction } from './NodeDeleteButton';
 
 export interface PortFieldView {
   id: string;
@@ -24,8 +26,11 @@ export interface PortView {
   fields: PortFieldView[];
 }
 
-export interface PluginNodeData {
+export interface PluginNodeData extends NodeDeleteAction {
   label: string;
+  typeLabel?: string;
+  instanceAlias?: string;
+  pluginDisplayName?: string;
   nodeId: string;
   manifestNodeId?: string;
   pluginId?: string;
@@ -49,9 +54,12 @@ export function PluginNode({ data, selected }: NodeProps) {
       <div className="plugin-node-header">
         <div className="node-title-line">
           <strong>{node.label}</strong>
-          <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>{node.runtimeStatus ?? 'idle'}</span>
+          <div className="node-card-actions">
+            <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>{runtimeStateLabel(node.runtimeStatus ?? 'idle')}</span>
+            <NodeDeleteButton nodeId={node.nodeId} label={node.label} action={node} />
+          </div>
         </div>
-        <span>{node.pluginId ? `${node.pluginId}@${node.pluginVersion ?? 'unknown'}` : node.nodeId}</span>
+        <span>{node.instanceAlias ? `${node.typeLabel ?? node.nodeId} · ` : ''}{node.pluginDisplayName ?? node.pluginId ?? node.nodeId}{node.pluginId ? ` · ${node.pluginId}@${node.pluginVersion ?? 'unknown'}` : ''}</span>
       </div>
       <div className="plugin-node-body">
         <PortColumn direction="input" node={node} ports={inputs} />
@@ -73,9 +81,9 @@ function PortColumn({
 }) {
   return (
     <div className={`port-column ${direction}`}>
-      <div className="port-column-title">{direction === 'input' ? 'Inputs' : 'Outputs'}</div>
+      <div className="port-column-title">{direction === 'input' ? '输入' : '输出'}</div>
       {ports.length === 0 ? (
-        <div className="port-empty">none</div>
+        <div className="port-empty">无</div>
       ) : (
         ports.map((port, index) => (
           <div className="port-row" key={port.id}>
@@ -115,7 +123,7 @@ function FieldGroups({
     <div className="field-groups">
       {groups.map(([group, fields]) => (
         <details className="field-group" key={group} open={startOpen || fields.some((field) => field.visibility === 'primary')}>
-          <summary>{group}</summary>
+          <summary>{groupLabel(group)}</summary>
           <div className="field-rows">
             {fields.map((field) => (
               <div
@@ -130,10 +138,13 @@ function FieldGroups({
                     id={`${port.id}::${field.id}`}
                   />
                 ) : null}
-                <span title={field.description || field.id}>{field.label}</span>
+                <span title={field.description || field.id}>{fieldLabel(field.id) === field.id ? field.label : fieldLabel(field.id)}</span>
                 <code>{field.type}{field.unit ? ` ${field.unit}` : ''}</code>
                 {direction === 'input' && !(node.connectedHandles?.includes(`${port.id}::${field.id}`) ?? false) ? (
                   <FieldEditor node={node} port={port} field={field} />
+                ) : null}
+                {direction === 'input' && (node.connectedHandles?.includes(`${port.id}::${field.id}`) ?? false) ? (
+                  <span className="field-upstream">由上游提供</span>
                 ) : null}
               </div>
             ))}
@@ -148,8 +159,10 @@ function FieldEditor({ node, port, field }: { node: PluginNodeData; port: PortVi
   const current = pathValue(node.payload ?? {}, field.id) ?? defaultFieldValue(field);
   const commit = (value: unknown) => node.onFieldValueChange?.(node.nodeId, port.id, field, value);
   if (field.enumValues?.length) {
-    return <select className="node-field-editor nodrag" value={String(current ?? '')} disabled={node.disabled}
+    return <select className="node-field-editor nodrag" aria-label={field.id}
+      value={String(current ?? '')} disabled={node.disabled}
       onChange={(event) => commit(event.target.value)}>
+      <option value="" disabled={field.required}>{field.required ? '请选择…' : '未设置'}</option>
       {field.enumValues.map((value) => <option value={value} key={value}>{value}</option>)}
     </select>;
   }

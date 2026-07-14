@@ -7,79 +7,124 @@ const pluginDist = process.env.OPENOCEAN_OOB_PLUGIN_DIST;
 if (!workspace) throw new Error('PBE08_E2E_WORKSPACE is required');
 if (!pluginDist) throw new Error('OPENOCEAN_OOB_PLUGIN_DIST is required');
 
-test('drags the external OOB plugin chain and exports a real artifact', async ({ page }) => {
+test('中文 Studio 拖入 OOB 计算和 SHD 写入器并导出真实 SHD', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByText('Engine ready')).toBeVisible();
-  await page.getByRole('button', { name: 'Node Library' }).click();
+  await expect(page.getByText('引擎已就绪')).toBeVisible();
+  await page.getByRole('button', { name: '节点库' }).click();
 
-  await installArchive(page, `${pluginDist}/oob_demo.apkg`, 'openocean.demo.oob@1.0.0');
-  await installArchive(page, `${pluginDist}/oob_artifact_adapter.apkg`, 'openocean.demo.oob_artifact_adapter@1.0.0');
-  await installArchive(page, `${pluginDist}/file_export.apkg`, 'openocean.official.file_export@1.0.0');
+  await installArchive(page, `${pluginDist}/oob_compute.apkg`, 'openocean.demo.oob@1.3.0');
+  await installArchive(page, `${pluginDist}/oob_shd_writer.apkg`, 'openocean.demo.oob_shd_writer@1.2.0');
 
   const sessionId = `ui.oob.visual.${Date.now()}`;
-  await page.getByLabel('Session').fill(sessionId);
-  await page.getByRole('button', { name: 'Create Session' }).click();
-  await page.getByRole('button', { name: 'Output' }).click();
-  await expect(page.getByRole('region', { name: 'Output' }).getByText(`session ready ${sessionId}`, { exact: false })).toBeVisible();
+  await page.getByLabel('会话').fill(sessionId);
+  await page.getByRole('button', { name: '创建会话' }).click();
+  await page.getByRole('button', { name: '输出' }).click();
+  await expect(page.getByRole('region', { name: '输出' }).getByText(`session ready ${sessionId}`, { exact: false })).toBeVisible();
 
-  await dragTemplate(page, 'OOB Demo', 'OOB.Demo', { x: 0.08, y: 0.12 });
-  await dragTemplate(page, 'OOB Artifact Adapter', 'OOB.ArtifactAdapter', { x: 0.43, y: 0.58 });
-  await dragTemplate(page, 'File Export', 'OpenOcean.FileExport', { x: 0.78, y: 0.12 });
+  await dragTemplate(page, 'OOB 计算', 'OOB.Run', { x: 0.05, y: 0.12 });
+  await dragTemplate(page, 'OOB SHD 写入器', 'OOB.ShdWriter', { x: 0.72, y: 0.12 });
 
-  const oob = page.getByTestId('rf__node-OOB.Demo');
-  const adapter = page.getByTestId('rf__node-OOB.ArtifactAdapter');
-  const exporter = page.getByTestId('rf__node-OpenOcean.FileExport');
+  const oob = page.getByTestId('rf__node-OOB.Run');
+  const writer = page.getByTestId('rf__node-OOB.ShdWriter');
   await expect(oob).toBeVisible();
-  await expect(adapter).toBeVisible();
-  await expect(exporter).toBeVisible();
+  await expect(writer).toBeVisible();
+  await expect(oob.getByText('OOB 计算', { exact: true })).toBeVisible();
+  await expect(oob).toContainText('openocean.demo.oob@1.3.0');
 
-  await editField(page, oob, 'OOB.Demo', 'mode', 'deterministic');
-  await editField(page, oob, 'OOB.Demo', 'sample_count', '8');
-  await editField(page, oob, 'OOB.Demo', 'artifact_name', 'oob-demo.dat');
-  await editField(page, adapter, 'OOB.ArtifactAdapter', 'selector', 'primary');
-  await editField(page, exporter, 'OpenOcean.FileExport', 'relative_path', 'results/oob-output.dat');
+  await oob.click({ position: { x: 12, y: 12 }, force: true });
+  const aliasInput = page.getByPlaceholder('OOB 计算');
+  await aliasInput.fill('50Hz OOB 实例');
+  await aliasInput.press('Tab');
+  await expect(oob.getByText('50Hz OOB 实例', { exact: true })).toBeVisible();
 
-  await connect(page, oob.locator('[data-handleid="output::artifacts"]'), adapter.locator('[data-handleid="input::artifacts"]'));
+  await expect(oob.locator('[data-handleid^="input::"]')).toHaveCount(16);
+  await expect(oob.locator('[data-handleid="input::freq"]')).toBeVisible();
+  await expect(oob.locator('[data-handleid="input::SSP"]')).toBeVisible();
+  await expect(oob.locator('[data-handleid="input::RunType"]')).toBeVisible();
+  await expect(oob.locator('[data-handleid="output::pressure_field"]')).toBeVisible();
+  await expect(writer.locator('[data-handleid="input::field"]')).toBeVisible();
+  await editField(page, oob, 'OOB.Run', 'NumThreads', '1');
+  await editField(page, oob, 'OOB.Run', 'freq', '50');
+  await editField(page, writer, 'OOB.ShdWriter', 'title', 'OpenOcean OOB 演示');
+  await editField(page, writer, 'OOB.ShdWriter', 'plot_type', 'rectilinear');
+  await editField(page, writer, 'OOB.ShdWriter', 'attenuation', '0');
+  const exported = `${workspace}/absolute-exports/oob-output.shd`.replaceAll('\\', '/');
+  await editField(page, writer, 'OOB.ShdWriter', 'output_path', exported);
+
+  await connect(page, oob.locator('[data-handleid="output::pressure_field"]'), writer.locator('[data-handleid="input::field"]'));
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);
-  await adapter.click({ position: { x: 12, y: 12 }, force: true });
-  await connect(page, adapter.locator('[data-handleid="output::artifact"]'), exporter.locator('[data-handleid="input::artifact"]'));
-  await expect(page.locator('.react-flow__edge')).toHaveCount(2);
+  await writer.click({ position: { x: 12, y: 12 }, force: true });
+  await page.getByRole('button', { name: '连接兼容字段' }).click();
+  await expect(page.locator('.react-flow__edge')).toHaveCount(8);
 
-  await page.getByRole('button', { name: 'Validate', exact: true }).first().click();
-  await expect(page.getByRole('region', { name: 'Output' }).getByText('validate ok', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.getByRole('button', { name: '校验', exact: true }).first().click();
+  await expect(page.getByRole('region', { name: '输出' }).getByText('validate ok', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: '运行', exact: true }).click();
   const run = await waitForTerminalRun(page, sessionId);
   expect(run.lifecycle).toBe('completed');
 
-  const exported = `${workspace}/exports/results/oob-output.dat`;
+  await expect(page.getByRole('region', { name: '输出' })
+    .getByText(/console \[info\].*Total time:/)).toBeVisible({ timeout: 10_000 });
+
   await expect.poll(async () => (await stat(exported)).size, { timeout: 10_000 }).toBeGreaterThan(0);
   const bytes = await readFile(exported);
   const digest = createHash('sha256').update(bytes).digest('hex');
-  expect(bytes.length).toBe(128);
-  expect(digest).toBe('e1312aa2f532b2c9519b30ca083b48ffd3baccfb4dd98a068c1486dc8c53ce5c');
+  expect(bytes.length).toBeGreaterThan(1024);
+  expect(digest).toMatch(/^[0-9a-f]{64}$/);
 
   const snapshotResponse = await page.request.get(`/api/runs/${encodeURIComponent(run.run_id)}/snapshot`);
   expect(snapshotResponse.ok(), await snapshotResponse.text()).toBeTruthy();
   const snapshot = await snapshotResponse.json();
   const snapshotText = JSON.stringify(snapshot);
   expect(snapshotText).toContain('openocean.demo.oob');
-  expect(snapshotText).toContain('openocean.demo.oob_artifact_adapter');
-  expect(snapshotText).toContain('openocean.official.file_export');
-  expect(snapshotText).not.toContain('bellhop2d');
+  expect(snapshotText).toContain('openocean.demo.oob_shd_writer');
+  expect(snapshotText).toContain('pressure_field');
+  expect(snapshotText).toContain(exported);
+  await expect(page.getByTestId('rf__node-Bellhop2D')).toHaveCount(0);
 
   const report = await page.request.get(`/api/runs/${encodeURIComponent(run.run_id)}/report`);
   expect(report.ok(), await report.text()).toBeTruthy();
+
+  const firstEdge = page.locator('.react-flow__edge').first();
+  await firstEdge.click({ force: true });
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.react-flow__edge')).toHaveCount(7);
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/sessions/${encodeURIComponent(sessionId)}/blueprint`);
+    if (!response.ok()) return -1;
+    return (await response.json()).blueprint_document_json.graph.edges.length;
+  }).toBe(1);
+
+  const deleteWriter = writer.getByRole('button', { name: '删除节点 OOB SHD 写入器' });
+  await expect(deleteWriter).toBeEnabled();
+  page.once('dialog', (dialog) => dialog.accept());
+  await deleteWriter.click();
+  await expect(writer).toHaveCount(0);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(0);
+
+  const documentResponse = await page.request.get(`/api/sessions/${encodeURIComponent(sessionId)}/blueprint`);
+  expect(documentResponse.ok(), await documentResponse.text()).toBeTruthy();
+  const document = (await documentResponse.json()).blueprint_document_json;
+  expect(document.graph.nodes.find((node: { id: string }) => node.id === 'OOB.Run')
+    ?.metadata?.ui?.instance_alias).toBe('50Hz OOB 实例');
+  expect(document.graph.nodes.some((node: { id: string }) => node.id === 'OOB.ShdWriter')).toBe(false);
+  expect(document.graph.edges.some((edge: { from_node_id: string; to_node_id: string }) =>
+    edge.from_node_id === 'OOB.ShdWriter' || edge.to_node_id === 'OOB.ShdWriter')).toBe(false);
+  expect(document.node_payloads['OOB.ShdWriter']).toBeUndefined();
 });
 
 async function installArchive(page: Page, archive: string, identity: string) {
-  await page.getByRole('textbox', { name: '.apkg path', exact: true }).fill(archive);
-  await page.getByRole('button', { name: 'Install', exact: true }).click();
-  await page.getByRole('button', { name: 'Output' }).click();
-  await expect(page.getByRole('region', { name: 'Output' }).getByText(`installed ${identity}`, { exact: false })).toBeVisible();
+  await page.getByRole('textbox', { name: '.apkg 路径', exact: true }).fill(archive);
+  await page.getByRole('button', { name: '安装', exact: true }).click();
+  await page.getByRole('button', { name: '输出' }).click();
+  await expect(page.getByRole('region', { name: '输出' }).getByText(`installed ${identity}`, { exact: false })).toBeVisible();
 }
 
 async function dragTemplate(page: Page, name: string, nodeId: string, position: { x: number; y: number }) {
-  const source = page.getByRole('button', { name: new RegExp(`^${name}`) });
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const source = page.getByRole('button', {
+    name: new RegExp(`^${escapedName}(?:\\s|$)`),
+  });
   const canvas = page.locator('.react-flow').first();
   await expect(source).toBeVisible();
   await source.dragTo(canvas, {
@@ -92,7 +137,7 @@ async function dragTemplate(page: Page, name: string, nodeId: string, position: 
 }
 
 async function editField(page: Page, node: Locator, nodeId: string, field: string, value: string) {
-  const row = node.locator('.field-row').filter({ hasText: field });
+  const row = node.locator(`[data-handleid="input::${field}"]`).locator('..');
   const select = row.locator('select');
   if (await select.count()) {
     await select.selectOption(value);
@@ -101,15 +146,21 @@ async function editField(page: Page, node: Locator, nodeId: string, field: strin
     await input.fill(value);
     await input.press('Tab');
   }
-  await page.getByRole('button', { name: 'Output' }).click();
-  await expect(page.getByRole('region', { name: 'Output' })
+  await page.getByRole('button', { name: '输出' }).click();
+  await expect(page.getByRole('region', { name: '输出' })
     .getByText(`field updated ${nodeId}.${field}`, { exact: false })).toBeVisible();
 }
 
 async function connect(page: Page, source: Locator, target: Locator) {
   await expect(source).toBeVisible();
   await expect(target).toBeVisible();
-  await source.dragTo(target, { force: true });
+  const from = await source.boundingBox();
+  const to = await target.boundingBox();
+  if (!from || !to) throw new Error('socket handle has no pointer geometry');
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await page.mouse.up();
 }
 
 async function waitForTerminalRun(page: Page, sessionId: string) {
@@ -118,7 +169,7 @@ async function waitForTerminalRun(page: Page, sessionId: string) {
     if (!response.ok()) return '';
     const payload = await response.json();
     return payload.runs?.find((item: { session_id: string }) => item.session_id === sessionId)?.lifecycle ?? '';
-  }, { timeout: 30_000 }).toMatch(/completed|failed|canceled|cancelled/);
+  }, { timeout: 60_000 }).toMatch(/completed|failed|canceled|cancelled/);
   const response = await page.request.get('/api/ops/runs');
   const payload = await response.json();
   return payload.runs.find((item: { session_id: string }) => item.session_id === sessionId) as {

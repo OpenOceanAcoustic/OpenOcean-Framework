@@ -7,7 +7,7 @@ import { PanelEmptyState } from './PanelEmptyState';
 
 export function ProblemsPanel({ problems }: { problems: StudioProblem[] }) {
   if (problems.length === 0) {
-    return <PanelEmptyState icon={<CircleCheck size={18} />} title="No problems" detail="Compiler and runtime diagnostics will appear here." />;
+    return <PanelEmptyState icon={<CircleCheck size={18} />} title="暂无问题" detail="编译器和运行时诊断将显示在此处。" />;
   }
   return <div className="problems-list">{problems.map((problem) => <div className={`problem-row ${problem.severity}`} key={problem.id}><strong>{problem.severity}</strong><span>{problem.message}</span><code>{problem.source ?? 'studio'}</code></div>)}</div>;
 }
@@ -31,11 +31,11 @@ export function OutputPanel({
     <div className="studio-output-panel">
       <div className="studio-output-toolbar">
         <div className="segmented compact">
-          <button type="button" className={mode === 'log' ? 'active' : ''} onClick={() => onModeChange('log')}>Log</button>
-          <button type="button" className={mode === 'snapshot' ? 'active' : ''} onClick={() => onModeChange('snapshot')} disabled={!snapshot}>Snapshot</button>
-          <button type="button" className={mode === 'report' ? 'active' : ''} onClick={() => onModeChange('report')} disabled={!report}>Report</button>
+          <button type="button" className={mode === 'log' ? 'active' : ''} onClick={() => onModeChange('log')}>控制台</button>
+          <button type="button" className={mode === 'snapshot' ? 'active' : ''} onClick={() => onModeChange('snapshot')} disabled={!snapshot}>运行快照</button>
+          <button type="button" className={mode === 'report' ? 'active' : ''} onClick={() => onModeChange('report')} disabled={!report}>报告</button>
         </div>
-        {resultSummary ? <span>{resultSummary.outcome} / {resultSummary.outputs.length} outputs</span> : <span>No materialized result</span>}
+        {resultSummary ? <span>{resultSummary.outcome} / {resultSummary.outputs.length} 个输出</span> : <span>尚无已物化结果</span>}
       </div>
       <pre className="studio-output-content"><TerminalSquare size={13} /> {artifactPreview(mode, snapshot, report, operationLog)}</pre>
     </div>
@@ -44,7 +44,7 @@ export function OutputPanel({
 
 export function HistoryPanel({ transactions }: { transactions: ProjectHistoryResponse['transactions'] }) {
   if (transactions.length === 0) {
-    return <PanelEmptyState icon={<FileClock size={18} />} title="No project history" detail="Open a project and commit an asset transaction to populate durable history." />;
+    return <PanelEmptyState icon={<FileClock size={18} />} title="暂无项目历史" detail="打开项目并提交资产事务后，此处将显示持久历史。" />;
   }
   return <div className="studio-panel-list">{[...transactions].reverse().map((transaction) => (
     <div className="studio-list-row" key={transaction.transaction_id}>
