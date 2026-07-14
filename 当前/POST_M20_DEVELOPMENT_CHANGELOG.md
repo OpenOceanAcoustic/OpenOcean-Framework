@@ -1,5 +1,11 @@
 # Post-M20 Development Changelog
 
+## 2026-07-13 - APKG Driven Node Cards v1
+
+- 固化 `.apkg -> NodeTemplate Catalog -> Studio Generic NodeCard` 展示链路。
+- 插件类型名称由包内事实决定，BlueprintDocument 只保存可选实例别名。
+- 状态：Implementing。
+
 - 2026-07-12: PBE-06 Blueprint Debugger v1 implemented with Engine-owned
   run-scoped sessions, safe node/event/callable boundaries, stepping, bounded
   watches, call stacks and AppHost/FastAPI controls. Certification pending.
@@ -147,3 +153,90 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
 - Full repository regression passed: CTest 100/100, Python 24 passed with 1
   intentional skip, UI production build passed, and real Chromium E2E 2/2.
 - Status: functionally verified; release certification remains a separate gate.
+
+# 2026-07-13 - Unified Interface Bind and Official Builder v1
+
+- Added `openocean.plugin_package_spec.v1` as the shared SDK/Builder fact source.
+- Added SDK `openocean_add_plugin()` automatic descriptor export and official packaging.
+- Migrated the external OOB demo plugins away from a custom package builder.
+- Added canonical node roles, explicit Adapter contracts and backend Adapter recommendations.
+- Added the controlled Generic CLI packaging/runtime path and Builder frontend contract.
+- Status: functionally verified. CTest 101/101, Python 25 passed with 1 intentional
+  skip, UI tests 17/17, production build, and real Chromium E2E 2/2 passed.
+
+# 2026-07-13 - Real OOB Interface Bind and SHD Closure v1
+
+- Superseded as the target architecture by the independent Compute -> SHD
+  Writer closure below; retained as historical evidence only.
+- Replaced the fake OOB `.dat` fixture in the product demo with the real OOB process worker.
+- Generated 16 OOB input sockets and 3 output sockets directly from `interface_bind` metadata.
+- Routed the real `.shd` through Framework-owned shared memory, an explicit OOB Adapter, and File Export.
+- Added bounded worker console diagnostics to RunContext, Snapshot, FastAPI and Studio Output.
+- Added File Export path, bytes and SHA-256 to node provenance.
+- Verified CTest 101/101, Python 25 passed/1 skipped, UI 19/19, production build, and real Chromium OOB E2E 1/1.
+- Status: Functionally Verified; physical-result and release certification remain separate gates.
+
+# 2026-07-13 - OOB Complex Field to SHD Writer Closure v1
+
+- Corrected the demo boundary: OOB Compute must return a Framework-owned
+  complex-field artifact and typed metadata, not call its private SHD exporter.
+- Defined an independent process-level OOB SHD Writer `.apkg` as the owner of
+  SHD serialization and controlled output paths.
+- Raw OOB pointers remain process-private; cross-process data uses a complex64
+  SharedArtifact descriptor plus Stable ABI metadata.
+- Verified the installed-package AppHost chain, 4,092,088-byte SHD output,
+  Snapshot/Report/Trace, CTest 101/101, OOB tests 3/3, Python 25 passed with 1
+  intentional skip, UI tests 19/19, production build, APKG static validation,
+  and real Chromium drag/run/export E2E 1/1.
+- Status: Functionally Verified. Native `process_worker.v3` PayloadEnvelope
+  input/output remains pending; the audited runtime protocol is v2.
+
+# 2026-07-13 - OOB Compute to SHD Writer Chinese Studio Closure v2
+
+- Supersedes the v1 field-ownership contract while retaining v1 as historical
+  evidence.
+- Compute exposes only complex fields and algorithm-produced axes/labels.
+- SHD Writer owns title, plot type, attenuation, output path, overwrite policy,
+  dimension derivation and SHD serialization.
+- Chinese becomes the default visible Studio language; stable contract IDs and
+  diagnostic codes remain untranslated.
+- Verified OOB Compute `1.3.0` and OOB SHD Writer `1.1.0` through the Chinese
+  Studio drag/connect/configure/run/export workflow.
+- Status: Functionally Verified. Framework 101/101, OOB 3/3, Python 25 passed
+  with 1 intentional skip, UI 20/20, production build and real Chromium E2E
+  1/1 passed. Native process_worker.v3 remains a separate protocol slice.
+
+# 2026-07-13 - APKG-Driven Node Cards v1
+
+- Made installed APKG manifest/interface/editor metadata the authoritative source for package names, node type names, roles, sockets and field controls.
+- Preserved an optional per-instance alias in BlueprintDocument node UI metadata while keeping package/type/version/IDs visible for audit.
+- Removed OOB-specific package ID, version, path and product copy from the generic Studio startup path.
+- Changed the node library to group every declared APKG node role dynamically and refresh templates immediately after install/upload.
+- Status: Functionally Verified. C++ Engine 2/2, Python 26 passed with 1 intentional skip, UI 26/26, production build and real Chromium OOB E2E 1/1 passed.
+# 2026-07-14 - OOB SHD Absolute Output Path v1
+
+- Replaced the OOB SHD Writer demo field `relative_path` with APKG-defined
+  `output_path` in plugin version `1.2.0`.
+- Kept the capability in the domain output plugin rather than Framework Core.
+- Added local-drive, system-directory, device-path, UNC, reparse-point,
+  extension and overwrite safety gates.
+- Studio continues to generate the field editor from installed APKG metadata.
+- Fixed required-enum controls that visually selected their first item without
+  persisting it; missing values now display `请选择…`, and Console diagnostics
+  include the exact pin and field path.
+# 2026-07-14 - v0.0.1 Release Candidate Closure
+
+- Froze further PBE expansion until the real OOB plugin chain is release-ready.
+- Approved breaking pre-release cleanup: process_worker.v3-only product path,
+  atomic plugin replace/uninstall, Studio preflight, clean SDK/APKG certification
+  and a relocatable release directory.
+- Historical v1/v2 product compatibility and fake demo paths are scheduled for
+  deletion rather than indefinite preservation.
+- Product worker resolution is v3-only; plugin replace/uninstall, Studio
+  preflight, multi-field socket-edge rendering, clean external SDK/APKG
+  certification, relocatable staging and real Chromium OOB -> SHD all passed.
+- Verification: CTest 101/101, Python 28 passed/1 skipped, UI 32/32, UI build,
+  OOB external tests 3/3 and real Chromium 1/1.
+- Status: Functionally Verified; LCOV, sanitizer, MSVC matrix and 1h/8h soak
+  remain explicitly uncertified. See
+  [closure report](后M20开发日志/2026-07-14_v0.0.1_Release_Candidate_Closure_Report.md).
