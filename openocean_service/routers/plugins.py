@@ -7,8 +7,11 @@ from fastapi import APIRouter, Depends, File, UploadFile
 
 from openocean_service.models.plugins import (
     InstallPluginRequest,
+    BuildPluginRequest,
+    BuildPluginResponse,
     PluginInspectResponse,
     PluginInstallResponse,
+    PluginRemovalResponse,
     PluginListResponse,
 )
 from openocean_service.services.dependencies import engine_service
@@ -59,7 +62,28 @@ def install_plugin(
     request: InstallPluginRequest,
     service: EngineService = Depends(engine_service),
 ) -> dict:
-    return service.install_plugin(request.apkg_path)
+    return service.install_plugin(request.apkg_path, request.mode)
+
+
+@router.delete(
+    "/{plugin_id}/{plugin_version}",
+    response_model=PluginRemovalResponse,
+    summary="Atomically uninstall an installed plugin package",
+)
+def uninstall_plugin(
+    plugin_id: str,
+    plugin_version: str,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.uninstall_plugin(plugin_id, plugin_version)
+
+
+@router.post("/build", response_model=BuildPluginResponse, summary="Build an .apkg through the official canonical builder")
+def build_plugin(
+    request: BuildPluginRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.build_plugin_package(request.package_name, request.package_spec)
 
 
 @router.post(

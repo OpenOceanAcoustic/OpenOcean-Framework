@@ -29,6 +29,7 @@ def service_config(tmp_path: Path, repo_root: Path) -> ServiceConfig:
         workspace_root=tmp_path / "workspace",
         plugin_store_root=tmp_path / "store",
         app_host_path=repo_root / "bin" / "gcc-debug" / "core" / "openocean_app_host.exe",
+        plugin_builder_path=repo_root / "bin" / "gcc-debug" / "builder" / "openocean_plugin_builder.exe",
         command_timeout_seconds=30.0,
     )
 
@@ -46,7 +47,7 @@ def client(service_config: ServiceConfig) -> TestClient:
 @pytest.fixture
 def built_tools(repo_root: Path) -> dict[str, Path]:
     tools = {
-        "builder": repo_root / "bin" / "builder" / "openocean_plugin_builder.exe",
+        "builder": repo_root / "bin" / "gcc-debug" / "builder" / "openocean_plugin_builder.exe",
         "app_host": repo_root / "bin" / "gcc-debug" / "core" / "openocean_app_host.exe",
         "bellhop_worker": Path(
             os.getenv(
@@ -64,7 +65,7 @@ def built_tools(repo_root: Path) -> dict[str, Path]:
 @pytest.fixture
 def core_chain_tools(repo_root: Path) -> dict[str, Path]:
     tools = {
-        "builder": repo_root / "bin" / "builder" / "openocean_plugin_builder.exe",
+        "builder": repo_root / "bin" / "gcc-debug" / "builder" / "openocean_plugin_builder.exe",
         "app_host": repo_root / "bin" / "gcc-debug" / "core" / "openocean_app_host.exe",
         "mock_worker": repo_root / "build" / "gcc-debug" / "cpp" / "oo_process_pool_mock_worker.exe",
     }
@@ -77,10 +78,12 @@ def core_chain_tools(repo_root: Path) -> dict[str, Path]:
 @pytest.fixture
 def bellhop_apkg(tmp_path: Path, built_tools: dict[str, Path]) -> Path:
     apkg = tmp_path / "bellhop.apkg"
+    fixture_environment = os.environ.copy()
+    fixture_environment["OPENOCEAN_ENABLE_TEST_FIXTURES"] = "1"
     subprocess.run(
         [
             str(built_tools["builder"]),
-            "bellhop",
+            "test-bellhop-fixture",
             "--output",
             str(apkg),
             "--worker",
@@ -88,6 +91,7 @@ def bellhop_apkg(tmp_path: Path, built_tools: dict[str, Path]) -> Path:
         ],
         check=True,
         capture_output=True,
+        env=fixture_environment,
     )
     assert apkg.is_dir()
     yield apkg

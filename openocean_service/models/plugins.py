@@ -1,12 +1,27 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 
 class InstallPluginRequest(BaseModel):
     apkg_path: str = Field(description="Absolute or service-accepted path to a compressed .apkg file or legacy directory package.")
+    mode: Literal["reject", "replace"] = Field(
+        default="reject",
+        description="Reject an existing id/version or atomically replace it.",
+    )
+
+
+class BuildPluginRequest(BaseModel):
+    package_name: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,80}$")
+    package_spec: dict[str, Any] = Field(description="Canonical openocean.plugin_package_spec.v1 JSON.")
+
+
+class BuildPluginResponse(BaseModel):
+    ok: bool
+    package_path: str
+    builder_stdout: str = ""
 
 
 class PluginEntry(BaseModel):
@@ -31,6 +46,14 @@ class PluginInstallResponse(BaseModel):
     abi_version: str = Field(default="", description="Plugin ABI version.")
     install_root: str = Field(default="", description="Install root.")
     generation: int = Field(default=0, description="Registry generation after install.")
+
+
+class PluginRemovalResponse(BaseModel):
+    ok: bool = Field(description="True when the package was atomically removed.")
+    plugin_id: str
+    plugin_version: str
+    former_install_root: str = ""
+    generation: int = Field(description="Registry generation after removal.")
 
 
 class PluginInterfaceResponse(BaseModel):

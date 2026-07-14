@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from openocean_service.models.graphs import (
     BlueprintDocumentResponse,
     GraphMutationResponse,
+    ConnectCompatibleFieldsRequest,
     CreateNodeFromTemplateRequest,
     ConnectSocketsRequest,
     UpdateNodeFieldRequest,
@@ -118,6 +119,17 @@ def connect_sockets(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.connect_blueprint_sockets(session_id, request.model_dump())
+
+
+@router.post("/connections/compatible", response_model=GraphMutationResponse, summary="Atomically connect compatible same-name fields")
+def connect_compatible_fields(
+    session_id: str,
+    request: ConnectCompatibleFieldsRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.connect_compatible_fields(
+        session_id, request.source_node_id, request.target_node_id
+    )
 
 
 @router.put("/nodes/{node_id}/fields", response_model=GraphMutationResponse, summary="Set an unconnected plugin input field")

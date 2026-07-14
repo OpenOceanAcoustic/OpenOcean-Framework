@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from openocean_service.adapters.app_host import AppHostError
 from openocean_service.config import ServiceConfig, load_config
@@ -41,24 +42,37 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
     app.state.engine_service = service
     app.state.service_logger = logger
 
-    app.include_router(contract.router)
-    app.include_router(blueprint.router)
-    app.include_router(health.router)
-    app.include_router(ops.router)
-    app.include_router(plugins.router)
-    app.include_router(projects.router)
-    app.include_router(sessions.router)
-    app.include_router(graphs.router)
-    app.include_router(graphs.document_router)
-    app.include_router(runs.router)
-    app.include_router(reports.router)
+    api_routers = (
+        contract.router,
+        blueprint.router,
+        health.router,
+        ops.router,
+        plugins.router,
+        projects.router,
+        sessions.router,
+        graphs.router,
+        graphs.document_router,
+        runs.router,
+        reports.router,
+    )
+    for router in api_routers:
+        app.include_router(router)
+    if config.ui_dist_root is not None:
+        if not config.ui_dist_root.is_dir() or not (config.ui_dist_root / "index.html").is_file():
+            raise ValueError("configured Studio distribution is missing index.html")
+        for router in api_routers:
+            app.include_router(router, prefix="/api", include_in_schema=False)
 
     @app.exception_handler(AppHostError)
     async def app_host_error_handler(_: Request, exc: AppHostError) -> JSONResponse:
         code = str(exc.status.get("code", ""))
         field_path = str(exc.status.get("field_path", ""))
         message = str(exc.status.get("message", "")).lower()
-        if code == "InvalidArgument" and (
+        if code == "PluginVersionMismatch":
+            http_status = 409
+        elif code == "PluginNotFound":
+            http_status = 404
+        elif code == "InvalidArgument" and (
             "revision" in field_path or "sequence" in field_path or "conflict" in message
         ):
             http_status = 409
@@ -144,6 +158,9 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
                 ),
             },
         )
+
+    if config.ui_dist_root is not None:
+        app.mount("/", StaticFiles(directory=config.ui_dist_root, html=True), name="studio")
 
     return app
 

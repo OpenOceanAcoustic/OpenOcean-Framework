@@ -80,6 +80,12 @@ class BlueprintSocketDescriptor(BaseModel):
     schema_id: str = Field(description="Payload schema id.")
     type_id: str = Field(description="Pin or payload type id.")
     value_type: str = Field(description="Field value type from plugin schema.")
+    unit: str = Field(default="", description="Declared physical or logical unit, when present.")
+    shape: list[int] = Field(default_factory=list, description="Declared whole-field shape.")
+    semantic_tags: list[str] = Field(
+        default_factory=list,
+        description="Semantic compatibility tags required for direct socket connections.",
+    )
     required: bool = Field(default=False, description="True when the field must be provided.")
     widget: str = Field(default="", description="Recommended UI widget.")
     enum_values: list[str] = Field(default_factory=list, description="Allowed enum values.")
@@ -95,10 +101,18 @@ class BlueprintNodeTemplate(BaseModel):
     node_template_id: str = Field(description="Stable backend template id.")
     manifest_node_id: str = Field(description="Manifest node kind.")
     display_name: str = Field(description="Human-readable node template name.")
+    plugin_display_name: str = Field(default="", description="Package display name from the installed APKG manifest.")
     plugin_id: str = Field(description="Owning plugin id.")
     plugin_version: str = Field(description="Owning plugin version.")
     abi_version: str = Field(description="ABI version recorded by the package.")
     category: str = Field(default="algorithm", description="algorithm, adapter, output, language, or compatibility.")
+    node_role: str = Field(default="algorithm", description="Canonical package role: algorithm, adapter, source, sink, or visualization.")
+    adapter_source_schema_id: str = ""
+    adapter_target_schema_id: str = ""
+    adapter_lossless: bool = False
+    adapter_deterministic: bool = True
+    adapter_stateful: bool = False
+    adapter_streaming: bool = False
     language_node_kind: str = Field(default="", description="Blueprint language node kind, when applicable.")
     target_asset_id: str = Field(default="", description="Target function or interface AssetId, when applicable.")
     interface_method_id: str = Field(default="", description="Target interface method, when applicable.")
@@ -109,6 +123,26 @@ class NodeTemplatesResponse(BaseModel):
     ok: bool = Field(default=True, description="True when templates were listed.")
     template_count: int = Field(description="Number of returned node templates.")
     templates: list[BlueprintNodeTemplate] = Field(description="Installed plugin and builtin node templates.")
+
+
+class AdapterRecommendation(BaseModel):
+    node_template_id: str
+    plugin_id: str
+    plugin_version: str
+    manifest_node_id: str
+    display_name: str
+    source_schema_id: str
+    target_schema_id: str
+    lossless: bool = False
+    deterministic: bool = True
+    stateful: bool = False
+    streaming: bool = False
+
+
+class AdapterRecommendationsResponse(BaseModel):
+    ok: bool = True
+    recommendation_count: int
+    recommendations: list[AdapterRecommendation]
 
 
 class SocketControlRequest(BaseModel):
@@ -139,7 +173,7 @@ class SocketSinkRequest(BaseModel):
                 "source_pin_id": "output",
                 "source_field": "artifacts",
                 "sink_kind": "save_artifact",
-                "path": "results/oob-output.dat",
+                "path": "D:/OpenOcean/exports/oob-output.shd",
             }
         }
     )
@@ -148,7 +182,10 @@ class SocketSinkRequest(BaseModel):
     source_pin_id: str = Field(description="Source output pin id.")
     source_field: str = Field(description="Source field path, e.g. artifacts.")
     sink_kind: str = Field(description="save_json, save_artifact, or plot_preview.")
-    path: str | None = Field(default=None, description="Optional safe relative artifact path.")
+    path: str | None = Field(
+        default=None,
+        description="Optional output path. Domain output plugins define and validate their own path contract.",
+    )
 
 
 class GraphMutationResponse(BaseModel):
@@ -157,6 +194,7 @@ class GraphMutationResponse(BaseModel):
     graph_revision: int = Field(description="New graph revision.")
     created_node_id: str = Field(description="Node id created by the backend.")
     created_edge_id: str = Field(description="Edge id created by the backend.")
+    affected_binding_count: int = Field(default=0, description="Number of field bindings created or changed atomically.")
     graph_json: dict[str, Any] | str = Field(description="Updated Blueprint Graph JSON.")
 
 
@@ -173,6 +211,11 @@ class ConnectSocketsRequest(BaseModel):
     target_node_id: str
     target_pin_id: str
     target_field: str
+
+
+class ConnectCompatibleFieldsRequest(BaseModel):
+    source_node_id: str
+    target_node_id: str
 
 
 class UpdateNodeFieldRequest(BaseModel):
