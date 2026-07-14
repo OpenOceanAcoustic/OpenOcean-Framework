@@ -24,6 +24,12 @@
 
 namespace openocean::plugin {
 
+#define OPENOCEAN_DETAIL_JOIN_IMPL(lhs, rhs) lhs##rhs
+#define OPENOCEAN_DETAIL_JOIN(lhs, rhs) OPENOCEAN_DETAIL_JOIN_IMPL(lhs, rhs)
+#define OPENOCEAN_PLUGIN_BINDING(name)                                             \
+    ::openocean::plugin::PluginPackageSpec                                         \
+        OPENOCEAN_DETAIL_JOIN(openocean_plugin_binding_, name)()
+
 inline constexpr std::string_view kArithmeticExamplePluginId =
     "openocean.example.arithmetic";
 inline constexpr std::string_view kArithmeticExamplePluginVersion = "0.14.5";
@@ -87,6 +93,7 @@ enum class SdkExecutorKind {
 enum class GeneratedFileKind {
     kUnknown = 0,
     kPackageMetadata,
+    kPackageSpec,
     kManifestJson,
     kSchemaJson,
     kInterfaceJson,
@@ -103,6 +110,57 @@ enum class GeneratedFileKind {
     kLicense,
     kDigestJson,
 };
+
+enum class PluginNodeRole : std::uint8_t {
+    kUnknown = 0,
+    kAlgorithm,
+    kAdapter,
+    kSource,
+    kSink,
+    kVisualization,
+};
+
+enum class PackageExecutionKind : std::uint8_t {
+    kUnknown = 0,
+    kNativeWorker,
+    kGenericCli,
+};
+
+struct AdapterContract {
+    std::string source_schema_id;
+    std::string target_schema_id;
+    bool lossless = false;
+    bool deterministic = true;
+    bool stateful = false;
+    bool streaming = false;
+};
+
+struct PackageNodeContract {
+    std::string node_id;
+    PluginNodeRole role = PluginNodeRole::kUnknown;
+    std::optional<AdapterContract> adapter;
+};
+
+struct GenericCliMapping {
+    std::vector<std::string> argv_template;
+    bool stdin_json = false;
+    bool stdout_json = false;
+    std::string input_artifact_field;
+    std::string output_file_field;
+    std::string wrapper_script;
+};
+
+struct PackageExecutionSpec {
+    PackageExecutionKind kind = PackageExecutionKind::kUnknown;
+    std::string entrypoint;
+    std::filesystem::path source_executable;
+    GenericCliMapping cli;
+    std::uint64_t timeout_ms = 30000;
+    std::size_t max_stdout_bytes = 1024U * 1024U;
+    std::size_t max_stderr_bytes = 256U * 1024U;
+};
+
+struct PluginPackageSpec;
 
 [[nodiscard]] std::string_view to_string(GeneratedFileKind kind) noexcept;
 
@@ -226,9 +284,14 @@ struct ApkgPackage {
     [[nodiscard]] bool ok() const noexcept { return validation.ok(); }
 };
 
+enum class PluginInstallMode {
+    kRejectExisting = 0,
+    kReplaceExisting,
+};
+
 struct PluginInstallOptions {
     std::filesystem::path plugin_store_root;
-    bool reject_existing = true;
+    PluginInstallMode mode = PluginInstallMode::kRejectExisting;
     HotReloadManager* hot_reload = nullptr;
 };
 
@@ -236,6 +299,13 @@ struct InstalledPluginPackage {
     std::filesystem::path install_root;
     PluginManifest manifest;
     std::string package_digest;
+    std::uint64_t generation = 0;
+};
+
+struct RemovedPluginPackage {
+    std::string plugin_id;
+    std::string plugin_version;
+    std::filesystem::path former_install_root;
     std::uint64_t generation = 0;
 };
 
@@ -571,9 +641,18 @@ public:
     InterfaceBindBuilder& license_text(std::string value);
     InterfaceBindBuilder& certification_fault_fixture(
         CertificationFaultFixture fixture);
+    InterfaceBindBuilder& node_role(std::string node_id, PluginNodeRole role);
+    InterfaceBindBuilder& adapter_contract(std::string node_id,
+                                           AdapterContract contract);
+    InterfaceBindBuilder& native_worker(std::filesystem::path source_executable,
+                                        std::string package_entrypoint = {});
+    InterfaceBindBuilder& generic_cli(std::filesystem::path source_executable,
+                                     GenericCliMapping mapping,
+                                     std::string package_entrypoint = {});
 
     [[nodiscard]] EditorPluginSpec build_spec() const;
     [[nodiscard]] PluginSdkPackage build_package() const;
+    [[nodiscard]] PluginPackageSpec build_package_spec() const;
 
 private:
     EditorPluginSpec spec_;
@@ -583,6 +662,8 @@ private:
     SdkLogOptions sdk_log_;
     std::string license_text_;
     std::optional<CertificationFaultFixture> certification_fault_fixture_;
+    std::vector<PackageNodeContract> package_nodes_;
+    PackageExecutionSpec package_execution_;
 };
 
 struct PluginSdkPackage {
@@ -592,6 +673,7 @@ struct PluginSdkPackage {
     SdkLogOptions sdk_log;
     std::optional<CertificationFaultFixture> certification_fault_fixture;
     std::string license_text;
+    std::string package_spec_json;
 
     [[nodiscard]] bool ok() const noexcept {
         return export_result.ok() && stubs.ok();
@@ -600,6 +682,29 @@ struct PluginSdkPackage {
         return export_result.manifest;
     }
 };
+
+inline constexpr std::string_view kPluginPackageSpecFormat =
+    "openocean.plugin_package_spec.v1";
+
+[[nodiscard]] std::string_view to_string(PluginNodeRole role) noexcept;
+[[nodiscard]] PluginNodeRole plugin_node_role_from_string(std::string_view text) noexcept;
+[[nodiscard]] std::string_view to_string(PackageExecutionKind kind) noexcept;
+[[nodiscard]] PackageExecutionKind package_execution_kind_from_string(
+    std::string_view text) noexcept;
+
+struct PluginPackageSpec {
+    std::string format = std::string(kPluginPackageSpecFormat);
+    PluginSdkPackage plugin;
+    std::vector<PackageNodeContract> nodes;
+    PackageExecutionSpec execution;
+};
+
+[[nodiscard]] contracts::ContractValidationResult validate_plugin_package_spec(
+    const PluginPackageSpec& spec);
+[[nodiscard]] nlohmann::ordered_json plugin_package_spec_to_json(
+    const PluginPackageSpec& spec);
+[[nodiscard]] Result<PluginPackageSpec> plugin_package_spec_from_json(
+    std::string_view text);
 
 [[nodiscard]] contracts::ContractValidationResult validate_stub_package(
     const PluginStubPackage& package);
@@ -645,6 +750,10 @@ struct PluginSdkPackage {
     const std::filesystem::path& package_root);
 [[nodiscard]] Result<InstalledPluginPackage> install_apkg_package(
     const std::filesystem::path& package_root,
+    const PluginInstallOptions& options);
+[[nodiscard]] Result<RemovedPluginPackage> uninstall_apkg_package(
+    std::string_view plugin_id,
+    std::string_view plugin_version,
     const PluginInstallOptions& options);
 
 [[nodiscard]] PluginSdkPackage build_arithmetic_example_plugin_package();

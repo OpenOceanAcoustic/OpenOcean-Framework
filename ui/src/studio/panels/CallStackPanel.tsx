@@ -8,8 +8,8 @@ export function CallStackPanel({ frames }: { frames: StudioCallFrame[] }) {
     return (
       <PanelEmptyState
         icon={<ListTree size={18} />}
-        title="No paused call stack"
-        detail="Frames appear when a debug session pauses at a callable boundary."
+        title="当前没有暂停的调用栈"
+        detail="调试会话在可调用边界暂停后，调用帧将显示在此处。"
       />
     );
   }

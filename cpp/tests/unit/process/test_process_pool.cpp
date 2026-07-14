@@ -414,6 +414,29 @@ TEST_CASE("Process pool returns structured lease timeout at worker limit", "[uni
     REQUIRE(pool.stats().peak_active_leases == 1);
 }
 
+TEST_CASE("Process pool uses a bounded worker directory identity for long keys",
+          "[unit][process][path]") {
+    require_worker_available();
+    TempRoot root;
+    auto key = make_key();
+    key.cache_identity = std::string(300, 'c');
+    auto spec = make_spec(root.path);
+    spec.cache_identity = key.cache_identity;
+    ProcessPoolPolicy policy;
+    policy.max_workers = 1;
+    ProcessPoolManager pool(policy);
+    auto lease = pool.acquire(key, spec);
+    REQUIRE(lease.ok());
+    std::vector<std::filesystem::path> children;
+    for (const auto& entry : std::filesystem::directory_iterator(root.path)) {
+        if (entry.is_directory()) children.push_back(entry.path().filename());
+    }
+    REQUIRE(children.size() == 1U);
+    REQUIRE(children.front().string().size() <= 24U);
+    lease.value() = WorkerLease{};
+    pool.shutdown();
+}
+
 TEST_CASE("Process pool applies declared worker environment", "[unit][process][environment]") {
     require_worker_available();
     TempRoot root;

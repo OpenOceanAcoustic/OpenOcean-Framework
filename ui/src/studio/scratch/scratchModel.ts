@@ -1,6 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
 
-import type { FileContentResponse, OpenOceanGraphNode, PluginInspectResponse } from '../../api/client';
+import type { FileContentResponse, OpenOceanGraphNode, PluginInspectResponse, RunResponse } from '../../api/client';
 import { sanitizeId } from '../../blueprint/schemaInterpreter';
 import type { PluginNodeData, PortFieldView } from '../../components/PluginNode';
 import type { SinkNodeData } from '../../components/SinkNode';
@@ -18,6 +18,27 @@ export function shortPath(path?: string) {
   if (!path) return 'none';
   const normalized = path.replaceAll('\\', '/');
   return normalized.split('/').slice(-3).join('/');
+}
+
+export function runConsoleMessages(run?: RunResponse): string[] {
+  if (!run || !isRecord(run.result)) return [];
+  const nested = isRecord(run.result.result) ? run.result.result : run.result;
+  const diagnostics = Array.isArray(nested.diagnostics) ? nested.diagnostics : [];
+  const messages: string[] = [];
+  for (const value of diagnostics) {
+    if (messages.length >= 64 || !isRecord(value)) break;
+    const message = stringValue(value.message);
+    if (!message) continue;
+    const severity = stringValue(value.severity) ?? 'info';
+    const nodeId = stringValue(value.node_id);
+    const pinId = stringValue(value.pin_id);
+    const fieldPath = stringValue(value.field_path);
+    messages.push(
+      `[${severity}]${nodeId ? ` [${nodeId}]` : ''}${pinId ? ` [${pinId}]` : ''}`
+      + `${fieldPath ? ` [${fieldPath}]` : ''} ${message.slice(0, 4096)}`,
+    );
+  }
+  return messages;
 }
 
 export function pluginNodeFromInspect(inspected: PluginInspectResponse): OpenOceanGraphNode {
@@ -74,6 +95,7 @@ export function enrichNodeData(
   disabled: boolean,
   runtimeStates: NodeRuntimeStateMap,
   onFieldValueChange: (nodeId: string, pinId: string, field: PortFieldView, value: unknown) => void,
+  onDelete: (nodeId: string) => void,
 ): Node {
   const runtimeStatus = runtimeStates[node.id] ?? 'idle';
   const className = [typeof node.className === 'string' ? node.className : '', `runtime-node-${runtimeStatus}`]
@@ -84,19 +106,19 @@ export function enrichNodeData(
     return {
       ...node,
       className,
-      data: { ...data, disabled, runtimeStatus, payload, connectedHandles: [...connectedHandles], onFieldValueChange } as unknown as Record<string, unknown>,
+      data: { ...data, disabled, deleteDisabled: disabled, runtimeStatus, payload, connectedHandles: [...connectedHandles], onFieldValueChange, onDelete } as unknown as Record<string, unknown>,
     };
   }
   if (node.type === 'valueControlNode') {
     const data = node.data as unknown as ValueControlNodeData;
-    return { ...node, className, data: { ...data, value: payload.value, runtimeStatus } as unknown as Record<string, unknown> };
+    return { ...node, className, data: { ...data, value: payload.value, runtimeStatus, deleteDisabled: disabled, onDelete } as unknown as Record<string, unknown> };
   }
   if (node.type === 'sinkNode') {
     const data = node.data as unknown as SinkNodeData;
     return {
       ...node,
       className,
-      data: { ...data, path: typeof payload.path === 'string' ? payload.path : data.path, runtimeStatus } as unknown as Record<string, unknown>,
+      data: { ...data, path: typeof payload.path === 'string' ? payload.path : data.path, runtimeStatus, deleteDisabled: disabled, onDelete } as unknown as Record<string, unknown>,
     };
   }
   return { ...node, className };
@@ -119,7 +141,7 @@ export function artifactPreview(
 ) {
   if (mode === 'snapshot') return snapshot?.content.slice(0, 4000) ?? 'Snapshot is not loaded yet.';
   if (mode === 'report') return report?.content.slice(0, 4000) ?? 'Report is not loaded yet.';
-  return operationLog.join('\n') || 'Run the OOB sample to inspect output facts.';
+  return operationLog.join('\n') || '运行已安装插件蓝图后可在此查看输出事实。';
 }
 
 export function toTraceEvents(events: Array<Record<string, unknown>>): StudioTraceEvent[] {

@@ -1,7 +1,11 @@
 #include "openocean/plugin/sdk.hpp"
 
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -10,7 +14,7 @@ void print_usage(std::ostream& out) {
     out << "Usage:\n"
         << "  openocean_plugin_builder arithmetic --output <package.apkg>\n"
         << "  openocean_plugin_builder core-chain --output <package.apkg> --worker <oo_process_pool_mock_worker>\n"
-        << "  openocean_plugin_builder bellhop --output <package.apkg> --worker <OpenOceanBellhopWorker>\n"
+        << "  openocean_plugin_builder build --spec <package-spec.json> --output <archive.apkg>\n"
         << "  openocean_plugin_builder pack <package-directory.apkg> --output <archive.apkg>\n"
         << "  openocean_plugin_builder inspect <package.apkg>\n";
 }
@@ -22,6 +26,13 @@ std::filesystem::path value_after(int argc,
         if (argv[i] == flag) return std::filesystem::path(argv[i + 1]);
     }
     return {};
+}
+
+void print_status(const openocean::Status& status) {
+    std::cerr << status.message();
+    if (!status.field_path().empty()) std::cerr << " [" << status.field_path() << "]";
+    if (!status.suggestion().empty()) std::cerr << "\n" << status.suggestion();
+    std::cerr << "\n";
 }
 
 }  // namespace
@@ -36,6 +47,91 @@ int main(int argc, const char* const* argv) {
     }
 
     const std::string command = argv[1];
+    if (command == "build") {
+        const auto spec_path = value_after(argc, argv, "--spec");
+        const auto output = value_after(argc, argv, "--output");
+        if (spec_path.empty() || output.empty()) {
+            std::cerr << "build requires --spec <package-spec.json> and --output <archive.apkg>\n";
+            return 2;
+        }
+        std::ifstream input(spec_path, std::ios::binary);
+        if (!input) {
+            std::cerr << "cannot read package spec: " << spec_path.string() << "\n";
+            return 1;
+        }
+        std::ostringstream buffer;
+        buffer << input.rdbuf();
+        auto parsed = plugin_package_spec_from_json(buffer.str());
+        if (parsed.is_error()) {
+            std::cerr << parsed.status().message() << "\n";
+            return 1;
+        }
+        auto spec = std::move(parsed).value();
+        if (!std::filesystem::is_regular_file(spec.execution.source_executable)) {
+            std::cerr << "package spec source executable does not exist\n";
+            return 1;
+        }
+        const auto sdk_kind = spec.execution.kind == PackageExecutionKind::kNativeWorker
+                                  ? SdkExecutorKind::kProcessWorker
+                                  : SdkExecutorKind::kCommandExecutable;
+        auto package = build_sdk_package_from_spec(
+            spec.plugin.spec,
+            sdk_kind,
+            spec.execution.source_executable.string(),
+            spec.execution.kind == PackageExecutionKind::kNativeWorker,
+            spec.plugin.sdk_log);
+        if (spec.execution.kind == PackageExecutionKind::kGenericCli) {
+            for (auto& descriptor : package.stubs.descriptors) {
+                if (descriptor.target != PluginStubTarget::kCommandExecutable) continue;
+                auto body = nlohmann::ordered_json::parse(descriptor.body_json, nullptr, false);
+                if (!body.is_object()) {
+                    std::cerr << "generated command descriptor is invalid\n";
+                    return 1;
+                }
+                body["executable"] = spec.execution.entrypoint;
+                body["arguments"] = spec.execution.cli.argv_template;
+                body["timeout_ms"] = spec.execution.timeout_ms;
+                body["max_stdout_bytes"] = spec.execution.max_stdout_bytes;
+                body["max_stderr_bytes"] = spec.execution.max_stderr_bytes;
+                body["staging"]["input_via_stdin"] = spec.execution.cli.stdin_json;
+                body["staging"]["output_from_stdout"] = spec.execution.cli.stdout_json;
+                body["staging"]["require_json_input"] = true;
+                body["staging"]["require_json_output"] = spec.execution.cli.stdout_json;
+                body["staging"]["output_file"] = spec.execution.cli.output_file_field.empty()
+                    ? "output.json" : spec.execution.cli.output_file_field;
+                descriptor.body_json = body.dump();
+            }
+        }
+        package.license_text = spec.plugin.license_text;
+        package.certification_fault_fixture = spec.plugin.certification_fault_fixture;
+        spec.execution.source_executable.clear();
+        package.package_spec_json = plugin_package_spec_to_json(spec).dump();
+
+        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto directory = std::filesystem::temp_directory_path() /
+            ("openocean-apkg-build-" + std::to_string(nonce) + ".apkg");
+        std::error_code ec;
+        if (std::filesystem::exists(directory, ec) ||
+            std::filesystem::exists(output, ec)) {
+            std::cerr << "build output or staging directory already exists\n";
+            return 1;
+        }
+        auto built = build_apkg_package(package, directory);
+        if (built.is_error()) {
+            std::filesystem::remove_all(directory, ec);
+            print_status(built.status());
+            return 1;
+        }
+        auto packed = pack_apkg_archive(directory, output);
+        std::filesystem::remove_all(directory, ec);
+        if (packed.is_error()) {
+            std::cerr << packed.status().message() << "\n";
+            return 1;
+        }
+        std::cout << "built " << output.string()
+                  << " digest=" << packed.value().package_digest << "\n";
+        return 0;
+    }
     if (command == "pack") {
         if (argc < 3) {
             std::cerr << "missing <package-directory.apkg>\n";
@@ -72,7 +168,11 @@ int main(int argc, const char* const* argv) {
         return 0;
     }
 
-    if (command == "bellhop") {
+    // Historical rich-schema fixture. It is intentionally unavailable in the
+    // product CLI unless the test harness opts in explicitly.
+    if (command == "test-bellhop-fixture" &&
+        std::getenv("OPENOCEAN_ENABLE_TEST_FIXTURES") != nullptr &&
+        std::string_view(std::getenv("OPENOCEAN_ENABLE_TEST_FIXTURES")) == "1") {
         const auto output = value_after(argc, argv, "--output");
         const auto worker = value_after(argc, argv, "--worker");
         if (output.empty()) {

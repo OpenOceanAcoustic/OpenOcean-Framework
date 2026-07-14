@@ -691,6 +691,9 @@ bool parse_interactive_args(int argc,
         {"schema_id", socket.schema_id},
         {"type_id", socket.type_id},
         {"value_type", socket.value_type},
+        {"unit", socket.unit},
+        {"shape", socket.shape},
+        {"semantic_tags", socket.semantic_tags},
         {"required", socket.required},
         {"widget", socket.widget},
         {"enum_values", socket.enum_values},
@@ -712,10 +715,18 @@ bool parse_interactive_args(int argc,
         {"node_template_id", templ.node_template_id},
         {"manifest_node_id", templ.manifest_node_id},
         {"display_name", templ.display_name},
+        {"plugin_display_name", templ.plugin_display_name},
         {"plugin_id", templ.plugin_id},
         {"plugin_version", templ.plugin_version},
         {"abi_version", templ.abi_version},
         {"category", templ.category},
+        {"node_role", templ.node_role},
+        {"adapter_source_schema_id", templ.adapter_source_schema_id},
+        {"adapter_target_schema_id", templ.adapter_target_schema_id},
+        {"adapter_lossless", templ.adapter_lossless},
+        {"adapter_deterministic", templ.adapter_deterministic},
+        {"adapter_stateful", templ.adapter_stateful},
+        {"adapter_streaming", templ.adapter_streaming},
         {"language_node_kind", templ.language_node_kind},
         {"target_asset_id", templ.target_asset_id},
         {"interface_method_id", templ.interface_method_id},
@@ -723,11 +734,27 @@ bool parse_interactive_args(int argc,
     };
 }
 
+[[nodiscard]] Json adapter_recommendation_json(
+    const openocean::app::AdapterRecommendation& item) {
+    return Json{{"node_template_id", item.node_template_id},
+                {"plugin_id", item.plugin_id},
+                {"plugin_version", item.plugin_version},
+                {"manifest_node_id", item.manifest_node_id},
+                {"display_name", item.display_name},
+                {"source_schema_id", item.source_schema_id},
+                {"target_schema_id", item.target_schema_id},
+                {"lossless", item.lossless},
+                {"deterministic", item.deterministic},
+                {"stateful", item.stateful},
+                {"streaming", item.streaming}};
+}
+
 [[nodiscard]] Json graph_mutation_json(const openocean::app::GraphMutationResult& result) {
     return Json{
         {"session", session_json(result.session)},
         {"created_node_id", result.created_node_id},
         {"created_edge_id", result.created_edge_id},
+        {"affected_binding_count", result.affected_binding_count},
         {"graph_json", result.graph_json},
     };
 }
@@ -1326,7 +1353,20 @@ parse_blueprint_transaction(const Json& command) {
     if (name == "install_plugin") {
         const auto apkg = resolve_path(workspace_root, command, "apkg");
         if (apkg.empty()) return command_failure(name, command_field_missing(name, "apkg"));
-        auto installed = engine.install_plugin(apkg);
+        const auto mode_text = command.value("mode", std::string{"reject"});
+        openocean::plugin::PluginInstallMode mode;
+        if (mode_text == "reject") {
+            mode = openocean::plugin::PluginInstallMode::kRejectExisting;
+        } else if (mode_text == "replace") {
+            mode = openocean::plugin::PluginInstallMode::kReplaceExisting;
+        } else {
+            return command_failure(name, host_status(
+                openocean::ErrorCode::kInvalidArgument,
+                "plugin install mode is invalid",
+                "mode",
+                "Use reject or replace."));
+        }
+        auto installed = engine.install_plugin(apkg, mode);
         if (installed.is_error()) return command_failure(name, installed.status());
         auto out = command_success(name);
         out["plugin_id"] = installed.value().manifest.plugin_id;
@@ -1334,6 +1374,25 @@ parse_blueprint_transaction(const Json& command) {
         out["abi_version"] = installed.value().manifest.abi_version;
         out["install_root"] = installed.value().install_root.string();
         out["generation"] = installed.value().generation;
+        return out;
+    }
+
+    if (name == "uninstall_plugin") {
+        const auto plugin_id = command.value("plugin_id", std::string{});
+        const auto plugin_version = command.value("plugin_version", std::string{});
+        if (plugin_id.empty()) {
+            return command_failure(name, command_field_missing(name, "plugin_id"));
+        }
+        if (plugin_version.empty()) {
+            return command_failure(name, command_field_missing(name, "plugin_version"));
+        }
+        auto removed = engine.uninstall_plugin(plugin_id, plugin_version);
+        if (removed.is_error()) return command_failure(name, removed.status());
+        auto out = command_success(name);
+        out["plugin_id"] = removed.value().plugin_id;
+        out["plugin_version"] = removed.value().plugin_version;
+        out["former_install_root"] = removed.value().former_install_root.string();
+        out["generation"] = removed.value().generation;
         return out;
     }
 
@@ -1574,6 +1633,22 @@ parse_blueprint_transaction(const Json& command) {
         return out;
     }
 
+    if (name == "recommend_adapters") {
+        auto recommendations = engine.recommend_adapters(
+            command.value("source_schema_id", std::string{}),
+            command.value("target_schema_id", std::string{}));
+        if (recommendations.is_error()) {
+            return command_failure(name, recommendations.status());
+        }
+        auto out = command_success(name);
+        out["recommendations"] = Json::array();
+        for (const auto& item : recommendations.value()) {
+            out["recommendations"].push_back(adapter_recommendation_json(item));
+        }
+        out["recommendation_count"] = recommendations.value().size();
+        return out;
+    }
+
     if (name == "create_node_from_template") {
         openocean::app::CreateNodeFromTemplateRequest request;
         request.session_id = command.value("session_id", std::string{});
@@ -1597,6 +1672,18 @@ parse_blueprint_transaction(const Json& command) {
         request.target_pin_id = command.value("target_pin_id", std::string{});
         request.target_field = command.value("target_field", std::string{});
         auto mutation = engine.connect_blueprint_sockets(request);
+        if (mutation.is_error()) return command_failure(name, mutation.status());
+        auto out = command_success(name);
+        out["mutation"] = graph_mutation_json(mutation.value());
+        return out;
+    }
+
+    if (name == "connect_compatible_fields") {
+        openocean::app::ConnectCompatibleFieldsRequest request;
+        request.session_id = command.value("session_id", std::string{});
+        request.source_node_id = command.value("source_node_id", std::string{});
+        request.target_node_id = command.value("target_node_id", std::string{});
+        auto mutation = engine.connect_compatible_fields(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
         auto out = command_success(name);
         out["mutation"] = graph_mutation_json(mutation.value());

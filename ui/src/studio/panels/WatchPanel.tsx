@@ -12,8 +12,8 @@ export function WatchPanel({ watches, selectedNodeId, editable, onAdd, onRemove 
 }) {
   if (watches.length === 0) {
     return (
-      <div><PanelEmptyState icon={<Eye size={18} />} title="No watches configured" detail="Add the selected node input while a debug run is created or paused." />
-        <button type="button" disabled={!editable || !selectedNodeId} onClick={onAdd}>Watch selected input</button>
+      <div><PanelEmptyState icon={<Eye size={18} />} title="尚未配置监视项" detail="调试运行已创建或暂停时，可添加选中节点的输入。" />
+        <button type="button" disabled={!editable || !selectedNodeId} onClick={onAdd}>监视选中节点的输入</button>
       </div>
     );
   }
@@ -30,7 +30,7 @@ export function WatchPanel({ watches, selectedNodeId, editable, onAdd, onRemove 
           <button type="button" aria-label={`Remove ${watch.id}`} onClick={() => onRemove(watch.id)} disabled={!editable}>×</button>
         </div>
       ))}
-      <button type="button" disabled={!editable || !selectedNodeId} onClick={onAdd}>Watch selected input</button>
+      <button type="button" disabled={!editable || !selectedNodeId} onClick={onAdd}>监视选中节点的输入</button>
     </div>
   );
 }

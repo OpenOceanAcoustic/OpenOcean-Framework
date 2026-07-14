@@ -729,7 +729,7 @@ nlohmann::ordered_json apkg_validation_report_to_json(const ApkgValidationReport
                           {"duration_us", item.duration_us}, {"detail", item.detail},
                           {"status", status_json(item.status)}});
     }
-    return {{"format", report.format}, {"format_version", report.format_version},
+    Json result = {{"format", report.format}, {"format_version", report.format_version},
             {"ok", report.ok()}, {"profile", std::string(to_string(report.profile))},
             {"package_root", report.package_root.generic_string()},
             {"isolation_root", report.isolation_root.generic_string()},
@@ -747,5 +747,9 @@ nlohmann::ordered_json apkg_validation_report_to_json(const ApkgValidationReport
                          {"succeeded", report.cleanup.succeeded},
                          {"detail", report.cleanup.detail}}},
             {"status", status_json(report.status)}};
+    // Worker and operating-system diagnostics are untrusted byte streams. The
+    // certification report must remain serializable even when they contain an
+    // invalid UTF-8 sequence; nlohmann's replacement handler emits U+FFFD.
+    return Json::parse(result.dump(-1, ' ', false, Json::error_handler_t::replace));
 }
 }  // namespace openocean::plugin

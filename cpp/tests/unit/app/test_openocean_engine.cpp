@@ -390,7 +390,7 @@ TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through 
     auto resolved = engine.resolve_plugin_runtime("openocean.acoustic.bellhop2d");
     REQUIRE(resolved.ok());
     REQUIRE(resolved.value().spec.pool_key.plugin_id == "openocean.acoustic.bellhop2d");
-    REQUIRE(resolved.value().spec.pool_key.protocol_version == "openocean.process_worker.v2");
+    REQUIRE(resolved.value().spec.pool_key.protocol_version == "openocean.process_worker.v3");
 
     auto graph = plugin::load_installed_sample_graph(temp.path / "plugin_store",
                                                      "openocean.acoustic.bellhop2d");
@@ -438,7 +438,7 @@ TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through 
     REQUIRE(snapshot.value().nodes.front().plugin_id == "openocean.acoustic.bellhop2d");
     const auto attrs = snapshot.value().nodes.front().attributes;
     REQUIRE(attrs.at("process.worker.plugin_id") == "openocean.acoustic.bellhop2d");
-    REQUIRE(attrs.at("process.worker.protocol") == "openocean.process_worker.v2");
+    REQUIRE(attrs.at("process.worker.protocol") == "openocean.process_worker.v3");
     REQUIRE(attrs.at("stable_abi.schema_id") == "openocean.bellhop2d.run_request.v1");
     REQUIRE(read_text(options.report_path).find("openocean.acoustic.bellhop2d") !=
             std::string::npos);
@@ -451,6 +451,11 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
 
     auto builtin_templates = engine.list_blueprint_node_templates();
     REQUIRE(builtin_templates.ok());
+    REQUIRE(std::all_of(builtin_templates.value().begin(),
+                        builtin_templates.value().end(),
+                        [](const app::BlueprintNodeTemplate& templ) {
+                            return !templ.plugin_display_name.empty();
+                        }));
     REQUIRE(std::any_of(builtin_templates.value().begin(),
                         builtin_templates.value().end(),
                         [](const app::BlueprintNodeTemplate& templ) {
@@ -473,6 +478,7 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
                    templ.manifest_node_id == "OpenOcean.Acoustics.Bellhop2D";
         });
     REQUIRE(plugin_template != templates.value().end());
+    REQUIRE_FALSE(plugin_template->plugin_display_name.empty());
     REQUIRE(std::any_of(plugin_template->sockets.begin(),
                         plugin_template->sockets.end(),
                         [](const app::BlueprintSocketDescriptor& socket) {
@@ -650,6 +656,34 @@ TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",
     REQUIRE(engine_resources.quiescence_status.ok());
     REQUIRE(engine_resources.peak.active_runs >= 1);
     REQUIRE(read_text(options.report_path).find("Builtin.Sink.SaveJson") != std::string::npos);
+}
+
+TEST_CASE("OpenOceanEngine owns atomic plugin replacement and removal",
+          "[unit][app][facade][plugin][lifecycle]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    const auto apkg_path = temp.path / "bellhop.apkg";
+    install_mock_bellhop_package(engine, apkg_path);
+
+    auto duplicate = engine.install_plugin(apkg_path);
+    REQUIRE(duplicate.is_error());
+    REQUIRE(duplicate.status().code() == ErrorCode::kPluginVersionMismatch);
+
+    auto replacement = engine.install_plugin(
+        apkg_path, plugin::PluginInstallMode::kReplaceExisting);
+    REQUIRE(replacement.ok());
+    REQUIRE(replacement.value().generation >= 2);
+
+    auto removed = engine.uninstall_plugin("openocean.acoustic.bellhop2d", "0.1.0");
+    REQUIRE(removed.ok());
+    REQUIRE(removed.value().generation > replacement.value().generation);
+    REQUIRE(engine.list_plugins().ok());
+    REQUIRE(engine.list_plugins().value().empty());
+    REQUIRE(engine.resolve_plugin_runtime("openocean.acoustic.bellhop2d").is_error());
+
+    auto repeated = engine.uninstall_plugin("openocean.acoustic.bellhop2d", "0.1.0");
+    REQUIRE(repeated.is_error());
+    REQUIRE(repeated.status().code() == ErrorCode::kPluginNotFound);
 }
 
 TEST_CASE("OpenOceanEngine drives a debug run and persists bounded debug facts",
@@ -965,4 +999,176 @@ TEST_CASE("OpenOceanEngine mutates plugin nodes through high level socket contra
     REQUIRE(connected.ok());
     REQUIRE(engine.remove_blueprint_connection(
                 "socket-plugin", connected.value().created_edge_id).ok());
+}
+
+TEST_CASE("OpenOceanEngine classifies and recommends adapters from canonical package facts",
+          "[unit][app][socket][adapter]") {
+    TempRoot temp;
+    auto package = plugin::build_arithmetic_example_plugin_package();
+    plugin::PluginPackageSpec spec;
+    spec.plugin = package;
+    spec.execution.kind = plugin::PackageExecutionKind::kNativeWorker;
+    spec.execution.entrypoint = "runtime/worker.exe";
+    spec.nodes.push_back(plugin::PackageNodeContract{
+        package.spec.nodes.front().id,
+        plugin::PluginNodeRole::kAdapter,
+        plugin::AdapterContract{"demo.raw.v1", "demo.renderable.v1", true, true, false, false},
+    });
+    package.package_spec_json = plugin::plugin_package_spec_to_json(spec).dump();
+    const auto apkg = temp.path / "opaque-name.apkg";
+    REQUIRE(plugin::build_apkg_package(package, apkg).ok());
+
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.install_plugin(apkg).ok());
+    auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto found = std::find_if(templates.value().begin(), templates.value().end(),
+        [&](const auto& item) { return item.plugin_id == package.spec.plugin_id; });
+    REQUIRE(found != templates.value().end());
+    CHECK(found->node_role == "adapter");
+    CHECK(found->category == "adapter");
+    CHECK(found->adapter_source_schema_id == "demo.raw.v1");
+    CHECK(found->adapter_target_schema_id == "demo.renderable.v1");
+
+    auto matches = engine.recommend_adapters("demo.raw.v1", "demo.renderable.v1");
+    REQUIRE(matches.ok());
+    REQUIRE(matches.value().size() == 1);
+    CHECK(matches.value().front().node_template_id == found->node_template_id);
+    CHECK(matches.value().front().lossless);
+    CHECK(matches.value().front().deterministic);
+    REQUIRE(engine.recommend_adapters("demo.raw.v1", "different.v1").value().empty());
+    REQUIRE(engine.recommend_adapters("", "demo.renderable.v1").is_error());
+}
+
+TEST_CASE("OpenOceanEngine rejects direct sockets with incompatible field semantics",
+          "[unit][app][socket][semantic][defensive]") {
+    TempRoot temp;
+    auto editor = plugin::build_arithmetic_example_plugin_package().spec;
+    editor.plugin_id = "openocean.test.semantic-sockets";
+    editor.version = "1.0.0";
+    for (auto& payload : editor.payloads) {
+        for (auto& field : payload.fields) {
+            if (field.id == "sum") {
+                field.unit = "m";
+                field.shape = {2};
+                field.semantic_tags = {"quantity:length"};
+            } else if (field.id == "lhs") {
+                field.unit = "s";
+                field.shape = {3};
+                field.semantic_tags = {"quantity:duration"};
+            }
+        }
+    }
+    auto package = plugin::build_sdk_package_from_spec(
+        editor, plugin::SdkExecutorKind::kCommandExecutable, OO_COMMAND_MOCK_TOOL_PATH);
+    plugin::PluginPackageSpec package_spec;
+    package_spec.plugin = package;
+    package_spec.execution.kind = plugin::PackageExecutionKind::kGenericCli;
+    package_spec.execution.source_executable = OO_COMMAND_MOCK_TOOL_PATH;
+    package_spec.execution.entrypoint = "runtime/command_mock_tool.exe";
+    package_spec.execution.cli.stdin_json = true;
+    package_spec.execution.cli.stdout_json = true;
+    package_spec.nodes.push_back(plugin::PackageNodeContract{
+        editor.nodes.front().id, plugin::PluginNodeRole::kAlgorithm, std::nullopt});
+    package.package_spec_json = plugin::plugin_package_spec_to_json(package_spec).dump();
+    const auto apkg = temp.path / "semantic-sockets.apkg";
+    REQUIRE(plugin::build_apkg_package(package, apkg).ok());
+
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.install_plugin(apkg).ok());
+    REQUIRE(engine.create_session("semantic-sockets").ok());
+    const auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto templ = std::find_if(templates.value().begin(), templates.value().end(),
+        [&](const auto& item) { return item.plugin_id == editor.plugin_id; });
+    REQUIRE(templ != templates.value().end());
+    const auto output = std::find_if(templ->sockets.begin(), templ->sockets.end(),
+        [](const auto& socket) { return socket.field_path == "sum"; });
+    REQUIRE(output != templ->sockets.end());
+    CHECK(output->unit == "m");
+    CHECK(output->shape == std::vector<int>{2});
+    CHECK(output->semantic_tags == std::vector<std::string>{"quantity:length"});
+
+    app::CreateNodeFromTemplateRequest create;
+    create.session_id = "semantic-sockets";
+    create.template_id = templ->node_template_id;
+    const auto source = engine.create_node_from_template(create);
+    const auto target = engine.create_node_from_template(create);
+    REQUIRE(source.ok());
+    REQUIRE(target.ok());
+    app::ConnectBlueprintSocketsRequest connect;
+    connect.session_id = "semantic-sockets";
+    connect.source_node_id = source.value().created_node_id;
+    connect.source_pin_id = "output";
+    connect.source_field = "sum";
+    connect.target_node_id = target.value().created_node_id;
+    connect.target_pin_id = "input";
+    connect.target_field = "lhs";
+    const auto result = engine.connect_blueprint_sockets(connect);
+    REQUIRE(result.is_error());
+    CHECK(result.status().code() == ErrorCode::kTypeMismatch);
+}
+
+TEST_CASE("OpenOceanEngine runs an installed declarative generic CLI package",
+          "[unit][app][plugin][generic-cli]") {
+    TempRoot temp;
+    const auto editor = plugin::build_arithmetic_example_plugin_package().spec;
+    auto package = plugin::build_sdk_package_from_spec(
+        editor, plugin::SdkExecutorKind::kCommandExecutable, OO_COMMAND_MOCK_TOOL_PATH);
+    for (auto& descriptor : package.stubs.descriptors) {
+        if (descriptor.target != plugin::PluginStubTarget::kCommandExecutable) continue;
+        auto body = nlohmann::ordered_json::parse(descriptor.body_json);
+        body["arguments"] = nlohmann::ordered_json::array({"success", "{input}", "{output}"});
+        body["executable"] = "runtime/oo_command_mock_tool.exe";
+        descriptor.body_json = body.dump();
+    }
+    plugin::PluginPackageSpec canonical;
+    canonical.plugin = package;
+    canonical.execution.kind = plugin::PackageExecutionKind::kGenericCli;
+    canonical.execution.entrypoint = "runtime/oo_command_mock_tool.exe";
+    canonical.execution.cli.argv_template = {"success", "{input}", "{output}"};
+    canonical.execution.cli.output_file_field = "output.json";
+    canonical.nodes.push_back(plugin::PackageNodeContract{
+        editor.nodes.front().id, plugin::PluginNodeRole::kAlgorithm, std::nullopt});
+    package.package_spec_json = plugin::plugin_package_spec_to_json(canonical).dump();
+    const auto apkg = temp.path / "generic-engine.apkg";
+    REQUIRE(plugin::build_apkg_package(package, apkg).ok());
+
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.install_plugin(apkg).ok());
+    REQUIRE(engine.create_session("generic.cli").ok());
+    auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto found = std::find_if(templates.value().begin(), templates.value().end(),
+        [&](const auto& item) { return item.plugin_id == editor.plugin_id; });
+    REQUIRE(found != templates.value().end());
+    app::CreateNodeFromTemplateRequest create;
+    create.session_id = "generic.cli";
+    create.template_id = found->node_template_id;
+    auto mutation = engine.create_node_from_template(create);
+    REQUIRE(mutation.ok());
+    for (const auto& [field, value] : std::vector<std::pair<std::string, std::string>>{
+             {"lhs", "2"}, {"rhs", "5"}}) {
+        app::UpdateNodeFieldValueRequest update;
+        update.session_id = "generic.cli";
+        update.node_id = mutation.value().created_node_id;
+        update.pin_id = "input";
+        update.field_path = field;
+        update.value_json = value;
+        REQUIRE(engine.update_node_field_value(update).ok());
+    }
+    app::RunOptions run;
+    run.run_id = "generic-cli-engine-run";
+    run.snapshot_path = temp.path / "generic-cli.snapshot.json";
+    auto result = engine.run_blocking("generic.cli", run);
+    INFO((result.ok() ? "runner returned" : result.status().message()));
+    REQUIRE(result.ok());
+    std::string diagnostic_text;
+    for (const auto& diagnostic : result.value().diagnostics)
+        diagnostic_text += diagnostic.code + ": " + diagnostic.message + "\n";
+    CAPTURE(static_cast<int>(result.value().lifecycle),
+            static_cast<int>(result.value().status), diagnostic_text,
+            result.value().execution.failed, result.value().execution.cancelled);
+    REQUIRE(result.value().ok());
+    REQUIRE(std::filesystem::is_regular_file(run.snapshot_path));
 }

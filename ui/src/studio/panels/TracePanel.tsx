@@ -14,20 +14,20 @@ export function TracePanel({
     return (
       <PanelEmptyState
         icon={<Activity size={18} />}
-        title="Trace service unavailable"
-        detail="Live run events remain available; persisted trace facts could not be queried."
+        title="运行追踪服务不可用"
+        detail="实时事件仍可读取，但无法查询已持久化的追踪事实。"
       />
     );
   }
   if (availability === 'loading') {
-    return <PanelEmptyState title="Loading trace" detail="Reading bounded trace events for this run." />;
+    return <PanelEmptyState title="正在加载运行追踪" detail="正在读取本次运行的受限追踪事件。" />;
   }
   if (events.length === 0) {
     return (
       <PanelEmptyState
         icon={<Activity size={18} />}
-        title="No trace events"
-        detail="Start a traced run to populate the runtime timeline."
+        title="暂无追踪事件"
+        detail="启动带追踪的运行后，此处将显示时间线。"
       />
     );
   }

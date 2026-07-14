@@ -156,15 +156,12 @@ class InteractiveAppHostAdapter:
         if self._process is not None:
             if self._process.poll() is None:
                 return self._process
-            raise AppHostError(
-                "interactive app_host process exited",
-                status={
-                    "code": "ProcessFailed",
-                    "message": f"interactive app_host exited with {self._process.returncode}",
-                    "field_path": "app_host.process",
-                    "suggestion": "Use /ops/runs/reconcile for stuck runs, then restart the service.",
-                },
+            self.logger.warning(
+                "interactive app_host exited unexpectedly returncode=%s; "
+                "starting a fresh host (in-flight runs still require reconciliation)",
+                self._process.returncode,
             )
+            self._process = None
         args = [
             str(self.config.app_host_path),
             "interactive",
@@ -173,7 +170,8 @@ class InteractiveAppHostAdapter:
             "--plugin-store",
             str(self.config.plugin_store_root),
         ]
-        self._stdout = queue.Queue()
+        stdout_queue: queue.Queue[str | None] = queue.Queue()
+        self._stdout = stdout_queue
         self._stderr_tail = ""
         self._process = subprocess.Popen(
             args,
@@ -185,7 +183,11 @@ class InteractiveAppHostAdapter:
             errors="replace",
             bufsize=1,
         )
-        threading.Thread(target=self._read_stdout, args=(self._process,), daemon=True).start()
+        threading.Thread(
+            target=self._read_stdout,
+            args=(self._process, stdout_queue),
+            daemon=True,
+        ).start()
         threading.Thread(target=self._read_stderr, args=(self._process,), daemon=True).start()
         self.logger.info("interactive app_host started pid=%s", self._process.pid)
         return self._process
@@ -288,13 +290,17 @@ class InteractiveAppHostAdapter:
         result = response.get("result", {})
         return result if isinstance(result, dict) else {"value": result}
 
-    def _read_stdout(self, process: subprocess.Popen[str]) -> None:
+    def _read_stdout(
+        self,
+        process: subprocess.Popen[str],
+        stdout_queue: queue.Queue[str | None],
+    ) -> None:
         try:
             assert process.stdout is not None
             for line in process.stdout:
-                self._stdout.put(line.rstrip("\r\n"))
+                stdout_queue.put(line.rstrip("\r\n"))
         finally:
-            self._stdout.put(None)
+            stdout_queue.put(None)
 
     def _read_stderr(self, process: subprocess.Popen[str]) -> None:
         assert process.stderr is not None

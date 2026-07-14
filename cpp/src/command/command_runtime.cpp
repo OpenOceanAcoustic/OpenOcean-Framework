@@ -332,17 +332,51 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     return value;
 }
 
-[[nodiscard]] std::vector<std::string> expand_arguments(const std::vector<std::string>& arguments,
-                                                        const StagingArea& area) {
+[[nodiscard]] Result<std::vector<std::string>> expand_arguments(
+    const std::vector<std::string>& arguments,
+    const StagingArea& area,
+    const DataPayload& payload) {
+    const auto payload_json = nlohmann::json::parse(
+        std::string(payload.begin(), payload.end()), nullptr, false);
     std::vector<std::string> expanded;
     expanded.reserve(arguments.size());
     for (auto arg : arguments) {
         arg = replace_all(std::move(arg), "{input}", area.input_path.string());
         arg = replace_all(std::move(arg), "{output}", area.output_path.string());
         arg = replace_all(std::move(arg), "{staging}", area.directory.string());
+        std::size_t token = 0;
+        while ((token = arg.find("{payload.", token)) != std::string::npos) {
+            const auto end = arg.find('}', token);
+            if (end == std::string::npos) {
+                return Result<std::vector<std::string>>::Error(command_error(
+                    ErrorCode::kInvalidArgument, "unterminated payload argument token",
+                    "arguments", "Use {payload.field.path} tokens."));
+            }
+            const auto path = arg.substr(token + 9U, end - token - 9U);
+            const nlohmann::json* value = &payload_json;
+            std::size_t begin = 0;
+            while (value != nullptr && begin <= path.size()) {
+                const auto dot = path.find('.', begin);
+                const auto part = path.substr(begin, dot == std::string::npos ? path.size() - begin : dot - begin);
+                if (part.empty() || !value->is_object() || !value->contains(part)) value = nullptr;
+                else value = &value->at(part);
+                if (dot == std::string::npos) break;
+                begin = dot + 1U;
+            }
+            if (value == nullptr || !(value->is_string() || value->is_number() ||
+                                      value->is_boolean() || value->is_null())) {
+                return Result<std::vector<std::string>>::Error(command_error(
+                    ErrorCode::kInvalidArgument,
+                    "payload argument token must reference a scalar field",
+                    "arguments", "Map arrays and objects through stdin or staged files."));
+            }
+            const auto replacement = value->is_string() ? value->get<std::string>() : value->dump();
+            arg.replace(token, end - token + 1U, replacement);
+            token += replacement.size();
+        }
         expanded.push_back(std::move(arg));
     }
-    return expanded;
+    return Result<std::vector<std::string>>::Ok(std::move(expanded));
 }
 
 [[nodiscard]] std::string status_code_for_command_status(const Status& status) {
@@ -457,6 +491,9 @@ void emit_command_diagnostic(runtime::RunContext& context,
         return binding.target_pin_id == input.pin_id;
     });
     if (binding_it == bindings.end()) {
+        if (default_it != options.default_inputs_by_node_id.end()) {
+            return Result<DataPayload>::Ok(default_payload);
+        }
         return Result<DataPayload>::Error(command_error(
             ErrorCode::kMissingDependency,
             "command node input has no upstream data binding",
@@ -753,6 +790,8 @@ void to_json(nlohmann::json& j, const CommandSpec& spec) {
         {"max_output_bytes", spec.max_output_bytes},
         {"require_json_input", spec.require_json_input},
         {"require_json_output", spec.require_json_output},
+        {"input_via_stdin", spec.input_via_stdin},
+        {"output_from_stdout", spec.output_from_stdout},
         {"output_as_artifact", spec.output_as_artifact},
         {"output_artifact_media_type", spec.output_artifact_media_type},
         {"output_artifact_content_encoding", spec.output_artifact_content_encoding},
@@ -777,6 +816,8 @@ void from_json(const nlohmann::json& j, CommandSpec& spec) {
     spec.max_output_bytes = j.value("max_output_bytes", static_cast<std::size_t>(1024U * 1024U));
     spec.require_json_input = j.value("require_json_input", true);
     spec.require_json_output = j.value("require_json_output", true);
+    spec.input_via_stdin = j.value("input_via_stdin", false);
+    spec.output_from_stdout = j.value("output_from_stdout", false);
     spec.output_as_artifact = j.value("output_as_artifact", false);
     spec.output_artifact_media_type =
         j.value("output_artifact_media_type", "application/octet-stream");
@@ -976,7 +1017,9 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
                                        CREATE_ALWAYS,
                                        FILE_ATTRIBUTE_NORMAL,
                                        nullptr);
-    HANDLE stdin_handle = CreateFileA("NUL",
+    const auto stdin_source = request.stdin_path.empty()
+        ? std::string{"NUL"} : request.stdin_path.string();
+    HANDLE stdin_handle = CreateFileA(stdin_source.c_str(),
                                       GENERIC_READ,
                                       FILE_SHARE_READ | FILE_SHARE_WRITE,
                                       &security_attributes,
@@ -1059,7 +1102,8 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
 #else
     const int stdout_fd = ::open(stdout_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
     const int stderr_fd = ::open(stderr_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
-    const int stdin_fd = ::open("/dev/null", O_RDONLY);
+    const int stdin_fd = ::open(request.stdin_path.empty()
+                                    ? "/dev/null" : request.stdin_path.c_str(), O_RDONLY);
     if (stdout_fd < 0 || stderr_fd < 0 || stdin_fd < 0) {
         if (stdout_fd >= 0) ::close(stdout_fd);
         if (stderr_fd >= 0) ::close(stderr_fd);
@@ -1164,8 +1208,15 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
 
     ProcessRunRequest request;
     request.executable = spec.executable;
-    request.arguments = expand_arguments(spec.arguments, area);
+    auto arguments = expand_arguments(spec.arguments, area, input_payload);
+    if (arguments.is_error()) {
+        result.status = arguments.status();
+        (void)staging.cleanup(area);
+        return result;
+    }
+    request.arguments = std::move(arguments).value();
     request.working_directory = area.directory;
+    if (spec.input_via_stdin) request.stdin_path = area.input_path;
     request.timeout = spec.timeout;
     request.max_stdout_bytes = spec.max_stdout_bytes;
     request.max_stderr_bytes = spec.max_stderr_bytes;
@@ -1204,12 +1255,29 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
             "exit_code",
             "Inspect stderr and the command plugin contract.");
     } else {
-        auto output = staging.read_output(spec, area);
-        if (output.is_error()) {
-            result.status = output.status();
+        if (spec.output_from_stdout) {
+            if (result.stdout_truncated) {
+                result.status = command_error(
+                    ErrorCode::kResourceExhausted,
+                    "command stdout exceeds max_stdout_bytes",
+                    "max_stdout_bytes", "Reduce output or raise the declared limit.");
+            } else if (spec.require_json_output &&
+                       nlohmann::json::parse(result.stdout_text, nullptr, false).is_discarded()) {
+                result.status = command_error(
+                    ErrorCode::kJsonSyntax, "command stdout is not valid JSON",
+                    "stdout", "Emit one complete JSON value to stdout.");
+            } else {
+                result.output_payload.assign(result.stdout_text.begin(), result.stdout_text.end());
+                result.status = Status::Ok();
+            }
         } else {
-            result.output_payload = std::move(output).value();
-            result.status = Status::Ok();
+            auto output = staging.read_output(spec, area);
+            if (output.is_error()) {
+                result.status = output.status();
+            } else {
+                result.output_payload = std::move(output).value();
+                result.status = Status::Ok();
+            }
         }
     }
 

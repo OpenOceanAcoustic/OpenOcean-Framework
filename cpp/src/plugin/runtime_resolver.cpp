@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -121,15 +122,18 @@ constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
     return true;
 }
 
-[[nodiscard]] Result<Json> find_process_stub_json(const ApkgPackage& package) {
+[[nodiscard]] Result<Json> find_process_stub_json(const ApkgPackage& package,
+                                                  std::string_view manifest_node_id) {
     for (const auto& file : package.files) {
         const auto rel = file.relative_path.generic_string();
         if (!rel.starts_with("stubs/process/") || file.relative_path.extension() != ".json") {
             continue;
         }
         const auto parsed = Json::parse(file.content, nullptr, false);
-        if (parsed.is_object() &&
-            parsed.value("target", std::string{}) == "process_worker") {
+        if (!parsed.is_object()) continue;
+        const auto node = parsed.value("node", Json::object());
+        if (parsed.value("target", std::string{}) == "process_worker" &&
+            (manifest_node_id.empty() || node.value("id", std::string{}) == manifest_node_id)) {
             return Result<Json>::Ok(parsed);
         }
     }
@@ -138,6 +142,38 @@ constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
         "installed package has no process worker stub",
         "stubs/process",
         "Build the plugin package with process_worker executor metadata."));
+}
+
+[[nodiscard]] Result<Json> find_command_stub_json(const ApkgPackage& package,
+                                                  std::string_view manifest_node_id) {
+    for (const auto& file : package.files) {
+        const auto rel = file.relative_path.generic_string();
+        if (!rel.starts_with("stubs/command/") || file.relative_path.extension() != ".json") {
+            continue;
+        }
+        const auto parsed = Json::parse(file.content, nullptr, false);
+        if (!parsed.is_object()) continue;
+        const auto node = parsed.value("node", Json::object());
+        if (parsed.value("target", std::string{}) == "command_executable" &&
+            (manifest_node_id.empty() || node.value("id", std::string{}) == manifest_node_id)) {
+            return Result<Json>::Ok(parsed);
+        }
+    }
+    return Result<Json>::Error(resolver_status(
+        ErrorCode::kFieldMissing, "installed package has no command executable stub",
+        "stubs/command", "Build the package with generic_cli execution metadata."));
+}
+
+[[nodiscard]] Result<PluginPackageSpec> package_spec_from_package(
+    const ApkgPackage& package) {
+    for (const auto& file : package.files) {
+        if (file.relative_path.generic_string() == "package-spec.json") {
+            return plugin_package_spec_from_json(file.content);
+        }
+    }
+    return Result<PluginPackageSpec>::Error(resolver_status(
+        ErrorCode::kFieldMissing, "installed package has no canonical package spec",
+        "package-spec.json", "Rebuild the package with the official builder."));
 }
 
 [[nodiscard]] std::string digest_for_runtime_executable(const ApkgPackage& package,
@@ -278,6 +314,13 @@ struct PackageRuntimeFacts {
             "stubs/process[]",
             "Regenerate the package with SDK process worker metadata."));
     }
+    if (protocol != process::kProcessWorkerProtocolV3) {
+        return Result<process::ProtocolWorkerRuntimeSpec>::Error(resolver_status(
+            ErrorCode::kPluginVersionMismatch,
+            "installed plugin uses an unsupported legacy process worker protocol",
+            "stubs/process[].protocol",
+            "Rebuild the plugin with the current SDK; product packages must use openocean.process_worker.v3."));
+    }
 
     const auto executable_digest = digest_for_runtime_executable(package, executable.value());
     hashing::HashBuilder environment_hash;
@@ -396,7 +439,8 @@ Result<PluginStoreEntry> find_installed_plugin(const fs::path& plugin_store_root
 }
 
 Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
-    const RuntimeResolveOptions& options) {
+    const RuntimeResolveOptions& options,
+    std::string manifest_node_id) {
     auto entry = find_installed_plugin(options.plugin_store_root,
                                       options.plugin_id,
                                       options.plugin_version);
@@ -415,7 +459,7 @@ Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
             "Reinstall the package into a clean plugin store."));
     }
 
-    auto stub = find_process_stub_json(package.value());
+    auto stub = find_process_stub_json(package.value(), manifest_node_id);
     if (stub.is_error()) return Result<ResolvedPluginRuntime>::Error(stub.status());
 
     auto spec = build_protocol_runtime_spec(package.value(),
@@ -431,6 +475,76 @@ Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
     resolved.package = std::move(package).value();
     resolved.spec = std::move(spec).value();
     return Result<ResolvedPluginRuntime>::Ok(std::move(resolved));
+}
+
+Result<PackageExecutionKind> resolve_package_execution_kind(
+    const RuntimeResolveOptions& options) {
+    auto entry = find_installed_plugin(options.plugin_store_root, options.plugin_id,
+                                       options.plugin_version);
+    if (entry.is_error()) return Result<PackageExecutionKind>::Error(entry.status());
+    auto package = inspect_apkg_package(entry.value().install_root);
+    if (package.is_error()) return Result<PackageExecutionKind>::Error(package.status());
+    auto spec = package_spec_from_package(package.value());
+    if (spec.is_error()) return Result<PackageExecutionKind>::Error(spec.status());
+    return Result<PackageExecutionKind>::Ok(spec.value().execution.kind);
+}
+
+Result<ResolvedCommandRuntime> resolve_command_runtime(
+    const RuntimeResolveOptions& options,
+    std::string manifest_node_id) {
+    auto entry = find_installed_plugin(options.plugin_store_root, options.plugin_id,
+                                       options.plugin_version);
+    if (entry.is_error()) return Result<ResolvedCommandRuntime>::Error(entry.status());
+    auto package = inspect_apkg_package(entry.value().install_root);
+    if (package.is_error()) return Result<ResolvedCommandRuntime>::Error(package.status());
+    auto package_spec = package_spec_from_package(package.value());
+    if (package_spec.is_error()) return Result<ResolvedCommandRuntime>::Error(package_spec.status());
+    if (package_spec.value().execution.kind != PackageExecutionKind::kGenericCli) {
+        return Result<ResolvedCommandRuntime>::Error(resolver_status(
+            ErrorCode::kInvalidArgument, "package is not a generic CLI plugin",
+            "execution.kind", "Resolve native workers through the process worker runtime."));
+    }
+    auto stub = find_command_stub_json(package.value(), manifest_node_id);
+    if (stub.is_error()) return Result<ResolvedCommandRuntime>::Error(stub.status());
+    auto executable = resolve_installed_executable(entry.value().install_root, stub.value());
+    if (executable.is_error()) return Result<ResolvedCommandRuntime>::Error(executable.status());
+    const auto node_json = stub.value().value("node", Json::object());
+    const auto resolved_manifest_node_id = node_json.value("id", std::string{});
+    if (resolved_manifest_node_id.empty()) {
+        return Result<ResolvedCommandRuntime>::Error(resolver_status(
+            ErrorCode::kFieldMissing, "command stub node id is missing",
+            "stubs/command[].node.id", "Regenerate the package descriptor."));
+    }
+    const auto staging = stub.value().value("staging", Json::object());
+    command::CommandSpec command_spec;
+    command_spec.executable = executable.value();
+    command_spec.arguments = stub.value().value("arguments", std::vector<std::string>{});
+    command_spec.staging_root = options.process_root / "command";
+    command_spec.input_file = staging.value("input_file", std::string{"input.json"});
+    command_spec.output_file = staging.value("output_file", std::string{"output.json"});
+    command_spec.output_pin_id = "output";
+    command_spec.cache_identity = stub.value().value(
+        "cache_identity_hint", entry.value().package_digest);
+    const auto timeout_ms = stub.value().value("timeout_ms", std::uint64_t{30000});
+    if (timeout_ms > static_cast<std::uint64_t>(std::numeric_limits<long long>::max())) {
+        return Result<ResolvedCommandRuntime>::Error(resolver_status(
+            ErrorCode::kInvalidArgument, "command timeout is out of range",
+            "timeout_ms", "Use a timeout no larger than 24 hours."));
+    }
+    command_spec.timeout = std::chrono::milliseconds{static_cast<long long>(timeout_ms)};
+    command_spec.max_stdout_bytes = stub.value().value(
+        "max_stdout_bytes", std::size_t{1024U * 1024U});
+    command_spec.max_stderr_bytes = stub.value().value(
+        "max_stderr_bytes", std::size_t{256U * 1024U});
+    command_spec.require_json_input = staging.value("require_json_input", true);
+    command_spec.require_json_output = staging.value("require_json_output", true);
+    command_spec.input_via_stdin = staging.value("input_via_stdin", false);
+    command_spec.output_from_stdout = staging.value("output_from_stdout", false);
+    auto status = command::validate_command_spec(command_spec);
+    if (!status.ok()) return Result<ResolvedCommandRuntime>::Error(std::move(status));
+    return Result<ResolvedCommandRuntime>::Ok(ResolvedCommandRuntime{
+        std::move(entry).value(), std::move(package).value(), resolved_manifest_node_id,
+        std::move(command_spec)});
 }
 
 Result<blueprint::Graph> load_installed_sample_graph(const fs::path& plugin_store_root,
@@ -572,6 +686,49 @@ Status patch_graph_node_for_runtime(blueprint::Graph& graph,
                                "graph has no node for installed plugin",
                                "graph.nodes",
                                "Add a node matching the installed plugin manifest_node_id.");
+    }
+    return Status::Ok();
+}
+
+Status patch_graph_node_for_command_runtime(
+    blueprint::Graph& graph,
+    const PluginManifest& manifest,
+    const ResolvedCommandRuntime& resolved,
+    const std::string& fallback_node_id) {
+    const auto* manifest_node = manifest.find_node(resolved.manifest_node_id);
+    if (manifest_node == nullptr) {
+        return resolver_status(ErrorCode::kPluginError,
+                               "command stub node is not present in manifest",
+                               "manifest.nodes", "Regenerate the package.");
+    }
+    bool patched = false;
+    for (auto& node : graph.nodes) {
+        if (node.manifest_node_id != resolved.manifest_node_id &&
+            node.id != fallback_node_id && node.plugin_id != resolved.entry.plugin_id) {
+            continue;
+        }
+        node.manifest_node_id = resolved.manifest_node_id;
+        node.display_name = node.display_name.empty() ? manifest_node->display_name : node.display_name;
+        node.plugin_id = resolved.entry.plugin_id;
+        node.plugin_version = resolved.entry.plugin_version;
+        node.abi_version = resolved.entry.abi_version;
+        node.contract_version = 1;
+        node.adapter_id = resolved.spec.cache_identity;
+        node.adapter_version = "openocean.command_runtime.v1";
+        if (node.inputs.empty() && !manifest_node->input_schemas.empty()) {
+            node.inputs.push_back(make_graph_pin("input", blueprint::PinDirection::kInput,
+                                                 manifest_node->input_schemas.front()));
+        }
+        if (node.outputs.empty() && !manifest_node->output_schemas.empty()) {
+            node.outputs.push_back(make_graph_pin("output", blueprint::PinDirection::kOutput,
+                                                  manifest_node->output_schemas.front()));
+        }
+        patched = true;
+    }
+    if (!patched) {
+        return resolver_status(ErrorCode::kPluginNotFound,
+                               "graph has no node for installed command plugin",
+                               "graph.nodes", "Add a matching node template before running.");
     }
     return Status::Ok();
 }

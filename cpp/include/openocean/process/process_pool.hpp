@@ -16,7 +16,7 @@
 
 namespace openocean::process {
 
-inline constexpr const char* kProcessWorkerProtocol = "openocean.process_worker.v1";
+inline constexpr const char* kProcessWorkerProtocol = "openocean.process_worker.v3";
 inline constexpr const char* kProcessWorkerProtocolV2 = "openocean.process_worker.v2";
 inline constexpr const char* kProcessWorkerProtocolV3 = "openocean.process_worker.v3";
 inline constexpr const char* kProcessWorkerProtocolV4 = "openocean.process_worker.v4";

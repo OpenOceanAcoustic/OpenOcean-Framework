@@ -12,7 +12,7 @@ export function BreakpointsPanel({ breakpoints, selectedNodeId, editable, onAdd,
 }) {
   if (breakpoints.length === 0) {
     return (
-      <div><PanelEmptyState icon={<CircleDotDashed size={18} />} title="No breakpoints configured" detail="Select a node boundary to add a run-scoped breakpoint." />
+      <div><PanelEmptyState icon={<CircleDotDashed size={18} />} title="尚未配置断点" detail="选择节点后可添加本次运行专用的断点。" />
         <BreakpointActions selectedNodeId={selectedNodeId} editable={editable} onAdd={onAdd} />
       </div>
     );
@@ -40,7 +40,7 @@ function BreakpointActions({ selectedNodeId, editable, onAdd }: {
   onAdd: (boundary: StudioBreakpoint['boundary']) => void;
 }) {
   return <div className="scratch-action-grid">
-    <button type="button" disabled={!editable || !selectedNodeId} onClick={() => onAdd('before_node')}>Before node</button>
-    <button type="button" disabled={!editable || !selectedNodeId} onClick={() => onAdd('after_node')}>After node</button>
+    <button type="button" disabled={!editable || !selectedNodeId} onClick={() => onAdd('before_node')}>节点执行前</button>
+    <button type="button" disabled={!editable || !selectedNodeId} onClick={() => onAdd('after_node')}>节点执行后</button>
   </div>;
 }

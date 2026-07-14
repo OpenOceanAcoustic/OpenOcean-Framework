@@ -102,6 +102,9 @@ struct BlueprintSocketDescriptor {
     std::string schema_id;
     std::string type_id;
     std::string value_type;
+    std::string unit;
+    std::vector<int> shape;
+    std::vector<std::string> semantic_tags;
     bool required = false;
     std::string widget;
     std::vector<std::string> enum_values;
@@ -117,14 +120,36 @@ struct BlueprintNodeTemplate {
     std::string node_template_id;
     std::string manifest_node_id;
     std::string display_name;
+    std::string plugin_display_name;
     std::string plugin_id;
     std::string plugin_version;
     std::string abi_version;
     std::string category = "algorithm";
+    std::string node_role = "algorithm";
+    std::string adapter_source_schema_id;
+    std::string adapter_target_schema_id;
+    bool adapter_lossless = false;
+    bool adapter_deterministic = true;
+    bool adapter_stateful = false;
+    bool adapter_streaming = false;
     std::string language_node_kind;
     std::string target_asset_id;
     std::string interface_method_id;
     std::vector<BlueprintSocketDescriptor> sockets;
+};
+
+struct AdapterRecommendation {
+    std::string node_template_id;
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string manifest_node_id;
+    std::string display_name;
+    std::string source_schema_id;
+    std::string target_schema_id;
+    bool lossless = false;
+    bool deterministic = true;
+    bool stateful = false;
+    bool streaming = false;
 };
 
 struct CreateValueControlRequest {
@@ -158,6 +183,7 @@ struct GraphMutationResult {
     SessionSummary session;
     std::string created_node_id;
     std::string created_edge_id;
+    std::size_t affected_binding_count = 0;
     std::string graph_json;
 };
 
@@ -232,6 +258,12 @@ struct ConnectBlueprintSocketsRequest {
     std::string target_node_id;
     std::string target_pin_id;
     std::string target_field;
+};
+
+struct ConnectCompatibleFieldsRequest {
+    std::string session_id;
+    std::string source_node_id;
+    std::string target_node_id;
 };
 
 struct UpdateNodeFieldValueRequest {
@@ -393,6 +425,9 @@ public:
     list_blueprint_node_templates() const;
     [[nodiscard]] Result<std::vector<BlueprintNodeTemplate>>
     list_blueprint_node_templates(const std::string& project_id) const;
+    [[nodiscard]] Result<std::vector<AdapterRecommendation>> recommend_adapters(
+        const std::string& source_schema_id,
+        const std::string& target_schema_id) const;
     [[nodiscard]] Result<GraphMutationResult> create_value_control_for_socket(
         const CreateValueControlRequest& request);
     [[nodiscard]] Result<GraphMutationResult> create_sink_for_socket(
@@ -401,13 +436,19 @@ public:
         const CreateNodeFromTemplateRequest& request);
     [[nodiscard]] Result<GraphMutationResult> connect_blueprint_sockets(
         const ConnectBlueprintSocketsRequest& request);
+    [[nodiscard]] Result<GraphMutationResult> connect_compatible_fields(
+        const ConnectCompatibleFieldsRequest& request);
     [[nodiscard]] Result<GraphMutationResult> update_node_field_value(
         const UpdateNodeFieldValueRequest& request);
     [[nodiscard]] Result<GraphMutationResult> remove_blueprint_connection(
         const std::string& session_id, const std::string& edge_id);
 
     [[nodiscard]] Result<plugin::InstalledPluginPackage> install_plugin(
-        const std::filesystem::path& apkg_root);
+        const std::filesystem::path& apkg_root,
+        plugin::PluginInstallMode mode = plugin::PluginInstallMode::kRejectExisting);
+    [[nodiscard]] Result<plugin::RemovedPluginPackage> uninstall_plugin(
+        const std::string& plugin_id,
+        const std::string& plugin_version);
     [[nodiscard]] Result<std::vector<plugin::PluginStoreEntry>> list_plugins() const;
     [[nodiscard]] Result<plugin::ApkgPackage> inspect_plugin(
         const std::filesystem::path& apkg_root) const;

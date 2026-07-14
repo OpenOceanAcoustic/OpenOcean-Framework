@@ -2,7 +2,10 @@
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/contracts/payload_schema.hpp"
+#include "openocean/command/command_runtime.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/plugin/sdk.hpp"
+#include "openocean/plugin/runtime_resolver.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -774,6 +777,90 @@ TEST_CASE("openocean_apkg_validator: validates CoreChain SDK package facts",
     const auto failure = nlohmann::json::parse(read_text(stdout_path));
     REQUIRE_FALSE(failure.at("ok").get<bool>());
     REQUIRE(failure.at("status").at("code") == "FileNotFound");
+}
+
+TEST_CASE("openocean_plugin_builder builds compressed APKG from canonical spec",
+          "[unit][cli][plugin-builder][package-spec]") {
+    TempRoot temp;
+    auto package = plugin::build_core_chain_process_worker_package(
+        OO_PROCESS_POOL_MOCK_WORKER_PATH);
+    plugin::PluginPackageSpec spec;
+    spec.plugin = std::move(package);
+    spec.execution.kind = plugin::PackageExecutionKind::kNativeWorker;
+    spec.execution.entrypoint = "runtime/oo_process_pool_mock_worker.exe";
+    spec.execution.source_executable = OO_PROCESS_POOL_MOCK_WORKER_PATH;
+    spec.nodes.push_back(plugin::PackageNodeContract{
+        std::string(plugin::kCoreChainNodeId),
+        plugin::PluginNodeRole::kAlgorithm,
+        std::nullopt});
+    const auto spec_path = temp.path / "plugin-package-spec.json";
+    write_text(spec_path, plugin::plugin_package_spec_to_json(spec).dump());
+    const auto archive_path = temp.path / "core-chain.apkg";
+    const auto stdout_path = temp.path / "builder-spec.stdout";
+    const auto stderr_path = temp.path / "builder-spec.stderr";
+
+    REQUIRE(invoke_tool(OO_PLUGIN_BUILDER_PATH,
+                        {"build", "--spec", spec_path.string(),
+                         "--output", archive_path.string()},
+                        stdout_path,
+                        stderr_path) == 0);
+    REQUIRE(std::filesystem::is_regular_file(archive_path));
+    auto inspected = plugin::inspect_apkg_package(archive_path);
+    REQUIRE(inspected.ok());
+    REQUIRE(std::any_of(inspected.value().files.begin(), inspected.value().files.end(),
+                        [](const auto& file) {
+                            return file.relative_path == "package-spec.json";
+                        }));
+}
+
+TEST_CASE("openocean_plugin_builder packages a declarative generic CLI executable",
+          "[unit][cli][plugin-builder][generic-cli]") {
+    TempRoot temp;
+    auto package = plugin::build_arithmetic_example_plugin_package();
+    plugin::PluginPackageSpec spec;
+    spec.plugin = package;
+    spec.execution.kind = plugin::PackageExecutionKind::kGenericCli;
+    spec.execution.entrypoint = "runtime/oo_command_mock_tool.exe";
+    spec.execution.source_executable = OO_COMMAND_MOCK_TOOL_PATH;
+    spec.execution.cli.argv_template = {"success", "{input}", "{output}"};
+    spec.execution.cli.output_file_field = "output.json";
+    spec.nodes.push_back(plugin::PackageNodeContract{
+        package.spec.nodes.front().id, plugin::PluginNodeRole::kAlgorithm, std::nullopt});
+    const auto spec_path = temp.path / "generic-cli-spec.json";
+    write_text(spec_path, plugin::plugin_package_spec_to_json(spec).dump());
+    const auto archive = temp.path / "generic-cli.apkg";
+
+    REQUIRE(invoke_tool(OO_PLUGIN_BUILDER_PATH,
+                        {"build", "--spec", spec_path.string(), "--output", archive.string()},
+                        temp.path / "generic.stdout", temp.path / "generic.stderr") == 0);
+    auto inspected = plugin::inspect_apkg_package(archive);
+    REQUIRE(inspected.ok());
+    CHECK(std::any_of(inspected.value().files.begin(), inspected.value().files.end(),
+        [](const auto& file) {
+            return file.relative_path.generic_string().starts_with("stubs/command/");
+        }));
+    CHECK(std::any_of(inspected.value().files.begin(), inspected.value().files.end(),
+        [](const auto& file) {
+            return file.relative_path == "runtime/oo_command_mock_tool.exe";
+        }));
+    plugin::PluginInstallOptions install;
+    install.plugin_store_root = temp.path / "plugin_store";
+    REQUIRE(plugin::install_apkg_package(archive, install).ok());
+    plugin::RuntimeResolveOptions resolve;
+    resolve.plugin_store_root = install.plugin_store_root;
+    resolve.plugin_id = package.spec.plugin_id;
+    resolve.plugin_version = package.spec.version;
+    resolve.process_root = temp.path / "command_runs";
+    auto runtime = plugin::resolve_command_runtime(resolve);
+    REQUIRE(runtime.ok());
+    command::CommandRuntime command_runtime;
+    const auto input = std::string{"{\"value\":4}"};
+    auto output = command_runtime.run(runtime.value().spec,
+        command::DataPayload(input.begin(), input.end()));
+    REQUIRE(output.ok());
+    CHECK(nlohmann::json::parse(std::string(output.output_payload.begin(),
+                                            output.output_payload.end()))
+              .at("echo").at("value") == 4);
 }
 
 TEST_CASE("openocean_runtime_host: runs installed OOB Bellhop sample through Runner",

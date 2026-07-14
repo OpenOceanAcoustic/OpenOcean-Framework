@@ -59,6 +59,8 @@ void add_error(contracts::ContractValidationResult& result,
     switch (kind) {
     case GeneratedFileKind::kPackageMetadata:
         return "package_metadata";
+    case GeneratedFileKind::kPackageSpec:
+        return "package_spec";
     case GeneratedFileKind::kManifestJson:
         return "manifest";
     case GeneratedFileKind::kSchemaJson:
@@ -97,6 +99,7 @@ void add_error(contracts::ContractValidationResult& result,
 
 [[nodiscard]] bool is_required_for_package(GeneratedFileKind kind) noexcept {
     switch (kind) {
+    case GeneratedFileKind::kPackageSpec:
     case GeneratedFileKind::kManifestJson:
     case GeneratedFileKind::kSchemaJson:
     case GeneratedFileKind::kInterfaceJson:

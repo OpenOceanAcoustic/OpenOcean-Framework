@@ -182,6 +182,50 @@ TEST_CASE("openocean_app_host probe reports empty and installed plugin stores",
             "openocean.acoustic.bellhop2d");
 }
 
+TEST_CASE("openocean_app_host owns plugin replace and uninstall commands",
+          "[unit][app][host][plugin][lifecycle]") {
+    TempRoot temp;
+    const auto workspace = temp.path / "workspace";
+    const auto store = temp.path / "store";
+    const auto apkg = build_mock_bellhop_apkg(temp);
+    const auto scenario_path = temp.path / "plugin_lifecycle.json";
+    const auto result_path = temp.path / "plugin_lifecycle_result.json";
+    write_text(scenario_path,
+               nlohmann::json{
+                   {"commands", nlohmann::json::array({
+                       nlohmann::json{{"command", "install_plugin"},
+                                      {"apkg", apkg.string()}},
+                       nlohmann::json{{"command", "install_plugin"},
+                                      {"apkg", apkg.string()},
+                                      {"mode", "replace"}},
+                       nlohmann::json{{"command", "uninstall_plugin"},
+                                      {"plugin_id", "openocean.acoustic.bellhop2d"},
+                                      {"plugin_version", "0.1.0"}},
+                   })},
+               }.dump());
+
+    REQUIRE(invoke_app_host({"scenario", scenario_path.string(),
+                             "--workspace", workspace.string(),
+                             "--plugin-store", store.string(),
+                             "--out", result_path.string()},
+                            temp.path / "lifecycle.stdout",
+                            temp.path / "lifecycle.stderr") == 0);
+    const auto result = parse_json_file(result_path);
+    REQUIRE(result.at("ok").get<bool>());
+    REQUIRE(result.at("commands").size() == 3);
+    REQUIRE(result.at("commands").at(1).at("generation").get<std::uint64_t>() >= 2U);
+    REQUIRE(result.at("commands").at(2).at("plugin_id") ==
+            "openocean.acoustic.bellhop2d");
+
+    REQUIRE(invoke_app_host({"probe",
+                             "--workspace", workspace.string(),
+                             "--plugin-store", store.string()},
+                            temp.path / "empty.stdout",
+                            temp.path / "empty.stderr") == 0);
+    const auto probe = nlohmann::json::parse(read_text(temp.path / "empty.stdout"));
+    REQUIRE(probe.at("package_count") == 0);
+}
+
 TEST_CASE("openocean_app_host scenario drives durable project asset transactions",
           "[unit][app][host][project]") {
     TempRoot temp;

@@ -349,10 +349,55 @@ export interface BlueprintNodeTemplate {
   node_template_id: string;
   manifest_node_id: string;
   display_name: string;
+  plugin_display_name: string;
   plugin_id: string;
   plugin_version: string;
   category: 'algorithm' | 'adapter' | 'output' | 'language' | 'compatibility' | string;
-  sockets: Array<Record<string, unknown>>;
+  node_role: 'algorithm' | 'adapter' | 'source' | 'sink' | 'visualization' | string;
+  adapter_source_schema_id: string;
+  adapter_target_schema_id: string;
+  adapter_lossless: boolean;
+  adapter_deterministic: boolean;
+  adapter_stateful: boolean;
+  adapter_streaming: boolean;
+  sockets: BlueprintSocketDescriptor[];
+}
+
+export interface BlueprintSocketDescriptor {
+  socket_id: string;
+  node_template_id: string;
+  pin_id: string;
+  field_path: string;
+  direction: 'input' | 'output';
+  schema_id: string;
+  type_id: string;
+  value_type: string;
+  unit: string;
+  shape: number[];
+  semantic_tags: string[];
+  required: boolean;
+  widget: string;
+  enum_values: string[];
+  default_value: string;
+  connectable: boolean;
+  group: string;
+  importance: string;
+  display_name: string;
+  description: string;
+}
+
+export interface AdapterRecommendation {
+  node_template_id: string;
+  plugin_id: string;
+  plugin_version: string;
+  manifest_node_id: string;
+  display_name: string;
+  source_schema_id: string;
+  target_schema_id: string;
+  lossless: boolean;
+  deterministic: boolean;
+  stateful: boolean;
+  streaming: boolean;
 }
 
 export interface GraphMutationResponse {
@@ -361,6 +406,7 @@ export interface GraphMutationResponse {
   graph_revision: number;
   created_node_id?: string;
   created_edge_id?: string;
+  affected_binding_count?: number;
   graph_json: OpenOceanGraph;
 }
 
@@ -556,10 +602,30 @@ export async function getReport(runId: string): Promise<FileContentResponse> {
   return response.json() as Promise<FileContentResponse>;
 }
 
+export async function buildPluginPackage(
+  packageName: string, packageSpec: Record<string, unknown>,
+): Promise<{ ok: boolean; package_path: string; builder_stdout: string }> {
+  const response = await fetch('/api/plugins/build', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ package_name: packageName, package_spec: packageSpec }),
+  });
+  await ensureOk(response, 'plugin package build failed');
+  return response.json() as Promise<{ ok: boolean; package_path: string; builder_stdout: string }>;
+}
+
 export async function listNodeTemplates(signal?: AbortSignal): Promise<NodeTemplateResponse> {
   const response = await fetch('/api/blueprint/node-templates', { signal });
   await ensureOk(response, 'node template list failed');
   return response.json() as Promise<NodeTemplateResponse>;
+}
+
+export async function recommendAdapters(
+  sourceSchemaId: string, targetSchemaId: string,
+): Promise<{ ok: boolean; recommendation_count: number; recommendations: AdapterRecommendation[] }> {
+  const query = new URLSearchParams({ source_schema_id: sourceSchemaId, target_schema_id: targetSchemaId });
+  const response = await fetch(`/api/blueprint/adapter-recommendations?${query.toString()}`);
+  await ensureOk(response, 'adapter recommendation failed');
+  return response.json() as Promise<{ ok: boolean; recommendation_count: number; recommendations: AdapterRecommendation[] }>;
 }
 
 export async function createNodeFromTemplate(
@@ -580,6 +646,28 @@ export async function connectBlueprintSockets(
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });
   await ensureOk(response, 'socket connection failed');
+  return response.json() as Promise<GraphMutationResponse>;
+}
+
+export async function connectCompatibleFields(
+  sessionId: string, sourceNodeId: string, targetNodeId: string,
+): Promise<GraphMutationResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections/compatible`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source_node_id: sourceNodeId, target_node_id: targetNodeId }),
+  });
+  await ensureOk(response, 'compatible field connection failed');
+  return response.json() as Promise<GraphMutationResponse>;
+}
+
+export async function removeBlueprintConnection(
+  sessionId: string, edgeId: string,
+): Promise<GraphMutationResponse> {
+  const response = await fetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/graph/connections/${encodeURIComponent(edgeId)}`,
+    { method: 'DELETE' },
+  );
+  await ensureOk(response, 'connection delete failed');
   return response.json() as Promise<GraphMutationResponse>;
 }
 

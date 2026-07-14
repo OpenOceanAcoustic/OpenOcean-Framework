@@ -259,6 +259,43 @@ void emit_protocol_diagnostic(runtime::RunContext& context,
     context.diagnostic_sink().emit(std::move(diagnostic));
 }
 
+void emit_worker_console_diagnostics(runtime::RunContext& context,
+                                     const compiler::PlanNode& node,
+                                     const ProtocolWorkerPayload& payload) {
+    constexpr std::size_t kMaxDiagnostics = 64U;
+    constexpr std::size_t kMaxMessageBytes = 4096U;
+    const auto parsed = parse_object_payload(payload);
+    if (!parsed.has_value()) return;
+    const auto it = parsed->find("diagnostics");
+    if (it == parsed->end() || !it->is_array()) return;
+
+    std::size_t emitted = 0;
+    for (const auto& item : *it) {
+        if (emitted >= kMaxDiagnostics) break;
+        if (!item.is_object()) continue;
+        auto message = item.value("message", std::string{});
+        if (message.empty()) continue;
+        if (message.size() > kMaxMessageBytes) {
+            message.resize(kMaxMessageBytes);
+        }
+
+        diagnostics::Diagnostic diagnostic;
+        const auto severity = item.value("severity", "info");
+        if (severity == "debug") diagnostic.severity = diagnostics::Severity::kDebug;
+        else if (severity == "warning") diagnostic.severity = diagnostics::Severity::kWarning;
+        else if (severity == "error") diagnostic.severity = diagnostics::Severity::kError;
+        else if (severity == "fatal") diagnostic.severity = diagnostics::Severity::kFatal;
+        else diagnostic.severity = diagnostics::Severity::kInfo;
+        diagnostic.code = item.value("code", "OO-PROCESS-WORKER-CONSOLE-001");
+        if (diagnostic.code.empty()) diagnostic.code = "OO-PROCESS-WORKER-CONSOLE-001";
+        diagnostic.message = std::move(message);
+        diagnostic.run_id = context.run_id();
+        diagnostic.node_id = node.node_id;
+        context.diagnostic_sink().emit(std::move(diagnostic));
+        ++emitted;
+    }
+}
+
 [[nodiscard]] std::vector<std::string> manifest_ids(
     const ProtocolWorkerRuntimeOptions& options) {
     std::vector<std::string> ids;
@@ -314,7 +351,7 @@ Status validate_protocol_worker_runtime_spec(const ProtocolWorkerRuntimeSpec& sp
 }
 
 std::string protocol_worker_effective_cache_identity(const ProcessPoolKey& key) {
-    return std::string("process-worker-v1:") + key.to_string();
+    return std::string("process-worker:") + key.to_string();
 }
 
 std::map<std::string, std::string> protocol_worker_snapshot_attributes(
@@ -396,6 +433,24 @@ namespace {
                     attributes["process.worker.output." + key] = value;
                 }
             }
+        }
+    }
+
+    const auto export_it = parsed.find("export_record");
+    if (export_it != parsed.end() && export_it->is_object()) {
+        const auto relative_path = export_it->value("relative_path", std::string{});
+        const auto sha256 = export_it->value("sha256", std::string{});
+        if (!relative_path.empty() && relative_path.size() <= 1024U &&
+            !contains_nul(relative_path)) {
+            attributes["process.worker.output.export.relative_path"] = relative_path;
+        }
+        const auto bytes_it = export_it->find("bytes");
+        if (bytes_it != export_it->end() && bytes_it->is_number_unsigned()) {
+            attributes["process.worker.output.export.bytes"] =
+                std::to_string(bytes_it->get<std::uint64_t>());
+        }
+        if (sha256.size() == 64U && !contains_nul(sha256)) {
+            attributes["process.worker.output.export.sha256"] = sha256;
         }
     }
 
@@ -794,6 +849,7 @@ Status install_protocol_worker_node_executor(
         context.merge_node_provenance_attributes(
             node.node_id,
             protocol_output_attributes(*spec, result.output_payload));
+        emit_worker_console_diagnostics(context, node, result.output_payload);
         context.put_data(node.node_id,
                          output->pin_id,
                          output->schema_id,

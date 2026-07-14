@@ -46,6 +46,7 @@ const std::vector<AppControlCommandDescriptor>& application_control_commands() {
         {"export_graph_json", "graph", {"session_id"}, "Export a session graph as JSON, optionally writing it to disk."},
         {"apply_graph_patch", "graph", {"session_id", "operations"}, "Apply typed graph patch operations.", true, true, true},
         {"list_blueprint_node_templates", "graph", {}, "List backend-declared plugin, value control, and sink templates."},
+        {"recommend_adapters", "graph", {"source_schema_id", "target_schema_id"}, "List explicit installed adapters for two schema contracts without mutating the graph."},
         {"create_value_control_for_socket", "graph", {"session_id", "target_node_id", "target_pin_id", "target_field"}, "Create a value control node and field binding for an input socket.", true, true, true},
         {"create_sink_for_socket", "graph", {"session_id", "source_node_id", "source_pin_id", "source_field"}, "Create a sink node and field binding for an output socket.", true, true, true},
         {"validate_graph", "graph", {"session_id"}, "Compile and validate a session graph without executing it."},

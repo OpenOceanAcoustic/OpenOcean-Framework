@@ -135,6 +135,13 @@ int sleep_for_ms(const char* millis_text) {
     return 0;
 }
 
+int stdin_stdout_json() {
+    std::string payload((std::istreambuf_iterator<char>(std::cin)),
+                        std::istreambuf_iterator<char>());
+    std::cout << "{\"ok\":true,\"echo\":" << payload << "}";
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -155,6 +162,7 @@ int main(int argc, char** argv) {
     if (mode == "artifact" && argc == 4) return artifact_output(argv[2], argv[3]);
     if (mode == "empty-artifact" && argc == 4) return empty_artifact(argv[2], argv[3]);
     if (mode == "sleep" && argc == 3) return sleep_for_ms(argv[2]);
+    if (mode == "stdin-stdout-json") return stdin_stdout_json();
     std::cerr << "bad mode";
     return 3;
 }

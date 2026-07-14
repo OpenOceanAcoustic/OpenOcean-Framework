@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { type Connection, type Node, useEdgesState, useNodesState } from '@xyflow/react';
+import { type Connection, type Edge, type Node, useEdgesState, useNodesState } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
 import {
@@ -12,6 +12,7 @@ import {
   createSession,
   createNodeFromTemplate,
   connectBlueprintSockets,
+  connectCompatibleFields,
   fetchContract,
   getBlueprintDocument,
   getDebugCallStack,
@@ -31,6 +32,8 @@ import {
   listProjectAssets,
   loadInstalledSample,
   pauseRun,
+  recommendAdapters,
+  removeBlueprintConnection,
   openProject,
   debugAction,
   resumeRun,
@@ -58,6 +61,7 @@ import {
   setPathValue,
 } from '../blueprint/schemaInterpreter';
 import { graphToReactFlow, pluginKey } from '../blueprint/toReactFlow';
+import { preflightBlueprint } from './blueprint/preflight';
 import { PluginNode, type PluginNodeData, type PortFieldView } from '../components/PluginNode';
 import { SinkNode, type SinkNodeData } from '../components/SinkNode';
 import { Toolbar } from '../components/Toolbar';
@@ -77,6 +81,7 @@ import {
   enrichNodeData,
   handlesFromEdges,
   parseSnapshotSummary,
+  runConsoleMessages,
   shortPath,
   toTraceEvents,
 } from './scratch/scratchModel';
@@ -84,18 +89,14 @@ import { useStudio } from './StudioContext';
 import { StudioShell } from './StudioShell';
 import type { StudioProblem, StudioSimulationStatus } from './studioState';
 
-const defaultPluginId = 'openocean.demo.oob';
-const defaultPluginVersion = '1.0.0';
-const defaultApkgPath =
-  'E:/phD_sysu/Framework/OpenOcean-OOB-Plugin/dist/oob_demo.apkg';
-
 export function ScratchStudio() {
   const { state: studioState, dispatch } = useStudio();
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
-  const [apkgPath, setApkgPath] = useState(defaultApkgPath);
-  const [sessionId, setSessionId] = useState(`ui.oob.${Date.now()}`);
+  const [apkgPath, setApkgPath] = useState('');
+  const [sessionId, setSessionId] = useState(`ui.scratch.${Date.now()}`);
   const [graphRevision, setGraphRevision] = useState(0);
+  const graphRevisionRef = useRef(0);
   const [activeRunId, setActiveRunId] = useState('');
   const [eventSequence, setEventSequence] = useState(0);
   const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
@@ -103,10 +104,11 @@ export function ScratchStudio() {
   const [report, setReport] = useState<FileContentResponse | null>(null);
   const [previewMode, setPreviewMode] = useState<'log' | 'snapshot' | 'report'>('log');
   const [autoLoadedRunId, setAutoLoadedRunId] = useState('');
+  const [consoleLoadedRunId, setConsoleLoadedRunId] = useState('');
   const [operationLog, setOperationLog] = useState<string[]>([]);
   const [pluginMetadata, setPluginMetadata] = useState<Record<string, PluginInspectResponse>>({});
-  const [selectedPluginId, setSelectedPluginId] = useState(defaultPluginId);
-  const [selectedPluginVersion, setSelectedPluginVersion] = useState(defaultPluginVersion);
+  const [selectedPluginId, setSelectedPluginId] = useState('');
+  const [selectedPluginVersion, setSelectedPluginVersion] = useState('');
   const [nodePayloadDrafts, setNodePayloadDrafts] = useState<Record<string, Record<string, unknown>>>({});
   const [projectRoot, setProjectRoot] = useState('E:/phD_sysu/Framework/OpenOceanProjects/OpenOceanProject');
   const [project, setProject] = useState<ProjectResponse['project'] | null>(null);
@@ -173,8 +175,8 @@ export function ScratchStudio() {
     dispatch({
       type: 'asset/open',
       asset: {
-        assetId: 'scratch.oob',
-        name: 'OOB Scratch Blueprint',
+        assetId: 'scratch.local',
+        name: '临时蓝图',
         assetType: 'scratch',
         sessionId,
         revision: graphRevision,
@@ -184,7 +186,7 @@ export function ScratchStudio() {
   }, [dispatch, graphRevision, project, sessionId]);
 
   useEffect(() => {
-    if (!project || !studioState.activeAssetId || studioState.activeAssetId === 'scratch.oob') return;
+    if (!project || !studioState.activeAssetId || studioState.activeAssetId === 'scratch.local') return;
     const activeAsset = studioState.openAssets.find((asset) => asset.assetId === studioState.activeAssetId);
     if (!activeAsset || activeAsset.sessionId === sessionId) return;
 
@@ -192,11 +194,11 @@ export function ScratchStudio() {
     void getBlueprintDocument(activeAsset.sessionId)
       .then((document) => {
         if (canceled) return;
-        const converted = graphToReactFlow(document.graph_json, { pluginMetadata });
+        const converted = graphToReactFlow(document.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
         setSessionId(activeAsset.sessionId);
         setNodes(converted.nodes);
         setEdges(converted.edges);
-        setGraphRevision(document.graph_revision);
+        recordGraphRevision(document.graph_revision);
         setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
         selectNode(converted.nodes[0]?.id ?? '');
         appendLog(`asset activated ${activeAsset.name}`);
@@ -256,6 +258,18 @@ export function ScratchStudio() {
   }, [debugSessionId, debugStatusQuery.data?.debug, dispatch]);
 
   useEffect(() => {
+    if (!activeRunId || consoleLoadedRunId === activeRunId) return;
+    if (!['completed', 'failed', 'cancelled', 'canceled'].includes(runQuery.data?.lifecycle ?? '')) return;
+    setConsoleLoadedRunId(activeRunId);
+    appendLog(`run ${runQuery.data?.lifecycle ?? 'finished'} ${activeRunId}`);
+    for (const message of runConsoleMessages(runQuery.data)) appendLog(`console ${message}`);
+    if (runQuery.data?.lifecycle === 'failed') {
+      setPreviewMode('log');
+      dispatch({ type: 'panel/set-bottom', panel: 'output' });
+    }
+  }, [activeRunId, consoleLoadedRunId, dispatch, runQuery.data]);
+
+  useEffect(() => {
     if (!activeRunId || runQuery.data?.lifecycle !== 'completed' || autoLoadedRunId === activeRunId) return;
     setAutoLoadedRunId(activeRunId);
     void (async () => {
@@ -263,7 +277,7 @@ export function ScratchStudio() {
         const [snapshotContent, reportContent] = await Promise.all([getSnapshot(activeRunId), getReport(activeRunId)]);
         setSnapshot(snapshotContent);
         setReport(reportContent);
-        setPreviewMode('report');
+        setPreviewMode('log');
         appendLog(`result loaded ${shortPath(snapshotContent.path)}`);
       } catch (error) {
         appendError(error);
@@ -278,6 +292,11 @@ export function ScratchStudio() {
   const selectedNodeId = studioState.selectedNodeId;
   const selectedNode = nodes.find((node) => node.id === selectedNodeId);
   const selectedPayloadDraft = selectedNodeId ? nodePayloadDrafts[selectedNodeId] ?? {} : {};
+  const compatibleSources = useMemo(() => {
+    if (!selectedNodeId) return [];
+    const ids = [...new Set(edges.filter((edge) => edge.target === selectedNodeId).map((edge) => edge.source))];
+    return ids.map((id) => ({ id, label: nodes.find((node) => node.id === id)?.data.label as string || id }));
+  }, [edges, nodes, selectedNodeId]);
   const graphEditDisabled = run?.lifecycle === 'running' || run?.lifecycle === 'paused';
   const connectedHandles = useMemo(() => handlesFromEdges(edges), [edges]);
   const runtimeStates = useMemo(() => mapRuntimeEventsToNodeStates(events), [events]);
@@ -288,7 +307,12 @@ export function ScratchStudio() {
     graphEditDisabled,
     runtimeStates,
     updateInlineField,
+    deleteNode,
   ));
+  const preflightProblems = useMemo(
+    () => preflightBlueprint(flowNodes, edges),
+    [flowNodes, edges],
+  );
   const selectedPlugin = pluginsQuery.data?.packages.find(
     (item) => item.plugin_id === selectedPluginId && item.plugin_version === selectedPluginVersion,
   ) ?? pluginsQuery.data?.packages[0];
@@ -296,9 +320,17 @@ export function ScratchStudio() {
     () => toTraceEvents(traceQuery.data?.events ?? events),
     [events, traceQuery.data?.events],
   );
-  const problems = useMemo<StudioProblem[]>(() => operationLog
-    .filter((entry) => entry.includes('error:'))
-    .map((entry, index) => ({ id: `error.${index}.${entry}`, severity: 'error', message: entry, source: 'Scratch/OOB' })), [operationLog]);
+  const problems = useMemo<StudioProblem[]>(() => [
+    ...preflightProblems.map((problem, index) => ({
+      id: `preflight.${problem.code}.${problem.nodeId ?? 'graph'}.${problem.fieldPath ?? index}`,
+      severity: 'error' as const,
+      message: problem.message,
+      source: '蓝图预检',
+    })),
+    ...operationLog
+      .filter((entry) => entry.includes('error:'))
+      .map((entry, index) => ({ id: `error.${index}.${entry}`, severity: 'error' as const, message: entry, source: 'Studio' })),
+  ], [operationLog, preflightProblems]);
   const simulationStatus: StudioSimulationStatus | null = simulationQuery.data ? {
     simulationTimeNs: simulationQuery.data.current_time_ns ?? 0,
     processedEvents: simulationQuery.data.processed_events,
@@ -320,7 +352,7 @@ export function ScratchStudio() {
       appendLog(`installed ${installed.plugin_id}@${installed.plugin_version}`);
       setSelectedPluginId(installed.plugin_id);
       setSelectedPluginVersion(installed.plugin_version);
-      await pluginsQuery.refetch();
+      await Promise.all([pluginsQuery.refetch(), nodeTemplatesQuery.refetch()]);
     },
     onError: appendError,
   });
@@ -330,13 +362,13 @@ export function ScratchStudio() {
       appendLog(`uploaded ${installed.plugin_id}@${installed.plugin_version}`);
       setSelectedPluginId(installed.plugin_id);
       setSelectedPluginVersion(installed.plugin_version);
-      await pluginsQuery.refetch();
+      await Promise.all([pluginsQuery.refetch(), nodeTemplatesQuery.refetch()]);
     },
     onError: appendError,
   });
   const sessionMutation = useMutation({
     mutationFn: () => createSession(sessionId),
-    onSuccess: (session) => { setGraphRevision(session.graph_revision); appendLog(`session ready ${session.session_id}`); },
+    onSuccess: (session) => { recordGraphRevision(session.graph_revision); appendLog(`session ready ${session.session_id}`); },
     onError: appendError,
   });
   const loadSampleMutation = useMutation({
@@ -350,10 +382,10 @@ export function ScratchStudio() {
     onSuccess: ({ graphResponse, inspected }) => {
       const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
       setPluginMetadata(nextMetadata);
-      const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata });
+      const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
       setNodes(converted.nodes);
       setEdges(converted.edges);
-      setGraphRevision(graphResponse.graph_revision);
+      recordGraphRevision(graphResponse.graph_revision);
       selectNode(converted.nodes[0]?.id ?? '');
       setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json));
       appendLog(`loaded sample graph ${graphResponse.graph_json.id}`);
@@ -371,10 +403,10 @@ export function ScratchStudio() {
     onSuccess: ({ mutation, inspected }) => {
       const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
       setPluginMetadata(nextMetadata);
-      const converted = graphToReactFlow(mutation.graph_json, { pluginMetadata: nextMetadata });
+      const converted = graphToReactFlow(mutation.graph_json, { pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
       setNodes(converted.nodes);
       setEdges(converted.edges);
-      setGraphRevision(mutation.graph_revision);
+      recordGraphRevision(mutation.graph_revision);
       setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
       selectNode(mutation.created_node_id ?? '');
       appendLog(`node created ${inspected.plugin_id}`);
@@ -382,12 +414,23 @@ export function ScratchStudio() {
     onError: appendError,
   });
   const validateMutation = useMutation({
-    mutationFn: () => validateGraph(sessionId),
+    mutationFn: async () => {
+      const local = preflightBlueprint(flowNodes, edges);
+      if (local.length > 0) throw new Error(`蓝图预检失败：${local[0].message}`);
+      return validateGraph(sessionId);
+    },
     onSuccess: (result) => appendLog(`validate ${result.ok ? 'ok' : 'failed'}`),
     onError: appendError,
   });
   const runMutation = useMutation({
-    mutationFn: () => startRun(sessionId, `ui-manual-${Date.now()}`, 'OpenOcean Studio manual blueprint'),
+    mutationFn: async () => {
+      const local = preflightBlueprint(flowNodes, edges);
+      if (local.length > 0) throw new Error(`蓝图预检失败：${local[0].message}`);
+      const validated = await validateGraph(sessionId);
+      if (!validated.ok) throw new Error('后端蓝图校验未通过，运行未启动。');
+      appendLog('validate ok');
+      return startRun(sessionId, `ui-manual-${Date.now()}`, 'OpenOcean Studio manual blueprint');
+    },
     onSuccess: beginRun,
     onError: appendError,
   });
@@ -545,7 +588,7 @@ export function ScratchStudio() {
       nodeId: selectedNodeId,
       boundary,
       enabled: true,
-      assetId: studioState.activeAssetId === 'scratch.oob' ? undefined : studioState.activeAssetId,
+      assetId: studioState.activeAssetId === 'scratch.local' ? undefined : studioState.activeAssetId,
     } as const;
     const next = [...studioState.breakpoints.filter((item) => item.id !== breakpoint.id), breakpoint];
     dispatch({ type: 'breakpoint/add', breakpoint });
@@ -614,6 +657,28 @@ export function ScratchStudio() {
     appendLog(error instanceof Error ? `error: ${error.message}` : 'error: unknown failure');
   }
 
+  function recordGraphRevision(revision: number) {
+    graphRevisionRef.current = revision;
+    setGraphRevision(revision);
+  }
+
+  async function applyRevisionedPatch(operations: Array<Record<string, unknown>>) {
+    try {
+      const result = await applyGraphPatch(sessionId, operations, graphRevisionRef.current);
+      recordGraphRevision(result.graph_revision);
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (!message.includes('revision conflicts')) throw error;
+      const current = await getBlueprintDocument(sessionId);
+      recordGraphRevision(current.graph_revision);
+      const retried = await applyGraphPatch(sessionId, operations, current.graph_revision);
+      recordGraphRevision(retried.graph_revision);
+      appendLog(`blueprint revision refreshed ${current.graph_revision}`);
+      return retried;
+    }
+  }
+
   function beginRun(started: RunResponse) {
     setActiveRunId(started.run_id);
     setEventSequence(0);
@@ -622,6 +687,7 @@ export function ScratchStudio() {
     setReport(null);
     setPreviewMode('log');
     setAutoLoadedRunId('');
+    dispatch({ type: 'panel/set-bottom', panel: 'output' });
     appendLog(`run started ${started.run_id}`);
   }
 
@@ -637,8 +703,7 @@ export function ScratchStudio() {
   async function applySelectedNodePayload() {
     if (!selectedNodeId) return;
     try {
-      const result = await applyGraphPatch(sessionId, [{ kind: 'set_node_payload_json', node_id: selectedNodeId, payload_json: JSON.stringify(nodePayloadDrafts[selectedNodeId] ?? {}) }], graphRevision);
-      setGraphRevision(result.graph_revision);
+      await applyRevisionedPatch([{ kind: 'set_node_payload_json', node_id: selectedNodeId, payload_json: JSON.stringify(nodePayloadDrafts[selectedNodeId] ?? {}) }]);
       appendLog(`node payload updated ${selectedNodeId}`);
     } catch (error) {
       appendError(error);
@@ -655,12 +720,11 @@ export function ScratchStudio() {
       ui: typeof current.ui === 'object' && current.ui !== null ? current.ui : {},
     };
     try {
-      const result = await applyGraphPatch(sessionId, [{
+      const result = await applyRevisionedPatch([{
         kind: 'set_node_metadata',
         node_id: node.id,
         metadata,
-      }], graphRevision);
-      setGraphRevision(result.graph_revision);
+      }]);
       setNodes((currentNodes) => currentNodes.map((item) => item.id === node.id
         ? { ...item, data: { ...item.data, authoringMetadata: metadata } }
         : item));
@@ -684,11 +748,89 @@ export function ScratchStudio() {
         target_pin_id: targetHandle.pin,
         target_field: targetHandle.field,
       });
-      const converted = graphToReactFlow(result.graph_json, { pluginMetadata });
+      const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
       setNodes(converted.nodes);
       setEdges(converted.edges);
-      setGraphRevision(result.graph_revision);
+      recordGraphRevision(result.graph_revision);
       appendLog(`field linked ${sourceHandle.field} -> ${targetHandle.field}`);
+    } catch (error) {
+      appendError(error);
+      const sourceNode = flowNodes.find((node) => node.id === connection.source);
+      const targetNode = flowNodes.find((node) => node.id === connection.target);
+      const sourceData = sourceNode?.data as unknown as Partial<PluginNodeData>;
+      const targetData = targetNode?.data as unknown as Partial<PluginNodeData>;
+      const sourceSchema = sourceData.outputs?.find((port) => port.id === sourceHandle.pin)?.schemaId;
+      const targetSchema = targetData.inputs?.find((port) => port.id === targetHandle.pin)?.schemaId;
+      if (sourceSchema && targetSchema) {
+        try {
+          const suggestions = await recommendAdapters(sourceSchema, targetSchema);
+          if (suggestions.recommendations.length > 0) {
+            appendLog(`adapter candidates: ${suggestions.recommendations.map((item) => item.display_name).join(', ')}`);
+          } else {
+            appendLog(`no installed adapter for ${sourceSchema} -> ${targetSchema}`);
+          }
+        } catch (recommendationError) {
+          appendError(recommendationError);
+        }
+      }
+    }
+  }
+
+  async function connectAllCompatibleFields(sourceNodeId: string) {
+    if (!selectedNodeId || graphEditDisabled) return appendLog('compatible connection blocked: active run');
+    try {
+      const result = await connectCompatibleFields(sessionId, sourceNodeId, selectedNodeId);
+      const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
+      recordGraphRevision(result.graph_revision);
+      appendLog(`compatible fields linked ${sourceNodeId} -> ${selectedNodeId} (${result.affected_binding_count ?? 0})`);
+    } catch (error) {
+      appendError(error);
+    }
+  }
+
+  async function deleteConnections(deletedEdges: Edge[]) {
+    if (graphEditDisabled) {
+      appendLog('connection deletion blocked: active run');
+      return reloadCurrentDocument();
+    }
+    try {
+      let mutation = null;
+      const backendEdgeIds = new Set(deletedEdges.map((edge) =>
+        typeof edge.data?.backendEdgeId === 'string' ? edge.data.backendEdgeId : edge.id));
+      for (const edgeId of backendEdgeIds) {
+        mutation = await removeBlueprintConnection(sessionId, edgeId);
+      }
+      if (!mutation) return;
+      const converted = graphToReactFlow(mutation.graph_json, {
+        pluginMetadata,
+        payloadDrafts: nodePayloadDrafts,
+        nodeTemplates: nodeTemplatesQuery.data?.templates,
+      });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
+      recordGraphRevision(mutation.graph_revision);
+      appendLog(`connection deleted ${deletedEdges.map((edge) => edge.id).join(', ')}`);
+    } catch (error) {
+      appendError(error);
+      await reloadCurrentDocument();
+    }
+  }
+
+  async function reloadCurrentDocument() {
+    try {
+      const document = await getBlueprintDocument(sessionId);
+      const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
+      const converted = graphToReactFlow(document.graph_json, {
+        pluginMetadata,
+        payloadDrafts: payloads,
+        nodeTemplates: nodeTemplatesQuery.data?.templates,
+      });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
+      setNodePayloadDrafts(payloads);
+      recordGraphRevision(document.graph_revision);
     } catch (error) {
       appendError(error);
     }
@@ -698,13 +840,68 @@ export function ScratchStudio() {
     if (graphEditDisabled) return appendLog('field edit blocked: active run');
     try {
       const mutation = await updateNodeFieldValue(sessionId, nodeId, pinId, field.id, value);
-      setGraphRevision(mutation.graph_revision);
+      recordGraphRevision(mutation.graph_revision);
       setNodePayloadDrafts((current) => {
         const payload = structuredClone(current[nodeId] ?? {});
         setPathValue(payload, field.id, value);
         return { ...current, [nodeId]: payload };
       });
       appendLog(`field updated ${nodeId}.${field.id}`);
+    } catch (error) {
+      appendError(error);
+    }
+  }
+
+  async function deleteNode(nodeId: string) {
+    if (graphEditDisabled) return appendLog('node deletion blocked: active run');
+    const label = nodes.find((node) => node.id === nodeId)?.data.label;
+    if (!window.confirm(`确定删除节点“${String(label ?? nodeId)}”及其全部连线吗？`)) return;
+    try {
+      await applyRevisionedPatch([{ kind: 'remove_node', node_id: nodeId }]);
+      const document = await getBlueprintDocument(sessionId);
+      const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
+      const converted = graphToReactFlow(document.graph_json, { pluginMetadata, payloadDrafts: payloads, nodeTemplates: nodeTemplatesQuery.data?.templates });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
+      setNodePayloadDrafts(payloads);
+      recordGraphRevision(document.graph_revision);
+      if (selectedNodeId === nodeId) selectNode('');
+      appendLog(`node deleted ${nodeId}`);
+    } catch (error) {
+      appendError(error);
+    }
+  }
+
+  async function updateNodeInstanceAlias(nodeId: string, alias: string) {
+    if (graphEditDisabled) return appendLog('node alias update blocked: active run');
+    const node = nodes.find((item) => item.id === nodeId);
+    if (!node) return appendLog(`error: node not found ${nodeId}`);
+    const current = (node.data.authoringMetadata ?? {}) as Record<string, unknown>;
+    const currentUi = typeof current.ui === 'object' && current.ui !== null
+      ? { ...current.ui as Record<string, unknown> }
+      : {};
+    const normalized = alias.trim();
+    if (normalized) currentUi.instance_alias = normalized;
+    else delete currentUi.instance_alias;
+    try {
+      await applyRevisionedPatch([{
+        kind: 'set_node_metadata',
+        node_id: nodeId,
+        metadata: { ...current, ui: currentUi },
+      }]);
+      const document = await getBlueprintDocument(sessionId);
+      const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
+      const converted = graphToReactFlow(document.graph_json, {
+        pluginMetadata,
+        payloadDrafts: payloads,
+        nodeTemplates: nodeTemplatesQuery.data?.templates,
+      });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
+      setNodePayloadDrafts(payloads);
+      recordGraphRevision(document.graph_revision);
+      selectNode(nodeId);
+      appendLog(normalized ? `node alias updated ${nodeId}` : `node alias cleared ${nodeId}`);
     } catch (error) {
       appendError(error);
     }
@@ -717,11 +914,11 @@ export function ScratchStudio() {
       await createSession(assetSession);
       await bindSessionToAsset(assetSession, project.project_id, asset.asset_id);
       const document = await getBlueprintDocument(assetSession);
-      const converted = graphToReactFlow(document.graph_json, { pluginMetadata });
+      const converted = graphToReactFlow(document.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
       setSessionId(assetSession);
       setNodes(converted.nodes);
       setEdges(converted.edges);
-      setGraphRevision(document.graph_revision);
+      recordGraphRevision(document.graph_revision);
       setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
       dispatch({ type: 'asset/open', asset: {
         assetId: asset.asset_id,
@@ -739,19 +936,19 @@ export function ScratchStudio() {
   }
 
   async function refreshProjectAssetDocument() {
-    if (!project || !sessionId || studioState.activeAssetId === 'scratch.oob') return;
+    if (!project || !sessionId || studioState.activeAssetId === 'scratch.local') return;
     const document = await getBlueprintDocument(sessionId);
-    const converted = graphToReactFlow(document.graph_json, { pluginMetadata });
+    const converted = graphToReactFlow(document.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
     setNodes(converted.nodes);
     setEdges(converted.edges);
-    setGraphRevision(document.graph_revision);
+    recordGraphRevision(document.graph_revision);
     setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
   }
 
   function runAll() {
     void (async () => {
       try {
-        const freshSession = `ui.oob.${Date.now()}`;
+        const freshSession = `ui.sample.${Date.now()}`;
         setSessionId(freshSession);
         const currentPlugins = await listPlugins();
         let pluginId = selectedPlugin?.plugin_id ?? selectedPluginId;
@@ -768,16 +965,16 @@ export function ScratchStudio() {
           await pluginsQuery.refetch();
         }
         const session = await createSession(freshSession);
-        setGraphRevision(session.graph_revision);
+        recordGraphRevision(session.graph_revision);
         appendLog(`session ready ${session.session_id}`);
         await loadInstalledSample(freshSession, pluginId, pluginVersion);
         const [graphResponse, inspected] = await Promise.all([getBlueprintDocument(freshSession), inspectPlugin(pluginId, pluginVersion)]);
         const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
         setPluginMetadata(nextMetadata);
-        const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata });
+        const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
         setNodes(converted.nodes);
         setEdges(converted.edges);
-        setGraphRevision(graphResponse.graph_revision);
+        recordGraphRevision(graphResponse.graph_revision);
         selectNode(converted.nodes[0]?.id ?? '');
         setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json));
         appendLog(`loaded sample graph ${graphResponse.graph_json.id}`);
@@ -807,7 +1004,7 @@ export function ScratchStudio() {
           onUndo={() => undoMutation.mutate()}
           onRedo={() => redoMutation.mutate()}
           validateDisabled={!sessionId || validateMutation.isPending}
-          runDisabled={!sessionId || runMutation.isPending}
+          runDisabled={!sessionId || runMutation.isPending || preflightProblems.length > 0}
           debugDisabled={!sessionId || debugRunMutation.isPending || graphEditDisabled}
           debugControlDisabled={debugState !== 'paused' || debugActionMutation.isPending}
           pauseDisabled={run?.lifecycle !== 'running' || pauseMutation.isPending}
@@ -815,7 +1012,7 @@ export function ScratchStudio() {
           resumeDisabled={run?.lifecycle !== 'paused' || resumeMutation.isPending}
           undoDisabled={!project || graphEditDisabled || undoMutation.isPending}
           redoDisabled={!project || graphEditDisabled || redoMutation.isPending}
-          workspaceLabel={project?.name ?? 'Scratch Workspace'}
+          workspaceLabel={project?.name ?? '临时工作区'}
         />
       }
       projectExplorer={<ProjectExplorer
@@ -860,6 +1057,7 @@ export function ScratchStudio() {
           onNodeSelect={selectNode}
           onNodeDragStop={(node) => void persistNodePosition(node)}
           onConnect={(connection) => void connectFields(connection)}
+          onEdgesDelete={(deletedEdges) => void deleteConnections(deletedEdges)}
           onTemplateDrop={(templateId, position) => createTemplateNodeMutation.mutate({ templateId, ...position })}
         />
       }
@@ -872,11 +1070,14 @@ export function ScratchStudio() {
           payload={selectedPayloadDraft}
           connectedHandles={connectedHandles}
           graphEditDisabled={graphEditDisabled}
+          compatibleSources={compatibleSources}
           activeRunId={activeRunId}
           run={run}
           resultSummary={resultSummary}
           onPayloadChange={updateSelectedNodePayload}
           onPayloadApply={() => void applySelectedNodePayload()}
+          onConnectCompatible={(sourceNodeId) => void connectAllCompatibleFields(sourceNodeId)}
+          onInstanceAliasChange={(nodeId, alias) => void updateNodeInstanceAlias(nodeId, alias)}
           onLoadSnapshot={() => snapshotMutation.mutate()}
           onLoadReport={() => reportMutation.mutate()}
         />

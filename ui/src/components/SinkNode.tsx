@@ -1,8 +1,9 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { LineChart, Save } from 'lucide-react';
 import type { NodeRuntimeState } from '../studio/runtimeStatus';
+import { NodeDeleteButton, type NodeDeleteAction } from './NodeDeleteButton';
 
-export interface SinkNodeData {
+export interface SinkNodeData extends NodeDeleteAction {
   label: string;
   nodeId: string;
   manifestNodeId: string;
@@ -26,7 +27,10 @@ export function SinkNode({ data, selected }: NodeProps) {
       <div className="mini-node-header">
         <Icon size={14} aria-hidden="true" />
         <strong>{node.label}</strong>
-        <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>{node.runtimeStatus ?? 'idle'}</span>
+        <div className="node-card-actions">
+          <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>{node.runtimeStatus ?? 'idle'}</span>
+          <NodeDeleteButton nodeId={node.nodeId} label={node.label} action={node} />
+        </div>
       </div>
       <div className="sink-path">{node.path || node.sinkKind}</div>
       <Handle

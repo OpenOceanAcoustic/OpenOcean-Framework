@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -55,6 +56,34 @@ std::filesystem::path install_bellhop_package(const TempRoot& temp) {
     auto package = build_bellhop2d_process_worker_package(worker.string());
     REQUIRE(package.ok());
     const auto apkg_root = temp.path / "bellhop.apkg";
+    auto built = build_apkg_package(package, apkg_root);
+    REQUIRE(built.ok());
+
+    PluginInstallOptions options;
+    options.plugin_store_root = temp.path / "plugin_store";
+    auto installed = install_apkg_package(apkg_root, options);
+    REQUIRE(installed.ok());
+    return installed.value().install_root;
+}
+
+std::filesystem::path install_legacy_bellhop_package(const TempRoot& temp) {
+    const std::filesystem::path worker = OO_PROCESS_POOL_MOCK_WORKER_PATH;
+    REQUIRE(std::filesystem::is_regular_file(worker));
+
+    auto package = build_bellhop2d_process_worker_package(worker.string());
+    REQUIRE(package.ok());
+    const auto descriptor = std::find_if(
+        package.stubs.descriptors.begin(),
+        package.stubs.descriptors.end(),
+        [](const auto& item) { return item.target == PluginStubTarget::kProcessWorker; });
+    REQUIRE(descriptor != package.stubs.descriptors.end());
+    descriptor->protocol = "openocean.process_worker.v2";
+    auto body = nlohmann::ordered_json::parse(descriptor->body_json);
+    body["protocol"] = descriptor->protocol;
+    body["cache_identity_hint"] = "legacy-v2-package";
+    descriptor->body_json = body.dump();
+
+    const auto apkg_root = temp.path / "legacy-bellhop.apkg";
     auto built = build_apkg_package(package, apkg_root);
     REQUIRE(built.ok());
 
@@ -136,6 +165,18 @@ TEST_CASE("RuntimeResolver: installed package resolves runtime facts and rejects
     auto mismatch = resolve_process_worker_runtime(resolve_options(temp, &store));
     REQUIRE(mismatch.is_error());
     REQUIRE(mismatch.status().code() == ErrorCode::kPluginVersionMismatch);
+}
+
+TEST_CASE("RuntimeResolver: product runtime rejects legacy worker protocols",
+          "[unit][plugin][runtime_resolver][protocol][defensive]") {
+    TempRoot temp;
+    install_legacy_bellhop_package(temp);
+    auto store = shared_store();
+
+    const auto resolved = resolve_process_worker_runtime(resolve_options(temp, &store));
+    REQUIRE(resolved.is_error());
+    REQUIRE(resolved.status().code() == ErrorCode::kPluginVersionMismatch);
+    REQUIRE(resolved.status().field_path() == "stubs/process[].protocol");
 }
 
 TEST_CASE("RuntimeResolver: sample graph and payload loading reject malformed artifacts",

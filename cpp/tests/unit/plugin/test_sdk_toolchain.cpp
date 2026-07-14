@@ -245,7 +245,7 @@ TEST_CASE("SDK Toolchain: authoring index summarizes generated package facts",
                                 "stubs/process/openocean_example_sdk_authoring_Example_Sdk_Sum_process_worker.json");
     REQUIRE(worker_stub != nullptr);
     REQUIRE(worker_stub->role == "process_worker_stub");
-    REQUIRE(worker_stub->protocol == "openocean.process_worker.v2");
+    REQUIRE(worker_stub->protocol == "openocean.process_worker.v3");
 
     const auto* sample_payload = find_authoring_artifact(index, "samples/input.json");
     REQUIRE(sample_payload != nullptr);
@@ -455,7 +455,7 @@ TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact ca
                                                       PluginStubTarget::kProcessWorker;
                                            });
     REQUIRE(process_descriptor != package.stubs.descriptors.end());
-    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v2");
+    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v3");
     REQUIRE(process_descriptor->transport == "process_pool");
     REQUIRE(process_descriptor->requires_shared_artifacts);
 
@@ -504,12 +504,12 @@ TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data 
                                                       PluginStubTarget::kProcessWorker;
                                            });
     REQUIRE(process_descriptor != package.stubs.descriptors.end());
-    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v2");
+    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v3");
     REQUIRE(process_descriptor->requires_shared_artifacts);
 
     const auto body = nlohmann::json::parse(process_descriptor->body_json);
     REQUIRE(body.at("capabilities").at("shared_artifacts") == true);
-    REQUIRE(body.at("cache_identity_hint").get<std::string>().find("openocean.process_worker.v2") !=
+    REQUIRE(body.at("cache_identity_hint").get<std::string>().find("openocean.process_worker.v3") !=
             std::string::npos);
 
     const auto files = generate_sdk_files(package);
@@ -934,17 +934,173 @@ TEST_CASE("SDK Toolchain: installer validates store options and replacement poli
     auto first = install_apkg_package(temp.path / "replace.apkg", options);
     REQUIRE(first.ok());
 
-    options.reject_existing = false;
+    options.mode = PluginInstallMode::kReplaceExisting;
     auto replacement = install_apkg_package(temp.path / "replace.apkg", options);
     REQUIRE(replacement.ok());
     REQUIRE(replacement.value().install_root == first.value().install_root);
+    REQUIRE(replacement.value().generation > first.value().generation);
+    REQUIRE_FALSE(std::filesystem::exists(options.plugin_store_root / ".staging"));
 
-    std::ifstream registry_file(options.plugin_store_root / "registry.json");
-    REQUIRE(registry_file.is_open());
-    const auto registry = nlohmann::json::parse(registry_file);
-    REQUIRE(registry.at("packages").size() == 1);
-    REQUIRE(registry.at("packages").at(0).at("plugin_id") ==
-            replacement.value().manifest.plugin_id);
-    REQUIRE(registry.at("packages").at(0).at("package_digest") ==
-            replacement.value().package_digest);
+    {
+        std::ifstream registry_file(options.plugin_store_root / "registry.json");
+        REQUIRE(registry_file.is_open());
+        const auto registry = nlohmann::json::parse(registry_file);
+        REQUIRE(registry.at("packages").size() == 1);
+        REQUIRE(registry.at("packages").at(0).at("plugin_id") ==
+                replacement.value().manifest.plugin_id);
+        REQUIRE(registry.at("packages").at(0).at("package_digest") ==
+                replacement.value().package_digest);
+        REQUIRE(registry.at("generation") == replacement.value().generation);
+        REQUIRE(registry.at("packages").at(0).at("generation") ==
+                replacement.value().generation);
+    }
+
+    auto removed = uninstall_apkg_package(replacement.value().manifest.plugin_id,
+                                          replacement.value().manifest.version,
+                                          options);
+    const auto removal_message = removed.is_error() ? removed.status().message() : std::string{};
+    INFO(removal_message);
+    REQUIRE(removed.ok());
+    REQUIRE(removed.value().generation > replacement.value().generation);
+    REQUIRE(removed.value().former_install_root == replacement.value().install_root);
+    REQUIRE_FALSE(std::filesystem::exists(replacement.value().install_root));
+    REQUIRE_FALSE(std::filesystem::exists(options.plugin_store_root / ".staging"));
+
+    std::ifstream empty_registry_file(options.plugin_store_root / "registry.json");
+    REQUIRE(empty_registry_file.is_open());
+    const auto empty_registry = nlohmann::json::parse(empty_registry_file);
+    REQUIRE(empty_registry.at("packages").empty());
+    REQUIRE(empty_registry.at("generation") == removed.value().generation);
+
+    auto missing_remove = uninstall_apkg_package(replacement.value().manifest.plugin_id,
+                                                  replacement.value().manifest.version,
+                                                  options);
+    REQUIRE(missing_remove.is_error());
+    REQUIRE(missing_remove.status().code() == ErrorCode::kPluginNotFound);
+}
+
+TEST_CASE("SDK Toolchain: installer canonicalizes relative plugin store paths",
+          "[unit][plugin][sdk][toolchain][installer][paths]") {
+    TempRoot temp;
+    auto package = build_arithmetic_example_plugin_package();
+    auto built = build_apkg_package(package, temp.path / "relative-store.apkg");
+    REQUIRE(built.ok());
+
+    const auto relative_store = std::filesystem::path("build/gcc-debug") /
+                                temp.path.filename();
+    REQUIRE(relative_store.is_relative());
+    REQUIRE_FALSE(relative_store.empty());
+    std::error_code ec;
+    std::filesystem::remove_all(relative_store, ec);
+    REQUIRE_FALSE(ec);
+
+    PluginInstallOptions options;
+    options.plugin_store_root = relative_store;
+    auto installed = install_apkg_package(temp.path / "relative-store.apkg", options);
+    INFO((installed.is_error() ? installed.status().message() : std::string{}));
+    REQUIRE(installed.ok());
+    REQUIRE(installed.value().install_root.is_absolute());
+
+    {
+        std::ifstream registry_file(
+            installed.value().install_root.parent_path().parent_path() / "registry.json");
+        REQUIRE(registry_file.is_open());
+        const auto registry = nlohmann::json::parse(registry_file);
+        const auto registered_root = std::filesystem::path(
+            registry.at("packages").at(0).at("install_root").get<std::string>());
+        REQUIRE(registered_root.is_absolute());
+        REQUIRE(registered_root.lexically_normal() ==
+                installed.value().install_root.lexically_normal());
+    }
+
+    auto removed = uninstall_apkg_package(installed.value().manifest.plugin_id,
+                                          installed.value().manifest.version,
+                                          options);
+    INFO((removed.is_error() ? removed.status().message() : std::string{}));
+    REQUIRE(removed.ok());
+    REQUIRE_FALSE(std::filesystem::exists(installed.value().install_root));
+    std::filesystem::remove_all(relative_store, ec);
+    REQUIRE_FALSE(ec);
+}
+
+TEST_CASE("canonical plugin package spec preserves node roles and adapter contracts",
+          "[unit][plugin][sdk][package-spec]") {
+    auto request = SdkPayloadBuilder("demo.request.v1", "1")
+        .field("frequency", contracts::PayloadValueType::kFloat64, true, 1)
+        .build();
+    auto result = artifact_payload("demo.result.v1", "1", "artifact");
+    auto generic = artifact_payload("openocean.artifact_ref.v1", "1", "artifact");
+    auto algorithm = SdkNodeBuilder("Demo.Algorithm", "Demo Algorithm")
+        .input_schema(request.schema_id)
+        .output_schema(result.schema_id)
+        .build();
+    auto adapter = SdkNodeBuilder("Demo.Adapter", "Demo Adapter")
+        .input_schema(result.schema_id)
+        .output_schema("openocean.artifact_ref.v1")
+        .build();
+    CertificationFaultFixture certification;
+    certification.healthy_payload_json = R"({"frequency":50.0})";
+    certification.cases = {
+        CertificationFaultCase{"invalid-payload",
+                               CertificationFaultKind::kMalformedJson,
+                               "{}",
+                               1000,
+                               1024U},
+    };
+
+    auto spec = interface_bind("openocean.demo.package", "Demo Package", "1.0.0")
+        .abi_version("openocean-stable-abi-v1")
+        .payload(request)
+        .payload(result)
+        .payload(generic)
+        .node(algorithm)
+        .node(adapter)
+        .license_text("Demo license\n")
+        .node_role("Demo.Algorithm", PluginNodeRole::kAlgorithm)
+        .adapter_contract("Demo.Adapter",
+            AdapterContract{"demo.result.v1", "openocean.artifact_ref.v1", true,
+                            true, false, false})
+        .native_worker({}, "runtime/demo_worker.exe")
+        .certification_fault_fixture(std::move(certification))
+        .build_package_spec();
+
+    const auto validation = validate_plugin_package_spec(spec);
+    REQUIRE(validation.ok());
+    const auto text = plugin_package_spec_to_json(spec).dump();
+    auto parsed = plugin_package_spec_from_json(text);
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value().format == "openocean.plugin_package_spec.v1");
+    REQUIRE(parsed.value().nodes.size() == 2);
+    REQUIRE(parsed.value().nodes[0].role == PluginNodeRole::kAlgorithm);
+    REQUIRE(parsed.value().nodes[1].role == PluginNodeRole::kAdapter);
+    REQUIRE(parsed.value().nodes[1].adapter.has_value());
+    REQUIRE(parsed.value().nodes[1].adapter->source_schema_id == "demo.result.v1");
+    REQUIRE(parsed.value().plugin.certification_fault_fixture.has_value());
+    REQUIRE(parsed.value().plugin.certification_fault_fixture->cases.size() == 1);
+    REQUIRE(parsed.value().plugin.certification_fault_fixture->cases[0].id ==
+            "invalid-payload");
+    REQUIRE(plugin_package_spec_to_json(parsed.value()).dump() == text);
+}
+
+TEST_CASE("canonical package spec rejects executable script escape hatches",
+          "[unit][plugin][sdk][package-spec][defensive]") {
+    PluginPackageSpec spec;
+    spec.plugin = build_arithmetic_example_plugin_package();
+    spec.execution.kind = PackageExecutionKind::kGenericCli;
+    spec.execution.entrypoint = "runtime/tool.exe";
+    spec.execution.cli.argv_template = {"--input", "{payload.value}"};
+    spec.execution.cli.wrapper_script = "powershell -File unsafe.ps1";
+    spec.nodes.push_back(PackageNodeContract{
+        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm, std::nullopt});
+
+    const auto validation = validate_plugin_package_spec(spec);
+    REQUIRE_FALSE(validation.ok());
+    REQUIRE(has_code(validation, "package_spec.cli_script_forbidden"));
+
+    spec.execution.cli.wrapper_script.clear();
+    spec.nodes.front().role = PluginNodeRole::kAdapter;
+    spec.nodes.front().adapter = AdapterContract{};
+    const auto adapter_validation = validate_plugin_package_spec(spec);
+    REQUIRE_FALSE(adapter_validation.ok());
+    REQUIRE(has_code(adapter_validation, "package_spec.adapter_schema"));
 }

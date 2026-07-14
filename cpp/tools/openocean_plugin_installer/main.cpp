@@ -52,7 +52,7 @@ bool parse_install_args(int argc,
 int install_package(const InstallOptions& parsed) {
     openocean::plugin::PluginInstallOptions options;
     options.plugin_store_root = parsed.store_root;
-    options.reject_existing = true;
+    options.mode = openocean::plugin::PluginInstallMode::kRejectExisting;
 
     auto installed =
         openocean::plugin::install_apkg_package(parsed.package_root, options);

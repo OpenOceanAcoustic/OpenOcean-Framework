@@ -1,5 +1,6 @@
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
+#include "openocean/command/command_runtime.hpp"
 
 #include "openocean/process/process_pool.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
@@ -473,11 +474,12 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
 }
 
 [[nodiscard]] BlueprintNodeTemplate builtin_template(std::string manifest_node_id,
-                                                     std::string display_name) {
+                                                      std::string display_name) {
     BlueprintNodeTemplate out;
     out.node_template_id = node_template_id("openocean.builtin", "0.7.0", manifest_node_id);
     out.manifest_node_id = std::move(manifest_node_id);
     out.display_name = std::move(display_name);
+    out.plugin_display_name = "OpenOcean Builtins";
     out.plugin_id = "openocean.builtin";
     out.plugin_version = "0.7.0";
     out.abi_version = "m07";
@@ -540,6 +542,7 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
             "openocean.language", "1", manifest_node_id);
         node.manifest_node_id = std::move(manifest_node_id);
         node.display_name = std::move(display_name);
+        node.plugin_display_name = "OpenOcean Blueprint Language";
         node.plugin_id = "openocean.language";
         node.plugin_version = "1";
         node.abi_version = "pbe05";
@@ -582,6 +585,9 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
     out.schema_id = std::move(schema_id);
     out.type_id = std::move(type_id);
     out.value_type = field.value("type", std::string{"unknown"});
+    out.unit = field.value("unit", std::string{});
+    out.shape = field.value("shape", std::vector<int>{});
+    out.semantic_tags = string_array(field.value("semantic_tags", Json::array()));
     out.required = field.value("required", false);
     out.default_value = field.value("default_value", std::string{});
     out.enum_values = string_array(field.value("enum_values", Json::array()));
@@ -630,6 +636,16 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
 void append_plugin_templates(const plugin::ApkgPackage& package,
                              std::vector<BlueprintNodeTemplate>& out) {
     const auto fields_by_schema = payload_fields_by_schema(package);
+    std::unordered_map<std::string, plugin::PackageNodeContract> package_nodes;
+    for (const auto& file : package.files) {
+        if (file.relative_path.generic_string() != "package-spec.json") continue;
+        auto spec = plugin::plugin_package_spec_from_json(file.content);
+        if (spec.is_error()) continue;
+        for (const auto& contract : spec.value().nodes) {
+            package_nodes.emplace(contract.node_id, contract);
+        }
+        break;
+    }
     for (const auto& manifest_node : package.manifest.nodes) {
         BlueprintNodeTemplate node;
         node.node_template_id = node_template_id(package.manifest.plugin_id,
@@ -637,9 +653,27 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
                                                 manifest_node.id);
         node.manifest_node_id = manifest_node.id;
         node.display_name = manifest_node.display_name;
+        node.plugin_display_name = package.manifest.name.empty()
+                                       ? package.manifest.plugin_id
+                                       : package.manifest.name;
         node.plugin_id = package.manifest.plugin_id;
         node.plugin_version = package.manifest.version;
         node.abi_version = package.manifest.abi_version;
+        if (const auto contract = package_nodes.find(manifest_node.id);
+            contract != package_nodes.end()) {
+            node.node_role = std::string(plugin::to_string(contract->second.role));
+            node.category = node.node_role == "sink" || node.node_role == "visualization"
+                                ? "output" : node.node_role;
+            if (contract->second.adapter.has_value()) {
+                const auto& adapter = *contract->second.adapter;
+                node.adapter_source_schema_id = adapter.source_schema_id;
+                node.adapter_target_schema_id = adapter.target_schema_id;
+                node.adapter_lossless = adapter.lossless;
+                node.adapter_deterministic = adapter.deterministic;
+                node.adapter_stateful = adapter.stateful;
+                node.adapter_streaming = adapter.streaming;
+            }
+        }
 
         for (std::size_t i = 0; i < manifest_node.input_schemas.size(); ++i) {
             const auto& schema_id = manifest_node.input_schemas[i];
@@ -1500,6 +1534,9 @@ struct OpenOceanEngine::Impl {
         process::ProtocolWorkerRuntimeOptions runtime_options;
         runtime_options.pool_manager = &pool;
         runtime_options.require_cache_identity = true;
+        command::CommandRuntimeOptions command_options;
+        command_options.require_cache_identity = true;
+        bool has_command_runtime = false;
 
         std::set<std::pair<std::string, std::string>> resolved_plugins;
         std::set<std::string> stateful_manifests;
@@ -1517,7 +1554,36 @@ struct OpenOceanEngine::Impl {
                 options.environment["OPENOCEAN_EXPORT_ROOT"] = config.export_root.string();
             }
 
-            auto resolved = plugin::resolve_process_worker_runtime(options);
+            auto execution_kind = plugin::resolve_package_execution_kind(options);
+            const bool generic_cli = execution_kind.ok() &&
+                execution_kind.value() == plugin::PackageExecutionKind::kGenericCli;
+            if (execution_kind.is_error() &&
+                execution_kind.status().code() != ErrorCode::kFieldMissing) {
+                return execution_kind.status();
+            }
+            if (generic_cli) {
+                auto resolved = plugin::resolve_command_runtime(options, node.manifest_node_id);
+                if (resolved.is_error()) return resolved.status();
+                if (node.execution.mode != simulation::NodeExecutionMode::kBatch) {
+                    return app_status(
+                        ErrorCode::kPluginVersionMismatch,
+                        "generic CLI plugins only support batch execution",
+                        "node.execution.mode",
+                        "Use a native process worker for scheduled or stateful execution.");
+                }
+                auto patch = plugin::patch_graph_node_for_command_runtime(
+                    graph, resolved.value().package.manifest, resolved.value(), node.id);
+                if (!patch.ok()) return patch;
+                command_options.default_manifest_node_id = resolved.value().manifest_node_id;
+                command_options.specs_by_manifest_node_id.emplace(
+                    resolved.value().manifest_node_id, resolved.value().spec);
+                command_options.specs_by_node_id.emplace(node.id, resolved.value().spec);
+                has_command_runtime = true;
+                resolved_plugins.emplace(node.plugin_id, node.plugin_version);
+                continue;
+            }
+
+            auto resolved = plugin::resolve_process_worker_runtime(options, node.manifest_node_id);
             if (resolved.is_error()) return resolved.status();
             if (node.execution.mode != simulation::NodeExecutionMode::kBatch &&
                 resolved.value().spec.worker.protocol_version !=
@@ -1554,12 +1620,18 @@ struct OpenOceanEngine::Impl {
 
         for (const auto& [node_id, payload] : payloads) {
             runtime_options.default_inputs_by_node_id.emplace(node_id, payload);
+            command_options.default_inputs_by_node_id.emplace(node_id, payload);
         }
 
         auto install = process::install_protocol_worker_node_executor(
             executors,
             std::move(runtime_options));
         if (!install.ok()) return install;
+        if (has_command_runtime) {
+            auto command_install = command::install_command_node_executor(
+                executors, std::move(command_options));
+            if (!command_install.ok()) return command_install;
+        }
 
         (void)resolved_plugins;
         return Status::Ok();
@@ -1999,6 +2071,27 @@ std::vector<SessionSummary> OpenOceanEngine::list_sessions() const {
         out.push_back(impl_->make_summary(session));
     }
     return out;
+}
+
+[[nodiscard]] bool socket_contracts_compatible(
+    const BlueprintSocketDescriptor& source,
+    const BlueprintSocketDescriptor& target) {
+    const bool type_compatible = source.schema_id == target.schema_id ||
+                                 source.value_type == target.value_type;
+    if (!type_compatible) return false;
+    if (!source.shape.empty() && !target.shape.empty() && source.shape != target.shape) {
+        return false;
+    }
+    if (!source.unit.empty() && !target.unit.empty() && source.unit != target.unit) {
+        return false;
+    }
+    for (const auto& required_tag : target.semantic_tags) {
+        if (std::find(source.semantic_tags.begin(), source.semantic_tags.end(), required_tag) ==
+            source.semantic_tags.end()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 Result<ProjectSummary> OpenOceanEngine::create_project(const fs::path& root,
@@ -2916,18 +3009,58 @@ OpenOceanEngine::list_blueprint_node_templates() const {
         for (auto& item : templates.value()) {
             if (item.plugin_id == "openocean.language") {
                 item.category = "language";
-            } else if (item.plugin_id.find("adapter") != std::string::npos ||
-                item.manifest_node_id.find("Adapter") != std::string::npos) {
-                item.category = "adapter";
-            } else if (item.plugin_id == "openocean.official.file_export" ||
-                       item.manifest_node_id.find("Export") != std::string::npos) {
-                item.category = "output";
             } else if (item.plugin_id == "openocean.builtin") {
                 item.category = "compatibility";
             }
         }
     }
     return templates;
+}
+
+Result<std::vector<AdapterRecommendation>> OpenOceanEngine::recommend_adapters(
+    const std::string& source_schema_id,
+    const std::string& target_schema_id) const {
+    if (source_schema_id.empty() || target_schema_id.empty() ||
+        source_schema_id.find('\0') != std::string::npos ||
+        target_schema_id.find('\0') != std::string::npos) {
+        return Result<std::vector<AdapterRecommendation>>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "source_schema_id and target_schema_id are required",
+            "schema_id",
+            "Select a source and target field socket before requesting adapters."));
+    }
+    auto templates = list_blueprint_node_templates();
+    if (templates.is_error()) {
+        return Result<std::vector<AdapterRecommendation>>::Error(templates.status());
+    }
+    std::vector<AdapterRecommendation> out;
+    for (const auto& item : templates.value()) {
+        if (item.node_role != "adapter" ||
+            item.adapter_source_schema_id != source_schema_id ||
+            item.adapter_target_schema_id != target_schema_id) {
+            continue;
+        }
+        out.push_back(AdapterRecommendation{
+            item.node_template_id,
+            item.plugin_id,
+            item.plugin_version,
+            item.manifest_node_id,
+            item.display_name,
+            item.adapter_source_schema_id,
+            item.adapter_target_schema_id,
+            item.adapter_lossless,
+            item.adapter_deterministic,
+            item.adapter_stateful,
+            item.adapter_streaming,
+        });
+    }
+    std::sort(out.begin(), out.end(), [](const auto& lhs, const auto& rhs) {
+        if (lhs.lossless != rhs.lossless) return lhs.lossless > rhs.lossless;
+        if (lhs.deterministic != rhs.deterministic) return lhs.deterministic > rhs.deterministic;
+        if (lhs.stateful != rhs.stateful) return lhs.stateful < rhs.stateful;
+        return lhs.node_template_id < rhs.node_template_id;
+    });
+    return Result<std::vector<AdapterRecommendation>>::Ok(std::move(out));
 }
 
 Result<std::vector<BlueprintNodeTemplate>>
@@ -2948,6 +3081,7 @@ OpenOceanEngine::list_blueprint_node_templates(const std::string& project_id) co
             node.node_template_id = "language.asset." + summary.asset_id.value() + ".call";
             node.manifest_node_id = "Language.Call";
             node.display_name = "Call " + asset.value().display_name;
+            node.plugin_display_name = "OpenOcean Blueprint Project";
             node.plugin_id = "openocean.language";
             node.plugin_version = "1";
             node.abi_version = "pbe05";
@@ -2985,6 +3119,7 @@ OpenOceanEngine::list_blueprint_node_templates(const std::string& project_id) co
                 node.manifest_node_id = method.kind == blueprint::InterfaceMethodKind::kEvent
                     ? "Language.EventEmit" : "Language.InterfaceCall";
                 node.display_name = asset.value().display_name + "." + method.method_id;
+                node.plugin_display_name = "OpenOcean Blueprint Project";
                 node.plugin_id = "openocean.language";
                 node.plugin_version = "1";
                 node.abi_version = "pbe05";
@@ -3100,8 +3235,7 @@ Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
             "socket", "Use sockets returned by the node template catalog."));
     }
     if (!source_socket->connectable || !target_socket->connectable ||
-        (source_socket->value_type != target_socket->value_type &&
-         source_socket->schema_id != target_socket->schema_id)) {
+        !socket_contracts_compatible(*source_socket, *target_socket)) {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kTypeMismatch, "socket value contracts are incompatible", "socket",
             "Insert an explicit adapter plugin between incompatible sockets."));
@@ -3130,6 +3264,124 @@ Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
     auto graph = export_graph_json(request.session_id);
     result.graph_json = graph.ok() ? graph.value() : std::string{};
     for (const auto& session : list_sessions()) if (session.session_id == request.session_id) result.session = session;
+    return Result<GraphMutationResult>::Ok(std::move(result));
+}
+
+Result<GraphMutationResult> OpenOceanEngine::connect_compatible_fields(
+    const ConnectCompatibleFieldsRequest& request) {
+    if (request.session_id.empty() || request.source_node_id.empty() ||
+        request.target_node_id.empty() || request.source_node_id == request.target_node_id) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "session_id and two distinct endpoint nodes are required",
+            "node_id",
+            "Select an upstream node and a distinct downstream node."));
+    }
+    auto templates = list_blueprint_node_templates();
+    if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
+    auto document_text = export_blueprint_document_json(request.session_id);
+    if (document_text.is_error()) {
+        return Result<GraphMutationResult>::Error(document_text.status());
+    }
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
+    const auto* source = document.value().graph.find_node(request.source_node_id);
+    const auto* target = document.value().graph.find_node(request.target_node_id);
+    if (source == nullptr || target == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kPluginNotFound,
+            "compatible-field endpoint node does not exist",
+            "node_id",
+            "Create both nodes before connecting compatible fields."));
+    }
+
+    const BlueprintNodeTemplate* source_template = nullptr;
+    const BlueprintNodeTemplate* target_template = nullptr;
+    for (const auto& templ : templates.value()) {
+        if (source_template == nullptr && template_matches_node(templ, *source)) {
+            source_template = &templ;
+        }
+        if (target_template == nullptr && template_matches_node(templ, *target)) {
+            target_template = &templ;
+        }
+    }
+    if (source_template == nullptr || target_template == nullptr) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kPluginNotFound,
+            "node template metadata is unavailable",
+            "node_template",
+            "Install both plugin packages before connecting their fields."));
+    }
+
+    std::vector<blueprint::Edge> candidate_edges;
+    std::size_t binding_count = 0;
+    for (const auto& output : source_template->sockets) {
+        if (output.direction != SocketDirection::kOutput || !output.connectable) continue;
+        for (const auto& input : target_template->sockets) {
+            if (input.direction != SocketDirection::kInput || !input.connectable ||
+                input.field_path != output.field_path ||
+                !socket_contracts_compatible(output, input) ||
+                target_field_already_bound(document.value().graph,
+                                           request.target_node_id,
+                                           input.pin_id,
+                                           input.field_path)) {
+                continue;
+            }
+            auto edge = std::find_if(candidate_edges.begin(), candidate_edges.end(),
+                [&](const blueprint::Edge& item) {
+                    return item.from_pin_id == output.pin_id && item.to_pin_id == input.pin_id;
+                });
+            if (edge == candidate_edges.end()) {
+                const auto edge_id = unique_edge_id(
+                    document.value().graph,
+                    "edge-" + request.source_node_id + "-to-" + request.target_node_id +
+                        "-" + output.pin_id + "-to-" + input.pin_id + "-compatible");
+                candidate_edges.push_back(make_field_binding_edge(
+                    edge_id,
+                    request.source_node_id,
+                    output.pin_id,
+                    request.target_node_id,
+                    input.pin_id,
+                    output.field_path,
+                    input.field_path));
+            } else {
+                contracts::FieldBinding binding;
+                binding.target_field = input.field_path;
+                binding.source = contracts::BindingSource::upstream_field(
+                    request.source_node_id, output.field_path);
+                edge->field_bindings.push_back(std::move(binding));
+            }
+            ++binding_count;
+            break;
+        }
+    }
+    if (binding_count == 0U) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kTypeMismatch,
+            "no unconnected same-name fields have compatible contracts",
+            "field_bindings",
+            "Connect one field manually or insert an explicit adapter plugin."));
+    }
+
+    GraphPatch patch;
+    patch.expected_revision = document.value().revision;
+    const auto first_edge_id = candidate_edges.front().id;
+    for (auto& edge : candidate_edges) {
+        GraphPatchOperation operation;
+        operation.kind = GraphPatchKind::kAddEdge;
+        operation.edge = std::move(edge);
+        patch.operations.push_back(std::move(operation));
+    }
+    auto status = apply_graph_patch(request.session_id, patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    GraphMutationResult result;
+    result.created_edge_id = first_edge_id;
+    result.affected_binding_count = binding_count;
+    auto graph = export_graph_json(request.session_id);
+    result.graph_json = graph.ok() ? graph.value() : std::string{};
+    for (const auto& session : list_sessions()) {
+        if (session.session_id == request.session_id) result.session = session;
+    }
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
@@ -3519,10 +3771,36 @@ Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
 }
 
 Result<plugin::InstalledPluginPackage> OpenOceanEngine::install_plugin(
-    const fs::path& apkg_root) {
+    const fs::path& apkg_root,
+    plugin::PluginInstallMode mode) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->active_runs != 0U) {
+        return Result<plugin::InstalledPluginPackage>::Error(app_status(
+            ErrorCode::kRuntimeError,
+            "plugin installation is blocked while runs are active",
+            "engine.active_runs",
+            "Wait for active runs to complete or cancel them before changing the plugin store."));
+    }
     plugin::PluginInstallOptions options;
     options.plugin_store_root = impl_->config.plugin_store_root;
+    options.mode = mode;
     return plugin::install_apkg_package(apkg_root, options);
+}
+
+Result<plugin::RemovedPluginPackage> OpenOceanEngine::uninstall_plugin(
+    const std::string& plugin_id,
+    const std::string& plugin_version) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->active_runs != 0U) {
+        return Result<plugin::RemovedPluginPackage>::Error(app_status(
+            ErrorCode::kRuntimeError,
+            "plugin removal is blocked while runs are active",
+            "engine.active_runs",
+            "Wait for active runs to complete or cancel them before changing the plugin store."));
+    }
+    plugin::PluginInstallOptions options;
+    options.plugin_store_root = impl_->config.plugin_store_root;
+    return plugin::uninstall_apkg_package(plugin_id, plugin_version, options);
 }
 
 Result<std::vector<plugin::PluginStoreEntry>> OpenOceanEngine::list_plugins() const {

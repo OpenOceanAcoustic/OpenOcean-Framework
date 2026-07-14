@@ -255,6 +255,28 @@ void handle_run(const Json& request) {
         write_response(std::move(response));
         return;
     }
+    if (mode == "console_diagnostics") {
+        auto response = base_response(request);
+        response["payload"] = Json{
+            {"result", 2},
+            {"diagnostics", Json::array({Json{
+                {"severity", "info"},
+                {"message", "OOB calculation finished in 74 milliseconds"},
+            }})},
+        };
+        write_response(std::move(response));
+        return;
+    }
+    if (mode == "export_record") {
+        auto response = base_response(request);
+        response["payload"] = Json{{"export_record", Json{
+            {"relative_path", "results/oob-output.shd"},
+            {"bytes", 4092088},
+            {"sha256", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+        }}};
+        write_response(std::move(response));
+        return;
+    }
 
     const auto lhs = payload.value("lhs", 1);
     const auto rhs = payload.value("rhs", 1);

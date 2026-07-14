@@ -256,6 +256,14 @@ oo_set_runtime_output(openocean_apkg_validator "${OO_BUILDER_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_apkg_validator)
 
 if(OPENOCEAN_BUILD_TESTS)
+    add_test(NAME test_sdk_cmake_bundle
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${OO_ROOT}/tests/integration/sdk_bundle_smoke"
+            "-DBINARY_DIR=${CMAKE_BINARY_DIR}/sdk_bundle_smoke"
+            "-DSDK_DIR=${OO_SDK_BUNDLE_DIR}"
+            "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            -P "${OO_ROOT}/tests/integration/run_sdk_bundle_smoke.cmake")
+    set_tests_properties(test_sdk_cmake_bundle PROPERTIES LABELS "sdk;integration")
     execute_process(
         COMMAND git rev-parse HEAD
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -306,6 +314,9 @@ add_custom_target(openocean_sdk_bundle ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${OO_ROOT}/sdk/OpenOceanSDKConfig.cmake"
             "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanSDKConfig.cmake"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${OO_ROOT}/sdk/OpenOceanPluginSpecExporter.cpp.in"
+            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanPluginSpecExporter.cpp.in"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "$<TARGET_FILE_DIR:openocean_plugin_builder>"
             "${OO_SDK_BUNDLE_DIR}/tools"
@@ -403,6 +414,7 @@ if(OPENOCEAN_BUILD_TESTS)
             openocean_plugin_builder
             openocean_plugin_installer
             openocean_apkg_validator
+            oo_command_mock_tool
             oo_process_pool_mock_worker)
         target_compile_definitions(test_openocean_cli PRIVATE
             "OO_RUNTIME_HOST_PATH=\"$<TARGET_FILE:openocean_runtime_host>\""
@@ -410,13 +422,15 @@ if(OPENOCEAN_BUILD_TESTS)
             "OO_PLUGIN_INSTALLER_PATH=\"$<TARGET_FILE:openocean_plugin_installer>\""
             "OO_APKG_VALIDATOR_PATH=\"$<TARGET_FILE:openocean_apkg_validator>\""
             "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
+            "OO_COMMAND_MOCK_TOOL_PATH=\"$<TARGET_FILE:oo_command_mock_tool>\""
             "OO_BELLHOP_WORKER_CANDIDATE=\"${OO_WORKSPACE_ROOT}/OpenOcean-Bellhop/bin/OpenOceanBellhopWorker.exe\""
         )
     endif()
 
     if(TARGET test_openocean_engine)
-        add_dependencies(test_openocean_engine oo_process_pool_mock_worker)
+        add_dependencies(test_openocean_engine oo_process_pool_mock_worker oo_command_mock_tool)
         target_compile_definitions(test_openocean_engine PRIVATE
+            "OO_COMMAND_MOCK_TOOL_PATH=\"$<TARGET_FILE:oo_command_mock_tool>\""
             "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
         )
     endif()

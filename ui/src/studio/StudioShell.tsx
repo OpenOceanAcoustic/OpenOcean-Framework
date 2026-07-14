@@ -39,49 +39,49 @@ interface StudioShellProps {
 }
 
 const leftTabs: Array<{ id: LeftPanelId; label: string; icon: typeof FolderTree }> = [
-  { id: 'project', label: 'Project Explorer', icon: FolderTree },
-  { id: 'library', label: 'Node Library', icon: Boxes },
+  { id: 'project', label: '项目资源', icon: FolderTree },
+  { id: 'library', label: '节点库', icon: Boxes },
 ];
 
 const rightTabs: Array<{ id: RightPanelId; label: string; icon: typeof Braces }> = [
-  { id: 'inspector', label: 'Inspector', icon: Braces },
-  { id: 'breakpoints', label: 'Breakpoints', icon: Bug },
-  { id: 'watch', label: 'Watch', icon: Eye },
-  { id: 'call-stack', label: 'Call Stack', icon: ListTree },
+  { id: 'inspector', label: '属性检查器', icon: Braces },
+  { id: 'breakpoints', label: '断点', icon: Bug },
+  { id: 'watch', label: '监视', icon: Eye },
+  { id: 'call-stack', label: '调用栈', icon: ListTree },
 ];
 
 const bottomTabs: Array<{ id: BottomPanelId; label: string; icon: typeof CircleAlert }> = [
-  { id: 'problems', label: 'Problems', icon: CircleAlert },
-  { id: 'output', label: 'Output', icon: TerminalSquare },
-  { id: 'history', label: 'History', icon: FileClock },
-  { id: 'trace', label: 'Trace', icon: Activity },
-  { id: 'simulation', label: 'Simulation', icon: Clock3 },
+  { id: 'problems', label: '问题', icon: CircleAlert },
+  { id: 'output', label: '输出', icon: TerminalSquare },
+  { id: 'history', label: '历史', icon: FileClock },
+  { id: 'trace', label: '运行追踪', icon: Activity },
+  { id: 'simulation', label: '仿真', icon: Clock3 },
 ];
 
 export function StudioShell(props: StudioShellProps) {
   const { state, dispatch } = useStudio();
   const [mobileDrawer, setMobileDrawer] = useState<'left' | 'right' | null>(null);
-  const leftLabel = leftTabs.find((tab) => tab.id === state.leftPanel)?.label ?? 'Project Explorer';
-  const rightLabel = rightTabs.find((tab) => tab.id === state.rightPanel)?.label ?? 'Inspector';
-  const bottomLabel = bottomTabs.find((tab) => tab.id === state.bottomPanel)?.label ?? 'Problems';
+  const leftLabel = leftTabs.find((tab) => tab.id === state.leftPanel)?.label ?? '项目资源';
+  const rightLabel = rightTabs.find((tab) => tab.id === state.rightPanel)?.label ?? '属性检查器';
+  const bottomLabel = bottomTabs.find((tab) => tab.id === state.bottomPanel)?.label ?? '问题';
 
   return (
     <div className="studio-shell">
-      <header className="studio-command-bar" aria-label="Studio command bar">
+      <header className="studio-command-bar" aria-label="Studio 命令栏">
         {props.commandBar}
-        <nav className="studio-mobile-actions" aria-label="Mobile workspace panels">
+        <nav className="studio-mobile-actions" aria-label="移动工作区面板">
           <button
             type="button"
-            aria-label="Open project drawer"
-            title="Project and node library"
+            aria-label="打开项目抽屉"
+            title="项目与节点库"
             onClick={() => setMobileDrawer((current) => current === 'left' ? null : 'left')}
           >
             <FolderTree size={17} />
           </button>
           <button
             type="button"
-            aria-label="Open details drawer"
-            title="Inspector and debug panels"
+            aria-label="打开详情抽屉"
+            title="属性检查器与调试面板"
             onClick={() => setMobileDrawer((current) => current === 'right' ? null : 'right')}
           >
             <Braces size={17} />
@@ -93,22 +93,22 @@ export function StudioShell(props: StudioShellProps) {
           <button
             className="studio-mobile-scrim"
             type="button"
-            aria-label="Close workspace drawer"
+            aria-label="关闭工作区抽屉"
             onClick={() => setMobileDrawer(null)}
           />
           <aside
             className={`studio-mobile-drawer studio-mobile-drawer-${mobileDrawer}`}
-            aria-label={mobileDrawer === 'left' ? 'Mobile project drawer' : 'Mobile details drawer'}
+            aria-label={mobileDrawer === 'left' ? '移动项目抽屉' : '移动详情抽屉'}
           >
             <div className="studio-mobile-drawer-heading">
               <strong>{mobileDrawer === 'left' ? leftLabel : rightLabel}</strong>
-              <button type="button" aria-label="Close workspace drawer" onClick={() => setMobileDrawer(null)}>
+              <button type="button" aria-label="关闭工作区抽屉" onClick={() => setMobileDrawer(null)}>
                 <X size={16} />
               </button>
             </div>
             {mobileDrawer === 'left' ? (
               <>
-                <nav className="studio-mobile-drawer-tabs" aria-label="Mobile workspace views">
+                <nav className="studio-mobile-drawer-tabs" aria-label="移动工作区视图">
                   {leftTabs.map((tab) => (
                     <button
                       key={tab.id}
@@ -127,7 +127,7 @@ export function StudioShell(props: StudioShellProps) {
               </>
             ) : (
               <>
-                <nav className="studio-mobile-drawer-tabs" aria-label="Mobile detail views">
+                <nav className="studio-mobile-drawer-tabs" aria-label="移动详情视图">
                   {rightTabs.map((tab) => (
                     <button
                       key={tab.id}
@@ -151,7 +151,7 @@ export function StudioShell(props: StudioShellProps) {
           <PanelGroup direction="horizontal" autoSaveId="openocean-studio-horizontal">
             <Panel defaultSize={18} minSize={12} maxSize={32} collapsible>
               <aside className="studio-sidebar studio-sidebar-left" aria-label={leftLabel}>
-                <nav className="studio-activity-bar" aria-label="Workspace views">
+                <nav className="studio-activity-bar" aria-label="工作区视图">
                   {leftTabs.map((tab) => (
                     <IconTab
                       key={tab.id}
@@ -170,7 +170,7 @@ export function StudioShell(props: StudioShellProps) {
             </Panel>
             <ResizeHandle orientation="vertical" />
             <Panel defaultSize={60} minSize={38}>
-              <main className="studio-editor" aria-label="Blueprint workspace">
+              <main className="studio-editor" aria-label="蓝图工作区">
                 <AssetTabs />
                 <div className="studio-editor-content">{props.editor}</div>
               </main>
@@ -178,7 +178,7 @@ export function StudioShell(props: StudioShellProps) {
             <ResizeHandle orientation="vertical" />
             <Panel defaultSize={22} minSize={16} maxSize={36} collapsible>
               <aside className="studio-sidebar studio-sidebar-right" aria-label={rightLabel}>
-                <nav className="studio-panel-tabs studio-panel-tabs-compact" aria-label="Detail views">
+                <nav className="studio-panel-tabs studio-panel-tabs-compact" aria-label="详情视图">
                   {rightTabs.map((tab) => {
                     const Icon = tab.icon;
                     return (
@@ -211,7 +211,7 @@ export function StudioShell(props: StudioShellProps) {
         >
           <section className="studio-bottom-dock" aria-label={bottomLabel}>
             <div className="studio-bottom-tabs">
-              <nav className="studio-panel-tabs" aria-label="Bottom panels">
+              <nav className="studio-panel-tabs" aria-label="底部面板">
                 {bottomTabs.map((tab) => {
                   const Icon = tab.icon;
                   return (
@@ -231,8 +231,8 @@ export function StudioShell(props: StudioShellProps) {
               <button
                 className="studio-icon-button"
                 type="button"
-                aria-label={state.bottomDockOpen ? 'Collapse bottom panel' : 'Expand bottom panel'}
-                title={state.bottomDockOpen ? 'Collapse bottom panel' : 'Expand bottom panel'}
+                aria-label={state.bottomDockOpen ? '折叠底部面板' : '展开底部面板'}
+                title={state.bottomDockOpen ? '折叠底部面板' : '展开底部面板'}
                 onClick={() => dispatch({ type: 'panel/set-bottom-open', open: !state.bottomDockOpen })}
               >
                 {state.bottomDockOpen ? <PanelBottomClose size={15} /> : <PanelBottomOpen size={15} />}
@@ -251,11 +251,11 @@ export function StudioShell(props: StudioShellProps) {
 function AssetTabs() {
   const { state, dispatch } = useStudio();
   return (
-    <div className="studio-asset-tabs" role="tablist" aria-label="Open blueprint assets">
+    <div className="studio-asset-tabs" role="tablist" aria-label="已打开的蓝图资产">
       {state.openAssets.length === 0 ? (
         <div className="studio-tab-placeholder">
           <ScrollText size={14} />
-          <span>No asset open</span>
+          <span>尚未打开蓝图资产</span>
         </div>
       ) : (
         state.openAssets.map((asset) => (
@@ -287,7 +287,7 @@ function AssetTabs() {
         ))
       )}
       <span className={`studio-health studio-health-${state.serviceHealth}`}>
-        {state.serviceHealth === 'ready' ? 'Engine ready' : state.serviceHealth === 'degraded' ? 'Engine degraded' : 'Connecting'}
+        {state.serviceHealth === 'ready' ? '引擎已就绪' : state.serviceHealth === 'degraded' ? '引擎状态异常' : '正在连接'}
       </span>
     </div>
   );

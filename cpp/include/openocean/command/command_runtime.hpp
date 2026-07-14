@@ -49,6 +49,8 @@ struct CommandSpec {
     std::size_t max_output_bytes = 1024U * 1024U;
     bool require_json_input = true;
     bool require_json_output = true;
+    bool input_via_stdin = false;
+    bool output_from_stdout = false;
     bool output_as_artifact = false;
     std::string output_artifact_media_type = "application/octet-stream";
     std::string output_artifact_content_encoding = "binary";
@@ -61,6 +63,7 @@ struct ProcessRunRequest {
     std::filesystem::path executable;
     std::vector<std::string> arguments;
     std::filesystem::path working_directory;
+    std::filesystem::path stdin_path;
     std::chrono::milliseconds timeout{30000};
     std::size_t max_stdout_bytes = 64U * 1024U;
     std::size_t max_stderr_bytes = 64U * 1024U;

@@ -5,6 +5,7 @@
 #include "openocean/base/status.hpp"
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/command/command_runtime.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
 
@@ -40,6 +41,20 @@ struct ResolvedPluginRuntime {
     process::ProtocolWorkerRuntimeSpec spec;
 };
 
+struct ResolvedCommandRuntime {
+    PluginStoreEntry entry;
+    ApkgPackage package;
+    std::string manifest_node_id;
+    command::CommandSpec spec;
+};
+
+[[nodiscard]] Result<PackageExecutionKind> resolve_package_execution_kind(
+    const RuntimeResolveOptions& options);
+
+[[nodiscard]] Result<ResolvedCommandRuntime> resolve_command_runtime(
+    const RuntimeResolveOptions& options,
+    std::string manifest_node_id = {});
+
 [[nodiscard]] Result<std::vector<PluginStoreEntry>> list_installed_plugins(
     const std::filesystem::path& plugin_store_root);
 
@@ -49,7 +64,8 @@ struct ResolvedPluginRuntime {
     const std::string& plugin_version = {});
 
 [[nodiscard]] Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
-    const RuntimeResolveOptions& options);
+    const RuntimeResolveOptions& options,
+    std::string manifest_node_id = {});
 
 [[nodiscard]] Result<blueprint::Graph> load_installed_sample_graph(
     const std::filesystem::path& plugin_store_root,
@@ -65,6 +81,12 @@ struct ResolvedPluginRuntime {
     blueprint::Graph& graph,
     const PluginManifest& manifest,
     const process::ProtocolWorkerRuntimeSpec& spec,
+    const std::string& fallback_node_id = "sample_node");
+
+[[nodiscard]] Status patch_graph_node_for_command_runtime(
+    blueprint::Graph& graph,
+    const PluginManifest& manifest,
+    const ResolvedCommandRuntime& resolved,
     const std::string& fallback_node_id = "sample_node");
 
 [[nodiscard]] compiler::CompileOptions relaxed_runtime_compile_options(

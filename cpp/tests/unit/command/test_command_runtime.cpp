@@ -328,6 +328,23 @@ TEST_CASE("CommandRuntime: preserves stderr without failing successful command",
     REQUIRE(result.stderr_text.find("non fatal warning") != std::string::npos);
 }
 
+TEST_CASE("CommandRuntime supports controlled stdin stdout JSON sidecar mode",
+          "[command][unit][generic-cli]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.arguments = {"stdin-stdout-json", "{payload.mode}"};
+    spec.input_via_stdin = true;
+    spec.output_from_stdout = true;
+    command::CommandRuntime runtime;
+
+    auto result = runtime.run(spec, bytes("{\"mode\":\"demo\",\"value\":7}"));
+
+    REQUIRE(result.ok());
+    auto parsed = nlohmann::json::parse(text(result.output_payload));
+    CHECK(parsed.at("ok").get<bool>());
+    CHECK(parsed.at("echo").at("value").get<int>() == 7);
+}
+
 TEST_CASE("CommandRuntime: reports non-zero exit with captured stderr", "[command][unit]") {
     TempDir temp;
     auto spec = success_spec(temp.root);

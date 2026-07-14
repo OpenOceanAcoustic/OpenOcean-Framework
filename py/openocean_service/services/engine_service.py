@@ -9,6 +9,7 @@ from typing import Any
 
 from openocean_service.adapters.app_host import AppHostAdapter, AppHostError
 from openocean_service.adapters.interactive_app_host import InteractiveAppHostAdapter
+from openocean_service.adapters.process import ProcessExecutionError, run_process
 from openocean_service.config import ServiceConfig
 from openocean_service.services.path_guard import validate_apkg_path
 from openocean_service.state.event_ring import EventRing
@@ -152,9 +153,11 @@ class EngineService:
             "package_count": int(result.get("package_count", 0)),
         }
 
-    def install_plugin(self, apkg_path: str) -> dict:
+    def install_plugin(self, apkg_path: str, mode: str = "reject") -> dict:
         apkg = validate_apkg_path(apkg_path)
-        command = self._host_command({"command": "install_plugin", "apkg": str(apkg)})
+        command = self._host_command(
+            {"command": "install_plugin", "apkg": str(apkg), "mode": mode}
+        )
         return {
             "ok": True,
             "plugin_id": command.get("plugin_id", ""),
@@ -162,6 +165,22 @@ class EngineService:
             "abi_version": command.get("abi_version", ""),
             "install_root": command.get("install_root", ""),
             "generation": command.get("generation", 0),
+        }
+
+    def uninstall_plugin(self, plugin_id: str, plugin_version: str) -> dict:
+        command = self._host_command(
+            {
+                "command": "uninstall_plugin",
+                "plugin_id": plugin_id,
+                "plugin_version": plugin_version,
+            }
+        )
+        return {
+            "ok": True,
+            "plugin_id": command.get("plugin_id", ""),
+            "plugin_version": command.get("plugin_version", ""),
+            "former_install_root": command.get("former_install_root", ""),
+            "generation": int(command.get("generation", 0)),
         }
 
     def install_uploaded_apkg(self, uploaded_root: Path) -> dict:
@@ -463,6 +482,21 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    def connect_compatible_fields(
+        self, session_id: str, source_node_id: str, target_node_id: str
+    ) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        command = self._host_command({
+            "command": "connect_compatible_fields",
+            "session_id": self._host_session_id(session_id),
+            "source_node_id": source_node_id,
+            "target_node_id": target_node_id,
+        })
+        return self._save_graph_mutation(record, command)
+
     def update_node_field_value(
         self, session_id: str, node_id: str, pin_id: str, field_path: str, value: Any
     ) -> dict:
@@ -594,6 +628,7 @@ class EngineService:
             "pause_timeout_ms": request.get("pause_timeout_ms", 1_800_000),
             "write_trace": request.get("write_trace", False),
         }
+
         result = self._host_command(command)
         debug_id = result.get("debug_session_id") or f"debug.{run.run_id}"
         run.lifecycle = "running"
@@ -604,6 +639,46 @@ class EngineService:
         self.store.save_session(record)
         return {"ok": True, "debug_session_id": debug_id,
                 "debug": {"state": "running", "run_id": run.run_id}}
+
+    def build_plugin_package(self, package_name: str, package_spec: dict[str, Any]) -> dict:
+        builder = self.config.plugin_builder_path
+        if builder is None or not builder.is_file():
+            raise AppHostError("openocean_plugin_builder is not available")
+        if package_spec.get("format") != "openocean.plugin_package_spec.v1":
+            raise AppHostError("package_spec format must be openocean.plugin_package_spec.v1")
+        root = self.config.plugin_builds_root / f"{package_name}-{uuid.uuid4().hex}"
+        root.mkdir(parents=True, exist_ok=False)
+        spec_path = root / "package-spec.json"
+        output_path = root / f"{package_name}.apkg"
+        spec_path.write_text(json.dumps(package_spec, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        try:
+            result = run_process(
+                [str(builder), "build", "--spec", str(spec_path), "--output", str(output_path)],
+                self.config.command_timeout_seconds,
+                self.config.max_stdout_bytes,
+                self.config.max_stderr_bytes,
+            )
+        except ProcessExecutionError as exc:
+            raise AppHostError(str(exc)) from exc
+        if result.returncode != 0 or result.stdout_truncated or result.stderr_truncated:
+            raise AppHostError(
+                f"plugin builder failed ({result.returncode}): {result.stderr.strip() or result.stdout.strip()}"
+            )
+        if not output_path.is_file():
+            raise AppHostError("plugin builder reported success without producing an .apkg")
+        return {"ok": True, "package_path": str(output_path), "builder_stdout": result.stdout.strip()}
+
+    def recommend_adapters(self, source_schema_id: str, target_schema_id: str) -> dict:
+        command = self._host_command({
+            "command": "recommend_adapters",
+            "source_schema_id": source_schema_id,
+            "target_schema_id": target_schema_id,
+        })
+        return {
+            "ok": True,
+            "recommendation_count": int(command.get("recommendation_count", 0)),
+            "recommendations": command.get("recommendations", []),
+        }
 
     def debug_command(self, debug_session_id: str, command: str,
                       payload: dict | None = None) -> dict:
@@ -868,6 +943,7 @@ class EngineService:
             "graph_revision": record.graph_revision,
             "created_node_id": str(mutation.get("created_node_id", "")),
             "created_edge_id": str(mutation.get("created_edge_id", "")),
+            "affected_binding_count": int(mutation.get("affected_binding_count", 0)),
             "graph_json": _json_value(record.graph_json),
         }
 

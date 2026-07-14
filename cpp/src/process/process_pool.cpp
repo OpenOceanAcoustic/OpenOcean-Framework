@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <deque>
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <mutex>
 #include <sstream>
@@ -69,7 +70,16 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
         token.push_back(ok ? ch : '_');
     }
     if (token.empty()) token = "worker";
-    if (token.size() > 80U) token.resize(80U);
+    if (token.size() > 24U) {
+        std::uint64_t hash = 1469598103934665603ULL;
+        for (const auto ch : value) {
+            hash ^= static_cast<std::uint8_t>(ch);
+            hash *= 1099511628211ULL;
+        }
+        std::ostringstream out;
+        out << "key-" << std::hex << std::setw(16) << std::setfill('0') << hash;
+        token = out.str();
+    }
     return token;
 }
 

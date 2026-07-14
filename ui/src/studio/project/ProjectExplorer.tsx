@@ -34,32 +34,32 @@ export function ProjectExplorer({
       <div className="project-summary">
         <Waves size={16} />
         <div>
-          <strong>{project?.name ?? (state.workspaceMode === 'scratch' ? 'Scratch Workspace' : 'OpenOcean Project')}</strong>
-          <span>{project ? `${project.mode} · journal ${project.journal_sequence}` : 'Open or create a durable project'}</span>
+          <strong>{project?.name ?? (state.workspaceMode === 'scratch' ? '临时工作区' : 'OpenOcean 项目')}</strong>
+          <span>{project ? `${project.mode} · 日志序号 ${project.journal_sequence}` : '打开或创建可持久项目'}</span>
         </div>
       </div>
       <div className="form-stack project-open-controls">
-        <label><span>Project directory</span><input value={projectRoot} onChange={(event) => onProjectRootChange(event.target.value)} /></label>
-        <label><span>Project name</span><input value={projectName} onChange={(event) => setProjectName(event.target.value)} /></label>
+        <label><span>项目目录</span><input value={projectRoot} onChange={(event) => onProjectRootChange(event.target.value)} /></label>
+        <label><span>项目名称</span><input value={projectName} onChange={(event) => setProjectName(event.target.value)} /></label>
         <div className="scratch-action-grid">
-          <button type="button" disabled={busy || !projectRoot} onClick={() => onCreateProject(projectName)}>Create</button>
-          <button type="button" disabled={busy || !projectRoot} onClick={onOpenProject}>Open</button>
+          <button type="button" disabled={busy || !projectRoot} onClick={() => onCreateProject(projectName)}>创建项目</button>
+          <button type="button" disabled={busy || !projectRoot} onClick={onOpenProject}>打开项目</button>
         </div>
       </div>
       {project ? (
         <div className="form-stack project-asset-controls">
-          <label><span>New asset</span><input value={assetName} onChange={(event) => setAssetName(event.target.value)} /></label>
-          <label><span>Asset type</span><select value={assetType} onChange={(event) => setAssetType(event.target.value as ProjectAssetEntry['asset_type'])}>
-            <option value="workflow_blueprint">Workflow</option>
-            <option value="function_blueprint">Function</option>
-            <option value="blueprint_interface">Interface</option>
+          <label><span>新资产</span><input value={assetName} onChange={(event) => setAssetName(event.target.value)} /></label>
+          <label><span>资产类型</span><select value={assetType} onChange={(event) => setAssetType(event.target.value as ProjectAssetEntry['asset_type'])}>
+            <option value="workflow_blueprint">工作流</option>
+            <option value="function_blueprint">函数</option>
+            <option value="blueprint_interface">接口</option>
           </select></label>
-          <button type="button" disabled={busy || !assetName} onClick={() => onCreateAsset(assetName, assetType)}>Create asset</button>
+          <button type="button" disabled={busy || !assetName} onClick={() => onCreateAsset(assetName, assetType)}>创建资产</button>
         </div>
       ) : null}
-      <div className="project-tree" role="tree" aria-label="Blueprint assets">
+      <div className="project-tree" role="tree" aria-label="蓝图资产">
         {assets.length === 0 ? (
-          <div className="studio-inline-empty">No project assets.</div>
+          <div className="studio-inline-empty">项目中尚无蓝图资产。</div>
         ) : assets.map((asset) => {
           const Icon = asset.asset_type === 'function_blueprint' ? FunctionSquare
             : asset.asset_type === 'blueprint_interface' ? Share2 : FileCode2;
@@ -81,8 +81,8 @@ export function ProjectExplorer({
       {!project ? (
         <div className="studio-notice">
           <GitFork size={14} />
-          <strong>Scratch compatibility remains available</strong>
-          <span>Project assets, journal history and recovery become active after opening a project.</span>
+          <strong>仍可使用临时工作区</strong>
+          <span>打开项目后将启用资产、事务日志和恢复功能。</span>
         </div>
       ) : null}
     </div>

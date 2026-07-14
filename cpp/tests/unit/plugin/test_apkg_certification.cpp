@@ -90,6 +90,18 @@ TEST_CASE("APKG certification: profiles have stable strict names",
     REQUIRE(parse_apkg_validation_profile("unknown").is_error());
 }
 
+TEST_CASE("APKG certification: report JSON replaces invalid UTF-8 diagnostics",
+          "[unit][plugin][certification][defensive]") {
+    ApkgValidationReport report;
+    report.checks.push_back({"worker.output", "health", false, Status::Ok(),
+                             std::string(1, static_cast<char>(0xC1)), 1});
+
+    const auto json = apkg_validation_report_to_json(report);
+    REQUIRE_NOTHROW(json.dump());
+    REQUIRE(json.at("checks").at(0).at("detail").get<std::string>() !=
+            std::string(1, static_cast<char>(0xC1)));
+}
+
 TEST_CASE("APKG certification: static profile produces ordered admission facts",
           "[unit][plugin][certification]") {
     TempRoot temp;

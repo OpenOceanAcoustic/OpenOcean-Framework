@@ -1,10 +1,36 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from time import sleep, time
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi.testclient import TestClient
+
+
+def test_service_can_host_staged_studio_assets(service_config, tmp_path: Path) -> None:
+    from openocean_service.main import create_app
+
+    ui_root = tmp_path / "studio"
+    (ui_root / "assets").mkdir(parents=True)
+    (ui_root / "index.html").write_text(
+        "<!doctype html><title>OpenOcean Studio RC</title>", encoding="utf-8"
+    )
+    (ui_root / "assets" / "studio.js").write_text(
+        "console.log('studio')", encoding="utf-8"
+    )
+
+    app = create_app(replace(service_config, ui_dist_root=ui_root))
+    with TestClient(app) as staged_client:
+        index = staged_client.get("/")
+        asset = staged_client.get("/assets/studio.js")
+        contract = staged_client.get("/api/contract")
+
+    assert index.status_code == 200
+    assert "OpenOcean Studio RC" in index.text
+    assert asset.status_code == 200
+    assert "console.log('studio')" in asset.text
+    assert contract.status_code == 200
 
 
 def minimal_graph() -> dict:
@@ -101,6 +127,58 @@ def test_health_and_session_lifecycle(client: TestClient) -> None:
     deleted = client.delete("/sessions/py.session")
     assert deleted.status_code == 200
     assert deleted.json()["ok"] is True
+
+
+def test_official_builder_frontend_builds_canonical_generic_cli_package(
+    client: TestClient, repo_root: Path
+) -> None:
+    executable = repo_root / "build" / "gcc-debug" / "cpp" / "oo_command_mock_tool.exe"
+    assert executable.is_file()
+    field = {
+        "id": "value", "display_name": "value", "type": "json", "required": True,
+        "default_value": "", "unit": "", "enum_values": [], "shape": [],
+        "semantic_tags": [], "description": "", "display_order": 1,
+        "group": "Inputs", "visibility": "primary", "widget": "json",
+        "connectable": True, "min": None, "max": None,
+    }
+    spec = {
+        "format": "openocean.plugin_package_spec.v1",
+        "plugin": {
+            "plugin_id": "openocean.test.builder_frontend",
+            "name": "Builder Frontend Fixture",
+            "version": "1.0.0",
+            "abi_version": "openocean-stable-abi-v1",
+            "runtime_requirements": [],
+            "payloads": [
+                {"schema_id": "builder.request.v1", "schema_version": "1",
+                 "description": "request", "fields": [field]},
+                {"schema_id": "builder.result.v1", "schema_version": "1",
+                 "description": "result", "fields": [{**field, "id": "result"}]},
+            ],
+            "nodes": [{
+                "display_name": "Builder Fixture", "domain_role": "Control",
+                "id": "Builder.Fixture", "input_modes": ["memory"],
+                "input_schemas": ["builder.request.v1"],
+                "output_schemas": ["builder.result.v1"], "parameter_schemas": [],
+                "provided_capabilities": [], "required_capabilities": [],
+                "streaming_modes": ["none"],
+            }],
+        },
+        "license": "Test only\n",
+        "nodes": [{"node_id": "Builder.Fixture", "role": "algorithm"}],
+        "execution": {
+            "kind": "generic_cli", "entrypoint": "runtime/command_mock_tool.exe",
+            "source_executable": str(executable), "timeout_ms": 30000,
+            "max_stdout_bytes": 1048576, "max_stderr_bytes": 262144,
+            "cli": {"argv_template": [], "stdin_json": True, "stdout_json": True,
+                    "input_artifact_field": "", "output_file_field": ""},
+        },
+    }
+    built = client.post("/plugins/build", json={"package_name": "builder-fixture", "package_spec": spec})
+    assert built.status_code == 200, built.text
+    package_path = Path(built.json()["package_path"])
+    assert package_path.is_file()
+    assert package_path.suffix == ".apkg"
 
 
 def test_graph_set_get_patch_validate(client: TestClient) -> None:
@@ -335,6 +413,39 @@ def test_app_host_missing_is_structured(tmp_path: Path, repo_root: Path) -> None
     response = client.get("/plugins")
     assert response.status_code == 502
     assert response.json()["status"]["code"] == "FileNotFound"
+
+
+def test_plugin_replace_and_uninstall_are_engine_owned(
+    client: TestClient,
+    bellhop_apkg: Path,
+) -> None:
+    installed = client.post(
+        "/plugins/install",
+        json={"apkg_path": str(bellhop_apkg), "mode": "reject"},
+    )
+    assert installed.status_code == 200, installed.text
+
+    duplicate = client.post(
+        "/plugins/install",
+        json={"apkg_path": str(bellhop_apkg), "mode": "reject"},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+
+    replaced = client.post(
+        "/plugins/install",
+        json={"apkg_path": str(bellhop_apkg), "mode": "replace"},
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["generation"] >= 2
+
+    removed = client.delete("/plugins/openocean.acoustic.bellhop2d/0.1.0")
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["plugin_id"] == "openocean.acoustic.bellhop2d"
+    assert removed.json()["generation"] > replaced.json()["generation"]
+
+    plugins = client.get("/plugins")
+    assert plugins.status_code == 200
+    assert plugins.json()["packages"] == []
 
 
 def test_plugin_sample_run_snapshot_report(

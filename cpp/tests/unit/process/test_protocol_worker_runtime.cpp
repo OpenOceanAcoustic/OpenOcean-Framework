@@ -478,6 +478,64 @@ TEST_CASE("Protocol worker executor records pool facts in RunSnapshot",
     REQUIRE(attr_or(*second_node, "process.worker.reused") == "true");
 }
 
+TEST_CASE("Protocol worker executor publishes bounded worker console diagnostics",
+          "[unit][process][protocol_worker][runtime][diagnostics]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+    ProcessPoolManager pool(test_policy());
+
+    runtime::NodeExecutorRegistry registry;
+    ProtocolWorkerRuntimeOptions options;
+    options.pool_manager = &pool;
+    options.specs_by_node_id.emplace("worker", spec);
+    options.default_inputs_by_node_id.emplace(
+        "worker", payload({{"mode", "console_diagnostics"}}));
+    REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext context("protocol-console-run", "Protocol Worker Console");
+    const auto result = executor.execute(protocol_plan(spec), context);
+    REQUIRE(result.all_succeeded);
+
+    const auto diagnostics = context.diagnostic_sink().collect_all();
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-PROCESS-WORKER-CONSOLE-001" &&
+               diagnostic.severity == diagnostics::Severity::kInfo &&
+               diagnostic.node_id == "worker" &&
+               diagnostic.message == "OOB calculation finished in 74 milliseconds";
+    }));
+}
+
+TEST_CASE("Protocol worker executor records file export facts in node provenance",
+          "[unit][process][protocol_worker][runtime][snapshot]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_runtime_spec(root.path);
+    ProcessPoolManager pool(test_policy());
+
+    runtime::NodeExecutorRegistry registry;
+    ProtocolWorkerRuntimeOptions options;
+    options.pool_manager = &pool;
+    options.specs_by_node_id.emplace("worker", spec);
+    options.default_inputs_by_node_id.emplace(
+        "worker", payload({{"mode", "export_record"}}));
+    REQUIRE(install_protocol_worker_node_executor(registry, std::move(options)).ok());
+
+    runtime::DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    runtime::RunContext context("protocol-export-run", "Protocol Worker Export");
+    REQUIRE(executor.execute(protocol_plan(spec), context).all_succeeded);
+
+    const auto attributes = context.node_provenance_attributes("worker");
+    REQUIRE(attributes.at("process.worker.output.export.relative_path") ==
+            "results/oob-output.shd");
+    REQUIRE(attributes.at("process.worker.output.export.bytes") == "4092088");
+    REQUIRE(attributes.at("process.worker.output.export.sha256") ==
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+}
+
 TEST_CASE("Protocol worker executor overlays materialized inputs on default payload",
           "[unit][process][protocol_worker][runtime][field-level]") {
     require_worker_available();

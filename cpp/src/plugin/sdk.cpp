@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -124,6 +125,23 @@ void add_error(contracts::ContractValidationResult& result,
            contains_nul(text) ||
            path.is_absolute() ||
            path_has_parent_ref(path);
+}
+
+[[nodiscard]] bool path_is_within(const std::filesystem::path& candidate,
+                                  const std::filesystem::path& root) {
+    std::error_code ec;
+    const auto normalized_root = std::filesystem::weakly_canonical(root, ec);
+    if (ec) return false;
+    const auto normalized_candidate = std::filesystem::weakly_canonical(candidate, ec);
+    if (ec) return false;
+    auto candidate_it = normalized_candidate.begin();
+    for (auto root_it = normalized_root.begin(); root_it != normalized_root.end();
+         ++root_it, ++candidate_it) {
+        if (candidate_it == normalized_candidate.end() || *candidate_it != *root_it) {
+            return false;
+        }
+    }
+    return normalized_candidate != normalized_root;
 }
 
 [[nodiscard]] bool path_is_under_logs(const std::filesystem::path& path) {
@@ -264,7 +282,8 @@ void add_error(contracts::ContractValidationResult& result,
                           path.parent_path().string(),
                           "Choose a writable package directory.");
     }
-    const auto temp = path.string() + ".tmp";
+    const auto temp = path.parent_path() /
+                      std::filesystem::path(path.filename().string() + ".tmp");
     {
         std::ofstream file(temp, std::ios::binary | std::ios::trunc);
         if (!file.is_open()) {
@@ -1012,6 +1031,8 @@ std::string_view to_string(GeneratedFileKind kind) noexcept {
     switch (kind) {
     case GeneratedFileKind::kPackageMetadata:
         return "package_metadata";
+    case GeneratedFileKind::kPackageSpec:
+        return "package_spec";
     case GeneratedFileKind::kManifestJson:
         return "manifest_json";
     case GeneratedFileKind::kSchemaJson:
@@ -1568,6 +1589,66 @@ InterfaceBindBuilder& InterfaceBindBuilder::certification_fault_fixture(
     return *this;
 }
 
+InterfaceBindBuilder& InterfaceBindBuilder::node_role(std::string node_id,
+                                                       PluginNodeRole role) {
+    const auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
+        [&](const auto& item) { return item.node_id == node_id; });
+    if (it == package_nodes_.end()) {
+        package_nodes_.push_back(PackageNodeContract{std::move(node_id), role, std::nullopt});
+    } else {
+        it->role = role;
+        if (role != PluginNodeRole::kAdapter) it->adapter.reset();
+    }
+    return *this;
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::adapter_contract(
+    std::string node_id, AdapterContract contract) {
+    const auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
+        [&](const auto& item) { return item.node_id == node_id; });
+    if (it == package_nodes_.end()) {
+        package_nodes_.push_back(PackageNodeContract{
+            std::move(node_id), PluginNodeRole::kAdapter, std::move(contract)});
+    } else {
+        it->role = PluginNodeRole::kAdapter;
+        it->adapter = std::move(contract);
+    }
+    return *this;
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::native_worker(
+    std::filesystem::path source_executable, std::string package_entrypoint) {
+    executor_kind_ = SdkExecutorKind::kProcessWorker;
+    shared_artifacts_ = true;
+    package_execution_.kind = PackageExecutionKind::kNativeWorker;
+    package_execution_.source_executable = std::move(source_executable);
+    if (package_entrypoint.empty()) {
+        package_entrypoint = (std::filesystem::path("runtime") /
+            package_execution_.source_executable.filename()).generic_string();
+    }
+    package_execution_.entrypoint = std::move(package_entrypoint);
+    command_entrypoint_ = package_execution_.source_executable.string();
+    return *this;
+}
+
+InterfaceBindBuilder& InterfaceBindBuilder::generic_cli(
+    std::filesystem::path source_executable,
+    GenericCliMapping mapping,
+    std::string package_entrypoint) {
+    executor_kind_ = SdkExecutorKind::kCommandExecutable;
+    shared_artifacts_ = false;
+    package_execution_.kind = PackageExecutionKind::kGenericCli;
+    package_execution_.source_executable = std::move(source_executable);
+    package_execution_.cli = std::move(mapping);
+    if (package_entrypoint.empty()) {
+        package_entrypoint = (std::filesystem::path("runtime") /
+            package_execution_.source_executable.filename()).generic_string();
+    }
+    package_execution_.entrypoint = std::move(package_entrypoint);
+    command_entrypoint_ = package_execution_.source_executable.string();
+    return *this;
+}
+
 EditorPluginSpec InterfaceBindBuilder::build_spec() const {
     return spec_;
 }
@@ -1585,6 +1666,374 @@ PluginSdkPackage InterfaceBindBuilder::build_package() const {
             *package.certification_fault_fixture));
     }
     return package;
+}
+
+PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
+    PluginPackageSpec out;
+    out.plugin = build_package();
+    out.nodes = package_nodes_;
+    if (out.nodes.empty()) {
+        for (const auto& node : spec_.nodes) {
+            out.nodes.push_back(PackageNodeContract{
+                node.id, PluginNodeRole::kAlgorithm, std::nullopt});
+        }
+    }
+    out.execution = package_execution_;
+    return out;
+}
+
+std::string_view to_string(PluginNodeRole role) noexcept {
+    switch (role) {
+    case PluginNodeRole::kAlgorithm: return "algorithm";
+    case PluginNodeRole::kAdapter: return "adapter";
+    case PluginNodeRole::kSource: return "source";
+    case PluginNodeRole::kSink: return "sink";
+    case PluginNodeRole::kVisualization: return "visualization";
+    case PluginNodeRole::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+PluginNodeRole plugin_node_role_from_string(std::string_view text) noexcept {
+    if (text == "algorithm") return PluginNodeRole::kAlgorithm;
+    if (text == "adapter") return PluginNodeRole::kAdapter;
+    if (text == "source") return PluginNodeRole::kSource;
+    if (text == "sink") return PluginNodeRole::kSink;
+    if (text == "visualization") return PluginNodeRole::kVisualization;
+    return PluginNodeRole::kUnknown;
+}
+
+std::string_view to_string(PackageExecutionKind kind) noexcept {
+    switch (kind) {
+    case PackageExecutionKind::kNativeWorker: return "native_worker";
+    case PackageExecutionKind::kGenericCli: return "generic_cli";
+    case PackageExecutionKind::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+PackageExecutionKind package_execution_kind_from_string(std::string_view text) noexcept {
+    if (text == "native_worker") return PackageExecutionKind::kNativeWorker;
+    if (text == "generic_cli") return PackageExecutionKind::kGenericCli;
+    return PackageExecutionKind::kUnknown;
+}
+
+namespace {
+
+[[nodiscard]] OrderedJson package_field_json(const EditorFieldSpec& field) {
+    OrderedJson json{{"id", field.id},
+                     {"display_name", field.display_name},
+                     {"type", owned(contracts::to_string(field.type))},
+                     {"required", field.required},
+                     {"default_value", field.default_value},
+                     {"unit", field.unit},
+                     {"enum_values", field.enum_values},
+                     {"shape", field.shape},
+                     {"semantic_tags", field.semantic_tags},
+                     {"description", field.description},
+                     {"display_order", field.display_order},
+                     {"group", field.group},
+                     {"visibility", field.visibility},
+                     {"widget", field.widget},
+                     {"connectable", field.connectable}};
+    json["min"] = field.min.has_value() ? OrderedJson(*field.min) : OrderedJson(nullptr);
+    json["max"] = field.max.has_value() ? OrderedJson(*field.max) : OrderedJson(nullptr);
+    return json;
+}
+
+[[nodiscard]] EditorFieldSpec package_field_from_json(const OrderedJson& json) {
+    EditorFieldSpec field;
+    field.id = json.value("id", "");
+    field.display_name = json.value("display_name", field.id);
+    field.type = contracts::payload_value_type_from_string(json.value("type", ""));
+    field.required = json.value("required", false);
+    field.default_value = json.value("default_value", "");
+    field.unit = json.value("unit", "");
+    if (json.contains("min") && json["min"].is_number()) field.min = json["min"].get<double>();
+    if (json.contains("max") && json["max"].is_number()) field.max = json["max"].get<double>();
+    field.enum_values = json.value("enum_values", std::vector<std::string>{});
+    field.shape = json.value("shape", std::vector<int>{});
+    field.semantic_tags = json.value("semantic_tags", std::vector<std::string>{});
+    field.description = json.value("description", "");
+    field.display_order = json.value("display_order", std::size_t{0});
+    field.group = json.value("group", "");
+    field.visibility = json.value("visibility", "normal");
+    field.widget = json.value("widget", "");
+    field.connectable = json.value("connectable", true);
+    return field;
+}
+
+[[nodiscard]] OrderedJson editor_spec_json(const EditorPluginSpec& spec) {
+    OrderedJson json{{"plugin_id", spec.plugin_id},
+                     {"name", spec.name},
+                     {"version", spec.version},
+                     {"abi_version", spec.abi_version},
+                     {"runtime_requirements", OrderedJson::array()},
+                     {"payloads", OrderedJson::array()},
+                     {"nodes", OrderedJson::array()}};
+    for (const auto& requirement : spec.runtime_requirements) {
+        json["runtime_requirements"].push_back(OrderedJson{
+            {"name", requirement.name},
+            {"version_constraint", requirement.version_constraint},
+        });
+    }
+    for (const auto& payload : spec.payloads) {
+        OrderedJson item{{"schema_id", payload.schema_id},
+                         {"schema_version", payload.schema_version},
+                         {"description", payload.description},
+                         {"fields", OrderedJson::array()}};
+        for (const auto& field : payload.fields) item["fields"].push_back(package_field_json(field));
+        json["payloads"].push_back(std::move(item));
+    }
+    for (const auto& node : spec.nodes) {
+        NodeManifest manifest;
+        manifest.id = node.id;
+        manifest.display_name = node.display_name;
+        manifest.domain_role = node.domain_role;
+        manifest.parameter_schemas = node.parameter_schema_ids;
+        manifest.input_schemas = node.input_schema_ids;
+        manifest.output_schemas = node.output_schema_ids;
+        manifest.provided_capabilities = node.provided_capabilities;
+        manifest.required_capabilities = node.required_capabilities;
+        manifest.input_modes = node.input_modes;
+        manifest.streaming_modes = node.streaming_modes;
+        manifest.physical_assumption = node.physical_assumption;
+        nlohmann::json node_json = manifest;
+        json["nodes"].push_back(OrderedJson::parse(node_json.dump()));
+    }
+    return json;
+}
+
+[[nodiscard]] EditorPluginSpec editor_spec_from_json(const OrderedJson& json) {
+    EditorPluginSpec spec;
+    spec.plugin_id = json.value("plugin_id", "");
+    spec.name = json.value("name", "");
+    spec.version = json.value("version", "");
+    spec.abi_version = json.value("abi_version", "");
+    for (const auto& requirement : json.value("runtime_requirements", OrderedJson::array())) {
+        spec.runtime_requirements.push_back(RuntimeRequirement{
+            requirement.value("name", ""),
+            requirement.value("version_constraint", ""),
+        });
+    }
+    for (const auto& item : json.value("payloads", OrderedJson::array())) {
+        EditorPayloadSpec payload;
+        payload.schema_id = item.value("schema_id", "");
+        payload.schema_version = item.value("schema_version", "");
+        payload.description = item.value("description", "");
+        for (const auto& field : item.value("fields", OrderedJson::array())) {
+            payload.fields.push_back(package_field_from_json(field));
+        }
+        spec.payloads.push_back(std::move(payload));
+    }
+    for (const auto& item : json.value("nodes", OrderedJson::array())) {
+        NodeManifest manifest = item.get<NodeManifest>();
+        EditorNodeSpec node;
+        node.id = manifest.id;
+        node.display_name = manifest.display_name;
+        node.domain_role = manifest.domain_role;
+        node.parameter_schema_ids = manifest.parameter_schemas;
+        node.input_schema_ids = manifest.input_schemas;
+        node.output_schema_ids = manifest.output_schemas;
+        node.provided_capabilities = manifest.provided_capabilities;
+        node.required_capabilities = manifest.required_capabilities;
+        node.input_modes = manifest.input_modes;
+        node.streaming_modes = manifest.streaming_modes;
+        node.physical_assumption = manifest.physical_assumption;
+        spec.nodes.push_back(std::move(node));
+    }
+    return spec;
+}
+
+}  // namespace
+
+contracts::ContractValidationResult validate_plugin_package_spec(
+    const PluginPackageSpec& spec) {
+    contracts::ContractValidationResult result;
+    if (spec.format != kPluginPackageSpecFormat) {
+        add_error(result, "package_spec.format", "unsupported package spec format", "format");
+    }
+    result.merge(validate_editor_plugin_spec(spec.plugin.spec));
+    if (spec.execution.kind == PackageExecutionKind::kUnknown) {
+        add_error(result, "package_spec.execution_kind", "execution kind is required",
+                  "execution.kind");
+    }
+    const std::filesystem::path entrypoint(spec.execution.entrypoint);
+    if (spec.execution.entrypoint.empty() || entrypoint.is_absolute() ||
+        spec.execution.entrypoint.find('\0') != std::string::npos ||
+        std::find(entrypoint.begin(), entrypoint.end(), std::filesystem::path("..")) !=
+            entrypoint.end()) {
+        add_error(result, "package_spec.entrypoint", "entrypoint must be a safe package-relative path",
+                  "execution.entrypoint");
+    }
+    if (!spec.execution.cli.wrapper_script.empty()) {
+        add_error(result, "package_spec.cli_script_forbidden",
+                  "arbitrary CLI wrapper scripts are forbidden",
+                  "execution.cli.wrapper_script",
+                  "Use declarative argv/stdin/file mappings.");
+    }
+    if (spec.execution.kind == PackageExecutionKind::kGenericCli) {
+        if (!spec.execution.cli.stdout_json &&
+            spec.execution.cli.output_file_field.empty()) {
+            add_error(result, "package_spec.cli_output",
+                      "generic CLI must declare stdout JSON or an output file",
+                      "execution.cli");
+        }
+        for (std::size_t i = 0; i < spec.execution.cli.argv_template.size(); ++i) {
+            const auto& argument = spec.execution.cli.argv_template[i];
+            if (argument.find('\0') != std::string::npos ||
+                argument.find("${") != std::string::npos ||
+                argument.find("$(") != std::string::npos ||
+                argument.find('`') != std::string::npos) {
+                add_error(result, "package_spec.cli_argv",
+                          "generic CLI argv contains a forbidden script token",
+                          "execution.cli.argv_template[" + std::to_string(i) + "]",
+                          "Use literal argv and OpenOcean placeholders only.");
+            }
+        }
+    }
+    std::set<std::string> manifest_nodes;
+    for (const auto& node : spec.plugin.spec.nodes) manifest_nodes.insert(node.id);
+    std::set<std::string> declared_nodes;
+    for (std::size_t i = 0; i < spec.nodes.size(); ++i) {
+        const auto& node = spec.nodes[i];
+        const auto path = "nodes[" + std::to_string(i) + "]";
+        if (node.node_id.empty() || !manifest_nodes.contains(node.node_id)) {
+            add_error(result, "package_spec.node_missing", "node role references an unknown node",
+                      path + ".node_id");
+        }
+        if (!declared_nodes.insert(node.node_id).second) {
+            add_error(result, "package_spec.node_duplicate", "node role is declared more than once",
+                      path + ".node_id");
+        }
+        if (node.role == PluginNodeRole::kUnknown) {
+            add_error(result, "package_spec.node_role", "node role is required", path + ".role");
+        }
+        if (node.role == PluginNodeRole::kAdapter && !node.adapter.has_value()) {
+            add_error(result, "package_spec.adapter_contract", "adapter role requires a contract",
+                      path + ".adapter");
+        }
+        if (node.adapter.has_value() &&
+            (node.adapter->source_schema_id.empty() ||
+             node.adapter->target_schema_id.empty())) {
+            add_error(result, "package_spec.adapter_schema",
+                      "adapter source and target schema ids are required",
+                      path + ".adapter",
+                      "Declare both sides of the adapter contract explicitly.");
+        }
+        if (node.role != PluginNodeRole::kAdapter && node.adapter.has_value()) {
+            add_error(result, "package_spec.adapter_role", "only adapter nodes may declare adapter contracts",
+                      path + ".adapter");
+        }
+    }
+    if (spec.plugin.certification_fault_fixture.has_value()) {
+        result.merge(validate_certification_fault_fixture(
+            *spec.plugin.certification_fault_fixture));
+    }
+    if (declared_nodes.size() != manifest_nodes.size()) {
+        add_error(result, "package_spec.node_roles_incomplete",
+                  "every manifest node must declare exactly one package role", "nodes");
+    }
+    return result;
+}
+
+nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec) {
+    OrderedJson json{{"format", spec.format},
+                     {"plugin", editor_spec_json(spec.plugin.spec)},
+                     {"license", spec.plugin.license_text},
+                     {"nodes", OrderedJson::array()},
+                     {"execution", OrderedJson{{"kind", owned(to_string(spec.execution.kind))},
+                                                {"entrypoint", spec.execution.entrypoint},
+                                                {"source_executable", spec.execution.source_executable.generic_string()},
+                                                {"timeout_ms", spec.execution.timeout_ms},
+                                                {"max_stdout_bytes", spec.execution.max_stdout_bytes},
+                                                {"max_stderr_bytes", spec.execution.max_stderr_bytes},
+                                                {"cli", OrderedJson{{"argv_template", spec.execution.cli.argv_template},
+                                                                    {"stdin_json", spec.execution.cli.stdin_json},
+                                                                    {"stdout_json", spec.execution.cli.stdout_json},
+                                                                    {"input_artifact_field", spec.execution.cli.input_artifact_field},
+                                                                    {"output_file_field", spec.execution.cli.output_file_field}}}}}};
+    for (const auto& node : spec.nodes) {
+        OrderedJson item{{"node_id", node.node_id}, {"role", owned(to_string(node.role))}};
+        if (node.adapter.has_value()) {
+            item["adapter"] = OrderedJson{{"source_schema_id", node.adapter->source_schema_id},
+                                           {"target_schema_id", node.adapter->target_schema_id},
+                                           {"lossless", node.adapter->lossless},
+                                           {"deterministic", node.adapter->deterministic},
+                                           {"stateful", node.adapter->stateful},
+                                           {"streaming", node.adapter->streaming}};
+        }
+        json["nodes"].push_back(std::move(item));
+    }
+    if (spec.plugin.certification_fault_fixture.has_value()) {
+        json["certification_fault_fixture"] = certification_fault_fixture_to_json(
+            *spec.plugin.certification_fault_fixture);
+    }
+    return json;
+}
+
+Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
+    try {
+        const auto json = OrderedJson::parse(text);
+        if (!json.is_object()) throw std::runtime_error("package spec root is not an object");
+        PluginPackageSpec spec;
+        spec.format = json.value("format", "");
+        spec.plugin.spec = editor_spec_from_json(json.at("plugin"));
+        const auto execution = json.at("execution");
+        spec.execution.kind = package_execution_kind_from_string(execution.value("kind", ""));
+        spec.execution.entrypoint = execution.value("entrypoint", "");
+        spec.execution.source_executable = execution.value("source_executable", "");
+        spec.execution.timeout_ms = execution.value("timeout_ms", std::uint64_t{30000});
+        spec.execution.max_stdout_bytes = execution.value("max_stdout_bytes", std::size_t{1024U * 1024U});
+        spec.execution.max_stderr_bytes = execution.value("max_stderr_bytes", std::size_t{256U * 1024U});
+        const auto cli = execution.value("cli", OrderedJson::object());
+        spec.execution.cli.argv_template = cli.value("argv_template", std::vector<std::string>{});
+        spec.execution.cli.stdin_json = cli.value("stdin_json", false);
+        spec.execution.cli.stdout_json = cli.value("stdout_json", false);
+        spec.execution.cli.input_artifact_field = cli.value("input_artifact_field", "");
+        spec.execution.cli.output_file_field = cli.value("output_file_field", "");
+        spec.execution.cli.wrapper_script = cli.value("wrapper_script", "");
+        const auto sdk_kind = spec.execution.kind == PackageExecutionKind::kNativeWorker
+                                  ? SdkExecutorKind::kProcessWorker
+                                  : SdkExecutorKind::kCommandExecutable;
+        spec.plugin = build_sdk_package_from_spec(spec.plugin.spec, sdk_kind,
+                                                  spec.execution.entrypoint,
+                                                  spec.execution.kind == PackageExecutionKind::kNativeWorker);
+        spec.plugin.license_text = json.value("license", "");
+        if (json.contains("certification_fault_fixture")) {
+            auto fixture = certification_fault_fixture_from_json(
+                json.at("certification_fault_fixture").dump());
+            if (fixture.is_error()) {
+                return Result<PluginPackageSpec>::Error(fixture.status());
+            }
+            spec.plugin.certification_fault_fixture = std::move(fixture).value();
+        }
+        for (const auto& item : json.value("nodes", OrderedJson::array())) {
+            PackageNodeContract node;
+            node.node_id = item.value("node_id", "");
+            node.role = plugin_node_role_from_string(item.value("role", ""));
+            if (item.contains("adapter")) {
+                const auto& adapter = item["adapter"];
+                node.adapter = AdapterContract{adapter.value("source_schema_id", ""),
+                                               adapter.value("target_schema_id", ""),
+                                               adapter.value("lossless", false),
+                                               adapter.value("deterministic", true),
+                                               adapter.value("stateful", false),
+                                               adapter.value("streaming", false)};
+            }
+            spec.nodes.push_back(std::move(node));
+        }
+        const auto validation = validate_plugin_package_spec(spec);
+        if (!validation.ok()) {
+            return Result<PluginPackageSpec>::Error(validation_status(
+                validation, "plugin package spec validation failed", "package_spec"));
+        }
+        return Result<PluginPackageSpec>::Ok(std::move(spec));
+    } catch (const std::exception& error) {
+        return Result<PluginPackageSpec>::Error(sdk_status(
+            ErrorCode::kJsonSyntax, std::string("invalid plugin package spec: ") + error.what(),
+            "package_spec", "Regenerate the canonical package spec."));
+    }
 }
 
 contracts::ContractValidationResult validate_stub_package(
@@ -1909,8 +2358,7 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     const EditorNodeSpec& node,
     std::string executable_token,
     bool shared_artifacts) {
-    const auto protocol = shared_artifacts ? "openocean.process_worker.v2"
-                                           : "openocean.process_worker.v1";
+    constexpr auto protocol = "openocean.process_worker.v3";
     OrderedJson body;
     body["target"] = owned(to_string(PluginStubTarget::kProcessWorker));
     body["protocol"] = protocol;
@@ -2275,6 +2723,27 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                           std::filesystem::path("stubs") /
                                               "command" / (name + ".json"),
                                           descriptor.body_json});
+            const auto executable = std::filesystem::path(descriptor.entrypoint);
+            std::error_code ec;
+            if (!executable.empty() && std::filesystem::is_regular_file(executable, ec) &&
+                !ec && !unsafe_relative_path(executable.filename())) {
+                files.push_back(GeneratedFile{
+                    GeneratedFileKind::kRuntimeBinary,
+                    std::filesystem::path("runtime") / executable.filename(),
+                    read_binary_file_content(executable)});
+                for (const auto* runtime_name : {
+                         "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll"}) {
+                    const auto runtime = executable.parent_path() / runtime_name;
+                    if (std::filesystem::is_regular_file(runtime, ec) && !ec &&
+                        !unsafe_relative_path(runtime.filename())) {
+                        files.push_back(GeneratedFile{
+                            GeneratedFileKind::kRuntimeBinary,
+                            std::filesystem::path("runtime") / runtime.filename(),
+                            read_binary_file_content(runtime)});
+                    }
+                    ec.clear();
+                }
+            }
         } else if (descriptor.target == PluginStubTarget::kProcessWorker) {
             files.push_back(GeneratedFile{GeneratedFileKind::kProcessWorkerStub,
                                           std::filesystem::path("stubs") /
@@ -2311,6 +2780,12 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         files.push_back(GeneratedFile{GeneratedFileKind::kLicense,
                                       "LICENSE.txt",
                                       package.license_text});
+    }
+
+    if (!package.package_spec_json.empty()) {
+        files.push_back(GeneratedFile{GeneratedFileKind::kPackageSpec,
+                                      "package-spec.json",
+                                      package.package_spec_json});
     }
 
     if (options.include_samples && !package.spec.nodes.empty()) {
@@ -2871,18 +3346,28 @@ Result<InstalledPluginPackage> install_apkg_package(
             "Pass a writable plugin store root for SDK installation."));
     }
 
+    std::error_code ec;
+    const auto plugin_store_root =
+        std::filesystem::absolute(options.plugin_store_root, ec).lexically_normal();
+    if (ec || plugin_store_root.empty()) {
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "plugin store root could not be resolved to an absolute path",
+            "plugin_store_root",
+            "Pass a valid local plugin store path."));
+    }
+
     auto inspected = inspect_apkg_package(package_root);
     if (inspected.is_error()) return Result<InstalledPluginPackage>::Error(inspected.status());
     auto package = std::move(inspected).value();
 
     const auto plugin_dir = safe_token(package.manifest.plugin_id);
     const auto version_dir = safe_token(package.manifest.version);
-    const auto install_root = options.plugin_store_root / plugin_dir / version_dir;
+    const auto install_root = plugin_store_root / plugin_dir / version_dir;
 
-    std::error_code ec;
     const bool replacing = std::filesystem::exists(install_root, ec) && !ec;
     if (replacing) {
-        if (options.reject_existing) {
+        if (options.mode == PluginInstallMode::kRejectExisting) {
             return Result<InstalledPluginPackage>::Error(sdk_status(
                 ErrorCode::kPluginVersionMismatch,
                 "plugin package version is already installed",
@@ -2891,7 +3376,7 @@ Result<InstalledPluginPackage> install_apkg_package(
         }
     }
 
-    const auto staging_parent = options.plugin_store_root / ".staging";
+    const auto staging_parent = plugin_store_root / ".staging";
     const auto transaction_token =
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     const auto staging_root = staging_parent / ("i-" + transaction_token);
@@ -2921,7 +3406,7 @@ Result<InstalledPluginPackage> install_apkg_package(
         }
     }
 
-    const auto registry_path = options.plugin_store_root / "registry.json";
+    const auto registry_path = plugin_store_root / "registry.json";
     OrderedJson registry;
     auto registry_text = read_text_file(registry_path, "registry.json");
     if (registry_text.ok()) {
@@ -2949,7 +3434,7 @@ Result<InstalledPluginPackage> install_apkg_package(
         const bool matches = entry.is_object() &&
             entry.value("plugin_id", "") == package.manifest.plugin_id &&
             entry.value("plugin_version", "") == package.manifest.version;
-        if (matches && options.reject_existing) {
+        if (matches && options.mode == PluginInstallMode::kRejectExisting) {
             return Result<InstalledPluginPackage>::Error(sdk_status(
                 ErrorCode::kPluginVersionMismatch,
                 "plugin package version is already registered",
@@ -2959,6 +3444,17 @@ Result<InstalledPluginPackage> install_apkg_package(
         if (!matches) retained_packages.push_back(entry);
     }
     registry["packages"] = std::move(retained_packages);
+    const auto previous_generation = registry.value("generation", std::uint64_t{0});
+    if (previous_generation == std::numeric_limits<std::uint64_t>::max()) {
+        std::filesystem::remove_all(staging_root, ec);
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kResourceExhausted,
+            "plugin store generation is exhausted",
+            "registry.json.generation",
+            "Create a new plugin store and reinstall validated packages."));
+    }
+    const auto store_generation = previous_generation + 1U;
+    registry["generation"] = store_generation;
 
     std::filesystem::create_directories(install_root.parent_path(), ec);
     const auto backup_root = staging_parent / ("b-" + transaction_token);
@@ -3008,6 +3504,7 @@ Result<InstalledPluginPackage> install_apkg_package(
         {"abi_version", package.manifest.abi_version},
         {"install_root", install_root.string()},
         {"package_digest", package.package_digest},
+        {"generation", store_generation},
     };
     registry_entry["stable_abi_version"] =
         package_metadata.value("stable_abi_version",
@@ -3031,7 +3528,7 @@ Result<InstalledPluginPackage> install_apkg_package(
         return Result<InstalledPluginPackage>::Error(std::move(status));
     }
 
-    std::uint64_t generation = 0;
+    std::uint64_t generation = store_generation;
     if (options.hot_reload != nullptr) {
         std::vector<PluginManifest> manifests;
         for (const auto& entry : registry["packages"]) {
@@ -3051,7 +3548,15 @@ Result<InstalledPluginPackage> install_apkg_package(
                 rollback_install();
                 return Result<InstalledPluginPackage>::Error(installed_generation.status());
             }
-            generation = installed_generation.value();
+            if (installed_generation.value() != store_generation) {
+                rollback_registry();
+                rollback_install();
+                return Result<InstalledPluginPackage>::Error(sdk_status(
+                    ErrorCode::kPluginVersionMismatch,
+                    "plugin store and hot reload generations diverged",
+                    "registry.json.generation",
+                    "Reopen the Engine against a clean plugin store."));
+            }
         }
     }
 
@@ -3064,6 +3569,175 @@ Result<InstalledPluginPackage> install_apkg_package(
     installed.package_digest = std::move(package.package_digest);
     installed.generation = generation;
     return Result<InstalledPluginPackage>::Ok(std::move(installed));
+}
+
+Result<RemovedPluginPackage> uninstall_apkg_package(
+    std::string_view plugin_id,
+    std::string_view plugin_version,
+    const PluginInstallOptions& options) {
+    if (options.plugin_store_root.empty()) {
+        return Result<RemovedPluginPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "plugin store root is required",
+            "plugin_store_root",
+            "Pass the Engine-owned plugin store root."));
+    }
+    if (plugin_id.empty() || plugin_version.empty() || contains_nul(plugin_id) ||
+        contains_nul(plugin_version)) {
+        return Result<RemovedPluginPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "plugin identity is invalid",
+            "plugin_id",
+            "Provide a non-empty plugin id and version without NUL bytes."));
+    }
+
+    std::error_code ec;
+    const auto plugin_store_root =
+        std::filesystem::absolute(options.plugin_store_root, ec).lexically_normal();
+    if (ec || plugin_store_root.empty()) {
+        return Result<RemovedPluginPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "plugin store root could not be resolved to an absolute path",
+            "plugin_store_root",
+            "Pass a valid local plugin store path."));
+    }
+
+    const auto registry_path = plugin_store_root / "registry.json";
+    auto registry_text = read_text_file(registry_path, "registry.json");
+    if (registry_text.is_error()) {
+        return Result<RemovedPluginPackage>::Error(registry_text.status());
+    }
+    auto registry = OrderedJson::parse(registry_text.value(), nullptr, false);
+    if (!registry.is_object() ||
+        registry.value("format", std::string{}) != "openocean.plugin_store.v1" ||
+        !registry.contains("packages") || !registry["packages"].is_array()) {
+        return Result<RemovedPluginPackage>::Error(sdk_status(
+            ErrorCode::kCacheCorrupt,
+            "plugin store registry is malformed",
+            "registry.json",
+            "Restore or rebuild the plugin store registry before uninstalling."));
+    }
+
+    OrderedJson retained = OrderedJson::array();
+    std::optional<OrderedJson> removed_entry;
+    for (const auto& entry : registry["packages"]) {
+        const bool matches = entry.is_object() &&
+            entry.value("plugin_id", std::string{}) == plugin_id &&
+            entry.value("plugin_version", std::string{}) == plugin_version;
+        if (matches) {
+            if (removed_entry.has_value()) {
+                return Result<RemovedPluginPackage>::Error(sdk_status(
+                    ErrorCode::kCacheCorrupt,
+                    "plugin store contains duplicate package identities",
+                    "registry.json.packages",
+                    "Rebuild the registry from installed package directories."));
+            }
+            removed_entry = entry;
+        } else {
+            retained.push_back(entry);
+        }
+    }
+    if (!removed_entry.has_value()) {
+        return Result<RemovedPluginPackage>::Error(sdk_status(
+            ErrorCode::kPluginNotFound,
+            "plugin package is not installed",
+            "registry.json.packages",
+            "Refresh the plugin list before uninstalling."));
+    }
+
+    const auto install_root = std::filesystem::path(
+        removed_entry->value("install_root", std::string{}));
+    if (install_root.empty() || !std::filesystem::is_directory(install_root, ec) || ec ||
+        !path_is_within(install_root, plugin_store_root)) {
+        return Result<RemovedPluginPackage>::Error(sdk_status(
+            ErrorCode::kCacheCorrupt,
+            "registered plugin install root is missing or escapes the plugin store",
+            "registry.json.packages.install_root",
+            "Repair the registry without deleting arbitrary filesystem paths."));
+    }
+
+    const auto previous_generation = registry.value("generation", std::uint64_t{0});
+    if (previous_generation == std::numeric_limits<std::uint64_t>::max()) {
+        return Result<RemovedPluginPackage>::Error(sdk_status(
+            ErrorCode::kResourceExhausted,
+            "plugin store generation is exhausted",
+            "registry.json.generation",
+            "Create a new plugin store and reinstall validated packages."));
+    }
+    const auto generation = previous_generation + 1U;
+    registry["packages"] = std::move(retained);
+    registry["generation"] = generation;
+
+    const auto staging_parent = plugin_store_root / ".staging";
+    const auto transaction_token =
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto staged_removal = staging_parent / ("u-" + transaction_token);
+    std::filesystem::create_directories(staging_parent, ec);
+    if (ec) {
+        return Result<RemovedPluginPackage>::Error(sdk_status(
+            ErrorCode::kIoError,
+            "failed to create uninstall staging directory",
+            staging_parent.string(),
+            "Close plugin files and verify plugin store permissions."));
+    }
+    std::filesystem::rename(install_root, staged_removal, ec);
+    if (ec) {
+        std::filesystem::remove_all(staging_parent, ec);
+        return Result<RemovedPluginPackage>::Error(sdk_status(
+            ErrorCode::kIoError,
+            "failed to stage plugin removal",
+            install_root.string(),
+            "Stop active runs using this plugin and retry."));
+    }
+
+    const auto restore_install = [&] {
+        std::error_code rollback_ec;
+        std::filesystem::rename(staged_removal, install_root, rollback_ec);
+        std::filesystem::remove_all(staging_parent, rollback_ec);
+    };
+    auto status = write_text_file(registry_path, registry.dump());
+    if (!status.ok()) {
+        restore_install();
+        return Result<RemovedPluginPackage>::Error(std::move(status));
+    }
+
+    if (options.hot_reload != nullptr) {
+        std::vector<PluginManifest> manifests;
+        for (const auto& entry : registry["packages"]) {
+            if (!entry.is_object()) continue;
+            auto text = read_text_file(
+                std::filesystem::path(entry.value("install_root", std::string{})) /
+                    "manifest.json",
+                "registry.json.packages.manifest");
+            if (text.is_error()) continue;
+            auto manifest = PluginManifest::from_json(text.value());
+            if (!manifest.plugin_id.empty()) manifests.push_back(std::move(manifest));
+        }
+        auto installed_generation = options.hot_reload->install_generation(
+            std::move(manifests));
+        if (installed_generation.is_error() ||
+            installed_generation.value() != generation) {
+            (void)write_text_file(registry_path, registry_text.value());
+            restore_install();
+            return Result<RemovedPluginPackage>::Error(
+                installed_generation.is_error()
+                    ? installed_generation.status()
+                    : sdk_status(ErrorCode::kPluginVersionMismatch,
+                                 "plugin store and hot reload generations diverged",
+                                 "registry.json.generation",
+                                 "Reopen the Engine against a clean plugin store."));
+        }
+    }
+
+    std::filesystem::remove_all(staged_removal, ec);
+    std::filesystem::remove_all(staging_parent, ec);
+
+    RemovedPluginPackage removed;
+    removed.plugin_id = std::string(plugin_id);
+    removed.plugin_version = std::string(plugin_version);
+    removed.former_install_root = install_root;
+    removed.generation = generation;
+    return Result<RemovedPluginPackage>::Ok(std::move(removed));
 }
 
 PluginSdkPackage build_arithmetic_example_plugin_package() {
@@ -3106,7 +3780,7 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
     log.max_bytes_per_run = 64U * 1024U;
     log.attributes = {
         {"gate", "core_chain_full_e2e"},
-        {"worker_protocol", "openocean.process_worker.v1"},
+        {"worker_protocol", "openocean.process_worker.v3"},
     };
 
     CertificationFaultFixture fault_fixture;
@@ -3165,7 +3839,7 @@ PluginSdkPackage build_bellhop2d_process_worker_package(std::string worker_entry
     log.max_bytes_per_run = 128U * 1024U;
     log.attributes = {
         {"domain", "acoustics"},
-        {"worker_protocol", "openocean.process_worker.v2"},
+        {"worker_protocol", "openocean.process_worker.v3"},
     };
 
     return interface_bind("openocean.acoustic.bellhop2d",
