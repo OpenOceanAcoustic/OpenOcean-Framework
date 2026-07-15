@@ -66,7 +66,7 @@ msvc-debug
 | Resource | `resource/*` | 临时目录、原子写、资源管理、进程/file/plugin handle 抽象。 |
 | Memory | `memory/*` | arena/object pool/memory pool/budget 基础设施。 |
 | IO | `io/yaml.hpp` | yaml-cpp backed YAML 支持，仅限 authoring/config。 |
-| Acoustics | `acoustics/*`, `signal/*` | 早期水声数据基础类型，保留为领域插件后续可复用材料，不构成统一物理 payload。 |
+| Data contracts | `schema/*`, `types/*`, `contracts/*`, `artifact/*`, `wire/*` | Core 只提供通用 schema、类型、Stable ABI 与 Artifact 契约；历史 `signal/*`、`acoustics/*` 领域对象均已移除。 |
 
 ## Execution Contract
 

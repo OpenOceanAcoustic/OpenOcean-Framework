@@ -2,7 +2,7 @@
 
 ## Current Scope
 
-Values, units, tensors, signal/data primitives, error/status round-trip, and shared datatypes.
+Values, units, tensors, parameters, error/status round-trip, and domain-neutral shared datatypes.
 
 ## Current Status
 
@@ -10,7 +10,8 @@ Closed for framework scope.
 
 ## Boundary
 
-Do not freeze acoustic universal physical payloads in core types.
+Do not add signal-domain or acoustic physical payloads to Core types. Domain
+data must use plugin-owned schemas and ArtifactDescriptor contracts.
 
 ## Required Validation
 

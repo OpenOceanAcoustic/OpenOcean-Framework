@@ -23,7 +23,7 @@ Graph -> Compiler -> Plan -> Runner -> Runtime -> Cache -> Snapshot -> Report
 | Module | Current scope | Code facts | Status |
 | --- | --- | --- | --- |
 | M00 | Project scaffold, build presets, quality gates | CMake presets, options, warnings, tests, third-party layout | Closed |
-| M01 | Core data types | value/unit/tensor/parameter/signal/acoustics base types | Closed |
+| M01 | Core data types | value/unit/tensor/parameter base types; domain signal/acoustics objects removed | Closed |
 | M02 | Schema and plugin manifest | `schema::*`, `plugin::PluginManifest`, YAML authoring | Closed with M19 version facts |
 | M03 | Blueprint Graph | `blueprint::Graph`, node/pin/edge/subgraph JSON round-trip | Closed |
 | M04 | Pin type system | `types::PinType`, registry, conversion rules | Closed |

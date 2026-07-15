@@ -48,7 +48,7 @@ Runtime 不直接执行 Graph。CLI/UI/SDK 不绕过 Runner。报告不读取临
 
 ## Domain Boundary
 
-Core 可以保留通用 signal/acoustics 类型作为未来领域插件的基础材料，但不在 M00-M20 冻结统一水声物理 payload。
+Core 不再提供 Framework-owned signal/acoustics 领域对象。跨进程数据统一通过插件 schema、Stable ABI、ArtifactDescriptor 与显式 adapter 表达；水声物理类型、校验和算法契约必须由 SDK/OOB 插件提供，不进入 Framework Core。
 
 水声域进入 M20+N：
 

@@ -224,6 +224,21 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
 - Fixed required-enum controls that visually selected their first item without
   persisting it; missing values now display `请选择…`, and Console diagnostics
   include the exact pin and field path.
+# 2026-07-14 - ADL Recursive Interface Bind and Studio Field Tree v1
+
+- Unified SDK typed codec and editor schema generation through one ADL
+  `openocean_codec` description.
+- Added recursive custom-object traversal, dotted Stable ABI leaf paths,
+  structural groups, importance and expansion metadata.
+- Studio renders nested groups while assigning sockets only to leaf fields;
+  legacy flat APKG metadata remains readable.
+- Migrated OOB Compute 1.4.0 to typed `Box`, receiver range/depth and angle
+  contracts while retaining unsettled domain objects as explicit JSON leaves.
+- See `当前/后M20开发日志/2026-07-14_ADL_Recursive_Interface_Bind_and_Studio_Field_Tree_v1.md`.
+- Status: Functionally Verified. Framework 101/101, Python 28 passed/1
+  skipped, Studio 33/33 plus production build, OOB 3/3 and real Chromium
+  Compute -> SHD Writer 1/1 passed.
+
 # 2026-07-14 - v0.0.1 Release Candidate Closure
 
 - Froze further PBE expansion until the real OOB plugin chain is release-ready.
