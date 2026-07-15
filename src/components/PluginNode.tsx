@@ -11,6 +11,7 @@ export interface PortFieldView {
   defaultValue?: string;
   unit?: string;
   group: string;
+  parentPath?: string;
   visibility: 'primary' | 'normal' | 'advanced' | 'hidden' | string;
   importance?: 'critical' | 'primary' | 'normal' | 'advanced' | 'hidden' | string;
   widget: string;
@@ -19,11 +20,22 @@ export interface PortFieldView {
   description?: string;
 }
 
+export interface PortGroupView {
+  path: string;
+  parentPath?: string;
+  label: string;
+  importance: 'critical' | 'primary' | 'normal' | 'advanced' | 'hidden' | string;
+  expansion: 'auto' | 'expanded' | 'collapsed' | string;
+  description?: string;
+  displayOrder?: number;
+}
+
 export interface PortView {
   id: string;
   label: string;
   schemaId: string;
   fields: PortFieldView[];
+  groups?: PortGroupView[];
 }
 
 export interface PluginNodeData extends NodeDeleteAction {
@@ -46,113 +58,138 @@ export interface PluginNodeData extends NodeDeleteAction {
 
 export function PluginNode({ data, selected }: NodeProps) {
   const node = data as unknown as PluginNodeData;
-  const inputs = node.inputs ?? [];
-  const outputs = node.outputs ?? [];
-
   return (
     <div className={selected ? 'plugin-node selected' : 'plugin-node'}>
       <div className="plugin-node-header">
         <div className="node-title-line">
           <strong>{node.label}</strong>
           <div className="node-card-actions">
-            <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>{runtimeStateLabel(node.runtimeStatus ?? 'idle')}</span>
+            <span className={`node-runtime-chip state-${node.runtimeStatus ?? 'idle'}`}>
+              {runtimeStateLabel(node.runtimeStatus ?? 'idle')}
+            </span>
             <NodeDeleteButton nodeId={node.nodeId} label={node.label} action={node} />
           </div>
         </div>
-        <span>{node.instanceAlias ? `${node.typeLabel ?? node.nodeId} · ` : ''}{node.pluginDisplayName ?? node.pluginId ?? node.nodeId}{node.pluginId ? ` · ${node.pluginId}@${node.pluginVersion ?? 'unknown'}` : ''}</span>
+        <span>{node.instanceAlias ? `${node.typeLabel ?? node.nodeId} / ` : ''}
+          {node.pluginDisplayName ?? node.pluginId ?? node.nodeId}
+          {node.pluginId ? ` / ${node.pluginId}@${node.pluginVersion ?? 'unknown'}` : ''}
+        </span>
       </div>
       <div className="plugin-node-body">
-        <PortColumn direction="input" node={node} ports={inputs} />
-        <PortColumn direction="output" node={node} ports={outputs} />
+        <PortColumn direction="input" node={node} ports={node.inputs ?? []} />
+        <PortColumn direction="output" node={node} ports={node.outputs ?? []} />
       </div>
       {node.manifestNodeId ? <div className="plugin-node-foot">{node.manifestNodeId}</div> : null}
     </div>
   );
 }
 
-function PortColumn({
-  direction,
-  node,
-  ports,
-}: {
-  direction: 'input' | 'output';
-  node: PluginNodeData;
-  ports: PortView[];
+function PortColumn({ direction, node, ports }: {
+  direction: 'input' | 'output'; node: PluginNodeData; ports: PortView[];
 }) {
   return (
     <div className={`port-column ${direction}`}>
       <div className="port-column-title">{direction === 'input' ? '输入' : '输出'}</div>
-      {ports.length === 0 ? (
-        <div className="port-empty">无</div>
-      ) : (
-        ports.map((port, index) => (
-          <div className="port-row" key={port.id}>
-            <div className="port-label">
-              <strong>{port.label}</strong>
-              <span>{port.schemaId}</span>
-            </div>
-            <FieldGroups direction={direction} node={node} port={port} startOpen={index === 0} />
-          </div>
-        ))
-      )}
+      {ports.length === 0 ? <div className="port-empty">无</div> : ports.map((port, index) => (
+        <div className="port-row" key={port.id}>
+          <div className="port-label"><strong>{port.label}</strong><span>{port.schemaId}</span></div>
+          <FieldGroups direction={direction} node={node} port={port} startOpen={index === 0} />
+        </div>
+      ))}
     </div>
   );
 }
 
-function FieldGroups({
-  direction,
-  node,
-  port,
-  startOpen,
-}: {
-  direction: 'input' | 'output';
-  node: PluginNodeData;
-  port: PortView;
-  startOpen: boolean;
+function FieldGroups({ direction, node, port, startOpen }: {
+  direction: 'input' | 'output'; node: PluginNodeData; port: PortView; startOpen: boolean;
 }) {
   const visibleFields = port.fields.filter((field) => field.visibility !== 'hidden');
   if (visibleFields.length === 0) {
+    return <div className="field-list"><span className="field-chip">schema</span></div>;
+  }
+  if (port.groups?.length) {
+    const rootFields = visibleFields.filter((field) => !field.parentPath);
     return (
-      <div className="field-list">
-        <span className="field-chip">schema</span>
+      <div className="field-groups field-tree">
+        {rootFields.length ? <RootFieldRows direction={direction} node={node} port={port} fields={rootFields} /> : null}
+        <NestedGroups direction={direction} node={node} port={port} parentPath="" startOpen={startOpen} />
       </div>
     );
   }
-  const groups = groupFields(visibleFields);
   return (
     <div className="field-groups">
-      {groups.map(([group, fields]) => (
-        <details className="field-group" key={group} open={startOpen || fields.some((field) => field.visibility === 'primary')}>
+      {groupFields(visibleFields).map(([group, fields]) => (
+        <details className="field-group" key={group}
+          open={startOpen || fields.some((field) => field.visibility === 'primary')}>
           <summary>{groupLabel(group)}</summary>
-          <div className="field-rows">
-            {fields.map((field) => (
-              <div
-                className={fieldRowClass(field, node.connectedHandles?.includes(`${port.id}::${field.id}`) ?? false)}
-                key={`${port.id}:${field.id}`}
-              >
-                {field.connectable ? (
-                  <Handle
-                    className="field-handle"
-                    type={direction === 'input' ? 'target' : 'source'}
-                    position={direction === 'input' ? Position.Left : Position.Right}
-                    id={`${port.id}::${field.id}`}
-                  />
-                ) : null}
-                <span title={field.description || field.id}>{fieldLabel(field.id) === field.id ? field.label : fieldLabel(field.id)}</span>
-                <code>{field.type}{field.unit ? ` ${field.unit}` : ''}</code>
-                {direction === 'input' && !(node.connectedHandles?.includes(`${port.id}::${field.id}`) ?? false) ? (
-                  <FieldEditor node={node} port={port} field={field} />
-                ) : null}
-                {direction === 'input' && (node.connectedHandles?.includes(`${port.id}::${field.id}`) ?? false) ? (
-                  <span className="field-upstream">由上游提供</span>
-                ) : null}
-              </div>
-            ))}
-          </div>
+          <FieldRows direction={direction} node={node} port={port} fields={fields} />
         </details>
       ))}
     </div>
   );
+}
+
+function RootFieldRows({ direction, node, port, fields }: {
+  direction: 'input' | 'output'; node: PluginNodeData; port: PortView; fields: PortFieldView[];
+}) {
+  const advanced = fields.filter((field) => field.importance === 'advanced' || field.visibility === 'advanced');
+  const common = fields.filter((field) => !advanced.includes(field));
+  return <>
+    <FieldRows direction={direction} node={node} port={port} fields={common} />
+    {advanced.length ? (
+      <details className="field-group field-tree-group importance-advanced">
+        <summary>高级参数</summary>
+        <FieldRows direction={direction} node={node} port={port} fields={advanced} />
+      </details>
+    ) : null}
+  </>;
+}
+
+function NestedGroups({ direction, node, port, parentPath, startOpen }: {
+  direction: 'input' | 'output'; node: PluginNodeData; port: PortView;
+  parentPath: string; startOpen: boolean;
+}) {
+  const groups = [...(port.groups ?? [])]
+    .filter((group) => (group.parentPath ?? '') === parentPath && group.importance !== 'hidden')
+    .sort((left, right) => (left.displayOrder ?? 9999) - (right.displayOrder ?? 9999));
+  return <>{groups.map((group) => {
+    const fields = port.fields.filter((field) =>
+      field.parentPath === group.path && field.visibility !== 'hidden');
+    const open = group.expansion === 'expanded' ||
+      (group.expansion === 'auto' &&
+        (startOpen || group.importance === 'critical' || group.importance === 'primary'));
+    return (
+      <details className={`field-group field-tree-group importance-${group.importance}`}
+        key={group.path} open={open}>
+        <summary title={group.description}>{group.label}</summary>
+        <div className="field-tree-children">
+          <FieldRows direction={direction} node={node} port={port} fields={fields} />
+          <NestedGroups direction={direction} node={node} port={port}
+            parentPath={group.path} startOpen={false} />
+        </div>
+      </details>
+    );
+  })}</>;
+}
+
+function FieldRows({ direction, node, port, fields }: {
+  direction: 'input' | 'output'; node: PluginNodeData; port: PortView; fields: PortFieldView[];
+}) {
+  return <div className="field-rows">{fields.map((field) => {
+    const connected = node.connectedHandles?.includes(`${port.id}::${field.id}`) ?? false;
+    return <div className={fieldRowClass(field, connected)} key={`${port.id}:${field.id}`}>
+      {field.connectable ? <Handle className="field-handle"
+        type={direction === 'input' ? 'target' : 'source'}
+        position={direction === 'input' ? Position.Left : Position.Right}
+        id={`${port.id}::${field.id}`} /> : null}
+      <span title={field.description || field.id}>
+        {fieldLabel(field.id) === field.id ? field.label : fieldLabel(field.id)}
+      </span>
+      <code>{field.type}{field.unit ? ` ${field.unit}` : ''}</code>
+      {direction === 'input' && !connected ? <FieldEditor node={node} port={port} field={field} /> : null}
+      {direction === 'input' && connected ? <span className="field-upstream">由上游提供</span> : null}
+    </div>;
+  })}</div>;
 }
 
 function FieldEditor({ node, port, field }: { node: PluginNodeData; port: PortView; field: PortFieldView }) {
@@ -170,14 +207,14 @@ function FieldEditor({ node, port, field }: { node: PluginNodeData; port: PortVi
     return <input className="node-field-editor nodrag" type="checkbox" checked={Boolean(current)}
       disabled={node.disabled} onChange={(event) => commit(event.target.checked)} />;
   }
-  return <input className="node-field-editor nodrag" type={field.widget === 'number' || ['float64', 'int64'].includes(field.type) ? 'number' : 'text'}
+  return <input className="node-field-editor nodrag"
+    type={field.widget === 'number' || ['float64', 'int64'].includes(field.type) ? 'number' : 'text'}
     defaultValue={typeof current === 'object' ? JSON.stringify(current) : String(current ?? '')}
-    disabled={node.disabled}
-    onBlur={(event) => {
+    disabled={node.disabled} onBlur={(event) => {
       const raw = event.target.value;
       if (field.widget === 'number' || ['float64', 'int64'].includes(field.type)) commit(Number(raw));
       else if (field.widget === 'json' || field.widget === 'array' || field.type === 'json') {
-        try { commit(JSON.parse(raw)); } catch { /* Inspector validation keeps the previous value. */ }
+        try { commit(JSON.parse(raw)); } catch { /* Keep the previous valid value. */ }
       } else commit(raw);
     }} />;
 }

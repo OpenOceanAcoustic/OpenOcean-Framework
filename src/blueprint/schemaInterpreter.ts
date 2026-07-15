@@ -1,6 +1,6 @@
 import { parse as parseYaml } from 'yaml';
-import type { PluginInspectResponse, PluginPayloadField } from '../api/client';
-import type { PluginNodeData, PortFieldView, PortView } from '../components/PluginNode';
+import type { PluginInspectResponse, PluginPayloadField, PluginPayloadGroup } from '../api/client';
+import type { PluginNodeData, PortFieldView, PortGroupView, PortView } from '../components/PluginNode';
 import type { SinkNodeData } from '../components/SinkNode';
 import type { ValueControlNodeData } from '../components/ValueControlNode';
 
@@ -34,6 +34,16 @@ export function fieldsForSchema(
   return normalizeFields(editorFields ?? canonicalFields ?? []);
 }
 
+export function groupsForSchema(
+  metadata: PluginInspectResponse | undefined,
+  schemaId: string | undefined,
+): PortGroupView[] {
+  if (!metadata || !schemaId) return [];
+  const iface = metadata.interfaces.find((item) => item.schema_id === schemaId);
+  const yamlGroups = groupsFromEditorYaml(iface?.editor_yaml);
+  return normalizeGroups(yamlGroups.length > 0 ? yamlGroups : (iface?.editor_payload.groups ?? []));
+}
+
 export function fieldsFromEditorYaml(editorYaml?: string): PluginPayloadField[] {
   if (!editorYaml?.trim()) return [];
   try {
@@ -45,6 +55,39 @@ export function fieldsFromEditorYaml(editorYaml?: string): PluginPayloadField[] 
   } catch {
     return [];
   }
+}
+
+export function groupsFromEditorYaml(editorYaml?: string): PluginPayloadGroup[] {
+  if (!editorYaml?.trim()) return [];
+  try {
+    const parsed = parseYaml(editorYaml) as unknown;
+    if (!isRecord(parsed) || !Array.isArray(parsed.groups)) return [];
+    return parsed.groups.filter(isRecord).map((group) => ({
+      path: stringValue(group.path),
+      parent_path: optionalString(group.parent_path),
+      display_name: optionalString(group.display_name),
+      display_order: optionalNumber(group.display_order),
+      description: optionalString(group.description),
+      editor: isRecord(group.editor) ? {
+        importance: optionalString(group.editor.importance),
+        expansion: optionalString(group.editor.expansion),
+      } : undefined,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function normalizeGroups(groups: PluginPayloadGroup[]): PortGroupView[] {
+  return groups.map((group) => ({
+    path: group.path,
+    parentPath: group.parent_path,
+    label: group.display_name ?? group.path.split('.').at(-1) ?? group.path,
+    displayOrder: group.display_order,
+    description: group.description,
+    importance: group.editor?.importance ?? 'normal',
+    expansion: group.editor?.expansion ?? 'auto',
+  }));
 }
 
 export function normalizeFields(fields: PluginPayloadField[]): PortFieldView[] {
@@ -63,6 +106,7 @@ export function normalizeFields(fields: PluginPayloadField[]): PortFieldView[] {
       defaultValue: field.default_value,
       unit: field.unit,
       group: field.editor?.group ?? 'General',
+      parentPath: field.editor?.parent_path,
       visibility: field.editor?.visibility ?? 'normal',
       importance: field.editor?.importance ?? field.editor?.visibility ?? 'normal',
       widget: field.editor?.widget ?? defaultWidgetForType(field.type),
@@ -75,9 +119,15 @@ export function normalizeFields(fields: PluginPayloadField[]): PortFieldView[] {
 export function payloadDraftsForNodes(
   nodes: StudioNodeLike[],
   samplePayload: Record<string, unknown> = {},
+  persistedPayloads: Record<string, unknown> = {},
 ) {
   const drafts: Record<string, Record<string, unknown>> = {};
   nodes.forEach((node) => {
+    const persisted = persistedPayloads[node.id];
+    if (isRecord(persisted)) {
+      drafts[node.id] = structuredClone(persisted);
+      return;
+    }
     if (node.type === 'valueControlNode') {
       const data = node.data as ValueControlNodeData;
       drafts[node.id] = { value: data.value ?? '' };
@@ -276,6 +326,7 @@ function normalizeYamlField(field: Record<string, unknown>): PluginPayloadField 
       display_order: optionalNumber(editor.display_order),
       display_name: optionalString(editor.display_name),
       group: optionalString(editor.group),
+      parent_path: optionalString(editor.parent_path),
       visibility: optionalString(editor.visibility),
       importance: optionalString(editor.importance),
       widget: optionalString(editor.widget),

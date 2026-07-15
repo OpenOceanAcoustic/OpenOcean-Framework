@@ -62,13 +62,39 @@ describe('blueprint node cards', () => {
       'writer', 'input', expect.objectContaining({ id: 'plot_type' }), 'rectilinear',
     );
   });
+
+  it('renders nested ADL groups while keeping sockets on leaf fields only', () => {
+    const { container } = renderNode(PluginNode, {
+      label: 'OOB', nodeId: 'oob', payload: {},
+      inputs: [{
+        id: 'input', label: 'Input', schemaId: 'oob.request.v1',
+        groups: [
+          { path: 'environment', label: '环境', importance: 'primary', expansion: 'expanded' },
+          { path: 'environment.advanced', label: '高级环境', parentPath: 'environment', importance: 'advanced', expansion: 'collapsed' },
+        ],
+        fields: [
+          { id: 'environment.model', parentPath: 'environment', label: '模型', type: 'string', required: true, group: '', visibility: 'normal', widget: 'text', connectable: true },
+          { id: 'environment.advanced.seed', parentPath: 'environment.advanced', label: '种子', type: 'int64', required: false, group: '', visibility: 'advanced', widget: 'number', connectable: true },
+          { id: 'environment.secret', parentPath: 'environment', label: '内部字段', type: 'string', required: false, group: '', visibility: 'hidden', widget: 'text', connectable: true },
+        ],
+      }], outputs: [],
+    } satisfies PluginNodeData);
+
+    expect(screen.getByText('环境')).toBeVisible();
+    expect(screen.getByText('模型')).toBeVisible();
+    expect(screen.queryByText('内部字段')).toBeNull();
+    expect(container.querySelector('[data-handleid="input::environment"]')).toBeNull();
+    expect(container.querySelector('[data-handleid="input::environment.model"]')).not.toBeNull();
+    const advanced = screen.getByText('高级环境').closest('details');
+    expect(advanced).not.toHaveAttribute('open');
+  });
 });
 
 function renderNode(
   Component: (props: NodeProps) => React.ReactNode,
   data: PluginNodeData | SinkNodeData | ValueControlNodeData,
 ) {
-  render(
+  return render(
     <ReactFlowProvider>
       <Component {...({ id: data.nodeId, data, selected: false } as unknown as NodeProps)} />
     </ReactFlowProvider>,
