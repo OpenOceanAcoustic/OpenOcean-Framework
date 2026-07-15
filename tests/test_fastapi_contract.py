@@ -132,9 +132,9 @@ def test_validation_errors_use_contract_envelope(client: TestClient) -> None:
 
 def test_ui_ready_e2e_stays_on_fastapi_control_plane(
     client: TestClient,
-    bellhop_apkg: Path,
+    core_chain_apkg: Path,
 ) -> None:
-    install = client.post("/plugins/install", json={"apkg_path": str(bellhop_apkg)})
+    install = client.post("/plugins/install", json={"apkg_path": str(core_chain_apkg)})
     assert install.status_code == 200, install.text
 
     created = client.post("/sessions", json={"session_id": "ui.contract.session"})
@@ -142,7 +142,7 @@ def test_ui_ready_e2e_stays_on_fastapi_control_plane(
 
     loaded = client.post(
         "/sessions/ui.contract.session/graph/load-installed-sample",
-        json={"plugin_id": "openocean.acoustic.bellhop2d", "plugin_version": "0.1.0"},
+        json={"plugin_id": "openocean.example.core_chain", "plugin_version": "1.0.0"},
     )
     assert loaded.status_code == 200, loaded.text
 
@@ -166,7 +166,7 @@ def test_ui_ready_e2e_stays_on_fastapi_control_plane(
 
     graph = client.get("/sessions/ui.contract.session/graph")
     assert graph.status_code == 200, graph.text
-    assert "openocean.acoustic.bellhop2d" in str(graph.json()["graph_json"])
+    assert "openocean.example.core_chain" in str(graph.json()["graph_json"])
 
     validate = client.post("/sessions/ui.contract.session/graph/validate")
     assert validate.status_code == 200, validate.text
@@ -196,7 +196,7 @@ def test_ui_ready_e2e_stays_on_fastapi_control_plane(
 
     snapshot = client.get("/runs/ui-contract-run/snapshot")
     assert snapshot.status_code == 200, snapshot.text
-    assert "openocean.acoustic.bellhop2d" in snapshot.json()["content"]
+    assert "openocean.example.core_chain" in snapshot.json()["content"]
 
     report = client.get("/runs/ui-contract-run/report")
     assert report.status_code == 200, report.text
