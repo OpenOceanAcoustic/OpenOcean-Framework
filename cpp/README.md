@@ -31,17 +31,16 @@ These modules must not depend on blueprint, compiler, runtime, algorithms, nodes
 ## Domain Modules
 
 ```text
-core/                         DataArray, Unit, Axis, DataType and domain data objects.
-schema/                       ParamSpec, PinSpec, NodeSpec, PluginManifest.
-blueprint/                    BlueprintGraph, NodeInstance, DataEdge, ExecEdge.
-compiler/                     PinChecker, GraphCompiler, ExecutionPlan.
-runtime/                      NodeContext, NodeResult, DagExecutor, control runtime.
-io/                           JSON, YAML, NetCDF, HDF5 adapters.
+core/                         Generic values, units, parameters and spatial primitives.
+contracts/                    Payload, artifact, adapter and field-binding contracts.
+blueprint/                    BlueprintDocument, graph, patch and language contracts.
+compiler/                     GraphCompiler, program compiler and ExecutionPlan.
+runtime/                      RunContext, DAG executor and language runtime.
 cache/                        CacheKey, CacheStore.
 provenance/                   RunSnapshot, ProvenanceRecord.
-algorithms/                   Official C++ acoustic/channel/signal/estimation algorithms.
-nodes/                        Built-in blueprint node wrappers.
-plugin/                       Command, Python worker, Cpp host, remote runtime, versioning.
+simulation/                   Deterministic event scheduling and checkpoint contracts.
+nodes/                        Domain-neutral built-in control and sink nodes.
+plugin/                       SDK, package, process runtime and version governance.
 report/                       HTML report generation.
 api/                          Runner facade and UI/API bridge.
 cli/                          Command implementations.
@@ -61,5 +60,7 @@ base / diagnostics / memory / concurrency / resource / logging / hashing
   -> nodes / cli / api
 ```
 
-Algorithms may depend on `core` and selected `io` modules, but must not depend on UI, compiler, runtime control flow, or plugin registries.
+Domain algorithms belong to external plugins and depend only on the exported SDK.
+They must not be compiled into Framework Core or introduce domain ordering into
+the generic graph compiler.
 

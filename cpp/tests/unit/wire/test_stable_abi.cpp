@@ -41,13 +41,12 @@ contracts::PayloadSchema stable_schema() {
 
 artifact::ArtifactDescriptor descriptor() {
     artifact::ArtifactDescriptor out;
-    out.artifact.artifact_id = "pressure";
-    out.artifact.producer_node_id = "bellhop";
-    out.artifact.producer_plugin_id = "openocean.test.bellhop";
+    out.artifact.artifact_id = "result";
+    out.artifact.producer_node_id = "compute";
+    out.artifact.producer_plugin_id = "openocean.test.compute";
     out.artifact.producer_plugin_version = "1.0.0";
     out.artifact.schema_id = "openocean.test.artifact.v1";
     out.artifact.schema_version = "1";
-    out.artifact.role = contracts::SonarRole::kPropagation;
     out.artifact.artifact_uri = "shared_memory://Local/OpenOcean_test";
     out.artifact.digest = "sha256:test";
     out.artifact.size_bytes = 32;
@@ -65,7 +64,7 @@ TEST_CASE("Stable ABI: binary payload round-trips supported field types",
           "[unit][wire][stable_abi]") {
     const auto schema = stable_schema();
     const auto input = nlohmann::ordered_json{
-        {"name", "bellhop"},
+        {"name", "compute"},
         {"gain", 12.5},
         {"count", 42},
         {"enabled", true},
@@ -80,7 +79,7 @@ TEST_CASE("Stable ABI: binary payload round-trips supported field types",
     auto decoded = decode_json_payload(schema, encoded.value());
     REQUIRE(decoded.ok());
     const auto output = nlohmann::ordered_json::parse(decoded.value());
-    REQUIRE(output.at("name") == "bellhop");
+    REQUIRE(output.at("name") == "compute");
     REQUIRE(output.at("gain") == 12.5);
     REQUIRE(output.at("count") == 42);
     REQUIRE(output.at("enabled") == true);
@@ -357,4 +356,35 @@ TEST_CASE("Stable ABI: interface hash changes with schema facts",
     b = stable_schema();
     std::swap(b.fields[0], b.fields[1]);
     REQUIRE(interface_hash_for_schema(a) != interface_hash_for_schema(b));
+}
+
+TEST_CASE("Stable ABI: dotted fields round-trip nested payload objects",
+          "[unit][wire][stable_abi][nested]") {
+    contracts::PayloadSchema schema;
+    schema.schema_id = "openocean.test.nested.v1";
+    schema.schema_version = "1";
+    schema.fields = {
+        field("environment.model", contracts::PayloadValueType::kString, true),
+        field("environment.depths", contracts::PayloadValueType::kArrayFloat64, true),
+    };
+
+    auto encoded = encode_json_payload(
+        schema, R"json({"environment":{"model":"munk","depths":[0.0,1000.0]}})json");
+    REQUIRE(encoded.ok());
+    auto decoded = decode_json_payload(schema, encoded.value());
+    REQUIRE(decoded.ok());
+    const auto json = nlohmann::json::parse(decoded.value());
+    REQUIRE(json.at("environment").at("model") == "munk");
+    REQUIRE(json.at("environment").at("depths").size() == 2);
+
+    REQUIRE_FALSE(encode_json_payload(
+        schema, R"json({"environment":"not-an-object"})json").ok());
+
+    auto conflicting = schema;
+    conflicting.fields.insert(conflicting.fields.begin(),
+                              field("environment", contracts::PayloadValueType::kString, true));
+    auto conflict_bytes = encode_json_payload(
+        conflicting,
+        R"json({"environment":{"model":"munk","depths":[0.0]}})json");
+    REQUIRE_FALSE(conflict_bytes.ok());
 }

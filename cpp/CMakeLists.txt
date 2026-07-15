@@ -423,7 +423,6 @@ if(OPENOCEAN_BUILD_TESTS)
             "OO_APKG_VALIDATOR_PATH=\"$<TARGET_FILE:openocean_apkg_validator>\""
             "OO_PROCESS_POOL_MOCK_WORKER_PATH=\"$<TARGET_FILE:oo_process_pool_mock_worker>\""
             "OO_COMMAND_MOCK_TOOL_PATH=\"$<TARGET_FILE:oo_command_mock_tool>\""
-            "OO_BELLHOP_WORKER_CANDIDATE=\"${OO_WORKSPACE_ROOT}/OpenOcean-Bellhop/bin/OpenOceanBellhopWorker.exe\""
         )
     endif()
 

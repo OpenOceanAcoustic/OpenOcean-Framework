@@ -34,7 +34,7 @@ Node node(std::string id, std::string manifest_node_id) {
     n.id = std::move(id);
     n.manifest_node_id = std::move(manifest_node_id);
     n.display_name = n.manifest_node_id;
-    n.plugin_id = "openocean.mock.sonar";
+    n.plugin_id = "openocean.mock.pipeline";
     n.plugin_version = "1.0.0";
     n.abi_version = "m19";
     n.metadata.position_x = 120.0;
@@ -57,61 +57,60 @@ Edge edge(std::string id,
     return e;
 }
 
-Graph sonar_mock_graph() {
+Graph pipeline_mock_graph() {
     Graph graph;
-    graph.id = "sonar_mock_workflow";
-    graph.metadata.name = "Sonar Mock Workflow";
+    graph.id = "generic_pipeline_workflow";
+    graph.metadata.name = "Generic Pipeline Workflow";
     graph.metadata.version = 1;
     graph.metadata.description = "Compile-only expression graph for M03-M05.";
     graph.metadata.ui["layout"] = "react_flow";
 
-    auto source = node("manual_source", "ManualSource");
-    source.dataset_mapping_id = "source_csv_mapping_v1";
-    source.adapter_id = "source_csv_adapter";
+    auto source = node("input_source", "InputSource");
+    source.dataset_mapping_id = "input_mapping_v1";
+    source.adapter_id = "file_input_adapter";
     source.input_mode = "offline_file";
-    source.outputs.push_back(output_pin("source", "SourceState", "acoustics.SourceState"));
+    source.outputs.push_back(output_pin("output", "InputState", "pipeline.InputState"));
 
-    auto environment = node("static_environment", "StaticEnvironment");
-    environment.outputs.push_back(output_pin("environment", "EnvironmentState", "acoustics.EnvironmentState"));
+    auto config = node("config_source", "ConfigSource");
+    config.outputs.push_back(output_pin("output", "ConfigState", "pipeline.ConfigState"));
 
-    auto propagation = node("ray_propagation", "RayPropagationMock");
-    propagation.adapter_id = "ray_mock_adapter";
-    propagation.inputs.push_back(input_pin("source", "SourceState", "acoustics.SourceState"));
-    propagation.inputs.push_back(input_pin("environment", "EnvironmentState", "acoustics.EnvironmentState"));
-    propagation.outputs.push_back(output_pin("propagation_product", "PropagationProduct",
-                                             "acoustics.PropagationProduct"));
+    auto processor = node("processor", "DataProcessor");
+    processor.adapter_id = "processor_adapter";
+    processor.inputs.push_back(input_pin("input", "InputState", "pipeline.InputState"));
+    processor.inputs.push_back(input_pin("config", "ConfigState", "pipeline.ConfigState"));
+    processor.outputs.push_back(output_pin("output", "ProcessedData",
+                                           "pipeline.ProcessedData"));
 
-    auto synthesizer = node("time_domain_synthesizer", "TimeDomainSynthesizer");
-    synthesizer.inputs.push_back(input_pin("propagation_product", "PropagationProduct",
-                                           "acoustics.PropagationProduct"));
-    synthesizer.outputs.push_back(output_pin("array_timeseries", "ArrayTimeSeries", "signal.ArrayTimeSeries"));
+    auto formatter = node("formatter", "ResultFormatter");
+    formatter.inputs.push_back(input_pin("input", "ProcessedData", "pipeline.ProcessedData"));
+    formatter.outputs.push_back(output_pin("output", "FormattedResult",
+                                           "pipeline.FormattedResult"));
 
-    auto beamformer = node("beamformer", "Beamformer");
-    beamformer.inputs.push_back(input_pin("array_timeseries", "ArrayTimeSeries", "signal.ArrayTimeSeries"));
-    beamformer.outputs.push_back(output_pin("doa_estimate", "ProcessingResult", "signal.ProcessingResult"));
+    auto writer = node("writer", "ResultWriter");
+    writer.inputs.push_back(input_pin("input", "FormattedResult", "pipeline.FormattedResult"));
+    writer.outputs.push_back(output_pin("record", "ExportRecord", "pipeline.ExportRecord"));
 
     REQUIRE(graph.add_node(std::move(source)));
-    REQUIRE(graph.add_node(std::move(environment)));
-    REQUIRE(graph.add_node(std::move(propagation)));
-    REQUIRE(graph.add_node(std::move(synthesizer)));
-    REQUIRE(graph.add_node(std::move(beamformer)));
+    REQUIRE(graph.add_node(std::move(config)));
+    REQUIRE(graph.add_node(std::move(processor)));
+    REQUIRE(graph.add_node(std::move(formatter)));
+    REQUIRE(graph.add_node(std::move(writer)));
 
-    REQUIRE(graph.add_edge(edge("e_source_to_propagation", "manual_source", "source",
-                                "ray_propagation", "source")));
-    REQUIRE(graph.add_edge(edge("e_environment_to_propagation", "static_environment", "environment",
-                                "ray_propagation", "environment")));
-    REQUIRE(graph.add_edge(edge("e_propagation_to_synth", "ray_propagation", "propagation_product",
-                                "time_domain_synthesizer", "propagation_product")));
-    REQUIRE(graph.add_edge(edge("e_synth_to_beamformer", "time_domain_synthesizer", "array_timeseries",
-                                "beamformer", "array_timeseries")));
+    REQUIRE(graph.add_edge(edge("e_input_to_processor", "input_source", "output",
+                                "processor", "input")));
+    REQUIRE(graph.add_edge(edge("e_config_to_processor", "config_source", "output",
+                                "processor", "config")));
+    REQUIRE(graph.add_edge(edge("e_processor_to_formatter", "processor", "output",
+                                "formatter", "input")));
+    REQUIRE(graph.add_edge(edge("e_formatter_to_writer", "formatter", "output",
+                                "writer", "input")));
 
     graph.subgraphs.push_back(SubGraph{
-        .id = "sg_forward_chain",
-        .display_name = "Forward sonar chain",
-        .node_ids = {"manual_source", "static_environment", "ray_propagation",
-                     "time_domain_synthesizer", "beamformer"},
-        .edge_ids = {"e_source_to_propagation", "e_environment_to_propagation",
-                     "e_propagation_to_synth", "e_synth_to_beamformer"},
+        .id = "sg_processing_chain",
+        .display_name = "Processing chain",
+        .node_ids = {"input_source", "config_source", "processor", "formatter", "writer"},
+        .edge_ids = {"e_input_to_processor", "e_config_to_processor",
+                     "e_processor_to_formatter", "e_formatter_to_writer"},
         .comment = "User expression layer only; runtime consumes ExecutionPlan later.",
     });
 
@@ -121,42 +120,42 @@ Graph sonar_mock_graph() {
 }  // namespace
 
 TEST_CASE("BlueprintGraph: add, find, and remove graph entities", "[unit][blueprint]") {
-    auto graph = sonar_mock_graph();
+    auto graph = pipeline_mock_graph();
 
-    REQUIRE(graph.find_node("ray_propagation") != nullptr);
-    REQUIRE(graph.find_pin("ray_propagation", "propagation_product") != nullptr);
-    REQUIRE(graph.find_edge("e_propagation_to_synth") != nullptr);
+    REQUIRE(graph.find_node("processor") != nullptr);
+    REQUIRE(graph.find_pin("processor", "output") != nullptr);
+    REQUIRE(graph.find_edge("e_processor_to_formatter") != nullptr);
 
-    REQUIRE(graph.remove_edge("e_synth_to_beamformer"));
-    REQUIRE(graph.find_edge("e_synth_to_beamformer") == nullptr);
+    REQUIRE(graph.remove_edge("e_formatter_to_writer"));
+    REQUIRE(graph.find_edge("e_formatter_to_writer") == nullptr);
 
-    REQUIRE(graph.remove_node("time_domain_synthesizer"));
-    REQUIRE(graph.find_node("time_domain_synthesizer") == nullptr);
-    REQUIRE(graph.find_edge("e_propagation_to_synth") == nullptr);
+    REQUIRE(graph.remove_node("formatter"));
+    REQUIRE(graph.find_node("formatter") == nullptr);
+    REQUIRE(graph.find_edge("e_processor_to_formatter") == nullptr);
 }
 
 TEST_CASE("BlueprintGraph: GraphSerializer round-trip preserves SDK and UI references", "[unit][blueprint]") {
-    auto graph = sonar_mock_graph();
+    auto graph = pipeline_mock_graph();
     auto parsed = GraphSerializer::from_json(GraphSerializer::to_json(graph));
 
     REQUIRE(parsed == graph);
-    REQUIRE(parsed.find_node("manual_source")->adapter_id == "source_csv_adapter");
-    REQUIRE(parsed.find_node("manual_source")->dataset_mapping_id == "source_csv_mapping_v1");
-    REQUIRE(parsed.find_node("manual_source")->input_mode == "offline_file");
-    REQUIRE(parsed.find_node("manual_source")->plugin_version == "1.0.0");
-    REQUIRE(parsed.find_node("manual_source")->abi_version == "m19");
+    REQUIRE(parsed.find_node("input_source")->adapter_id == "file_input_adapter");
+    REQUIRE(parsed.find_node("input_source")->dataset_mapping_id == "input_mapping_v1");
+    REQUIRE(parsed.find_node("input_source")->input_mode == "offline_file");
+    REQUIRE(parsed.find_node("input_source")->plugin_version == "1.0.0");
+    REQUIRE(parsed.find_node("input_source")->abi_version == "m19");
     REQUIRE(parsed.metadata.ui.at("layout") == "react_flow");
 }
 
 TEST_CASE("BlueprintGraph: edge field bindings round-trip for editor-authored mapping",
           "[unit][blueprint][m16]") {
-    auto graph = sonar_mock_graph();
+    auto graph = pipeline_mock_graph();
     REQUIRE_FALSE(graph.edges.empty());
 
     openocean::contracts::FieldBinding binding;
-    binding.target_field = "pressure_samples";
+    binding.target_field = "selected_samples";
     binding.source = openocean::contracts::BindingSource::upstream_field(
-        "ray_propagation", "pressure_grid");
+        "processor", "result.value");
     binding.mapping.operations.push_back(openocean::contracts::MappingOperation{
         .kind = openocean::contracts::MappingOperationKind::kSelect,
         .argument = "receiver.0",
@@ -167,46 +166,46 @@ TEST_CASE("BlueprintGraph: edge field bindings round-trip for editor-authored ma
 
     REQUIRE(parsed == graph);
     REQUIRE(parsed.edges[0].field_bindings.size() == 1);
-    REQUIRE(parsed.edges[0].field_bindings[0].target_field == "pressure_samples");
+    REQUIRE(parsed.edges[0].field_bindings[0].target_field == "selected_samples");
     REQUIRE(parsed.edges[0].field_bindings[0].mapping.operations[0].kind ==
             openocean::contracts::MappingOperationKind::kSelect);
 }
 
 TEST_CASE("BlueprintGraph: control spec round-trip preserves UE5-like control semantics",
           "[unit][blueprint][control]") {
-    auto graph = sonar_mock_graph();
-    auto* control_node = graph.find_node("ray_propagation");
+    auto graph = pipeline_mock_graph();
+    auto* control_node = graph.find_node("processor");
     REQUIRE(control_node != nullptr);
     control_node->control.kind = ControlNodeKind::kForEach;
     control_node->control.max_iterations = 16;
     control_node->control.max_elapsed_ms = 2500;
-    control_node->control.parameter_pin_id = "source";
+    control_node->control.parameter_pin_id = "input";
     control_node->control.body_entry_pin_id = "exec_in";
     control_node->control.attributes["sweep"] = "range_m";
 
     auto parsed = GraphSerializer::from_json(GraphSerializer::to_json(graph));
 
     REQUIRE(parsed == graph);
-    const auto* parsed_node = parsed.find_node("ray_propagation");
+    const auto* parsed_node = parsed.find_node("processor");
     REQUIRE(parsed_node != nullptr);
     REQUIRE(parsed_node->control.kind == ControlNodeKind::kForEach);
     REQUIRE(parsed_node->control.max_iterations == 16);
     REQUIRE(parsed_node->control.max_elapsed_ms == 2500);
-    REQUIRE(parsed_node->control.parameter_pin_id == "source");
+    REQUIRE(parsed_node->control.parameter_pin_id == "input");
     REQUIRE(parsed_node->control.body_entry_pin_id == "exec_in");
     REQUIRE(parsed_node->control.attributes.at("sweep") == "range_m");
 }
 
 TEST_CASE("BlueprintGraph: nlohmann ADL conversion preserves graph semantics", "[unit][blueprint]") {
-    auto graph = sonar_mock_graph();
+    auto graph = pipeline_mock_graph();
     nlohmann::json json = graph;
     auto parsed = json.get<Graph>();
 
     REQUIRE(parsed == graph);
 }
 
-TEST_CASE("BlueprintGraph: validation accepts the sonar mock expression graph", "[unit][blueprint]") {
-    auto graph = sonar_mock_graph();
+TEST_CASE("BlueprintGraph: validation accepts a generic expression graph", "[unit][blueprint]") {
+    auto graph = pipeline_mock_graph();
     auto result = graph.validate();
 
     REQUIRE(result.ok());
@@ -214,25 +213,25 @@ TEST_CASE("BlueprintGraph: validation accepts the sonar mock expression graph", 
 }
 
 TEST_CASE("BlueprintGraph: validation reports duplicate nodes and dangling edges", "[unit][blueprint]") {
-    auto graph = sonar_mock_graph();
+    auto graph = pipeline_mock_graph();
     graph.nodes.push_back(graph.nodes.front());
-    graph.edges.push_back(edge("dangling", "missing_node", "source", "ray_propagation", "source"));
+    graph.edges.push_back(edge("dangling", "missing_node", "output", "processor", "input"));
 
     auto result = graph.validate();
 
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.diagnostics.size() >= 2);
-    REQUIRE(result.diagnostics[0].node_id == "manual_source");
+    REQUIRE(result.diagnostics[0].node_id == "input_source");
     REQUIRE(result.diagnostics[0].field_path.find("nodes") != std::string::npos);
 }
 
 TEST_CASE("BlueprintGraph: validation rejects edge kind mismatches", "[unit][blueprint]") {
-    auto graph = sonar_mock_graph();
+    auto graph = pipeline_mock_graph();
     graph.edges[0].kind = EdgeKind::kExec;
 
     auto result = graph.validate();
 
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.diagnostics.back().code == "OO-BLUEPRINT-EDGE-007");
-    REQUIRE(result.diagnostics.back().pin_id == "source");
+    REQUIRE(result.diagnostics.back().pin_id == "output");
 }

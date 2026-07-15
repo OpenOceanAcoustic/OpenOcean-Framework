@@ -58,7 +58,7 @@ public:
     // -------------------------------------------------------------------------
 
     /// @brief 创建一个托管临时目录。
-    /// @param prefix 目录名前缀（如 "bellhop_"）。
+    /// @param prefix 目录名前缀（如 "worker_"）。
     /// @return 临时目录的路径。
     /// @note 目录在当前系统临时目录下创建。
     [[nodiscard]] std::string create_temp_dir(const std::string& prefix = "oo_");

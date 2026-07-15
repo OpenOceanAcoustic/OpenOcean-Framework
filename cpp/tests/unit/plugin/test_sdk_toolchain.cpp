@@ -28,25 +28,32 @@ struct Environment {
     std::vector<double> depths;
 };
 
-struct BellhopLikeInput {
+struct NestedSimulationInput {
     std::string run_type;
     std::optional<double> frequency_hz;
     Environment environment;
-    std::vector<double> receiver_ranges;
+    std::vector<double> sample_positions;
 };
 
 template <class Archive>
 void openocean_codec(Archive& ar, Environment& value) {
-    ar.field("model", value.model);
+    SdkCodecFieldOptions model_options;
+    model_options.display_name = "Environment model";
+    model_options.importance = EditorFieldImportance::kPrimary;
+    ar.field("model", value.model, model_options);
     ar.field("depths", value.depths);
 }
 
 template <class Archive>
-void openocean_codec(Archive& ar, BellhopLikeInput& value) {
+void openocean_codec(Archive& ar, NestedSimulationInput& value) {
     ar.field("run_type", value.run_type);
     ar.field("frequency_hz", value.frequency_hz);
-    ar.field("environment", value.environment);
-    ar.field("receiver_ranges", value.receiver_ranges);
+    SdkCodecFieldOptions environment_options;
+    environment_options.display_name = "Environment";
+    environment_options.importance = EditorFieldImportance::kPrimary;
+    environment_options.expansion = EditorGroupExpansion::kExpanded;
+    ar.field("environment", value.environment, environment_options);
+    ar.field("sample_positions", value.sample_positions);
 }
 
 }  // namespace sdk_codec_fixture
@@ -154,7 +161,6 @@ EditorPayloadSpec toolchain_payload() {
 
 EditorNodeSpec toolchain_node() {
     return SdkNodeBuilder("Example.Sdk.Sum", "SDK Sum")
-        .domain_role(core::DomainRole::kControl)
         .input_schema("example.sdk.sum_request.v1")
         .output_schema("example.sdk.sum_request.v1")
         .input_mode(InputMode::kMemory)
@@ -328,35 +334,49 @@ TEST_CASE("SDK Toolchain: interface_bind can declare developer log policy",
 
 TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope",
           "[unit][plugin][sdk][toolchain][typed_codec]") {
-    using sdk_codec_fixture::BellhopLikeInput;
+    using sdk_codec_fixture::NestedSimulationInput;
 
-    auto payload_spec = typed_payload<BellhopLikeInput>(
-        "example.sdk.bellhop_like_input.v1",
+    auto payload_spec = typed_payload<NestedSimulationInput>(
+        "example.sdk.nested_simulation_input.v1",
         "1",
-        "Bellhop-like typed payload");
-    REQUIRE(payload_spec.fields.size() == 4);
+        "Nested simulation typed payload");
+    REQUIRE(payload_spec.fields.size() == 5);
     REQUIRE(payload_spec.fields[0].id == "run_type");
     REQUIRE(payload_spec.fields[0].type == contracts::PayloadValueType::kString);
     REQUIRE(payload_spec.fields[1].id == "frequency_hz");
     REQUIRE(payload_spec.fields[1].type == contracts::PayloadValueType::kFloat64);
     REQUIRE_FALSE(payload_spec.fields[1].required);
-    REQUIRE(payload_spec.fields[2].id == "environment");
-    REQUIRE(payload_spec.fields[2].type == contracts::PayloadValueType::kJson);
-    REQUIRE(payload_spec.fields[3].id == "receiver_ranges");
-    REQUIRE(payload_spec.fields[3].type == contracts::PayloadValueType::kArrayFloat64);
+    REQUIRE(payload_spec.fields[2].id == "environment.model");
+    REQUIRE(payload_spec.fields[2].parent_path == "environment");
+    REQUIRE(payload_spec.fields[2].importance == EditorFieldImportance::kPrimary);
+    REQUIRE(payload_spec.fields[3].id == "environment.depths");
+    REQUIRE(payload_spec.fields[3].parent_path == "environment");
+    REQUIRE(payload_spec.fields[4].id == "sample_positions");
+    REQUIRE(payload_spec.fields[4].type == contracts::PayloadValueType::kArrayFloat64);
+    REQUIRE(payload_spec.groups.size() == 1);
+    REQUIRE(payload_spec.groups[0].path == "environment");
+    REQUIRE(payload_spec.groups[0].display_name == "Environment");
+    REQUIRE(payload_spec.groups[0].importance == EditorFieldImportance::kPrimary);
+    REQUIRE(payload_spec.groups[0].expansion == EditorGroupExpansion::kExpanded);
 
-    BellhopLikeInput value;
+    NestedSimulationInput value;
     value.run_type = "TL";
     value.environment.model = "range-dependent";
     value.environment.depths = {10.0, 30.0};
-    value.receiver_ranges = {1000.0, 2000.0};
+    value.sample_positions = {1000.0, 2000.0};
+
+    const auto payload_with_defaults = typed_payload_from_value(
+        value, "example.sdk.nested_simulation_input.defaults.v1", "1");
+    REQUIRE(payload_with_defaults.fields[0].default_value == R"("TL")");
+    REQUIRE(payload_with_defaults.fields[2].default_value == R"("range-dependent")");
+    REQUIRE(payload_with_defaults.fields[3].default_value == "[10.0,30.0]");
 
     const auto payload_json = typed_payload_to_json(value);
     REQUIRE(payload_json.at("environment").at("model") == "range-dependent");
-    REQUIRE(payload_json.at("receiver_ranges").size() == 2);
+    REQUIRE(payload_json.at("sample_positions").size() == 2);
 
     const auto schema = export_editor_payload_schema(payload_spec);
-    auto envelope = make_typed_payload_envelope(schema, "BellhopLikeInput", value);
+    auto envelope = make_typed_payload_envelope(schema, "NestedSimulationInput", value);
     REQUIRE(envelope.ok());
     REQUIRE(envelope.value().interface_hash == wire::interface_hash_for_schema(schema));
     auto decoded = wire::decode_json_payload(schema, envelope.value().inline_payload);
@@ -369,37 +389,42 @@ TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope"
     auto package = interface_bind("openocean.example.typed_codec",
                                   "Typed Codec Example",
                                   "1.0.0")
-        .typed_payload<BellhopLikeInput>("example.sdk.bellhop_like_input.v1",
+        .typed_payload<NestedSimulationInput>("example.sdk.nested_simulation_input.v1",
                                          "1",
-                                         "Bellhop-like typed payload")
+                                         "Nested simulation typed payload")
         .node(SdkNodeBuilder("Example.Typed.Codec", "Typed Codec")
-                  .input_schema("example.sdk.bellhop_like_input.v1")
-                  .output_schema("example.sdk.bellhop_like_input.v1")
+                  .input_schema("example.sdk.nested_simulation_input.v1")
+                  .output_schema("example.sdk.nested_simulation_input.v1")
                   .build())
         .executor_kind(SdkExecutorKind::kCommandExecutable)
         .command_entrypoint("${TYPED_CODEC_TOOL}")
         .build_package();
     REQUIRE(package.ok());
     const auto files = generate_sdk_files(package);
-    REQUIRE(find_file(files, "interfaces/example_sdk_bellhop_like_input_v1.json") != nullptr);
+    REQUIRE(find_file(files, "interfaces/example_sdk_nested_simulation_input_v1.json") != nullptr);
+    const auto* editor = find_file(files, "editor/payloads/example_sdk_nested_simulation_input_v1.json");
+    REQUIRE(editor != nullptr);
+    const auto editor_json = nlohmann::json::parse(editor->content);
+    REQUIRE(editor_json.at("groups").at(0).at("path") == "environment");
+    REQUIRE(editor_json.at("groups").at(0).at("editor").at("expansion") == "expanded");
 }
 
 TEST_CASE("SDK Toolchain: opaque JSON and artifact payload modes keep complex objects simple",
           "[unit][plugin][sdk][toolchain][opaque]") {
     auto opaque = opaque_json_payload("example.sdk.opaque_payload.v1",
                                       "1",
-                                      "bellhop_payload",
-                                      "Bellhop owns this nested object.");
+                                      "plugin_payload",
+                                      "The plugin owns this nested object.");
     REQUIRE(opaque.fields.size() == 1);
-    REQUIRE(opaque.fields.front().id == "bellhop_payload");
+    REQUIRE(opaque.fields.front().id == "plugin_payload");
     REQUIRE(opaque.fields.front().type == contracts::PayloadValueType::kJson);
     REQUIRE(opaque.fields.front().semantic_tags.front() ==
             "openocean.sdk.payload_mode:opaque_json");
 
-    auto artifact = artifact_payload("example.sdk.pressure_artifact.v1",
+    auto artifact = artifact_payload("example.sdk.result_artifact.v1",
                                      "1",
-                                     "pressure_field",
-                                     "Large pressure field artifact.");
+                                     "result_data",
+                                     "Large result artifact.");
     REQUIRE(artifact.fields.size() == 1);
     REQUIRE(artifact.fields.front().type == contracts::PayloadValueType::kArtifactRef);
     REQUIRE(artifact.fields.front().semantic_tags.front() ==
@@ -410,15 +435,15 @@ TEST_CASE("SDK Toolchain: opaque JSON and artifact payload modes keep complex ob
                                   "1.0.0")
         .opaque_json_payload("example.sdk.opaque_payload.v1",
                              "1",
-                             "bellhop_payload",
-                             "Bellhop owns this nested object.")
-        .artifact_payload("example.sdk.pressure_artifact.v1",
+                             "plugin_payload",
+                             "The plugin owns this nested object.")
+        .artifact_payload("example.sdk.result_artifact.v1",
                           "1",
-                          "pressure_field",
-                          "Large pressure field artifact.")
+                          "result_data",
+                          "Large result artifact.")
         .node(SdkNodeBuilder("Example.Opaque.Modes", "Opaque Modes")
                   .input_schema("example.sdk.opaque_payload.v1")
-                  .output_schema("example.sdk.pressure_artifact.v1")
+                  .output_schema("example.sdk.result_artifact.v1")
                   .build())
         .executor_kind(SdkExecutorKind::kCommandExecutable)
         .command_entrypoint("${OPAQUE_TOOL}")
@@ -481,100 +506,6 @@ TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact ca
     REQUIRE(metadata.at("interfaces").size() == 1);
     REQUIRE(metadata.at("interfaces").at(0).at("schema_id") ==
             "example.sdk.sum_request.v1");
-}
-
-TEST_CASE("SDK Toolchain: Bellhop package advertises process worker shared data plane",
-          "[unit][plugin][sdk][toolchain][bellhop]") {
-    TempRoot temp;
-    const auto worker = temp.path / "OpenOceanBellhopWorker.exe";
-    const auto winpthread = temp.path / "libwinpthread-1.dll";
-    write_text(worker, std::string("MZ\0worker", 9));
-    write_text(winpthread, std::string("MZ\0pthread", 10));
-
-    auto package = build_bellhop2d_process_worker_package(worker.string());
-    REQUIRE(package.ok());
-    REQUIRE(package.manifest().plugin_id == "openocean.acoustic.bellhop2d");
-    REQUIRE(package.manifest().nodes.size() == 1);
-    REQUIRE(package.manifest().nodes.front().id == "OpenOcean.Acoustics.Bellhop2D");
-
-    auto process_descriptor = std::find_if(package.stubs.descriptors.begin(),
-                                           package.stubs.descriptors.end(),
-                                           [](const auto& descriptor) {
-                                               return descriptor.target ==
-                                                      PluginStubTarget::kProcessWorker;
-                                           });
-    REQUIRE(process_descriptor != package.stubs.descriptors.end());
-    REQUIRE(process_descriptor->protocol == "openocean.process_worker.v3");
-    REQUIRE(process_descriptor->requires_shared_artifacts);
-
-    const auto body = nlohmann::json::parse(process_descriptor->body_json);
-    REQUIRE(body.at("capabilities").at("shared_artifacts") == true);
-    REQUIRE(body.at("cache_identity_hint").get<std::string>().find("openocean.process_worker.v3") !=
-            std::string::npos);
-
-    const auto files = generate_sdk_files(package);
-    REQUIRE(find_file(files, "schemas/openocean_bellhop2d_run_request_v1.json") != nullptr);
-    REQUIRE(find_file(files, "interfaces/openocean_bellhop2d_run_request_v1.json") != nullptr);
-    const auto* editor = find_file(files, "editor/payloads/openocean_bellhop2d_run_request_v1.json");
-    REQUIRE(editor != nullptr);
-    const auto editor_json = nlohmann::json::parse(editor->content);
-    const auto& fields = editor_json.at("fields");
-    auto find_field = [&](const std::string& id) -> const nlohmann::json* {
-        const auto it = std::find_if(fields.begin(), fields.end(), [&](const auto& field) {
-            return field.at("id") == id;
-        });
-        return it == fields.end() ? nullptr : &(*it);
-    };
-    const auto* freq = find_field("bellhop_payload.freq");
-    REQUIRE(freq != nullptr);
-    REQUIRE(freq->at("editor").at("group") == "Source");
-    REQUIRE(freq->at("editor").at("visibility") == "primary");
-    REQUIRE(freq->at("editor").at("importance") == "critical");
-    REQUIRE(freq->at("editor").at("widget") == "number");
-    REQUIRE(freq->at("editor").at("connectable") == true);
-    const auto* run_type = find_field("bellhop_payload.RunType");
-    REQUIRE(run_type != nullptr);
-    REQUIRE(run_type->at("editor").at("importance") == "critical");
-    REQUIRE(run_type->at("enum_values").is_array());
-    REQUIRE(find_field("bellhop_payload.Pos.recvRange") != nullptr);
-    REQUIRE(find_field("bellhop_payload.SSP") != nullptr);
-    const auto* editor_yaml = find_file(files, "editor/payloads/openocean_bellhop2d_run_request_v1.yaml");
-    REQUIRE(editor_yaml != nullptr);
-    REQUIRE(editor_yaml->content.find("\"importance\": \"critical\"") != std::string::npos);
-    REQUIRE(editor_yaml->content.find("\"widget\": \"number\"") != std::string::npos);
-
-    const auto* python_request =
-        find_file(files,
-                  "stubs/python/openocean_acoustic_bellhop2d_openocean_bellhop2d_run_request_v1_pydantic.py");
-    REQUIRE(python_request != nullptr);
-    REQUIRE(python_request->content.find("bellhop_payload_freq: float | None") !=
-            std::string::npos);
-    REQUIRE(python_request->content.find("alias=\"bellhop_payload.freq\"") !=
-            std::string::npos);
-    REQUIRE(find_file(files, "runtime/OpenOceanBellhopWorker.exe") != nullptr);
-    REQUIRE(find_file(files, "runtime/libwinpthread-1.dll") != nullptr);
-    REQUIRE(find_file(files, "logs/README.md") != nullptr);
-    REQUIRE(find_file(files, "logs/openocean_sdk.log.example") != nullptr);
-    REQUIRE(validate_generated_files(files).ok());
-    const auto* sample = find_file(files, "samples/input.json");
-    REQUIRE(sample != nullptr);
-    const auto* test_payload = find_file(files, "samples/test_payload.json");
-    REQUIRE(test_payload != nullptr);
-    const auto sample_json = nlohmann::json::parse(sample->content);
-    const auto test_payload_json = nlohmann::json::parse(test_payload->content);
-    REQUIRE(test_payload_json == sample_json);
-    REQUIRE(sample_json.contains("bellhop_payload"));
-    REQUIRE(sample_json.at("bellhop_payload").at("RunType") == "Ray");
-    REQUIRE(sample_json.at("bellhop_payload").at("RecvRange").at("NRr") == 5);
-    REQUIRE(sample_json.contains("max_artifact_bytes"));
-
-    const auto* graph = find_file(files, "samples/graph.json");
-    REQUIRE(graph != nullptr);
-    const auto graph_json = nlohmann::json::parse(graph->content);
-    REQUIRE(graph_json.at("id") == "openocean.acoustic.bellhop2d.sdk.sample");
-    REQUIRE(graph_json.at("nodes").at(0).at("abi_version") == "openocean.process.abi.v1");
-    REQUIRE(graph_json.at("nodes").at(0).at("inputs").at(0).at("id") == "input");
-    REQUIRE(graph_json.at("nodes").at(0).at("outputs").at(0).at("id") == "output");
 }
 
 TEST_CASE("SDK Toolchain: CoreChain package declares a digested certification fault fixture",

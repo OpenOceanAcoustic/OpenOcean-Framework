@@ -78,7 +78,7 @@ TEST_CASE("FingerprintBuilder: 相同输入相同指纹", "[cache]") {
         FingerprintBuilder fb;
         fb.feed_param("frequency", 1000.0);
         fb.feed_param("depth", 50.0);
-        fb.feed_plugin_version("bellhop", "1.2.3");
+        fb.feed_plugin_version("compute", "1.2.3");
         return fb.finalize();
     };
     REQUIRE(build() == build());
@@ -117,12 +117,12 @@ TEST_CASE("FingerprintBuilder: 不同参数不同指纹", "[cache]") {
 TEST_CASE("FingerprintBuilder: 插件版本变化导致指纹变化", "[cache]") {
     auto fp1 = []() {
         FingerprintBuilder fb;
-        fb.feed_plugin_version("bellhop", "1.0.0");
+        fb.feed_plugin_version("compute", "1.0.0");
         return fb.finalize();
     }();
     auto fp2 = []() {
         FingerprintBuilder fb;
-        fb.feed_plugin_version("bellhop", "2.0.0");
+        fb.feed_plugin_version("compute", "2.0.0");
         return fb.finalize();
     }();
     REQUIRE_FALSE(fp1 == fp2);
@@ -307,11 +307,11 @@ TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint rejects incomplete cont
 
 TEST_CASE("CacheKey: to_string 格式", "[cache]") {
     FingerprintBuilder fb;
-    fb.feed_plugin_version("bellhop", "1.2.3");
+    fb.feed_plugin_version("compute", "1.2.3");
     auto fp = fb.finalize();
 
-    CacheKey key{fp.digest, "bellhop", "1.2.3"};
+    CacheKey key{fp.digest, "compute", "1.2.3"};
     std::string s = key.to_string();
-    REQUIRE(s.find("bellhop") != std::string::npos);
+    REQUIRE(s.find("compute") != std::string::npos);
     REQUIRE(s.find("1.2.3") != std::string::npos);
 }

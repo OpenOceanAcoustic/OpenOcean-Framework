@@ -99,12 +99,12 @@ int invoke_app_host_with_stdin(const std::vector<std::string>& args,
 #endif
 }
 
-std::filesystem::path build_mock_bellhop_apkg(const TempRoot& temp) {
+std::filesystem::path build_mock_process_apkg(const TempRoot& temp) {
     const std::filesystem::path worker = OO_PROCESS_POOL_MOCK_WORKER_PATH;
     REQUIRE(std::filesystem::is_regular_file(worker));
-    auto package = plugin::build_bellhop2d_process_worker_package(worker.string());
+    auto package = plugin::build_core_chain_process_worker_package(worker.string());
     REQUIRE(package.ok());
-    const auto apkg = temp.path / "bellhop.apkg";
+    const auto apkg = temp.path / "core-chain.apkg";
     auto built = plugin::build_apkg_package(package, apkg);
     REQUIRE(built.ok());
     return apkg;
@@ -151,7 +151,7 @@ TEST_CASE("openocean_app_host probe reports empty and installed plugin stores",
     REQUIRE(output.at("ok").get<bool>());
     REQUIRE(output.at("package_count") == 0);
 
-    const auto apkg = build_mock_bellhop_apkg(temp);
+    const auto apkg = build_mock_process_apkg(temp);
     const auto scenario_path = temp.path / "install_scenario.json";
     const auto result_path = temp.path / "install_result.json";
     write_text(scenario_path,
@@ -179,7 +179,7 @@ TEST_CASE("openocean_app_host probe reports empty and installed plugin stores",
     REQUIRE(output.at("ok").get<bool>());
     REQUIRE(output.at("package_count") == 1);
     REQUIRE(output.at("packages").at(0).at("plugin_id") ==
-            "openocean.acoustic.bellhop2d");
+            "openocean.example.core_chain");
 }
 
 TEST_CASE("openocean_app_host owns plugin replace and uninstall commands",
@@ -187,7 +187,7 @@ TEST_CASE("openocean_app_host owns plugin replace and uninstall commands",
     TempRoot temp;
     const auto workspace = temp.path / "workspace";
     const auto store = temp.path / "store";
-    const auto apkg = build_mock_bellhop_apkg(temp);
+    const auto apkg = build_mock_process_apkg(temp);
     const auto scenario_path = temp.path / "plugin_lifecycle.json";
     const auto result_path = temp.path / "plugin_lifecycle_result.json";
     write_text(scenario_path,
@@ -199,8 +199,8 @@ TEST_CASE("openocean_app_host owns plugin replace and uninstall commands",
                                       {"apkg", apkg.string()},
                                       {"mode", "replace"}},
                        nlohmann::json{{"command", "uninstall_plugin"},
-                                      {"plugin_id", "openocean.acoustic.bellhop2d"},
-                                      {"plugin_version", "0.1.0"}},
+                                      {"plugin_id", "openocean.example.core_chain"},
+                                      {"plugin_version", "1.0.0"}},
                    })},
                }.dump());
 
@@ -215,7 +215,7 @@ TEST_CASE("openocean_app_host owns plugin replace and uninstall commands",
     REQUIRE(result.at("commands").size() == 3);
     REQUIRE(result.at("commands").at(1).at("generation").get<std::uint64_t>() >= 2U);
     REQUIRE(result.at("commands").at(2).at("plugin_id") ==
-            "openocean.acoustic.bellhop2d");
+            "openocean.example.core_chain");
 
     REQUIRE(invoke_app_host({"probe",
                              "--workspace", workspace.string(),
@@ -451,7 +451,7 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
     TempRoot temp;
     const auto workspace = temp.path / "workspace";
     const auto store = temp.path / "store";
-    const auto apkg = build_mock_bellhop_apkg(temp);
+    const auto apkg = build_mock_process_apkg(temp);
     const auto scenario_path = temp.path / "scenario.json";
     const auto result_path = temp.path / "result.json";
 
@@ -468,8 +468,8 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
             nlohmann::json{
                 {"command", "load_installed_sample"},
                 {"session_id", "host.session"},
-                {"plugin_id", "openocean.acoustic.bellhop2d"},
-                {"plugin_version", "0.1.0"},
+                {"plugin_id", "openocean.example.core_chain"},
+                {"plugin_version", "1.0.0"},
                 {"node_id", "sample_node"},
             },
             nlohmann::json{
@@ -538,7 +538,7 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
     REQUIRE(result.at("commands").at(2).at("payload_bytes").get<std::size_t>() > 0U);
     REQUIRE_FALSE(result.at("commands").at(2).contains("payload_json"));
     REQUIRE(result.at("commands").at(3).at("graph_json").get<std::string>().find(
-                "openocean.acoustic.bellhop2d") != std::string::npos);
+                "openocean.example.core_chain") != std::string::npos);
     REQUIRE(result.at("commands").at(5).at("result").at("ok").get<bool>());
     REQUIRE(result.at("commands").at(5).at("result").at("trace_path") ==
             (workspace / "run.ootrace").string());
@@ -570,9 +570,9 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
     REQUIRE(snapshot.at("metadata").at("run_id") == "host-run");
     REQUIRE(snapshot.at("nodes").at(0).at("completed").get<bool>());
     REQUIRE(snapshot.at("nodes").at(0).at("plugin_id") ==
-            "openocean.acoustic.bellhop2d");
+            "openocean.example.core_chain");
     REQUIRE(snapshot.at("attributes").at("trace.path") == trace_path.string());
-    REQUIRE(read_text(report_path).find("openocean.acoustic.bellhop2d") !=
+    REQUIRE(read_text(report_path).find("openocean.example.core_chain") !=
             std::string::npos);
 }
 
@@ -623,7 +623,7 @@ TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
     TempRoot temp;
     const auto workspace = temp.path / "workspace";
     const auto store = temp.path / "store";
-    const auto apkg = build_mock_bellhop_apkg(temp);
+    const auto apkg = build_mock_process_apkg(temp);
     const auto scenario_path = temp.path / "socket_scenario.json";
     const auto result_path = temp.path / "socket_result.json";
 
@@ -634,8 +634,8 @@ TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
             nlohmann::json{
                 {"command", "load_installed_sample"},
                 {"session_id", "socket.host.session"},
-                {"plugin_id", "openocean.acoustic.bellhop2d"},
-                {"plugin_version", "0.1.0"},
+                {"plugin_id", "openocean.example.core_chain"},
+                {"plugin_version", "1.0.0"},
                 {"node_id", "sample_node"},
             },
             nlohmann::json{{"command", "list_blueprint_node_templates"}},
@@ -644,7 +644,7 @@ TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
                 {"session_id", "socket.host.session"},
                 {"target_node_id", "sample_node"},
                 {"target_pin_id", "input"},
-                {"target_field", "bellhop_payload.freq"},
+                {"target_field", "lhs"},
                 {"control_kind", "number"},
                 {"value", 60.0},
             },
@@ -653,9 +653,9 @@ TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
                 {"session_id", "socket.host.session"},
                 {"source_node_id", "sample_node"},
                 {"source_pin_id", "output"},
-                {"source_field", "artifacts"},
-                {"sink_kind", "save_artifact"},
-                {"path", "host_bellhop_artifacts.json"},
+                {"source_field", "result"},
+                {"sink_kind", "save_json"},
+                {"path", "host_core_chain_result.json"},
             },
             nlohmann::json{
                 {"command", "export_graph_json"},
@@ -683,8 +683,8 @@ TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
     const auto templates = result.at("commands").at(3);
     REQUIRE(templates.at("template_count").get<std::size_t>() >= 10U);
     const auto template_text = templates.at("templates").dump();
-    REQUIRE(template_text.find("input::bellhop_payload.freq") != std::string::npos);
-    REQUIRE(template_text.find("output::artifacts") != std::string::npos);
+    REQUIRE(template_text.find("input::lhs") != std::string::npos);
+    REQUIRE(template_text.find("output::result") != std::string::npos);
 
     const auto control = result.at("commands").at(4).at("mutation");
     REQUIRE_FALSE(control.at("created_node_id").get<std::string>().empty());
@@ -695,8 +695,8 @@ TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",
 
     const auto graph_text = result.at("commands").at(6).at("graph_json").get<std::string>();
     REQUIRE(graph_text.find("Builtin.Value.Number") != std::string::npos);
-    REQUIRE(graph_text.find("Builtin.Sink.SaveArtifact") != std::string::npos);
-    REQUIRE(graph_text.find("bellhop_payload.freq") != std::string::npos);
+    REQUIRE(graph_text.find("Builtin.Sink.SaveJson") != std::string::npos);
+    REQUIRE(graph_text.find("lhs") != std::string::npos);
     REQUIRE(result.at("commands").at(7).at("validation_ok").get<bool>());
 }
 
@@ -705,7 +705,7 @@ TEST_CASE("openocean_app_host interactive keeps engine state across NDJSON comma
     TempRoot temp;
     const auto workspace = temp.path / "workspace";
     const auto store = temp.path / "store";
-    const auto apkg = build_mock_bellhop_apkg(temp);
+    const auto apkg = build_mock_process_apkg(temp);
     const auto input_path = temp.path / "interactive.ndjson";
     const auto stdout_path = temp.path / "interactive.stdout";
     const auto stderr_path = temp.path / "interactive.stderr";
@@ -728,8 +728,8 @@ TEST_CASE("openocean_app_host interactive keeps engine state across NDJSON comma
         {"id", "5"},
         {"command", "load_installed_sample"},
         {"session_id", "interactive.session"},
-        {"plugin_id", "openocean.acoustic.bellhop2d"},
-        {"plugin_version", "0.1.0"},
+        {"plugin_id", "openocean.example.core_chain"},
+        {"plugin_version", "1.0.0"},
         {"node_id", "sample_node"},
     }.dump() << "\n";
     input << nlohmann::json{
@@ -777,7 +777,7 @@ TEST_CASE("openocean_app_host interactive keeps engine state across NDJSON comma
     REQUIRE_FALSE(responses.at(2).at("ok").get<bool>());
     REQUIRE(responses.at(2).at("status").at("code") == "InvalidArgument");
     REQUIRE(responses.at(6).at("result").at("graph_json").get<std::string>().find(
-                "openocean.acoustic.bellhop2d") != std::string::npos);
+                "openocean.example.core_chain") != std::string::npos);
     REQUIRE(responses.at(7).at("result").at("handle").at("run_id") == "interactive-run");
     REQUIRE(responses.at(8).at("result").at("result").at("run_id") == "interactive-run");
     REQUIRE(responses.at(9).at("result").contains("event_count"));

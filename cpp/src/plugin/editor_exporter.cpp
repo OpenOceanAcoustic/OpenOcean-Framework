@@ -69,6 +69,29 @@ std::string_view to_string(EditorFieldImportance importance) noexcept {
     return "normal";
 }
 
+EditorFieldImportance editor_field_importance_from_string(std::string_view text) noexcept {
+    if (text == "critical") return EditorFieldImportance::kCritical;
+    if (text == "primary") return EditorFieldImportance::kPrimary;
+    if (text == "advanced") return EditorFieldImportance::kAdvanced;
+    if (text == "hidden") return EditorFieldImportance::kHidden;
+    return EditorFieldImportance::kNormal;
+}
+
+std::string_view to_string(EditorGroupExpansion expansion) noexcept {
+    switch (expansion) {
+    case EditorGroupExpansion::kExpanded: return "expanded";
+    case EditorGroupExpansion::kCollapsed: return "collapsed";
+    case EditorGroupExpansion::kAuto: return "auto";
+    }
+    return "auto";
+}
+
+EditorGroupExpansion editor_group_expansion_from_string(std::string_view text) noexcept {
+    if (text == "expanded") return EditorGroupExpansion::kExpanded;
+    if (text == "collapsed") return EditorGroupExpansion::kCollapsed;
+    return EditorGroupExpansion::kAuto;
+}
+
 namespace {
 
 OrderedJson field_to_editor_json(const EditorFieldSpec& field,
@@ -91,12 +114,23 @@ OrderedJson field_to_editor_json(const EditorFieldSpec& field,
         j["editor"] = OrderedJson{{"display_order", field.display_order},
                                   {"display_name", field.display_name},
                                   {"group", field.group},
+                                  {"parent_path", field.parent_path},
                                   {"visibility", field.visibility.empty() ? "normal" : field.visibility},
                                   {"importance", std::string(to_string(field.importance))},
                                   {"widget", field.widget},
                                   {"connectable", field.connectable}};
     }
     return j;
+}
+
+OrderedJson group_to_editor_json(const EditorFieldGroupSpec& group) {
+    return OrderedJson{{"path", group.path},
+                       {"parent_path", group.parent_path},
+                       {"display_name", group.display_name},
+                       {"display_order", group.display_order},
+                       {"description", group.description},
+                       {"editor", OrderedJson{{"importance", std::string(to_string(group.importance))},
+                                               {"expansion", std::string(to_string(group.expansion))}}}};
 }
 
 OrderedJson payload_to_editor_json(const EditorPayloadSpec& spec,
@@ -106,6 +140,10 @@ OrderedJson payload_to_editor_json(const EditorPayloadSpec& spec,
     j["schema_version"] = spec.schema_version;
     j["description"] = spec.description;
     j["fields"] = OrderedJson::array();
+    j["groups"] = OrderedJson::array();
+    for (const auto& group : spec.groups) {
+        j["groups"].push_back(group_to_editor_json(group));
+    }
     for (const auto& field : ordered_fields(spec, options)) {
         j["fields"].push_back(field_to_editor_json(field, options));
     }
@@ -123,12 +161,9 @@ OrderedJson node_to_editor_json(const NodeManifest& node) {
     OrderedJson j;
     j["id"] = node.id;
     j["display_name"] = node.display_name;
-    j["domain_role"] = std::string(to_string(node.domain_role));
     j["parameter_schemas"] = node.parameter_schemas;
     j["input_schemas"] = node.input_schemas;
     j["output_schemas"] = node.output_schemas;
-    j["provided_capabilities"] = capability_names(node.provided_capabilities);
-    j["required_capabilities"] = capability_names(node.required_capabilities);
     j["input_modes"] = OrderedJson::array();
     for (auto mode : node.input_modes) {
         j["input_modes"].push_back(std::string(to_string(mode)));
@@ -209,6 +244,36 @@ void validate_payload_specs(const EditorPluginSpec& spec,
 
         std::set<std::string> field_ids;
         std::set<std::size_t> display_orders;
+        std::set<std::string> group_paths;
+        for (std::size_t group_index = 0; group_index < payload.groups.size(); ++group_index) {
+            const auto& group = payload.groups[group_index];
+            const auto group_path = payload_path + ".groups[" + std::to_string(group_index) + "]";
+            if (group.path.empty() || group.path.front() == '.' || group.path.back() == '.' ||
+                group.path.find("..") != std::string::npos ||
+                group.path.find('\0') != std::string::npos) {
+                add_error(result,
+                          "OO-EDITOR-GROUP-001",
+                          "field group path is invalid",
+                          group_path + ".path",
+                          "Use a non-empty dot path without empty segments or NUL bytes.");
+            } else if (!group_paths.insert(group.path).second) {
+                add_error(result,
+                          "OO-EDITOR-GROUP-002",
+                          "duplicate field group path: " + group.path,
+                          group_path + ".path",
+                          "Each structural group path must be unique.");
+            }
+        }
+        for (std::size_t group_index = 0; group_index < payload.groups.size(); ++group_index) {
+            const auto& group = payload.groups[group_index];
+            if (!group.parent_path.empty() && group_paths.find(group.parent_path) == group_paths.end()) {
+                add_error(result,
+                          "OO-EDITOR-GROUP-003",
+                          "field group parent path does not exist: " + group.parent_path,
+                          payload_path + ".groups[" + std::to_string(group_index) + "].parent_path",
+                          "Declare the parent structural group in the same payload.");
+            }
+        }
         for (std::size_t field_index = 0; field_index < payload.fields.size(); ++field_index) {
             const auto& field = payload.fields[field_index];
             const auto field_path = payload_path + ".fields[" + std::to_string(field_index) + "]";
@@ -246,6 +311,14 @@ void validate_payload_specs(const EditorPluginSpec& spec,
                           "field min is greater than max",
                           field_path,
                           "Fix the numeric range before exporting.");
+            }
+            if (!field.parent_path.empty() &&
+                group_paths.find(field.parent_path) == group_paths.end()) {
+                add_error(result,
+                          "OO-EDITOR-FIELD-006",
+                          "field parent_path does not reference a declared group",
+                          field_path + ".parent_path",
+                          "Use a declared structural group path or leave parent_path empty.");
             }
         }
     }
@@ -287,14 +360,6 @@ void validate_node_specs(const EditorPluginSpec& spec,
                       node_path + ".display_name",
                       "Provide a human-readable display name for the editor.");
         }
-        if (node.domain_role == core::DomainRole::kCustom) {
-            add_error(result,
-                      "OO-EDITOR-NODE-005",
-                      "node domain_role must be explicit",
-                      node_path + ".domain_role",
-                      "Use a built-in domain role so UI and compiler diagnostics can classify the node.");
-        }
-
         auto validate_refs = [&](const std::vector<std::string>& refs,
                                  std::string_view list_name,
                                  std::string_view code) {
@@ -320,18 +385,14 @@ NodeManifest to_node_manifest(const EditorNodeSpec& spec) {
     NodeManifest node;
     node.id = spec.id;
     node.display_name = spec.display_name;
-    node.domain_role = spec.domain_role;
     node.parameter_schemas = spec.parameter_schema_ids;
     node.input_schemas = spec.input_schema_ids;
     node.output_schemas = spec.output_schema_ids;
-    node.provided_capabilities = spec.provided_capabilities;
-    node.required_capabilities = spec.required_capabilities;
     node.input_modes = spec.input_modes.empty() ? std::vector<InputMode>{InputMode::kMemory}
                                                 : spec.input_modes;
     node.streaming_modes = spec.streaming_modes.empty()
                                ? std::vector<StreamingMode>{StreamingMode::kNone}
                                : spec.streaming_modes;
-    node.physical_assumption = spec.physical_assumption;
     return node;
 }  // LCOV_EXCL_LINE
 

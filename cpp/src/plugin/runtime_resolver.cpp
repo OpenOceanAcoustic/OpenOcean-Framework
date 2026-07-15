@@ -736,7 +736,6 @@ Status patch_graph_node_for_command_runtime(
 compiler::CompileOptions relaxed_runtime_compile_options(std::string plan_id_prefix) {
     compiler::CompileOptions options;
     options.require_registered_pin_types = false;
-    options.enforce_domain_order = false;
     options.require_external_input_adapters = false;
     options.enforce_streaming_contracts = false;
     options.enforce_payload_contracts = false;

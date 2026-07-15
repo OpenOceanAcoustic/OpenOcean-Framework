@@ -81,16 +81,6 @@ std::uint32_t uint32_or(const nlohmann::json& j,
     return it->get<std::uint32_t>();
 }
 
-std::vector<std::string> string_array_or(const nlohmann::json& j, const char* key) {
-    std::vector<std::string> values;
-    auto it = j.find(key);
-    if (it == j.end() || !it->is_array()) return values;
-    for (const auto& item : *it) {
-        if (item.is_string()) values.push_back(item.get<std::string>());
-    }
-    return values;
-}
-
 std::map<std::string, std::string> string_map_or(const nlohmann::json& j, const char* key) {
     std::map<std::string, std::string> values;
     auto it = j.find(key);
@@ -282,9 +272,6 @@ bool NodeExecutionRecord::operator==(const NodeExecutionRecord& rhs) const noexc
            message == rhs.message &&
            started_unix_millis == rhs.started_unix_millis &&
            finished_unix_millis == rhs.finished_unix_millis &&
-           domain_roles == rhs.domain_roles &&
-           capabilities == rhs.capabilities &&
-           physical_assumptions == rhs.physical_assumptions &&
            attributes == rhs.attributes;
 }
 
@@ -554,9 +541,6 @@ void to_json(nlohmann::json& j, const NodeExecutionRecord& record) {
         {"message", record.message},
         {"started_unix_millis", record.started_unix_millis},
         {"finished_unix_millis", record.finished_unix_millis},
-        {"domain_roles", record.domain_roles},
-        {"capabilities", record.capabilities},
-        {"physical_assumptions", record.physical_assumptions},
         {"attributes", record.attributes},
     };
 }
@@ -582,9 +566,6 @@ void from_json(const nlohmann::json& j, NodeExecutionRecord& record) {
     record.message = string_or(j, "message");
     record.started_unix_millis = int64_or(j, "started_unix_millis");
     record.finished_unix_millis = int64_or(j, "finished_unix_millis");
-    record.domain_roles = string_array_or(j, "domain_roles");
-    record.capabilities = string_array_or(j, "capabilities");
-    record.physical_assumptions = string_array_or(j, "physical_assumptions");
     record.attributes = string_map_or(j, "attributes");
 }
 

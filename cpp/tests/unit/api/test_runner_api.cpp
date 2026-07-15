@@ -118,7 +118,6 @@ compiler::CompileOptions runner_compile_options(
     options.require_registered_pin_types = false;
     options.require_external_input_adapters = false;
     options.enforce_streaming_contracts = false;
-    options.enforce_domain_order = false;
     options.enforce_payload_contracts = !schemas.empty();
     options.payload_schemas = std::move(schemas);
     return options;
@@ -416,7 +415,6 @@ TEST_CASE("Runner API: enum strings and type registry setter are stable",
     type.id = "runner.test.type";
     type.schema_id = "runner.test.schema";
     type.contract_version = 1;
-    type.role = core::DomainRole::kControl;
     REQUIRE(registry.register_type(type).ok());
     runner.set_type_registry(std::move(registry));
     REQUIRE(runner.type_registry().find_type("runner.test.type") != nullptr);

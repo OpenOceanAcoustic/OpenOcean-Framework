@@ -18,7 +18,6 @@ ArtifactDescriptor descriptor(ArtifactTransportKind kind = ArtifactTransportKind
     out.artifact.artifact_id = "artifact-1";
     out.artifact.schema_id = "openocean.test.artifact.v1";
     out.artifact.schema_version = "1";
-    out.artifact.role = contracts::SonarRole::kPropagation;
     out.artifact.media_type = "application/octet-stream";
     out.artifact.artifact_uri = "file://artifact.bin";
     out.artifact.digest = "sha256:abc";

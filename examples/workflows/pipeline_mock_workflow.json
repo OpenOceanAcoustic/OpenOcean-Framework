@@ -1,0 +1,128 @@
+{
+  "id": "generic_pipeline_example",
+  "metadata": {
+    "name": "Generic Pipeline Example",
+    "version": 1,
+    "description": "Compile-only example for the domain-neutral Core graph contract.",
+    "ui": {
+      "layout": "react_flow"
+    }
+  },
+  "nodes": [
+    {
+      "id": "input_source",
+      "manifest_node_id": "InputSource",
+      "display_name": "Input Source",
+      "plugin_id": "openocean.mock.pipeline",
+      "contract_version": 1,
+      "adapter_id": "file_input_adapter",
+      "dataset_mapping_id": "input_mapping_v1",
+      "input_mode": "offline_file",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "output",
+          "display_name": "Output",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "InputState",
+          "contract_version": 1,
+          "type_id": "pipeline.InputState"
+        }
+      ],
+      "metadata": {
+        "position_x": 80.0,
+        "position_y": 120.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "processor",
+      "manifest_node_id": "DataProcessor",
+      "display_name": "Data Processor",
+      "plugin_id": "openocean.mock.pipeline",
+      "contract_version": 1,
+      "inputs": [
+        {
+          "id": "input",
+          "display_name": "Input",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "InputState",
+          "contract_version": 1,
+          "type_id": "pipeline.InputState"
+        }
+      ],
+      "outputs": [
+        {
+          "id": "output",
+          "display_name": "Output",
+          "direction": "output",
+          "kind": "data",
+          "schema_id": "ProcessedResult",
+          "contract_version": 1,
+          "type_id": "pipeline.ProcessedResult"
+        }
+      ],
+      "metadata": {
+        "position_x": 380.0,
+        "position_y": 120.0,
+        "comment": "",
+        "ui": {}
+      }
+    },
+    {
+      "id": "result_writer",
+      "manifest_node_id": "ResultWriter",
+      "display_name": "Result Writer",
+      "plugin_id": "openocean.mock.pipeline",
+      "contract_version": 1,
+      "inputs": [
+        {
+          "id": "input",
+          "display_name": "Input",
+          "direction": "input",
+          "kind": "data",
+          "schema_id": "ProcessedResult",
+          "contract_version": 1,
+          "type_id": "pipeline.ProcessedResult.required"
+        }
+      ],
+      "outputs": [],
+      "metadata": {
+        "position_x": 680.0,
+        "position_y": 120.0,
+        "comment": "",
+        "ui": {}
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_input_to_processor",
+      "from_node_id": "input_source",
+      "from_pin_id": "output",
+      "to_node_id": "processor",
+      "to_pin_id": "input",
+      "kind": "data"
+    },
+    {
+      "id": "e_processor_to_writer",
+      "from_node_id": "processor",
+      "from_pin_id": "output",
+      "to_node_id": "result_writer",
+      "to_pin_id": "input",
+      "kind": "data"
+    }
+  ],
+  "subgraphs": [
+    {
+      "id": "sg_generic_pipeline",
+      "display_name": "Generic pipeline",
+      "node_ids": ["input_source", "processor", "result_writer"],
+      "edge_ids": ["e_input_to_processor", "e_processor_to_writer"],
+      "comment": "Domain-neutral compile example."
+    }
+  ]
+}

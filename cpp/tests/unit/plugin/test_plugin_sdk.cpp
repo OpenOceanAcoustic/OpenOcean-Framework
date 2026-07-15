@@ -124,18 +124,12 @@ TEST_CASE("PluginSdk: builders support explicit SDK declarations", "[unit][plugi
         .field(std::move(threshold))
         .build();
 
-    PhysicalAssumption assumption;
-    assumption.domain = "unit-test";
     auto node = SdkNodeBuilder("Example.Builder.Node", "Builder Node")
-        .domain_role(core::DomainRole::kProcessing)
         .parameter_schema("example.builder.payload.v1")
         .input_schema("example.builder.payload.v1")
         .output_schema("example.builder.payload.v1")
         .input_mode(InputMode::kOfflineFile)
         .streaming_mode(StreamingMode::kOutput)
-        .provided_capabilities(core::Capability::kDOAEstimate)
-        .required_capabilities(core::Capability::kArrayTimeSeries)
-        .physical_assumption(std::move(assumption))
         .build();
 
     auto spec = PluginSdkBuilder("openocean.example.builder",
@@ -245,7 +239,6 @@ TEST_CASE("PluginSdk: python descriptor maps supported payload field types", "[u
     spec.version = "1";
     spec.payloads = {payload};
     spec.nodes.push_back(SdkNodeBuilder("Example.Types", "Types")
-                             .domain_role(core::DomainRole::kControl)
                              .input_schema(payload.schema_id)
                              .output_schema(payload.schema_id)
                              .build());

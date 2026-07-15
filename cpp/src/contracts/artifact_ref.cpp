@@ -66,12 +66,6 @@ ContractValidationResult ArtifactRef::validate() const {
                       "producer_node_id", "Record the producer node for provenance.");
     require_non_empty(result, producer_plugin_version, "OO-CONTRACT-ARTIFACT-009",
                       "producer_plugin_version", "Record producer plugin version for reproducibility.");
-    if (role == SonarRole::kUnknown) {
-        result.add_error("OO-CONTRACT-ARTIFACT-010",
-                         "artifact role is unknown",
-                         "role",
-                         "Declare the sonar role that produced this artifact.");
-    }
     if (size_bytes == 0) {
         result.add_error("OO-CONTRACT-ARTIFACT-011",
                          "artifact size must be greater than zero",
@@ -86,7 +80,6 @@ std::string ArtifactRef::to_json() const {
     j["artifact_id"] = artifact_id;
     j["schema_id"] = schema_id;
     j["schema_version"] = schema_version;
-    j["role"] = std::string(to_string(role));
     j["media_type"] = media_type;
     j["artifact_uri"] = artifact_uri;
     j["digest"] = digest;
@@ -107,7 +100,6 @@ Result<ArtifactRef> ArtifactRef::from_json(std::string_view json_text) noexcept 
     ref.artifact_id = j.value("artifact_id", "");
     ref.schema_id = j.value("schema_id", "");
     ref.schema_version = j.value("schema_version", "");
-    ref.role = sonar_role_from_string(j.value("role", ""));
     ref.media_type = j.value("media_type", "");
     ref.artifact_uri = j.value("artifact_uri", "");
     ref.digest = j.value("digest", "");
@@ -122,7 +114,6 @@ bool ArtifactRef::operator==(const ArtifactRef& rhs) const noexcept {
     return artifact_id == rhs.artifact_id
         && schema_id == rhs.schema_id
         && schema_version == rhs.schema_version
-        && role == rhs.role
         && media_type == rhs.media_type
         && artifact_uri == rhs.artifact_uri
         && digest == rhs.digest
@@ -165,7 +156,6 @@ std::map<std::string, std::string> AuditReport::to_snapshot_attributes(std::stri
     attrs[p + ".artifact_id"] = artifact.artifact_id;
     attrs[p + ".schema_id"] = artifact.schema_id;
     attrs[p + ".schema_version"] = artifact.schema_version;
-    attrs[p + ".role"] = std::string(to_string(artifact.role));
     attrs[p + ".media_type"] = artifact.media_type;
     attrs[p + ".artifact_uri"] = artifact.artifact_uri;
     attrs[p + ".digest"] = artifact.digest;

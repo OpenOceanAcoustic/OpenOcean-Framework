@@ -156,7 +156,6 @@ plugin::PluginManifest hot_reload_manifest(std::string version) {
     plugin::NodeManifest node;
     node.id = "M20Adder";
     node.display_name = "M20 Adder";
-    node.domain_role = core::DomainRole::kDataSource;
     node.output_schemas = {"example.arithmetic.sum_result.v1"};
     node.input_modes = {plugin::InputMode::kMemory};
     node.streaming_modes = {plugin::StreamingMode::kNone};

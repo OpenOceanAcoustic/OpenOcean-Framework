@@ -331,7 +331,7 @@ std::vector<contracts::PayloadSchema> example_payload_schemas() {
             payload_field("sum", contracts::PayloadValueType::kInt64),
         }),
         payload_schema("vendor.source.v1", {
-            payload_field("receiver", contracts::PayloadValueType::kJson),
+            payload_field("input", contracts::PayloadValueType::kJson),
         }),
         payload_schema("vendor.consumer.v1", {
             payload_field("selected_channel", contracts::PayloadValueType::kFloat64),
@@ -414,7 +414,7 @@ runtime::NodeExecutorRegistry example_executor_registry() {
                      "out",
                      "vendor.source.v1",
                      "m13.source",
-                     json_payload({{"receiver", {{"channels", nlohmann::json::array({10.0, 20.0})}}}}));
+                     json_payload({{"input", {{"channels", nlohmann::json::array({10.0, 20.0})}}}}));
     })) {
         throw std::runtime_error("failed to register PayloadProducer executor");
     }
@@ -443,7 +443,6 @@ compiler::CompileOptions compile_options_from_schemas(
     options.require_registered_pin_types = false;
     options.require_external_input_adapters = false;
     options.enforce_streaming_contracts = false;
-    options.enforce_domain_order = false;
     options.enforce_payload_contracts = !schemas.empty();
     options.payload_schemas = std::move(schemas);
     return options;

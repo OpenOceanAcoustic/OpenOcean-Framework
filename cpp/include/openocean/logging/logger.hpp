@@ -26,7 +26,7 @@ namespace logging {
 ///   logger.add_sink(std::make_unique<ConsoleSink>());
 ///   logger.set_run_id("run-001");
 ///   logger.info("DAG 执行开始");
-///   logger.error("节点执行失败", "node-bellhop");
+///   logger.error("节点执行失败", "node-worker");
 /// @endcode
 class Logger {
 public:

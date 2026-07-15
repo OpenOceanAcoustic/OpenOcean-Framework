@@ -15,7 +15,7 @@ struct CacheKey {
     std::string node_name;          ///< 节点名称（用于人工审计）
     std::string plugin_version;     ///< 插件版本（用于审计）
 
-    /// @brief 转换为可读字符串（如 "bellhop@v1.2.3:abc123...def456"）。
+    /// @brief 转换为可读字符串（如 "example.compute@v1.2.3:abc123...def456"）。
     [[nodiscard]] std::string to_string() const;
 };
 

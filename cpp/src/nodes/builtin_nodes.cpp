@@ -32,8 +32,6 @@ constexpr auto kTypeUnitS = "builtin.unit_value.s";
 constexpr auto kTypeUnitMs = "builtin.unit_value.ms";
 constexpr auto kTypeUnitHz = "builtin.unit_value.hz";
 constexpr auto kTypeUnitKHz = "builtin.unit_value.khz";
-constexpr auto kTypeUnitPa = "builtin.unit_value.pa";
-constexpr auto kTypeUnitUPa = "builtin.unit_value.upa";
 constexpr auto kTypeUnitDb = "builtin.unit_value.db";
 constexpr auto kTypeUnitDeg = "builtin.unit_value.deg";
 
@@ -328,8 +326,6 @@ struct UnitInfo {
     if (unit == "ms") return UnitInfo{"ms", "time", 0.001};
     if (unit == "Hz") return UnitInfo{"Hz", "frequency", 1.0};
     if (unit == "kHz") return UnitInfo{"kHz", "frequency", 1000.0};
-    if (unit == "Pa") return UnitInfo{"Pa", "pressure", 1.0};
-    if (unit == "uPa") return UnitInfo{"uPa", "pressure", 0.000001};
     if (unit == "dB") return UnitInfo{"dB", "level", 1.0};
     if (unit == "deg") return UnitInfo{"deg", "angle", 1.0};
     return std::nullopt;
@@ -342,8 +338,6 @@ struct UnitInfo {
     if (unit == "ms") return kTypeUnitMs;
     if (unit == "Hz") return kTypeUnitHz;
     if (unit == "kHz") return kTypeUnitKHz;
-    if (unit == "Pa") return kTypeUnitPa;
-    if (unit == "uPa") return kTypeUnitUPa;
     if (unit == "dB") return kTypeUnitDb;
     if (unit == "deg") return kTypeUnitDeg;
     return {};
@@ -351,7 +345,6 @@ struct UnitInfo {
 
 [[nodiscard]] plugin::NodeManifest node_manifest(std::string id,
                                                  std::string display_name,
-                                                 core::DomainRole role,
                                                  std::vector<std::string> input_schemas,
                                                  std::vector<std::string> output_schemas,
                                                  std::vector<plugin::InputMode> input_modes =
@@ -359,7 +352,6 @@ struct UnitInfo {
     plugin::NodeManifest manifest;
     manifest.id = std::move(id);
     manifest.display_name = std::move(display_name);
-    manifest.domain_role = role;
     manifest.input_schemas = std::move(input_schemas);
     manifest.output_schemas = std::move(output_schemas);
     manifest.input_modes = std::move(input_modes);
@@ -386,7 +378,6 @@ struct UnitInfo {
     type.id = std::move(id);
     type.schema_id = std::move(schema_id);
     type.contract_version = 1;
-    type.role = core::DomainRole::kProcessing;
     if (!unit.empty()) {
         type.unit.unit_id = std::move(unit);
         type.unit.required = true;
@@ -1358,55 +1349,46 @@ plugin::PluginManifest builtin_plugin_manifest() {
     manifest.nodes = {
         node_manifest(kConstantId,
                       "Constant",
-                      core::DomainRole::kDataSource,
                       {},
                       {kSchemaValue, kSchemaParameters, kSchemaData, kSchemaUnitValue}),
         node_manifest(kParameterMergeId,
                       "Parameter Merge",
-                      core::DomainRole::kControl,
                       {kSchemaParameters},
                       {kSchemaParameters}),
         node_manifest(kParameterMapId,
                       "Parameter Map",
-                      core::DomainRole::kControl,
                       {kSchemaParameters},
                       {kSchemaParameters, kSchemaUnitValue}),
         node_manifest(kUnitConvertId,
                       "Unit Convert",
-                      core::DomainRole::kControl,
                       {kSchemaUnitValue},
                       {kSchemaUnitValue}),
         node_manifest(kDataLoadId,
                       "Data Load",
-                      core::DomainRole::kDataSource,
                       {},
                       {kSchemaData, kSchemaParameters, kSchemaUnitValue},
                       {plugin::InputMode::kOfflineFile}),
         node_manifest(kDataSaveId,
                       "Data Save",
-                      core::DomainRole::kControl,
                       {kSchemaData, kSchemaParameters, kSchemaUnitValue},
                       {}),
-        node_manifest(kValueNumberId, "Number", core::DomainRole::kDataSource, {}, {kSchemaValue}),
-        node_manifest(kValueStringId, "String", core::DomainRole::kDataSource, {}, {kSchemaValue}),
-        node_manifest(kValueBoolId, "Bool", core::DomainRole::kDataSource, {}, {kSchemaValue}),
-        node_manifest(kValueEnumId, "Enum", core::DomainRole::kDataSource, {}, {kSchemaValue}),
-        node_manifest(kValueJsonId, "JSON", core::DomainRole::kDataSource, {}, {kSchemaValue}),
-        node_manifest(kValueArrayId, "Array", core::DomainRole::kDataSource, {}, {kSchemaValue}),
-        node_manifest(kValueFilePathId, "File Path", core::DomainRole::kDataSource, {}, {kSchemaValue}),
+        node_manifest(kValueNumberId, "Number", {}, {kSchemaValue}),
+        node_manifest(kValueStringId, "String", {}, {kSchemaValue}),
+        node_manifest(kValueBoolId, "Bool", {}, {kSchemaValue}),
+        node_manifest(kValueEnumId, "Enum", {}, {kSchemaValue}),
+        node_manifest(kValueJsonId, "JSON", {}, {kSchemaValue}),
+        node_manifest(kValueArrayId, "Array", {}, {kSchemaValue}),
+        node_manifest(kValueFilePathId, "File Path", {}, {kSchemaValue}),
         node_manifest(kSinkSaveJsonId,
                       "Save JSON",
-                      core::DomainRole::kControl,
                       {kSchemaValue, kSchemaData, kSchemaParameters, kSchemaUnitValue},
                       {kSchemaSinkSummary}),
         node_manifest(kSinkSaveArtifactId,
                       "Save Artifact",
-                      core::DomainRole::kControl,
                       {kSchemaValue, kSchemaData, kSchemaParameters, kSchemaUnitValue},
                       {kSchemaSinkSummary}),
         node_manifest(kSinkPlotPreviewId,
                       "Plot Preview",
-                      core::DomainRole::kControl,
                       {kSchemaValue, kSchemaData, kSchemaParameters, kSchemaUnitValue},
                       {kSchemaSinkSummary}),
     };
@@ -1467,8 +1449,6 @@ std::vector<types::PinType> builtin_pin_types() {
         pin_type(kTypeUnitMs, kSchemaUnitValue, "ms"),
         pin_type(kTypeUnitHz, kSchemaUnitValue, "Hz"),
         pin_type(kTypeUnitKHz, kSchemaUnitValue, "kHz"),
-        pin_type(kTypeUnitPa, kSchemaUnitValue, "Pa"),
-        pin_type(kTypeUnitUPa, kSchemaUnitValue, "uPa"),
         pin_type(kTypeUnitDb, kSchemaUnitValue, "dB"),
         pin_type(kTypeUnitDeg, kSchemaUnitValue, "deg"),
     };

@@ -248,7 +248,6 @@ TEST_CASE("PythonWorker contracts expose manifest schemas and pin types", "[pyth
 
     const auto* node = manifest.find_node(python::kPythonExternalNodeId);
     REQUIRE(node != nullptr);
-    REQUIRE(node->domain_role == core::DomainRole::kControl);
     REQUIRE(std::find(node->input_schemas.begin(),
                       node->input_schemas.end(),
                       python::kPythonJsonSchemaId) != node->input_schemas.end());
@@ -622,11 +621,11 @@ TEST_CASE("PythonWorkerProtocol: validates artifact references and path roots",
     auto spec = success_spec(temp.root);
 
     python::PythonDataRef ref;
-    ref.schema_id = "PressureField";
-    ref.type_id = "acoustics.pressure_field";
+    ref.schema_id = "TensorField";
+    ref.type_id = "example.tensor_field";
     ref.contract_version = 1;
     ref.encoding = "npy_file";
-    ref.path = "input_pressure.npy";
+    ref.path = "input_tensor.npy";
     ref.dtype = "float64";
     ref.shape = {128, 256};
     ref.sha256 = std::string(64, 'a');
@@ -634,13 +633,13 @@ TEST_CASE("PythonWorkerProtocol: validates artifact references and path roots",
         std::ofstream artifact(temp.root / ref.path, std::ios::binary);
         artifact << "mock-npy";
     }
-    REQUIRE(python::validate_python_data_ref(ref, spec, "inputs.pressure").ok());
+    REQUIRE(python::validate_python_data_ref(ref, spec, "inputs.tensor").ok());
 
     ref.path = "../escape.npy";
-    auto status = python::validate_python_data_ref(ref, spec, "inputs.pressure");
+    auto status = python::validate_python_data_ref(ref, spec, "inputs.tensor");
     REQUIRE_FALSE(status.ok());
     REQUIRE(status.code() == ErrorCode::kInvalidArgument);
-    REQUIRE(status.field_path() == "inputs.pressure.path");
+    REQUIRE(status.field_path() == "inputs.tensor.path");
 }
 
 TEST_CASE("PythonDataRef: rejects malformed inline and artifact payload metadata",
@@ -974,8 +973,8 @@ TEST_CASE("PythonWorkerBridge: rejects executor configuration and response contr
     SECTION("artifact output references a missing file") {
         auto spec = success_spec(temp.root, {"bad-artifact"});
         auto plan = single_python_plan("python_bad_artifact", "external_python", spec.cache_identity);
-        plan.nodes.front().outputs.front().schema_id = "PressureField";
-        plan.nodes.front().outputs.front().type_id = "acoustics.pressure_field";
+        plan.nodes.front().outputs.front().schema_id = "TensorField";
+        plan.nodes.front().outputs.front().type_id = "example.tensor_field";
         auto [result, diagnostics] = execute_with_spec(spec, plan);
         REQUIRE(result.failed == 1);
         REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-FILE-001"));
@@ -1076,9 +1075,9 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
     node.plugin_id = std::string(python::kPythonPluginId);
     node.adapter_id = spec.cache_identity;
     node.outputs.push_back({std::string(python::kPythonOutputPinId),
-                            "PressureField",
+                            "TensorField",
                             1,
-                            "acoustics.pressure_field",
+                            "example.tensor_field",
                             {},
                             {}});
     compiler::ExecutionPlan plan;
@@ -1099,14 +1098,14 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
     REQUIRE(std::filesystem::is_regular_file(temp.root / "artifact_output.npy"));
     const auto payload = ctx.get_data("artifact_python",
                                       std::string(python::kPythonOutputPinId),
-                                      "PressureField",
-                                      "acoustics.pressure_field");
+                                      "TensorField",
+                                      "example.tensor_field");
     const auto descriptor = nlohmann::json::parse(text(payload));
     REQUIRE(descriptor.at("kind").get<std::string>() == "openocean.artifact_descriptor");
     REQUIRE(descriptor.at("descriptor_version").get<std::uint32_t>() == 1U);
     const auto& artifact = descriptor.at("artifact");
     REQUIRE(artifact.at("artifact_id").get<std::string>() == "artifact_python.output");
-    REQUIRE(artifact.at("schema_id").get<std::string>() == "PressureField");
+    REQUIRE(artifact.at("schema_id").get<std::string>() == "TensorField");
     REQUIRE(artifact.at("schema_version").get<std::string>() == "1");
     REQUIRE(artifact.at("media_type").get<std::string>() == "application/x-npy");
     REQUIRE(artifact.at("artifact_uri").get<std::string>() ==
@@ -1130,7 +1129,7 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
     REQUIRE(transport.at("attributes").at("sha256").get<std::string>() ==
             "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     REQUIRE(descriptor.at("attributes").at("python.type_id").get<std::string>() ==
-            "acoustics.pressure_field");
+            "example.tensor_field");
 
     REQUIRE(ctx.last_run_snapshot_status().ok());
     provenance::ProvenanceWriter writer;

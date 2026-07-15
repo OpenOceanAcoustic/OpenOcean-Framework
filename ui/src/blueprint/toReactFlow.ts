@@ -6,7 +6,7 @@ import type {
   OpenOceanGraphPort,
   PluginInspectResponse,
 } from '../api/client';
-import { fieldsForSchema, pluginKey } from './schemaInterpreter';
+import { fieldsForSchema, groupsForSchema, pluginKey } from './schemaInterpreter';
 import type { PluginNodeData, PortView } from '../components/PluginNode';
 import type { SinkNodeData } from '../components/SinkNode';
 import type { ValueControlNodeData } from '../components/ValueControlNode';
@@ -191,6 +191,7 @@ function portsWithFields(
     label: port.display_name ?? port.id,
     schemaId: port.schema_id ?? port.type_id ?? 'unknown schema',
     fields: fieldsForSchema(metadata, port.schema_id),
+    groups: groupsForSchema(metadata, port.schema_id),
   }));
 }
 

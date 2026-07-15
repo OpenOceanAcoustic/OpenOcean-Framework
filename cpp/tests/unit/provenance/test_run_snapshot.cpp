@@ -51,7 +51,7 @@ runtime::ExecutionEvent make_event(runtime::ExecutionEvent::Type type,
     event.node_id = std::move(node_id);
     if (!event.node_id.empty()) {
         event.manifest_node_id = "manifest." + event.node_id;
-        event.plugin_id = "openocean.mock.sonar";
+        event.plugin_id = "openocean.mock.pipeline";
         event.schema_id = "schema.signal.v1";
         event.type_id = "SignalFrame";
         event.adapter_id = "adapter.default";
@@ -74,7 +74,7 @@ const NodeExecutionRecord* find_node(const RunSnapshot& snapshot, std::string_vi
 
 RunSnapshot successful_snapshot() {
     RunSnapshotBuilder builder("run-1", "graph-A", "plan-A");
-    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunStarted, 0, {}, "sonar-workflow"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunStarted, 0, {}, "pipeline-workflow"));
     builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskStarted, 1, "source"));
     builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskCompleted, 1, "source"));
     builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunCompleted, 0));
@@ -86,12 +86,12 @@ RunSnapshot successful_snapshot() {
 TEST_CASE("RunSnapshotBuilder: records successful run events and cache hits", "[unit][provenance]") {
     RunSnapshotBuilder builder("run-1", "graph-A", "plan-A");
 
-    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunStarted, 0, {}, "sonar-workflow"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunStarted, 0, {}, "pipeline-workflow"));
     builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskStarted, 1, "source"));
     builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskSkippedByCache,
                                     2,
-                                    "beamformer",
-                                    "beamformer@runtime-test:abc123"));
+                                    "processor",
+                                    "processor@runtime-test:abc123"));
     builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskCompleted, 1, "source"));
     builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunCompleted, 0));
 
@@ -101,7 +101,7 @@ TEST_CASE("RunSnapshotBuilder: records successful run events and cache hits", "[
     REQUIRE(snapshot.metadata.run_id == "run-1");
     REQUIRE(snapshot.metadata.graph_id == "graph-A");
     REQUIRE(snapshot.metadata.plan_id == "plan-A");
-    REQUIRE(snapshot.metadata.workflow_name == "sonar-workflow");
+    REQUIRE(snapshot.metadata.workflow_name == "pipeline-workflow");
     REQUIRE(snapshot.metadata.outcome == RunOutcome::kSucceeded);
 
     const auto* source = find_node(snapshot, "source");
@@ -110,21 +110,21 @@ TEST_CASE("RunSnapshotBuilder: records successful run events and cache hits", "[
     REQUIRE(source->completed);
     REQUIRE_FALSE(source->failed);
 
-    const auto* beamformer = find_node(snapshot, "beamformer");
-    REQUIRE(beamformer != nullptr);
-    REQUIRE(beamformer->skipped_by_cache);
-    REQUIRE(beamformer->completed);
-    REQUIRE(beamformer->cache_key == "beamformer@runtime-test:abc123");
+    const auto* processor = find_node(snapshot, "processor");
+    REQUIRE(processor != nullptr);
+    REQUIRE(processor->skipped_by_cache);
+    REQUIRE(processor->completed);
+    REQUIRE(processor->cache_key == "processor@runtime-test:abc123");
 
     REQUIRE(snapshot.cache_records.size() == 1);
-    REQUIRE(snapshot.cache_records[0].node_id == "beamformer");
-    REQUIRE(snapshot.cache_records[0].cache_key == "beamformer@runtime-test:abc123");
+    REQUIRE(snapshot.cache_records[0].node_id == "processor");
+    REQUIRE(snapshot.cache_records[0].cache_key == "processor@runtime-test:abc123");
     REQUIRE(snapshot.cache_records[0].outcome == "hit");
 }
 
 TEST_CASE("RunSnapshotBuilder: records failed run diagnostics", "[unit][provenance]") {
     RunSnapshotBuilder builder("run-1", "graph-A", "plan-A");
-    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunStarted, 0, {}, "sonar-workflow"));
+    builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunStarted, 0, {}, "pipeline-workflow"));
     builder.record_event(make_event(runtime::ExecutionEvent::Type::kTaskFailed,
                                     1,
                                     "source",
@@ -215,13 +215,13 @@ TEST_CASE("RunSnapshotBuilder: redacts sensitive environment fields", "[unit][pr
     builder.set_environment_value("PATH", "D:/msys64/ucrt64/bin");
     builder.set_environment_value("API_TOKEN", "secret-token-value");
     builder.set_environment_value("db_password", "plaintext-password");
-    builder.set_environment_value("sonar_secret", "classified");
+    builder.set_environment_value("service_secret", "classified");
     const auto snapshot = builder.finish();
 
     REQUIRE(snapshot.environment.values.at("PATH") == "D:/msys64/ucrt64/bin");
     REQUIRE(snapshot.environment.values.at("API_TOKEN") == "<redacted>");
     REQUIRE(snapshot.environment.values.at("db_password") == "<redacted>");
-    REQUIRE(snapshot.environment.values.at("sonar_secret") == "<redacted>");
+    REQUIRE(snapshot.environment.values.at("service_secret") == "<redacted>");
 }
 
 TEST_CASE("RunSnapshot: JSON round-trip preserves schema and records", "[unit][provenance]") {
@@ -231,8 +231,8 @@ TEST_CASE("RunSnapshot: JSON round-trip preserves schema and records", "[unit][p
         "schema.signal.v1", 128, ""
     });
     snapshot.outputs.push_back(OutputDigest{
-        "output-1", "beamformer", "beamformed", "sha256:output", "application/json",
-        "schema.signal.v1", 256, "artifacts/beamformed.json"
+        "output-1", "processor", "processed", "sha256:output", "application/json",
+        "schema.result.v1", 256, "artifacts/processed.json"
     });
 
     nlohmann::json json = snapshot;

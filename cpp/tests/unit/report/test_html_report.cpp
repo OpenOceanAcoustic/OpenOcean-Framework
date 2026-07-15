@@ -39,7 +39,6 @@ TEST_CASE("HtmlReportBuilder: renders RunSnapshot sections and escapes untrusted
     node.completed = true;
     node.cache_key = "adder@cache:abc";
     node.message = "sum=2";
-    node.domain_roles = {"custom"};
     node.attributes["field_binding"] = "scale";
     snapshot.nodes.push_back(std::move(node));
 

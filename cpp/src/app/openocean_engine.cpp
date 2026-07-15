@@ -1329,7 +1329,6 @@ struct OpenOceanEngine::Impl {
     [[nodiscard]] Result<ProductCompileCatalog> build_compile_catalog() const {
         ProductCompileCatalog catalog;
         catalog.options.require_registered_pin_types = true;
-        catalog.options.enforce_domain_order = false;
         catalog.options.require_external_input_adapters = true;
         catalog.options.enforce_streaming_contracts = true;
         catalog.options.enforce_payload_contracts = true;
@@ -1383,7 +1382,6 @@ struct OpenOceanEngine::Impl {
                 type.id = socket.type_id;
                 type.schema_id = socket.schema_id;
                 type.contract_version = 1;
-                type.role = core::DomainRole::kCustom;
                 auto registered = catalog.types.register_type(std::move(type));
                 if (!registered.ok()) {
                     const auto& diagnostic = registered.diagnostics.front();

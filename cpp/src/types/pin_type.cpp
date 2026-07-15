@@ -9,16 +9,6 @@ namespace types {
 
 namespace {
 
-[[nodiscard]] bool all_capabilities_present(core::Capability provided,
-                                            core::Capability required) noexcept {
-    return (static_cast<std::uint32_t>(provided) & static_cast<std::uint32_t>(required)) ==
-           static_cast<std::uint32_t>(required);
-}
-
-[[nodiscard]] bool has_any_capability(core::Capability capabilities) noexcept {
-    return capabilities != core::Capability::kNone;
-}
-
 void add_type_error(TypeCheckResult& result,
                     std::string code,
                     std::string message,
@@ -32,46 +22,6 @@ void add_type_error(TypeCheckResult& result,
 }
 
 }  // namespace
-
-std::string_view to_string(PropagationProductType type) noexcept {
-    switch (type) {
-        case PropagationProductType::kNone: return "none";
-        case PropagationProductType::kArrivalSet: return "arrival_set";
-        case PropagationProductType::kImpulseResponse: return "impulse_response";
-        case PropagationProductType::kPressureField: return "pressure_field";
-        case PropagationProductType::kParticleVelocityField: return "particle_velocity_field";
-        case PropagationProductType::kTransferFunction: return "transfer_function";
-        case PropagationProductType::kTransmissionLossField: return "transmission_loss_field";
-    }
-    return "none";
-}
-
-PropagationProductType propagation_product_type_from_string(std::string_view text) noexcept {
-    if (text == "arrival_set") return PropagationProductType::kArrivalSet;
-    if (text == "impulse_response") return PropagationProductType::kImpulseResponse;
-    if (text == "pressure_field") return PropagationProductType::kPressureField;
-    if (text == "particle_velocity_field") return PropagationProductType::kParticleVelocityField;
-    if (text == "transfer_function") return PropagationProductType::kTransferFunction;
-    if (text == "transmission_loss_field") return PropagationProductType::kTransmissionLossField;
-    return PropagationProductType::kNone;
-}
-
-std::string_view to_string(CoherenceMode mode) noexcept {
-    switch (mode) {
-        case CoherenceMode::kUnknown: return "unknown";
-        case CoherenceMode::kCoherent: return "coherent";
-        case CoherenceMode::kIncoherent: return "incoherent";
-        case CoherenceMode::kStatistical: return "statistical";
-    }
-    return "unknown";
-}
-
-CoherenceMode coherence_mode_from_string(std::string_view text) noexcept {
-    if (text == "coherent") return CoherenceMode::kCoherent;
-    if (text == "incoherent") return CoherenceMode::kIncoherent;
-    if (text == "statistical") return CoherenceMode::kStatistical;
-    return CoherenceMode::kUnknown;
-}
 
 bool UnitConstraint::compatible_with(const UnitConstraint& target) const noexcept {
     if (!target.required && target.unit_id.empty()) return true;
@@ -108,13 +58,6 @@ bool PinType::operator==(const PinType& rhs) const noexcept {
     return id == rhs.id &&
            schema_id == rhs.schema_id &&
            contract_version == rhs.contract_version &&
-           role == rhs.role &&
-           propagation_product == rhs.propagation_product &&
-           provided_capabilities == rhs.provided_capabilities &&
-           required_capabilities == rhs.required_capabilities &&
-           signal_domain == rhs.signal_domain &&
-           has_signal_domain == rhs.has_signal_domain &&
-           coherence == rhs.coherence &&
            unit == rhs.unit &&
            coordinate_frame == rhs.coordinate_frame &&
            sampling == rhs.sampling;
@@ -142,7 +85,7 @@ TypeCheckResult validate_pin_type(const PinType& type) {
     TypeCheckResult result;
     if (type.id.empty()) {
         add_type_error(result, "OO-TYPES-001", "pin type id is required", "id",
-                       "Use a stable canonical type id such as acoustics.PropagationProduct.impulse_response.");
+                       "Use a stable canonical type id such as openocean.tensor.float64.");
     }
     if (type.schema_id.empty()) {
         add_type_error(result, "OO-TYPES-002", "schema_id is required", "schema_id",
@@ -196,20 +139,6 @@ TypeCheckResult check_pin_type_compatibility(const PinType& source,
                          context, "contract_version",
                          "Use compatible schema versions or add a version adapter.");
     }
-    if (has_any_capability(target.required_capabilities) &&
-        !all_capabilities_present(source.provided_capabilities, target.required_capabilities)) {
-        result.add_error("OO-TYPES-REL-003",
-                         "required capability is not provided by upstream pin",
-                         context, "required_capabilities",
-                         "Connect a provider with the required capability or insert a conversion node.");
-    }
-    if (source.has_signal_domain && target.has_signal_domain &&
-        source.signal_domain != target.signal_domain) {
-        result.add_error("OO-TYPES-REL-004",
-                         "signal domain mismatch",
-                         context, "signal_domain",
-                         "Insert a domain conversion node or connect matching signal domains.");
-    }
     if (!source.unit.compatible_with(target.unit)) {
         result.add_error("OO-TYPES-REL-005",
                          "unit constraint mismatch",
@@ -222,14 +151,6 @@ TypeCheckResult check_pin_type_compatibility(const PinType& source,
                          "coordinate frame mismatch",
                          context, "coordinate_frame",
                          "Insert a coordinate transform node.");
-    }
-    if (source.coherence != CoherenceMode::kUnknown &&
-        target.coherence != CoherenceMode::kUnknown &&
-        source.coherence != target.coherence) {
-        result.add_error("OO-TYPES-REL-007",
-                         "coherence mode mismatch",
-                         context, "coherence",
-                         "Use a synthesis method compatible with the upstream coherence mode.");
     }
     if (!source.sampling.compatible_with(target.sampling)) {
         result.add_error("OO-TYPES-REL-008",

@@ -2,7 +2,6 @@
 #include "openocean/contracts/artifact_ref.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/contracts/payload_schema.hpp"
-#include "openocean/contracts/role_contract.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -26,15 +25,15 @@ PayloadSchema detector_input_schema() {
     schema.schema_id = "vendor.detector.input.v1";
     schema.schema_version = "1.0.0";
 
-    FieldSchema pressure;
-    pressure.id = "pressure_samples";
-    pressure.type = PayloadValueType::kTensorFloat64;
-    pressure.required = true;
-    pressure.unit = "Pa";
-    pressure.shape = {-1, -1};
-    pressure.semantic_tags = {"array", "time_series"};
-    pressure.description = "Receiver sampled pressure.";
-    schema.fields.push_back(std::move(pressure));
+    FieldSchema tensor;
+    tensor.id = "tensor_samples";
+    tensor.type = PayloadValueType::kTensorFloat64;
+    tensor.required = true;
+    tensor.unit = "1";
+    tensor.shape = {-1, -1};
+    tensor.semantic_tags = {"array", "time_series"};
+    tensor.description = "Receiver sampled tensor.";
+    schema.fields.push_back(std::move(tensor));
 
     FieldSchema sample_rate;
     sample_rate.id = "sample_rate_hz";
@@ -54,18 +53,17 @@ PayloadSchema detector_input_schema() {
     return schema;
 }
 
-ArtifactRef pressure_artifact() {
+ArtifactRef tensor_artifact() {
     ArtifactRef artifact;
-    artifact.artifact_id = "artifact-pe-pressure-001";
-    artifact.schema_id = "vendor.pe.pressure_field.v1";
+    artifact.artifact_id = "artifact-pe-tensor-001";
+    artifact.schema_id = "vendor.compute.tensor_field.v1";
     artifact.schema_version = "1.0.0";
-    artifact.role = SonarRole::kPropagation;
     artifact.media_type = "application/vnd.openocean.artifact";
-    artifact.artifact_uri = "artifact://run/pe-pressure.bin";
+    artifact.artifact_uri = "artifact://run/pe-tensor.bin";
     artifact.digest = "sha256:001122";
     artifact.size_bytes = 4096;
-    artifact.producer_node_id = "pe_propagation";
-    artifact.producer_plugin_id = "vendor.pe";
+    artifact.producer_node_id = "compute_node";
+    artifact.producer_plugin_id = "vendor.compute";
     artifact.producer_plugin_version = "2.1.0";
     return artifact;
 }
@@ -82,7 +80,7 @@ TEST_CASE("PayloadSchema round-trips and validates declared plugin payload field
     auto parsed = PayloadSchema::from_json(schema.to_json());
     REQUIRE(parsed.ok());
     REQUIRE(parsed.value() == schema);
-    REQUIRE(parsed.value().field("pressure_samples") != nullptr);
+    REQUIRE(parsed.value().field("tensor_samples") != nullptr);
     REQUIRE(parsed.value().field("missing") == nullptr);
 }
 
@@ -107,7 +105,7 @@ TEST_CASE("PayloadSchema reports missing ids and duplicate fields defensively",
 
 TEST_CASE("ArtifactRef validates framework-level payload audit envelope",
           "[contracts][unit][m13][audit]") {
-    auto artifact = pressure_artifact();
+    auto artifact = tensor_artifact();
 
     REQUIRE(artifact.validate().ok());
 
@@ -126,42 +124,6 @@ TEST_CASE("ArtifactRef validates framework-level payload audit envelope",
     REQUIRE_FALSE(ArtifactRef::from_json("{").ok());
 }
 
-TEST_CASE("RoleGraphValidator checks sonar-role dependencies without physical fields",
-          "[contracts][unit][m13][defensive]") {
-    NodePayloadContract propagation;
-    propagation.node_id = "pe_propagation";
-    propagation.role = SonarRole::kPropagation;
-    propagation.required_upstream_roles = {SonarRole::kSource, SonarRole::kEnvironment};
-    propagation.output_schema_ids = {"vendor.pe.pressure_field.v1"};
-
-    RoleGraphContext context;
-    context.available_upstream_roles = {SonarRole::kSource};
-
-    const auto missing_environment = RoleGraphValidator::validate_node_contract(propagation, context);
-    REQUIRE_FALSE(missing_environment.ok());
-    REQUIRE(has_code(missing_environment, "OO-CONTRACT-ROLE-003"));
-
-    context.available_upstream_roles.push_back(SonarRole::kEnvironment);
-    REQUIRE(RoleGraphValidator::validate_node_contract(propagation, context).ok());
-
-    auto parsed = NodePayloadContract::from_json(propagation.to_json());
-    REQUIRE(parsed.ok());
-    REQUIRE(parsed.value() == propagation);
-    REQUIRE(to_string(sonar_role_from_string("Synthesis")) == "SignalSynthesis");
-    REQUIRE(sonar_role_from_string("not-a-role") == SonarRole::kUnknown);
-
-    NodePayloadContract invalid;
-    invalid.input_schema_ids = {""};
-    invalid.output_schema_ids = {""};
-    const auto invalid_result = invalid.validate();
-    REQUIRE_FALSE(invalid_result.ok());
-    REQUIRE(has_code(invalid_result, "OO-CONTRACT-ROLE-001"));
-    REQUIRE(has_code(invalid_result, "OO-CONTRACT-ROLE-002"));
-    REQUIRE(has_code(invalid_result, "OO-CONTRACT-ROLE-004"));
-    REQUIRE(has_code(invalid_result, "OO-CONTRACT-ROLE-005"));
-    REQUIRE_FALSE(NodePayloadContract::from_json("{").ok());
-}
-
 TEST_CASE("FieldBinding expresses upstream fields, fixed values, graph params, and mapping ops",
           "[contracts][unit][m13]") {
     FieldBinding binding;
@@ -169,8 +131,8 @@ TEST_CASE("FieldBinding expresses upstream fields, fixed values, graph params, a
     binding.source = BindingSource::fixed_value("12.0");
 
     FieldBinding samples;
-    samples.target_field = "pressure_samples";
-    samples.source = BindingSource::upstream_field("pe_node", "pressure_grid");
+    samples.target_field = "tensor_samples";
+    samples.source = BindingSource::upstream_field("producer_node", "tensor_grid");
     samples.mapping.operations.push_back(MappingOperation{
         .kind = MappingOperationKind::kSelect,
         .argument = "receiver_index=3",
@@ -203,19 +165,19 @@ TEST_CASE("FieldBinding expresses upstream fields, fixed values, graph params, a
     REQUIRE(runtime_param.validate(detector_input_schema()).ok());
 
     FieldBinding adapter_output;
-    adapter_output.target_field = "pressure_samples";
-    adapter_output.source = BindingSource::adapter_output("sampled.pressure");
+    adapter_output.target_field = "tensor_samples";
+    adapter_output.source = BindingSource::adapter_output("sampled.tensor");
     REQUIRE(adapter_output.validate(detector_input_schema()).ok());
 
     FieldBinding invalid_source;
-    invalid_source.target_field = "pressure_samples";
+    invalid_source.target_field = "tensor_samples";
     invalid_source.source.type = BindingSourceType::kUnknown;
     auto invalid_source_result = invalid_source.validate(detector_input_schema());
     REQUIRE_FALSE(invalid_source_result.ok());
     REQUIRE(has_code(invalid_source_result, "OO-CONTRACT-BINDING-003"));
 
     FieldBinding invalid_upstream;
-    invalid_upstream.target_field = "pressure_samples";
+    invalid_upstream.target_field = "tensor_samples";
     invalid_upstream.source = BindingSource::upstream_field("", "");
     auto invalid_upstream_result = invalid_upstream.validate(detector_input_schema());
     REQUIRE_FALSE(invalid_upstream_result.ok());
@@ -229,15 +191,15 @@ TEST_CASE("FieldBinding expresses upstream fields, fixed values, graph params, a
     REQUIRE(has_code(invalid_param_result, "OO-CONTRACT-BINDING-005"));
 
     FieldBinding invalid_adapter_output;
-    invalid_adapter_output.target_field = "pressure_samples";
+    invalid_adapter_output.target_field = "tensor_samples";
     invalid_adapter_output.source = BindingSource::adapter_output("");
     auto invalid_adapter_result = invalid_adapter_output.validate(detector_input_schema());
     REQUIRE_FALSE(invalid_adapter_result.ok());
     REQUIRE(has_code(invalid_adapter_result, "OO-CONTRACT-BINDING-006"));
 
     FieldBinding invalid_mapping;
-    invalid_mapping.target_field = "pressure_samples";
-    invalid_mapping.source = BindingSource::adapter_output("sampled.pressure");
+    invalid_mapping.target_field = "tensor_samples";
+    invalid_mapping.source = BindingSource::adapter_output("sampled.tensor");
     invalid_mapping.mapping.operations.push_back(MappingOperation{});
     auto invalid_mapping_result = invalid_mapping.validate(detector_input_schema());
     REQUIRE_FALSE(invalid_mapping_result.ok());
@@ -345,17 +307,17 @@ TEST_CASE("MappingExpression validates the M16.1 declarative operation contract"
 TEST_CASE("AdapterRegistry treats official and third-party adapters as first-class modules",
           "[contracts][unit][m13]") {
     AdapterManifest official;
-    official.adapter_id = "openocean.adapter.pressure_grid_to_samples";
+    official.adapter_id = "openocean.adapter.tensor_grid_to_samples";
     official.version = "1.0.0";
-    official.input_schema_id = "vendor.pe.pressure_field.v1";
+    official.input_schema_id = "vendor.compute.tensor_field.v1";
     official.output_schema_id = "vendor.detector.input.v1";
     official.lossy = true;
     official.requires_confirmation = true;
 
     AdapterManifest vendor;
-    vendor.adapter_id = "vendor.fast.pressure_grid_to_samples";
+    vendor.adapter_id = "vendor.fast.tensor_grid_to_samples";
     vendor.version = "2.0.0";
-    vendor.input_schema_id = "vendor.pe.pressure_field.v1";
+    vendor.input_schema_id = "vendor.compute.tensor_field.v1";
     vendor.output_schema_id = "vendor.detector.input.v1";
     vendor.lossy = false;
 
@@ -363,12 +325,12 @@ TEST_CASE("AdapterRegistry treats official and third-party adapters as first-cla
     REQUIRE(registry.register_adapter(official).ok());
     REQUIRE(registry.register_adapter(vendor).ok());
 
-    const auto matches = registry.find_adapters("vendor.pe.pressure_field.v1",
+    const auto matches = registry.find_adapters("vendor.compute.tensor_field.v1",
                                                 "vendor.detector.input.v1");
     REQUIRE(matches.size() == 2);
-    REQUIRE(matches[0]->adapter_id == "openocean.adapter.pressure_grid_to_samples");
-    REQUIRE(matches[1]->adapter_id == "vendor.fast.pressure_grid_to_samples");
-    REQUIRE(registry.find_by_id("vendor.fast.pressure_grid_to_samples") != nullptr);
+    REQUIRE(matches[0]->adapter_id == "openocean.adapter.tensor_grid_to_samples");
+    REQUIRE(matches[1]->adapter_id == "vendor.fast.tensor_grid_to_samples");
+    REQUIRE(registry.find_by_id("vendor.fast.tensor_grid_to_samples") != nullptr);
     REQUIRE(registry.find_by_id("missing") == nullptr);
 
     auto parsed = AdapterManifest::from_json(official.to_json());
@@ -441,35 +403,35 @@ TEST_CASE("ContractDryRun reports direct, adapter, lossy-confirmation, and rejec
 TEST_CASE("Snapshot attributes expose binding and adapter provenance facts",
           "[contracts][unit][m13][audit]") {
     FieldBinding binding;
-    binding.target_field = "pressure_samples";
-    binding.source = BindingSource::upstream_field("pe_node", "pressure_grid");
+    binding.target_field = "tensor_samples";
+    binding.source = BindingSource::upstream_field("producer_node", "tensor_grid");
     MappingOperation select_receiver;
     select_receiver.kind = MappingOperationKind::kSelect;
     select_receiver.argument = "receiver_index=3";
     binding.mapping.operations.push_back(select_receiver);
 
     const auto binding_attrs = binding.to_snapshot_attributes("binding.0");
-    REQUIRE(binding_attrs.at("binding.0.target_field") == "pressure_samples");
+    REQUIRE(binding_attrs.at("binding.0.target_field") == "tensor_samples");
     REQUIRE(binding_attrs.at("binding.0.source_type") == "upstream_field");
-    REQUIRE(binding_attrs.at("binding.0.source_node_id") == "pe_node");
-    REQUIRE(binding_attrs.at("binding.0.source_field_path") == "pressure_grid");
+    REQUIRE(binding_attrs.at("binding.0.source_node_id") == "producer_node");
+    REQUIRE(binding_attrs.at("binding.0.source_field_path") == "tensor_grid");
     REQUIRE(binding_attrs.at("binding.0.mapping_operation_count") == "1");
     REQUIRE(binding_attrs.at("binding.0.mapping.0.kind") == "select");
     REQUIRE(binding_attrs.at("binding.0.mapping.0.argument") == "receiver_index=3");
 
     AdapterManifest adapter;
-    adapter.adapter_id = "community.pressure_grid_to_detector";
+    adapter.adapter_id = "community.tensor_grid_to_detector";
     adapter.version = "1.2.0";
-    adapter.input_schema_id = "vendor.pe.pressure_field.v1";
+    adapter.input_schema_id = "vendor.compute.tensor_field.v1";
     adapter.output_schema_id = "vendor.detector.input.v1";
     adapter.lossy = true;
     adapter.requires_confirmation = true;
-    adapter.physical_assumptions = {"receiver sampling uses nearest grid point"};
+    adapter.physical_assumptions = {"resampling uses the nearest source point"};
 
     const auto adapter_attrs = adapter.to_snapshot_attributes("adapter.0");
-    REQUIRE(adapter_attrs.at("adapter.0.adapter_id") == "community.pressure_grid_to_detector");
+    REQUIRE(adapter_attrs.at("adapter.0.adapter_id") == "community.tensor_grid_to_detector");
     REQUIRE(adapter_attrs.at("adapter.0.version") == "1.2.0");
-    REQUIRE(adapter_attrs.at("adapter.0.input_schema_id") == "vendor.pe.pressure_field.v1");
+    REQUIRE(adapter_attrs.at("adapter.0.input_schema_id") == "vendor.compute.tensor_field.v1");
     REQUIRE(adapter_attrs.at("adapter.0.output_schema_id") == "vendor.detector.input.v1");
     REQUIRE(adapter_attrs.at("adapter.0.lossy") == "true");
     REQUIRE(adapter_attrs.at("adapter.0.requires_confirmation") == "true");
@@ -478,16 +440,15 @@ TEST_CASE("Snapshot attributes expose binding and adapter provenance facts",
 
 TEST_CASE("AuditReport records trace audit separately from semantic audit",
           "[contracts][unit][m13][audit]") {
-    auto report = AuditReport::trace_passed(pressure_artifact());
+    auto report = AuditReport::trace_passed(tensor_artifact());
     REQUIRE(report.trace_status == AuditStatus::kPassed);
     REQUIRE(report.semantic_status == AuditStatus::kUnavailable);
 
     const auto attrs = report.to_snapshot_attributes("artifact.output");
     REQUIRE(attrs.at("artifact.output.trace_audit") == "passed");
     REQUIRE(attrs.at("artifact.output.semantic_audit") == "unavailable");
-    REQUIRE(attrs.at("artifact.output.schema_id") == "vendor.pe.pressure_field.v1");
-    REQUIRE(attrs.at("artifact.output.role") == "Propagation");
-    REQUIRE(attrs.at("artifact.output.artifact_uri") == "artifact://run/pe-pressure.bin");
+    REQUIRE(attrs.at("artifact.output.schema_id") == "vendor.compute.tensor_field.v1");
+    REQUIRE(attrs.at("artifact.output.artifact_uri") == "artifact://run/pe-tensor.bin");
     REQUIRE(attrs.at("artifact.output.size_bytes") == "4096");
     REQUIRE(attrs.at("artifact.output.producer_plugin_version") == "2.1.0");
 
@@ -500,12 +461,11 @@ TEST_CASE("AuditReport records trace audit separately from semantic audit",
 TEST_CASE("ArtifactRef and AuditReport parse partial and diagnostic payloads defensively",
           "[contracts][unit][m13][audit][defensive]") {
     REQUIRE_FALSE(ArtifactRef::from_json("[]").ok());
-    auto partial = ArtifactRef::from_json(R"({"role":"not-a-role","size_bytes":0})");
+    auto partial = ArtifactRef::from_json(R"({"size_bytes":0})");
     REQUIRE(partial.ok());
-    REQUIRE(partial.value().role == SonarRole::kUnknown);
     REQUIRE_FALSE(partial.value().validate().ok());
 
-    auto report = AuditReport::trace_passed(pressure_artifact());
+    auto report = AuditReport::trace_passed(tensor_artifact());
     report.semantic_status = AuditStatus::kFailed;
     report.diagnostics.push_back(diagnostics::Diagnostic::error("OO-AUDIT-001",
                                                                 "semantic mismatch"));

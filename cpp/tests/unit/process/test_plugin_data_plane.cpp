@@ -44,7 +44,6 @@ artifact::ArtifactDescriptor shared_descriptor() {
     descriptor.artifact.artifact_id = "artifact-1";
     descriptor.artifact.schema_id = "example.artifact.v1";
     descriptor.artifact.schema_version = "1";
-    descriptor.artifact.role = contracts::SonarRole::kPropagation;
     descriptor.artifact.media_type = "application/octet-stream";
     descriptor.artifact.artifact_uri = "shm://oo.shared.1";
     descriptor.artifact.digest = "xxh256:artifact";

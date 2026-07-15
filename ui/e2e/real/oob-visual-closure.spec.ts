@@ -12,7 +12,7 @@ test('中文 Studio 拖入 OOB 计算和 SHD 写入器并导出真实 SHD', asyn
   await expect(page.getByText('引擎已就绪')).toBeVisible();
   await page.getByRole('button', { name: '节点库' }).click();
 
-  await installArchive(page, `${pluginDist}/oob_compute.apkg`, 'openocean.demo.oob@1.3.0');
+  await installArchive(page, `${pluginDist}/oob_compute.apkg`, 'openocean.demo.oob@1.4.0');
   await installArchive(page, `${pluginDist}/oob_shd_writer.apkg`, 'openocean.demo.oob_shd_writer@1.2.0');
 
   const sessionId = `ui.oob.visual.${Date.now()}`;
@@ -29,7 +29,7 @@ test('中文 Studio 拖入 OOB 计算和 SHD 写入器并导出真实 SHD', asyn
   await expect(oob).toBeVisible();
   await expect(writer).toBeVisible();
   await expect(oob.getByText('OOB 计算', { exact: true })).toBeVisible();
-  await expect(oob).toContainText('openocean.demo.oob@1.3.0');
+  await expect(oob).toContainText('openocean.demo.oob@1.4.0');
 
   await oob.click({ position: { x: 12, y: 12 }, force: true });
   const aliasInput = page.getByPlaceholder('OOB 计算');
@@ -37,8 +37,11 @@ test('中文 Studio 拖入 OOB 计算和 SHD 写入器并导出真实 SHD', asyn
   await aliasInput.press('Tab');
   await expect(oob.getByText('50Hz OOB 实例', { exact: true })).toBeVisible();
 
-  await expect(oob.locator('[data-handleid^="input::"]')).toHaveCount(16);
+  await expect(oob.locator('[data-handleid^="input::"]')).toHaveCount(23);
   await expect(oob.locator('[data-handleid="input::freq"]')).toBeVisible();
+  await expect(oob.getByText('计算区域', { exact: true })).toBeVisible();
+  await expect(oob.locator('[data-handleid="input::Box.r"]')).toBeVisible();
+  await oob.getByText('高级参数', { exact: true }).click();
   await expect(oob.locator('[data-handleid="input::SSP"]')).toBeVisible();
   await expect(oob.locator('[data-handleid="input::RunType"]')).toBeVisible();
   await expect(oob.locator('[data-handleid="output::pressure_field"]')).toBeVisible();

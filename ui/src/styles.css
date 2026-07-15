@@ -547,6 +547,26 @@ button {
   background: #0f766e;
 }
 
+.field-tree-group {
+  border-left: 2px solid #cbd5e1;
+  padding-left: 6px;
+}
+
+.field-tree-group.importance-critical,
+.field-tree-group.importance-primary {
+  border-left-color: #0f766e;
+}
+
+.field-tree-group.importance-advanced > summary {
+  color: #64748b;
+}
+
+.field-tree-children {
+  display: grid;
+  gap: 5px;
+  margin-top: 4px;
+}
+
 .port-column.output .field-handle.react-flow__handle {
   background: #7c3aed;
 }

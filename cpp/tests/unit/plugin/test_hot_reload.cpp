@@ -11,7 +11,6 @@ PluginManifest manifest(std::string version) {
     NodeManifest node;
     node.id = "Adder";
     node.display_name = "Adder";
-    node.domain_role = core::DomainRole::kDataSource;
     node.output_schemas = {"math.sum"};
     node.input_modes = {InputMode::kMemory};
     node.streaming_modes = {StreamingMode::kNone};

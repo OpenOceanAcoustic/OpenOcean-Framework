@@ -395,6 +395,7 @@ void add_error(contracts::ContractValidationResult& result,
         {"display_order", field.display_order},
         {"display_name", field.display_name.empty() ? field.id : field.display_name},
         {"group", field.group},
+        {"parent_path", field.parent_path},
         {"visibility", field.visibility.empty() ? "normal" : field.visibility},
         {"importance", std::string(to_string(field.importance))},
         {"widget", field.widget},
@@ -509,7 +510,6 @@ void add_error(contracts::ContractValidationResult& result,
     OrderedJson j;
     j["id"] = node.id;
     j["display_name"] = node.display_name;
-    j["domain_role"] = owned(to_string(node.domain_role));
     j["parameter_schema_ids"] = node.parameter_schema_ids;
     j["input_schema_ids"] = node.input_schema_ids;
     j["output_schema_ids"] = node.output_schema_ids;
@@ -606,7 +606,6 @@ void add_error(contracts::ContractValidationResult& result,
 
 [[nodiscard]] EditorNodeSpec arithmetic_node() {
     return SdkNodeBuilder(owned(kArithmeticExampleNodeId), "Arithmetic Sum")
-        .domain_role(core::DomainRole::kControl)
         .input_schema(owned(kArithmeticRequestSchemaId))
         .output_schema(owned(kArithmeticResultSchemaId))
         .input_mode(InputMode::kMemory)
@@ -692,288 +691,10 @@ void add_error(contracts::ContractValidationResult& result,
 
 [[nodiscard]] EditorNodeSpec core_chain_node() {
     return SdkNodeBuilder(owned(kCoreChainNodeId), "CoreChain Sum")
-        .domain_role(core::DomainRole::kControl)
         .input_schema(owned(kCoreChainRequestSchemaId))
         .output_schema(owned(kCoreChainResultSchemaId))
         .input_mode(InputMode::kMemory)
         .streaming_mode(StreamingMode::kNone)
-        .build();
-}
-
-[[nodiscard]] EditorPayloadSpec bellhop_request_payload() {
-    auto field = [](std::string id,
-                    std::string display_name,
-                    contracts::PayloadValueType type,
-                    std::string default_value,
-                    std::string group,
-                    std::string visibility,
-                    std::string widget,
-                    std::size_t order,
-                    std::string description = {}) {
-        EditorFieldSpec spec;
-        spec.id = std::move(id);
-        spec.display_name = std::move(display_name);
-        spec.type = type;
-        spec.required = false;
-        spec.default_value = std::move(default_value);
-        spec.description = std::move(description);
-        spec.display_order = order;
-        spec.group = std::move(group);
-        spec.visibility = std::move(visibility);
-        if (spec.visibility == "primary") {
-            spec.importance = EditorFieldImportance::kPrimary;
-        } else if (spec.visibility == "advanced") {
-            spec.importance = EditorFieldImportance::kAdvanced;
-        } else if (spec.visibility == "hidden") {
-            spec.importance = EditorFieldImportance::kHidden;
-        }
-        if (spec.id == "bellhop_payload.freq" ||
-            spec.id == "bellhop_payload.RunType" ||
-            spec.id == "bellhop_payload.Pos.recvRange" ||
-            spec.id == "bellhop_payload.Pos.recvDepth" ||
-            spec.id == "bellhop_payload.Pos.srcDepth") {
-            spec.importance = EditorFieldImportance::kCritical;
-        }
-        if (spec.id == "bellhop_payload.RunType") {
-            spec.enum_values = {
-                "Coherent",
-                "Incoherent",
-                "SemiCoherent",
-                "Ray",
-                "Arrivals",
-                "EigenRay",
-                "EigenRayPRay",
-                "EigenRayPArr",
-                "EigenRayPTL",
-            };
-        }
-        spec.widget = std::move(widget);
-        spec.connectable = true;
-        return spec;
-    };
-
-    auto payload = SdkPayloadBuilder("openocean.bellhop2d.run_request.v1", "1")
-        .description("Bellhop process worker request. Physical fields remain Bellhop-owned.")
-        .field(field("bellhop_payload.NumThreads",
-                     "Num Threads",
-                     contracts::PayloadValueType::kInt64,
-                     "1",
-                     "Runtime",
-                     "primary",
-                     "number",
-                     1,
-                     "Bellhop worker thread count."))
-        .field(field("bellhop_payload.freq",
-                     "Frequency Hz",
-                     contracts::PayloadValueType::kFloat64,
-                     "50.0",
-                     "Source",
-                     "primary",
-                     "number",
-                     2,
-                     "Acoustic frequency in Hz."))
-        .field(field("bellhop_payload.RunType",
-                     "Run Type",
-                     contracts::PayloadValueType::kString,
-                     "\"Ray\"",
-                     "Runtime",
-                     "primary",
-                     "select",
-                     3,
-                     "Bellhop run type."))
-        .field(field("bellhop_payload.Title",
-                     "Title",
-                     contracts::PayloadValueType::kString,
-                     "\"OpenOcean Bellhop 2D SDK smoke\"",
-                     "Runtime",
-                     "normal",
-                     "text",
-                     4))
-        .field(field("bellhop_payload.is_Velocity",
-                     "Velocity Output",
-                     contracts::PayloadValueType::kBool,
-                     "false",
-                     "Output",
-                     "normal",
-                     "checkbox",
-                     5))
-        .field(field("bellhop_payload.Box_r",
-                     "Box Range",
-                     contracts::PayloadValueType::kFloat64,
-                     "1000.0",
-                     "Grid",
-                     "primary",
-                     "number",
-                     6))
-        .field(field("bellhop_payload.Box_z",
-                     "Box Depth",
-                     contracts::PayloadValueType::kFloat64,
-                     "200.0",
-                     "Grid",
-                     "primary",
-                     "number",
-                     7))
-        .field(field("bellhop_payload.deltas",
-                     "Grid Step",
-                     contracts::PayloadValueType::kFloat64,
-                     "10.0",
-                     "Grid",
-                     "normal",
-                     "number",
-                     8))
-        .field(field("bellhop_payload.Beam",
-                     "Beam",
-                     contracts::PayloadValueType::kJson,
-                     R"({"beamType":"Gaussian","beamWidth":"Cart","curvatureType":"Zero","beamShift":"None","gridType":"Rectilinear","sourceType":"Point","nimage":1,"iBeamWindow":4,"component":"P","epsMultiplier":1.0,"rLoop":1.0,"tolerance":1.0e-5})",
-                     "Beam",
-                     "advanced",
-                     "object",
-                     9))
-        .field(field("bellhop_payload.Pos.recvRange",
-                     "Receiver Range",
-                     contracts::PayloadValueType::kJson,
-                     R"({"isLinspace":true,"start":0.0,"end":1000.0,"count":4,"countKey":"NRr","values":[]})",
-                     "Position",
-                     "primary",
-                     "object",
-                     10))
-        .field(field("bellhop_payload.Pos.recvDepth",
-                     "Receiver Depth",
-                     contracts::PayloadValueType::kJson,
-                     R"({"isLinspace":false,"start":0.0,"end":0.0,"count":0,"countKey":"NRz","values":[50.0]})",
-                     "Position",
-                     "primary",
-                     "object",
-                     11))
-        .field(field("bellhop_payload.Pos.srcDepth",
-                     "Source Depth",
-                     contracts::PayloadValueType::kJson,
-                     R"({"isLinspace":false,"start":0.0,"end":0.0,"count":0,"countKey":"NSz","values":[20.0]})",
-                     "Position",
-                     "primary",
-                     "object",
-                     12))
-        .field(field("bellhop_payload.Angles",
-                     "Angles",
-                     contracts::PayloadValueType::kJson,
-                     R"({"isLinspace":true,"start":-10.0,"end":10.0,"numRays":5,"values":[]})",
-                     "Angles",
-                     "primary",
-                     "object",
-                     13))
-        .field(field("bellhop_payload.SSP",
-                     "Sound Speed Profile",
-                     contracts::PayloadValueType::kJson,
-                     R"({"Dim1":{"z":[0.0,200.0],"c":[1500.0,1500.0]},"Dim2":{"C2D":[],"Distance":[]},"AttnUnit":"dB/lambda","interpType":"cLinear","Thorp":false})",
-                     "Environment",
-                     "primary",
-                     "object",
-                     14))
-        .field(field("bellhop_payload.Boundary",
-                     "Boundary",
-                     contracts::PayloadValueType::kJson,
-                     R"({"Surface":{"type":"vacuum","InputType":"None"},"Bottom":{"type":"halfspace","InputType":"None","halfspace":{"Depth":300.0,"AlphaR":1600.0,"AlphaI":0.8,"BetaR":0.0,"BetaI":0.0,"Density":1.8}}})",
-                     "Environment",
-                     "advanced",
-                     "object",
-                     15))
-        .field(field("bellhop_payload.ReflCoef",
-                     "Reflection Coefficients",
-                     contracts::PayloadValueType::kJson,
-                     R"({"Surface":[],"Bottom":[]})",
-                     "Environment",
-                     "advanced",
-                     "object",
-                     16))
-        .field(field("bellhop_payload.SBP",
-                     "Source Beam Pattern",
-                     contracts::PayloadValueType::kJson,
-                     R"({"pat":[],"theta":[]})",
-                     "Source",
-                     "advanced",
-                     "object",
-                     17));
-
-    EditorFieldSpec max_bytes;
-    max_bytes.id = "max_artifact_bytes";
-    max_bytes.display_name = "Max Artifact Bytes";
-    max_bytes.type = contracts::PayloadValueType::kInt64;
-    max_bytes.required = false;
-    max_bytes.default_value = "268435456";
-    max_bytes.description = "Maximum native Bellhop output bytes accepted for one shared artifact.";
-    max_bytes.display_order = 18;
-    max_bytes.group = "Runtime";
-    max_bytes.visibility = "normal";
-    max_bytes.widget = "number";
-
-    EditorFieldSpec keep_files;
-    keep_files.id = "keep_materialized_files";
-    keep_files.display_name = "Keep Materialized Files";
-    keep_files.type = contracts::PayloadValueType::kBool;
-    keep_files.required = false;
-    keep_files.default_value = "false";
-    keep_files.description = "Keep temporary .shd/.ray/.arr files for manual debugging.";
-    keep_files.display_order = 19;
-    keep_files.group = "Runtime";
-    keep_files.visibility = "normal";
-    keep_files.widget = "checkbox";
-
-    return payload
-        .field(std::move(max_bytes))
-        .field(std::move(keep_files))
-        .build();
-}
-
-[[nodiscard]] EditorPayloadSpec bellhop_result_payload() {
-    EditorFieldSpec summary;
-    summary.id = "summary";
-    summary.display_name = "Summary";
-    summary.type = contracts::PayloadValueType::kJson;
-    summary.required = true;
-    summary.description = "Run metadata, grid summary, and Bellhop output counters.";
-    summary.display_order = 1;
-    summary.group = "Result";
-    summary.visibility = "primary";
-    summary.widget = "json";
-
-    EditorFieldSpec artifacts;
-    artifacts.id = "artifacts";
-    artifacts.display_name = "Artifacts";
-    artifacts.type = contracts::PayloadValueType::kJson;
-    artifacts.required = true;
-    artifacts.description = "Framework-owned shared artifact descriptors for native Bellhop outputs.";
-    artifacts.display_order = 2;
-    artifacts.group = "Artifacts";
-    artifacts.visibility = "primary";
-    artifacts.widget = "json";
-
-    return SdkPayloadBuilder("openocean.bellhop2d.run_result.v1", "1")
-        .description("Bellhop process worker result with framework-owned artifact descriptors.")
-        .field(std::move(summary))
-        .field(std::move(artifacts))
-        .build();
-}
-
-[[nodiscard]] EditorNodeSpec bellhop_node() {
-    PhysicalAssumption assumption;
-    assumption.dimension = "2D";
-    assumption.domain = "range-depth";
-    assumption.coherence = "run_type_defined";
-    assumption.geometry = "Bellhop2D";
-    assumption.boundary_model = "Bellhop payload";
-
-    return SdkNodeBuilder("OpenOcean.Acoustics.Bellhop2D", "Bellhop 2D")
-        .domain_role(core::DomainRole::kPropagation)
-        .input_schema("openocean.bellhop2d.run_request.v1")
-        .output_schema("openocean.bellhop2d.run_result.v1")
-        .input_mode(InputMode::kMemory)
-        .streaming_mode(StreamingMode::kNone)
-        .provided_capabilities(core::Capability::kTransmissionLoss |
-                               core::Capability::kCoherentPressure |
-                               core::Capability::kIncoherentPressure |
-                               core::Capability::kParticleVelocity |
-                               core::Capability::kArrivals)
-        .physical_assumption(std::move(assumption))
         .build();
 }
 
@@ -1425,11 +1146,6 @@ SdkNodeBuilder::SdkNodeBuilder(std::string id, std::string display_name) {
     spec_.streaming_modes.clear();
 }
 
-SdkNodeBuilder& SdkNodeBuilder::domain_role(core::DomainRole role) {
-    spec_.domain_role = role;
-    return *this;
-}
-
 SdkNodeBuilder& SdkNodeBuilder::parameter_schema(std::string schema_id) {
     spec_.parameter_schema_ids.push_back(std::move(schema_id));
     return *this;
@@ -1452,21 +1168,6 @@ SdkNodeBuilder& SdkNodeBuilder::input_mode(InputMode mode) {
 
 SdkNodeBuilder& SdkNodeBuilder::streaming_mode(StreamingMode mode) {
     spec_.streaming_modes.push_back(mode);
-    return *this;
-}
-
-SdkNodeBuilder& SdkNodeBuilder::provided_capabilities(core::Capability capabilities) {
-    spec_.provided_capabilities = capabilities;
-    return *this;
-}
-
-SdkNodeBuilder& SdkNodeBuilder::required_capabilities(core::Capability capabilities) {
-    spec_.required_capabilities = capabilities;
-    return *this;
-}
-
-SdkNodeBuilder& SdkNodeBuilder::physical_assumption(PhysicalAssumption assumption) {
-    spec_.physical_assumption = std::move(assumption);
     return *this;
 }
 
@@ -1733,7 +1434,9 @@ namespace {
                      {"description", field.description},
                      {"display_order", field.display_order},
                      {"group", field.group},
+                     {"parent_path", field.parent_path},
                      {"visibility", field.visibility},
+                     {"importance", std::string(to_string(field.importance))},
                      {"widget", field.widget},
                      {"connectable", field.connectable}};
     json["min"] = field.min.has_value() ? OrderedJson(*field.min) : OrderedJson(nullptr);
@@ -1757,10 +1460,37 @@ namespace {
     field.description = json.value("description", "");
     field.display_order = json.value("display_order", std::size_t{0});
     field.group = json.value("group", "");
+    field.parent_path = json.value("parent_path", "");
     field.visibility = json.value("visibility", "normal");
+    field.importance = editor_field_importance_from_string(
+        json.value("importance", field.visibility));
     field.widget = json.value("widget", "");
     field.connectable = json.value("connectable", true);
     return field;
+}
+
+[[nodiscard]] OrderedJson package_group_json(const EditorFieldGroupSpec& group) {
+    return OrderedJson{{"path", group.path},
+                       {"parent_path", group.parent_path},
+                       {"display_name", group.display_name},
+                       {"display_order", group.display_order},
+                       {"importance", std::string(to_string(group.importance))},
+                       {"expansion", std::string(to_string(group.expansion))},
+                       {"description", group.description}};
+}
+
+[[nodiscard]] EditorFieldGroupSpec package_group_from_json(const OrderedJson& json) {
+    EditorFieldGroupSpec group;
+    group.path = json.value("path", "");
+    group.parent_path = json.value("parent_path", "");
+    group.display_name = json.value("display_name", group.path);
+    group.display_order = json.value("display_order", std::size_t{0});
+    group.importance = editor_field_importance_from_string(
+        json.value("importance", "normal"));
+    group.expansion = editor_group_expansion_from_string(
+        json.value("expansion", "auto"));
+    group.description = json.value("description", "");
+    return group;
 }
 
 [[nodiscard]] OrderedJson editor_spec_json(const EditorPluginSpec& spec) {
@@ -1781,23 +1511,21 @@ namespace {
         OrderedJson item{{"schema_id", payload.schema_id},
                          {"schema_version", payload.schema_version},
                          {"description", payload.description},
-                         {"fields", OrderedJson::array()}};
+                         {"fields", OrderedJson::array()},
+                         {"groups", OrderedJson::array()}};
         for (const auto& field : payload.fields) item["fields"].push_back(package_field_json(field));
+        for (const auto& group : payload.groups) item["groups"].push_back(package_group_json(group));
         json["payloads"].push_back(std::move(item));
     }
     for (const auto& node : spec.nodes) {
         NodeManifest manifest;
         manifest.id = node.id;
         manifest.display_name = node.display_name;
-        manifest.domain_role = node.domain_role;
         manifest.parameter_schemas = node.parameter_schema_ids;
         manifest.input_schemas = node.input_schema_ids;
         manifest.output_schemas = node.output_schema_ids;
-        manifest.provided_capabilities = node.provided_capabilities;
-        manifest.required_capabilities = node.required_capabilities;
         manifest.input_modes = node.input_modes;
         manifest.streaming_modes = node.streaming_modes;
-        manifest.physical_assumption = node.physical_assumption;
         nlohmann::json node_json = manifest;
         json["nodes"].push_back(OrderedJson::parse(node_json.dump()));
     }
@@ -1824,6 +1552,9 @@ namespace {
         for (const auto& field : item.value("fields", OrderedJson::array())) {
             payload.fields.push_back(package_field_from_json(field));
         }
+        for (const auto& group : item.value("groups", OrderedJson::array())) {
+            payload.groups.push_back(package_group_from_json(group));
+        }
         spec.payloads.push_back(std::move(payload));
     }
     for (const auto& item : json.value("nodes", OrderedJson::array())) {
@@ -1831,15 +1562,11 @@ namespace {
         EditorNodeSpec node;
         node.id = manifest.id;
         node.display_name = manifest.display_name;
-        node.domain_role = manifest.domain_role;
         node.parameter_schema_ids = manifest.parameter_schemas;
         node.input_schema_ids = manifest.input_schemas;
         node.output_schema_ids = manifest.output_schemas;
-        node.provided_capabilities = manifest.provided_capabilities;
-        node.required_capabilities = manifest.required_capabilities;
         node.input_modes = manifest.input_modes;
         node.streaming_modes = manifest.streaming_modes;
-        node.physical_assumption = manifest.physical_assumption;
         spec.nodes.push_back(std::move(node));
     }
     return spec;
@@ -2458,79 +2185,7 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     return graph;
 }
 
-[[nodiscard]] OrderedJson bellhop2d_smoke_payload() {
-    OrderedJson payload;
-    OrderedJson bellhop;
-    bellhop["NumThreads"] = 1;
-    bellhop["freq"] = 50.0;
-    bellhop["Title"] = "OpenOcean Bellhop SDK smoke";
-    bellhop["is_Velocity"] = false;
-    bellhop["RunType"] = "Ray";
-    bellhop["Box"] = OrderedJson{{"r", 2000.0}, {"z", 300.0}};
-    bellhop["deltas"] = 10.0;
-    bellhop["Beam"] = OrderedJson{
-        {"BeamType", "Geometric"},
-        {"BeamWidth", "WKB"},
-        {"CurvatureType", "Zero"},
-        {"BeamShift", "None"},
-        {"GridType", "Rectangular"},
-        {"SourceType", "Point"},
-        {"Nimage", 1},
-        {"iBeamWindow", 4},
-        {"Component", "P"},
-        {"epsMultiplier", 1.0},
-        {"rLoop", 1.0},
-        {"Tolerance", 0.00001},
-    };
-    bellhop["RecvRange"] = OrderedJson{{"Start", 100.0}, {"End", 1000.0}, {"NRr", 5}};
-    bellhop["RecvDepth"] = OrderedJson{{"Start", 50.0}, {"End", 150.0}, {"NRz", 3}};
-    bellhop["SrcDepth"] = OrderedJson::array({100.0});
-    bellhop["Angles"] = OrderedJson{{"Start", -10.0}, {"End", 10.0}, {"NumRays", 21}};
-    bellhop["SSP"] = OrderedJson{
-        {"Dim1", OrderedJson{
-            {"Depth", OrderedJson::array({0.0, 100.0, 300.0})},
-            {"C", OrderedJson::array({1500.0, 1490.0, 1520.0})},
-            {"BetaR", OrderedJson::array({0.0, 0.0, 0.0})},
-            {"AlphaI", OrderedJson::array({0.0, 0.0, 0.0})},
-            {"BetaI", OrderedJson::array({0.0, 0.0, 0.0})},
-            {"Density", OrderedJson::array({1.0, 1.0, 1.0})},
-        }},
-        {"Dim2", OrderedJson{{"C2D", OrderedJson::array()}, {"Distance", OrderedJson::array()}}},
-        {"AttnUnit", "dB/lambda"},
-        {"interpType", "cLinear"},
-        {"Thorp", false},
-    };
-    bellhop["Boundary"] = OrderedJson{
-        {"Surface", OrderedJson{{"type", "vacuum"}, {"InputType", "None"}}},
-        {"Bottom", OrderedJson{
-            {"type", "halfspace"},
-            {"InputType", "None"},
-            {"halfspace", OrderedJson{
-                {"Depth", 300.0},
-                {"AlphaR", 1600.0},
-                {"AlphaI", 0.8},
-                {"BetaR", 0.0},
-                {"BetaI", 0.0},
-                {"Density", 1.8},
-            }},
-        }},
-    };
-    bellhop["ReflCoef"] = OrderedJson{{"Surface", OrderedJson::array()},
-                                      {"Bottom", OrderedJson::array()}};
-    bellhop["SBP"] = OrderedJson{{"pat", OrderedJson::array()},
-                                 {"theta", OrderedJson::array()}};
-
-    payload["bellhop_payload"] = std::move(bellhop);
-    payload["max_artifact_bytes"] = 268435456;
-    payload["keep_materialized_files"] = false;
-    return payload;
-}
-
 [[nodiscard]] OrderedJson sample_payload_for(const EditorPayloadSpec& payload) {
-    if (payload.schema_id == "openocean.bellhop2d.run_request.v1") {
-        return bellhop2d_smoke_payload();
-    }
-
     OrderedJson sample = OrderedJson::object();
     for (const auto& field : stable_fields(payload)) {
         if (!field.default_value.empty()) {
@@ -3826,34 +3481,6 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
         .shared_artifact_capability(false)
         .sdk_log(std::move(log))
         .certification_fault_fixture(std::move(fault_fixture))
-        .build_package();
-}
-
-PluginSdkPackage build_bellhop2d_process_worker_package(std::string worker_entrypoint) {
-    SdkLogOptions log;
-    log.enabled = true;
-    log.minimum_level = SdkLogLevel::kDebug;
-    log.capture_stderr = true;
-    log.include_payload_summary = true;
-    log.include_artifact_summary = true;
-    log.max_bytes_per_run = 128U * 1024U;
-    log.attributes = {
-        {"domain", "acoustics"},
-        {"worker_protocol", "openocean.process_worker.v3"},
-    };
-
-    return interface_bind("openocean.acoustic.bellhop2d",
-                          "OpenOcean Bellhop 2D",
-                          "0.1.0")
-        .abi_version("openocean.process.abi.v1")
-        .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
-        .payload(bellhop_request_payload())
-        .payload(bellhop_result_payload())
-        .node(bellhop_node())
-        .executor_kind(SdkExecutorKind::kProcessWorker)
-        .command_entrypoint(std::move(worker_entrypoint))
-        .shared_artifact_capability(true)
-        .sdk_log(std::move(log))
         .build_package();
 }
 

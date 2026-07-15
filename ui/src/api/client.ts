@@ -56,10 +56,24 @@ export interface PluginPayloadField {
     display_order?: number;
     display_name?: string;
     group?: string;
+    parent_path?: string;
     visibility?: string;
     importance?: string;
     widget?: string;
     connectable?: boolean;
+    [key: string]: unknown;
+  };
+}
+
+export interface PluginPayloadGroup {
+  path: string;
+  parent_path?: string;
+  display_name?: string;
+  display_order?: number;
+  description?: string;
+  editor?: {
+    importance?: string;
+    expansion?: 'auto' | 'expanded' | 'collapsed' | string;
     [key: string]: unknown;
   };
 }
@@ -77,6 +91,7 @@ export interface PluginInterfaceMetadata {
   };
   editor_payload: {
     fields?: PluginPayloadField[];
+    groups?: PluginPayloadGroup[];
     description?: string;
     [key: string]: unknown;
   };

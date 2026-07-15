@@ -144,12 +144,12 @@ blueprint::Graph builtin_control_sink_graph() {
     return graph;
 }
 
-void install_mock_bellhop_package(app::OpenOceanEngine& engine,
+void install_mock_process_package(app::OpenOceanEngine& engine,
                                   const std::filesystem::path& apkg_path) {
     const std::filesystem::path worker = OO_PROCESS_POOL_MOCK_WORKER_PATH;
     REQUIRE(std::filesystem::is_regular_file(worker));
 
-    auto package = plugin::build_bellhop2d_process_worker_package(worker.string());
+    auto package = plugin::build_core_chain_process_worker_package(worker.string());
     REQUIRE(package.ok());
     auto built = plugin::build_apkg_package(package, apkg_path);
     REQUIRE(built.ok());
@@ -380,26 +380,26 @@ TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through 
           "[unit][app][facade][plugin][runtime_host][oob]") {
     TempRoot temp;
     app::OpenOceanEngine engine(engine_config(temp));
-    install_mock_bellhop_package(engine, temp.path / "bellhop.apkg");
+    install_mock_process_package(engine, temp.path / "core-chain.apkg");
 
     auto plugins = engine.list_plugins();
     REQUIRE(plugins.ok());
     REQUIRE(plugins.value().size() == 1);
-    REQUIRE(plugins.value().front().plugin_id == "openocean.acoustic.bellhop2d");
+    REQUIRE(plugins.value().front().plugin_id == "openocean.example.core_chain");
 
-    auto resolved = engine.resolve_plugin_runtime("openocean.acoustic.bellhop2d");
+    auto resolved = engine.resolve_plugin_runtime("openocean.example.core_chain");
     REQUIRE(resolved.ok());
-    REQUIRE(resolved.value().spec.pool_key.plugin_id == "openocean.acoustic.bellhop2d");
+    REQUIRE(resolved.value().spec.pool_key.plugin_id == "openocean.example.core_chain");
     REQUIRE(resolved.value().spec.pool_key.protocol_version == "openocean.process_worker.v3");
 
     auto graph = plugin::load_installed_sample_graph(temp.path / "plugin_store",
-                                                     "openocean.acoustic.bellhop2d");
+                                                     "openocean.example.core_chain");
     REQUIRE(graph.ok());
     auto payload = plugin::load_installed_sample_payload(temp.path / "plugin_store",
-                                                        "openocean.acoustic.bellhop2d");
+                                                        "openocean.example.core_chain");
     REQUIRE(payload.ok());
 
-    auto session = engine.create_session("bellhop.session", std::move(graph).value());
+    auto session = engine.create_session("process.session", std::move(graph).value());
     REQUIRE(session.ok());
 
     app::GraphPatch patch;
@@ -408,16 +408,16 @@ TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through 
     payload_patch.node_id = "sample_node";
     payload_patch.payload_json = std::string(payload.value().begin(), payload.value().end());
     patch.operations.push_back(std::move(payload_patch));
-    REQUIRE(engine.apply_graph_patch("bellhop.session", patch).ok());
+    REQUIRE(engine.apply_graph_patch("process.session", patch).ok());
 
     app::RunOptions options;
     options.run_id = "facade-oob-run";
-    options.workflow_name = "Facade OOB Bellhop smoke";
+    options.workflow_name = "Facade process plugin smoke";
     options.snapshot_path = temp.path / "facade_snapshot.json";
     options.report_path = temp.path / "facade_report.html";
     options.write_report = true;
 
-    auto status = engine.run_blocking("bellhop.session", options);
+    auto status = engine.run_blocking("process.session", options);
     REQUIRE(status.ok());
     REQUIRE(status.value().ok());
     REQUIRE(std::filesystem::is_regular_file(options.snapshot_path));
@@ -435,12 +435,12 @@ TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through 
     REQUIRE(snapshot.value().nodes.front().node_id == "sample_node");
     REQUIRE(snapshot.value().nodes.front().completed);
     REQUIRE_FALSE(snapshot.value().nodes.front().failed);
-    REQUIRE(snapshot.value().nodes.front().plugin_id == "openocean.acoustic.bellhop2d");
+    REQUIRE(snapshot.value().nodes.front().plugin_id == "openocean.example.core_chain");
     const auto attrs = snapshot.value().nodes.front().attributes;
-    REQUIRE(attrs.at("process.worker.plugin_id") == "openocean.acoustic.bellhop2d");
+    REQUIRE(attrs.at("process.worker.plugin_id") == "openocean.example.core_chain");
     REQUIRE(attrs.at("process.worker.protocol") == "openocean.process_worker.v3");
-    REQUIRE(attrs.at("stable_abi.schema_id") == "openocean.bellhop2d.run_request.v1");
-    REQUIRE(read_text(options.report_path).find("openocean.acoustic.bellhop2d") !=
+    REQUIRE(attrs.at("stable_abi.schema_id") == "openocean.core_chain.sum_request.v1");
+    REQUIRE(read_text(options.report_path).find("openocean.example.core_chain") !=
             std::string::npos);
 }
 
@@ -467,15 +467,15 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
                             return templ.manifest_node_id == "Builtin.Sink.SaveArtifact";
                         }));
 
-    install_mock_bellhop_package(engine, temp.path / "bellhop.apkg");
+    install_mock_process_package(engine, temp.path / "core-chain.apkg");
     auto templates = engine.list_blueprint_node_templates();
     REQUIRE(templates.ok());
     const auto plugin_template = std::find_if(
         templates.value().begin(),
         templates.value().end(),
         [](const app::BlueprintNodeTemplate& templ) {
-            return templ.plugin_id == "openocean.acoustic.bellhop2d" &&
-                   templ.manifest_node_id == "OpenOcean.Acoustics.Bellhop2D";
+            return templ.plugin_id == "openocean.example.core_chain" &&
+                   templ.manifest_node_id == "Example.CoreChain.Sum";
         });
     REQUIRE(plugin_template != templates.value().end());
     REQUIRE_FALSE(plugin_template->plugin_display_name.empty());
@@ -483,21 +483,21 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
                         plugin_template->sockets.end(),
                         [](const app::BlueprintSocketDescriptor& socket) {
                             return socket.direction == app::SocketDirection::kInput &&
-                                   socket.socket_id == "input::bellhop_payload.freq" &&
+                                   socket.socket_id == "input::lhs" &&
                                    socket.widget == "number";
                         }));
     REQUIRE(std::any_of(plugin_template->sockets.begin(),
                         plugin_template->sockets.end(),
                         [](const app::BlueprintSocketDescriptor& socket) {
                             return socket.direction == app::SocketDirection::kOutput &&
-                                   socket.socket_id == "output::artifacts";
+                                   socket.socket_id == "output::result";
                         }));
 
     auto graph = plugin::load_installed_sample_graph(temp.path / "plugin_store",
-                                                     "openocean.acoustic.bellhop2d");
+                                                     "openocean.example.core_chain");
     REQUIRE(graph.ok());
     auto payload = plugin::load_installed_sample_payload(temp.path / "plugin_store",
-                                                        "openocean.acoustic.bellhop2d");
+                                                        "openocean.example.core_chain");
     REQUIRE(payload.ok());
     REQUIRE(engine.create_session("socket.session", std::move(graph).value()).ok());
 
@@ -513,7 +513,7 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
     control_request.session_id = "socket.session";
     control_request.target_node_id = "sample_node";
     control_request.target_pin_id = "input";
-    control_request.target_field = "bellhop_payload.freq";
+    control_request.target_field = "lhs";
     control_request.value_json = "75.0";
     auto control = engine.create_value_control_for_socket(control_request);
     REQUIRE(control.ok());
@@ -537,14 +537,14 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
                                            });
     REQUIRE(control_edge != graph_json.at("edges").end());
     REQUIRE(control_edge->at("field_bindings").at(0).at("target_field") ==
-            "bellhop_payload.freq");
+            "lhs");
     REQUIRE(control_edge->at("field_bindings").at(0).at("source").at("field_path") ==
             "value");
 
     REQUIRE(engine.create_value_control_for_socket(control_request).is_error());
 
     app::CreateValueControlRequest incompatible = control_request;
-    incompatible.target_field = "bellhop_payload.Box_r";
+    incompatible.target_field = "rhs";
     incompatible.control_kind = app::SocketValueKind::kBool;
     incompatible.value_json = "true";
     REQUIRE(engine.create_value_control_for_socket(incompatible).is_error());
@@ -553,9 +553,9 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
     sink_request.session_id = "socket.session";
     sink_request.source_node_id = "sample_node";
     sink_request.source_pin_id = "output";
-    sink_request.source_field = "artifacts";
-    sink_request.sink_kind = app::SocketSinkKind::kSaveArtifact;
-    sink_request.path = "bellhop_artifacts.json";
+    sink_request.source_field = "result";
+    sink_request.sink_kind = app::SocketSinkKind::kSaveJson;
+    sink_request.path = "core_chain_result.json";
     auto sink = engine.create_sink_for_socket(sink_request);
     REQUIRE(sink.ok());
     graph_json = nlohmann::json::parse(sink.value().graph_json);
@@ -565,7 +565,7 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
                                             return node.at("id") == sink.value().created_node_id;
                                         });
     REQUIRE(sink_node != graph_json.at("nodes").end());
-    REQUIRE(sink_node->at("manifest_node_id") == "Builtin.Sink.SaveArtifact");
+    REQUIRE(sink_node->at("manifest_node_id") == "Builtin.Sink.SaveJson");
 
     app::CreateSocketSinkRequest unsafe_sink = sink_request;
     unsafe_sink.path = "../escape.json";
@@ -662,8 +662,8 @@ TEST_CASE("OpenOceanEngine owns atomic plugin replacement and removal",
           "[unit][app][facade][plugin][lifecycle]") {
     TempRoot temp;
     app::OpenOceanEngine engine(engine_config(temp));
-    const auto apkg_path = temp.path / "bellhop.apkg";
-    install_mock_bellhop_package(engine, apkg_path);
+    const auto apkg_path = temp.path / "core-chain.apkg";
+    install_mock_process_package(engine, apkg_path);
 
     auto duplicate = engine.install_plugin(apkg_path);
     REQUIRE(duplicate.is_error());
@@ -674,14 +674,14 @@ TEST_CASE("OpenOceanEngine owns atomic plugin replacement and removal",
     REQUIRE(replacement.ok());
     REQUIRE(replacement.value().generation >= 2);
 
-    auto removed = engine.uninstall_plugin("openocean.acoustic.bellhop2d", "0.1.0");
+    auto removed = engine.uninstall_plugin("openocean.example.core_chain", "1.0.0");
     REQUIRE(removed.ok());
     REQUIRE(removed.value().generation > replacement.value().generation);
     REQUIRE(engine.list_plugins().ok());
     REQUIRE(engine.list_plugins().value().empty());
-    REQUIRE(engine.resolve_plugin_runtime("openocean.acoustic.bellhop2d").is_error());
+    REQUIRE(engine.resolve_plugin_runtime("openocean.example.core_chain").is_error());
 
-    auto repeated = engine.uninstall_plugin("openocean.acoustic.bellhop2d", "0.1.0");
+    auto repeated = engine.uninstall_plugin("openocean.example.core_chain", "1.0.0");
     REQUIRE(repeated.is_error());
     REQUIRE(repeated.status().code() == ErrorCode::kPluginNotFound);
 }

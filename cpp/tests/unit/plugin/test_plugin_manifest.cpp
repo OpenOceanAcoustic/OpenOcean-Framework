@@ -3,204 +3,57 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
-using namespace openocean;
 using namespace openocean::plugin;
 
 namespace {
-
-constexpr const char* kMockManifestJson = R"json(
-{
-  "plugin_id": "openocean.mock.sonar",
-  "name": "OpenOcean Mock Sonar Nodes",
-  "version": "0.1.0",
-  "abi_version": "1",
-  "runtime_requirements": [
-    { "name": "openocean_core", "version_constraint": ">=0.1.0" }
-  ],
-  "nodes": [
-    {
-      "id": "RayPropagationMock",
-      "display_name": "Ray Propagation Mock",
-      "domain_role": "Propagation",
-      "input_schemas": ["SourceState", "EnvironmentState"],
-      "output_schemas": ["PropagationProduct"],
-      "provided_capabilities": ["arrivals", "impulse_response"],
-      "required_capabilities": [],
-      "input_modes": ["memory", "offline_file"],
-      "streaming_modes": ["none"],
-      "physical_assumption": {
-        "dimension": "2D",
-        "domain": "time",
-        "coherence": "coherent",
-        "geometry": "range_depth",
-        "boundary_model": "flat_surface",
-        "min_frequency_hz": 100.0,
-        "max_frequency_hz": 5000.0,
-        "max_range_m": 50000.0
-      }
-    },
-    {
-      "id": "Beamformer",
-      "display_name": "Beamformer",
-      "domain_role": "Processing",
-      "input_schemas": ["ArrayTimeSeries"],
-      "output_schemas": ["ProcessingResult"],
-      "provided_capabilities": ["doa_estimate"],
-      "required_capabilities": ["array_timeseries"],
-      "input_modes": ["memory"],
-      "streaming_modes": ["input"]
-    }
+constexpr const char* kManifest = R"json({
+  "plugin_id":"example.compute", "name":"Example Compute", "version":"1.0.0",
+  "abi_version":"openocean.process.abi.v1",
+  "runtime_requirements":[{"name":"openocean.runtime","version_constraint":">=0.20"}],
+  "nodes":[
+    {"id":"Example.Compute","display_name":"Compute","input_schemas":["example.request.v1"],
+     "output_schemas":["example.result.v1"],"input_modes":["memory"],"streaming_modes":["none"]},
+    {"id":"Example.Adapter","display_name":"Adapter","input_schemas":["example.result.v1"],
+     "output_schemas":["openocean.artifact.v1"],"input_modes":["memory"],"streaming_modes":["none"]}
   ]
-}
-)json";
+})json";
 
-constexpr const char* kMockManifestYaml = R"yaml(
-plugin_id: "openocean.mock.sonar"
-name: "OpenOcean Mock Sonar Nodes"
-version: "0.1.0"
-abi_version: "1"
-runtime_requirements:
-  - name: "openocean_core"
-    version_constraint: ">=0.1.0"
-nodes:
-  - id: "RayPropagationMock"
-    display_name: "Ray Propagation Mock"
-    domain_role: "Propagation"
-    input_schemas: ["SourceState", "EnvironmentState"]
-    output_schemas: ["PropagationProduct"]
-    provided_capabilities: ["arrivals", "impulse_response"]
-    required_capabilities: []
-    input_modes: ["memory", "offline_file"]
-    streaming_modes: ["none"]
-    physical_assumption:
-      dimension: "2D"
-      domain: "time"
-      coherence: "coherent"
-      geometry: "range_depth"
-      boundary_model: "flat_surface"
-      min_frequency_hz: 100.0
-      max_frequency_hz: 5000.0
-      max_range_m: 50000.0
-  - id: "Beamformer"
-    display_name: "Beamformer"
-    domain_role: "Processing"
-    input_schemas: ["ArrayTimeSeries"]
-    output_schemas: ["ProcessingResult"]
-    provided_capabilities: ["doa_estimate"]
-    required_capabilities: ["array_timeseries"]
-    input_modes: ["memory"]
-    streaming_modes: ["input"]
-)yaml";
-
-PluginManifest mock_manifest() {
-    return PluginManifest::from_json(kMockManifestJson);
-}
-
+PluginManifest manifest() { return PluginManifest::from_json(kManifest); }
 }  // namespace
 
-TEST_CASE("PluginManifest: parses sonar mock manifest with M01 capability enum", "[unit][plugin]") {
-    auto manifest = mock_manifest();
-
-    REQUIRE(manifest.plugin_id == "openocean.mock.sonar");
-    REQUIRE(manifest.nodes.size() == 2);
-
-    auto* propagation = manifest.find_node("RayPropagationMock");
-    REQUIRE(propagation != nullptr);
-    REQUIRE(propagation->domain_role == core::DomainRole::kPropagation);
-    REQUIRE(propagation->provides(core::Capability::kArrivals));
-    REQUIRE(propagation->provides(core::Capability::kImpulseResponse));
-    REQUIRE(propagation->input_modes.size() == 2);
+TEST_CASE("PluginManifest parses domain-neutral node contracts", "[unit][plugin]") {
+    const auto parsed = manifest();
+    REQUIRE(parsed.plugin_id == "example.compute");
+    REQUIRE(parsed.nodes.size() == 2);
+    REQUIRE(parsed.find_node("Example.Compute") != nullptr);
+    REQUIRE(parsed.find_node("Example.Compute")->output_schemas ==
+            std::vector<std::string>{"example.result.v1"});
 }
 
-TEST_CASE("PluginManifest: JSON round-trip preserves declaration semantics", "[unit][plugin]") {
-    auto manifest = mock_manifest();
-    auto parsed = PluginManifest::from_json(manifest.to_json());
-
-    REQUIRE(parsed == manifest);
-}
-
-TEST_CASE("PluginManifest: YAML round-trip is backed by yaml-cpp", "[unit][plugin][yaml]") {
-    auto manifest = PluginManifest::from_yaml(kMockManifestYaml);
-    REQUIRE(manifest == mock_manifest());
-
-    const auto yaml = manifest.to_yaml();
+TEST_CASE("PluginManifest JSON and YAML round-trip", "[unit][plugin][yaml]") {
+    const auto original = manifest();
+    REQUIRE(PluginManifest::from_json(original.to_json()) == original);
+    const auto yaml = original.to_yaml();
     REQUIRE_FALSE(yaml.empty());
-    REQUIRE(yaml.find("\"1\"") != std::string::npos);
+    REQUIRE(PluginManifest::from_yaml(yaml) == original);
+}
 
-    auto reparsed = PluginManifest::from_yaml(yaml);
-    REQUIRE(reparsed == manifest);
-
+TEST_CASE("PluginManifest validator checks identity and unique node ids", "[unit][plugin]") {
     PluginManifestValidator validator;
-    REQUIRE(validator.validate(reparsed).ok());
+    REQUIRE(validator.validate(manifest()).ok());
+    auto invalid = manifest();
+    invalid.nodes.push_back(invalid.nodes.front());
+    REQUIRE_FALSE(validator.validate(invalid).ok());
+    REQUIRE(PluginManifest::from_yaml("plugin_id: [").plugin_id.empty());
 }
 
-TEST_CASE("PluginManifest: invalid YAML returns an empty manifest defensively",
-          "[unit][plugin][yaml][defensive]") {
-    auto manifest = PluginManifest::from_yaml("plugin_id: [");
-
-    REQUIRE(manifest.plugin_id.empty());
-    REQUIRE(manifest.nodes.empty());
-}
-
-TEST_CASE("PluginManifest: nlohmann ADL conversion preserves declaration semantics", "[unit][plugin]") {
-    auto manifest = mock_manifest();
-    nlohmann::json json = manifest;
-    auto parsed = json.get<PluginManifest>();
-
-    REQUIRE(parsed == manifest);
-}
-
-TEST_CASE("PluginManifestValidator: accepts complete mock manifest", "[unit][plugin]") {
-    PluginManifestValidator validator;
-    auto result = validator.validate(mock_manifest());
-
-    REQUIRE(result.ok());
-    REQUIRE(result.diagnostics.empty());
-}
-
-TEST_CASE("PluginManifestValidator: reports missing physical assumptions for propagation nodes", "[unit][plugin]") {
-    auto manifest = mock_manifest();
-    manifest.nodes[0].physical_assumption = {};
-
-    PluginManifestValidator validator;
-    auto result = validator.validate(manifest);
-
-    REQUIRE_FALSE(result.ok());
-    REQUIRE(result.diagnostics.size() == 1);
-    REQUIRE(result.diagnostics[0].field_path == "nodes[0].physical_assumption");
-}
-
-TEST_CASE("PluginManifestValidator: reports unknown capability", "[unit][plugin]") {
-    auto manifest = PluginManifest::from_json(R"({
-      "plugin_id": "openocean.bad",
-      "name": "Bad",
-      "version": "0.1.0",
-      "abi_version": "1",
-      "nodes": [
-        {
-          "id": "BadNode",
-          "domain_role": "Propagation",
-          "provided_capabilities": ["telepathy"],
-          "physical_assumption": { "dimension": "2D" }
-        }
-      ]
-    })");
-
-    PluginManifestValidator validator;
-    auto result = validator.validate(manifest);
-
-    REQUIRE_FALSE(result.ok());
-    REQUIRE(result.diagnostics[0].field_path == "nodes[0].provided_capabilities");
-}
-
-TEST_CASE("PluginManifestRegistry: registers manifests and finds nodes", "[unit][plugin]") {
+TEST_CASE("PluginManifest registry distinguishes versions", "[unit][plugin]") {
     PluginManifestRegistry registry;
-    REQUIRE(registry.register_manifest(mock_manifest()).ok());
-
-    REQUIRE(registry.size() == 1);
-    REQUIRE(registry.find_manifest("openocean.mock.sonar") != nullptr);
-    REQUIRE(registry.find_node("Beamformer") != nullptr);
-
-    auto duplicate = registry.register_manifest(mock_manifest());
-    REQUIRE_FALSE(duplicate.ok());
+    REQUIRE(registry.register_manifest(manifest()).ok());
+    auto second = manifest();
+    second.version = "1.1.0";
+    REQUIRE(registry.register_manifest(std::move(second)).ok());
+    REQUIRE(registry.size() == 2);
+    REQUIRE(registry.find_latest_manifest("example.compute")->version == "1.1.0");
+    REQUIRE_FALSE(registry.register_manifest(manifest()).ok());
 }

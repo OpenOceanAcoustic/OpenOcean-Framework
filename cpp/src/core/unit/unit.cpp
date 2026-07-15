@@ -136,21 +136,21 @@ const UnitRegistry& UnitRegistry::si() noexcept {
     return si_reg;
 }
 
-const UnitRegistry& UnitRegistry::acoustics() noexcept {
-    static UnitRegistry ac;
+const UnitRegistry& UnitRegistry::common() noexcept {
+    static UnitRegistry common;
     static bool init = false;
     if (!init) {
-        ac.register_unit("m/s", Unit::meters_per_second());
-        ac.register_unit("Hz", Unit::hertz()); ac.register_unit("kHz", Unit::kilohertz());
-        ac.register_unit("Pa", Unit::pascals()); ac.register_unit("uPa", Unit::micropascals());
-        ac.register_unit("dB", Unit::decibels()); ac.register_unit("deg", Unit::degrees());
-        ac.register_unit("m/s^2", Unit::meters_per_second_squared());
-        ac.register_unit("kg/m^3", Unit::kg_per_cubic_meter());
-        ac.register_unit("W/m^2", Unit::watts_per_square_meter());
-        ac.register_unit("Np/m", Unit::nepers_per_meter());
+        common.register_unit("m/s", Unit::meters_per_second());
+        common.register_unit("Hz", Unit::hertz()); common.register_unit("kHz", Unit::kilohertz());
+        common.register_unit("Pa", Unit::pascals()); common.register_unit("uPa", Unit::micropascals());
+        common.register_unit("dB", Unit::decibels()); common.register_unit("deg", Unit::degrees());
+        common.register_unit("m/s^2", Unit::meters_per_second_squared());
+        common.register_unit("kg/m^3", Unit::kg_per_cubic_meter());
+        common.register_unit("W/m^2", Unit::watts_per_square_meter());
+        common.register_unit("Np/m", Unit::nepers_per_meter());
         init = true;
     }
-    return ac;
+    return common;
 }
 
 }} // namespace

@@ -592,7 +592,7 @@ TEST_CASE("Value control field socket drives plugin payload field through declar
 
     auto e = edge("e_freq_consumer", "freq", "value", "consumer", "in");
     contracts::FieldBinding binding;
-    binding.target_field = "bellhop_payload.freq";
+    binding.target_field = "nested_payload.frequency";
     binding.source = contracts::BindingSource::upstream_field("freq", "value");
     e.field_bindings.push_back(std::move(binding));
 
@@ -602,7 +602,6 @@ TEST_CASE("Value control field socket drives plugin payload field through declar
     compiler::GraphCompiler compiler(nodes::builtin_type_registry());
     compiler::CompileOptions compile_options;
     compile_options.require_registered_pin_types = false;
-    compile_options.enforce_domain_order = false;
     compile_options.require_external_input_adapters = false;
     compile_options.enforce_streaming_contracts = false;
     auto compiled = compiler.compile(graph, compile_options);
@@ -634,15 +633,15 @@ TEST_CASE("Value control field socket drives plugin payload field through declar
     const auto result = executor.execute(*compiled.plan, context);
     INFO(diagnostics_text(context.diagnostic_sink().collect_all()));
     REQUIRE(result.all_succeeded);
-    REQUIRE(consumer_input["bellhop_payload"]["freq"].get<double>() == Catch::Approx(75.0));
+    REQUIRE(consumer_input["nested_payload"]["frequency"].get<double>() == Catch::Approx(75.0));
 }
 
 TEST_CASE("ParameterMerge merges objects and rejects duplicate keys by default", "[unit][nodes]") {
     auto plan = compile_or_fail(parameter_merge_graph());
 
     nodes::BuiltinRuntimeOptions options;
-    options.constant_payloads["left"] = bytes(R"({"source_depth_m":120.0})");
-    options.constant_payloads["right"] = bytes(R"({"receiver_depth_m":80.0})");
+    options.constant_payloads["left"] = bytes(R"({"left_value":120.0})");
+    options.constant_payloads["right"] = bytes(R"({"right_value":80.0})");
 
     runtime::RunContext success_context("run_parameter_merge", "parameter merge");
     auto result = execute_or_collect(plan, options, success_context);
@@ -654,10 +653,10 @@ TEST_CASE("ParameterMerge merges objects and rejects duplicate keys by default",
                                                   "BuiltinParameters",
                                                   "builtin.parameters");
     const auto merged = nlohmann::json::parse(text(payload));
-    REQUIRE(merged["source_depth_m"].get<double>() == Catch::Approx(120.0));
-    REQUIRE(merged["receiver_depth_m"].get<double>() == Catch::Approx(80.0));
+    REQUIRE(merged["left_value"].get<double>() == Catch::Approx(120.0));
+    REQUIRE(merged["right_value"].get<double>() == Catch::Approx(80.0));
 
-    options.constant_payloads["right"] = bytes(R"({"source_depth_m":140.0})");
+    options.constant_payloads["right"] = bytes(R"({"left_value":140.0})");
     runtime::RunContext failure_context("run_parameter_merge_duplicate", "parameter merge duplicate");
     result = execute_or_collect(plan, options, failure_context);
     const auto diagnostics = failure_context.diagnostic_sink().collect_all();

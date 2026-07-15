@@ -3,7 +3,6 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
-import os
 from pathlib import Path
 
 import pytest
@@ -45,24 +44,6 @@ def client(service_config: ServiceConfig) -> TestClient:
 
 
 @pytest.fixture
-def built_tools(repo_root: Path) -> dict[str, Path]:
-    tools = {
-        "builder": repo_root / "bin" / "gcc-debug" / "builder" / "openocean_plugin_builder.exe",
-        "app_host": repo_root / "bin" / "gcc-debug" / "core" / "openocean_app_host.exe",
-        "bellhop_worker": Path(
-            os.getenv(
-                "OPENOCEAN_BELLHOP_WORKER",
-                "E:/phD_sysu/Framework/OpenOcean-Bellhop/bin/OpenOceanBellhopWorker.exe",
-            )
-        ),
-    }
-    missing = [str(path) for path in tools.values() if not path.is_file()]
-    if missing:
-        pytest.skip("OpenOcean C++ tools are not built: " + ", ".join(missing))
-    return tools
-
-
-@pytest.fixture
 def core_chain_tools(repo_root: Path) -> dict[str, Path]:
     tools = {
         "builder": repo_root / "bin" / "gcc-debug" / "builder" / "openocean_plugin_builder.exe",
@@ -73,29 +54,6 @@ def core_chain_tools(repo_root: Path) -> dict[str, Path]:
     if missing:
         pytest.skip("OpenOcean CoreChain tools are not built: " + ", ".join(missing))
     return tools
-
-
-@pytest.fixture
-def bellhop_apkg(tmp_path: Path, built_tools: dict[str, Path]) -> Path:
-    apkg = tmp_path / "bellhop.apkg"
-    fixture_environment = os.environ.copy()
-    fixture_environment["OPENOCEAN_ENABLE_TEST_FIXTURES"] = "1"
-    subprocess.run(
-        [
-            str(built_tools["builder"]),
-            "test-bellhop-fixture",
-            "--output",
-            str(apkg),
-            "--worker",
-            str(built_tools["bellhop_worker"]),
-        ],
-        check=True,
-        capture_output=True,
-        env=fixture_environment,
-    )
-    assert apkg.is_dir()
-    yield apkg
-    shutil.rmtree(apkg, ignore_errors=True)
 
 
 @pytest.fixture

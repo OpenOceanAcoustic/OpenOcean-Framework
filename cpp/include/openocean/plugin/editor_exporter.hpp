@@ -20,6 +20,28 @@ enum class EditorFieldImportance {
 };
 
 [[nodiscard]] std::string_view to_string(EditorFieldImportance importance) noexcept;
+[[nodiscard]] EditorFieldImportance editor_field_importance_from_string(
+    std::string_view text) noexcept;
+
+enum class EditorGroupExpansion {
+    kAuto = 0,
+    kExpanded,
+    kCollapsed,
+};
+
+[[nodiscard]] std::string_view to_string(EditorGroupExpansion expansion) noexcept;
+[[nodiscard]] EditorGroupExpansion editor_group_expansion_from_string(
+    std::string_view text) noexcept;
+
+struct EditorFieldGroupSpec {
+    std::string path;
+    std::string parent_path;
+    std::string display_name;
+    std::size_t display_order = 0;
+    EditorFieldImportance importance = EditorFieldImportance::kNormal;
+    EditorGroupExpansion expansion = EditorGroupExpansion::kAuto;
+    std::string description;
+};
 
 struct EditorFieldSpec {
     std::string id;
@@ -36,6 +58,7 @@ struct EditorFieldSpec {
     std::string description;
     std::size_t display_order = 0;
     std::string group;
+    std::string parent_path;
     std::string visibility = "normal";
     EditorFieldImportance importance = EditorFieldImportance::kNormal;
     std::string widget;
@@ -47,20 +70,17 @@ struct EditorPayloadSpec {
     std::string schema_version;
     std::string description;
     std::vector<EditorFieldSpec> fields;
+    std::vector<EditorFieldGroupSpec> groups;
 };
 
 struct EditorNodeSpec {
     std::string id;
     std::string display_name;
-    core::DomainRole domain_role = core::DomainRole::kControl;
     std::vector<std::string> parameter_schema_ids;
     std::vector<std::string> input_schema_ids;
     std::vector<std::string> output_schema_ids;
-    core::Capability provided_capabilities = core::Capability::kNone;
-    core::Capability required_capabilities = core::Capability::kNone;
     std::vector<InputMode> input_modes{InputMode::kMemory};
     std::vector<StreamingMode> streaming_modes{StreamingMode::kNone};
-    PhysicalAssumption physical_assumption;
 };
 
 struct EditorPluginSpec {

@@ -10,7 +10,6 @@ namespace openocean {
 // Root namespace owns cross-cutting public primitives such as Status, Result,
 // and Version. Domain modules live in named child namespaces below.
 
-namespace acoustics {}
 namespace cache {}
 namespace concurrency {}
 namespace core {}
@@ -23,7 +22,6 @@ namespace process {}
 namespace resource {}
 namespace runtime {}
 namespace schema {}
-namespace signal {}
 
 // Planned contract namespaces for M03-M05. They are declared early so reviews
 // can discuss ownership and header placement before implementation lands.

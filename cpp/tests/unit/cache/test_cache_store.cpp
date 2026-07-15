@@ -83,7 +83,7 @@ TEST_CASE("FileCacheStore: Put 和 Get 往返", "[cache]") {
     TempCacheRoot temp;
     FileCacheStore store(temp.path.string());
 
-    auto key = make_key("bellhop", "1.2.3");
+    auto key = make_key("compute", "1.2.3");
     CacheEntry in;
     set_data(in, {0xDE, 0xAD, 0xBE, 0xEF});
     in.content_type = "application/vnd.openocean.cache+json";

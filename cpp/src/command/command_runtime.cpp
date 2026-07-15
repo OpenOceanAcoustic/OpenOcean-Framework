@@ -48,7 +48,6 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     plugin::NodeManifest manifest;
     manifest.id = owned(kCommandExternalNodeId);
     manifest.display_name = "External Command";
-    manifest.domain_role = core::DomainRole::kControl;
     manifest.parameter_schemas = {owned(kCommandSpecSchemaId)};
     manifest.input_schemas = {owned(kCommandJsonSchemaId)};
     manifest.output_schemas = {owned(kCommandJsonSchemaId),
@@ -75,7 +74,6 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     type.id = owned(kCommandJsonTypeId);
     type.schema_id = owned(kCommandJsonSchemaId);
     type.contract_version = 1;
-    type.role = core::DomainRole::kControl;
     return type;
 }
 
@@ -84,7 +82,6 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     type.id = owned(kCommandArtifactTypeId);
     type.schema_id = owned(kCommandArtifactSchemaId);
     type.contract_version = 1;
-    type.role = core::DomainRole::kControl;
     return type;
 }
 
@@ -435,7 +432,6 @@ void emit_command_diagnostic(runtime::RunContext& context,
     descriptor.artifact.artifact_id = node.node_id + "." + output.pin_id;
     descriptor.artifact.schema_id = output.schema_id;
     descriptor.artifact.schema_version = std::to_string(output.contract_version);
-    descriptor.artifact.role = contracts::SonarRole::kProcessing;
     descriptor.artifact.media_type = spec.output_artifact_media_type;
     descriptor.artifact.artifact_uri =
         "artifact://command/" + node.node_id + "/" + output.pin_id;

@@ -76,7 +76,7 @@
           "source": {
             "type": "upstream_field",
             "node_id": "producer",
-            "field_path": "receiver.channels",
+            "field_path": "input.channels",
             "value": "",
             "parameter_name": ""
           },
@@ -100,7 +100,7 @@
           "source": {
             "type": "upstream_field",
             "node_id": "producer",
-            "field_path": "receiver.missing_threshold",
+            "field_path": "input.missing_threshold",
             "value": "",
             "parameter_name": ""
           },

@@ -1,0 +1,38 @@
+{
+  "plugin_id": "openocean.mock.pipeline",
+  "name": "OpenOcean Generic Pipeline Example",
+  "version": "1.0.0",
+  "abi_version": "1",
+  "runtime_requirements": [
+    {
+      "name": "openocean_core",
+      "version_constraint": ">=0.1.0"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "InputSource",
+      "display_name": "Input Source",
+      "input_schemas": [],
+      "output_schemas": ["InputState"],
+      "input_modes": ["memory", "offline_file"],
+      "streaming_modes": ["none"]
+    },
+    {
+      "id": "DataProcessor",
+      "display_name": "Data Processor",
+      "input_schemas": ["InputState"],
+      "output_schemas": ["ProcessedResult"],
+      "input_modes": ["memory"],
+      "streaming_modes": ["none"]
+    },
+    {
+      "id": "ResultWriter",
+      "display_name": "Result Writer",
+      "input_schemas": ["ProcessedResult"],
+      "output_schemas": [],
+      "input_modes": ["memory"],
+      "streaming_modes": ["none"]
+    }
+  ]
+}

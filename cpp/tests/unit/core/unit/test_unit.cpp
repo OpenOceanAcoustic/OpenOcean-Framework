@@ -26,8 +26,8 @@ TEST_CASE("Unit: 序列化 round-trip", "[core][unit]") {
         REQUIRE(Unit::from_string(u.to_string()) == u);
 }
 TEST_CASE("UnitRegistry: 声学单例查询", "[core][unit]") {
-    auto& ac = UnitRegistry::acoustics();
-    auto r = ac.from_string("kHz"); REQUIRE(r.ok()); REQUIRE(r.value() == Unit::kilohertz());
-    auto r2 = ac.from_string("unknown_xyz"); REQUIRE(!r2.ok());
+    auto& common = UnitRegistry::common();
+    auto r = common.from_string("kHz"); REQUIRE(r.ok()); REQUIRE(r.value() == Unit::kilohertz());
+    auto r2 = common.from_string("unknown_xyz"); REQUIRE(!r2.ok());
 }
 TEST_CASE("Unit: hash 一致性", "[core][unit]") { REQUIRE(Unit::meters().hash() == Unit::meters().hash()); }

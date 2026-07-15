@@ -1,7 +1,6 @@
 #pragma once
 
 #include "contract_validation.hpp"
-#include "sonar_role.hpp"
 #include "openocean/base/result.hpp"
 
 #include <cstdint>
@@ -16,7 +15,6 @@ struct ArtifactRef {
     std::string artifact_id;
     std::string schema_id;
     std::string schema_version;
-    SonarRole role = SonarRole::kUnknown;
     std::string media_type;
     std::string artifact_uri;
     std::string digest;

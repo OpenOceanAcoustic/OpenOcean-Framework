@@ -110,11 +110,10 @@ void append_nodes(std::ostringstream& out,
     append_header_cell(out, "Dataset Mapping");
     append_header_cell(out, "Cache Key");
     append_header_cell(out, "Message");
-    append_header_cell(out, "Roles");
     append_header_cell(out, "Attributes");
     out << "</tr></thead><tbody>\n";
     if (nodes.empty()) {
-        append_empty_row(out, "No node execution records.", 12);
+        append_empty_row(out, "No node execution records.", 11);
     }
     for (const auto& node : nodes) {
         out << "<tr>";
@@ -128,7 +127,6 @@ void append_nodes(std::ostringstream& out,
         append_cell(out, node.dataset_mapping_id);
         append_cell(out, node.cache_key);
         append_cell(out, node.message);
-        append_cell(out, join_strings(node.domain_roles));
         append_cell(out, join_map(node.attributes));
         out << "</tr>\n";
     }

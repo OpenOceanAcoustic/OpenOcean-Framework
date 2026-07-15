@@ -82,7 +82,6 @@ EditorPluginSpec arithmetic_plugin_spec() {
     EditorNodeSpec node;
     node.id = "Example.Arithmetic.Sum";
     node.display_name = "Sum";
-    node.domain_role = core::DomainRole::kControl;
     node.input_schema_ids = {"example.arithmetic.sum_request.v1",
                              "example.arithmetic.fixed_increment.v1"};
     node.output_schema_ids = {"example.arithmetic.sum_result.v1"};
@@ -178,7 +177,6 @@ TEST_CASE("EditorExporter: validates required plugin and node identifiers", "[un
     spec.abi_version.clear();
     spec.nodes[0].id.clear();
     spec.nodes[0].display_name.clear();
-    spec.nodes[0].domain_role = core::DomainRole::kCustom;
 
     auto result = validate_editor_plugin_spec(spec);
 
@@ -189,7 +187,6 @@ TEST_CASE("EditorExporter: validates required plugin and node identifiers", "[un
     REQUIRE(has_diagnostic_code(result, "OO-EDITOR-PLUGIN-004"));
     REQUIRE(has_diagnostic_code(result, "OO-EDITOR-NODE-002"));
     REQUIRE(has_diagnostic_code(result, "OO-EDITOR-NODE-004"));
-    REQUIRE(has_diagnostic_code(result, "OO-EDITOR-NODE-005"));
 }
 
 TEST_CASE("EditorExporter: validates payload and field declarations", "[unit][plugin][editor]") {
@@ -229,6 +226,27 @@ TEST_CASE("EditorExporter: validates duplicate fields and display order", "[unit
     auto relaxed_result = validate_editor_plugin_spec(spec, relaxed);
     REQUIRE_FALSE(has_diagnostic_code(relaxed_result, "OO-EDITOR-FIELD-004"));
     REQUIRE(has_diagnostic_code(relaxed_result, "OO-EDITOR-FIELD-002"));
+}
+
+TEST_CASE("EditorExporter: validates structural field groups", "[unit][plugin][editor][groups]") {
+    auto spec = arithmetic_plugin_spec();
+    EditorFieldGroupSpec first;
+    first.path = "environment";
+    first.parent_path = "missing";
+    first.display_name = "Environment";
+    first.display_order = 1;
+    EditorFieldGroupSpec duplicate = first;
+    duplicate.parent_path.clear();
+    duplicate.display_name = "Duplicate";
+    duplicate.display_order = 2;
+    spec.payloads[0].groups = {first, duplicate};
+    spec.payloads[0].fields[0].parent_path = "unknown";
+
+    const auto result = validate_editor_plugin_spec(spec);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(has_diagnostic_code(result, "OO-EDITOR-GROUP-002"));
+    REQUIRE(has_diagnostic_code(result, "OO-EDITOR-GROUP-003"));
+    REQUIRE(has_diagnostic_code(result, "OO-EDITOR-FIELD-006"));
 }
 
 TEST_CASE("EditorExporter: validates missing schema references", "[unit][plugin][editor]") {

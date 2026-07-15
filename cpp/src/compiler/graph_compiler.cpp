@@ -19,7 +19,6 @@ using blueprint::Node;
 using blueprint::Pin;
 using blueprint::PinKind;
 using blueprint::ControlNodeKind;
-using core::DomainRole;
 using ConnectionMap = std::unordered_map<std::string, PlanConnectionContract>;
 
 [[nodiscard]] bool is_error(const diagnostics::Diagnostic& diagnostic) noexcept {
@@ -46,35 +45,6 @@ using ConnectionMap = std::unordered_map<std::string, PlanConnectionContract>;
 
 [[nodiscard]] bool can_input_stream(std::string_view mode) noexcept {
     return mode == "input" || mode == "bidirectional";
-}
-
-[[nodiscard]] int role_rank(DomainRole role) noexcept {
-    switch (role) {
-        case DomainRole::kDataSource: return -100;
-        case DomainRole::kSource: return 0;
-        case DomainRole::kEnvironment: return 1;
-        case DomainRole::kPropagation: return 2;
-        case DomainRole::kNoise: return 3;
-        case DomainRole::kReverberation: return 4;
-        case DomainRole::kReceiver: return 5;
-        case DomainRole::kSynthesis: return 6;
-        case DomainRole::kProcessing: return 7;
-        case DomainRole::kDetection: return 8;
-        case DomainRole::kInversion: return 9;
-        case DomainRole::kVisualization: return 100;
-        case DomainRole::kDataSink: return 100;
-        case DomainRole::kControl: return 1000;
-        case DomainRole::kCustom: return 1000;
-    }
-    return 1000;
-}
-
-[[nodiscard]] bool is_domain_order_allowed(DomainRole source, DomainRole target) noexcept {
-    if (source == DomainRole::kDataSource) return true;
-    if (target == DomainRole::kDataSink || target == DomainRole::kVisualization) return true;
-    if (source == DomainRole::kControl || target == DomainRole::kControl) return true;
-    if (source == DomainRole::kCustom || target == DomainRole::kCustom) return false;
-    return role_rank(source) <= role_rank(target);
 }
 
 void append_diagnostics(CompileResult& result,
@@ -357,16 +327,6 @@ void validate_type_edges(const Graph& graph,
             continue;
         }
 
-        if (!options.enforce_domain_order) continue;
-        const auto* source_type = registry.find_type(from_pin->type_id);
-        const auto* target_type = registry.find_type(to_pin->type_id);
-        if (source_type == nullptr || target_type == nullptr) continue;
-        if (!is_domain_order_allowed(source_type->role, target_type->role)) {
-            result.add_error("OO-COMPILER-DOMAIN-001",
-                             "sonar equation role order is invalid for this connection",
-                             edge.to_node_id, edge.to_pin_id, "edges." + edge.id,
-                             "Connect Receiver to Synthesis and keep Detection/DT in downstream processing.");
-        }
     }
 }
 
@@ -781,7 +741,7 @@ CompileResult GraphCompiler::compile_graph(
 
     if (graph.nodes.empty()) {
         result.add_error("OO-COMPILER-GRAPH-001", "graph must contain at least one node",
-                         {}, {}, "nodes", "Add Source/Environment/Propagation nodes before compiling.");
+                         {}, {}, "nodes", "Add at least one executable node before compiling.");
         return result;
     }
 

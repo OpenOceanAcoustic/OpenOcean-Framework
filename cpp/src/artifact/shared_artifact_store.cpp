@@ -180,7 +180,6 @@ struct StoreState {
     descriptor.artifact.artifact_id = request.artifact_id;
     descriptor.artifact.schema_id = request.schema_id;
     descriptor.artifact.schema_version = request.schema_version;
-    descriptor.artifact.role = request.role;
     descriptor.artifact.media_type = request.media_type;
     descriptor.artifact.artifact_uri = std::string("shm://") + shared_name;
     descriptor.artifact.digest = std::string("pending:") + std::to_string(generation) + ":" +

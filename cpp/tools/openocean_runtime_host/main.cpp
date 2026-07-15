@@ -307,10 +307,10 @@ int run_sample(const RunSampleOptions& options) {
 
     openocean::app::RunOptions run_options;
     run_options.run_id = options.run_id.empty()
-        ? "oob-bellhop-sample-" + std::to_string(stamp)
+        ? "oob-plugin-sample-" + std::to_string(stamp)
         : options.run_id;
     run_options.workflow_name = options.workflow_name.empty()
-        ? "OOB Bellhop SDK E2E sample"
+        ? "OOB plugin SDK E2E sample"
         : options.workflow_name;
     run_options.cache_root = options.cache_root;
     run_options.snapshot_path = options.snapshot_path;

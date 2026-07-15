@@ -74,14 +74,14 @@ TEST_CASE("Error can carry graph context", "[status][error]") {
     e.code = ErrorCode::kPinTypeMismatch;
     e.message = "Pin type mismatch";
     e.module = "compiler";
-    e.node_id = "node-bellhop";
+    e.node_id = "node-compute";
     e.pin_id = "input-ssp";
-    e.field_path = "environment.sound_speed_profile";
-    e.suggestion = "Insert PressureFieldToTransferFunction node";
+    e.field_path = "request.settings.profile";
+    e.suggestion = "Insert TensorFieldToTransferFunction node";
 
     REQUIRE(e.code == ErrorCode::kPinTypeMismatch);
-    REQUIRE(e.node_id == "node-bellhop");
-    REQUIRE(e.field_path == "environment.sound_speed_profile");
+    REQUIRE(e.node_id == "node-compute");
+    REQUIRE(e.field_path == "request.settings.profile");
     REQUIRE(e.suggestion.find("TransferFunction") != std::string::npos);
 }
 

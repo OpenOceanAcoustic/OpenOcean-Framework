@@ -102,8 +102,8 @@ def main() -> int:
             "ok": True,
             "outputs": {
                 "output": {
-                    "schema_id": "PressureField",
-                    "type_id": "acoustics.pressure_field",
+                    "schema_id": "TensorField",
+                    "type_id": "example.tensor_field",
                     "contract_version": 1,
                     "encoding": "npy_file",
                     "path": "missing.npy",
@@ -140,8 +140,8 @@ def main() -> int:
             "ok": True,
             "outputs": {
                 "output": {
-                    "schema_id": "PressureField",
-                    "type_id": "acoustics.pressure_field",
+                    "schema_id": "TensorField",
+                    "type_id": "example.tensor_field",
                     "contract_version": 1,
                     "encoding": "npy_file",
                     "path": artifact_path,

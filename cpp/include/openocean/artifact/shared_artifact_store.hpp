@@ -32,7 +32,6 @@ struct SharedArtifactAllocationRequest {
     std::string artifact_id;
     std::string schema_id;
     std::string schema_version = "1";
-    contracts::SonarRole role = contracts::SonarRole::kCustom;
     std::string media_type = "application/octet-stream";
     std::string producer_plugin_id;
     std::string producer_plugin_version;

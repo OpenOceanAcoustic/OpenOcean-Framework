@@ -90,8 +90,8 @@ TEST_CASE("Logger: node_id 正确设置", "[logging]") {
     Logger logger;
     logger.add_sink(std::unique_ptr<LogSink>(sink_raw));
 
-    logger.info("node log", "node-bellhop");
-    REQUIRE(sink_raw->events[0].node_id == "node-bellhop");
+    logger.info("node log", "node-compute");
+    REQUIRE(sink_raw->events[0].node_id == "node-compute");
 }
 
 TEST_CASE("Logger: 级别过滤生效", "[logging]") {

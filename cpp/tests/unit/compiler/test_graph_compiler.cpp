@@ -18,7 +18,6 @@
 using namespace openocean;
 using namespace openocean::blueprint;
 using namespace openocean::compiler;
-using namespace openocean::core;
 using namespace openocean::types;
 
 namespace {
@@ -59,7 +58,7 @@ Node node(std::string id, std::string manifest_node_id) {
     n.id = std::move(id);
     n.manifest_node_id = std::move(manifest_node_id);
     n.display_name = n.manifest_node_id;
-    n.plugin_id = "openocean.mock.sonar";
+    n.plugin_id = "openocean.mock.pipeline";
     n.contract_version = 1;
     return n;
 }
@@ -80,166 +79,117 @@ Edge edge(std::string id,
     return e;
 }
 
-PinType pin_type(std::string id,
-                 std::string schema_id,
-                 DomainRole role,
-                 Capability provided = Capability::kNone,
-                 Capability required = Capability::kNone) {
+PinType pin_type(std::string id, std::string schema_id) {
     PinType type;
     type.id = std::move(id);
     type.schema_id = std::move(schema_id);
     type.contract_version = 1;
-    type.role = role;
-    type.provided_capabilities = provided;
-    type.required_capabilities = required;
-    type.coordinate_frame = "ENU";
+    type.coordinate_frame = "world";
     return type;
 }
 
-TypeRegistry sonar_type_registry() {
+TypeRegistry generic_type_registry() {
     TypeRegistry registry;
-    auto add = [&](PinType type) {
-        auto result = registry.register_type(std::move(type));
-        REQUIRE(result.ok());
+    auto add = [&](std::string id, std::string schema) {
+        REQUIRE(registry.register_type(pin_type(std::move(id), std::move(schema))).ok());
     };
-
-    add(pin_type("acoustics.SourceState", "SourceState", DomainRole::kSource));
-    add(pin_type("acoustics.EnvironmentState", "EnvironmentState", DomainRole::kEnvironment));
-
-    auto impulse = pin_type("acoustics.PropagationProduct.impulse_response",
-                            "PropagationProduct",
-                            DomainRole::kPropagation,
-                            Capability::kArrivals | Capability::kImpulseResponse |
-                                Capability::kCoherentPressure | Capability::kTransmissionLoss);
-    impulse.propagation_product = PropagationProductType::kImpulseResponse;
-    impulse.coherence = CoherenceMode::kCoherent;
-    add(std::move(impulse));
-
-    auto pressure = pin_type("acoustics.PropagationProduct.pressure_field",
-                             "PropagationProduct",
-                             DomainRole::kPropagation,
-                             Capability::kCoherentPressure | Capability::kParticleVelocity);
-    pressure.propagation_product = PropagationProductType::kPressureField;
-    pressure.coherence = CoherenceMode::kCoherent;
-    add(std::move(pressure));
-
-    auto synth_prop = pin_type("synthesis.PropagationProduct.requires_impulse_response",
-                               "PropagationProduct",
-                               DomainRole::kSynthesis,
-                               Capability::kNone,
-                               Capability::kImpulseResponse);
-    synth_prop.propagation_product = PropagationProductType::kImpulseResponse;
-    synth_prop.coherence = CoherenceMode::kCoherent;
-    add(std::move(synth_prop));
-
-    add(pin_type("acoustics.NoiseField.ambient", "NoiseField", DomainRole::kNoise,
-                 Capability::kNoiseField));
-    add(pin_type("synthesis.NoiseField.required", "NoiseField", DomainRole::kSynthesis,
-                 Capability::kNone, Capability::kNoiseField));
-    add(pin_type("acoustics.ReverberationField.boundary", "ReverberationField",
-                 DomainRole::kReverberation, Capability::kReverberationField));
-    add(pin_type("synthesis.ReverberationField.required", "ReverberationField",
-                 DomainRole::kSynthesis, Capability::kNone, Capability::kReverberationField));
-    add(pin_type("acoustics.ReceiverState", "ReceiverState", DomainRole::kReceiver));
-    add(pin_type("synthesis.ReceiverState.required", "ReceiverState", DomainRole::kSynthesis));
-
-    auto array = pin_type("signal.ArrayTimeSeries", "ArrayTimeSeries", DomainRole::kSynthesis,
-                          Capability::kArrayTimeSeries);
-    array.has_signal_domain = true;
-    array.signal_domain = SignalDomain::kTimeDomain;
-    array.sampling.sample_rate_hz = 48000.0;
-    add(std::move(array));
-
-    auto processing_array = pin_type("processing.ArrayTimeSeries.required", "ArrayTimeSeries",
-                                     DomainRole::kProcessing, Capability::kNone,
-                                     Capability::kArrayTimeSeries);
-    processing_array.has_signal_domain = true;
-    processing_array.signal_domain = SignalDomain::kTimeDomain;
-    processing_array.sampling.sample_rate_hz = 48000.0;
-    add(std::move(processing_array));
-
-    add(pin_type("signal.ProcessingResult.doa", "ProcessingResult", DomainRole::kProcessing,
-                 Capability::kDOAEstimate));
-    add(pin_type("sink.ProcessingResult.required", "ProcessingResult", DomainRole::kDataSink,
-                 Capability::kNone, Capability::kDOAEstimate));
-
-    add(pin_type("acoustics.ReceiverState.mislabeled_dt", "ReceiverState", DomainRole::kDetection));
+    add("pipeline.InputState", "InputState");
+    add("pipeline.ConfigState", "ConfigState");
+    add("pipeline.ComputeResult.primary", "ComputeResult");
+    add("pipeline.ComputeResult.alternate", "AlternateComputeResult");
+    add("pipeline.ComputeResult.required", "ComputeResult");
+    add("pipeline.AuxiliaryA", "AuxiliaryA");
+    add("pipeline.AuxiliaryA.required", "AuxiliaryA");
+    add("pipeline.AuxiliaryB", "AuxiliaryB");
+    add("pipeline.AuxiliaryB.required", "AuxiliaryB");
+    add("pipeline.RuntimeState", "RuntimeState");
+    add("pipeline.RuntimeState.required", "RuntimeState");
+    add("pipeline.StreamFrame", "StreamFrame");
+    add("pipeline.StreamFrame.required", "StreamFrame");
+    add("pipeline.ProcessedResult", "ProcessedResult");
+    add("pipeline.ProcessedResult.required", "ProcessedResult");
+    add("pipeline.RuntimeState.incompatible", "IncompatibleRuntimeState");
     return registry;
 }
 
-Graph full_sonar_graph() {
+Graph full_pipeline_graph() {
     Graph graph;
-    graph.id = "passive_sonar_minimal_chain";
-    graph.metadata.name = "Passive sonar minimal chain";
+    graph.id = "generic_pipeline";
+    graph.metadata.name = "Generic pipeline";
     graph.metadata.version = 1;
 
-    auto source = node("manual_source", "ManualSource");
+    auto source = node("input_source", "InputSource");
     source.adapter_id = "source_csv_adapter";
     source.dataset_mapping_id = "source_csv_mapping_v1";
     source.input_mode = "offline_file";
-    source.outputs.push_back(output_pin("source", "SourceState", "acoustics.SourceState"));
+    source.outputs.push_back(output_pin("output", "InputState", "pipeline.InputState"));
 
-    auto environment = node("static_environment", "StaticEnvironment");
-    environment.outputs.push_back(output_pin("environment", "EnvironmentState", "acoustics.EnvironmentState"));
+    auto config = node("config_source", "ConfigSource");
+    config.outputs.push_back(output_pin("output", "ConfigState", "pipeline.ConfigState"));
 
-    auto propagation = node("ray_propagation", "RayPropagationMock");
-    propagation.inputs.push_back(input_pin("source", "SourceState", "acoustics.SourceState"));
-    propagation.inputs.push_back(input_pin("environment", "EnvironmentState", "acoustics.EnvironmentState"));
-    propagation.outputs.push_back(output_pin("propagation_product", "PropagationProduct",
-                                             "acoustics.PropagationProduct.impulse_response"));
+    auto compute = node("compute", "DataCombiner");
+    compute.inputs.push_back(input_pin("input", "InputState", "pipeline.InputState"));
+    compute.inputs.push_back(input_pin("config", "ConfigState", "pipeline.ConfigState"));
+    compute.outputs.push_back(output_pin("result", "ComputeResult",
+                                         "pipeline.ComputeResult.primary"));
 
-    auto noise = node("ambient_noise", "AmbientNoiseMock");
-    noise.outputs.push_back(output_pin("noise_field", "NoiseField", "acoustics.NoiseField.ambient"));
+    auto auxiliary_a = node("auxiliary_a", "AuxiliaryASource");
+    auxiliary_a.outputs.push_back(output_pin("output", "AuxiliaryA", "pipeline.AuxiliaryA"));
 
-    auto reverberation = node("boundary_reverberation", "BoundaryReverberationMock");
-    reverberation.outputs.push_back(output_pin("reverberation_field", "ReverberationField",
-                                               "acoustics.ReverberationField.boundary"));
+    auto auxiliary_b = node("auxiliary_b", "AuxiliaryBSource");
+    auxiliary_b.outputs.push_back(output_pin("output", "AuxiliaryB",
+                                             "pipeline.AuxiliaryB"));
 
-    auto receiver = node("towed_array_receiver", "TowedArrayReceiver");
-    receiver.outputs.push_back(output_pin("receiver", "ReceiverState", "acoustics.ReceiverState"));
+    auto runtime_source = node("runtime_source", "RuntimeSource");
+    runtime_source.outputs.push_back(output_pin("output", "RuntimeState", "pipeline.RuntimeState"));
 
-    auto synthesis = node("time_domain_synthesizer", "TimeDomainImpulseSynthesizer");
-    synthesis.inputs.push_back(input_pin("propagation_product", "PropagationProduct",
-                                         "synthesis.PropagationProduct.requires_impulse_response"));
-    synthesis.inputs.push_back(input_pin("noise_field", "NoiseField", "synthesis.NoiseField.required"));
-    synthesis.inputs.push_back(input_pin("reverberation_field", "ReverberationField",
-                                         "synthesis.ReverberationField.required"));
-    synthesis.inputs.push_back(input_pin("receiver", "ReceiverState", "synthesis.ReceiverState.required"));
-    synthesis.outputs.push_back(output_pin("array_timeseries", "ArrayTimeSeries", "signal.ArrayTimeSeries"));
+    auto aggregate = node("aggregate", "DataAggregator");
+    aggregate.inputs.push_back(input_pin("result", "ComputeResult",
+                                         "pipeline.ComputeResult.required"));
+    aggregate.inputs.push_back(input_pin("auxiliary_a", "AuxiliaryA",
+                                         "pipeline.AuxiliaryA.required"));
+    aggregate.inputs.push_back(input_pin("auxiliary_b", "AuxiliaryB",
+                                         "pipeline.AuxiliaryB.required"));
+    aggregate.inputs.push_back(input_pin("runtime_state", "RuntimeState",
+                                         "pipeline.RuntimeState.required"));
+    aggregate.outputs.push_back(output_pin("output", "StreamFrame", "pipeline.StreamFrame"));
 
-    auto beamformer = node("beamformer", "Beamformer");
-    beamformer.inputs.push_back(input_pin("array_timeseries", "ArrayTimeSeries",
-                                          "processing.ArrayTimeSeries.required"));
-    beamformer.outputs.push_back(output_pin("doa_estimate", "ProcessingResult", "signal.ProcessingResult.doa"));
+    auto processor = node("processor", "ResultProcessor");
+    processor.inputs.push_back(input_pin("input", "StreamFrame",
+                                          "pipeline.StreamFrame.required"));
+    processor.outputs.push_back(output_pin("output", "ProcessedResult",
+                                            "pipeline.ProcessedResult"));
 
     auto writer = node("result_writer", "ResultWriter");
-    writer.inputs.push_back(input_pin("processing_result", "ProcessingResult", "sink.ProcessingResult.required"));
+    writer.inputs.push_back(input_pin("input", "ProcessedResult",
+                                      "pipeline.ProcessedResult.required"));
 
     REQUIRE(graph.add_node(std::move(source)));
-    REQUIRE(graph.add_node(std::move(environment)));
-    REQUIRE(graph.add_node(std::move(propagation)));
-    REQUIRE(graph.add_node(std::move(noise)));
-    REQUIRE(graph.add_node(std::move(reverberation)));
-    REQUIRE(graph.add_node(std::move(receiver)));
-    REQUIRE(graph.add_node(std::move(synthesis)));
-    REQUIRE(graph.add_node(std::move(beamformer)));
+    REQUIRE(graph.add_node(std::move(config)));
+    REQUIRE(graph.add_node(std::move(compute)));
+    REQUIRE(graph.add_node(std::move(auxiliary_a)));
+    REQUIRE(graph.add_node(std::move(auxiliary_b)));
+    REQUIRE(graph.add_node(std::move(runtime_source)));
+    REQUIRE(graph.add_node(std::move(aggregate)));
+    REQUIRE(graph.add_node(std::move(processor)));
     REQUIRE(graph.add_node(std::move(writer)));
 
-    REQUIRE(graph.add_edge(edge("e_source_to_prop", "manual_source", "source", "ray_propagation", "source")));
-    REQUIRE(graph.add_edge(edge("e_env_to_prop", "static_environment", "environment",
-                                "ray_propagation", "environment")));
-    REQUIRE(graph.add_edge(edge("e_prop_to_synth", "ray_propagation", "propagation_product",
-                                "time_domain_synthesizer", "propagation_product")));
-    REQUIRE(graph.add_edge(edge("e_noise_to_synth", "ambient_noise", "noise_field",
-                                "time_domain_synthesizer", "noise_field")));
-    REQUIRE(graph.add_edge(edge("e_reverb_to_synth", "boundary_reverberation", "reverberation_field",
-                                "time_domain_synthesizer", "reverberation_field")));
-    REQUIRE(graph.add_edge(edge("e_receiver_to_synth", "towed_array_receiver", "receiver",
-                                "time_domain_synthesizer", "receiver")));
-    REQUIRE(graph.add_edge(edge("e_synth_to_beamformer", "time_domain_synthesizer", "array_timeseries",
-                                "beamformer", "array_timeseries")));
-    REQUIRE(graph.add_edge(edge("e_beamformer_to_writer", "beamformer", "doa_estimate",
-                                "result_writer", "processing_result")));
+    REQUIRE(graph.add_edge(edge("e_input_to_compute", "input_source", "output",
+                                "compute", "input")));
+    REQUIRE(graph.add_edge(edge("e_config_to_compute", "config_source", "output",
+                                "compute", "config")));
+    REQUIRE(graph.add_edge(edge("e_compute_to_aggregate", "compute", "result",
+                                "aggregate", "result")));
+    REQUIRE(graph.add_edge(edge("e_aux_a_to_aggregate", "auxiliary_a", "output",
+                                "aggregate", "auxiliary_a")));
+    REQUIRE(graph.add_edge(edge("e_aux_b_to_aggregate", "auxiliary_b", "output",
+                                "aggregate", "auxiliary_b")));
+    REQUIRE(graph.add_edge(edge("e_runtime_to_aggregate", "runtime_source", "output",
+                                "aggregate", "runtime_state")));
+    REQUIRE(graph.add_edge(edge("e_aggregate_to_processor", "aggregate", "output",
+                                "processor", "input")));
+    REQUIRE(graph.add_edge(edge("e_processor_to_writer", "processor", "output",
+                                "result_writer", "input")));
     return graph;
 }
 
@@ -279,16 +229,16 @@ contracts::FieldSchema m13_field(std::string id,
     return field;
 }
 
-contracts::PayloadSchema pressure_grid_schema() {
-    return m13_schema("vendor.pe.pressure_grid.v1", {
-        m13_field("pressure_grid", contracts::PayloadValueType::kTensorFloat64),
+contracts::PayloadSchema tensor_grid_schema() {
+    return m13_schema("vendor.compute.tensor_grid.v1", {
+        m13_field("tensor_grid", contracts::PayloadValueType::kTensorFloat64),
         m13_field("sample_rate_hz", contracts::PayloadValueType::kFloat64, false),
     });
 }
 
 contracts::PayloadSchema detector_payload_schema() {
     return m13_schema("vendor.detector.input.v1", {
-        m13_field("pressure_samples", contracts::PayloadValueType::kTensorFloat64),
+        m13_field("tensor_samples", contracts::PayloadValueType::kTensorFloat64),
         m13_field("sample_rate_hz", contracts::PayloadValueType::kFloat64),
     });
 }
@@ -332,9 +282,9 @@ std::string read_text_file(const std::filesystem::path& path) {
 
 }  // namespace
 
-TEST_CASE("GraphCompiler: compiles the full passive-sonar contract chain", "[unit][compiler]") {
-    GraphCompiler compiler(sonar_type_registry());
-    const auto graph = full_sonar_graph();
+TEST_CASE("GraphCompiler: compiles a multi-stage generic data pipeline", "[unit][compiler]") {
+    GraphCompiler compiler(generic_type_registry());
+    const auto graph = full_pipeline_graph();
 
     auto result = compiler.compile(graph);
 
@@ -345,7 +295,7 @@ TEST_CASE("GraphCompiler: compiles the full passive-sonar contract chain", "[uni
     REQUIRE(plan.graph_id == graph.id);
     REQUIRE(plan.nodes.size() == 9);
     REQUIRE(plan.edges.size() == 8);
-    REQUIRE(plan.topological_order.front() == "manual_source");
+    REQUIRE(plan.topological_order.front() == "input_source");
     REQUIRE(plan.topological_order.back() == "result_writer");
     REQUIRE(plan.nodes.front().adapter_id == "source_csv_adapter");
     REQUIRE(plan.nodes.front().dataset_mapping_id == "source_csv_mapping_v1");
@@ -382,16 +332,16 @@ TEST_CASE("GraphCompiler: writes M13 direct payload connection into ExecutionPla
 TEST_CASE("GraphCompiler: writes M13 declarative field binding into ExecutionPlan",
           "[unit][compiler][m13]") {
     GraphCompiler compiler;
-    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+    const auto graph = m13_single_edge_graph("vendor.compute.tensor_grid.v1",
                                              "vendor.detector.input.v1");
-    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+    auto options = m13_options({tensor_grid_schema(), detector_payload_schema()});
 
     contracts::FieldBinding samples;
-    samples.target_field = "pressure_samples";
-    samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+    samples.target_field = "tensor_samples";
+    samples.source = contracts::BindingSource::upstream_field("producer", "tensor_grid");
     contracts::MappingOperation select_receiver;
     select_receiver.kind = contracts::MappingOperationKind::kSelect;
-    select_receiver.argument = "receiver_index=0";
+    select_receiver.argument = "sample_index=0";
     samples.mapping.operations.push_back(select_receiver);
 
     contracts::FieldBinding sample_rate;
@@ -414,7 +364,7 @@ TEST_CASE("GraphCompiler: writes M13 declarative field binding into ExecutionPla
     const auto& connection = result.plan->edges[0].connection;
     REQUIRE(connection.resolution == PlanConnectionResolution::kDeclarativeMapping);
     REQUIRE(connection.field_bindings.size() == 2);
-    REQUIRE(connection.field_bindings[0].target_field == "pressure_samples");
+    REQUIRE(connection.field_bindings[0].target_field == "tensor_samples");
 
     const auto round_trip = ExecutionPlan::from_json(result.plan->to_json());
     REQUIRE(round_trip == *result.plan);
@@ -423,16 +373,16 @@ TEST_CASE("GraphCompiler: writes M13 declarative field binding into ExecutionPla
 TEST_CASE("GraphCompiler: writes M16 edge field bindings into ExecutionPlan",
           "[unit][compiler][m16]") {
     GraphCompiler compiler;
-    auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+    auto graph = m13_single_edge_graph("vendor.compute.tensor_grid.v1",
                                        "vendor.detector.input.v1");
-    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+    auto options = m13_options({tensor_grid_schema(), detector_payload_schema()});
 
     contracts::FieldBinding samples;
-    samples.target_field = "pressure_samples";
-    samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+    samples.target_field = "tensor_samples";
+    samples.source = contracts::BindingSource::upstream_field("producer", "tensor_grid");
     samples.mapping.operations.push_back(contracts::MappingOperation{
         .kind = contracts::MappingOperationKind::kSelect,
-        .argument = "receiver_index=0",
+        .argument = "sample_index=0",
     });
 
     contracts::FieldBinding sample_rate;
@@ -450,20 +400,20 @@ TEST_CASE("GraphCompiler: writes M16 edge field bindings into ExecutionPlan",
     const auto& connection = result.plan->edges[0].connection;
     REQUIRE(connection.resolution == PlanConnectionResolution::kDeclarativeMapping);
     REQUIRE(connection.field_bindings.size() == 2);
-    REQUIRE(connection.field_bindings[0].target_field == "pressure_samples");
+    REQUIRE(connection.field_bindings[0].target_field == "tensor_samples");
     REQUIRE(connection.field_bindings[1].source.type == contracts::BindingSourceType::kFixedValue);
 }
 
 TEST_CASE("GraphCompiler: rejects M16 mapping declared on edge and CompileOptions",
           "[unit][compiler][m16][defensive]") {
     GraphCompiler compiler;
-    auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+    auto graph = m13_single_edge_graph("vendor.compute.tensor_grid.v1",
                                        "vendor.detector.input.v1");
-    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+    auto options = m13_options({tensor_grid_schema(), detector_payload_schema()});
 
     contracts::FieldBinding samples;
-    samples.target_field = "pressure_samples";
-    samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+    samples.target_field = "tensor_samples";
+    samples.source = contracts::BindingSource::upstream_field("producer", "tensor_grid");
     graph.edges[0].field_bindings.push_back(samples);
 
     CompileFieldBindingSpec spec;
@@ -489,13 +439,13 @@ TEST_CASE("GraphCompiler: rejects deferred M16 mapping operations from edge bind
 
     for (const auto kind : deferred) {
         GraphCompiler compiler;
-        auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+        auto graph = m13_single_edge_graph("vendor.compute.tensor_grid.v1",
                                            "vendor.detector.input.v1");
-        auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+        auto options = m13_options({tensor_grid_schema(), detector_payload_schema()});
 
         contracts::FieldBinding samples;
-        samples.target_field = "pressure_samples";
-        samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+        samples.target_field = "tensor_samples";
+        samples.source = contracts::BindingSource::upstream_field("producer", "tensor_grid");
         samples.mapping.operations.push_back(contracts::MappingOperation{
             .kind = kind,
             .argument = "deferred",
@@ -516,15 +466,15 @@ TEST_CASE("GraphCompiler: rejects deferred M16 mapping operations from edge bind
 TEST_CASE("GraphCompiler: writes M13 adapter choice into ExecutionPlan",
           "[unit][compiler][m13]") {
     GraphCompiler compiler;
-    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+    const auto graph = m13_single_edge_graph("vendor.compute.tensor_grid.v1",
                                              "vendor.detector.input.v1");
-    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+    auto options = m13_options({tensor_grid_schema(), detector_payload_schema()});
     options.lossy_adapter_confirmed = true;
 
     contracts::AdapterManifest adapter;
-    adapter.adapter_id = "community.pressure_grid_to_samples";
+    adapter.adapter_id = "community.tensor_grid_to_samples";
     adapter.version = "1.1.0";
-    adapter.input_schema_id = "vendor.pe.pressure_grid.v1";
+    adapter.input_schema_id = "vendor.compute.tensor_grid.v1";
     adapter.output_schema_id = "vendor.detector.input.v1";
     adapter.lossy = true;
     adapter.requires_confirmation = true;
@@ -535,10 +485,10 @@ TEST_CASE("GraphCompiler: writes M13 adapter choice into ExecutionPlan",
     REQUIRE(result.ok());
     REQUIRE(result.connections.size() == 1);
     REQUIRE(result.connections[0].resolution == PlanConnectionResolution::kAdapter);
-    REQUIRE(result.connections[0].adapter_id == "community.pressure_grid_to_samples");
+    REQUIRE(result.connections[0].adapter_id == "community.tensor_grid_to_samples");
     const auto& connection = result.plan->edges[0].connection;
     REQUIRE(connection.resolution == PlanConnectionResolution::kAdapter);
-    REQUIRE(connection.adapter_id == "community.pressure_grid_to_samples");
+    REQUIRE(connection.adapter_id == "community.tensor_grid_to_samples");
     REQUIRE(connection.adapter_version == "1.1.0");
     REQUIRE(connection.adapter_lossy);
     REQUIRE(connection.adapter_requires_confirmation);
@@ -550,14 +500,14 @@ TEST_CASE("GraphCompiler: writes M13 adapter choice into ExecutionPlan",
 TEST_CASE("GraphCompiler: rejects M13 lossy adapter without explicit confirmation",
           "[unit][compiler][m13][defensive]") {
     GraphCompiler compiler;
-    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+    const auto graph = m13_single_edge_graph("vendor.compute.tensor_grid.v1",
                                              "vendor.detector.input.v1");
-    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+    auto options = m13_options({tensor_grid_schema(), detector_payload_schema()});
 
     contracts::AdapterManifest adapter;
-    adapter.adapter_id = "community.lossy.pressure_grid_to_samples";
+    adapter.adapter_id = "community.lossy.tensor_grid_to_samples";
     adapter.version = "1.0.0";
-    adapter.input_schema_id = "vendor.pe.pressure_grid.v1";
+    adapter.input_schema_id = "vendor.compute.tensor_grid.v1";
     adapter.output_schema_id = "vendor.detector.input.v1";
     adapter.lossy = true;
     adapter.requires_confirmation = true;
@@ -575,9 +525,9 @@ TEST_CASE("GraphCompiler: rejects M13 lossy adapter without explicit confirmatio
 TEST_CASE("GraphCompiler: rejects M13 cross-schema edge without binding or adapter",
           "[unit][compiler][m13][defensive]") {
     GraphCompiler compiler;
-    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+    const auto graph = m13_single_edge_graph("vendor.compute.tensor_grid.v1",
                                              "vendor.detector.input.v1");
-    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+    auto options = m13_options({tensor_grid_schema(), detector_payload_schema()});
 
     auto result = compiler.compile(graph, options);
 
@@ -591,7 +541,7 @@ TEST_CASE("GraphCompiler: rejects M13 cross-schema edge without binding or adapt
 TEST_CASE("GraphCompiler: rejects M13 edge with unregistered payload schema",
           "[unit][compiler][m13][defensive]") {
     GraphCompiler compiler;
-    const auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+    const auto graph = m13_single_edge_graph("vendor.compute.tensor_grid.v1",
                                              "vendor.detector.input.v1");
     auto options = m13_options({detector_payload_schema()});
 
@@ -604,9 +554,9 @@ TEST_CASE("GraphCompiler: rejects M13 edge with unregistered payload schema",
 
 TEST_CASE("GraphCompiler: preserves control spec in ExecutionPlan",
           "[unit][compiler][control]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto graph = full_sonar_graph();
-    auto* control_node = graph.find_node("ray_propagation");
+    GraphCompiler compiler(generic_type_registry());
+    auto graph = full_pipeline_graph();
+    auto* control_node = graph.find_node("compute");
     REQUIRE(control_node != nullptr);
     control_node->control.kind = ControlNodeKind::kForEach;
     control_node->control.max_iterations = 8;
@@ -621,7 +571,7 @@ TEST_CASE("GraphCompiler: preserves control spec in ExecutionPlan",
     const auto node_it = std::find_if(result.plan->nodes.begin(),
                                       result.plan->nodes.end(),
                                       [](const PlanNode& candidate) {
-                                          return candidate.node_id == "ray_propagation";
+                                          return candidate.node_id == "compute";
                                       });
     REQUIRE(node_it != result.plan->nodes.end());
     REQUIRE(node_it->control.kind == ControlNodeKind::kForEach);
@@ -636,11 +586,11 @@ TEST_CASE("GraphCompiler: preserves control spec in ExecutionPlan",
 
 TEST_CASE("GraphCompiler: BlueprintDocument configuration participates in plan identity",
           "[unit][compiler][blueprint_document][cache]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto left = BlueprintDocument::from_graph(full_sonar_graph()).value();
-    auto right = BlueprintDocument::from_graph(full_sonar_graph()).value();
-    left.node_payloads["manual_source"] = nlohmann::json{{"lhs", 1}, {"rhs", 1}};
-    right.node_payloads["manual_source"] = nlohmann::json{{"lhs", 9}, {"rhs", 1}};
+    GraphCompiler compiler(generic_type_registry());
+    auto left = BlueprintDocument::from_graph(full_pipeline_graph()).value();
+    auto right = BlueprintDocument::from_graph(full_pipeline_graph()).value();
+    left.node_payloads["input_source"] = nlohmann::json{{"lhs", 1}, {"rhs", 1}};
+    right.node_payloads["input_source"] = nlohmann::json{{"lhs", 9}, {"rhs", 1}};
     REQUIRE(left.refresh_content_digest().ok());
     REQUIRE(right.refresh_content_digest().ok());
 
@@ -657,12 +607,12 @@ TEST_CASE("GraphCompiler: BlueprintDocument configuration participates in plan i
     const auto left_source = std::find_if(left_result.plan->nodes.begin(),
                                           left_result.plan->nodes.end(),
                                           [](const PlanNode& candidate) {
-                                              return candidate.node_id == "manual_source";
+                                              return candidate.node_id == "input_source";
                                           });
     const auto right_source = std::find_if(right_result.plan->nodes.begin(),
                                            right_result.plan->nodes.end(),
                                            [](const PlanNode& candidate) {
-                                               return candidate.node_id == "manual_source";
+                                               return candidate.node_id == "input_source";
                                            });
     REQUIRE(left_source != left_result.plan->nodes.end());
     REQUIRE(right_source != right_result.plan->nodes.end());
@@ -671,7 +621,7 @@ TEST_CASE("GraphCompiler: BlueprintDocument configuration participates in plan i
     REQUIRE(ExecutionPlan::from_json(left_result.plan->to_json()) == *left_result.plan);
 
     auto layout_only = left;
-    auto* layout_node = layout_only.graph.find_node("manual_source");
+    auto* layout_node = layout_only.graph.find_node("input_source");
     REQUIRE(layout_node != nullptr);
     layout_node->metadata.position_x = 999.0;
     layout_node->metadata.comment = "Studio layout";
@@ -685,7 +635,7 @@ TEST_CASE("GraphCompiler: BlueprintDocument configuration participates in plan i
     const auto layout_source = std::find_if(layout_result.plan->nodes.begin(),
                                             layout_result.plan->nodes.end(),
                                             [](const PlanNode& candidate) {
-                                                return candidate.node_id == "manual_source";
+                                                return candidate.node_id == "input_source";
                                             });
     REQUIRE(layout_source != layout_result.plan->nodes.end());
     REQUIRE(layout_source->configuration_digest == left_source->configuration_digest);
@@ -696,17 +646,17 @@ TEST_CASE("GraphCompiler: BlueprintDocument configuration participates in plan i
 TEST_CASE("GraphCompiler: BlueprintDocument payload satisfies unbound required fields",
           "[unit][compiler][blueprint_document][contracts]") {
     GraphCompiler compiler;
-    auto graph = m13_single_edge_graph("vendor.pe.pressure_grid.v1",
+    auto graph = m13_single_edge_graph("vendor.compute.tensor_grid.v1",
                                        "vendor.detector.input.v1");
     contracts::FieldBinding samples;
-    samples.target_field = "pressure_samples";
-    samples.source = contracts::BindingSource::upstream_field("producer", "pressure_grid");
+    samples.target_field = "tensor_samples";
+    samples.source = contracts::BindingSource::upstream_field("producer", "tensor_grid");
     graph.edges[0].field_bindings = {samples};
 
     auto document = BlueprintDocument::from_graph(std::move(graph)).value();
     document.node_payloads["consumer"] = nlohmann::json{{"sample_rate_hz", 48000.0}};
     REQUIRE(document.refresh_content_digest().ok());
-    auto options = m13_options({pressure_grid_schema(), detector_payload_schema()});
+    auto options = m13_options({tensor_grid_schema(), detector_payload_schema()});
 
     const auto result = compiler.compile(document, options);
 
@@ -717,9 +667,9 @@ TEST_CASE("GraphCompiler: BlueprintDocument payload satisfies unbound required f
 }
 
 TEST_CASE("GraphCompiler: rejects unbounded while control node", "[unit][compiler][control][defensive]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto graph = full_sonar_graph();
-    auto* control_node = graph.find_node("ray_propagation");
+    GraphCompiler compiler(generic_type_registry());
+    auto graph = full_pipeline_graph();
+    auto* control_node = graph.find_node("compute");
     REQUIRE(control_node != nullptr);
     control_node->control.kind = ControlNodeKind::kWhile;
     control_node->control.max_iterations = 0;
@@ -730,15 +680,15 @@ TEST_CASE("GraphCompiler: rejects unbounded while control node", "[unit][compile
     REQUIRE_FALSE(result.ok());
     const auto* diagnostic = find_code(result, "OO-COMPILER-CONTROL-002");
     REQUIRE(diagnostic != nullptr);
-    REQUIRE(diagnostic->node_id == "ray_propagation");
+    REQUIRE(diagnostic->node_id == "compute");
     REQUIRE(diagnostic->field_path.find("control") != std::string::npos);
 }
 
 TEST_CASE("GraphCompiler: rejects subworkflow control without subworkflow id",
           "[unit][compiler][control][defensive]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto graph = full_sonar_graph();
-    auto* control_node = graph.find_node("time_domain_synthesizer");
+    GraphCompiler compiler(generic_type_registry());
+    auto graph = full_pipeline_graph();
+    auto* control_node = graph.find_node("aggregate");
     REQUIRE(control_node != nullptr);
     control_node->control.kind = ControlNodeKind::kSubWorkflow;
     control_node->control.subworkflow_id.clear();
@@ -749,41 +699,8 @@ TEST_CASE("GraphCompiler: rejects subworkflow control without subworkflow id",
     REQUIRE_FALSE(result.ok());
     const auto* diagnostic = find_code(result, "OO-COMPILER-CONTROL-003");
     REQUIRE(diagnostic != nullptr);
-    REQUIRE(diagnostic->node_id == "time_domain_synthesizer");
+    REQUIRE(diagnostic->node_id == "aggregate");
     REQUIRE(diagnostic->field_path.find("subworkflow_id") != std::string::npos);
-}
-
-TEST_CASE("GraphCompiler: rejects pressure-field propagation for impulse synthesis", "[unit][compiler]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto graph = full_sonar_graph();
-    auto* pin = graph.find_pin("ray_propagation", "propagation_product");
-    REQUIRE(pin != nullptr);
-    pin->type_id = "acoustics.PropagationProduct.pressure_field";
-
-    auto result = compiler.compile(graph);
-
-    REQUIRE_FALSE(result.ok());
-    const auto* diagnostic = find_code(result, "OO-TYPES-REL-003");
-    REQUIRE(diagnostic != nullptr);
-    REQUIRE(diagnostic->node_id == "time_domain_synthesizer");
-    REQUIRE(diagnostic->pin_id == "propagation_product");
-    REQUIRE(diagnostic->field_path == "required_capabilities");
-}
-
-TEST_CASE("GraphCompiler: rejects receiver pins mislabeled as DT detection", "[unit][compiler]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto graph = full_sonar_graph();
-    auto* pin = graph.find_pin("towed_array_receiver", "receiver");
-    REQUIRE(pin != nullptr);
-    pin->type_id = "acoustics.ReceiverState.mislabeled_dt";
-
-    auto result = compiler.compile(graph);
-
-    REQUIRE_FALSE(result.ok());
-    const auto* diagnostic = find_code(result, "OO-COMPILER-DOMAIN-001");
-    REQUIRE(diagnostic != nullptr);
-    REQUIRE(diagnostic->node_id == "time_domain_synthesizer");
-    REQUIRE(diagnostic->pin_id == "receiver");
 }
 
 TEST_CASE("GraphCompiler: rejects data and exec cycles before plan emission", "[unit][compiler]") {
@@ -800,7 +717,7 @@ TEST_CASE("GraphCompiler: rejects data and exec cycles before plan emission", "[
     REQUIRE(graph.add_edge(edge("a_to_b", "a", "out", "b", "in", EdgeKind::kExec)));
     REQUIRE(graph.add_edge(edge("b_to_a", "b", "out", "a", "in", EdgeKind::kExec)));
 
-    GraphCompiler compiler(sonar_type_registry());
+    GraphCompiler compiler(generic_type_registry());
     auto result = compiler.compile(graph);
 
     REQUIRE_FALSE(result.ok());
@@ -809,9 +726,9 @@ TEST_CASE("GraphCompiler: rejects data and exec cycles before plan emission", "[
 }
 
 TEST_CASE("GraphCompiler: rejects external file inputs without adapter and mapping", "[unit][compiler]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto graph = full_sonar_graph();
-    auto* source = graph.find_node("manual_source");
+    GraphCompiler compiler(generic_type_registry());
+    auto graph = full_pipeline_graph();
+    auto* source = graph.find_node("input_source");
     REQUIRE(source != nullptr);
     source->adapter_id.clear();
     source->dataset_mapping_id.clear();
@@ -824,9 +741,9 @@ TEST_CASE("GraphCompiler: rejects external file inputs without adapter and mappi
 }
 
 TEST_CASE("GraphCompiler: rejects TCP sources connected to non-streaming targets", "[unit][compiler]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto graph = full_sonar_graph();
-    auto* source = graph.find_node("manual_source");
+    GraphCompiler compiler(generic_type_registry());
+    auto graph = full_pipeline_graph();
+    auto* source = graph.find_node("input_source");
     REQUIRE(source != nullptr);
     source->input_mode = "tcp";
     source->streaming_mode = "output";
@@ -836,29 +753,29 @@ TEST_CASE("GraphCompiler: rejects TCP sources connected to non-streaming targets
     REQUIRE_FALSE(result.ok());
     const auto* diagnostic = find_code(result, "OO-COMPILER-STREAM-002");
     REQUIRE(diagnostic != nullptr);
-    REQUIRE(diagnostic->node_id == "ray_propagation");
-    REQUIRE(diagnostic->pin_id == "source");
+    REQUIRE(diagnostic->node_id == "compute");
+    REQUIRE(diagnostic->pin_id == "input");
 }
 
 TEST_CASE("GraphCompiler: reports unregistered graph pin type with UI context", "[unit][compiler]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto graph = full_sonar_graph();
-    auto* pin = graph.find_pin("ambient_noise", "noise_field");
+    GraphCompiler compiler(generic_type_registry());
+    auto graph = full_pipeline_graph();
+    auto* pin = graph.find_pin("auxiliary_a", "output");
     REQUIRE(pin != nullptr);
-    pin->type_id = "acoustics.NoiseField.unregistered";
+    pin->type_id = "pipeline.AuxiliaryA.unregistered";
 
     auto result = compiler.compile(graph);
 
     REQUIRE_FALSE(result.ok());
     const auto* diagnostic = find_code(result, "OO-TYPES-REG-002");
     REQUIRE(diagnostic != nullptr);
-    REQUIRE(diagnostic->node_id == "time_domain_synthesizer");
-    REQUIRE(diagnostic->pin_id == "noise_field");
+    REQUIRE(diagnostic->node_id == "aggregate");
+    REQUIRE(diagnostic->pin_id == "auxiliary_a");
 }
 
 TEST_CASE("GraphCompiler: preserves blueprint validation diagnostics", "[unit][compiler]") {
-    GraphCompiler compiler(sonar_type_registry());
-    auto graph = full_sonar_graph();
+    GraphCompiler compiler(generic_type_registry());
+    auto graph = full_pipeline_graph();
     graph.id.clear();
 
     auto result = compiler.compile(graph);
@@ -868,10 +785,10 @@ TEST_CASE("GraphCompiler: preserves blueprint validation diagnostics", "[unit][c
     REQUIRE(has_code(result, "OO-BLUEPRINT-GRAPH-001"));
 }
 
-TEST_CASE("GraphCompiler: compiles the checked-in sonar workflow example", "[unit][compiler]") {
+TEST_CASE("GraphCompiler: compiles the checked-in generic pipeline example", "[unit][compiler]") {
     const auto repo_root = repo_root_from_this_file();
-    const auto manifest_path = repo_root / "examples" / "manifests" / "sonar_mock_manifest.json";
-    const auto workflow_path = repo_root / "examples" / "workflows" / "sonar_mock_workflow.json";
+    const auto manifest_path = repo_root / "examples" / "manifests" / "pipeline_mock_manifest.json";
+    const auto workflow_path = repo_root / "examples" / "workflows" / "pipeline_mock_workflow.json";
 
     auto manifest = plugin::PluginManifest::from_json(read_text_file(manifest_path));
     plugin::PluginManifestValidator validator;
@@ -884,18 +801,18 @@ TEST_CASE("GraphCompiler: compiles the checked-in sonar workflow example", "[uni
         REQUIRE(manifest.find_node(graph_node.manifest_node_id) != nullptr);
     }
 
-    GraphCompiler compiler(sonar_type_registry());
+    GraphCompiler compiler(generic_type_registry());
     auto result = compiler.compile(graph);
 
     REQUIRE(result.ok());
     REQUIRE(result.plan.has_value());
     const auto& plan = *result.plan;
-    REQUIRE(plan.nodes.size() == 9);
-    REQUIRE(plan.edges.size() == 8);
+    REQUIRE(plan.nodes.size() == 3);
+    REQUIRE(plan.edges.size() == 2);
     REQUIRE(plan.nodes.front().input_mode == "offline_file");
-    REQUIRE(plan.nodes.front().adapter_id == "source_csv_adapter");
-    REQUIRE(plan.nodes.front().dataset_mapping_id == "source_csv_mapping_v1");
-    REQUIRE(plan.topological_order.front() == "manual_source");
+    REQUIRE(plan.nodes.front().adapter_id == "file_input_adapter");
+    REQUIRE(plan.nodes.front().dataset_mapping_id == "input_mapping_v1");
+    REQUIRE(plan.topological_order.front() == "input_source");
     REQUIRE(plan.topological_order.back() == "result_writer");
 
     const auto round_trip = ExecutionPlan::from_json(plan.to_json());

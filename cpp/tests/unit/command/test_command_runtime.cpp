@@ -250,7 +250,6 @@ TEST_CASE("CommandRuntime contracts expose manifest schemas and pin types", "[co
 
     const auto* node = manifest.find_node(command::kCommandExternalNodeId);
     REQUIRE(node != nullptr);
-    REQUIRE(node->domain_role == core::DomainRole::kControl);
     REQUIRE(contains_text(node->parameter_schemas, command::kCommandSpecSchemaId));
     REQUIRE(contains_text(node->input_schemas, command::kCommandJsonSchemaId));
     REQUIRE(contains_text(node->output_schemas, command::kCommandJsonSchemaId));
@@ -281,13 +280,11 @@ TEST_CASE("CommandRuntime contracts expose manifest schemas and pin types", "[co
     REQUIRE(pin_types.size() == 2);
     REQUIRE(std::any_of(pin_types.begin(), pin_types.end(), [](const auto& type) {
         return type.id == command::kCommandJsonTypeId &&
-               type.schema_id == command::kCommandJsonSchemaId &&
-               type.role == core::DomainRole::kControl;
+               type.schema_id == command::kCommandJsonSchemaId;
     }));
     REQUIRE(std::any_of(pin_types.begin(), pin_types.end(), [](const auto& type) {
         return type.id == command::kCommandArtifactTypeId &&
-               type.schema_id == command::kCommandArtifactSchemaId &&
-               type.role == core::DomainRole::kControl;
+               type.schema_id == command::kCommandArtifactSchemaId;
     }));
 
     auto registry = command::command_type_registry();

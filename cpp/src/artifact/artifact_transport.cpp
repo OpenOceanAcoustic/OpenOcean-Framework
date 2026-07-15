@@ -418,7 +418,6 @@ std::map<std::string, std::string> artifact_snapshot_attributes(
     attrs[p + ".artifact_id"] = descriptor.artifact.artifact_id;
     attrs[p + ".schema_id"] = descriptor.artifact.schema_id;
     attrs[p + ".schema_version"] = descriptor.artifact.schema_version;
-    attrs[p + ".role"] = std::string(contracts::to_string(descriptor.artifact.role));
     attrs[p + ".media_type"] = descriptor.artifact.media_type;
     attrs[p + ".artifact_uri"] = descriptor.artifact.artifact_uri;
     attrs[p + ".digest"] = descriptor.artifact.digest;

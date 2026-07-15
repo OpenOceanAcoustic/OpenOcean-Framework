@@ -443,6 +443,62 @@ std::string payload_digest_for_bytes(const std::vector<std::uint8_t>& payload) {
     return hash_bytes_with_prefix("openocean.stable_payload.v1", payload);
 }
 
+[[nodiscard]] const Json* value_at_field_path(const Json& root,
+                                              std::string_view path) noexcept {
+    const Json* cursor = &root;
+    std::size_t begin = 0;
+    while (begin < path.size()) {
+        const auto end = path.find('.', begin);
+        const auto part = path.substr(begin, end == std::string_view::npos
+                                                ? path.size() - begin
+                                                : end - begin);
+        if (part.empty() || !cursor->is_object()) return nullptr;
+        const auto it = cursor->find(std::string(part));
+        if (it == cursor->end()) return nullptr;
+        cursor = &(*it);
+        if (end == std::string_view::npos) return cursor;
+        begin = end + 1;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] Status set_value_at_field_path(Json& root,
+                                             std::string_view path,
+                                             Json value) {
+    Json* cursor = &root;
+    std::size_t begin = 0;
+    while (begin < path.size()) {
+        const auto end = path.find('.', begin);
+        const auto part = path.substr(begin, end == std::string_view::npos
+                                                ? path.size() - begin
+                                                : end - begin);
+        if (part.empty()) {
+            return wire_error(ErrorCode::kSchemaViolation,
+                              "stable ABI field path contains an empty segment",
+                              std::string(path),
+                              "Use dot-separated non-empty field identifiers.");
+        }
+        if (end == std::string_view::npos) {
+            (*cursor)[std::string(part)] = std::move(value);
+            return Status::Ok();
+        }
+        auto& child = (*cursor)[std::string(part)];
+        if (child.is_null()) child = Json::object();
+        if (!child.is_object()) {
+            return wire_error(ErrorCode::kSchemaViolation,
+                              "stable ABI field paths have a scalar/object prefix conflict",
+                              std::string(path),
+                              "Do not declare both a scalar field and nested fields below it.");
+        }
+        cursor = &child;
+        begin = end + 1;
+    }
+    return wire_error(ErrorCode::kSchemaViolation,
+                      "stable ABI field path is empty",
+                      "schema.fields",
+                      "Declare a non-empty field id.");
+}
+
 Result<std::vector<std::uint8_t>> encode_json_payload(
     const contracts::PayloadSchema& schema,
     std::string_view json_text,
@@ -471,8 +527,8 @@ Result<std::vector<std::uint8_t>> encode_json_payload(
 
     const auto& root = parsed.value();
     for (const auto& field : schema.fields) {
-        const auto it = root.find(field.id);
-        const bool present = it != root.end() && !it->is_null();
+        const auto* value = value_at_field_path(root, field.id);
+        const bool present = value != nullptr && !value->is_null();
         if (!present && field.required) {
             return Result<std::vector<std::uint8_t>>::Error(wire_error(
                 ErrorCode::kFieldMissing,
@@ -485,7 +541,7 @@ Result<std::vector<std::uint8_t>> encode_json_payload(
 
         switch (field.type) {
         case contracts::PayloadValueType::kString: {
-            if (!it->is_string()) {
+            if (!value->is_string()) {
                 return Result<std::vector<std::uint8_t>>::Error(wire_error(
                     ErrorCode::kTypeMismatch,
                     "stable ABI field must be a string",
@@ -493,48 +549,48 @@ Result<std::vector<std::uint8_t>> encode_json_payload(
                     "Pass a JSON string."));
             }
             auto status = write_string_checked(writer,
-                                               it->get<std::string>(),
+                                               value->get<std::string>(),
                                                limits.max_string_bytes,
                                                field.id);
             if (!status.ok()) return Result<std::vector<std::uint8_t>>::Error(std::move(status));
             break;
         }
         case contracts::PayloadValueType::kFloat64: {
-            if (!it->is_number()) {
+            if (!value->is_number()) {
                 return Result<std::vector<std::uint8_t>>::Error(wire_error(
                     ErrorCode::kTypeMismatch,
                     "stable ABI field must be numeric",
                     field.id,
                     "Pass a finite float64 JSON number."));
             }
-            auto status = writer.f64(it->get<double>());
+            auto status = writer.f64(value->get<double>());
             if (!status.ok()) return Result<std::vector<std::uint8_t>>::Error(std::move(status));
             break;
         }
         case contracts::PayloadValueType::kInt64: {
-            if (!it->is_number_integer()) {
+            if (!value->is_number_integer()) {
                 return Result<std::vector<std::uint8_t>>::Error(wire_error(
                     ErrorCode::kTypeMismatch,
                     "stable ABI field must be int64",
                     field.id,
                     "Pass a JSON integer."));
             }
-            writer.i64(it->get<std::int64_t>());
+            writer.i64(value->get<std::int64_t>());
             break;
         }
         case contracts::PayloadValueType::kBool: {
-            if (!it->is_boolean()) {
+            if (!value->is_boolean()) {
                 return Result<std::vector<std::uint8_t>>::Error(wire_error(
                     ErrorCode::kTypeMismatch,
                     "stable ABI field must be bool",
                     field.id,
                     "Pass a JSON boolean."));
             }
-            writer.bool_value(it->get<bool>());
+            writer.bool_value(value->get<bool>());
             break;
         }
         case contracts::PayloadValueType::kJson: {
-            const auto text = it->dump();
+            const auto text = value->dump();
             if (text.size() > limits.max_json_bytes) {
                 return Result<std::vector<std::uint8_t>>::Error(wire_error(
                     ErrorCode::kResourceExhausted,
@@ -549,7 +605,7 @@ Result<std::vector<std::uint8_t>> encode_json_payload(
         case contracts::PayloadValueType::kArrayFloat64:
         case contracts::PayloadValueType::kTensorFloat64: {
             auto status = write_f64_array(writer,
-                                          *it,
+                                          *value,
                                           limits.max_array_elements,
                                           field.id);
             if (!status.ok()) return Result<std::vector<std::uint8_t>>::Error(std::move(status));
@@ -566,7 +622,7 @@ Result<std::vector<std::uint8_t>> encode_json_payload(
                     }
                     expected *= static_cast<std::uint64_t>(dim);
                 }
-                if (it->size() != expected) {
+                if (value->size() != expected) {
                     return Result<std::vector<std::uint8_t>>::Error(wire_error(
                         ErrorCode::kTypeMismatch,
                         "stable ABI tensor element count does not match shape",
@@ -577,14 +633,14 @@ Result<std::vector<std::uint8_t>> encode_json_payload(
             break;
         }
         case contracts::PayloadValueType::kArtifactRef: {
-            if (!it->is_object()) {
+            if (!value->is_object()) {
                 return Result<std::vector<std::uint8_t>>::Error(wire_error(
                     ErrorCode::kTypeMismatch,
                     "stable ABI artifact_ref must be an ArtifactDescriptor object",
                     field.id,
                     "Pass an artifact descriptor JSON object."));
             }
-            const auto descriptor = artifact::artifact_descriptor_from_json(it->dump());
+            const auto descriptor = artifact::artifact_descriptor_from_json(value->dump());
             if (descriptor.is_error()) {
                 return Result<std::vector<std::uint8_t>>::Error(descriptor.status());
             }
@@ -633,29 +689,37 @@ Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
         if (present.is_error()) return Result<std::string>::Error(present.status());
         if (!present.value()) continue;
 
+        const auto publish = [&](Json value) -> Status {
+            return set_value_at_field_path(out, field.id, std::move(value));
+        };
+
         switch (field.type) {
         case contracts::PayloadValueType::kString: {
             auto value = reader.string_value(limits.max_string_bytes);
             if (value.is_error()) return Result<std::string>::Error(value.status());
-            out[field.id] = value.value();
+            auto status = publish(value.value());
+            if (!status.ok()) return Result<std::string>::Error(std::move(status));
             break;
         }
         case contracts::PayloadValueType::kFloat64: {
             auto value = reader.f64();
             if (value.is_error()) return Result<std::string>::Error(value.status());
-            out[field.id] = value.value();
+            auto status = publish(value.value());
+            if (!status.ok()) return Result<std::string>::Error(std::move(status));
             break;
         }
         case contracts::PayloadValueType::kInt64: {
             auto value = reader.i64();
             if (value.is_error()) return Result<std::string>::Error(value.status());
-            out[field.id] = value.value();
+            auto status = publish(value.value());
+            if (!status.ok()) return Result<std::string>::Error(std::move(status));
             break;
         }
         case contracts::PayloadValueType::kBool: {
             auto value = reader.bool_value();
             if (value.is_error()) return Result<std::string>::Error(value.status());
-            out[field.id] = value.value();
+            auto status = publish(value.value());
+            if (!status.ok()) return Result<std::string>::Error(std::move(status));
             break;
         }
         case contracts::PayloadValueType::kJson: {
@@ -669,14 +733,16 @@ Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
                     field.id,
                     "Reject corrupted JSON field bytes."));
             }
-            out[field.id] = std::move(value);
+            auto status = publish(std::move(value));
+            if (!status.ok()) return Result<std::string>::Error(std::move(status));
             break;
         }
         case contracts::PayloadValueType::kArrayFloat64:
         case contracts::PayloadValueType::kTensorFloat64: {
             auto value = read_f64_array(reader, limits.max_array_elements, field.id);
             if (value.is_error()) return Result<std::string>::Error(value.status());
-            out[field.id] = std::move(value).value();
+            auto status = publish(std::move(value).value());
+            if (!status.ok()) return Result<std::string>::Error(std::move(status));
             break;
         }
         case contracts::PayloadValueType::kArtifactRef: {
@@ -690,7 +756,8 @@ Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
                     field.id,
                     "Reject corrupted ArtifactDescriptor bytes."));
             }
-            out[field.id] = std::move(value);
+            auto status = publish(std::move(value));
+            if (!status.ok()) return Result<std::string>::Error(std::move(status));
             break;
         }
         case contracts::PayloadValueType::kUnknown:

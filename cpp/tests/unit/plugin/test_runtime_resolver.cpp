@@ -49,13 +49,13 @@ std::string read_text(const std::filesystem::path& path) {
     return buffer.str();
 }
 
-std::filesystem::path install_bellhop_package(const TempRoot& temp) {
+std::filesystem::path install_process_package(const TempRoot& temp) {
     const std::filesystem::path worker = OO_PROCESS_POOL_MOCK_WORKER_PATH;
     REQUIRE(std::filesystem::is_regular_file(worker));
 
-    auto package = build_bellhop2d_process_worker_package(worker.string());
+    auto package = build_core_chain_process_worker_package(worker.string());
     REQUIRE(package.ok());
-    const auto apkg_root = temp.path / "bellhop.apkg";
+    const auto apkg_root = temp.path / "core-chain.apkg";
     auto built = build_apkg_package(package, apkg_root);
     REQUIRE(built.ok());
 
@@ -66,11 +66,11 @@ std::filesystem::path install_bellhop_package(const TempRoot& temp) {
     return installed.value().install_root;
 }
 
-std::filesystem::path install_legacy_bellhop_package(const TempRoot& temp) {
+std::filesystem::path install_legacy_process_package(const TempRoot& temp) {
     const std::filesystem::path worker = OO_PROCESS_POOL_MOCK_WORKER_PATH;
     REQUIRE(std::filesystem::is_regular_file(worker));
 
-    auto package = build_bellhop2d_process_worker_package(worker.string());
+    auto package = build_core_chain_process_worker_package(worker.string());
     REQUIRE(package.ok());
     const auto descriptor = std::find_if(
         package.stubs.descriptors.begin(),
@@ -83,7 +83,7 @@ std::filesystem::path install_legacy_bellhop_package(const TempRoot& temp) {
     body["cache_identity_hint"] = "legacy-v2-package";
     descriptor->body_json = body.dump();
 
-    const auto apkg_root = temp.path / "legacy-bellhop.apkg";
+    const auto apkg_root = temp.path / "legacy-core-chain.apkg";
     auto built = build_apkg_package(package, apkg_root);
     REQUIRE(built.ok());
 
@@ -98,8 +98,8 @@ RuntimeResolveOptions resolve_options(const TempRoot& temp,
                                       artifact::SharedArtifactStore* store) {
     RuntimeResolveOptions options;
     options.plugin_store_root = temp.path / "plugin_store";
-    options.plugin_id = "openocean.acoustic.bellhop2d";
-    options.plugin_version = "0.1.0";
+    options.plugin_id = "openocean.example.core_chain";
+    options.plugin_version = "1.0.0";
     options.process_root = temp.path / "process_root";
     options.shared_artifacts = store;
     return options;
@@ -142,20 +142,21 @@ TEST_CASE("RuntimeResolver: registry listing and lookup are defensive",
     REQUIRE(find_installed_plugin(store, "missing").is_error());
 }
 
-TEST_CASE("RuntimeResolver: installed package resolves runtime facts and rejects unsafe variants",
+TEST_CASE("RuntimeResolver: installed package resolves optional data-plane facts and rejects unsafe variants",
           "[unit][plugin][runtime_resolver][defensive]") {
     TempRoot temp;
-    const auto install_root = install_bellhop_package(temp);
+    const auto install_root = install_process_package(temp);
 
     auto no_store = resolve_process_worker_runtime(resolve_options(temp, nullptr));
-    REQUIRE(no_store.is_error());
+    REQUIRE(no_store.ok());
+    REQUIRE(no_store.value().spec.worker.shared_artifacts == nullptr);
 
     auto store = shared_store();
     auto resolved = resolve_process_worker_runtime(resolve_options(temp, &store));
     REQUIRE(resolved.ok());
     REQUIRE(resolved.value().entry.install_root == install_root);
-    REQUIRE(resolved.value().spec.pool_key.plugin_id == "openocean.acoustic.bellhop2d");
-    REQUIRE(resolved.value().spec.worker.shared_artifacts == &store);
+    REQUIRE(resolved.value().spec.pool_key.plugin_id == "openocean.example.core_chain");
+    REQUIRE(resolved.value().spec.worker.shared_artifacts == nullptr);
     REQUIRE(resolved.value().spec.snapshot_attributes.count("stable_abi.interface_hash") == 1);
 
     auto registry = nlohmann::ordered_json::parse(read_text(temp.path / "plugin_store" /
@@ -170,7 +171,7 @@ TEST_CASE("RuntimeResolver: installed package resolves runtime facts and rejects
 TEST_CASE("RuntimeResolver: product runtime rejects legacy worker protocols",
           "[unit][plugin][runtime_resolver][protocol][defensive]") {
     TempRoot temp;
-    install_legacy_bellhop_package(temp);
+    install_legacy_process_package(temp);
     auto store = shared_store();
 
     const auto resolved = resolve_process_worker_runtime(resolve_options(temp, &store));
@@ -182,34 +183,34 @@ TEST_CASE("RuntimeResolver: product runtime rejects legacy worker protocols",
 TEST_CASE("RuntimeResolver: sample graph and payload loading reject malformed artifacts",
           "[unit][plugin][runtime_resolver][defensive]") {
     TempRoot temp;
-    const auto install_root = install_bellhop_package(temp);
+    const auto install_root = install_process_package(temp);
 
     auto graph = load_installed_sample_graph(temp.path / "plugin_store",
-                                             "openocean.acoustic.bellhop2d",
-                                             "0.1.0");
+                                             "openocean.example.core_chain",
+                                             "1.0.0");
     REQUIRE(graph.ok());
-    REQUIRE(graph.value().id == "openocean.acoustic.bellhop2d.sdk.sample");
+    REQUIRE(graph.value().id == "openocean.example.core_chain.sdk.sample");
 
     auto payload = load_installed_sample_payload(temp.path / "plugin_store",
-                                                 "openocean.acoustic.bellhop2d",
-                                                 "0.1.0");
+                                                 "openocean.example.core_chain",
+                                                 "1.0.0");
     REQUIRE(payload.ok());
 
     write_text(install_root / "samples" / "graph.json", "[]");
     REQUIRE(load_installed_sample_graph(temp.path / "plugin_store",
-                                        "openocean.acoustic.bellhop2d",
-                                        "0.1.0").is_error());
+                                        "openocean.example.core_chain",
+                                        "1.0.0").is_error());
 
     write_text(install_root / "samples" / "input.json", "[]");
     REQUIRE(load_installed_sample_payload(temp.path / "plugin_store",
-                                          "openocean.acoustic.bellhop2d",
-                                          "0.1.0").is_error());
+                                          "openocean.example.core_chain",
+                                          "1.0.0").is_error());
 }
 
 TEST_CASE("RuntimeResolver: graph runtime patch covers success and structural failures",
           "[unit][plugin][runtime_resolver][defensive]") {
     TempRoot temp;
-    install_bellhop_package(temp);
+    install_process_package(temp);
     auto store = shared_store();
     auto resolved = resolve_process_worker_runtime(resolve_options(temp, &store));
     REQUIRE(resolved.ok());
@@ -258,9 +259,9 @@ TEST_CASE("RuntimeResolver: graph runtime patch covers success and structural fa
                                          resolved.value().spec,
                                          "sample_node")
                 .ok());
-    REQUIRE(graph_with_node.nodes.front().plugin_id == "openocean.acoustic.bellhop2d");
+    REQUIRE(graph_with_node.nodes.front().plugin_id == "openocean.example.core_chain");
     REQUIRE(graph_with_node.nodes.front().inputs.size() == 1);
     REQUIRE(graph_with_node.nodes.front().outputs.size() == 1);
-    REQUIRE(graph_with_node.nodes.front().adapter_id.find("openocean.acoustic.bellhop2d") !=
+    REQUIRE(graph_with_node.nodes.front().adapter_id.find("openocean.example.core_chain") !=
             std::string::npos);
 }

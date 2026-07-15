@@ -168,32 +168,6 @@ int main(int argc, const char* const* argv) {
         return 0;
     }
 
-    // Historical rich-schema fixture. It is intentionally unavailable in the
-    // product CLI unless the test harness opts in explicitly.
-    if (command == "test-bellhop-fixture" &&
-        std::getenv("OPENOCEAN_ENABLE_TEST_FIXTURES") != nullptr &&
-        std::string_view(std::getenv("OPENOCEAN_ENABLE_TEST_FIXTURES")) == "1") {
-        const auto output = value_after(argc, argv, "--output");
-        const auto worker = value_after(argc, argv, "--worker");
-        if (output.empty()) {
-            std::cerr << "missing --output <package.apkg>\n";
-            return 2;
-        }
-        if (worker.empty()) {
-            std::cerr << "missing --worker <OpenOceanBellhopWorker>\n";
-            return 2;
-        }
-        auto package = build_bellhop2d_process_worker_package(worker.string());
-        auto built = build_apkg_package(package, output);
-        if (built.is_error()) {
-            std::cerr << built.status().message() << "\n";
-            return 1;
-        }
-        std::cout << "built " << built.value().package_root.string()
-                  << " digest=" << built.value().package_digest << "\n";
-        return 0;
-    }
-
     if (command == "core-chain") {
         const auto output = value_after(argc, argv, "--output");
         const auto worker = value_after(argc, argv, "--worker");

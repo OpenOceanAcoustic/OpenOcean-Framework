@@ -65,9 +65,6 @@ struct NodeExecutionRecord {
     std::string message;
     std::int64_t started_unix_millis = 0;
     std::int64_t finished_unix_millis = 0;
-    std::vector<std::string> domain_roles;
-    std::vector<std::string> capabilities;
-    std::vector<std::string> physical_assumptions;
     std::map<std::string, std::string> attributes;
 
     [[nodiscard]] bool operator==(const NodeExecutionRecord& rhs) const noexcept;

@@ -262,13 +262,13 @@ TEST_CASE("StopCondition: max elapsed stops long running loop", "[control][unit]
 }
 
 TEST_CASE("SubWorkflowNode: returns outputs and records provenance", "[control][unit][smoke]") {
-    control::SubWorkflowNode node("subgraph_node", "wf-propagation-sweep");
+    control::SubWorkflowNode node("subgraph_node", "wf-parameter-sweep");
     control::ControlMap inputs;
     inputs["range"] = control::ControlValue::from_int64(1200);
 
     auto result = node.execute(inputs, [](const control::ControlMap& received,
                                           control::IterationState& state) {
-        state.set_attribute("model", "mock-propagation");
+        state.set_attribute("model", "mock-compute");
         control::ControlMap outputs;
         outputs["tl"] = control::ControlValue::from_double(61.5);
         outputs["range_echo"] = received.at("range");
@@ -276,11 +276,11 @@ TEST_CASE("SubWorkflowNode: returns outputs and records provenance", "[control][
     });
 
     REQUIRE(result.ok());
-    REQUIRE(result.value().workflow_id == "wf-propagation-sweep");
+    REQUIRE(result.value().workflow_id == "wf-parameter-sweep");
     REQUIRE(result.value().outputs.at("tl").as_double() == 61.5);
     REQUIRE(result.value().outputs.at("range_echo").as_int64() == 1200);
-    REQUIRE(result.value().state.attribute("workflow_id") == "wf-propagation-sweep");
-    REQUIRE(result.value().state.attribute("model") == "mock-propagation");
+    REQUIRE(result.value().state.attribute("workflow_id") == "wf-parameter-sweep");
+    REQUIRE(result.value().state.attribute("model") == "mock-compute");
 }
 
 TEST_CASE("SubWorkflowNode: failure carries workflow context", "[control][unit][defensive]") {

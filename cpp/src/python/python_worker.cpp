@@ -130,7 +130,6 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     plugin::NodeManifest manifest;
     manifest.id = owned(kPythonExternalNodeId);
     manifest.display_name = "External Python Worker";
-    manifest.domain_role = core::DomainRole::kControl;
     manifest.parameter_schemas = {owned(kPythonWorkerSpecSchemaId)};
     manifest.input_schemas = {owned(kPythonJsonSchemaId)};
     manifest.output_schemas = {owned(kPythonJsonSchemaId)};
@@ -144,7 +143,6 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     type.id = owned(kPythonJsonTypeId);
     type.schema_id = owned(kPythonJsonSchemaId);
     type.contract_version = 1;
-    type.role = core::DomainRole::kControl;
     return type;
 }
 
@@ -686,7 +684,6 @@ void emit_worker_diagnostics(runtime::RunContext& context,
     descriptor.artifact.artifact_id = node.node_id + "." + owned(output_pin_id);
     descriptor.artifact.schema_id = ref.schema_id;
     descriptor.artifact.schema_version = std::to_string(ref.contract_version);
-    descriptor.artifact.role = contracts::SonarRole::kProcessing;
     descriptor.artifact.media_type = python_artifact_media_type(ref);
     descriptor.artifact.artifact_uri =
         "artifact://python/" + node.node_id + "/" + owned(output_pin_id);

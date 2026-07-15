@@ -26,7 +26,6 @@ struct CompileFieldBindingSpec {
 
 struct CompileOptions {
     bool require_registered_pin_types = true;
-    bool enforce_domain_order = true;
     bool require_external_input_adapters = true;
     bool enforce_streaming_contracts = true;
     bool enforce_payload_contracts = false;

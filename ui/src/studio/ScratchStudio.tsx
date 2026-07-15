@@ -199,7 +199,11 @@ export function ScratchStudio() {
         setNodes(converted.nodes);
         setEdges(converted.edges);
         recordGraphRevision(document.graph_revision);
-        setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+        setNodePayloadDrafts(payloadDraftsForNodes(
+          converted.nodes,
+          {},
+          document.blueprint_document_json.node_payloads,
+        ));
         selectNode(converted.nodes[0]?.id ?? '');
         appendLog(`asset activated ${activeAsset.name}`);
       })
@@ -387,7 +391,11 @@ export function ScratchStudio() {
       setEdges(converted.edges);
       recordGraphRevision(graphResponse.graph_revision);
       selectNode(converted.nodes[0]?.id ?? '');
-      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json));
+      setNodePayloadDrafts(payloadDraftsForNodes(
+        converted.nodes,
+        inspected.sample_payload_json,
+        graphResponse.blueprint_document_json.node_payloads,
+      ));
       appendLog(`loaded sample graph ${graphResponse.graph_json.id}`);
     },
     onError: appendError,
@@ -407,7 +415,7 @@ export function ScratchStudio() {
       setNodes(converted.nodes);
       setEdges(converted.edges);
       recordGraphRevision(mutation.graph_revision);
-      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, {}, nodePayloadDrafts));
       selectNode(mutation.created_node_id ?? '');
       appendLog(`node created ${inspected.plugin_id}`);
     },
@@ -919,7 +927,11 @@ export function ScratchStudio() {
       setNodes(converted.nodes);
       setEdges(converted.edges);
       recordGraphRevision(document.graph_revision);
-      setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+      setNodePayloadDrafts(payloadDraftsForNodes(
+        converted.nodes,
+        {},
+        document.blueprint_document_json.node_payloads,
+      ));
       dispatch({ type: 'asset/open', asset: {
         assetId: asset.asset_id,
         name: asset.display_name,
@@ -942,7 +954,11 @@ export function ScratchStudio() {
     setNodes(converted.nodes);
     setEdges(converted.edges);
     recordGraphRevision(document.graph_revision);
-    setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes));
+    setNodePayloadDrafts(payloadDraftsForNodes(
+      converted.nodes,
+      {},
+      document.blueprint_document_json.node_payloads,
+    ));
   }
 
   function runAll() {
@@ -976,7 +992,11 @@ export function ScratchStudio() {
         setEdges(converted.edges);
         recordGraphRevision(graphResponse.graph_revision);
         selectNode(converted.nodes[0]?.id ?? '');
-        setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json));
+        setNodePayloadDrafts(payloadDraftsForNodes(
+          converted.nodes,
+          inspected.sample_payload_json,
+          graphResponse.blueprint_document_json.node_payloads,
+        ));
         appendLog(`loaded sample graph ${graphResponse.graph_json.id}`);
         const validated = await validateGraph(freshSession);
         appendLog(`validate ${validated.ok ? 'ok' : 'failed'}`);

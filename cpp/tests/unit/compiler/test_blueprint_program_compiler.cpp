@@ -57,7 +57,6 @@ project::AssetRegistry registry_for(const std::map<project::AssetId, project::Bl
 compiler::CompileOptions permissive_options() {
     compiler::CompileOptions options;
     options.require_registered_pin_types = false;
-    options.enforce_domain_order = false;
     options.require_external_input_adapters = false;
     options.enforce_streaming_contracts = false;
     return options;

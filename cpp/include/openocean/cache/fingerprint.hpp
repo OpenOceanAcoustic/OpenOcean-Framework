@@ -13,8 +13,8 @@
 /// @code
 ///   FingerprintBuilder fb;
 ///   fb.feed_param("frequency", 1000.0);
-///   fb.feed_param("source_depth", 50);
-///   fb.feed_plugin_version("bellhop", "1.2.3");
+///   fb.feed_param("sample_count", 50);
+///   fb.feed_plugin_version("example.compute", "1.2.3");
 ///   Fingerprint fp = fb.finalize();
 /// @endcode
 

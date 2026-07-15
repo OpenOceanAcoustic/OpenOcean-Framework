@@ -26,7 +26,7 @@ namespace core {
 ///
 /// 使用方式：
 /// @code
-///   auto& reg = UnitRegistry::acoustics();
+///   auto& reg = UnitRegistry::common();
 ///   auto result = reg.from_string("kHz");
 ///   if (result.ok()) { Unit u = result.value(); }
 /// @endcode
@@ -42,7 +42,7 @@ public:
     [[nodiscard]] std::string_view to_string(const Unit& unit) const noexcept;
 
     [[nodiscard]] static const UnitRegistry& si() noexcept;
-    [[nodiscard]] static const UnitRegistry& acoustics() noexcept;
+    [[nodiscard]] static const UnitRegistry& common() noexcept;
 
 private:
     struct TransparentHash {

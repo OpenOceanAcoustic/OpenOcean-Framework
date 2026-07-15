@@ -2,7 +2,6 @@
 /// @file pin_type.hpp
 /// @brief Canonical PinType contract for M04 pre-compile validation.
 
-#include "openocean/core/registry/builtin_registry.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 
 #include <cstdint>
@@ -12,28 +11,6 @@
 
 namespace openocean {
 namespace types {
-
-enum class PropagationProductType : std::uint8_t {
-    kNone = 0,
-    kArrivalSet,
-    kImpulseResponse,
-    kPressureField,
-    kParticleVelocityField,
-    kTransferFunction,
-    kTransmissionLossField,
-};
-
-enum class CoherenceMode : std::uint8_t {
-    kUnknown = 0,
-    kCoherent,
-    kIncoherent,
-    kStatistical,
-};
-
-[[nodiscard]] std::string_view to_string(PropagationProductType type) noexcept;
-[[nodiscard]] PropagationProductType propagation_product_type_from_string(std::string_view text) noexcept;
-[[nodiscard]] std::string_view to_string(CoherenceMode mode) noexcept;
-[[nodiscard]] CoherenceMode coherence_mode_from_string(std::string_view text) noexcept;
 
 struct UnitConstraint {
     std::string unit_id;
@@ -59,13 +36,6 @@ struct PinType {
     std::string id;
     std::string schema_id;
     std::uint32_t contract_version = 1;
-    core::DomainRole role = core::DomainRole::kCustom;
-    PropagationProductType propagation_product = PropagationProductType::kNone;
-    core::Capability provided_capabilities = core::Capability::kNone;
-    core::Capability required_capabilities = core::Capability::kNone;
-    core::SignalDomain signal_domain = core::SignalDomain::kTimeDomain;
-    bool has_signal_domain = false;
-    CoherenceMode coherence = CoherenceMode::kUnknown;
     UnitConstraint unit;
     std::string coordinate_frame;
     SamplingConstraint sampling;

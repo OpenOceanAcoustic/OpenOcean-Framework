@@ -15,13 +15,12 @@ namespace {
 SharedArtifactAllocationRequest request(std::size_t bytes = 16U) {
     SharedArtifactAllocationRequest req;
     req.run_id = "run.shared.1";
-    req.node_id = "node.bellhop";
-    req.artifact_id = "pressure";
+    req.node_id = "node.compute";
+    req.artifact_id = "result";
     req.schema_id = "openocean.tensor.complex64.v1";
     req.schema_version = "1";
-    req.role = contracts::SonarRole::kPropagation;
     req.media_type = "application/vnd.openocean.tensor+binary";
-    req.producer_plugin_id = "openocean.acoustic.bellhop2d";
+    req.producer_plugin_id = "openocean.example.compute";
     req.producer_plugin_version = "0.1.0";
     req.bytes = bytes;
     req.dtype = "complex64";

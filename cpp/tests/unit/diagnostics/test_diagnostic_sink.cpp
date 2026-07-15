@@ -112,16 +112,16 @@ TEST_CASE("DiagnosticSink: error_count 和 warning_count", "[diagnostics]") {
 TEST_CASE("DiagnosticSink: 字段完整性（NodeId/PinId/field_path/suggestion）", "[diagnostics]") {
     DiagnosticSink sink;
     auto d = Diagnostic::error("OO-COMPILER-TYPE-001", "Pin type mismatch");
-    d.node_id    = "node-bellhop";
+    d.node_id    = "node-compute";
     d.pin_id     = "input-ssp";
-    d.field_path = "environment.sound_speed_profile";
-    d.suggestion = "Insert PressureFieldToTransferFunction node";
+    d.field_path = "request.settings.profile";
+    d.suggestion = "Insert TensorFieldToTransferFunction node";
     sink.emit(d);
 
     auto all = sink.collect_all();
-    REQUIRE(all[0].node_id    == "node-bellhop");
+    REQUIRE(all[0].node_id    == "node-compute");
     REQUIRE(all[0].pin_id     == "input-ssp");
-    REQUIRE(all[0].field_path == "environment.sound_speed_profile");
+    REQUIRE(all[0].field_path == "request.settings.profile");
     REQUIRE(all[0].suggestion.find("TransferFunction") != std::string::npos);
 }
 

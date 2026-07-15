@@ -318,6 +318,11 @@ struct SdkCodecFieldOptions {
     std::string unit;
     std::vector<int> shape;
     std::vector<std::string> semantic_tags;
+    EditorFieldImportance importance = EditorFieldImportance::kNormal;
+    EditorGroupExpansion expansion = EditorGroupExpansion::kAuto;
+    std::string widget;
+    std::vector<std::string> enum_values;
+    bool connectable = true;
 };
 
 namespace detail {
@@ -411,23 +416,72 @@ class SdkSchemaArchive {
 public:
     SdkSchemaArchive(std::string schema_id,
                      std::string schema_version,
-                     std::string description = {})
+                     std::string description = {},
+                     bool capture_defaults = false)
         : schema_id_(std::move(schema_id)),
           schema_version_(std::move(schema_version)),
-          description_(std::move(description)) {}
+          description_(std::move(description)),
+          capture_defaults_(capture_defaults) {}
 
     template <class T>
     void field(std::string id, T& value, SdkCodecFieldOptions options = {}) {
-        (void)value;
+        using U = OptionalValueT<T>;
+        if constexpr (!IsJsonLike<U>::value && !IsArtifactDescriptor<U>::value &&
+                      !kIsVector<U> &&
+                      requires(SdkSchemaArchive& archive, U& nested) {
+                          openocean_codec(archive, nested);
+                      }) {
+            const auto path = qualified_path(id);
+            EditorFieldGroupSpec group;
+            group.path = path;
+            group.parent_path = prefix_;
+            group.display_name = options.display_name.empty() ? id : std::move(options.display_name);
+            group.display_order = next_group_order_++;
+            group.importance = options.importance;
+            group.expansion = options.expansion;
+            group.description = std::move(options.description);
+            groups_.push_back(std::move(group));
+
+            const auto previous_prefix = prefix_;
+            prefix_ = path;
+            if constexpr (kIsOptional<T>) {
+                U empty{};
+                if (value.has_value()) {
+                    openocean_codec(*this, *value);
+                } else {
+                    openocean_codec(*this, empty);
+                }
+            } else {
+                openocean_codec(*this, value);
+            }
+            prefix_ = previous_prefix;
+            return;
+        }
+
         EditorFieldSpec spec;
-        spec.id = std::move(id);
-        spec.display_name = options.display_name.empty() ? spec.id : std::move(options.display_name);
+        spec.id = qualified_path(id);
+        spec.parent_path = prefix_;
+        spec.display_name = options.display_name.empty() ? std::move(id) : std::move(options.display_name);
         spec.type = codec_value_type<T>();
         spec.required = !kIsOptional<T> && options.required;
         spec.description = std::move(options.description);
         spec.unit = std::move(options.unit);
         spec.shape = std::move(options.shape);
         spec.semantic_tags = std::move(options.semantic_tags);
+        spec.importance = options.importance;
+        spec.visibility = options.importance == EditorFieldImportance::kCritical
+                              ? "primary"
+                              : std::string(to_string(options.importance));
+        spec.widget = std::move(options.widget);
+        spec.enum_values = std::move(options.enum_values);
+        spec.connectable = options.connectable;
+        if (capture_defaults_) {
+            if constexpr (kIsOptional<T>) {
+                if (value.has_value()) spec.default_value = default_json(*value).dump();
+            } else if constexpr (!IsArtifactDescriptor<T>::value) {
+                spec.default_value = default_json(value).dump();
+            }
+        }
         spec.display_order = next_order_++;
         fields_.push_back(std::move(spec));
     }
@@ -438,15 +492,46 @@ public:
         spec.schema_version = schema_version_;
         spec.description = description_;
         spec.fields = fields_;
+        spec.groups = groups_;
         return spec;
     }
 
 private:
+    template <class T>
+    [[nodiscard]] static nlohmann::ordered_json default_json(const T& value) {
+        using U = std::decay_t<T>;
+        if constexpr (IsStringLike<U>::value) {
+            return std::string(value);
+        } else if constexpr (std::is_same_v<U, bool>) {
+            return value;
+        } else if constexpr (std::is_integral_v<U> && !std::is_same_v<U, bool>) {
+            return static_cast<std::int64_t>(value);
+        } else if constexpr (std::is_floating_point_v<U>) {
+            return static_cast<double>(value);
+        } else if constexpr (kIsVector<U>) {
+            nlohmann::ordered_json array = nlohmann::ordered_json::array();
+            for (const auto& item : value) array.push_back(default_json(item));
+            return array;
+        } else if constexpr (IsJsonLike<U>::value) {
+            return value;
+        } else {
+            return nullptr;
+        }
+    }
+
+    [[nodiscard]] std::string qualified_path(std::string_view id) const {
+        return prefix_.empty() ? std::string(id) : prefix_ + "." + std::string(id);
+    }
+
     std::string schema_id_;
     std::string schema_version_;
     std::string description_;
     std::size_t next_order_ = 1;
+    std::size_t next_group_order_ = 1;
+    std::string prefix_;
+    bool capture_defaults_ = false;
     std::vector<EditorFieldSpec> fields_;
+    std::vector<EditorFieldGroupSpec> groups_;
 };
 
 class SdkJsonArchive {
@@ -521,6 +606,20 @@ template <class T>
 }
 
 template <class T>
+[[nodiscard]] EditorPayloadSpec typed_payload_from_value(
+    T value,
+    std::string schema_id,
+    std::string schema_version,
+    std::string description = {}) {
+    detail::SdkSchemaArchive archive(std::move(schema_id),
+                                     std::move(schema_version),
+                                     std::move(description),
+                                     true);
+    openocean_codec(archive, value);
+    return archive.build();
+}
+
+template <class T>
 [[nodiscard]] nlohmann::ordered_json typed_payload_to_json(const T& value) {
     detail::SdkJsonArchive archive;
     archive.field("payload", value);
@@ -575,15 +674,11 @@ class SdkNodeBuilder {
 public:
     SdkNodeBuilder(std::string id, std::string display_name);
 
-    SdkNodeBuilder& domain_role(core::DomainRole role);
     SdkNodeBuilder& parameter_schema(std::string schema_id);
     SdkNodeBuilder& input_schema(std::string schema_id);
     SdkNodeBuilder& output_schema(std::string schema_id);
     SdkNodeBuilder& input_mode(InputMode mode);
     SdkNodeBuilder& streaming_mode(StreamingMode mode);
-    SdkNodeBuilder& provided_capabilities(core::Capability capabilities);
-    SdkNodeBuilder& required_capabilities(core::Capability capabilities);
-    SdkNodeBuilder& physical_assumption(PhysicalAssumption assumption);
 
     [[nodiscard]] EditorNodeSpec build() const;
 
@@ -759,8 +854,6 @@ struct PluginPackageSpec {
 [[nodiscard]] PluginSdkPackage build_arithmetic_example_plugin_package();
 [[nodiscard]] PluginSdkPackage build_core_chain_process_worker_package(
     std::string worker_entrypoint);
-[[nodiscard]] PluginSdkPackage build_bellhop2d_process_worker_package(
-    std::string worker_entrypoint = "${OPENOCEAN_BELLHOP_WORKER}");
 [[nodiscard]] compiler::ExecutionPlan arithmetic_example_execution_plan(
     std::string node_id = "arithmetic_sum");
 [[nodiscard]] runtime::RunContext::DataPayload arithmetic_example_input_payload(
