@@ -82,6 +82,11 @@ export function ScratchNodeLibrary({
           <option value="dataflow">数据流 DAG</option>
           <option value="hybrid_token">混合控制流</option>
         </select></label>
+        {executionModel === 'hybrid_token' ? (
+          <div className="graph-control-policy" role="status">
+            未处理失败：终止整图
+          </div>
+        ) : null}
         <div className="scratch-action-grid">
           <button type="button" onClick={onInstall} disabled={busy}>安装</button>
           <button type="button" onClick={onCreateSession} disabled={busy}>创建会话</button>

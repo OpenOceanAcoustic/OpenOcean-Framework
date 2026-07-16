@@ -63,9 +63,9 @@ test('Studio 用 Branch 控制真实 OOB 计算与 SHD 写入的执行和跳过'
   await connectAndExpectEdgeCount(page,
     socket(page.getByTestId('rf__node-Flow.Entry'), 'out'), socket(branch, 'in'), 9);
   await connectAndExpectEdgeCount(page, socket(branch, 'then'), socket(oob, 'in'), 10);
-  await connectAndExpectEdgeCount(page, socket(oob, 'out'), socket(writer, 'in'), 11);
+  await connectAndExpectEdgeCount(page, socket(oob, 'done'), socket(writer, 'in'), 11);
   await connectAndExpectEdgeCount(page,
-    socket(writer, 'out'), socket(page.getByTestId('rf__node-Flow.Return'), 'in'), 12);
+    socket(writer, 'done'), socket(page.getByTestId('rf__node-Flow.Return'), 'in'), 12);
   await connectAndExpectEdgeCount(page,
     socket(branch, 'else'), socket(page.getByTestId('rf__node-Flow.Return-2'), 'in'), 13);
 
@@ -94,13 +94,13 @@ test('Studio 用 Branch 控制真实 OOB 计算与 SHD 写入的执行和跳过'
   expect(oobSnapshot?.attributes?.['process.worker.plugin_version']).toBe('1.4.0');
   expect(oobSnapshot?.attributes?.['stable_abi.version']).toBe('openocean.stable_abi.v1');
   expect(oobSnapshot?.attributes?.['package.digest'])
-    .toBe('xxh256:4e45700308f642313c9b757aa24d3a05c2d2bee232cbf04c29b1a0d98d6281c2');
+    .toBe('xxh256:4eaade77688e1a28be9c1946582c9fdcd2be60d4cef0184a7820b4025c3363fc');
   expect(writerSnapshot?.completed).toBe(true);
   expect(writerSnapshot?.plugin_id).toBe('openocean.demo.oob_shd_writer');
   expect(writerSnapshot?.attributes?.['process.worker.plugin_version']).toBe('1.2.0');
   expect(writerSnapshot?.attributes?.['stable_abi.version']).toBe('openocean.stable_abi.v1');
   expect(writerSnapshot?.attributes?.['package.digest'])
-    .toBe('xxh256:439824acbb24df1bdee0fac67ca9f6fb5141ee0521dd83b907f734b54dde3852');
+    .toBe('xxh256:cf8e433a1194eb998ffc73587b61ce56f470a97f943ee90add36b37ea22bc5ba');
   expect(writerSnapshot?.attributes?.['process.worker.output.export.bytes']).toBe('4092088');
   expect(writerSnapshot?.attributes?.['process.worker.output.export.sha256']).toBe(trueDigest);
   expect(JSON.stringify(oobSnapshot?.attributes ?? {}).toLowerCase()).not.toContain('execution_token');
@@ -122,7 +122,7 @@ test('Studio 用 Branch 控制真实 OOB 计算与 SHD 写入的执行和跳过'
   await expectDocumentField(page, sessionId, 'Flow.Branch', 'value', false);
   await editField(page, sessionId, writer, 'OOB.ShdWriter', 'output_path', falseOutput);
   await validateAndRun(page);
-  const falseRun = await waitForTerminalRun(page, sessionId, trueRun.run_id);
+  const falseRun = await waitForTerminalRun(page, sessionId, [trueRun.run_id]);
   expect(falseRun.lifecycle).toBe('completed');
   await expect(stat(falseOutput)).rejects.toThrow();
 
@@ -137,6 +137,40 @@ test('Studio 用 Branch 控制真实 OOB 计算与 SHD 写入的执行和跳过'
     event.name === 'control.node_skipped');
   expect(JSON.stringify(skipped)).toContain('OOB.Run');
   expect(JSON.stringify(skipped)).toContain('OOB.ShdWriter');
+
+  await condition.evaluate((element: HTMLInputElement) => element.click());
+  await expect(condition).toBeChecked();
+  await expectDocumentField(page, sessionId, 'Flow.Branch', 'value', true);
+  await editField(page, sessionId, writer, 'OOB.ShdWriter', 'output_path', trueOutput);
+  await validateAndRun(page);
+  const failedRun = await waitForTerminalRun(page, sessionId, [trueRun.run_id, falseRun.run_id]);
+  expect(failedRun.lifecycle).toBe('failed');
+
+  const failedSnapshot = await readSnapshot(page, failedRun.run_id);
+  expect(failedSnapshot.metadata?.outcome).toBe('failed');
+  const defaultFailedWriter = snapshotNode(failedSnapshot, 'OOB.ShdWriter');
+  expect(defaultFailedWriter?.failed).toBe(true);
+  expect(defaultFailedWriter?.failure_handled).toBe(false);
+  expect(defaultFailedWriter?.attributes?.['control.outcome.route']).toBe('graph_failed');
+
+  await dragTemplate(page, 'Return', 'Flow.Return-3', { x: 0.94, y: 0.43 });
+  await connectAndExpectEdgeCount(page,
+    socket(writer, 'failed'), socket(page.getByTestId('rf__node-Flow.Return-3'), 'in'), 14);
+  await validateAndRun(page);
+  const recoveredRun = await waitForTerminalRun(
+    page, sessionId, [trueRun.run_id, falseRun.run_id, failedRun.run_id],
+  );
+  expect(recoveredRun.lifecycle).toBe('completed');
+
+  const recoveredSnapshot = await readSnapshot(page, recoveredRun.run_id);
+  expect(recoveredSnapshot.metadata?.outcome).toBe('completed_with_recovery');
+  const recoveredWriter = snapshotNode(recoveredSnapshot, 'OOB.ShdWriter');
+  expect(recoveredWriter?.failed).toBe(true);
+  expect(recoveredWriter?.failure_handled).toBe(true);
+  expect(recoveredWriter?.completed).toBe(false);
+  expect(recoveredWriter?.attributes?.['control.outcome.route']).toBe('explicit_successor');
+  expect(snapshotNode(recoveredSnapshot, 'Flow.Return-3')?.completed).toBe(true);
+  expect(createHash('sha256').update(await readFile(trueOutput)).digest('hex')).toBe(trueDigest);
 });
 
 function output(page: Page) {
@@ -259,14 +293,17 @@ async function validateAndRun(page: Page) {
   await page.getByRole('button', { name: '运行', exact: true }).click();
 }
 
-async function waitForTerminalRun(page: Page, sessionId: string, previousRunId = '') {
-  let matched: { run_id: string; lifecycle: string } | undefined;
+async function waitForTerminalRun(page: Page, sessionId: string, excludedRunIds: string[] = []) {
+  let matched: { run_id: string; lifecycle: string; created_unix?: number } | undefined;
   await expect.poll(async () => {
     const response = await page.request.get('/api/ops/runs');
     if (!response.ok()) return '';
     const payload = await response.json();
-    matched = (payload.runs as Array<{ run_id: string; session_id: string; lifecycle: string }>)
-      .find((item) => item.session_id === sessionId && item.run_id !== previousRunId);
+    matched = (payload.runs as Array<{
+      run_id: string; session_id: string; lifecycle: string; created_unix?: number;
+    }>)
+      .filter((item) => item.session_id === sessionId && !excludedRunIds.includes(item.run_id))
+      .sort((left, right) => (right.created_unix ?? 0) - (left.created_unix ?? 0))[0];
     return matched?.lifecycle ?? '';
   }, { timeout: 90_000 }).toMatch(/completed|failed|canceled|cancelled/);
   if (!matched) throw new Error('terminal run record was not found');
@@ -274,6 +311,7 @@ async function waitForTerminalRun(page: Page, sessionId: string, previousRunId =
 }
 
 async function readSnapshot(page: Page, runId: string): Promise<{
+  metadata?: { outcome?: string };
   attributes?: Record<string, string>;
   nodes?: SnapshotNode[];
 }> {
@@ -287,6 +325,8 @@ interface SnapshotNode {
   node_id: string;
   plugin_id?: string;
   completed?: boolean;
+  failed?: boolean;
+  failure_handled?: boolean;
   skipped_by_control?: boolean;
   attributes?: Record<string, string>;
 }

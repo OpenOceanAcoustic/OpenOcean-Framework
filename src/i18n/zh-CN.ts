@@ -16,6 +16,7 @@ export function uiText(key: keyof typeof text): string {
 const runtimeStates: Record<string, string> = {
   idle: '空闲', running: '运行中', succeeded: '成功', failed: '失败',
   paused: '已暂停', canceled: '已取消', 'cache-hit': '缓存命中', skipped: '已跳过',
+  'failed-recovered': '已失败，已恢复',
 };
 
 export function runtimeStateLabel(value: string): string {

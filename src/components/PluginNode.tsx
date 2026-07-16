@@ -82,7 +82,8 @@ export function PluginNode({ data, selected }: NodeProps) {
           {node.pluginId ? ` / ${node.pluginId}@${node.pluginVersion ?? 'unknown'}` : ''}
         </span>
       </div>
-      <ExecSocketBar inputs={node.execInputs ?? []} outputs={node.execOutputs ?? []} />
+      <ExecSocketBar inputs={node.execInputs ?? []} outputs={node.execOutputs ?? []}
+        connectedHandles={new Set(node.connectedHandles ?? [])} />
       <div className="plugin-node-body">
         <PortColumn direction="input" node={node} ports={node.inputs ?? []} />
         <PortColumn direction="output" node={node} ports={node.outputs ?? []} />
@@ -92,28 +93,37 @@ export function PluginNode({ data, selected }: NodeProps) {
   );
 }
 
-function ExecSocketBar({ inputs, outputs }: {
+function ExecSocketBar({ inputs, outputs, connectedHandles }: {
   inputs: BlueprintSocketDescriptor[];
   outputs: BlueprintSocketDescriptor[];
+  connectedHandles: Set<string>;
 }) {
   if (inputs.length === 0 && outputs.length === 0) return null;
   return <div className="plugin-exec-control-bar" aria-label="执行端口">
-    <ExecSocketGroup direction="input" sockets={inputs} />
-    <ExecSocketGroup direction="output" sockets={outputs} />
+    <ExecSocketGroup direction="input" sockets={inputs} connectedHandles={connectedHandles} />
+    <ExecSocketGroup direction="output" sockets={outputs} connectedHandles={connectedHandles} />
   </div>;
 }
 
-function ExecSocketGroup({ direction, sockets }: {
+function ExecSocketGroup({ direction, sockets, connectedHandles }: {
   direction: 'input' | 'output'; sockets: BlueprintSocketDescriptor[];
+  connectedHandles: Set<string>;
 }) {
   return <div className={`plugin-exec-group ${direction}`}>
-    {sockets.map((socket) => <div className="plugin-exec-socket" key={socket.socket_id}>
+    {sockets.map((socket) => {
+      const connected = connectedHandles.has(socket.pin_id);
+      const failure = direction === 'output' && socket.outcome_class === 'failure';
+      return <div className={`plugin-exec-socket${failure ? ' failure-outcome' : ''}${connected ? ' connected' : ''}`}
+        key={socket.socket_id}>
       <Handle className="exec-handle"
         type={direction === 'input' ? 'target' : 'source'}
         position={direction === 'input' ? Position.Left : Position.Right}
         id={socket.pin_id} />
       <span>{socket.display_name || socket.pin_id}</span>
-    </div>)}
+      {failure ? <small className="failure-route-badge">
+        {connected ? '失败 → 已连接' : '默认失败路由 → 图失败'}
+      </small> : null}
+    </div>})}
   </div>;
 }
 
