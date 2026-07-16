@@ -14,7 +14,7 @@ void print_usage(std::ostream& out) {
     out << "Usage:\n"
         << "  openocean_plugin_builder arithmetic --output <package.apkg>\n"
         << "  openocean_plugin_builder core-chain --output <package.apkg> --worker <oo_process_pool_mock_worker>\n"
-        << "  openocean_plugin_builder build --spec <package-spec.json> --output <archive.apkg>\n"
+        << "  openocean_plugin_builder build --spec <package-spec.json> --output <archive.apkg> [--bundle-dependencies <plugin-store>]\n"
         << "  openocean_plugin_builder pack <package-directory.apkg> --output <archive.apkg>\n"
         << "  openocean_plugin_builder inspect <package.apkg>\n";
 }
@@ -67,6 +67,24 @@ int main(int argc, const char* const* argv) {
             return 1;
         }
         auto spec = std::move(parsed).value();
+        if (spec.execution.kind == PackageExecutionKind::kBlueprintProgram) {
+            CompositeApkgBuildOptions composite_options;
+            composite_options.authoring_root =
+                std::filesystem::absolute(spec_path).parent_path();
+            composite_options.dependency_store_root =
+                value_after(argc, argv, "--bundle-dependencies");
+            composite_options.bundle_dependencies =
+                !composite_options.dependency_store_root.empty();
+            auto built = build_composite_apkg_archive(
+                spec, output, composite_options);
+            if (built.is_error()) {
+                print_status(built.status());
+                return 1;
+            }
+            std::cout << "built " << output.string()
+                      << " digest=" << built.value().package_digest << "\n";
+            return 0;
+        }
         if (!std::filesystem::is_regular_file(spec.execution.source_executable)) {
             std::cerr << "package spec source executable does not exist\n";
             return 1;

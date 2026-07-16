@@ -2,6 +2,7 @@
 
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/io/yaml.hpp"
+#include "openocean/project/models.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
 #include <nlohmann/json.hpp>
@@ -14,6 +15,7 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -734,6 +736,8 @@ std::string_view to_string(SdkExecutorKind kind) noexcept {
         return "command_executable";
     case SdkExecutorKind::kProcessWorker:
         return "process_worker";
+    case SdkExecutorKind::kBlueprintProgram:
+        return "blueprint_program";
     case SdkExecutorKind::kUnknown:
         return "unknown";
     }
@@ -745,6 +749,7 @@ SdkExecutorKind sdk_executor_kind_from_string(std::string_view text) noexcept {
     if (text == "python_pydantic") return SdkExecutorKind::kPythonPydantic;
     if (text == "command_executable") return SdkExecutorKind::kCommandExecutable;
     if (text == "process_worker") return SdkExecutorKind::kProcessWorker;
+    if (text == "blueprint_program") return SdkExecutorKind::kBlueprintProgram;
     return SdkExecutorKind::kUnknown;
 }
 
@@ -784,11 +789,48 @@ std::string_view to_string(GeneratedFileKind kind) noexcept {
         return "license";
     case GeneratedFileKind::kDigestJson:
         return "digest_json";
+    case GeneratedFileKind::kBlueprintAsset:
+        return "blueprint_asset";
+    case GeneratedFileKind::kDependencyLock:
+        return "dependency_lock";
+    case GeneratedFileKind::kBundledPackage:
+        return "bundled_package";
     case GeneratedFileKind::kUnknown:
         return "unknown";
     }
     return "unknown";
 }
+
+namespace {
+
+[[nodiscard]] GeneratedFileKind generated_file_kind_from_string(
+    std::string_view value) noexcept {
+    for (const auto kind : {GeneratedFileKind::kPackageMetadata,
+                            GeneratedFileKind::kPackageSpec,
+                            GeneratedFileKind::kManifestJson,
+                            GeneratedFileKind::kSchemaJson,
+                            GeneratedFileKind::kInterfaceJson,
+                            GeneratedFileKind::kEditorJson,
+                            GeneratedFileKind::kEditorYaml,
+                            GeneratedFileKind::kCppStub,
+                            GeneratedFileKind::kPythonStub,
+                            GeneratedFileKind::kCommandStub,
+                            GeneratedFileKind::kProcessWorkerStub,
+                            GeneratedFileKind::kRuntimeBinary,
+                            GeneratedFileKind::kSampleGraph,
+                            GeneratedFileKind::kSamplePayload,
+                            GeneratedFileKind::kDeveloperLog,
+                            GeneratedFileKind::kLicense,
+                            GeneratedFileKind::kDigestJson,
+                            GeneratedFileKind::kBlueprintAsset,
+                            GeneratedFileKind::kDependencyLock,
+                            GeneratedFileKind::kBundledPackage}) {
+        if (to_string(kind) == value) return kind;
+    }
+    return GeneratedFileKind::kUnknown;
+}
+
+}  // namespace
 
 [[nodiscard]] Status archive_status(std::string message,
                                     archive* handle,
@@ -1485,7 +1527,8 @@ CompositePortKind composite_port_kind_from_string(std::string_view text) noexcep
 
 namespace {
 
-[[nodiscard]] bool valid_sha256_hex(std::string_view value) noexcept {
+[[nodiscard]] bool valid_digest(std::string_view value) noexcept {
+    if (value.starts_with("xxh256:")) value.remove_prefix(7U);
     return value.size() == 64U && std::all_of(value.begin(), value.end(), [](char ch) {
         return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
     });
@@ -1774,10 +1817,10 @@ contracts::ContractValidationResult validate_plugin_package_spec(
                           "composite root asset id is required",
                           "execution.composite.root_asset_id");
             }
-            if (!valid_sha256_hex(composite.content_digest) ||
-                !valid_sha256_hex(composite.execution_digest)) {
+            if (!valid_digest(composite.content_digest) ||
+                !valid_digest(composite.execution_digest)) {
                 add_error(result, "package_spec.composite_digest",
-                          "composite content and execution digests must be lowercase SHA-256 hex",
+                          "composite content and execution digests must be canonical hashes",
                           "execution.composite");
             }
             if (composite.max_call_depth == 0U || composite.max_call_depth > 64U) {
@@ -1821,10 +1864,10 @@ contracts::ContractValidationResult validate_plugin_package_spec(
                     add_error(result, "package_spec.dependency_identity",
                               "dependency plugin id and exact version are required", path);
                 }
-                if (!valid_sha256_hex(dependency.package_digest) ||
-                    !valid_sha256_hex(dependency.interface_hash)) {
+                if (!valid_digest(dependency.package_digest) ||
+                    !valid_digest(dependency.interface_hash)) {
                     add_error(result, "package_spec.dependency_digest",
-                              "dependency package and interface digests must be lowercase SHA-256 hex",
+                              "dependency package and interface digests must be canonical hashes",
                               path);
                 }
                 if (!dependencies.emplace(dependency.plugin_id, dependency.version).second) {
@@ -2227,12 +2270,13 @@ contracts::ContractValidationResult validate_generated_files(
                       "Every generated file path must be unique.");
         }
         if (file.kind != GeneratedFileKind::kRuntimeBinary &&
+            file.kind != GeneratedFileKind::kBundledPackage &&
             contains_nul(file.content)) {
             add_error(result,
                       "OO-SDK-FILE-005",
                       "generated file content contains NUL bytes",
                       base + ".content",
-                      "SDK v1 generated artifacts are text files only.");
+                      "Only runtime binaries and validated bundled APKG files may be binary.");
         }
     }
     return result;
@@ -2551,6 +2595,9 @@ PluginSdkPackage build_sdk_package_from_spec(
                                                   std::move(class_name)));
     }
     for (const auto& node : package.spec.nodes) {
+        if (executor_kind == SdkExecutorKind::kBlueprintProgram) {
+            continue;
+        }
         if (executor_kind == SdkExecutorKind::kProcessWorker) {
             package.stubs.descriptors.push_back(
                 build_process_worker_stub_descriptor(package.spec,
@@ -2743,6 +2790,9 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                 *package.certification_fault_fixture).dump(),
         });
     }
+
+    files.insert(files.end(), options.additional_files.begin(),
+                 options.additional_files.end());
 
     return files;
 }
@@ -2975,6 +3025,337 @@ Result<ApkgPackage> pack_apkg_archive(
     return Result<ApkgPackage>::Ok(std::move(package));
 }
 
+Result<ApkgPackage> build_composite_apkg_archive(
+    const PluginPackageSpec& spec,
+    const std::filesystem::path& archive_path,
+    const CompositeApkgBuildOptions& options) {
+    const auto validation = validate_plugin_package_spec(spec);
+    if (!validation.ok()) {
+        return Result<ApkgPackage>::Error(validation_status(
+            validation, "cannot build composite APKG from invalid package spec"));
+    }
+    if (spec.execution.kind != PackageExecutionKind::kBlueprintProgram ||
+        !spec.execution.composite.has_value()) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "composite APKG build requires blueprint_program execution",
+            "execution.kind",
+            "Declare a PackageSpec v2 composite program."));
+    }
+    if (options.authoring_root.empty()) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument, "composite authoring root is required",
+            "authoring_root", "Pass the project or export root containing the root asset."));
+    }
+
+    std::error_code ec;
+    const auto authoring_root =
+        std::filesystem::weakly_canonical(options.authoring_root, ec);
+    if (ec || !std::filesystem::is_directory(authoring_root, ec) || ec) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument, "composite authoring root is invalid",
+            "authoring_root", "Pass an existing local authoring directory."));
+    }
+    const auto& composite = *spec.execution.composite;
+    const auto asset_path =
+        std::filesystem::weakly_canonical(authoring_root / composite.root_asset_path, ec);
+    if (ec || !std::filesystem::is_regular_file(asset_path, ec) || ec ||
+        !path_is_within(asset_path, authoring_root)) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument,
+            "composite root asset is missing or escapes the authoring root",
+            "execution.composite.root_asset_path",
+            "Package an existing .oobp.json below the authoring root."));
+    }
+    auto asset_text = read_text_file(asset_path, "execution.composite.root_asset_path");
+    if (asset_text.is_error()) return Result<ApkgPackage>::Error(asset_text.status());
+    auto asset = project::BlueprintAsset::from_json(asset_text.value());
+    if (asset.is_error()) return Result<ApkgPackage>::Error(asset.status());
+    auto execution_digest = asset.value().document.compute_execution_digest();
+    if (execution_digest.is_error()) {
+        return Result<ApkgPackage>::Error(execution_digest.status());
+    }
+    if (asset.value().asset_id.value() != composite.root_asset_id ||
+        asset.value().document.content_digest != composite.content_digest ||
+        execution_digest.value() != composite.execution_digest) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kCacheCorrupt,
+            "composite root asset identity or digest does not match PackageSpec",
+            "execution.composite",
+            "Refresh the composite PackageSpec from the current blueprint asset."));
+    }
+
+    ApkgBuildOptions build_options;
+    build_options.include_samples = false;
+    build_options.additional_files.push_back(GeneratedFile{
+        GeneratedFileKind::kBlueprintAsset,
+        composite.root_asset_path,
+        asset_text.value(),
+    });
+
+    OrderedJson dependency_lock{
+        {"format", "openocean.plugin_dependency_lock.v1"},
+        {"dependencies", OrderedJson::array()},
+    };
+    for (const auto& dependency : composite.dependencies) {
+        dependency_lock["dependencies"].push_back(dependency_json(dependency));
+    }
+    build_options.additional_files.push_back(GeneratedFile{
+        GeneratedFileKind::kDependencyLock,
+        "dependencies.lock.json",
+        dependency_lock.dump(),
+    });
+
+    std::uint64_t bundled_bytes = 0;
+    if (options.bundle_dependencies && !composite.dependencies.empty()) {
+        if (options.dependency_store_root.empty()) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument,
+                "dependency store root is required when bundling dependencies",
+                "dependency_store_root",
+                "Pass the validated plugin store used to resolve exact dependency locks."));
+        }
+        const auto store_root =
+            std::filesystem::weakly_canonical(options.dependency_store_root, ec);
+        if (ec || !std::filesystem::is_directory(store_root, ec) || ec) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument, "dependency store root is invalid",
+                "dependency_store_root", "Pass an existing plugin store."));
+        }
+        auto registry_text = read_text_file(store_root / "registry.json", "registry.json");
+        if (registry_text.is_error()) {
+            return Result<ApkgPackage>::Error(registry_text.status());
+        }
+        const auto registry = OrderedJson::parse(registry_text.value(), nullptr, false);
+        if (!registry.is_object() || !registry.contains("packages") ||
+            !registry["packages"].is_array()) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kCacheCorrupt, "dependency store registry is malformed",
+                "registry.json", "Rebuild the plugin registry before bundling."));
+        }
+
+        const auto dependency_identity = [](std::string_view plugin_id,
+                                            std::string_view version) {
+            return std::string(plugin_id) + "@" + std::string(version);
+        };
+        const auto root_dependency_key =
+            dependency_identity(spec.plugin.spec.plugin_id, spec.plugin.spec.version);
+        std::vector<std::pair<PluginDependencySpec, std::size_t>> pending;
+        for (const auto& dependency : composite.dependencies) {
+            pending.emplace_back(dependency, 1U);
+        }
+        std::map<std::string, PluginDependencySpec> resolved;
+        std::map<std::string, std::vector<std::string>> dependency_graph;
+        for (const auto& dependency : composite.dependencies) {
+            dependency_graph[root_dependency_key].push_back(
+                dependency_identity(dependency.plugin_id, dependency.version));
+        }
+
+        std::size_t bundled_count = 0;
+        std::size_t pending_index = 0;
+        while (pending_index < pending.size()) {
+            const auto [dependency, depth] = pending[pending_index++];
+            const auto dependency_key =
+                dependency_identity(dependency.plugin_id, dependency.version);
+            if (dependency_key == root_dependency_key) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kInvalidArgument,
+                    "composite dependency graph contains a cycle to the root package",
+                    dependency_key, "Remove recursive package dependencies."));
+            }
+            if (depth > options.max_dependency_depth) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kResourceExhausted,
+                    "composite dependency depth exceeds build budget",
+                    dependency_key, "Flatten or split the dependency graph."));
+            }
+            const auto resolved_it = resolved.find(dependency_key);
+            if (resolved_it != resolved.end()) {
+                if (resolved_it->second.package_digest != dependency.package_digest ||
+                    resolved_it->second.interface_hash != dependency.interface_hash) {
+                    return Result<ApkgPackage>::Error(sdk_status(
+                        ErrorCode::kPluginVersionMismatch,
+                        "dependency graph binds one plugin version to conflicting facts",
+                        dependency_key,
+                        "Use one immutable package digest and interface hash per version."));
+                }
+                continue;
+            }
+            const OrderedJson* match = nullptr;
+            for (const auto& entry : registry["packages"]) {
+                if (!entry.is_object() ||
+                    entry.value("plugin_id", "") != dependency.plugin_id ||
+                    entry.value("plugin_version", "") != dependency.version) {
+                    continue;
+                }
+                if (match != nullptr) {
+                    return Result<ApkgPackage>::Error(sdk_status(
+                        ErrorCode::kCacheCorrupt,
+                        "dependency store contains duplicate package identities",
+                        "registry.json.packages",
+                        "Rebuild the plugin registry before bundling."));
+                }
+                match = &entry;
+            }
+            if (match == nullptr) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kPluginNotFound, "locked dependency is not installed",
+                    dependency.plugin_id,
+                    "Install the exact dependency before using --bundle-dependencies."));
+            }
+            if (match->value("package_digest", "") != dependency.package_digest) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kPluginVersionMismatch,
+                    "installed dependency digest does not match dependency lock",
+                    dependency.plugin_id,
+                    "Install the exact locked dependency version and digest."));
+            }
+            bool interface_match = false;
+            if (match->contains("interfaces") && (*match)["interfaces"].is_array()) {
+                for (const auto& interface_entry : (*match)["interfaces"]) {
+                    interface_match = interface_match ||
+                        (interface_entry.is_object() &&
+                         interface_entry.value("interface_hash", "") ==
+                             dependency.interface_hash);
+                }
+            }
+            if (!interface_match) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kPluginVersionMismatch,
+                    "installed dependency interface hash does not match dependency lock",
+                    dependency.plugin_id,
+                    "Rebuild the composite against the installed dependency interface."));
+            }
+            const auto install_root = std::filesystem::path(
+                match->value("install_root", std::string{}));
+            if (!std::filesystem::is_directory(install_root, ec) || ec ||
+                !path_is_within(install_root, store_root)) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kCacheCorrupt,
+                    "dependency install root is missing or escapes the plugin store",
+                    dependency.plugin_id,
+                    "Repair the plugin store before bundling."));
+            }
+            if (++bundled_count > options.max_package_count) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kResourceExhausted, "composite package count exceeds budget",
+                    "dependencies", "Reduce the dependency graph size."));
+            }
+            const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+            const auto temporary_archive = std::filesystem::temp_directory_path() /
+                ("openocean-composite-dependency-" + std::to_string(nonce) + "-" +
+                 std::to_string(bundled_count) + ".apkg");
+            std::filesystem::remove(temporary_archive, ec);
+            auto packed = pack_apkg_archive(install_root, temporary_archive);
+            if (packed.is_error()) {
+                std::filesystem::remove(temporary_archive, ec);
+                return Result<ApkgPackage>::Error(packed.status());
+            }
+            if (packed.value().package_digest != dependency.package_digest) {
+                std::filesystem::remove(temporary_archive, ec);
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kCacheCorrupt,
+                    "bundled dependency changed after registry validation",
+                    dependency.plugin_id,
+                    "Reinstall the dependency from a validated APKG."));
+            }
+            const auto package_spec_it = std::find_if(
+                packed.value().files.begin(), packed.value().files.end(),
+                [](const GeneratedFile& file) {
+                    return rel_string(file.relative_path) == "package-spec.json";
+                });
+            if (package_spec_it != packed.value().files.end()) {
+                auto dependency_spec =
+                    plugin_package_spec_from_json(package_spec_it->content);
+                if (dependency_spec.is_error()) {
+                    std::filesystem::remove(temporary_archive, ec);
+                    return Result<ApkgPackage>::Error(dependency_spec.status());
+                }
+                if (dependency_spec.value().execution.kind ==
+                        PackageExecutionKind::kBlueprintProgram &&
+                    dependency_spec.value().execution.composite.has_value()) {
+                    for (const auto& transitive :
+                         dependency_spec.value().execution.composite->dependencies) {
+                        dependency_graph[dependency_key].push_back(
+                            dependency_identity(transitive.plugin_id,
+                                                transitive.version));
+                        pending.emplace_back(transitive, depth + 1U);
+                    }
+                }
+            }
+            auto archive_content = read_binary_file_content(temporary_archive);
+            std::filesystem::remove(temporary_archive, ec);
+            if (archive_content.empty()) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kIoError, "bundled dependency archive is empty",
+                    dependency.plugin_id, "Retry the composite build."));
+            }
+            const auto archive_size = static_cast<std::uint64_t>(archive_content.size());
+            if (archive_size > options.max_total_uncompressed_bytes - bundled_bytes) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kResourceExhausted,
+                    "bundled dependency bytes exceed aggregate budget",
+                    "dependencies", "Reduce bundled dependencies or use reference mode."));
+            }
+            bundled_bytes += archive_size;
+            resolved.emplace(dependency_key, dependency);
+            build_options.additional_files.push_back(GeneratedFile{
+                GeneratedFileKind::kBundledPackage,
+                std::filesystem::path("dependencies") /
+                    (safe_token(dependency.plugin_id) + "-" +
+                     safe_token(dependency.version) + ".apkg"),
+                std::move(archive_content),
+            });
+        }
+
+        std::map<std::string, int> visit_state;
+        std::function<Status(const std::string&)> visit_dependency;
+        visit_dependency = [&](const std::string& key) -> Status {
+            const auto state = visit_state[key];
+            if (state == 1) {
+                return sdk_status(ErrorCode::kInvalidArgument,
+                                  "composite dependency graph contains a cycle",
+                                  key, "Remove recursive package dependencies.");
+            }
+            if (state == 2) return Status::Ok();
+            visit_state[key] = 1;
+            const auto graph_it = dependency_graph.find(key);
+            if (graph_it != dependency_graph.end()) {
+                for (const auto& child : graph_it->second) {
+                    auto status = visit_dependency(child);
+                    if (!status.ok()) return status;
+                }
+            }
+            visit_state[key] = 2;
+            return Status::Ok();
+        };
+        auto graph_status = visit_dependency(root_dependency_key);
+        if (!graph_status.ok()) {
+            return Result<ApkgPackage>::Error(std::move(graph_status));
+        }
+    }
+
+    auto package = build_sdk_package_from_spec(
+        spec.plugin.spec, SdkExecutorKind::kBlueprintProgram, {}, false,
+        spec.plugin.sdk_log);
+    package.license_text = spec.plugin.license_text;
+    package.certification_fault_fixture = spec.plugin.certification_fault_fixture;
+    package.package_spec_json = plugin_package_spec_to_json(spec).dump();
+
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto staging = std::filesystem::temp_directory_path() /
+        ("openocean-composite-build-" + std::to_string(nonce) + ".apkg");
+    std::filesystem::remove_all(staging, ec);
+    auto built = build_apkg_package(package, staging, build_options);
+    if (built.is_error()) {
+        std::filesystem::remove_all(staging, ec);
+        return built;
+    }
+    auto packed = pack_apkg_archive(staging, archive_path);
+    std::filesystem::remove_all(staging, ec);
+    return packed;
+}
+
 [[nodiscard]] Result<std::filesystem::path> extract_apkg_archive(
     const std::filesystem::path& archive_path) {
     const auto staging = archive_staging_path(archive_path);
@@ -3110,6 +3491,23 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
 
     std::map<std::string, std::string> digests;
     std::vector<GeneratedFile> files;
+    std::map<std::string, GeneratedFileKind> declared_kinds;
+    if (package_json.contains("files") && package_json["files"].is_array()) {
+        for (const auto& entry : package_json["files"]) {
+            if (!entry.is_object()) continue;
+            const auto path = entry.value("path", std::string{});
+            const auto kind = generated_file_kind_from_string(
+                entry.value("kind", std::string{}));
+            if (path.empty() || kind == GeneratedFileKind::kUnknown ||
+                !declared_kinds.emplace(path, kind).second) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kCacheCorrupt,
+                    ".apkg file kind metadata is invalid or duplicated",
+                    "package.json.files",
+                    "Rebuild the package with the official builder."));
+            }
+        }
+    }
     for (auto it = digest_json["files"].begin();
          it != digest_json["files"].end();
          ++it) {
@@ -3134,8 +3532,19 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
                                         "digests.json.files." + it.key());
         if (file_text.is_error()) return Result<ApkgPackage>::Error(file_text.status());
         GeneratedFile file;
-        file.kind = rel == "package.json" ? GeneratedFileKind::kPackageMetadata
-                                          : GeneratedFileKind::kUnknown;
+        if (rel == "package.json") {
+            file.kind = GeneratedFileKind::kPackageMetadata;
+        } else {
+            const auto kind_it = declared_kinds.find(it.key());
+            if (kind_it == declared_kinds.end()) {
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kCacheCorrupt,
+                    ".apkg digest file is missing declared kind metadata",
+                    "package.json.files",
+                    "Rebuild the package with the official builder."));
+            }
+            file.kind = kind_it->second;
+        }
         file.relative_path = rel;
         file.content = std::move(file_text).value();
         files.push_back(std::move(file));
@@ -3250,7 +3659,7 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
     return Result<ApkgPackage>::Ok(std::move(inspected));
 }
 
-Result<InstalledPluginPackage> install_apkg_package(
+Result<InstalledPluginPackage> install_single_apkg_package(
     const std::filesystem::path& package_root,
     const PluginInstallOptions& options) {
     if (options.plugin_store_root.empty()) {
@@ -3484,6 +3893,377 @@ Result<InstalledPluginPackage> install_apkg_package(
     installed.package_digest = std::move(package.package_digest);
     installed.generation = generation;
     return Result<InstalledPluginPackage>::Ok(std::move(installed));
+}
+
+namespace {
+
+struct CompositeInstallCandidate {
+    ApkgPackage package;
+    std::filesystem::path source_path;
+    bool is_root = false;
+};
+
+[[nodiscard]] std::string package_identity(std::string_view plugin_id,
+                                           std::string_view version) {
+    return std::string(plugin_id) + "@" + std::string(version);
+}
+
+[[nodiscard]] const GeneratedFile* package_file(const ApkgPackage& package,
+                                                std::string_view path) {
+    const auto it = std::find_if(package.files.begin(), package.files.end(),
+                                 [&](const GeneratedFile& file) {
+                                     return rel_string(file.relative_path) == path;
+                                 });
+    return it == package.files.end() ? nullptr : &(*it);
+}
+
+[[nodiscard]] bool package_has_interface_hash(const ApkgPackage& package,
+                                               std::string_view interface_hash) {
+    const auto* file = package_file(package, "package.json");
+    if (file == nullptr) return false;
+    const auto metadata = OrderedJson::parse(file->content, nullptr, false);
+    if (!metadata.is_object() || !metadata.contains("interfaces") ||
+        !metadata["interfaces"].is_array()) {
+        return false;
+    }
+    return std::any_of(metadata["interfaces"].begin(),
+                       metadata["interfaces"].end(),
+                       [&](const OrderedJson& entry) {
+                           return entry.is_object() &&
+                               entry.value("interface_hash", "") == interface_hash;
+                       });
+}
+
+[[nodiscard]] Result<OrderedJson> read_plugin_registry(
+    const std::filesystem::path& store_root) {
+    const auto registry_path = store_root / "registry.json";
+    std::error_code ec;
+    if (!std::filesystem::exists(registry_path, ec) || ec) {
+        OrderedJson empty{
+            {"format", "openocean.plugin_store.v1"},
+            {"generation", 0U},
+            {"packages", OrderedJson::array()},
+        };
+        return Result<OrderedJson>::Ok(std::move(empty));
+    }
+    auto text = read_text_file(registry_path, "registry.json");
+    if (text.is_error()) return Result<OrderedJson>::Error(text.status());
+    auto registry = OrderedJson::parse(text.value(), nullptr, false);
+    if (!registry.is_object() ||
+        registry.value("format", "") != "openocean.plugin_store.v1" ||
+        !registry.contains("packages") || !registry["packages"].is_array()) {
+        return Result<OrderedJson>::Error(sdk_status(
+            ErrorCode::kCacheCorrupt, "plugin store registry is malformed",
+            "registry.json", "Repair the registry before installing packages."));
+    }
+    return Result<OrderedJson>::Ok(std::move(registry));
+}
+
+[[nodiscard]] const OrderedJson* registry_package(
+    const OrderedJson& registry,
+    std::string_view plugin_id,
+    std::string_view version) {
+    const OrderedJson* match = nullptr;
+    for (const auto& entry : registry["packages"]) {
+        if (!entry.is_object() || entry.value("plugin_id", "") != plugin_id ||
+            entry.value("plugin_version", "") != version) {
+            continue;
+        }
+        if (match != nullptr) return nullptr;
+        match = &entry;
+    }
+    return match;
+}
+
+}  // namespace
+
+Result<InstalledPluginPackage> install_apkg_package(
+    const std::filesystem::path& package_root,
+    const PluginInstallOptions& options) {
+    if (options.plugin_store_root.empty()) {
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument, "plugin store root is required",
+            "plugin_store_root", "Pass a writable plugin store root."));
+    }
+    std::error_code ec;
+    const auto store_root =
+        std::filesystem::absolute(options.plugin_store_root, ec).lexically_normal();
+    if (ec || store_root.empty()) {
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kInvalidArgument, "plugin store root is invalid",
+            "plugin_store_root", "Pass a valid local plugin store path."));
+    }
+
+    auto root_package = inspect_apkg_package(package_root);
+    if (root_package.is_error()) {
+        return Result<InstalledPluginPackage>::Error(root_package.status());
+    }
+    const auto* root_spec_file = package_file(root_package.value(), "package-spec.json");
+    const bool has_bundled_dependencies = std::any_of(
+        root_package.value().files.begin(), root_package.value().files.end(),
+        [](const GeneratedFile& file) {
+            return file.kind == GeneratedFileKind::kBundledPackage;
+        });
+    if (root_spec_file == nullptr && !has_bundled_dependencies) {
+        return install_single_apkg_package(package_root, options);
+    }
+    if (root_spec_file != nullptr) {
+        auto parsed_root_spec = plugin_package_spec_from_json(root_spec_file->content);
+        if (parsed_root_spec.is_error()) {
+            return Result<InstalledPluginPackage>::Error(parsed_root_spec.status());
+        }
+        if (parsed_root_spec.value().execution.kind !=
+                PackageExecutionKind::kBlueprintProgram &&
+            !has_bundled_dependencies) {
+            return install_single_apkg_package(package_root, options);
+        }
+    }
+
+    const auto transaction_token =
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto extraction_root = std::filesystem::temp_directory_path() /
+        ("openocean-composite-install-" + transaction_token);
+    std::filesystem::create_directories(extraction_root, ec);
+    if (ec) {
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kIoError, "failed to create dependency validation staging root",
+            "plugin_store_root", "Verify temporary directory permissions."));
+    }
+    const auto cleanup = [&] {
+        std::error_code cleanup_ec;
+        std::filesystem::remove_all(extraction_root, cleanup_ec);
+    };
+
+    std::map<std::string, CompositeInstallCandidate> candidates;
+    std::vector<std::string> discovery_queue;
+    CompositeInstallCandidate root_candidate;
+    root_candidate.package = std::move(root_package).value();
+    root_candidate.source_path = package_root;
+    root_candidate.is_root = true;
+    const auto root_key = package_identity(root_candidate.package.manifest.plugin_id,
+                                           root_candidate.package.manifest.version);
+    candidates.emplace(root_key, std::move(root_candidate));
+    discovery_queue.push_back(root_key);
+
+    constexpr std::size_t kMaxCompositeInstallPackages = 256U;
+    constexpr std::size_t kMaxCompositeInstallDepth = 16U;
+    std::size_t queue_index = 0;
+    while (queue_index < discovery_queue.size()) {
+        const auto key = discovery_queue[queue_index++];
+        auto& candidate = candidates.at(key);
+        for (const auto& file : candidate.package.files) {
+            if (file.kind != GeneratedFileKind::kBundledPackage) continue;
+            if (candidates.size() >= kMaxCompositeInstallPackages) {
+                cleanup();
+                return Result<InstalledPluginPackage>::Error(sdk_status(
+                    ErrorCode::kResourceExhausted,
+                    "composite dependency package count exceeds install budget",
+                    "dependencies", "Reduce the bundled dependency graph."));
+            }
+            const auto nested_path = extraction_root /
+                ("dependency-" + std::to_string(candidates.size()) + ".apkg");
+            auto write_status = write_text_file(nested_path, file.content);
+            if (!write_status.ok()) {
+                cleanup();
+                return Result<InstalledPluginPackage>::Error(std::move(write_status));
+            }
+            auto nested = inspect_apkg_package(nested_path);
+            if (nested.is_error()) {
+                cleanup();
+                return Result<InstalledPluginPackage>::Error(nested.status());
+            }
+            const auto nested_key = package_identity(nested.value().manifest.plugin_id,
+                                                     nested.value().manifest.version);
+            const auto existing = candidates.find(nested_key);
+            if (existing != candidates.end()) {
+                if (existing->second.package.package_digest !=
+                    nested.value().package_digest) {
+                    cleanup();
+                    return Result<InstalledPluginPackage>::Error(sdk_status(
+                        ErrorCode::kPluginVersionMismatch,
+                        "bundled dependencies contain the same version with different digests",
+                        nested_key,
+                        "Bundle one immutable digest for each plugin id and version."));
+                }
+                continue;
+            }
+            CompositeInstallCandidate nested_candidate;
+            nested_candidate.package = std::move(nested).value();
+            nested_candidate.source_path = nested_path;
+            candidates.emplace(nested_key, std::move(nested_candidate));
+            discovery_queue.push_back(nested_key);
+        }
+    }
+
+    auto registry_result = read_plugin_registry(store_root);
+    if (registry_result.is_error()) {
+        cleanup();
+        return Result<InstalledPluginPackage>::Error(registry_result.status());
+    }
+    auto registry = std::move(registry_result).value();
+
+    std::map<std::string, int> visit_state;
+    std::vector<std::string> install_order;
+    std::set<std::string> referenced_bundles;
+    std::function<Status(const std::string&, std::size_t)> visit;
+    visit = [&](const std::string& key, std::size_t depth) -> Status {
+        if (depth > kMaxCompositeInstallDepth) {
+            return sdk_status(ErrorCode::kResourceExhausted,
+                              "composite dependency depth exceeds install budget",
+                              key, "Flatten or split the dependency graph.");
+        }
+        const auto state = visit_state[key];
+        if (state == 1) {
+            return sdk_status(ErrorCode::kInvalidArgument,
+                              "composite dependency graph contains a cycle",
+                              key, "Remove recursive package dependencies.");
+        }
+        if (state == 2) return Status::Ok();
+        visit_state[key] = 1;
+
+        const auto candidate_it = candidates.find(key);
+        if (candidate_it == candidates.end()) {
+            return sdk_status(ErrorCode::kPluginNotFound,
+                              "dependency candidate is unavailable", key,
+                              "Install or bundle the exact dependency.");
+        }
+        const auto* candidate_spec_file =
+            package_file(candidate_it->second.package, "package-spec.json");
+        std::optional<PluginPackageSpec> parsed_candidate_spec;
+        if (candidate_spec_file != nullptr) {
+            auto spec_result = plugin_package_spec_from_json(candidate_spec_file->content);
+            if (spec_result.is_error()) return spec_result.status();
+            parsed_candidate_spec = std::move(spec_result).value();
+        }
+        if (parsed_candidate_spec.has_value() &&
+            parsed_candidate_spec->execution.kind ==
+                PackageExecutionKind::kBlueprintProgram &&
+            parsed_candidate_spec->execution.composite.has_value()) {
+            for (const auto& dependency :
+                 parsed_candidate_spec->execution.composite->dependencies) {
+                const auto dependency_key =
+                    package_identity(dependency.plugin_id, dependency.version);
+                const auto bundled_it = candidates.find(dependency_key);
+                if (bundled_it != candidates.end()) {
+                    referenced_bundles.insert(dependency_key);
+                    if (bundled_it->second.package.package_digest !=
+                            dependency.package_digest ||
+                        !package_has_interface_hash(bundled_it->second.package,
+                                                    dependency.interface_hash)) {
+                        return sdk_status(
+                            ErrorCode::kPluginVersionMismatch,
+                            "bundled dependency does not match the exact lock",
+                            dependency_key,
+                            "Rebuild the bundle from the locked package and interface.");
+                    }
+                    auto status = visit(dependency_key, depth + 1U);
+                    if (!status.ok()) return status;
+                    continue;
+                }
+
+                const auto* installed = registry_package(
+                    registry, dependency.plugin_id, dependency.version);
+                if (installed == nullptr ||
+                    installed->value("package_digest", "") !=
+                        dependency.package_digest) {
+                    return sdk_status(ErrorCode::kPluginNotFound,
+                                      "locked dependency is neither bundled nor installed",
+                                      dependency_key,
+                                      "Install the exact dependency or rebuild with bundling enabled.");
+                }
+                bool interface_match = false;
+                if (installed->contains("interfaces") &&
+                    (*installed)["interfaces"].is_array()) {
+                    for (const auto& entry : (*installed)["interfaces"]) {
+                        interface_match = interface_match ||
+                            (entry.is_object() &&
+                             entry.value("interface_hash", "") ==
+                                 dependency.interface_hash);
+                    }
+                }
+                if (!interface_match) {
+                    return sdk_status(ErrorCode::kPluginVersionMismatch,
+                                      "installed dependency interface hash drifted",
+                                      dependency_key,
+                                      "Install the exact locked interface.");
+                }
+            }
+        }
+        visit_state[key] = 2;
+        install_order.push_back(key);
+        return Status::Ok();
+    };
+
+    auto dependency_status = visit(root_key, 0U);
+    if (!dependency_status.ok()) {
+        cleanup();
+        return Result<InstalledPluginPackage>::Error(std::move(dependency_status));
+    }
+    for (const auto& [key, candidate] : candidates) {
+        if (!candidate.is_root && referenced_bundles.find(key) == referenced_bundles.end()) {
+            cleanup();
+            return Result<InstalledPluginPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument,
+                "composite package contains an unreferenced bundled dependency",
+                key, "Remove undeclared packages from the bundle."));
+        }
+    }
+
+    std::vector<std::pair<std::string, std::string>> newly_installed;
+    std::optional<InstalledPluginPackage> installed_root;
+    for (const auto& key : install_order) {
+        auto& candidate = candidates.at(key);
+        const auto* existing = registry_package(
+            registry, candidate.package.manifest.plugin_id,
+            candidate.package.manifest.version);
+        if (existing != nullptr) {
+            if (existing->value("package_digest", "") !=
+                candidate.package.package_digest) {
+                cleanup();
+                return Result<InstalledPluginPackage>::Error(sdk_status(
+                    ErrorCode::kPluginVersionMismatch,
+                    "installed package identity conflicts with immutable bundle digest",
+                    key, "Install the composite into a clean store or use a new version."));
+            }
+            if (candidate.is_root) {
+                cleanup();
+                return Result<InstalledPluginPackage>::Error(sdk_status(
+                    ErrorCode::kPluginVersionMismatch,
+                    "composite root package version is already installed",
+                    key, "Build a new immutable version."));
+            }
+            continue;
+        }
+
+        auto installed = install_single_apkg_package(candidate.source_path, options);
+        if (installed.is_error()) {
+            for (auto it = newly_installed.rbegin(); it != newly_installed.rend(); ++it) {
+                (void)uninstall_apkg_package(it->first, it->second, options);
+            }
+            cleanup();
+            return Result<InstalledPluginPackage>::Error(installed.status());
+        }
+        newly_installed.emplace_back(installed.value().manifest.plugin_id,
+                                     installed.value().manifest.version);
+        if (candidate.is_root) installed_root = std::move(installed).value();
+        auto refreshed = read_plugin_registry(store_root);
+        if (refreshed.is_error()) {
+            for (auto it = newly_installed.rbegin(); it != newly_installed.rend(); ++it) {
+                (void)uninstall_apkg_package(it->first, it->second, options);
+            }
+            cleanup();
+            return Result<InstalledPluginPackage>::Error(refreshed.status());
+        }
+        registry = std::move(refreshed).value();
+    }
+
+    cleanup();
+    if (!installed_root.has_value()) {
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kInternal, "composite root package was not published",
+            root_key, "Retry installation into a clean plugin store."));
+    }
+    return Result<InstalledPluginPackage>::Ok(std::move(*installed_root));
 }
 
 Result<RemovedPluginPackage> uninstall_apkg_package(

@@ -1,7 +1,9 @@
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/plugin/sdk_authoring.hpp"
 
+#include "openocean/blueprint/document.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/project/models.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -166,6 +168,31 @@ EditorNodeSpec toolchain_node() {
         .input_mode(InputMode::kMemory)
         .streaming_mode(StreamingMode::kNone)
         .build();
+}
+
+project::BlueprintAsset composite_asset(std::string_view asset_id) {
+    blueprint::Graph graph;
+    graph.id = "composite.pipeline";
+    auto document = blueprint::BlueprintDocument::from_graph(std::move(graph));
+    REQUIRE(document.ok());
+    auto parsed_id = project::AssetId::parse(asset_id);
+    REQUIRE(parsed_id.ok());
+
+    project::BlueprintAsset asset;
+    asset.asset_id = std::move(parsed_id).value();
+    asset.display_name = "Composite Pipeline";
+    asset.document = std::move(document).value();
+    REQUIRE(asset.validate().ok());
+    return asset;
+}
+
+std::string first_interface_hash(const ApkgPackage& package) {
+    const auto* metadata = find_file(package.files, "package.json");
+    REQUIRE(metadata != nullptr);
+    const auto parsed = nlohmann::json::parse(metadata->content);
+    REQUIRE(parsed.at("interfaces").is_array());
+    REQUIRE_FALSE(parsed.at("interfaces").empty());
+    return parsed.at("interfaces").at(0).at("interface_hash").get<std::string>();
 }
 
 }  // namespace
@@ -1142,4 +1169,111 @@ TEST_CASE("package spec v2 rejects unsafe or ambiguous composite contracts",
     REQUIRE(has_code(validation, "package_spec.composite_binding_duplicate"));
     REQUIRE(has_code(validation, "package_spec.dependency_duplicate"));
     REQUIRE(has_code(validation, "package_spec.dependency_digest"));
+}
+
+TEST_CASE("composite APKG bundles exact dependencies and installs into an empty store",
+          "[unit][plugin][sdk][composite][bundle]") {
+    TempRoot temp;
+    const auto dependency_directory = temp.path / "dependency.apkg";
+    auto dependency = build_apkg_package(build_arithmetic_example_plugin_package(),
+                                         dependency_directory);
+    REQUIRE(dependency.ok());
+    const auto dependency_archive = temp.path / "dependency-archive.apkg";
+    auto packed_dependency = pack_apkg_archive(dependency_directory, dependency_archive);
+    REQUIRE(packed_dependency.ok());
+
+    PluginInstallOptions dependency_install;
+    dependency_install.plugin_store_root = temp.path / "build-store";
+    auto installed_dependency = install_apkg_package(dependency_archive,
+                                                     dependency_install);
+    REQUIRE(installed_dependency.ok());
+
+    const auto asset_id = "11111111-1111-4111-8111-111111111111";
+    auto asset = composite_asset(asset_id);
+    const auto asset_path = temp.path / "assets" / "pipeline.oobp.json";
+    write_text(asset_path, asset.to_json());
+    auto execution_digest = asset.document.compute_execution_digest();
+    REQUIRE(execution_digest.ok());
+
+    PluginPackageSpec spec;
+    spec.format = std::string(kPluginPackageSpecV2Format);
+    spec.plugin = build_arithmetic_example_plugin_package();
+    spec.plugin.spec.plugin_id = "openocean.composite.pipeline";
+    spec.plugin.spec.name = "Composite Pipeline";
+    spec.nodes.push_back(PackageNodeContract{
+        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
+        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
+    spec.execution.composite = CompositeProgramSpec{
+        .root_asset_path = "assets/pipeline.oobp.json",
+        .root_asset_id = asset_id,
+        .content_digest = asset.document.content_digest,
+        .execution_digest = execution_digest.value(),
+        .max_call_depth = 64,
+        .public_bindings = {},
+        .dependencies = {
+            PluginDependencySpec{
+                .plugin_id = packed_dependency.value().manifest.plugin_id,
+                .version = packed_dependency.value().manifest.version,
+                .package_digest = packed_dependency.value().package_digest,
+                .interface_hash = first_interface_hash(packed_dependency.value()),
+            },
+        },
+    };
+
+    CompositeApkgBuildOptions build_options;
+    build_options.authoring_root = temp.path;
+    build_options.dependency_store_root = dependency_install.plugin_store_root;
+    build_options.bundle_dependencies = true;
+    const auto composite_archive = temp.path / "composite.apkg";
+    auto built = build_composite_apkg_archive(spec, composite_archive, build_options);
+    INFO((built.is_error() ? built.status().message() : std::string{}));
+    REQUIRE(built.ok());
+    REQUIRE(find_file(built.value().files, "dependencies.lock.json") != nullptr);
+    REQUIRE(std::count_if(built.value().files.begin(), built.value().files.end(),
+                          [](const GeneratedFile& file) {
+                              return file.kind == GeneratedFileKind::kBundledPackage;
+                          }) == 1);
+
+    PluginInstallOptions empty_store;
+    empty_store.plugin_store_root = temp.path / "empty-store";
+    auto installed = install_apkg_package(composite_archive, empty_store);
+    INFO((installed.is_error() ? installed.status().message() : std::string{}));
+    REQUIRE(installed.ok());
+
+    std::ifstream registry_file(empty_store.plugin_store_root / "registry.json");
+    REQUIRE(registry_file.is_open());
+    const auto registry = nlohmann::json::parse(registry_file);
+    REQUIRE(registry.at("packages").size() == 2);
+    const auto contains_plugin = [&](std::string_view plugin_id) {
+        return std::any_of(registry.at("packages").begin(),
+                           registry.at("packages").end(),
+                           [&](const auto& entry) {
+                               return entry.at("plugin_id") == plugin_id;
+                           });
+    };
+    REQUIRE(contains_plugin("openocean.example.arithmetic"));
+    REQUIRE(contains_plugin("openocean.composite.pipeline"));
+
+    CompositeApkgBuildOptions reference_options = build_options;
+    reference_options.bundle_dependencies = false;
+    reference_options.dependency_store_root.clear();
+    const auto reference_archive = temp.path / "composite-reference.apkg";
+    auto referenced = build_composite_apkg_archive(
+        spec, reference_archive, reference_options);
+    REQUIRE(referenced.ok());
+    PluginInstallOptions missing_dependency_store;
+    missing_dependency_store.plugin_store_root = temp.path / "missing-dependency-store";
+    auto missing_dependency = install_apkg_package(
+        reference_archive, missing_dependency_store);
+    REQUIRE(missing_dependency.is_error());
+    REQUIRE_FALSE(std::filesystem::exists(
+        missing_dependency_store.plugin_store_root / "registry.json"));
+
+    auto drifted = spec;
+    drifted.execution.composite->dependencies.front().package_digest =
+        "xxh256:" + std::string(64, 'f');
+    auto drifted_build = build_composite_apkg_archive(
+        drifted, temp.path / "composite-drifted.apkg", build_options);
+    REQUIRE(drifted_build.is_error());
 }

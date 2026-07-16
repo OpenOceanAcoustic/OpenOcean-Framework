@@ -84,6 +84,7 @@ enum class SdkExecutorKind {
     kPythonPydantic,
     kCommandExecutable,
     kProcessWorker,
+    kBlueprintProgram,
 };
 
 [[nodiscard]] std::string_view to_string(SdkExecutorKind kind) noexcept;
@@ -109,6 +110,9 @@ enum class GeneratedFileKind {
     kDeveloperLog,
     kLicense,
     kDigestJson,
+    kBlueprintAsset,
+    kDependencyLock,
+    kBundledPackage,
 };
 
 enum class PluginNodeRole : std::uint8_t {
@@ -328,6 +332,16 @@ struct GeneratedFile {
 struct ApkgBuildOptions {
     std::string package_name;
     bool include_samples = true;
+    std::vector<GeneratedFile> additional_files;
+};
+
+struct CompositeApkgBuildOptions {
+    std::filesystem::path authoring_root;
+    std::filesystem::path dependency_store_root;
+    bool bundle_dependencies = false;
+    std::uint32_t max_dependency_depth = 16;
+    std::size_t max_package_count = 256;
+    std::uint64_t max_total_uncompressed_bytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
 };
 
 struct ApkgPackage {
@@ -911,6 +925,10 @@ struct PluginPackageSpec {
 [[nodiscard]] Result<ApkgPackage> pack_apkg_archive(
     const std::filesystem::path& package_root,
     const std::filesystem::path& archive_path);
+[[nodiscard]] Result<ApkgPackage> build_composite_apkg_archive(
+    const PluginPackageSpec& spec,
+    const std::filesystem::path& archive_path,
+    const CompositeApkgBuildOptions& options);
 [[nodiscard]] Result<ApkgPackage> inspect_apkg_package(
     const std::filesystem::path& package_root);
 [[nodiscard]] Result<InstalledPluginPackage> install_apkg_package(

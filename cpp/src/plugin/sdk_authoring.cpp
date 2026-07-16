@@ -91,6 +91,12 @@ void add_error(contracts::ContractValidationResult& result,
         return "legal_license";
     case GeneratedFileKind::kDigestJson:
         return "digest";
+    case GeneratedFileKind::kBlueprintAsset:
+        return "blueprint_asset";
+    case GeneratedFileKind::kDependencyLock:
+        return "dependency_lock";
+    case GeneratedFileKind::kBundledPackage:
+        return "bundled_package";
     case GeneratedFileKind::kUnknown:
         break;
     }
@@ -110,6 +116,8 @@ void add_error(contracts::ContractValidationResult& result,
     case GeneratedFileKind::kProcessWorkerStub:
     case GeneratedFileKind::kSampleGraph:
     case GeneratedFileKind::kSamplePayload:
+    case GeneratedFileKind::kBlueprintAsset:
+    case GeneratedFileKind::kDependencyLock:
         return true;
     case GeneratedFileKind::kPackageMetadata:
     case GeneratedFileKind::kEditorYaml:
@@ -117,6 +125,7 @@ void add_error(contracts::ContractValidationResult& result,
     case GeneratedFileKind::kDeveloperLog:
     case GeneratedFileKind::kLicense:
     case GeneratedFileKind::kDigestJson:
+    case GeneratedFileKind::kBundledPackage:
     case GeneratedFileKind::kUnknown:
         return false;
     }
