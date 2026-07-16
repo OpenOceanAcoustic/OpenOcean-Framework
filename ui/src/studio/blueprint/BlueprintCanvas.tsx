@@ -19,6 +19,7 @@ export function BlueprintCanvas({
   onNodesChange,
   onEdgesChange,
   onNodeSelect,
+  onNodeDoubleClick,
   onNodeDragStop,
   onConnect,
   onEdgesDelete,
@@ -30,6 +31,7 @@ export function BlueprintCanvas({
   onNodesChange: OnNodesChange<Node>;
   onEdgesChange: OnEdgesChange<Edge>;
   onNodeSelect: (nodeId: string) => void;
+  onNodeDoubleClick?: (nodeId: string) => void;
   onNodeDragStop?: (node: Node) => void;
   onConnect: (connection: Connection) => void;
   onEdgesDelete?: (edges: Edge[]) => void;
@@ -44,6 +46,7 @@ export function BlueprintCanvas({
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={(_, node) => onNodeSelect(node.id)}
+        onNodeDoubleClick={(_, node) => onNodeDoubleClick?.(node.id)}
         onNodeDragStop={(_, node) => onNodeDragStop?.(node)}
         onConnect={onConnect}
         onEdgesDelete={onEdgesDelete}

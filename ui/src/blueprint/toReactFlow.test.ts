@@ -30,6 +30,7 @@ describe('graphToReactFlow', () => {
         plugin_display_name: 'OpenOcean OOB',
         plugin_id: 'openocean.demo.oob',
         plugin_version: '1.3.0',
+        package_execution_kind: 'blueprint_program',
         category: 'algorithm',
         node_role: 'algorithm',
         adapter_source_schema_id: '', adapter_target_schema_id: '',
@@ -43,6 +44,7 @@ describe('graphToReactFlow', () => {
       label: '50Hz 声场计算',
       typeLabel: 'OOB 计算',
       pluginDisplayName: 'OpenOcean OOB',
+      packageExecutionKind: 'blueprint_program',
       instanceAlias: '50Hz 声场计算',
     });
   });

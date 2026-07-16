@@ -163,6 +163,7 @@ function pluginNodeData(
     manifestNodeId: node.manifest_node_id,
     pluginId: node.plugin_id,
     pluginVersion: node.plugin_version,
+    packageExecutionKind: template?.package_execution_kind,
     inputs: portsWithFields(node.inputs ?? [], metadata),
     outputs: portsWithFields(node.outputs ?? [], metadata),
     execInputs: exposeExecSockets ? template?.sockets.filter((socket) =>
@@ -231,6 +232,7 @@ function portsWithFields(
     id: port.id,
     label: port.display_name ?? port.id,
     schemaId: port.schema_id ?? port.type_id ?? 'unknown schema',
+    typeId: port.type_id ?? '',
     fields: fieldsForSchema(metadata, port.schema_id),
     groups: groupsForSchema(metadata, port.schema_id),
   }));

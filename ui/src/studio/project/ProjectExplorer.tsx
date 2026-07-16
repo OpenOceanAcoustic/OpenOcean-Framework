@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileCode2, FunctionSquare, GitFork, Share2, Waves } from 'lucide-react';
+import { FileCode2, FunctionSquare, GitFork, PackagePlus, Share2, Waves } from 'lucide-react';
 
 import type { ProjectAssetEntry, ProjectResponse } from '../../api/client';
 import { useStudio } from '../StudioContext';
@@ -14,6 +14,7 @@ export function ProjectExplorer({
   onOpenProject,
   onCreateAsset,
   onOpenAsset,
+  onPublishAsset,
 }: {
   projectRoot: string;
   project: ProjectResponse['project'] | null;
@@ -24,11 +25,13 @@ export function ProjectExplorer({
   onOpenProject: () => void;
   onCreateAsset: (name: string, type: ProjectAssetEntry['asset_type']) => void;
   onOpenAsset: (asset: ProjectAssetEntry) => void;
+  onPublishAsset?: (asset: ProjectAssetEntry) => void;
 }) {
   const { state } = useStudio();
   const [projectName, setProjectName] = useState('OpenOceanProject');
   const [assetName, setAssetName] = useState('MainWorkflow');
   const [assetType, setAssetType] = useState<ProjectAssetEntry['asset_type']>('workflow_blueprint');
+  const activeAsset = assets.find((asset) => asset.asset_id === state.activeAssetId);
   return (
     <div className="project-explorer">
       <div className="project-summary">
@@ -78,6 +81,12 @@ export function ProjectExplorer({
           );
         })}
       </div>
+      {activeAsset && onPublishAsset ? <button
+        type="button"
+        className="project-publish-action"
+        disabled={busy || activeAsset.asset_type === 'blueprint_interface'}
+        onClick={() => onPublishAsset(activeAsset)}
+      ><PackagePlus size={14} />发布当前资产为复合插件</button> : null}
       {!project ? (
         <div className="studio-notice">
           <GitFork size={14} />
