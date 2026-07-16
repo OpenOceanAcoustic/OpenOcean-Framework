@@ -55,6 +55,8 @@ namespace cache     { class CacheStore; }
 namespace openocean {
 namespace runtime {
 
+class ContextAddress;
+
 enum class RunLifecycleState : std::uint8_t {
     kRunning = 0,
     kPausing,
@@ -80,6 +82,8 @@ struct ResumeCheckpoint {
     std::string source_snapshot_path;
     std::vector<std::string> completed_nodes;
     std::vector<std::string> pending_nodes;
+    std::string hybrid_checkpoint_json;
+    std::string hybrid_checkpoint_digest;
 };
 
 /// @brief 单次运行的上下文环境。
@@ -158,7 +162,18 @@ public:
                   const std::string& schema_id,
                   const std::string& type_id,
                   DataPayload payload);
+    void put_data(const ContextAddress& context,
+                  const std::string& node_id,
+                  const std::string& pin_id,
+                  const std::string& schema_id,
+                  const std::string& type_id,
+                  DataPayload payload);
     [[nodiscard]] bool has_data(const std::string& node_id,
+                                const std::string& pin_id,
+                                const std::string& schema_id,
+                                const std::string& type_id) const;
+    [[nodiscard]] bool has_data(const ContextAddress& context,
+                                const std::string& node_id,
                                 const std::string& pin_id,
                                 const std::string& schema_id,
                                 const std::string& type_id) const;
@@ -166,6 +181,14 @@ public:
                                        const std::string& pin_id,
                                        const std::string& schema_id,
                                        const std::string& type_id) const;
+    [[nodiscard]] DataPayload get_data(const ContextAddress& context,
+                                       const std::string& node_id,
+                                       const std::string& pin_id,
+                                       const std::string& schema_id,
+                                       const std::string& type_id) const;
+    [[nodiscard]] std::map<std::string, DataPayload> checkpoint_data() const;
+    [[nodiscard]] Status restore_checkpoint_data(
+        std::map<std::string, DataPayload> entries) noexcept;
     void set_data_input_bindings(const std::string& node_id,
                                  std::vector<DataInputBinding> bindings);
     [[nodiscard]] std::vector<DataInputBinding> data_input_bindings(

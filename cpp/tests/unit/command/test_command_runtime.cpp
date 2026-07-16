@@ -994,6 +994,33 @@ TEST_CASE("CommandRuntime adapter: validates command input bindings",
         INFO(diagnostics_text(diagnostics));
         REQUIRE(has_diagnostic_code(diagnostics, "OO-COMMAND-RUNTIME-001"));
     }
+
+    SECTION("exec socket remains on the Framework control plane") {
+        auto plan = command_plan();
+        auto data_input = output_pin(std::string(command::kCommandInputPinId));
+        compiler::PlanPinContract exec_input;
+        exec_input.pin_id = "in";
+        exec_input.kind = blueprint::PinKind::kExec;
+        plan.nodes.front().inputs = {exec_input, data_input};
+
+        command::CommandRuntimeOptions exec_options;
+        exec_options.specs_by_node_id["external_command"] = success_spec(temp.root);
+        exec_options.default_inputs_by_node_id["external_command"] =
+            bytes("{\"value\":2}");
+        runtime::NodeExecutorRegistry exec_registry;
+        REQUIRE(command::install_command_node_executor(
+            exec_registry, exec_options).ok());
+        runtime::DAGExecutor exec_executor;
+        exec_executor.set_node_executor_registry(&exec_registry);
+        runtime::RunContext exec_context(
+            "run-command-exec-input", "command-runtime");
+
+        const auto exec_result = exec_executor.execute(plan, exec_context);
+
+        REQUIRE(exec_result.all_succeeded);
+        REQUIRE(exec_context.has_data(
+            "external_command", "output", "CommandJson", "command.json"));
+    }
 }
 
 TEST_CASE("CommandRuntime adapter: command output participates in cache and RunSnapshot",

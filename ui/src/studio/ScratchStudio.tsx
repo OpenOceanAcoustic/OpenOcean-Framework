@@ -11,7 +11,9 @@ import {
   createProjectAsset,
   createSession,
   createNodeFromTemplate,
+  createFlowNode,
   connectBlueprintSockets,
+  connectExecSockets,
   connectCompatibleFields,
   fetchContract,
   getBlueprintDocument,
@@ -42,6 +44,7 @@ import {
   setDebugWatches,
   startDebugRun,
   startRun,
+  setGraphExecutionModel,
   uploadPlugin,
   updateNodeFieldValue,
   undoProject,
@@ -63,6 +66,7 @@ import {
 import { graphToReactFlow, pluginKey } from '../blueprint/toReactFlow';
 import { preflightBlueprint } from './blueprint/preflight';
 import { PluginNode, type PluginNodeData, type PortFieldView } from '../components/PluginNode';
+import { FlowNode, type FlowNodeData } from '../components/FlowNode';
 import { SinkNode, type SinkNodeData } from '../components/SinkNode';
 import { Toolbar } from '../components/Toolbar';
 import { ValueControlNode } from '../components/ValueControlNode';
@@ -96,6 +100,7 @@ export function ScratchStudio() {
   const [apkgPath, setApkgPath] = useState('');
   const [sessionId, setSessionId] = useState(`ui.scratch.${Date.now()}`);
   const [graphRevision, setGraphRevision] = useState(0);
+  const [executionModel, setExecutionModel] = useState<'dataflow' | 'hybrid_token'>('dataflow');
   const graphRevisionRef = useRef(0);
   const [activeRunId, setActiveRunId] = useState('');
   const [eventSequence, setEventSequence] = useState(0);
@@ -289,7 +294,12 @@ export function ScratchStudio() {
     })();
   }, [activeRunId, autoLoadedRunId, runQuery.data?.lifecycle]);
 
-  const nodeTypes = useMemo(() => ({ pluginNode: PluginNode, valueControlNode: ValueControlNode, sinkNode: SinkNode }), []);
+  const nodeTypes = useMemo(() => ({
+    pluginNode: PluginNode,
+    flowNode: FlowNode,
+    valueControlNode: ValueControlNode,
+    sinkNode: SinkNode,
+  }), []);
   const run = runQuery.data;
   const debugState = String(debugStatusQuery.data?.debug.state ?? '');
   const resultSummary = useMemo(() => parseSnapshotSummary(snapshot?.content), [snapshot]);
@@ -389,6 +399,7 @@ export function ScratchStudio() {
       const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
       setNodes(converted.nodes);
       setEdges(converted.edges);
+      setExecutionModel(graphResponse.graph_json.execution_model ?? 'dataflow');
       recordGraphRevision(graphResponse.graph_revision);
       selectNode(converted.nodes[0]?.id ?? '');
       setNodePayloadDrafts(payloadDraftsForNodes(
@@ -404,12 +415,18 @@ export function ScratchStudio() {
     mutationFn: async ({ templateId, x, y }: { templateId: string; x: number; y: number }) => {
       const template = nodeTemplatesQuery.data?.templates.find((item) => item.node_template_id === templateId);
       if (!template) throw new Error('node template is no longer available');
+      if (template.category === 'flow') {
+        const mutation = await createFlowNode(sessionId, template.flow_node_kind ?? '', x, y);
+        return { mutation, inspected: null, template };
+      }
       const inspected = await inspectPlugin(template.plugin_id, template.plugin_version);
       const mutation = await createNodeFromTemplate(sessionId, templateId, x, y);
-      return { mutation, inspected };
+      return { mutation, inspected, template };
     },
-    onSuccess: ({ mutation, inspected }) => {
-      const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
+    onSuccess: ({ mutation, inspected, template }) => {
+      const nextMetadata = inspected
+        ? { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected }
+        : pluginMetadata;
       setPluginMetadata(nextMetadata);
       const converted = graphToReactFlow(mutation.graph_json, { pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
       setNodes(converted.nodes);
@@ -417,7 +434,7 @@ export function ScratchStudio() {
       recordGraphRevision(mutation.graph_revision);
       setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, {}, nodePayloadDrafts));
       selectNode(mutation.created_node_id ?? '');
-      appendLog(`node created ${inspected.plugin_id}`);
+      appendLog(`node created ${template.display_name}`);
     },
     onError: appendError,
   });
@@ -670,6 +687,29 @@ export function ScratchStudio() {
     setGraphRevision(revision);
   }
 
+  async function changeExecutionModel(value: 'dataflow' | 'hybrid_token') {
+    if (graphEditDisabled) return appendLog('execution model update blocked: active run');
+    try {
+      const document = await setGraphExecutionModel(
+        sessionId, value, graphRevisionRef.current,
+      );
+      const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
+      const converted = graphToReactFlow(document.graph_json, {
+        pluginMetadata,
+        payloadDrafts: payloads,
+        nodeTemplates: nodeTemplatesQuery.data?.templates,
+      });
+      setNodes(converted.nodes);
+      setEdges(converted.edges);
+      setNodePayloadDrafts(payloads);
+      setExecutionModel(value);
+      recordGraphRevision(document.graph_revision);
+      appendLog(`execution model ${value}`);
+    } catch (error) {
+      appendError(error);
+    }
+  }
+
   async function applyRevisionedPatch(operations: Array<Record<string, unknown>>) {
     try {
       const result = await applyGraphPatch(sessionId, operations, graphRevisionRef.current);
@@ -744,6 +784,32 @@ export function ScratchStudio() {
 
   async function connectFields(connection: Connection) {
     if (graphEditDisabled) return appendLog('field connection blocked: active run');
+    const sourceNode = flowNodes.find((node) => node.id === connection.source);
+    const targetNode = flowNodes.find((node) => node.id === connection.target);
+    const sourceExec = isExecHandle(sourceNode, connection.sourceHandle, 'output');
+    const targetExec = isExecHandle(targetNode, connection.targetHandle, 'input');
+    if (sourceExec || targetExec) {
+      if (!sourceExec || !targetExec || !connection.source || !connection.target ||
+          !connection.sourceHandle || !connection.targetHandle) {
+        return appendLog('execution connection rejected: both endpoints must be exec sockets');
+      }
+      try {
+        const result = await connectExecSockets(sessionId, {
+          source_node_id: connection.source,
+          source_pin_id: connection.sourceHandle,
+          target_node_id: connection.target,
+          target_pin_id: connection.targetHandle,
+        });
+        const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+        setNodes(converted.nodes);
+        setEdges(converted.edges);
+        recordGraphRevision(result.graph_revision);
+        appendLog(`execution linked ${connection.sourceHandle} -> ${connection.targetHandle}`);
+      } catch (error) {
+        appendError(error);
+      }
+      return;
+    }
     const sourceHandle = parseFieldHandle(connection.sourceHandle);
     const targetHandle = parseFieldHandle(connection.targetHandle);
     if (!connection.source || !connection.target || !sourceHandle || !targetHandle) return appendLog('field connection ignored: missing endpoint');
@@ -763,8 +829,6 @@ export function ScratchStudio() {
       appendLog(`field linked ${sourceHandle.field} -> ${targetHandle.field}`);
     } catch (error) {
       appendError(error);
-      const sourceNode = flowNodes.find((node) => node.id === connection.source);
-      const targetNode = flowNodes.find((node) => node.id === connection.target);
       const sourceData = sourceNode?.data as unknown as Partial<PluginNodeData>;
       const targetData = targetNode?.data as unknown as Partial<PluginNodeData>;
       const sourceSchema = sourceData.outputs?.find((port) => port.id === sourceHandle.pin)?.schemaId;
@@ -838,6 +902,7 @@ export function ScratchStudio() {
       setNodes(converted.nodes);
       setEdges(converted.edges);
       setNodePayloadDrafts(payloads);
+      setExecutionModel(document.graph_json.execution_model ?? 'dataflow');
       recordGraphRevision(document.graph_revision);
     } catch (error) {
       appendError(error);
@@ -1055,6 +1120,7 @@ export function ScratchStudio() {
           selectedPluginKey={`${selectedPluginId}@${selectedPluginVersion}`}
           busy={isBusy}
           graphEditDisabled={graphEditDisabled}
+          executionModel={executionModel}
           onApkgPathChange={setApkgPath}
           onSessionIdChange={setSessionId}
           onPluginSelect={(pluginId, pluginVersion) => { setSelectedPluginId(pluginId); setSelectedPluginVersion(pluginVersion); }}
@@ -1065,6 +1131,7 @@ export function ScratchStudio() {
           onTemplateAdd={(templateId) => createTemplateNodeMutation.mutate({ templateId, x: 160, y: 140 })}
           onValidate={() => validateMutation.mutate()}
           onRunAll={runAll}
+          onExecutionModelChange={(value) => void changeExecutionModel(value)}
         />
       }
       editor={
@@ -1124,4 +1191,21 @@ export function ScratchStudio() {
       simulation={<SimulationPanel status={simulationStatus} availability={!activeRunId ? 'empty' : simulationQuery.isLoading ? 'loading' : simulationQuery.error ? 'degraded' : 'ready'} />}
     />
   );
+}
+
+function isExecHandle(
+  node: Node | undefined,
+  handleId: string | null | undefined,
+  direction: 'input' | 'output',
+): boolean {
+  if (!node || !handleId) return false;
+  const data = node.data as unknown as Partial<FlowNodeData & PluginNodeData>;
+  if (Array.isArray(data.sockets)) {
+    return data.sockets.some((socket) =>
+      socket.pin_id === handleId &&
+      socket.direction === direction &&
+      socket.socket_kind === 'exec');
+  }
+  const sockets = direction === 'input' ? data.execInputs : data.execOutputs;
+  return sockets?.some((socket) => socket.pin_id === handleId) ?? false;
 }

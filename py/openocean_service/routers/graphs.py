@@ -6,6 +6,8 @@ from openocean_service.models.graphs import (
     BlueprintDocumentResponse,
     GraphMutationResponse,
     ConnectCompatibleFieldsRequest,
+    ConnectExecSocketsRequest,
+    CreateFlowNodeRequest,
     CreateNodeFromTemplateRequest,
     ConnectSocketsRequest,
     UpdateNodeFieldRequest,
@@ -13,6 +15,7 @@ from openocean_service.models.graphs import (
     GraphResponse,
     LoadInstalledSampleRequest,
     SetGraphRequest,
+    SetExecutionModelRequest,
     SetBlueprintDocumentRequest,
     SocketControlRequest,
     SocketSinkRequest,
@@ -99,6 +102,37 @@ def create_socket_sink(
         request.sink_kind,
         request.path,
     )
+
+
+@router.put("/execution-model", response_model=BlueprintDocumentResponse, summary="Select graph execution semantics")
+def set_execution_model(
+    session_id: str,
+    request: SetExecutionModelRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.set_graph_execution_model(
+        session_id, request.execution_model, request.expected_revision
+    )
+
+
+@router.post("/flow-nodes", response_model=GraphMutationResponse, summary="Create a Framework flow node")
+def create_flow_node(
+    session_id: str,
+    request: CreateFlowNodeRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.create_flow_node(
+        session_id, request.kind, request.position_x, request.position_y
+    )
+
+
+@router.post("/exec-connections", response_model=GraphMutationResponse, summary="Connect execution-token sockets")
+def connect_exec_sockets(
+    session_id: str,
+    request: ConnectExecSocketsRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.connect_exec_sockets(session_id, request.model_dump())
 
 
 @router.post("/nodes", response_model=GraphMutationResponse, summary="Create a plugin node from a backend template")

@@ -13,12 +13,10 @@
 
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
-#include "openocean/control/control_flow.hpp"
 #include "task.hpp"
 #include "execution_event.hpp"
 
 #include <functional>
-#include <map>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -56,6 +54,7 @@ struct ExecutionResult {
     std::size_t paused            = 0;
     std::size_t skipped_by_cache  = 0;
     std::size_t skipped_by_resume = 0;
+    std::size_t skipped_by_control = 0;
     bool all_succeeded            = false;  ///< failed==0 && cancelled==0 && succeeded==total
 };
 
@@ -92,20 +91,6 @@ private:
     RunContext& context,
     const ContractAdapterExecutorRegistry* adapter_registry = nullptr);
 
-struct ControlRuntimeOptions {
-    using ControlValues = std::vector<control::ControlValue>;
-    using WhilePredicate = std::function<control::ControlResult<bool>(
-        const control::IterationState&)>;
-
-    std::map<std::string, ControlValues> foreach_values_by_node_id;
-    std::map<std::string, bool> if_conditions_by_node_id;
-    std::map<std::string, compiler::ExecutionPlan> if_then_plans_by_node_id;
-    std::map<std::string, compiler::ExecutionPlan> if_else_plans_by_node_id;
-    std::map<std::string, WhilePredicate> while_predicates_by_node_id;
-    std::map<std::string, compiler::ExecutionPlan> body_plans_by_node_id;
-    std::map<std::string, compiler::ExecutionPlan> subworkflow_plans_by_node_id;
-};
-
 // =============================================================================
 // DAGExecutor — DAG 任务执行器
 // =============================================================================
@@ -133,9 +118,6 @@ public:
         contract_adapter_executor_registry_ = registry;
     }
 
-    void set_control_runtime_options(const ControlRuntimeOptions* options) noexcept {
-        control_runtime_options_ = options;
-    }
     void set_blueprint_language_runtime(BlueprintLanguageRuntime* runtime) noexcept {
         blueprint_language_runtime_ = runtime;
     }
@@ -156,7 +138,6 @@ public:
 private:
     const NodeExecutorRegistry* node_executor_registry_ = nullptr;
     const ContractAdapterExecutorRegistry* contract_adapter_executor_registry_ = nullptr;
-    const ControlRuntimeOptions* control_runtime_options_ = nullptr;
     BlueprintLanguageRuntime* blueprint_language_runtime_ = nullptr;
 };
 

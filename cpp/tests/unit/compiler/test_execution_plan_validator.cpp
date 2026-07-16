@@ -64,6 +64,41 @@ ExecutionPlan valid_plan() {
     return plan;
 }
 
+PlanPinContract exec_pin(std::string id) {
+    PlanPinContract contract;
+    contract.pin_id = std::move(id);
+    contract.kind = blueprint::PinKind::kExec;
+    return contract;
+}
+
+ExecutionPlan valid_hybrid_plan() {
+    ExecutionPlan plan;
+    plan.id = "plan-hybrid-validator";
+    plan.graph_id = "graph-hybrid-validator";
+    plan.version = 4;
+    plan.execution_model = blueprint::GraphExecutionModel::kHybridToken;
+    plan.context_schema_version = 1;
+
+    auto entry = node("entry", "Flow.Entry");
+    entry.control.kind = blueprint::ControlNodeKind::kEntry;
+    entry.outputs.push_back(exec_pin("out"));
+    auto action = node("action", "Test.Action");
+    action.inputs.push_back(exec_pin("in"));
+    action.outputs.push_back(exec_pin("out"));
+    auto done = node("return", "Flow.Return");
+    done.control.kind = blueprint::ControlNodeKind::kReturn;
+    done.inputs.push_back(exec_pin("in"));
+
+    plan.nodes = {entry, action, done};
+    plan.topological_order = {"entry", "action", "return"};
+    plan.control_flow.entry_node_id = "entry";
+    plan.control_flow.successors = {
+        {"entry-action", "entry", "out", "action", "in"},
+        {"action-return", "action", "out", "return", "in"},
+    };
+    return plan;
+}
+
 bool has_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
               std::string_view code) {
     return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
@@ -331,5 +366,89 @@ TEST_CASE("ExecutionPlanValidator: rejects incomplete declarative binding source
         const auto diagnostics = validate_execution_plan(plan);
 
         REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-064"));
+    }
+}
+
+TEST_CASE("ExecutionPlanValidator: accepts a structured hybrid v4 plan",
+          "[unit][compiler][hybrid]") {
+    REQUIRE(validate_execution_plan(valid_hybrid_plan()).empty());
+}
+
+TEST_CASE("ExecutionPlanValidator: rejects malformed hybrid v4 contracts",
+          "[unit][compiler][hybrid][defensive]") {
+    SECTION("context schema and entry are mandatory") {
+        auto plan = valid_hybrid_plan();
+        plan.context_schema_version = 0;
+        plan.control_flow.entry_node_id.clear();
+        const auto diagnostics = validate_execution_plan(plan);
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-082"));
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-083"));
+    }
+
+    SECTION("successors must reference exec pins and existing nodes") {
+        auto plan = valid_hybrid_plan();
+        plan.control_flow.successors[0].target_node_id = "missing";
+        const auto diagnostics = validate_execution_plan(plan);
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-085"));
+    }
+
+    SECTION("loops require matching bounded descriptors") {
+        auto plan = valid_hybrid_plan();
+        auto loop = node("loop", "Flow.While");
+        loop.control.kind = blueprint::ControlNodeKind::kWhile;
+        loop.inputs = {exec_pin("in"), exec_pin("continue")};
+        loop.outputs = {exec_pin("body"), exec_pin("completed")};
+        plan.nodes.push_back(loop);
+        plan.topological_order.push_back("loop");
+        plan.control_flow.successors.insert(
+            plan.control_flow.successors.begin(),
+            {"entry-loop", "entry", "out", "loop", "in"});
+        plan.control_flow.successors.erase(plan.control_flow.successors.begin() + 1);
+        plan.control_flow.loops.push_back(
+            {"loop", blueprint::ControlNodeKind::kWhile, 0, 0, {}, "condition",
+             "body", "continue", "break", "completed"});
+        const auto diagnostics = validate_execution_plan(plan);
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-089"));
+    }
+
+    SECTION("pure data nodes cannot be stateful or scheduled") {
+        auto plan = valid_hybrid_plan();
+        plan.nodes[1].activation_mode = blueprint::NodeActivationMode::kPureData;
+        plan.nodes[1].execution.stateful = true;
+        plan.nodes[1].execution.deterministic = false;
+        plan.nodes[1].execution.mode = simulation::NodeExecutionMode::kEventDriven;
+        const auto diagnostics = validate_execution_plan(plan);
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-093"));
+    }
+
+    SECTION("Continue must target the enclosing loop continue input") {
+        auto plan = valid_hybrid_plan();
+        auto loop = node("loop", "Flow.While");
+        loop.control.kind = blueprint::ControlNodeKind::kWhile;
+        loop.control.max_iterations = 8;
+        loop.control.max_elapsed_ms = 1000;
+        loop.inputs = {exec_pin("in"), exec_pin("continue"), exec_pin("break")};
+        loop.outputs = {exec_pin("body"), exec_pin("completed")};
+        auto again = node("continue", "Flow.Continue");
+        again.control.kind = blueprint::ControlNodeKind::kContinue;
+        again.inputs = {exec_pin("in")};
+        again.outputs = {exec_pin("out")};
+        auto done = node("done", "Flow.Return");
+        done.control.kind = blueprint::ControlNodeKind::kReturn;
+        done.inputs = {exec_pin("in")};
+        plan.nodes = {plan.nodes[0], loop, again, done};
+        plan.topological_order = {"entry", "loop", "continue", "done"};
+        plan.control_flow.entry_node_id = "entry";
+        plan.control_flow.successors = {
+            {"entry-loop", "entry", "out", "loop", "in"},
+            {"loop-continue", "loop", "body", "continue", "in"},
+            {"continue-wrong", "continue", "out", "loop", "break"},
+            {"loop-done", "loop", "completed", "done", "in"},
+        };
+        plan.control_flow.loops = {{
+            "loop", blueprint::ControlNodeKind::kWhile, 8, 1000, {}, "condition",
+            "body", "continue", "break", "completed"}};
+        const auto diagnostics = validate_execution_plan(plan);
+        REQUIRE(has_code(diagnostics, "OO-PLAN-VALIDATION-094"));
     }
 }

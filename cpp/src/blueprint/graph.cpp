@@ -9,6 +9,32 @@
 namespace openocean {
 namespace blueprint {
 
+std::string_view to_string(GraphExecutionModel model) noexcept {
+    switch (model) {
+        case GraphExecutionModel::kDataflow: return "dataflow";
+        case GraphExecutionModel::kHybridToken: return "hybrid_token";
+    }
+    return "dataflow";
+}
+
+GraphExecutionModel graph_execution_model_from_string(std::string_view text) noexcept {
+    return text == "hybrid_token" ? GraphExecutionModel::kHybridToken
+                                  : GraphExecutionModel::kDataflow;
+}
+
+std::string_view to_string(NodeActivationMode mode) noexcept {
+    switch (mode) {
+        case NodeActivationMode::kExecAction: return "exec_action";
+        case NodeActivationMode::kPureData: return "pure_data";
+    }
+    return "exec_action";
+}
+
+NodeActivationMode node_activation_mode_from_string(std::string_view text) noexcept {
+    return text == "pure_data" ? NodeActivationMode::kPureData
+                               : NodeActivationMode::kExecAction;
+}
+
 namespace {
 
 template <typename T>
@@ -116,9 +142,15 @@ std::string_view to_string(EdgeKind kind) noexcept {
 std::string_view to_string(ControlNodeKind kind) noexcept {
     switch (kind) {
         case ControlNodeKind::kNone: return "none";
+        case ControlNodeKind::kEntry: return "entry";
         case ControlNodeKind::kIf: return "if";
+        case ControlNodeKind::kSequence: return "sequence";
         case ControlNodeKind::kForEach: return "foreach";
         case ControlNodeKind::kWhile: return "while";
+        case ControlNodeKind::kContinue: return "continue";
+        case ControlNodeKind::kBreak: return "break";
+        case ControlNodeKind::kPhi: return "phi";
+        case ControlNodeKind::kReturn: return "return";
         case ControlNodeKind::kSubWorkflow: return "subworkflow";
         case ControlNodeKind::kOptimizer: return "optimizer";
         case ControlNodeKind::kUnknown: return "unknown";
@@ -128,9 +160,17 @@ std::string_view to_string(ControlNodeKind kind) noexcept {
 
 ControlNodeKind control_node_kind_from_string(std::string_view text) noexcept {
     if (text == "none" || text.empty()) return ControlNodeKind::kNone;
-    if (text == "if") return ControlNodeKind::kIf;
-    if (text == "foreach" || text == "for_each") return ControlNodeKind::kForEach;
+    if (text == "entry") return ControlNodeKind::kEntry;
+    if (text == "if" || text == "branch") return ControlNodeKind::kIf;
+    if (text == "sequence") return ControlNodeKind::kSequence;
+    if (text == "foreach" || text == "for_each" || text == "for-each") {
+        return ControlNodeKind::kForEach;
+    }
     if (text == "while") return ControlNodeKind::kWhile;
+    if (text == "continue") return ControlNodeKind::kContinue;
+    if (text == "break") return ControlNodeKind::kBreak;
+    if (text == "phi") return ControlNodeKind::kPhi;
+    if (text == "return") return ControlNodeKind::kReturn;
     if (text == "subworkflow" || text == "sub_workflow") return ControlNodeKind::kSubWorkflow;
     if (text == "optimizer") return ControlNodeKind::kOptimizer;
     return ControlNodeKind::kUnknown;
@@ -246,7 +286,8 @@ bool Node::operator==(const Node& rhs) const noexcept {
            metadata == rhs.metadata &&
            control == rhs.control &&
            language == rhs.language &&
-           execution == rhs.execution;
+           execution == rhs.execution &&
+           activation_mode == rhs.activation_mode;
 }
 
 void to_json(nlohmann::json& j, const NodeMetadata& metadata) {
@@ -309,6 +350,7 @@ void to_json(nlohmann::json& j, const Node& node) {
         {"inputs", node.inputs},
         {"outputs", node.outputs},
         {"metadata", node.metadata},
+        {"activation_mode", std::string(to_string(node.activation_mode))},
     };
     if (!node.plugin_version.empty()) j["plugin_version"] = node.plugin_version;
     if (!node.abi_version.empty()) j["abi_version"] = node.abi_version;
@@ -339,6 +381,8 @@ void from_json(const nlohmann::json& j, Node& node) {
     node.dataset_mapping_id = j.value("dataset_mapping_id", "");
     node.input_mode = j.value("input_mode", "");
     node.streaming_mode = j.value("streaming_mode", "");
+    node.activation_mode = node_activation_mode_from_string(
+        j.value("activation_mode", "exec_action"));
     node.inputs.clear();
     node.outputs.clear();
     if (auto it = j.find("inputs"); it != j.end() && it->is_array()) {
@@ -623,6 +667,7 @@ GraphValidationResult Graph::validate() const {
 
 bool Graph::operator==(const Graph& rhs) const noexcept {
     return id == rhs.id &&
+           execution_model == rhs.execution_model &&
            metadata == rhs.metadata &&
            nodes == rhs.nodes &&
            edges == rhs.edges &&
@@ -681,6 +726,7 @@ void from_json(const nlohmann::json& j, SubGraph& subgraph) {
 void to_json(nlohmann::json& j, const Graph& graph) {
     j = nlohmann::json{
         {"id", graph.id},
+        {"execution_model", std::string(to_string(graph.execution_model))},
         {"metadata", graph.metadata},
         {"nodes", graph.nodes},
         {"edges", graph.edges},
@@ -691,6 +737,8 @@ void to_json(nlohmann::json& j, const Graph& graph) {
 void from_json(const nlohmann::json& j, Graph& graph) {
     if (!j.is_object()) return;
     graph.id = j.value("id", "");
+    graph.execution_model = graph_execution_model_from_string(
+        j.value("execution_model", "dataflow"));
     graph.nodes.clear();
     graph.edges.clear();
     graph.subgraphs.clear();

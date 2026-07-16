@@ -17,6 +17,15 @@
 namespace openocean {
 namespace blueprint {
 
+enum class NodeActivationMode : std::uint8_t {
+    kExecAction = 0,
+    kPureData,
+};
+
+[[nodiscard]] std::string_view to_string(NodeActivationMode mode) noexcept;
+[[nodiscard]] NodeActivationMode node_activation_mode_from_string(
+    std::string_view text) noexcept;
+
 struct NodeMetadata {
     double position_x = 0.0;
     double position_y = 0.0;
@@ -29,9 +38,15 @@ struct NodeMetadata {
 
 enum class ControlNodeKind : std::uint8_t {
     kNone = 0,
+    kEntry,
     kIf,
+    kSequence,
     kForEach,
     kWhile,
+    kContinue,
+    kBreak,
+    kPhi,
+    kReturn,
     kSubWorkflow,
     kOptimizer,
     kUnknown,
@@ -75,6 +90,7 @@ struct Node {
     ControlSpec control;
     LanguageNodeSpec language;
     simulation::NodeExecutionSpec execution;
+    NodeActivationMode activation_mode = NodeActivationMode::kExecAction;
 
     [[nodiscard]] const Pin* find_pin(std::string_view pin_id) const noexcept;
     [[nodiscard]] Pin* find_pin(std::string_view pin_id) noexcept;

@@ -1,0 +1,1171 @@
+#include "openocean/runtime/hybrid_token_executor.hpp"
+
+#include "openocean/cache/fingerprint.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/provenance/run_snapshot.hpp"
+#include "openocean/runtime/execution_context.hpp"
+#include "openocean/runtime/hybrid_checkpoint.hpp"
+#include "openocean/runtime/node_activation_engine.hpp"
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/versioning/version_lock.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <queue>
+#include <set>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace openocean::runtime {
+namespace {
+
+constexpr std::uint64_t kMaxTokenActivations = 1'000'000;
+
+provenance::RunOutcome snapshot_outcome(const ExecutionResult& result) noexcept {
+    if (result.failed > 0) return provenance::RunOutcome::kFailed;
+    if (result.cancelled > 0) return provenance::RunOutcome::kCancelled;
+    if (result.paused > 0) return provenance::RunOutcome::kPaused;
+    if (result.all_succeeded) return provenance::RunOutcome::kSucceeded;
+    return provenance::RunOutcome::kUnknown;
+}
+
+void append_control_facts(const blueprint::ControlSpec& control,
+                          std::map<std::string, std::string>& attributes) {
+    if (control.empty()) return;
+    attributes["control.kind"] = std::string(blueprint::to_string(control.kind));
+    attributes["control.version"] = std::to_string(control.version);
+    if (control.max_iterations > 0) {
+        attributes["control.max_iterations"] = std::to_string(control.max_iterations);
+    }
+    if (control.max_elapsed_ms > 0) {
+        attributes["control.max_elapsed_ms"] = std::to_string(control.max_elapsed_ms);
+    }
+    if (!control.parameter_pin_id.empty()) {
+        attributes["control.parameter_pin_id"] = control.parameter_pin_id;
+    }
+    if (!control.condition_pin_id.empty()) {
+        attributes["control.condition_pin_id"] = control.condition_pin_id;
+    }
+    if (!control.body_entry_pin_id.empty()) {
+        attributes["control.body_entry_pin_id"] = control.body_entry_pin_id;
+    }
+    for (const auto& [key, value] : control.attributes) {
+        if (!key.empty()) attributes["control.attr." + key] = value;
+    }
+}
+
+class HybridSnapshotSession {
+public:
+    HybridSnapshotSession(RunContext& context, const compiler::ExecutionPlan& plan)
+        : context_(context), plan_(plan), enabled_(context.run_snapshot_enabled()) {
+        if (!enabled_) return;
+        original_sink_ = context_.event_sink();
+        builder_ = std::make_unique<provenance::RunSnapshotBuilder>(
+            context_.run_id(), plan_.graph_id, plan_.id);
+        builder_->set_workflow_name(context_.workflow_name());
+        context_.set_event_sink([this](const ExecutionEvent& event) {
+            if (builder_) builder_->record_event(event);
+            if (original_sink_) original_sink_(event);
+        });
+    }
+
+    ~HybridSnapshotSession() {
+        if (enabled_) context_.set_event_sink(std::move(original_sink_));
+    }
+
+    void write(const ExecutionResult& result,
+               const std::optional<HybridExecutionCheckpoint>& checkpoint) {
+        if (!enabled_ || !builder_) return;
+        std::string checkpoint_name;
+        std::string checkpoint_digest;
+        Status checkpoint_status = Status::Ok();
+        if (result.paused > 0 && checkpoint.has_value()) {
+            checkpoint_name = context_.run_snapshot_path().filename().string() +
+                              ".hybrid_checkpoint.json";
+            const auto checkpoint_path =
+                context_.run_snapshot_path().parent_path() / checkpoint_name;
+            checkpoint_status = write_hybrid_checkpoint(checkpoint_path, *checkpoint);
+            if (checkpoint_status.ok()) {
+                auto serialized = serialize_hybrid_checkpoint(*checkpoint);
+                if (serialized.ok()) {
+                    auto parsed = parse_hybrid_checkpoint(serialized.value());
+                    if (parsed.ok()) checkpoint_digest = parsed.value().payload_digest;
+                }
+            } else {
+                context_.diagnostic_sink().emit(diagnostics::Diagnostic::from_status(
+                    checkpoint_status, context_.run_id()));
+            }
+        }
+        const auto trace_status = context_.finalize_trace();
+        builder_->record_diagnostics(context_.diagnostic_sink());
+        auto snapshot = builder_->finish(snapshot_outcome(result));
+        snapshot.attributes["plan_version"] = std::to_string(plan_.version);
+        snapshot.attributes["execution_model"] =
+            std::string(blueprint::to_string(plan_.execution_model));
+        snapshot.attributes["context_schema_version"] =
+            std::to_string(plan_.context_schema_version);
+        snapshot.attributes["control.successor_count"] =
+            std::to_string(plan_.control_flow.successors.size());
+        snapshot.attributes["control.loop_count"] =
+            std::to_string(plan_.control_flow.loops.size());
+        snapshot.attributes["control.skipped_count"] =
+            std::to_string(result.skipped_by_control);
+        if (result.paused > 0) {
+            snapshot.attributes["lifecycle.state"] = "paused";
+            snapshot.attributes["checkpoint.id"] = context_.pause_checkpoint_id();
+            snapshot.attributes["checkpoint.resumable"] =
+                checkpoint_status.ok() && !checkpoint_digest.empty() ? "true" : "false";
+            if (!checkpoint_name.empty()) {
+                snapshot.attributes["checkpoint.hybrid.path"] = checkpoint_name;
+            }
+            if (!checkpoint_digest.empty()) {
+                snapshot.attributes["checkpoint.hybrid.digest"] = checkpoint_digest;
+            }
+            if (checkpoint.has_value()) {
+                snapshot.attributes["checkpoint.hybrid.pending_tokens"] =
+                    std::to_string(checkpoint->pending_tokens.size());
+                snapshot.attributes["checkpoint.hybrid.loop_frames"] =
+                    std::to_string(checkpoint->loops.size());
+                snapshot.attributes["checkpoint.hybrid.context_schema_version"] =
+                    std::to_string(checkpoint->context_schema_version);
+            }
+        }
+        if (!plan_.blueprint_digest.empty()) {
+            snapshot.attributes["blueprint.format_version"] = "2";
+            snapshot.attributes["blueprint.revision"] =
+                std::to_string(plan_.blueprint_revision);
+            snapshot.attributes["blueprint.execution_digest"] = plan_.blueprint_digest;
+            snapshot.attributes["blueprint.content_digest"] =
+                plan_.blueprint_authoring_digest.empty()
+                    ? plan_.blueprint_digest : plan_.blueprint_authoring_digest;
+        }
+        const auto fingerprint = cache::fingerprint_execution_plan(plan_);
+        if (fingerprint.ok()) {
+            snapshot.attributes["plan_digest"] = fingerprint.value().to_hex();
+        } else {
+            snapshot.attributes["plan_digest_error"] = fingerprint.status().message();
+        }
+        const auto locks = versioning::make_version_locks(plan_)
+            .to_snapshot_attributes("version_lock");
+        snapshot.attributes.insert(locks.begin(), locks.end());
+        if (const auto trace = context_.trace_summary(); trace.has_value()) {
+            snapshot.attributes["trace.format_version"] =
+                std::to_string(trace->format_version);
+            snapshot.attributes["trace.path"] = trace->output_path.string();
+            snapshot.attributes["trace.payload_digest"] = trace->payload_digest;
+            snapshot.attributes["trace.event_count"] = std::to_string(trace->event_count);
+        } else if (!trace_status.ok()) {
+            snapshot.attributes["trace.error"] = trace_status.message();
+        }
+
+        const auto provenance = context_.all_node_provenance_attributes();
+        if (result.paused > 0) {
+            for (const auto& node : plan_.nodes) {
+                const auto existing = std::find_if(
+                    snapshot.nodes.begin(), snapshot.nodes.end(), [&](const auto& record) {
+                        return record.node_id == node.node_id;
+                    });
+                if (existing != snapshot.nodes.end()) continue;
+                provenance::NodeExecutionRecord pending;
+                pending.node_id = node.node_id;
+                pending.manifest_node_id = node.manifest_node_id;
+                pending.plugin_id = node.plugin_id;
+                pending.node_name = node.manifest_node_id;
+                pending.attributes["lifecycle.state"] = "pending_after_pause";
+                snapshot.nodes.push_back(std::move(pending));
+            }
+        }
+        for (auto& record : snapshot.nodes) {
+            const auto plan_node = std::find_if(
+                plan_.nodes.begin(), plan_.nodes.end(), [&](const auto& candidate) {
+                    return candidate.node_id == record.node_id;
+                });
+            if (plan_node != plan_.nodes.end() && !plan_node->configuration_digest.empty()) {
+                record.attributes["configuration_digest"] =
+                    plan_node->configuration_digest;
+            }
+            if (plan_node != plan_.nodes.end()) {
+                append_control_facts(plan_node->control, record.attributes);
+            }
+            if (const auto facts = provenance.find(record.node_id); facts != provenance.end()) {
+                record.attributes.insert(facts->second.begin(), facts->second.end());
+            }
+            if (record.skipped_by_control) {
+                record.attributes["lifecycle.state"] = "skipped_by_control";
+            } else if (record.failed) {
+                record.attributes["lifecycle.state"] = "failed";
+            } else if (record.cancelled) {
+                record.attributes["lifecycle.state"] = "cancelled";
+            } else if (record.completed) {
+                record.attributes["lifecycle.state"] = "succeeded";
+            }
+        }
+
+        provenance::ProvenanceWriter writer;
+        context_.set_last_run_snapshot_status(
+            writer.write_json(snapshot, context_.run_snapshot_path()));
+    }
+
+private:
+    RunContext& context_;
+    const compiler::ExecutionPlan& plan_;
+    bool enabled_ = false;
+    RunContext::EventSink original_sink_;
+    std::unique_ptr<provenance::RunSnapshotBuilder> builder_;
+};
+
+struct TokenLater {
+    bool operator()(const ExecutionToken& lhs, const ExecutionToken& rhs) const noexcept {
+        const auto lhs_time = lhs.simulation_time_ns.value_or(0);
+        const auto rhs_time = rhs.simulation_time_ns.value_or(0);
+        return std::tie(lhs_time, lhs.priority, lhs.sequence) >
+               std::tie(rhs_time, rhs.priority, rhs.sequence);
+    }
+};
+
+const compiler::PlanNode* find_node(const compiler::ExecutionPlan& plan,
+                                    std::string_view node_id) noexcept {
+    const auto it = std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                                 [node_id](const compiler::PlanNode& node) {
+                                     return node.node_id == node_id;
+                                 });
+    return it == plan.nodes.end() ? nullptr : &*it;
+}
+
+std::vector<const compiler::CompiledControlSuccessor*> successors_for(
+    const compiler::ExecutionPlan& plan,
+    std::string_view node_id,
+    std::optional<std::string_view> source_pin = std::nullopt) {
+    std::vector<const compiler::CompiledControlSuccessor*> values;
+    for (const auto& successor : plan.control_flow.successors) {
+        if (successor.source_node_id != node_id) continue;
+        if (source_pin.has_value() && successor.source_pin_id != *source_pin) continue;
+        values.push_back(&successor);
+    }
+    std::sort(values.begin(), values.end(), [](const auto* lhs, const auto* rhs) {
+        return std::tie(lhs->source_pin_id, lhs->edge_id, lhs->target_node_id) <
+               std::tie(rhs->source_pin_id, rhs->edge_id, rhs->target_node_id);
+    });
+    return values;
+}
+
+Status runtime_error(const compiler::PlanNode* node, std::string message) noexcept {
+    return Status::Error(ErrorCode::kRuntimeError, std::move(message),
+                         "runtime.hybrid_token_executor",
+                         node == nullptr ? std::string{} : node->node_id, {}, {},
+                         "Validate the hybrid control-flow graph before running it.");
+}
+
+void emit_failure(RunContext& context,
+                  const compiler::PlanNode* node,
+                  const Status& status) {
+    context.diagnostic_sink().emit(diagnostics::Diagnostic::from_status(
+        status, context.run_id(), node == nullptr ? std::string{} : node->node_id));
+}
+
+std::optional<RunContext::DataPayload> resolve_data(
+    const RunContext& context,
+    ContextAddress address,
+    const std::string& node_id,
+    const compiler::PlanPinContract& pin) {
+    std::optional<ContextAddress> cursor = std::move(address);
+    while (cursor.has_value()) {
+        if (context.has_data(*cursor, node_id, pin.pin_id, pin.schema_id, pin.type_id)) {
+            return context.get_data(*cursor, node_id, pin.pin_id, pin.schema_id, pin.type_id);
+        }
+        cursor = cursor->parent();
+    }
+    return std::nullopt;
+}
+
+Result<bool> parse_boolean(const RunContext::DataPayload& payload) noexcept {
+    if (payload.size() == 1 && (payload.front() == 0U || payload.front() == 1U)) {
+        return Result<bool>::Ok(payload.front() == 1U);
+    }
+    if (payload.empty() || payload.size() > 32) {
+        return Result<bool>::Error(Status::Error(
+            ErrorCode::kTypeMismatch, "Branch condition is not a bounded boolean payload"));
+    }
+    try {
+        std::string text(payload.begin(), payload.end());
+        text.erase(text.begin(), std::find_if(text.begin(), text.end(), [](unsigned char value) {
+            return std::isspace(value) == 0;
+        }));
+        text.erase(std::find_if(text.rbegin(), text.rend(), [](unsigned char value) {
+            return std::isspace(value) == 0;
+        }).base(), text.end());
+        if (text == "1") return Result<bool>::Ok(true);
+        if (text == "0") return Result<bool>::Ok(false);
+        const auto value = nlohmann::json::parse(text);
+        if (!value.is_boolean()) {
+            return Result<bool>::Error(Status::Error(
+                ErrorCode::kTypeMismatch, "Branch condition JSON value must be boolean"));
+        }
+        return Result<bool>::Ok(value.get<bool>());
+    } catch (const std::exception&) {
+        return Result<bool>::Error(Status::Error(
+            ErrorCode::kParseError, "Branch condition payload is not valid boolean JSON"));
+    }
+}
+
+class HybridRuntime {
+public:
+    HybridRuntime(const compiler::ExecutionPlan& plan,
+                  RunContext& context,
+                  const NodeExecutorRegistry* nodes,
+                  const ContractAdapterExecutorRegistry* adapters,
+                  BlueprintLanguageRuntime* language_runtime)
+        : plan_(plan), context_(context),
+          activation_engine_(nodes, adapters, language_runtime) {}
+
+    ExecutionResult run() {
+        if (plan_.execution_model != blueprint::GraphExecutionModel::kHybridToken ||
+            plan_.version < 4 || plan_.context_schema_version != 1) {
+            fail(nullptr, runtime_error(nullptr,
+                "HybridTokenExecutor requires ExecutionPlan v4 and context schema v1"));
+            finalize_node_states();
+            return result_;
+        }
+
+        emit_run_event(ExecutionEvent::Type::kRunStarted, context_.workflow_name());
+        const auto resume = context_.resume_checkpoint();
+        if (resume.has_value() && !resume->hybrid_checkpoint_json.empty()) {
+            const auto restored = restore_checkpoint(resume->hybrid_checkpoint_json,
+                                                     resume->checkpoint_id);
+            if (!restored.ok()) {
+                fail(nullptr, restored);
+                finalize_node_states();
+                return result_;
+            }
+        } else {
+            const auto* entry = find_node(plan_, plan_.control_flow.entry_node_id);
+            if (entry == nullptr || entry->control.kind != blueprint::ControlNodeKind::kEntry) {
+                fail(entry, runtime_error(entry, "Hybrid plan has no valid Flow.Entry node"));
+                finalize_node_states();
+                return result_;
+            }
+
+            ExecutionToken entry_token;
+            entry_token.activation_id = next_activation_id(*entry);
+            entry_token.context = ContextAddress::root();
+            entry_token.target_node_id = entry->node_id;
+            entry_token.sequence = next_sequence_++;
+            queue_.push(std::move(entry_token));
+        }
+        while (!queue_.empty() && !fatal_error_ && !cancelled_run_) {
+            if (context_.pause_requested()) {
+                pause_run();
+                break;
+            }
+            if (processed_tokens_ >= kMaxTokenActivations) {
+                fail(nullptr, runtime_error(nullptr, "Hybrid token activation budget was exceeded"));
+                break;
+            }
+            if (context_.cancellation_token().is_cancelled()) {
+                cancelled_run_ = true;
+                break;
+            }
+            auto token = queue_.top();
+            queue_.pop();
+            ++processed_tokens_;
+            activate(std::move(token));
+        }
+        if (!fatal_error_ && !cancelled_run_ && !paused_run_ && !loop_states_.empty()) {
+            fail(nullptr, runtime_error(nullptr,
+                "Hybrid execution ended while a loop was waiting for Continue, Break, or Return"));
+        }
+        finalize_node_states();
+        if (paused_run_) {
+            emit_run_event(ExecutionEvent::Type::kRunPaused, context_.pause_reason());
+        } else {
+            emit_run_event(cancelled_run_ ? ExecutionEvent::Type::kRunCancelled
+                                          : ExecutionEvent::Type::kRunCompleted);
+        }
+        return result_;
+    }
+
+    [[nodiscard]] const std::optional<HybridExecutionCheckpoint>& checkpoint() const noexcept {
+        return checkpoint_;
+    }
+
+private:
+    void activate(ExecutionToken token) {
+        const auto* node = find_node(plan_, token.target_node_id);
+        if (node == nullptr) {
+            fail(nullptr, runtime_error(nullptr, "Execution token targets an unknown node"));
+            return;
+        }
+        emit_node_event(ExecutionEvent::Type::kTaskStarted, *node);
+
+        switch (node->control.kind) {
+            case blueprint::ControlNodeKind::kEntry:
+            case blueprint::ControlNodeKind::kSequence:
+                enqueue_successors(*node, token.context);
+                mark_succeeded(*node);
+                return;
+            case blueprint::ControlNodeKind::kIf:
+                activate_branch(*node, token.context, token.activation_id);
+                return;
+            case blueprint::ControlNodeKind::kReturn:
+                mark_succeeded(*node);
+                return;
+            case blueprint::ControlNodeKind::kForEach:
+            case blueprint::ControlNodeKind::kWhile:
+                activate_loop(*node, token);
+                return;
+            case blueprint::ControlNodeKind::kContinue:
+            case blueprint::ControlNodeKind::kBreak:
+                enqueue_successors(*node, token.context);
+                mark_succeeded(*node);
+                return;
+            case blueprint::ControlNodeKind::kPhi:
+                activate_phi(*node, token.context);
+                return;
+            case blueprint::ControlNodeKind::kSubWorkflow:
+            case blueprint::ControlNodeKind::kOptimizer:
+                fail(node, runtime_error(node,
+                    "Legacy injected control nodes are forbidden in hybrid-token mode"));
+                return;
+            case blueprint::ControlNodeKind::kUnknown:
+                fail(node, runtime_error(node, "Unknown Framework flow node"));
+                return;
+            case blueprint::ControlNodeKind::kNone:
+                break;
+        }
+
+        if (node->activation_mode != blueprint::NodeActivationMode::kExecAction) {
+            fail(node, runtime_error(node, "Pure data node received an execution token"));
+            return;
+        }
+        const auto dependencies = evaluate_pure_dependencies(*node, token.context);
+        if (!dependencies.ok()) {
+            fail(node, dependencies);
+            return;
+        }
+        const auto status = activation_engine_.execute(
+            plan_, *node, context_, token.context, token.activation_id);
+        if (!status.ok()) {
+            const auto failed_successors = successors_for(plan_, node->node_id, "failed");
+            if (!failed_successors.empty()) {
+                context_.merge_node_provenance_attributes(node->node_id, {
+                    {"control.failure.handled", "true"},
+                    {"control.failure.code", std::string(to_string(status.code()))},
+                });
+                context_.diagnostic_sink().emit(diagnostics::Diagnostic::from_status(
+                    Status::Error(status.code(),
+                                  "Node failure was routed through its explicit failed outlet",
+                                  "runtime/hybrid_token_executor",
+                                  node->node_id,
+                                  "failed",
+                                  {},
+                                  "Inspect the original worker diagnostics and the failed branch"),
+                    context_.run_id()));
+                enqueue_successors(*node, token.context, std::nullopt, "failed");
+                mark_succeeded(*node);
+                return;
+            }
+            fail(node, status);
+            return;
+        }
+        enqueue_successors(*node, token.context, "failed");
+        mark_succeeded(*node);
+    }
+
+    void activate_branch(const compiler::PlanNode& node,
+                         const ContextAddress& context,
+                         const ActivationId& activation_id) {
+        const auto dependencies = evaluate_pure_dependencies(node, context);
+        if (!dependencies.ok()) {
+            fail(&node, dependencies);
+            return;
+        }
+        const auto materialized = activation_engine_.materialize_inputs(
+            plan_, node, context_, context, activation_id + ":inputs");
+        if (!materialized.ok()) {
+            fail(&node, materialized);
+            return;
+        }
+        const auto condition_pin = std::find_if(
+            node.inputs.begin(), node.inputs.end(), [&](const compiler::PlanPinContract& pin) {
+                return pin.pin_id == node.control.condition_pin_id &&
+                       pin.kind == blueprint::PinKind::kData;
+            });
+        if (condition_pin == node.inputs.end()) {
+            fail(&node, runtime_error(&node, "Flow.Branch condition pin is missing"));
+            return;
+        }
+        const auto payload = resolve_data(context_, context, node.node_id, *condition_pin);
+        if (!payload.has_value()) {
+            fail(&node, runtime_error(&node, "Flow.Branch condition was not materialized"));
+            return;
+        }
+        const auto condition = parse_boolean(*payload);
+        if (!condition.ok()) {
+            fail(&node, condition.status());
+            return;
+        }
+        const std::string selected_pin = condition.value() ? "then" : "else";
+        const auto branch_context = context.child(
+            ContextSegmentKind::kBranch, node.node_id + ":" + selected_pin);
+        if (!branch_context.ok()) {
+            fail(&node, branch_context.status());
+            return;
+        }
+        enqueue_successors(node, branch_context.value(), std::nullopt, selected_pin);
+        mark_succeeded(node);
+    }
+
+    void activate_phi(const compiler::PlanNode& node, const ContextAddress& context) {
+        const compiler::PlanEdge* selected_edge = nullptr;
+        const compiler::PlanPinContract* selected_source_pin = nullptr;
+        RunContext::DataPayload selected_payload;
+        for (const auto& edge : plan_.edges) {
+            if (edge.kind != blueprint::EdgeKind::kData || edge.to_node_id != node.node_id) {
+                continue;
+            }
+            if (edge.connection.resolution != compiler::PlanConnectionResolution::kDirectBinding) {
+                fail(&node, runtime_error(&node,
+                    "Flow.Phi v1 accepts only direct data bindings"));
+                return;
+            }
+            const auto* source = find_node(plan_, edge.from_node_id);
+            if (source == nullptr) {
+                fail(&node, runtime_error(&node, "Flow.Phi source node is missing"));
+                return;
+            }
+            const auto source_pin = std::find_if(
+                source->outputs.begin(), source->outputs.end(), [&](const auto& pin) {
+                    return pin.kind == blueprint::PinKind::kData &&
+                           pin.pin_id == edge.from_pin_id;
+                });
+            if (source_pin == source->outputs.end()) {
+                fail(&node, runtime_error(&node, "Flow.Phi source pin is missing"));
+                return;
+            }
+            if (!context_.has_data(context, source->node_id, source_pin->pin_id,
+                                   source_pin->schema_id, source_pin->type_id)) {
+                continue;
+            }
+            if (selected_edge != nullptr) {
+                fail(&node, runtime_error(&node,
+                    "Flow.Phi observed more than one value in the selected branch"));
+                return;
+            }
+            selected_edge = &edge;
+            selected_source_pin = &*source_pin;
+            selected_payload = context_.get_data(
+                context, source->node_id, source_pin->pin_id,
+                source_pin->schema_id, source_pin->type_id);
+        }
+        if (selected_edge == nullptr || selected_source_pin == nullptr) {
+            fail(&node, runtime_error(&node,
+                "Flow.Phi has no value from the selected branch"));
+            return;
+        }
+        const auto output = std::find_if(
+            node.outputs.begin(), node.outputs.end(), [](const auto& pin) {
+                return pin.kind == blueprint::PinKind::kData;
+            });
+        if (output == node.outputs.end() ||
+            output->schema_id != selected_source_pin->schema_id ||
+            output->type_id != selected_source_pin->type_id) {
+            fail(&node, runtime_error(&node,
+                "Flow.Phi output contract does not match the selected branch value"));
+            return;
+        }
+        auto merge_context = context;
+        const auto& segments = context.segments();
+        if (!segments.empty() && segments.back().kind == ContextSegmentKind::kBranch) {
+            const auto parent = context.parent();
+            if (!parent.has_value()) {
+                fail(&node, runtime_error(&node, "Flow.Phi branch context has no parent"));
+                return;
+            }
+            merge_context = *parent;
+        }
+        ActivationContext transaction(
+            context_, merge_context, next_activation_id(node), node.node_id);
+        transaction.put_data(output->pin_id, output->schema_id, output->type_id,
+                             std::move(selected_payload));
+        const auto committed = transaction.commit();
+        if (!committed.ok()) {
+            fail(&node, committed);
+            return;
+        }
+        context_.merge_node_provenance_attributes(node.node_id, {
+            {"control.phi.source_edge", selected_edge->edge_id},
+            {"control.phi.branch_context", context.canonical()},
+            {"control.phi.merge_context", merge_context.canonical()},
+        });
+        enqueue_successors(node, merge_context);
+        mark_succeeded(node);
+    }
+
+    Status evaluate_pure_dependencies(const compiler::PlanNode& target,
+                                      const ContextAddress& context,
+                                      bool force_pure_sources = false) {
+        std::set<std::string> visiting;
+        for (const auto& edge : plan_.edges) {
+            if (edge.kind != blueprint::EdgeKind::kData || edge.to_node_id != target.node_id) {
+                continue;
+            }
+            const auto* source = find_node(plan_, edge.from_node_id);
+            if (source == nullptr) return runtime_error(&target, "Data edge source is missing");
+            const auto pin = std::find_if(source->outputs.begin(), source->outputs.end(),
+                                          [&](const compiler::PlanPinContract& value) {
+                                              return value.pin_id == edge.from_pin_id;
+                                          });
+            if (pin == source->outputs.end()) {
+                return runtime_error(source, "Data edge source pin is missing");
+            }
+            if (!force_pure_sources &&
+                resolve_data(context_, context, source->node_id, *pin).has_value()) {
+                continue;
+            }
+            if (source->activation_mode != blueprint::NodeActivationMode::kPureData) {
+                if (resolve_data(context_, context, source->node_id, *pin).has_value()) continue;
+                return runtime_error(source,
+                    "Action data dependency has not been activated before it is consumed");
+            }
+            const auto status = evaluate_pure_node(*source, context, visiting);
+            if (!status.ok()) return status;
+        }
+        return Status::Ok();
+    }
+
+    Status evaluate_pure_node(const compiler::PlanNode& node,
+                              const ContextAddress& context,
+                              std::set<std::string>& visiting) {
+        if (node.activation_mode != blueprint::NodeActivationMode::kPureData) {
+            return runtime_error(&node,
+                "Action data dependency has not been activated before it is consumed");
+        }
+        if (!visiting.insert(node.node_id).second) {
+            return runtime_error(&node, "Pure data dependency cycle detected at runtime");
+        }
+        for (const auto& edge : plan_.edges) {
+            if (edge.kind != blueprint::EdgeKind::kData || edge.to_node_id != node.node_id) continue;
+            const auto* source = find_node(plan_, edge.from_node_id);
+            if (source == nullptr) {
+                visiting.erase(node.node_id);
+                return runtime_error(&node, "Pure data dependency source is missing");
+            }
+            const auto status = evaluate_pure_node(*source, context, visiting);
+            if (!status.ok()) {
+                visiting.erase(node.node_id);
+                return status;
+            }
+        }
+        emit_node_event(ExecutionEvent::Type::kTaskStarted, node);
+        const auto status = activation_engine_.execute(
+            plan_, node, context_, context, next_activation_id(node));
+        visiting.erase(node.node_id);
+        if (status.ok()) {
+            const auto attributes = context_.node_provenance_attributes(node.node_id);
+            const auto cache_hit = attributes.find("runtime.cache.hit");
+            if (cache_hit != attributes.end() && cache_hit->second == "true") {
+                mark_cache_hit(node);
+            } else {
+                mark_succeeded(node);
+            }
+        }
+        return status;
+    }
+
+    struct LoopState {
+        ContextAddress parent = ContextAddress::root();
+        nlohmann::json items = nlohmann::json::array();
+        std::uint64_t index = 0;
+        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    };
+
+    Status restore_checkpoint(std::string_view json_text,
+                              const std::string& checkpoint_id) {
+        auto parsed = parse_hybrid_checkpoint(json_text);
+        if (!parsed.ok()) return parsed.status();
+        auto checkpoint = std::move(parsed).value();
+        const auto plan_digest = cache::fingerprint_execution_plan(plan_);
+        if (!plan_digest.ok()) return plan_digest.status();
+        if (checkpoint.context_schema_version != plan_.context_schema_version ||
+            checkpoint.plan_id != plan_.id ||
+            checkpoint.plan_digest != plan_digest.value().to_hex() ||
+            checkpoint.blueprint_digest != plan_.blueprint_digest ||
+            checkpoint.version_lock_digest != hybrid_version_lock_digest(plan_)) {
+            return runtime_error(nullptr,
+                "Hybrid checkpoint does not match plan, Blueprint, version lock, or context schema");
+        }
+        const auto restored_data = context_.restore_checkpoint_data(
+            std::move(checkpoint.scoped_data));
+        if (!restored_data.ok()) return restored_data;
+
+        next_sequence_ = checkpoint.next_sequence;
+        next_activation_sequence_ = checkpoint.next_activation_sequence;
+        processed_tokens_ = checkpoint.processed_tokens;
+        for (auto& token : checkpoint.pending_tokens) {
+            token.activation_id = context_.run_id() + ":resume:" +
+                                  std::to_string(next_activation_sequence_++) + ":" +
+                                  token.target_node_id;
+            queue_.push(std::move(token));
+        }
+        if (queue_.empty()) {
+            return runtime_error(nullptr, "Hybrid checkpoint has no pending execution token");
+        }
+        const auto now = std::chrono::steady_clock::now();
+        for (auto& loop : checkpoint.loops) {
+            LoopState state;
+            state.parent = std::move(loop.parent);
+            state.index = loop.index;
+            state.started = now - std::chrono::milliseconds(loop.elapsed_ms);
+            try {
+                state.items = nlohmann::json::parse(loop.items_json);
+            } catch (const std::exception&) {
+                return runtime_error(nullptr, "Hybrid checkpoint loop items are invalid JSON");
+            }
+            if (!loop_states_.emplace(loop_key_by_id(loop.node_id, state.parent),
+                                      std::move(state)).second) {
+                return runtime_error(nullptr, "Hybrid checkpoint contains duplicate loop state");
+            }
+        }
+        for (const auto& node_id : checkpoint.succeeded_nodes) {
+            const auto* node = find_node(plan_, node_id);
+            if (node == nullptr) {
+                return runtime_error(nullptr,
+                    "Hybrid checkpoint references an unknown succeeded node");
+            }
+            resumed_nodes_.insert(node_id);
+            emit_node_event(ExecutionEvent::Type::kTaskSkippedByResume, *node,
+                            checkpoint_id);
+        }
+        return Status::Ok();
+    }
+
+    std::string loop_key_by_id(std::string_view node_id,
+                               const ContextAddress& parent) const {
+        return parent.canonical() + "|" + std::string(node_id);
+    }
+
+    void pause_run() {
+        HybridExecutionCheckpoint checkpoint;
+        checkpoint.context_schema_version = plan_.context_schema_version;
+        checkpoint.source_run_id = context_.run_id();
+        checkpoint.plan_id = plan_.id;
+        const auto plan_digest = cache::fingerprint_execution_plan(plan_);
+        if (!plan_digest.ok()) {
+            fail(nullptr, plan_digest.status());
+            return;
+        }
+        checkpoint.plan_digest = plan_digest.value().to_hex();
+        checkpoint.blueprint_digest = plan_.blueprint_digest;
+        checkpoint.version_lock_digest = hybrid_version_lock_digest(plan_);
+        checkpoint.next_sequence = next_sequence_;
+        checkpoint.next_activation_sequence = next_activation_sequence_;
+        checkpoint.processed_tokens = processed_tokens_;
+        auto queue_copy = queue_;
+        while (!queue_copy.empty()) {
+            checkpoint.pending_tokens.push_back(queue_copy.top());
+            queue_copy.pop();
+        }
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto& [key, state] : loop_states_) {
+            const auto separator = key.rfind('|');
+            const auto node_id = separator == std::string::npos
+                ? std::string{} : key.substr(separator + 1);
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                now - state.started);
+            checkpoint.loops.push_back({node_id, state.parent, state.items.dump(),
+                                        state.index,
+                                        static_cast<std::uint64_t>(
+                                            std::max<std::int64_t>(0, elapsed.count()))});
+        }
+        checkpoint.scoped_data = context_.checkpoint_data();
+        checkpoint.succeeded_nodes.assign(resumed_nodes_.begin(), resumed_nodes_.end());
+        checkpoint.succeeded_nodes.insert(checkpoint.succeeded_nodes.end(),
+                                          succeeded_nodes_.begin(), succeeded_nodes_.end());
+        checkpoint_ = std::move(checkpoint);
+        paused_run_ = true;
+        const auto checkpoint_id = context_.run_id() + ".hybrid.pause";
+        context_.mark_paused(checkpoint_id);
+    }
+
+    std::string loop_key(const compiler::PlanNode& node,
+                         const ContextAddress& parent) const {
+        return loop_key_by_id(node.node_id, parent);
+    }
+
+    std::map<std::string, LoopState>::iterator find_loop_state(
+        const compiler::PlanNode& node,
+        ContextAddress address) {
+        std::optional<ContextAddress> cursor = std::move(address);
+        while (cursor.has_value()) {
+            const auto it = loop_states_.find(loop_key(node, *cursor));
+            if (it != loop_states_.end()) return it;
+            cursor = cursor->parent();
+        }
+        return loop_states_.end();
+    }
+
+    const compiler::PlanPinContract* data_pin(const compiler::PlanNode& node,
+                                              std::string_view pin_id,
+                                              bool output) const noexcept {
+        const auto& pins = output ? node.outputs : node.inputs;
+        const auto it = std::find_if(pins.begin(), pins.end(), [pin_id](const auto& pin) {
+            return pin.kind == blueprint::PinKind::kData && pin.pin_id == pin_id;
+        });
+        return it == pins.end() ? nullptr : &*it;
+    }
+
+    void activate_loop(const compiler::PlanNode& node, const ExecutionToken& token) {
+        auto state_it = find_loop_state(node, token.context);
+        if (token.target_exec_pin == "break") {
+            if (state_it == loop_states_.end()) {
+                fail(&node, runtime_error(&node, "Break reached an inactive loop"));
+                return;
+            }
+            const auto parent = state_it->second.parent;
+            loop_states_.erase(state_it);
+            enqueue_successors(node, parent, std::nullopt, "completed");
+            mark_succeeded(node);
+            return;
+        }
+
+        if (token.target_exec_pin == "continue") {
+            if (state_it == loop_states_.end()) {
+                fail(&node, runtime_error(&node, "Continue reached an inactive loop"));
+                return;
+            }
+            ++state_it->second.index;
+        } else {
+            if (state_it != loop_states_.end()) {
+                fail(&node, runtime_error(&node, "Loop received a second entry while active"));
+                return;
+            }
+            LoopState state;
+            state.parent = token.context;
+            state.started = std::chrono::steady_clock::now();
+            if (node.control.kind == blueprint::ControlNodeKind::kForEach) {
+                const auto dependencies = evaluate_pure_dependencies(node, token.context);
+                if (!dependencies.ok()) {
+                    fail(&node, dependencies);
+                    return;
+                }
+                const auto materialized = activation_engine_.materialize_inputs(
+                    plan_, node, context_, token.context, token.activation_id + ":inputs");
+                if (!materialized.ok()) {
+                    fail(&node, materialized);
+                    return;
+                }
+                const auto* items_pin = data_pin(node, node.control.parameter_pin_id, false);
+                if (items_pin == nullptr) {
+                    fail(&node, runtime_error(&node, "Flow.ForEach items pin is missing"));
+                    return;
+                }
+                const auto payload = resolve_data(
+                    context_, token.context, node.node_id, *items_pin);
+                if (!payload.has_value()) {
+                    fail(&node, runtime_error(&node, "Flow.ForEach items were not materialized"));
+                    return;
+                }
+                try {
+                    state.items = nlohmann::json::parse(
+                        std::string(payload->begin(), payload->end()));
+                } catch (const std::exception&) {
+                    fail(&node, runtime_error(&node, "Flow.ForEach items must be valid JSON"));
+                    return;
+                }
+                if (!state.items.is_array()) {
+                    fail(&node, runtime_error(&node, "Flow.ForEach items must be a JSON array"));
+                    return;
+                }
+                if (state.items.size() > node.control.max_iterations) {
+                    fail(&node, runtime_error(&node,
+                        "Flow.ForEach item count exceeds max_iterations"));
+                    return;
+                }
+            }
+            state_it = loop_states_.emplace(loop_key(node, state.parent), std::move(state)).first;
+        }
+
+        if (loop_limit_exceeded(node, state_it->second)) {
+            loop_states_.erase(state_it);
+            fail(&node, runtime_error(&node, "Loop execution budget was exceeded"));
+            return;
+        }
+        if (node.control.kind == blueprint::ControlNodeKind::kForEach) {
+            activate_foreach_iteration(node, state_it);
+        } else {
+            activate_while_iteration(node, state_it);
+        }
+    }
+
+    bool loop_limit_exceeded(const compiler::PlanNode& node,
+                             const LoopState& state) const {
+        if (node.control.max_iterations == 0 || node.control.max_elapsed_ms == 0) return true;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - state.started);
+        return elapsed.count() > static_cast<std::int64_t>(node.control.max_elapsed_ms);
+    }
+
+    void activate_foreach_iteration(
+        const compiler::PlanNode& node,
+        std::map<std::string, LoopState>::iterator state_it) {
+        if (state_it->second.index >= state_it->second.items.size()) {
+            const auto parent = state_it->second.parent;
+            loop_states_.erase(state_it);
+            enqueue_successors(node, parent, std::nullopt, "completed");
+            mark_succeeded(node);
+            return;
+        }
+        const auto iteration = state_it->second.parent.child(
+            ContextSegmentKind::kLoopIteration,
+            node.node_id + ":" + std::to_string(state_it->second.index));
+        if (!iteration.ok()) {
+            fail(&node, iteration.status());
+            return;
+        }
+        const auto* item_pin = data_pin(node, "item", true);
+        const auto* index_pin = data_pin(node, "index", true);
+        if (item_pin == nullptr || index_pin == nullptr) {
+            fail(&node, runtime_error(&node, "Flow.ForEach item/index outputs are missing"));
+            return;
+        }
+        ActivationContext transaction(
+            context_, iteration.value(), next_activation_id(node), node.node_id);
+        const auto item = state_it->second.items[state_it->second.index].dump();
+        const auto index = std::to_string(state_it->second.index);
+        transaction.put_data(item_pin->pin_id, item_pin->schema_id, item_pin->type_id,
+                             {item.begin(), item.end()});
+        transaction.put_data(index_pin->pin_id, index_pin->schema_id, index_pin->type_id,
+                             {index.begin(), index.end()});
+        const auto committed = transaction.commit();
+        if (!committed.ok()) {
+            fail(&node, committed);
+            return;
+        }
+        enqueue_successors(node, iteration.value(), std::nullopt,
+                           node.control.body_entry_pin_id);
+        mark_succeeded(node);
+    }
+
+    void activate_while_iteration(
+        const compiler::PlanNode& node,
+        std::map<std::string, LoopState>::iterator state_it) {
+        const auto iteration = state_it->second.parent.child(
+            ContextSegmentKind::kLoopIteration,
+            node.node_id + ":" + std::to_string(state_it->second.index));
+        if (!iteration.ok()) {
+            fail(&node, iteration.status());
+            return;
+        }
+        const auto dependencies = evaluate_pure_dependencies(node, iteration.value(), true);
+        if (!dependencies.ok()) {
+            fail(&node, dependencies);
+            return;
+        }
+        const auto materialized = activation_engine_.materialize_inputs(
+            plan_, node, context_, iteration.value(), next_activation_id(node) + ":inputs");
+        if (!materialized.ok()) {
+            fail(&node, materialized);
+            return;
+        }
+        const auto* condition_pin = data_pin(node, node.control.condition_pin_id, false);
+        if (condition_pin == nullptr) {
+            fail(&node, runtime_error(&node, "Flow.While condition pin is missing"));
+            return;
+        }
+        const auto payload = resolve_data(
+            context_, iteration.value(), node.node_id, *condition_pin);
+        if (!payload.has_value()) {
+            fail(&node, runtime_error(&node, "Flow.While condition was not materialized"));
+            return;
+        }
+        const auto condition = parse_boolean(*payload);
+        if (!condition.ok()) {
+            fail(&node, condition.status());
+            return;
+        }
+        if (!condition.value()) {
+            const auto parent = state_it->second.parent;
+            loop_states_.erase(state_it);
+            enqueue_successors(node, parent, std::nullopt, "completed");
+            mark_succeeded(node);
+            return;
+        }
+        if (state_it->second.index >= node.control.max_iterations) {
+            loop_states_.erase(state_it);
+            fail(&node, runtime_error(&node, "Flow.While max_iterations was exceeded"));
+            return;
+        }
+        enqueue_successors(node, iteration.value(), std::nullopt,
+                           node.control.body_entry_pin_id);
+        mark_succeeded(node);
+    }
+
+    void enqueue_successors(const compiler::PlanNode& node,
+                            const ContextAddress& context,
+                            std::optional<std::string_view> excluded_pin = std::nullopt,
+                            std::optional<std::string_view> selected_pin = std::nullopt) {
+        auto successors = successors_for(plan_, node.node_id, selected_pin);
+        for (const auto* successor : successors) {
+            if (excluded_pin.has_value() && successor->source_pin_id == *excluded_pin) continue;
+            ExecutionToken token;
+            token.activation_id = context_.run_id() + ":" +
+                                  std::to_string(next_activation_sequence_++) + ":" +
+                                  successor->target_node_id;
+            token.context = context;
+            token.source_node_id = successor->source_node_id;
+            token.source_exec_pin = successor->source_pin_id;
+            token.target_node_id = successor->target_node_id;
+            token.target_exec_pin = successor->target_pin_id;
+            token.sequence = next_sequence_++;
+            queue_.push(std::move(token));
+        }
+    }
+
+    std::string next_activation_id(const compiler::PlanNode& node) {
+        return context_.run_id() + ":" + std::to_string(next_activation_sequence_++) +
+               ":" + node.node_id;
+    }
+
+    void fail(const compiler::PlanNode* node, const Status& status) {
+        fatal_error_ = true;
+        if (node == nullptr) node = find_node(plan_, plan_.control_flow.entry_node_id);
+        if (node != nullptr) {
+            succeeded_nodes_.erase(node->node_id);
+            resumed_nodes_.erase(node->node_id);
+            failed_nodes_.insert(node->node_id);
+            emit_node_event(ExecutionEvent::Type::kTaskFailed, *node, status.message());
+        }
+        emit_failure(context_, node, status);
+    }
+
+    void mark_succeeded(const compiler::PlanNode& node) {
+        if (failed_nodes_.find(node.node_id) != failed_nodes_.end()) return;
+        cache_hit_nodes_.erase(node.node_id);
+        if (resumed_nodes_.find(node.node_id) == resumed_nodes_.end()) {
+            succeeded_nodes_.insert(node.node_id);
+        }
+        emit_node_event(ExecutionEvent::Type::kTaskCompleted, node);
+    }
+
+    void mark_cache_hit(const compiler::PlanNode& node) {
+        if (failed_nodes_.find(node.node_id) != failed_nodes_.end()) return;
+        succeeded_nodes_.erase(node.node_id);
+        if (resumed_nodes_.find(node.node_id) == resumed_nodes_.end()) {
+            cache_hit_nodes_.insert(node.node_id);
+        }
+        const auto key = context_.cache_key_for_node(node.node_id);
+        emit_node_event(ExecutionEvent::Type::kTaskSkippedByCache, node,
+                        key.has_value() ? key->to_string() : std::string{});
+    }
+
+    void finalize_node_states() {
+        result_.total_tasks = plan_.nodes.size();
+        result_.succeeded = succeeded_nodes_.size();
+        result_.failed = failed_nodes_.size();
+        result_.skipped_by_cache = cache_hit_nodes_.size();
+        result_.skipped_by_resume = resumed_nodes_.size();
+        result_.skipped_by_control = 0;
+        result_.cancelled = 0;
+        result_.paused = 0;
+        for (const auto& node : plan_.nodes) {
+            if (succeeded_nodes_.find(node.node_id) != succeeded_nodes_.end() ||
+                cache_hit_nodes_.find(node.node_id) != cache_hit_nodes_.end() ||
+                resumed_nodes_.find(node.node_id) != resumed_nodes_.end() ||
+                failed_nodes_.find(node.node_id) != failed_nodes_.end()) {
+                continue;
+            }
+            if (paused_run_) {
+                ++result_.paused;
+            } else if (cancelled_run_) {
+                ++result_.cancelled;
+                emit_node_event(ExecutionEvent::Type::kTaskCancelled, node,
+                                "run cancellation left this node pending");
+            } else {
+                ++result_.skipped_by_control;
+                emit_node_event(ExecutionEvent::Type::kTaskSkippedByControl, node,
+                                "control path was not selected");
+            }
+        }
+        if (paused_run_ && result_.paused == 0) result_.paused = 1;
+        result_.all_succeeded = result_.failed == 0 && result_.cancelled == 0 &&
+                                result_.paused == 0 &&
+                                result_.succeeded + result_.skipped_by_cache +
+                                    result_.skipped_by_resume + result_.skipped_by_control ==
+                                    result_.total_tasks;
+    }
+
+    void emit_node_event(ExecutionEvent::Type type,
+                         const compiler::PlanNode& node,
+                         std::string message = {}) {
+        ExecutionEvent event;
+        event.type = type;
+        event.run_id = context_.run_id();
+        event.graph_id = plan_.graph_id;
+        event.plan_id = plan_.id;
+        event.node_id = node.node_id;
+        event.manifest_node_id = node.manifest_node_id;
+        event.plugin_id = node.plugin_id;
+        event.adapter_id = node.adapter_id;
+        event.dataset_mapping_id = node.dataset_mapping_id;
+        event.node_name = node.manifest_node_id;
+        event.message = std::move(message);
+        event.timestamp = std::chrono::system_clock::now();
+        context_.emit_event(event);
+    }
+
+    void emit_run_event(ExecutionEvent::Type type, std::string message = {}) {
+        ExecutionEvent event;
+        event.type = type;
+        event.run_id = context_.run_id();
+        event.graph_id = plan_.graph_id;
+        event.plan_id = plan_.id;
+        event.message = std::move(message);
+        event.timestamp = std::chrono::system_clock::now();
+        context_.emit_event(event);
+    }
+
+    const compiler::ExecutionPlan& plan_;
+    RunContext& context_;
+    NodeActivationEngine activation_engine_;
+    std::priority_queue<ExecutionToken, std::vector<ExecutionToken>, TokenLater> queue_;
+    std::map<std::string, LoopState> loop_states_;
+    ExecutionResult result_;
+    std::uint64_t next_sequence_ = 0;
+    std::uint64_t next_activation_sequence_ = 0;
+    std::uint64_t processed_tokens_ = 0;
+    std::set<std::string> succeeded_nodes_;
+    std::set<std::string> cache_hit_nodes_;
+    std::set<std::string> resumed_nodes_;
+    std::set<std::string> failed_nodes_;
+    std::optional<HybridExecutionCheckpoint> checkpoint_;
+    bool cancelled_run_ = false;
+    bool paused_run_ = false;
+    bool fatal_error_ = false;
+};
+
+}  // namespace
+
+ExecutionResult HybridTokenExecutor::execute(const compiler::ExecutionPlan& plan,
+                                             RunContext& context) const {
+    HybridSnapshotSession snapshot_session(context, plan);
+    HybridRuntime runtime(plan, context, node_executors_, adapter_executors_,
+                          language_runtime_);
+    auto result = runtime.run();
+    snapshot_session.write(result, runtime.checkpoint());
+    return result;
+}
+
+}  // namespace openocean::runtime

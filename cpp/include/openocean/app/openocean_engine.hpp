@@ -114,6 +114,7 @@ struct BlueprintSocketDescriptor {
     std::string importance = "normal";
     std::string display_name;
     std::string description;
+    std::string socket_kind = "data";
 };
 
 struct BlueprintNodeTemplate {
@@ -126,6 +127,7 @@ struct BlueprintNodeTemplate {
     std::string abi_version;
     std::string category = "algorithm";
     std::string node_role = "algorithm";
+    std::string activation_mode = "exec_action";
     std::string adapter_source_schema_id;
     std::string adapter_target_schema_id;
     bool adapter_lossless = false;
@@ -133,6 +135,7 @@ struct BlueprintNodeTemplate {
     bool adapter_stateful = false;
     bool adapter_streaming = false;
     std::string language_node_kind;
+    std::string flow_node_kind;
     std::string target_asset_id;
     std::string interface_method_id;
     std::vector<BlueprintSocketDescriptor> sockets;
@@ -258,6 +261,21 @@ struct ConnectBlueprintSocketsRequest {
     std::string target_node_id;
     std::string target_pin_id;
     std::string target_field;
+};
+
+struct ConnectExecSocketsRequest {
+    std::string session_id;
+    std::string source_node_id;
+    std::string source_pin_id;
+    std::string target_node_id;
+    std::string target_pin_id;
+};
+
+struct CreateFlowNodeRequest {
+    std::string session_id;
+    blueprint::ControlNodeKind kind = blueprint::ControlNodeKind::kUnknown;
+    double position_x = 0.0;
+    double position_y = 0.0;
 };
 
 struct ConnectCompatibleFieldsRequest {
@@ -407,6 +425,10 @@ public:
         const std::string& session_id) const;
     [[nodiscard]] Status apply_graph_patch(const std::string& session_id,
                                            const GraphPatch& patch);
+    [[nodiscard]] Status set_graph_execution_model(
+        const std::string& session_id,
+        blueprint::GraphExecutionModel model,
+        std::optional<std::uint64_t> expected_revision = std::nullopt);
     [[nodiscard]] api::RunnerResult validate_graph(
         const std::string& session_id) const;
     [[nodiscard]] api::RunnerResult validate_blueprint_asset(
@@ -436,6 +458,10 @@ public:
         const CreateNodeFromTemplateRequest& request);
     [[nodiscard]] Result<GraphMutationResult> connect_blueprint_sockets(
         const ConnectBlueprintSocketsRequest& request);
+    [[nodiscard]] Result<GraphMutationResult> create_flow_node(
+        const CreateFlowNodeRequest& request);
+    [[nodiscard]] Result<GraphMutationResult> connect_exec_sockets(
+        const ConnectExecSocketsRequest& request);
     [[nodiscard]] Result<GraphMutationResult> connect_compatible_fields(
         const ConnectCompatibleFieldsRequest& request);
     [[nodiscard]] Result<GraphMutationResult> update_node_field_value(

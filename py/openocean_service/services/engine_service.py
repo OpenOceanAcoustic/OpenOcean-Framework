@@ -470,6 +470,60 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    def set_graph_execution_model(
+        self,
+        session_id: str,
+        execution_model: str,
+        expected_revision: int | None = None,
+    ) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        payload: dict[str, Any] = {
+            "command": "set_graph_execution_model",
+            "session_id": self._host_session_id(session_id),
+            "execution_model": execution_model,
+        }
+        if expected_revision is not None:
+            payload["expected_revision"] = expected_revision
+        self._host_command(payload)
+        self._refresh_document_from_host(record)
+        record.lifecycle = "idle"
+        record.sample_plugin_id = ""
+        record.sample_plugin_version = ""
+        record.sample_node_id = ""
+        self.store.save_session(record)
+        return self.get_blueprint_document(session_id)
+
+    def create_flow_node(
+        self, session_id: str, kind: str, position_x: float, position_y: float
+    ) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        command = self._host_command({
+            "command": "create_flow_node",
+            "session_id": self._host_session_id(session_id),
+            "kind": kind,
+            "position_x": position_x,
+            "position_y": position_y,
+        })
+        return self._save_graph_mutation(record, command)
+
+    def connect_exec_sockets(self, session_id: str, connection: dict[str, Any]) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        command = self._host_command({
+            "command": "connect_exec_sockets",
+            "session_id": self._host_session_id(session_id),
+            **connection,
+        })
+        return self._save_graph_mutation(record, command)
+
     def connect_blueprint_sockets(self, session_id: str, connection: dict[str, Any]) -> dict:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)

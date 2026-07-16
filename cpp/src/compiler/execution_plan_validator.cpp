@@ -3,6 +3,7 @@
 #include "openocean/contracts/field_binding.hpp"
 
 #include <algorithm>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -148,6 +149,255 @@ void validate_mapping_binding(const PlanEdge& edge,
     }
 }
 
+[[nodiscard]] const PlanPinContract* find_pin(
+    const std::vector<PlanPinContract>& pins,
+    std::string_view pin_id,
+    blueprint::PinKind kind) noexcept {
+    const auto it = std::find_if(pins.begin(), pins.end(), [&](const auto& pin) {
+        return pin.pin_id == pin_id && pin.kind == kind;
+    });
+    return it == pins.end() ? nullptr : &*it;
+}
+
+void validate_hybrid_contracts(
+    const ExecutionPlan& plan,
+    const std::unordered_map<std::string, const PlanNode*>& nodes,
+    std::vector<diagnostics::Diagnostic>& diagnostics) {
+    if (plan.execution_model != blueprint::GraphExecutionModel::kHybridToken) {
+        if (plan.version == 4U) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-081",
+                "ExecutionPlan v4 must declare hybrid_token execution_model",
+                {}, {}, "execution_model",
+                "Recompile the Blueprint graph using its explicit execution model."));
+        }
+        return;
+    }
+    if (plan.version != 4U) {
+        diagnostics.push_back(plan_error(
+            "OO-PLAN-VALIDATION-080",
+            "hybrid_token ExecutionPlan must use plan version 4",
+            {}, {}, "version", "Recompile the Blueprint graph with GraphCompiler v4."));
+    }
+    if (plan.context_schema_version != 1U) {
+        diagnostics.push_back(plan_error(
+            "OO-PLAN-VALIDATION-082",
+            "ExecutionPlan v4 requires context_schema_version 1",
+            {}, {}, "context_schema_version",
+            "Use the versioned hierarchical context schema emitted by GraphCompiler."));
+    }
+
+    const auto entry = nodes.find(plan.control_flow.entry_node_id);
+    if (plan.control_flow.entry_node_id.empty() || entry == nodes.end() ||
+        entry->second->control.kind != blueprint::ControlNodeKind::kEntry) {
+        diagnostics.push_back(plan_error(
+            "OO-PLAN-VALIDATION-083",
+            "hybrid control flow requires one valid Flow.Entry node",
+            plan.control_flow.entry_node_id, {}, "control_flow.entry_node_id",
+            "Compile one Framework-owned Flow.Entry node into the plan."));
+    }
+
+    std::unordered_set<std::string> successor_ids;
+    std::unordered_set<std::string> target_inputs;
+    std::unordered_map<std::string, std::size_t> source_fanout;
+    std::unordered_map<std::string, std::vector<std::string>> outgoing;
+    std::unordered_map<std::string, std::vector<const CompiledControlSuccessor*>>
+        successors_by_source;
+    for (std::size_t index = 0; index < plan.control_flow.successors.size(); ++index) {
+        const auto& successor = plan.control_flow.successors[index];
+        const auto base = "control_flow.successors[" + std::to_string(index) + "]";
+        if (successor.edge_id.empty() || !successor_ids.insert(successor.edge_id).second) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-084",
+                "hybrid control successor requires a unique edge id",
+                successor.source_node_id, successor.source_pin_id, base + ".edge_id",
+                "Preserve each compiled exec edge identity exactly once."));
+        }
+        const auto source = nodes.find(successor.source_node_id);
+        const auto target = nodes.find(successor.target_node_id);
+        if (source == nodes.end() || target == nodes.end()) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-085",
+                "hybrid control successor references a missing node",
+                target == nodes.end() ? successor.target_node_id : successor.source_node_id,
+                {}, base,
+                "Recompile the control-flow graph after resolving node references."));
+            continue;
+        }
+        if (find_pin(source->second->outputs, successor.source_pin_id,
+                     blueprint::PinKind::kExec) == nullptr ||
+            find_pin(target->second->inputs, successor.target_pin_id,
+                     blueprint::PinKind::kExec) == nullptr) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-086",
+                "hybrid control successor must connect exec output to exec input",
+                successor.target_node_id, successor.target_pin_id, base,
+                "Connect only Framework exec sockets in the control plane."));
+        }
+        const auto target_key = successor.target_node_id + '\x1f' + successor.target_pin_id;
+        if (!target_inputs.insert(target_key).second) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-087",
+                "hybrid exec input has multiple incoming successors",
+                successor.target_node_id, successor.target_pin_id, base,
+                "Use Flow.Phi for data and one explicit control predecessor per exec input."));
+        }
+        const auto source_key = successor.source_node_id + '\x1f' + successor.source_pin_id;
+        const auto fanout = ++source_fanout[source_key];
+        if (fanout > 1U && source->second->control.kind !=
+                               blueprint::ControlNodeKind::kSequence) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-088",
+                "hybrid exec output has multiple successors without Flow.Sequence",
+                successor.source_node_id, successor.source_pin_id, base,
+                "Insert Flow.Sequence to make action order explicit."));
+        }
+        outgoing[successor.source_node_id].push_back(successor.target_node_id);
+        successors_by_source[successor.source_node_id].push_back(&successor);
+    }
+
+    std::unordered_map<std::string, const CompiledLoop*> loops;
+    for (const auto& loop : plan.control_flow.loops) {
+        const auto node_it = nodes.find(loop.node_id);
+        if (loop.max_iterations == 0 || loop.max_elapsed_ms == 0 ||
+            node_it == nodes.end() || node_it->second->control.kind != loop.kind ||
+            (loop.kind != blueprint::ControlNodeKind::kForEach &&
+             loop.kind != blueprint::ControlNodeKind::kWhile) ||
+            !loops.emplace(loop.node_id, &loop).second) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-089",
+                "hybrid loop descriptor is missing, duplicated, unbounded, or mismatched",
+                loop.node_id, {}, "control_flow.loops",
+                "Compile every Flow.ForEach/Flow.While with positive iteration and elapsed guards."));
+        }
+    }
+    for (const auto& [node_id, node] : nodes) {
+        if ((node->control.kind == blueprint::ControlNodeKind::kForEach ||
+             node->control.kind == blueprint::ControlNodeKind::kWhile) &&
+            loops.find(node_id) == loops.end()) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-089",
+                "hybrid loop node has no compiled loop descriptor",
+                node_id, {}, "control_flow.loops",
+                "Recompile the complete structured loop."));
+        }
+        if (node->activation_mode == blueprint::NodeActivationMode::kExecAction &&
+            node->control.kind != blueprint::ControlNodeKind::kEntry &&
+            find_pin(node->inputs, "in", blueprint::PinKind::kExec) == nullptr &&
+            node->control.kind == blueprint::ControlNodeKind::kNone) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-092",
+                "hybrid action node requires an exec input",
+                node_id, {}, "nodes." + node_id + ".inputs",
+                "Expose one exec input or mark the node as pure_data."));
+        }
+        if (node->activation_mode == blueprint::NodeActivationMode::kPureData &&
+            (node->execution.stateful || !node->execution.deterministic ||
+             node->execution.mode != simulation::NodeExecutionMode::kBatch)) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-093",
+                "pure_data node must be deterministic, stateless, and batch evaluated",
+                node_id, {}, "nodes." + node_id + ".execution",
+                "Use exec_action for stateful, non-deterministic, event-driven, or fixed-step work."));
+        }
+        if (node->control.kind == blueprint::ControlNodeKind::kPhi) {
+            const auto data_inputs = std::count_if(
+                node->inputs.begin(), node->inputs.end(), [](const auto& pin) {
+                    return pin.kind == blueprint::PinKind::kData;
+                });
+            const auto data_outputs = std::count_if(
+                node->outputs.begin(), node->outputs.end(), [](const auto& pin) {
+                    return pin.kind == blueprint::PinKind::kData;
+                });
+            if (data_inputs < 2 || data_outputs != 1) {
+                diagnostics.push_back(plan_error(
+                    "OO-PLAN-VALIDATION-091",
+                    "Flow.Phi requires at least two data inputs and exactly one data output",
+                    node_id, {}, "nodes." + node_id + ".pins",
+                    "Declare explicit branch inputs and one merged output."));
+            }
+        }
+    }
+
+    const auto reachable_from_loop_body = [&]
+        (const CompiledLoop& loop, std::string_view target_node_id) {
+        std::deque<std::string> pending;
+        for (const auto* successor : successors_by_source[loop.node_id]) {
+            if (successor->source_pin_id == loop.body_pin_id) {
+                pending.push_back(successor->target_node_id);
+            }
+        }
+        std::unordered_set<std::string> visited;
+        while (!pending.empty()) {
+            auto current = std::move(pending.front());
+            pending.pop_front();
+            if (!visited.insert(current).second) continue;
+            if (current == target_node_id) return true;
+            const auto node_it = nodes.find(current);
+            if (node_it != nodes.end() &&
+                (node_it->second->control.kind == blueprint::ControlNodeKind::kContinue ||
+                 node_it->second->control.kind == blueprint::ControlNodeKind::kBreak)) {
+                continue;
+            }
+            for (const auto* successor : successors_by_source[current]) {
+                pending.push_back(successor->target_node_id);
+            }
+        }
+        return false;
+    };
+
+    for (const auto& [node_id, node] : nodes) {
+        if (node->control.kind != blueprint::ControlNodeKind::kContinue &&
+            node->control.kind != blueprint::ControlNodeKind::kBreak) {
+            continue;
+        }
+        const auto transfer_it = successors_by_source.find(node_id);
+        const auto transfer_count = transfer_it == successors_by_source.end()
+            ? std::size_t{0} : transfer_it->second.size();
+        const CompiledControlSuccessor* transfer =
+            transfer_count == 1U ? transfer_it->second.front() : nullptr;
+        const CompiledLoop* loop = nullptr;
+        if (transfer != nullptr) {
+            const auto loop_it = loops.find(transfer->target_node_id);
+            if (loop_it != loops.end()) loop = loop_it->second;
+        }
+        const auto expected_pin = node->control.kind == blueprint::ControlNodeKind::kContinue
+            ? (loop == nullptr ? std::string_view{} : std::string_view(loop->continue_pin_id))
+            : (loop == nullptr ? std::string_view{} : std::string_view(loop->break_pin_id));
+        if (transfer == nullptr || loop == nullptr ||
+            transfer->target_pin_id != expected_pin ||
+            !reachable_from_loop_body(*loop, node_id)) {
+            diagnostics.push_back(plan_error(
+                "OO-PLAN-VALIDATION-094",
+                "Continue or Break must return to its enclosing structured loop",
+                node_id, transfer == nullptr ? std::string{} : transfer->source_pin_id,
+                "control_flow.successors",
+                "Recompile the structured loop and preserve its Continue/Break transfer."));
+        }
+    }
+
+    if (entry != nodes.end()) {
+        std::unordered_set<std::string> reachable;
+        std::deque<std::string> pending{entry->first};
+        while (!pending.empty()) {
+            auto current = std::move(pending.front());
+            pending.pop_front();
+            if (!reachable.insert(current).second) continue;
+            for (const auto& target : outgoing[current]) pending.push_back(target);
+        }
+        for (const auto& [node_id, node] : nodes) {
+            if (node->activation_mode == blueprint::NodeActivationMode::kExecAction &&
+                reachable.find(node_id) == reachable.end()) {
+                diagnostics.push_back(plan_error(
+                    "OO-PLAN-VALIDATION-090",
+                    "hybrid action node is unreachable from Flow.Entry",
+                    node_id, {}, "control_flow.successors",
+                    "Connect the action to the explicit exec control plane."));
+            }
+        }
+    }
+}
+
 }  // namespace
 
 std::vector<diagnostics::Diagnostic> validate_execution_plan(
@@ -181,7 +431,7 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
                                          {}, {}, "topological_order",
                                          "Regenerate the plan with GraphCompiler."));
     }
-    if (plan.version == 2U) {
+    if (plan.version == 2U || (plan.version == 4U && plan.simulation.enabled)) {
         const auto simulation_status = plan.simulation.validate();
         if (!simulation_status.ok()) {
             diagnostics.push_back(plan_error(
@@ -255,7 +505,7 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
                 base + ".configuration_digest",
                 "Compile the complete BlueprintDocument instead of a detached Graph."));
         }
-        if (plan.version == 2U) {
+        if (plan.version == 2U || (plan.version == 4U && plan.simulation.enabled)) {
             const auto execution_status = node.execution.validate();
             if (!execution_status.ok()) {
                 diagnostics.push_back(plan_error(
@@ -293,6 +543,8 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
         validate_pin_contracts(node, "inputs", node.inputs, seen_pin_ids, diagnostics);
         validate_pin_contracts(node, "outputs", node.outputs, seen_pin_ids, diagnostics);
     }
+
+    validate_hybrid_contracts(plan, nodes, diagnostics);
 
     std::unordered_map<std::string, std::size_t> topo_index;
     std::unordered_set<std::string> topo_seen;

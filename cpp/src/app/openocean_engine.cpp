@@ -65,6 +65,7 @@ using Json = nlohmann::ordered_json;
         case runtime::ExecutionEvent::Type::kTaskCancelled: return "task_cancelled";
         case runtime::ExecutionEvent::Type::kTaskSkippedByCache: return "task_skipped_by_cache";
         case runtime::ExecutionEvent::Type::kTaskSkippedByResume: return "task_skipped_by_resume";
+        case runtime::ExecutionEvent::Type::kTaskSkippedByControl: return "task_skipped_by_control";
         case runtime::ExecutionEvent::Type::kRunStarted: return "run_started";
         case runtime::ExecutionEvent::Type::kRunCompleted: return "run_completed";
         case runtime::ExecutionEvent::Type::kRunCancelled: return "run_cancelled";
@@ -473,6 +474,26 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
     node.sockets.push_back(std::move(socket));
 }
 
+void add_exec_socket(BlueprintNodeTemplate& node,
+                     std::string pin_id,
+                     SocketDirection direction,
+                     std::string display_name) {
+    BlueprintSocketDescriptor socket;
+    socket.socket_id = socket_id(pin_id, "exec");
+    socket.node_template_id = node.node_template_id;
+    socket.pin_id = std::move(pin_id);
+    socket.field_path = "exec";
+    socket.direction = direction;
+    socket.type_id = "exec";
+    socket.value_type = "exec";
+    socket.required = direction == SocketDirection::kInput;
+    socket.widget = "none";
+    socket.group = "Flow";
+    socket.display_name = std::move(display_name);
+    socket.socket_kind = "exec";
+    node.sockets.push_back(std::move(socket));
+}
+
 [[nodiscard]] BlueprintNodeTemplate builtin_template(std::string manifest_node_id,
                                                       std::string display_name) {
     BlueprintNodeTemplate out;
@@ -493,6 +514,7 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
                          std::string value_type,
                          std::string widget) {
         auto node = builtin_template(std::move(manifest_node_id), std::move(display_name));
+        node.activation_mode = "pure_data";
         add_builtin_socket(node,
                            "value",
                            "value",
@@ -533,6 +555,95 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
     add_builtin_socket(plot, "summary", "summary", SocketDirection::kOutput,
                        "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary", true);
     templates.push_back(std::move(plot));
+
+    const auto add_flow = [&](std::string manifest_node_id,
+                              std::string display_name,
+                              blueprint::ControlNodeKind kind) -> BlueprintNodeTemplate& {
+        BlueprintNodeTemplate node;
+        node.node_template_id = node_template_id(
+            "openocean.flow", "1", manifest_node_id);
+        node.manifest_node_id = std::move(manifest_node_id);
+        node.display_name = std::move(display_name);
+        node.plugin_display_name = "OpenOcean Flow";
+        node.plugin_id = "openocean.flow";
+        node.plugin_version = "1";
+        node.abi_version = "pbe04-context-v1";
+        node.category = "flow";
+        node.node_role = "flow";
+        node.activation_mode = "exec_action";
+        node.flow_node_kind = std::string(blueprint::to_string(kind));
+        templates.push_back(std::move(node));
+        return templates.back();
+    };
+
+    auto& flow_entry = add_flow("Flow.Entry", "Entry", blueprint::ControlNodeKind::kEntry);
+    add_exec_socket(flow_entry, "out", SocketDirection::kOutput, "Out");
+
+    auto& flow_branch = add_flow("Flow.Branch", "Branch", blueprint::ControlNodeKind::kIf);
+    add_exec_socket(flow_branch, "in", SocketDirection::kInput, "In");
+    add_builtin_socket(flow_branch, "condition", "value", SocketDirection::kInput,
+                       "openocean.flow.bool.v1", "bool", "bool", "checkbox",
+                       "Condition", true);
+    add_exec_socket(flow_branch, "then", SocketDirection::kOutput, "Then");
+    add_exec_socket(flow_branch, "else", SocketDirection::kOutput, "Else");
+
+    auto& flow_sequence = add_flow(
+        "Flow.Sequence", "Sequence", blueprint::ControlNodeKind::kSequence);
+    add_exec_socket(flow_sequence, "in", SocketDirection::kInput, "In");
+    add_exec_socket(flow_sequence, "01", SocketDirection::kOutput, "Then 1");
+    add_exec_socket(flow_sequence, "02", SocketDirection::kOutput, "Then 2");
+    add_exec_socket(flow_sequence, "03", SocketDirection::kOutput, "Then 3");
+
+    auto& flow_foreach = add_flow(
+        "Flow.ForEach", "For Each", blueprint::ControlNodeKind::kForEach);
+    add_exec_socket(flow_foreach, "in", SocketDirection::kInput, "In");
+    add_exec_socket(flow_foreach, "continue", SocketDirection::kInput, "Continue");
+    add_exec_socket(flow_foreach, "break", SocketDirection::kInput, "Break");
+    add_builtin_socket(flow_foreach, "items", "value", SocketDirection::kInput,
+                       "openocean.flow.array.v1", "json", "array", "array",
+                       "Items", true);
+    add_exec_socket(flow_foreach, "body", SocketDirection::kOutput, "Body");
+    add_exec_socket(flow_foreach, "completed", SocketDirection::kOutput, "Completed");
+    add_builtin_socket(flow_foreach, "item", "value", SocketDirection::kOutput,
+                       "openocean.flow.item.v1", "json", "json", "json", "Item", true);
+    add_builtin_socket(flow_foreach, "index", "value", SocketDirection::kOutput,
+                       "openocean.flow.index.v1", "int64", "int64", "number", "Index", true);
+
+    auto& flow_while = add_flow("Flow.While", "While", blueprint::ControlNodeKind::kWhile);
+    add_exec_socket(flow_while, "in", SocketDirection::kInput, "In");
+    add_exec_socket(flow_while, "continue", SocketDirection::kInput, "Continue");
+    add_exec_socket(flow_while, "break", SocketDirection::kInput, "Break");
+    add_builtin_socket(flow_while, "condition", "value", SocketDirection::kInput,
+                       "openocean.flow.bool.v1", "bool", "bool", "checkbox",
+                       "Condition", true);
+    add_exec_socket(flow_while, "body", SocketDirection::kOutput, "Body");
+    add_exec_socket(flow_while, "completed", SocketDirection::kOutput, "Completed");
+
+    auto& flow_continue = add_flow(
+        "Flow.Continue", "Continue", blueprint::ControlNodeKind::kContinue);
+    add_exec_socket(flow_continue, "in", SocketDirection::kInput, "In");
+    add_exec_socket(flow_continue, "out", SocketDirection::kOutput, "Out");
+
+    auto& flow_break = add_flow("Flow.Break", "Break", blueprint::ControlNodeKind::kBreak);
+    add_exec_socket(flow_break, "in", SocketDirection::kInput, "In");
+    add_exec_socket(flow_break, "out", SocketDirection::kOutput, "Out");
+
+    auto& flow_phi = add_flow("Flow.Phi", "Phi", blueprint::ControlNodeKind::kPhi);
+    add_exec_socket(flow_phi, "then_exec", SocketDirection::kInput, "Then");
+    add_exec_socket(flow_phi, "else_exec", SocketDirection::kInput, "Else");
+    add_builtin_socket(flow_phi, "then_value", "value", SocketDirection::kInput,
+                       "openocean.flow.value.v1", "json", "json", "json",
+                       "Then Value", false);
+    add_builtin_socket(flow_phi, "else_value", "value", SocketDirection::kInput,
+                       "openocean.flow.value.v1", "json", "json", "json",
+                       "Else Value", false);
+    add_exec_socket(flow_phi, "out", SocketDirection::kOutput, "Out");
+    add_builtin_socket(flow_phi, "value", "value", SocketDirection::kOutput,
+                       "openocean.flow.value.v1", "json", "json", "json", "Value", true);
+
+    auto& flow_return = add_flow(
+        "Flow.Return", "Return", blueprint::ControlNodeKind::kReturn);
+    add_exec_socket(flow_return, "in", SocketDirection::kInput, "In");
 
     const auto add_language = [&](std::string manifest_node_id,
                                   std::string display_name,
@@ -662,6 +773,8 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
         if (const auto contract = package_nodes.find(manifest_node.id);
             contract != package_nodes.end()) {
             node.node_role = std::string(plugin::to_string(contract->second.role));
+            node.activation_mode =
+                std::string(plugin::to_string(contract->second.activation_mode));
             node.category = node.node_role == "sink" || node.node_role == "visualization"
                                 ? "output" : node.node_role;
             if (contract->second.adapter.has_value()) {
@@ -704,6 +817,11 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
                                                      schema_id + ".payload");
                 if (!socket.field_path.empty()) node.sockets.push_back(std::move(socket));
             }
+        }
+        if (node.activation_mode == "exec_action") {
+            add_exec_socket(node, "in", SocketDirection::kInput, "In");
+            add_exec_socket(node, "out", SocketDirection::kOutput, "Out");
+            add_exec_socket(node, "failed", SocketDirection::kOutput, "Failed");
         }
         out.push_back(std::move(node));
     }
@@ -761,12 +879,13 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
 [[nodiscard]] blueprint::Pin graph_pin(std::string id,
                                        blueprint::PinDirection direction,
                                        std::string schema_id,
-                                       std::string type_id) {
+                                       std::string type_id,
+                                       blueprint::PinKind kind = blueprint::PinKind::kData) {
     blueprint::Pin pin;
     pin.id = std::move(id);
     pin.display_name = pin.id;
     pin.direction = direction;
-    pin.kind = blueprint::PinKind::kData;
+    pin.kind = kind;
     pin.schema_id = std::move(schema_id);
     pin.type_id = std::move(type_id);
     pin.contract_version = 1;
@@ -786,6 +905,7 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     node.plugin_version = "0.7.0";
     node.abi_version = "m07";
     node.contract_version = 1;
+    node.activation_mode = blueprint::NodeActivationMode::kPureData;
     node.outputs.push_back(graph_pin("value",
                                      blueprint::PinDirection::kOutput,
                                      "BuiltinValue",
@@ -812,6 +932,7 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     node.plugin_version = "0.7.0";
     node.abi_version = "m07";
     node.contract_version = 1;
+    node.activation_mode = blueprint::NodeActivationMode::kExecAction;
     node.inputs.push_back(graph_pin(input_pin_for_sink_kind(kind),
                                     blueprint::PinDirection::kInput,
                                     "BuiltinValue",
@@ -1419,14 +1540,39 @@ struct OpenOceanEngine::Impl {
                 if (!template_matches_node(templ, node)) continue;
                 for (const auto& socket : templ.sockets) {
                     if (socket.direction != SocketDirection::kInput || !socket.required) continue;
-                    const bool connected = target_field_already_bound(graph,
-                                                                      node.id,
-                                                                      socket.pin_id,
-                                                                      socket.field_path) ||
-                                           whole_value_pin_connected(graph,
-                                                                     node.id,
-                                                                     socket.pin_id,
-                                                                     socket.field_path);
+                    if (socket.socket_kind == "exec" &&
+                        graph.execution_model !=
+                            blueprint::GraphExecutionModel::kHybridToken) {
+                        continue;
+                    }
+                    const bool connected = socket.socket_kind == "exec"
+                        ? std::any_of(graph.edges.begin(), graph.edges.end(), [&](const auto& edge) {
+                              return edge.kind == blueprint::EdgeKind::kExec &&
+                                     edge.to_node_id == node.id &&
+                                     edge.to_pin_id == socket.pin_id;
+                          })
+                        : target_field_already_bound(graph,
+                                                     node.id,
+                                                     socket.pin_id,
+                                                     socket.field_path) ||
+                              whole_value_pin_connected(graph,
+                                                        node.id,
+                                                        socket.pin_id,
+                                                        socket.field_path);
+                    if (socket.socket_kind == "exec") {
+                        if (!connected) {
+                            auto diagnostic = diagnostics::Diagnostic::error(
+                                "OO-APP-SOCKET-003",
+                                "required execution socket is not connected");
+                            diagnostic.node_id = node.id;
+                            diagnostic.pin_id = socket.pin_id;
+                            diagnostic.field_path = "sockets." + socket.socket_id;
+                            diagnostic.suggestion =
+                                "Connect the action to Flow.Entry or another exec output.";
+                            diagnostics.push_back(std::move(diagnostic));
+                        }
+                        continue;
+                    }
                     const bool has_payload = read_json_path_exists(payload_json, socket.field_path);
                     if (!connected && !has_payload && socket.default_value.empty()) {
                         auto diagnostic = diagnostics::Diagnostic::error(
@@ -1540,7 +1686,11 @@ struct OpenOceanEngine::Impl {
         std::set<std::string> stateful_manifests;
         for (const auto& node : graph.nodes) {
             if (node.plugin_id.empty()) continue;
-            if (node.plugin_id == "openocean.builtin") continue;
+            if (node.plugin_id == "openocean.builtin" ||
+                node.plugin_id == "openocean.flow" ||
+                node.plugin_id == "openocean.language") {
+                continue;
+            }
 
             plugin::RuntimeResolveOptions options;
             options.plugin_store_root = config.plugin_store_root;
@@ -2827,6 +2977,19 @@ Status OpenOceanEngine::apply_graph_patch(const std::string& session_id,
     return applied.ok() ? Status::Ok() : applied.status();
 }
 
+Status OpenOceanEngine::set_graph_execution_model(
+    const std::string& session_id,
+    blueprint::GraphExecutionModel model,
+    std::optional<std::uint64_t> expected_revision) {
+    GraphPatch patch;
+    patch.expected_revision = expected_revision;
+    GraphPatchOperation operation;
+    operation.kind = GraphPatchKind::kSetExecutionModel;
+    operation.execution_model = model;
+    patch.operations.push_back(std::move(operation));
+    return apply_graph_patch(session_id, patch);
+}
+
 api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id) const {
     blueprint::BlueprintDocument document;
     std::unordered_map<std::string, runtime::RunContext::DataPayload> payloads;
@@ -3161,6 +3324,25 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     node.plugin_version = templ_it->plugin_version;
     node.abi_version = templ_it->abi_version;
     node.contract_version = 1;
+    node.activation_mode = blueprint::node_activation_mode_from_string(
+        templ_it->activation_mode);
+    if (!templ_it->flow_node_kind.empty()) {
+        node.control.kind = blueprint::control_node_kind_from_string(
+            templ_it->flow_node_kind);
+        if (node.control.kind == blueprint::ControlNodeKind::kIf) {
+            node.control.condition_pin_id = "condition";
+        } else if (node.control.kind == blueprint::ControlNodeKind::kForEach) {
+            node.control.parameter_pin_id = "items";
+            node.control.body_entry_pin_id = "body";
+            node.control.max_iterations = 1000;
+            node.control.max_elapsed_ms = 60000;
+        } else if (node.control.kind == blueprint::ControlNodeKind::kWhile) {
+            node.control.condition_pin_id = "condition";
+            node.control.body_entry_pin_id = "body";
+            node.control.max_iterations = 1000;
+            node.control.max_elapsed_ms = 60000;
+        }
+    }
     node.metadata.position_x = request.position_x;
     node.metadata.position_y = request.position_y;
     Json default_payload = Json::object();
@@ -3172,7 +3354,9 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
             pins.push_back(graph_pin(socket.pin_id,
                 socket.direction == SocketDirection::kInput
                     ? blueprint::PinDirection::kInput : blueprint::PinDirection::kOutput,
-                socket.schema_id, socket.type_id));
+                socket.schema_id, socket.type_id,
+                socket.socket_kind == "exec" ? blueprint::PinKind::kExec
+                                               : blueprint::PinKind::kData));
         }
         if (socket.direction == SocketDirection::kInput && !socket.default_value.empty()) {
             auto default_status = write_json_path(
@@ -3206,6 +3390,45 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
         if (session.session_id == request.session_id) result.session = session;
     }
     return Result<GraphMutationResult>::Ok(std::move(result));
+}
+
+Result<GraphMutationResult> OpenOceanEngine::create_flow_node(
+    const CreateFlowNodeRequest& request) {
+    if (request.kind == blueprint::ControlNodeKind::kNone ||
+        request.kind == blueprint::ControlNodeKind::kUnknown ||
+        request.kind == blueprint::ControlNodeKind::kSubWorkflow ||
+        request.kind == blueprint::ControlNodeKind::kOptimizer) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "unsupported Framework flow node kind",
+            "kind", "Use Entry, Branch, Sequence, ForEach, While, Continue, Break, Phi, or Return."));
+    }
+    auto document_text = export_blueprint_document_json(request.session_id);
+    if (!document_text.ok()) return Result<GraphMutationResult>::Error(document_text.status());
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    if (!document.ok()) return Result<GraphMutationResult>::Error(document.status());
+    if (document.value().graph.execution_model !=
+        blueprint::GraphExecutionModel::kHybridToken) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "flow nodes require an explicitly selected hybrid_token execution model",
+            "execution_model",
+            "Switch the Blueprint to hybrid_token before adding Framework flow nodes."));
+    }
+    auto templates = list_blueprint_node_templates();
+    if (!templates.ok()) return Result<GraphMutationResult>::Error(templates.status());
+    const auto kind_text = std::string(blueprint::to_string(request.kind));
+    const auto found = std::find_if(templates.value().begin(), templates.value().end(),
+        [&](const auto& item) {
+            return item.category == "flow" && item.flow_node_kind == kind_text;
+        });
+    if (found == templates.value().end()) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kPluginNotFound, "Framework flow node template is unavailable",
+            "kind", "Rebuild the Core flow template catalog."));
+    }
+    return create_node_from_template(CreateNodeFromTemplateRequest{
+        request.session_id, found->node_template_id,
+        request.position_x, request.position_y});
 }
 
 Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
@@ -3262,6 +3485,88 @@ Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
     auto graph = export_graph_json(request.session_id);
     result.graph_json = graph.ok() ? graph.value() : std::string{};
     for (const auto& session : list_sessions()) if (session.session_id == request.session_id) result.session = session;
+    return Result<GraphMutationResult>::Ok(std::move(result));
+}
+
+Result<GraphMutationResult> OpenOceanEngine::connect_exec_sockets(
+    const ConnectExecSocketsRequest& request) {
+    auto document_text = export_blueprint_document_json(request.session_id);
+    if (!document_text.ok()) return Result<GraphMutationResult>::Error(document_text.status());
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    if (!document.ok()) return Result<GraphMutationResult>::Error(document.status());
+    if (document.value().graph.execution_model !=
+        blueprint::GraphExecutionModel::kHybridToken) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "exec connections require hybrid_token execution model",
+            "execution_model", "Select hybrid_token explicitly before connecting exec sockets."));
+    }
+    const auto* source = document.value().graph.find_node(request.source_node_id);
+    const auto* target = document.value().graph.find_node(request.target_node_id);
+    if (source == nullptr || target == nullptr || source == target) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "exec connection endpoints are invalid",
+            "node_id", "Connect two distinct existing nodes."));
+    }
+    const auto* source_pin = source->find_pin(request.source_pin_id);
+    const auto* target_pin = target->find_pin(request.target_pin_id);
+    if (source_pin == nullptr || target_pin == nullptr ||
+        source_pin->direction != blueprint::PinDirection::kOutput ||
+        target_pin->direction != blueprint::PinDirection::kInput ||
+        source_pin->kind != blueprint::PinKind::kExec ||
+        target_pin->kind != blueprint::PinKind::kExec) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kPinTypeMismatch,
+            "exec connection requires an exec output and exec input",
+            "pin_id", "Use exec sockets returned by the backend template catalog."));
+    }
+    if (std::any_of(document.value().graph.edges.begin(), document.value().graph.edges.end(),
+                    [&](const auto& edge) {
+                        return edge.kind == blueprint::EdgeKind::kExec &&
+                               edge.to_node_id == request.target_node_id &&
+                               edge.to_pin_id == request.target_pin_id;
+                    })) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "target exec socket is already connected",
+            "target_pin_id", "Remove the existing exec connection first."));
+    }
+    if (source->control.kind != blueprint::ControlNodeKind::kSequence &&
+        std::any_of(document.value().graph.edges.begin(), document.value().graph.edges.end(),
+                    [&](const auto& edge) {
+                        return edge.kind == blueprint::EdgeKind::kExec &&
+                               edge.from_node_id == request.source_node_id &&
+                               edge.from_pin_id == request.source_pin_id;
+                    })) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument,
+            "exec output already has a successor; use Flow.Sequence for ordered fan-out",
+            "source_pin_id", "Insert Flow.Sequence or remove the existing connection."));
+    }
+
+    blueprint::Edge edge;
+    edge.id = unique_edge_id(document.value().graph,
+        "exec-" + request.source_node_id + "-to-" + request.target_node_id);
+    edge.from_node_id = request.source_node_id;
+    edge.from_pin_id = request.source_pin_id;
+    edge.to_node_id = request.target_node_id;
+    edge.to_pin_id = request.target_pin_id;
+    edge.kind = blueprint::EdgeKind::kExec;
+    const auto edge_id = edge.id;
+    GraphPatch patch;
+    patch.expected_revision = document.value().revision;
+    GraphPatchOperation operation;
+    operation.kind = GraphPatchKind::kAddEdge;
+    operation.edge = std::move(edge);
+    patch.operations.push_back(std::move(operation));
+    const auto status = apply_graph_patch(request.session_id, patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    GraphMutationResult result;
+    result.created_edge_id = edge_id;
+    auto graph = export_graph_json(request.session_id);
+    result.graph_json = graph.ok() ? graph.value() : std::string{};
+    for (const auto& session : list_sessions()) {
+        if (session.session_id == request.session_id) result.session = session;
+    }
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 

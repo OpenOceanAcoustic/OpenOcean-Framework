@@ -525,6 +525,7 @@ nlohmann::json result_to_json(std::string_view command, const api::RunnerResult&
         {"paused", result.execution.paused},
         {"skipped_by_cache", result.execution.skipped_by_cache},
         {"skipped_by_resume", result.execution.skipped_by_resume},
+        {"skipped_by_control", result.execution.skipped_by_control},
         {"all_succeeded", result.execution.all_succeeded},
     };
     return json;

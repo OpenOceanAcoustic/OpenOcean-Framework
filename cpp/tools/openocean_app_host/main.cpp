@@ -703,6 +703,7 @@ bool parse_interactive_args(int argc,
         {"importance", socket.importance},
         {"display_name", socket.display_name},
         {"description", socket.description},
+        {"socket_kind", socket.socket_kind},
     };
 }
 
@@ -721,6 +722,7 @@ bool parse_interactive_args(int argc,
         {"abi_version", templ.abi_version},
         {"category", templ.category},
         {"node_role", templ.node_role},
+        {"activation_mode", templ.activation_mode},
         {"adapter_source_schema_id", templ.adapter_source_schema_id},
         {"adapter_target_schema_id", templ.adapter_target_schema_id},
         {"adapter_lossless", templ.adapter_lossless},
@@ -728,6 +730,7 @@ bool parse_interactive_args(int argc,
         {"adapter_stateful", templ.adapter_stateful},
         {"adapter_streaming", templ.adapter_streaming},
         {"language_node_kind", templ.language_node_kind},
+        {"flow_node_kind", templ.flow_node_kind},
         {"target_asset_id", templ.target_asset_id},
         {"interface_method_id", templ.interface_method_id},
         {"sockets", std::move(sockets)},
@@ -1633,6 +1636,31 @@ parse_blueprint_transaction(const Json& command) {
         return out;
     }
 
+    if (name == "set_graph_execution_model") {
+        const auto session_id = command.value("session_id", std::string{});
+        const auto model_text = command.value("execution_model", std::string{});
+        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (model_text != "dataflow" && model_text != "hybrid_token") {
+            return command_failure(name, host_status(
+                openocean::ErrorCode::kInvalidArgument,
+                "execution_model must be dataflow or hybrid_token",
+                "execution_model", "Select one explicit graph execution model."));
+        }
+        std::optional<std::uint64_t> expected_revision;
+        if (command.contains("expected_revision")) {
+            expected_revision = command.at("expected_revision").get<std::uint64_t>();
+        }
+        const auto status = engine.set_graph_execution_model(
+            session_id,
+            openocean::blueprint::graph_execution_model_from_string(model_text),
+            expected_revision);
+        if (!status.ok()) return command_failure(name, status);
+        auto out = command_success(name);
+        auto document = engine.export_blueprint_document_json(session_id);
+        if (document.ok()) out["blueprint_document_json"] = document.value();
+        return out;
+    }
+
     if (name == "recommend_adapters") {
         auto recommendations = engine.recommend_adapters(
             command.value("source_schema_id", std::string{}),
@@ -1662,6 +1690,20 @@ parse_blueprint_transaction(const Json& command) {
         return out;
     }
 
+    if (name == "create_flow_node") {
+        openocean::app::CreateFlowNodeRequest request;
+        request.session_id = command.value("session_id", std::string{});
+        request.kind = openocean::blueprint::control_node_kind_from_string(
+            command.value("kind", std::string{}));
+        request.position_x = command.value("position_x", 0.0);
+        request.position_y = command.value("position_y", 0.0);
+        auto mutation = engine.create_flow_node(request);
+        if (mutation.is_error()) return command_failure(name, mutation.status());
+        auto out = command_success(name);
+        out["mutation"] = graph_mutation_json(mutation.value());
+        return out;
+    }
+
     if (name == "connect_blueprint_sockets") {
         openocean::app::ConnectBlueprintSocketsRequest request;
         request.session_id = command.value("session_id", std::string{});
@@ -1672,6 +1714,20 @@ parse_blueprint_transaction(const Json& command) {
         request.target_pin_id = command.value("target_pin_id", std::string{});
         request.target_field = command.value("target_field", std::string{});
         auto mutation = engine.connect_blueprint_sockets(request);
+        if (mutation.is_error()) return command_failure(name, mutation.status());
+        auto out = command_success(name);
+        out["mutation"] = graph_mutation_json(mutation.value());
+        return out;
+    }
+
+    if (name == "connect_exec_sockets") {
+        openocean::app::ConnectExecSocketsRequest request;
+        request.session_id = command.value("session_id", std::string{});
+        request.source_node_id = command.value("source_node_id", std::string{});
+        request.source_pin_id = command.value("source_pin_id", std::string{});
+        request.target_node_id = command.value("target_node_id", std::string{});
+        request.target_pin_id = command.value("target_pin_id", std::string{});
+        auto mutation = engine.connect_exec_sockets(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
         auto out = command_success(name);
         out["mutation"] = graph_mutation_json(mutation.value());

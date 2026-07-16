@@ -111,6 +111,9 @@ Result<GraphPatchResult> apply_patch(const BlueprintDocument& document,
                 node->metadata = op.node_metadata;
                 break;
             }
+            case GraphPatchKind::kSetExecutionModel:
+                candidate.graph.execution_model = op.execution_model;
+                break;
         }
     }
 

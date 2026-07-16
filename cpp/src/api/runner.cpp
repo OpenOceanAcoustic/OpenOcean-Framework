@@ -1,5 +1,7 @@
 #include "openocean/api/runner.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
+#include "openocean/runtime/hybrid_token_executor.hpp"
+#include "openocean/runtime/hybrid_checkpoint.hpp"
 
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/cache/fingerprint.hpp"
@@ -52,6 +54,61 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
     target.insert(target.end(),
                   std::make_move_iterator(source.begin()),
                   std::make_move_iterator(source.end()));
+}
+
+[[nodiscard]] Status seed_hybrid_control_payloads(
+    const RunnerRequest& request,
+    const compiler::ExecutionPlan& plan,
+    runtime::RunContext& context) noexcept {
+    if (!request.blueprint_document.has_value()) return Status::Ok();
+
+    for (const auto& node : plan.nodes) {
+        std::string pin_id;
+        switch (node.control.kind) {
+            case blueprint::ControlNodeKind::kIf:
+            case blueprint::ControlNodeKind::kWhile:
+                pin_id = node.control.condition_pin_id;
+                break;
+            case blueprint::ControlNodeKind::kForEach:
+                pin_id = node.control.parameter_pin_id;
+                break;
+            default:
+                continue;
+        }
+        if (pin_id.empty()) continue;
+
+        const auto payload = request.blueprint_document->node_payloads.find(node.node_id);
+        if (payload == request.blueprint_document->node_payloads.end()) continue;
+        if (!payload->second.is_object()) {
+            return Status::Error(
+                ErrorCode::kTypeMismatch,
+                "Framework control node payload must be a JSON object",
+                "runner.hybrid_control_payload", node.node_id, pin_id, {},
+                "Store the fixed control value in the node's declared value field.");
+        }
+        const auto value = payload->second.find("value");
+        if (value == payload->second.end()) continue;
+
+        const auto pin = std::find_if(
+            node.inputs.begin(), node.inputs.end(), [&](const auto& candidate) {
+                return candidate.kind == blueprint::PinKind::kData &&
+                       candidate.pin_id == pin_id;
+            });
+        if (pin == node.inputs.end()) {
+            return Status::Error(
+                ErrorCode::kSchemaViolation,
+                "Framework control node fixed value targets a missing data pin",
+                "runner.hybrid_control_payload", node.node_id, pin_id, {},
+                "Recompile the Blueprint with a valid Framework flow-node contract.");
+        }
+        const auto text = value->dump();
+        context.put_data(runtime::ContextAddress::root(), node.node_id, pin->pin_id,
+                         pin->schema_id, pin->type_id,
+                         runtime::RunContext::DataPayload(text.begin(), text.end()));
+        context.set_node_provenance_attribute(
+            node.node_id, "control.fixed_input.pin_id", pin->pin_id);
+    }
+    return Status::Ok();
 }
 
 [[nodiscard]] std::vector<diagnostics::Diagnostic> validate_snapshot_consistency(
@@ -165,6 +222,65 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
     checkpoint.source_run_id = snapshot.metadata.run_id;
     checkpoint.source_snapshot_path = request.resume_snapshot_path.string();
 
+    const bool hybrid_resume =
+        plan.execution_model == blueprint::GraphExecutionModel::kHybridToken;
+    if (hybrid_resume) {
+        const auto path_fact = snapshot.attributes.find("checkpoint.hybrid.path");
+        const auto digest_fact = snapshot.attributes.find("checkpoint.hybrid.digest");
+        if (path_fact == snapshot.attributes.end() || digest_fact == snapshot.attributes.end()) {
+            diagnostics.push_back(runner_error(
+                "OO-RUNNER-RESUME-HYBRID-001",
+                "Paused hybrid snapshot is missing checkpoint path or digest facts",
+                "resume_snapshot_path.attributes.checkpoint.hybrid",
+                "Resume from a snapshot produced by HybridTokenExecutor v1."));
+            return diagnostics;
+        }
+        const std::filesystem::path relative(path_fact->second);
+        if (relative.empty() || relative.is_absolute() || relative.has_parent_path() ||
+            relative.filename() != relative) {
+            diagnostics.push_back(runner_error(
+                "OO-RUNNER-RESUME-HYBRID-002",
+                "Hybrid checkpoint path must be a file beside the RunSnapshot",
+                "resume_snapshot_path.attributes.checkpoint.hybrid.path",
+                "Do not edit checkpoint paths or move a sidecar independently."));
+            return diagnostics;
+        }
+        auto hybrid = runtime::read_hybrid_checkpoint(
+            request.resume_snapshot_path.parent_path() / relative);
+        if (!hybrid.ok()) {
+            diagnostics.push_back(runner_error(
+                "OO-RUNNER-RESUME-HYBRID-003", hybrid.status().message(),
+                "resume_snapshot_path.attributes.checkpoint.hybrid.path",
+                "Restore the original checkpoint sidecar or restart the run."));
+            return diagnostics;
+        }
+        const auto expected_plan_digest = cache::fingerprint_execution_plan(plan);
+        const auto& value = hybrid.value();
+        if (value.payload_digest != digest_fact->second ||
+            value.context_schema_version != plan.context_schema_version ||
+            value.plan_id != plan.id || !expected_plan_digest.ok() ||
+            value.plan_digest != expected_plan_digest.value().to_hex() ||
+            value.blueprint_digest != plan.blueprint_digest ||
+            value.version_lock_digest != runtime::hybrid_version_lock_digest(plan)) {
+            diagnostics.push_back(runner_error(
+                "OO-RUNNER-RESUME-HYBRID-004",
+                "Hybrid checkpoint does not match Snapshot, Plan, Blueprint, version lock, or context schema",
+                "resume_snapshot_path.attributes.checkpoint.hybrid.digest",
+                "Resume only with the exact executable Blueprint and installed plugin versions."));
+            return diagnostics;
+        }
+        auto serialized = runtime::serialize_hybrid_checkpoint(value);
+        if (!serialized.ok()) {
+            diagnostics.push_back(runner_error(
+                "OO-RUNNER-RESUME-HYBRID-005", serialized.status().message(),
+                "resume_snapshot_path.attributes.checkpoint.hybrid",
+                "Regenerate the paused checkpoint with a supported Runtime."));
+            return diagnostics;
+        }
+        checkpoint.hybrid_checkpoint_json = std::move(serialized).value();
+        checkpoint.hybrid_checkpoint_digest = value.payload_digest;
+    }
+
     for (const auto& node : snapshot.nodes) {
         if (node.node_id.empty()) continue;
         if (!has_plan_node(plan, node.node_id)) {
@@ -174,7 +290,8 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
                                                "Resume with the same graph revision or discard the stale checkpoint."));
             continue;
         }
-        if (node.completed || node.skipped_by_cache || node.skipped_by_resume) {
+        if (node.completed || node.skipped_by_cache || node.skipped_by_resume ||
+            node.skipped_by_control) {
             checkpoint.completed_nodes.push_back(node.node_id);
         }
     }
@@ -188,7 +305,7 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
         }
     }
 
-    if (checkpoint.completed_nodes.empty()) {
+    if (checkpoint.completed_nodes.empty() && !hybrid_resume) {
         diagnostics.push_back(runner_error("OO-RUNNER-RESUME-006",
                                            "Resume snapshot has no completed nodes to skip",
                                            "resume_snapshot_path.nodes",
@@ -351,7 +468,6 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     runtime::DAGExecutor executor;
     executor.set_node_executor_registry(request.node_executors);
     executor.set_contract_adapter_executor_registry(request.adapter_executors);
-    executor.set_control_runtime_options(request.control_options);
 
     runtime::NodeExecutorRegistry empty_language_executors;
     runtime::LanguageStateStore language_state;
@@ -387,7 +503,6 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
         simulation::SimulationRuntime simulation_runtime;
         simulation_runtime.set_node_executor_registry(request.node_executors);
         simulation_runtime.set_adapter_executor_registry(request.adapter_executors);
-        simulation_runtime.set_control_runtime_options(request.control_options);
         simulation_runtime.set_stateful_executor_registry(request.stateful_executors);
         simulation_runtime.set_blueprint_language_runtime(language_runtime.get());
         simulation_runtime.set_language_state_store(
@@ -402,6 +517,21 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
                 "OO-RUNNER-SIMULATION-001", simulation_result.status.message(),
                 "simulation", "Fix the simulation event, clock, checkpoint, or executor contract."));
         }
+    } else if (result.plan->execution_model ==
+               blueprint::GraphExecutionModel::kHybridToken) {
+        const auto seeded = seed_hybrid_control_payloads(request, *result.plan, context);
+        if (!seeded.ok()) {
+            result.diagnostics.push_back(runner_error(
+                "OO-RUNNER-HYBRID-PAYLOAD-001", seeded.message(),
+                "blueprint_document.node_payloads",
+                "Fix the Framework control-node payload before running."));
+            result.execution.all_succeeded = false;
+            result.execution.failed = 1;
+            return result;
+        }
+        runtime::HybridTokenExecutor hybrid_executor(
+            request.node_executors, request.adapter_executors, language_runtime.get());
+        result.execution = hybrid_executor.execute(*result.plan, context);
     } else {
         result.execution = executor.execute(*result.plan, context);
     }

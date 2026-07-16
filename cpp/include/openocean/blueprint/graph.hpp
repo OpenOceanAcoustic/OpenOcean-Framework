@@ -17,6 +17,15 @@
 namespace openocean {
 namespace blueprint {
 
+enum class GraphExecutionModel : std::uint8_t {
+    kDataflow = 0,
+    kHybridToken,
+};
+
+[[nodiscard]] std::string_view to_string(GraphExecutionModel model) noexcept;
+[[nodiscard]] GraphExecutionModel graph_execution_model_from_string(
+    std::string_view text) noexcept;
+
 struct GraphMetadata {
     std::string name;
     std::uint32_t version = 1;
@@ -53,6 +62,7 @@ struct GraphValidationResult {
 class Graph {
 public:
     std::string id;
+    GraphExecutionModel execution_model = GraphExecutionModel::kDataflow;
     GraphMetadata metadata;
     std::vector<Node> nodes;
     std::vector<Edge> edges;

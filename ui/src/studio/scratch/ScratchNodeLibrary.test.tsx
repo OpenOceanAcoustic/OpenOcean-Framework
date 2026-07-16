@@ -43,6 +43,20 @@ const languageTemplate: BlueprintNodeTemplate = {
   node_role: 'algorithm',
 };
 
+const flowTemplate: BlueprintNodeTemplate = {
+  ...template,
+  node_template_id: 'openocean.flow@1:Flow.Entry',
+  manifest_node_id: 'Flow.Entry',
+  display_name: '入口',
+  plugin_display_name: 'OpenOcean 流程',
+  plugin_id: 'openocean.flow',
+  plugin_version: '1',
+  category: 'flow',
+  node_role: 'flow',
+  activation_mode: 'exec_action',
+  flow_node_kind: 'entry',
+};
+
 describe('ScratchNodeLibrary', () => {
   it('renders package and node names supplied by APKG templates for every declared role', () => {
     const noop = vi.fn();
@@ -50,10 +64,11 @@ describe('ScratchNodeLibrary', () => {
       apkgPath=""
       sessionId="scratch"
       plugins={[plugin]}
-      templates={[template, languageTemplate]}
+      templates={[template, languageTemplate, flowTemplate]}
       selectedPluginKey={`${plugin.plugin_id}@${plugin.plugin_version}`}
       busy={false}
       graphEditDisabled={false}
+      executionModel="dataflow"
       onApkgPathChange={noop}
       onSessionIdChange={noop}
       onPluginSelect={noop}
@@ -64,11 +79,14 @@ describe('ScratchNodeLibrary', () => {
       onTemplateAdd={noop}
       onValidate={noop}
       onRunAll={noop}
+      onExecutionModelChange={noop}
     />);
 
     expect(screen.getAllByText('第三方 OOB 工具包').length).toBeGreaterThan(0);
     expect(screen.getByText('OOB 数据源')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '数据源' })).toBeInTheDocument();
     expect(screen.queryByText('Entry')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '流程' })).toBeInTheDocument();
+    expect(screen.getByText('入口')).toBeInTheDocument();
   });
 });

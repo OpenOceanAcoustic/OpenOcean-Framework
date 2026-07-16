@@ -84,9 +84,6 @@ public:
         const runtime::ContractAdapterExecutorRegistry* registry) noexcept {
         adapter_executors_ = registry;
     }
-    void set_control_runtime_options(const runtime::ControlRuntimeOptions* options) noexcept {
-        control_options_ = options;
-    }
     void set_stateful_executor_registry(
         const StatefulExecutorFactoryRegistry* registry) noexcept {
         stateful_executors_ = registry;
@@ -106,7 +103,6 @@ public:
 private:
     const runtime::NodeExecutorRegistry* node_executors_ = nullptr;
     const runtime::ContractAdapterExecutorRegistry* adapter_executors_ = nullptr;
-    const runtime::ControlRuntimeOptions* control_options_ = nullptr;
     const StatefulExecutorFactoryRegistry* stateful_executors_ = nullptr;
     runtime::BlueprintLanguageRuntime* blueprint_language_runtime_ = nullptr;
     runtime::LanguageStateStore* language_state_store_ = nullptr;

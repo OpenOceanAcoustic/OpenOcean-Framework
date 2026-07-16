@@ -470,21 +470,24 @@ void emit_command_diagnostic(runtime::RunContext& context,
     const auto default_payload = default_it == options.default_inputs_by_node_id.end()
         ? options.default_input_payload
         : default_it->second;
-    if (node.inputs.empty()) {
+    const compiler::PlanPinContract* input = nullptr;
+    for (const auto& candidate : node.inputs) {
+        if (candidate.kind != blueprint::PinKind::kData) continue;
+        if (input != nullptr) {
+            return Result<DataPayload>::Error(command_error(
+                ErrorCode::kInvalidArgument,
+                "command node supports exactly one data input pin in this slice",
+                "inputs",
+                "Use one payload input; exec pins stay on the Framework control plane."));
+        }
+        input = &candidate;
+    }
+    if (input == nullptr) {
         return Result<DataPayload>::Ok(default_payload);
     }
-    if (node.inputs.size() != 1U) {
-        return Result<DataPayload>::Error(command_error(
-            ErrorCode::kInvalidArgument,
-            "command node supports exactly one input pin in this slice",
-            "inputs",
-            "Use one JSON input payload for the M08 first command runtime slice."));
-    }
-
-    const auto& input = node.inputs.front();
     const auto bindings = context.data_input_bindings(node.node_id);
     const auto binding_it = std::find_if(bindings.begin(), bindings.end(), [&](const auto& binding) {
-        return binding.target_pin_id == input.pin_id;
+        return binding.target_pin_id == input->pin_id;
     });
     if (binding_it == bindings.end()) {
         if (default_it != options.default_inputs_by_node_id.end()) {
@@ -496,11 +499,11 @@ void emit_command_diagnostic(runtime::RunContext& context,
             "edges",
             "Connect the command input pin or provide a default command input."));
     }
-    if (context.has_data(node.node_id, input.pin_id, input.schema_id, input.type_id)) {
+    if (context.has_data(node.node_id, input->pin_id, input->schema_id, input->type_id)) {
         return Result<DataPayload>::Ok(context.get_data(node.node_id,
-                                                        input.pin_id,
-                                                        input.schema_id,
-                                                        input.type_id));
+                                                        input->pin_id,
+                                                        input->schema_id,
+                                                        input->type_id));
     }
     if (!context.has_data(binding_it->source_node_id,
                           binding_it->source_pin_id,

@@ -120,6 +120,12 @@ enum class PluginNodeRole : std::uint8_t {
     kVisualization,
 };
 
+enum class PluginNodeActivationMode : std::uint8_t {
+    kUnknown = 0,
+    kExecAction,
+    kPureData,
+};
+
 enum class PackageExecutionKind : std::uint8_t {
     kUnknown = 0,
     kNativeWorker,
@@ -139,6 +145,7 @@ struct PackageNodeContract {
     std::string node_id;
     PluginNodeRole role = PluginNodeRole::kUnknown;
     std::optional<AdapterContract> adapter;
+    PluginNodeActivationMode activation_mode = PluginNodeActivationMode::kExecAction;
 };
 
 struct GenericCliMapping {
@@ -737,6 +744,8 @@ public:
     InterfaceBindBuilder& certification_fault_fixture(
         CertificationFaultFixture fixture);
     InterfaceBindBuilder& node_role(std::string node_id, PluginNodeRole role);
+    InterfaceBindBuilder& node_activation_mode(
+        std::string node_id, PluginNodeActivationMode mode);
     InterfaceBindBuilder& adapter_contract(std::string node_id,
                                            AdapterContract contract);
     InterfaceBindBuilder& native_worker(std::filesystem::path source_executable,
@@ -783,6 +792,9 @@ inline constexpr std::string_view kPluginPackageSpecFormat =
 
 [[nodiscard]] std::string_view to_string(PluginNodeRole role) noexcept;
 [[nodiscard]] PluginNodeRole plugin_node_role_from_string(std::string_view text) noexcept;
+[[nodiscard]] std::string_view to_string(PluginNodeActivationMode mode) noexcept;
+[[nodiscard]] PluginNodeActivationMode plugin_node_activation_mode_from_string(
+    std::string_view text) noexcept;
 [[nodiscard]] std::string_view to_string(PackageExecutionKind kind) noexcept;
 [[nodiscard]] PackageExecutionKind package_execution_kind_from_string(
     std::string_view text) noexcept;

@@ -9,6 +9,7 @@
 #include "openocean/provenance/run_snapshot.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
+#include "openocean/runtime/hybrid_token_executor.hpp"
 #include "openocean/versioning/version_lock.hpp"
 
 #include <algorithm>
@@ -329,7 +330,12 @@ SimulationExecutionResult SimulationRuntime::execute(
                                           }), batch_plan.nodes.end());
     batch_plan.edges.erase(std::remove_if(batch_plan.edges.begin(), batch_plan.edges.end(),
                                           [&](const auto& edge) {
-                                              return edge.kind != blueprint::EdgeKind::kData ||
+                                              const bool supported_edge =
+                                                  edge.kind == blueprint::EdgeKind::kData ||
+                                                  (plan.execution_model ==
+                                                       blueprint::GraphExecutionModel::kHybridToken &&
+                                                   edge.kind == blueprint::EdgeKind::kExec);
+                                              return !supported_edge ||
                                                      find_node(batch_plan, edge.from_node_id) == nullptr ||
                                                      find_node(batch_plan, edge.to_node_id) == nullptr;
                                           }), batch_plan.edges.end());
@@ -340,12 +346,19 @@ SimulationExecutionResult SimulationRuntime::execute(
     batch_plan.simulation.enabled = false;
 
     if (!batch_plan.nodes.empty()) {
-        runtime::DAGExecutor dag;
-        dag.set_node_executor_registry(node_executors_);
-        dag.set_contract_adapter_executor_registry(adapter_executors_);
-        dag.set_control_runtime_options(control_options_);
-        dag.set_blueprint_language_runtime(blueprint_language_runtime_);
-        const auto batch = dag.execute(batch_plan, context);
+        runtime::ExecutionResult batch;
+        if (batch_plan.execution_model ==
+            blueprint::GraphExecutionModel::kHybridToken) {
+            runtime::HybridTokenExecutor hybrid(
+                node_executors_, adapter_executors_, blueprint_language_runtime_);
+            batch = hybrid.execute(batch_plan, context);
+        } else {
+            runtime::DAGExecutor dag;
+            dag.set_node_executor_registry(node_executors_);
+            dag.set_contract_adapter_executor_registry(adapter_executors_);
+            dag.set_blueprint_language_runtime(blueprint_language_runtime_);
+            batch = dag.execute(batch_plan, context);
+        }
         result.execution = batch;
         if (!batch.all_succeeded) {
             result.status = simulation_error("batch initialization failed before simulation");

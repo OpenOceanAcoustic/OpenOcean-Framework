@@ -95,6 +95,60 @@ SimulationEvent start_event() {
     return event;
 }
 
+compiler::ExecutionPlan hybrid_batch_initialization_plan() {
+    compiler::ExecutionPlan plan;
+    plan.id = "simulation.hybrid.plan";
+    plan.graph_id = "simulation.hybrid.graph";
+    plan.version = 4;
+    plan.execution_model = blueprint::GraphExecutionModel::kHybridToken;
+    plan.context_schema_version = 1;
+    plan.simulation.enabled = true;
+    plan.simulation.limits.max_events = 8;
+    plan.simulation.limits.max_pending_events = 8;
+    plan.simulation.time_domains.push_back(TimeDomainSpec{
+        .id = "events", .mode = TimeDomainMode::kDiscreteEvent});
+
+    auto exec_pin = [](std::string id) {
+        compiler::PlanPinContract pin;
+        pin.pin_id = std::move(id);
+        pin.kind = blueprint::PinKind::kExec;
+        return pin;
+    };
+    compiler::PlanNode entry;
+    entry.node_id = "entry";
+    entry.manifest_node_id = "Flow.Entry";
+    entry.control.kind = blueprint::ControlNodeKind::kEntry;
+    entry.outputs.push_back(exec_pin("out"));
+    compiler::PlanNode action;
+    action.node_id = "action";
+    action.manifest_node_id = "Test.HybridInitialization";
+    action.inputs.push_back(exec_pin("in"));
+    action.outputs.push_back(exec_pin("out"));
+    compiler::PlanNode done;
+    done.node_id = "return";
+    done.manifest_node_id = "Flow.Return";
+    done.control.kind = blueprint::ControlNodeKind::kReturn;
+    done.inputs.push_back(exec_pin("in"));
+    plan.nodes = {entry, action, done};
+    plan.topological_order = {"entry", "action", "return"};
+    plan.control_flow.entry_node_id = "entry";
+    plan.control_flow.successors = {
+        {"entry-action", "entry", "out", "action", "in"},
+        {"action-return", "action", "out", "return", "in"},
+    };
+    for (const auto& successor : plan.control_flow.successors) {
+        compiler::PlanEdge edge;
+        edge.edge_id = successor.edge_id;
+        edge.from_node_id = successor.source_node_id;
+        edge.from_pin_id = successor.source_pin_id;
+        edge.to_node_id = successor.target_node_id;
+        edge.to_pin_id = successor.target_pin_id;
+        edge.kind = blueprint::EdgeKind::kExec;
+        plan.edges.push_back(std::move(edge));
+    }
+    return plan;
+}
+
 hashing::Digest state_digest(std::uint8_t value) {
     hashing::HashBuilder builder;
     builder.update(&value, 1);
@@ -166,10 +220,30 @@ TEST_CASE("simulation runtime routes event edges through registered executors",
     options.initial_events.push_back(start_event());
 
     const auto result = runtime.execute(event_plan(), context, options);
+    INFO(result.status.message());
     REQUIRE(result.status.ok());
     CHECK(result.execution.all_succeeded);
     CHECK(result.simulation.processed_events == 2);
     CHECK(activated == std::vector<std::string>{"first", "second"});
+}
+
+TEST_CASE("simulation runtime preserves hybrid token semantics for batch initialization",
+          "[simulation][hybrid]") {
+    auto plan = hybrid_batch_initialization_plan();
+    runtime::RunContext context("simulation-hybrid", "hybrid simulation");
+    runtime::NodeExecutorRegistry registry;
+    std::size_t action_count = 0;
+    REQUIRE(registry.register_executor(
+        "Test.HybridInitialization",
+        [&](const compiler::PlanNode&, runtime::RunContext&) { ++action_count; }));
+
+    SimulationRuntime runtime;
+    runtime.set_node_executor_registry(&registry);
+    const auto result = runtime.execute(plan, context);
+    INFO(result.status.message());
+    REQUIRE(result.status.ok());
+    REQUIRE(result.execution.all_succeeded);
+    CHECK(action_count == 1);
 }
 
 TEST_CASE("scheduled activation reuses DAG declarative input materialization",

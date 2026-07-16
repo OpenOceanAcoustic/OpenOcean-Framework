@@ -95,6 +95,7 @@ void append_contract_diagnostics(CompileResult& result,
     plan_node.control = node.control;
     plan_node.language = node.language;
     plan_node.execution = node.execution;
+    plan_node.activation_mode = node.activation_mode;
     for (const auto& pin : node.inputs) plan_node.inputs.push_back(plan_pin_from_pin(pin));
     for (const auto& pin : node.outputs) plan_node.outputs.push_back(plan_pin_from_pin(pin));
     return plan_node;
@@ -126,14 +127,17 @@ void append_contract_diagnostics(CompileResult& result,
     return plan_edge;
 }
 
-[[nodiscard]] std::vector<std::string> topological_sort(const Graph& graph, CompileResult& result) {
+[[nodiscard]] std::vector<std::string> topological_sort(const Graph& graph,
+                                                        CompileResult& result,
+                                                        bool data_edges_only) {
     std::unordered_map<std::string, std::size_t> indegree;
     std::unordered_map<std::string, std::vector<std::string>> outgoing;
     for (const auto& node : graph.nodes) {
         indegree.emplace(node.id, 0);
     }
     for (const auto& edge : graph.edges) {
-        if (edge.kind == EdgeKind::kEvent) continue;
+        if (edge.kind == EdgeKind::kEvent ||
+            (data_edges_only && edge.kind != EdgeKind::kData)) continue;
         if (indegree.find(edge.from_node_id) == indegree.end() ||
             indegree.find(edge.to_node_id) == indegree.end()) {
             continue;
@@ -168,6 +172,230 @@ void append_contract_diagnostics(CompileResult& result,
         order.clear();
     }
     return order;
+}
+
+[[nodiscard]] bool is_loop_kind(ControlNodeKind kind) noexcept {
+    return kind == ControlNodeKind::kForEach || kind == ControlNodeKind::kWhile;
+}
+
+[[nodiscard]] bool is_structured_loop_return_edge(const Graph& graph, const Edge& edge) {
+    if (edge.kind != EdgeKind::kExec) return false;
+    const auto* source = graph.find_node(edge.from_node_id);
+    const auto* target = graph.find_node(edge.to_node_id);
+    if (source == nullptr || target == nullptr || !is_loop_kind(target->control.kind)) {
+        return false;
+    }
+    return (source->control.kind == ControlNodeKind::kContinue &&
+            edge.to_pin_id == "continue") ||
+           (source->control.kind == ControlNodeKind::kBreak &&
+            edge.to_pin_id == "break");
+}
+
+CompiledControlFlow compile_control_flow(const Graph& graph, CompileResult& result) {
+    CompiledControlFlow control_flow;
+    if (graph.execution_model != blueprint::GraphExecutionModel::kHybridToken) {
+        return control_flow;
+    }
+
+    std::vector<std::string> entries;
+    std::unordered_map<std::string, std::vector<std::string>> outgoing;
+    std::unordered_map<std::string, std::size_t> indegree;
+    std::unordered_map<std::string, std::size_t> output_fanout;
+    for (const auto& node : graph.nodes) {
+        indegree.emplace(node.id, 0);
+        if (node.control.kind == ControlNodeKind::kEntry) entries.push_back(node.id);
+        if (node.activation_mode == blueprint::NodeActivationMode::kPureData &&
+            (node.execution.stateful || !node.execution.deterministic ||
+             node.execution.mode != simulation::NodeExecutionMode::kBatch)) {
+            result.add_error(
+                "OO-COMPILER-HYBRID-008",
+                "pure_data node must be deterministic, stateless, and batch evaluated",
+                node.id, {}, "nodes." + node.id + ".execution",
+                "Use exec_action for stateful, non-deterministic, event-driven, or fixed-step work.");
+        }
+        if (is_loop_kind(node.control.kind)) {
+            if (node.control.max_iterations == 0 || node.control.max_elapsed_ms == 0) {
+                result.add_error("OO-COMPILER-HYBRID-006",
+                                 "hybrid loop requires both iteration and elapsed-time guards",
+                                 node.id, {}, "nodes." + node.id + ".control",
+                                 "Set positive max_iterations and max_elapsed_ms values.");
+            }
+            control_flow.loops.push_back(CompiledLoop{
+                .node_id = node.id,
+                .kind = node.control.kind,
+                .max_iterations = node.control.max_iterations,
+                .max_elapsed_ms = node.control.max_elapsed_ms,
+                .parameter_pin_id = node.control.parameter_pin_id,
+                .condition_pin_id = node.control.condition_pin_id,
+                .body_pin_id = node.control.body_entry_pin_id.empty()
+                    ? std::string("body") : node.control.body_entry_pin_id,
+            });
+        }
+    }
+    if (entries.size() != 1) {
+        result.add_error("OO-COMPILER-HYBRID-001",
+                         "hybrid graph requires exactly one Flow.Entry node",
+                         {}, {}, "nodes",
+                         "Add one Framework Flow.Entry node to the control plane.");
+        return control_flow;
+    }
+    control_flow.entry_node_id = entries.front();
+
+    for (const auto& edge : graph.edges) {
+        if (edge.kind != EdgeKind::kExec) continue;
+        control_flow.successors.push_back(CompiledControlSuccessor{
+            .edge_id = edge.id,
+            .source_node_id = edge.from_node_id,
+            .source_pin_id = edge.from_pin_id,
+            .target_node_id = edge.to_node_id,
+            .target_pin_id = edge.to_pin_id,
+        });
+        const auto fanout_key = edge.from_node_id + '\x1f' + edge.from_pin_id;
+        const auto fanout = ++output_fanout[fanout_key];
+        const auto* source = graph.find_node(edge.from_node_id);
+        if (fanout > 1 &&
+            (source == nullptr || source->control.kind != ControlNodeKind::kSequence)) {
+            result.add_error("OO-COMPILER-HYBRID-002",
+                             "exec output has multiple successors without Flow.Sequence",
+                             edge.from_node_id, edge.from_pin_id, "edges." + edge.id,
+                             "Insert Flow.Sequence to make execution order explicit.");
+        }
+        if (is_structured_loop_return_edge(graph, edge)) continue;
+        outgoing[edge.from_node_id].push_back(edge.to_node_id);
+        ++indegree[edge.to_node_id];
+    }
+
+    const auto reachable_from = [&](const std::string& start,
+                                    const std::string& target) {
+        std::unordered_set<std::string> visited;
+        std::deque<std::string> pending{start};
+        while (!pending.empty()) {
+            auto current = std::move(pending.front());
+            pending.pop_front();
+            if (!visited.insert(current).second) continue;
+            if (current == target) return true;
+            const auto successors = outgoing.find(current);
+            if (successors == outgoing.end()) continue;
+            for (const auto& successor : successors->second) pending.push_back(successor);
+        }
+        return false;
+    };
+
+    for (const auto& node : graph.nodes) {
+        if (node.control.kind != ControlNodeKind::kContinue &&
+            node.control.kind != ControlNodeKind::kBreak) {
+            continue;
+        }
+        std::vector<const Edge*> transfers;
+        for (const auto& edge : graph.edges) {
+            if (edge.kind == EdgeKind::kExec && edge.from_node_id == node.id) {
+                transfers.push_back(&edge);
+            }
+        }
+        bool valid = transfers.size() == 1 &&
+                     is_structured_loop_return_edge(graph, *transfers.front());
+        if (valid) {
+            const auto* loop = graph.find_node(transfers.front()->to_node_id);
+            const auto body_pin = loop->control.body_entry_pin_id.empty()
+                ? std::string("body") : loop->control.body_entry_pin_id;
+            valid = std::any_of(graph.edges.begin(), graph.edges.end(), [&](const Edge& edge) {
+                return edge.kind == EdgeKind::kExec && edge.from_node_id == loop->id &&
+                       edge.from_pin_id == body_pin && reachable_from(edge.to_node_id, node.id);
+            });
+        }
+        if (!valid) {
+            result.add_error(
+                "OO-COMPILER-HYBRID-007",
+                "Continue or Break must return to the enclosing structured loop",
+                node.id,
+                transfers.empty() ? std::string{} : transfers.front()->from_pin_id,
+                "nodes." + node.id + ".control",
+                "Connect Flow.Continue to Loop.continue or Flow.Break to Loop.break within the same loop body.");
+        }
+    }
+
+    for (const auto& loop : graph.nodes) {
+        if (!is_loop_kind(loop.control.kind)) continue;
+        const auto body_pin = loop.control.body_entry_pin_id.empty()
+            ? std::string("body") : loop.control.body_entry_pin_id;
+        std::deque<std::string> pending;
+        for (const auto& edge : graph.edges) {
+            if (edge.kind == EdgeKind::kExec && edge.from_node_id == loop.id &&
+                edge.from_pin_id == body_pin) {
+                pending.push_back(edge.to_node_id);
+            }
+        }
+        bool complete = !pending.empty();
+        std::string dead_end;
+        std::unordered_set<std::string> visited;
+        while (!pending.empty()) {
+            auto current = std::move(pending.front());
+            pending.pop_front();
+            if (!visited.insert(current).second) continue;
+            const auto* node = graph.find_node(current);
+            if (node == nullptr) continue;
+            if (node->control.kind == ControlNodeKind::kContinue ||
+                node->control.kind == ControlNodeKind::kBreak ||
+                node->control.kind == ControlNodeKind::kReturn) {
+                continue;
+            }
+            const auto successors = outgoing.find(current);
+            if (successors == outgoing.end() || successors->second.empty()) {
+                complete = false;
+                dead_end = current;
+                break;
+            }
+            for (const auto& successor : successors->second) pending.push_back(successor);
+        }
+        if (!complete) {
+            result.add_error(
+                "OO-COMPILER-HYBRID-009",
+                "loop body path does not end at Continue, Break, or Return",
+                dead_end.empty() ? loop.id : dead_end, {},
+                "nodes." + loop.id + ".control.body",
+                "Connect every loop body path to Flow.Continue, Flow.Break, or Flow.Return.");
+        }
+    }
+
+    std::deque<std::string> ready;
+    for (const auto& [node_id, degree] : indegree) {
+        if (degree == 0) ready.push_back(node_id);
+    }
+    std::size_t visited = 0;
+    while (!ready.empty()) {
+        const auto node_id = ready.front();
+        ready.pop_front();
+        ++visited;
+        for (const auto& target : outgoing[node_id]) {
+            auto& degree = indegree[target];
+            if (degree > 0 && --degree == 0) ready.push_back(target);
+        }
+    }
+    if (visited != graph.nodes.size()) {
+        result.add_error("OO-COMPILER-HYBRID-003",
+                         "hybrid control plane contains an unstructured exec cycle",
+                         {}, {}, "edges",
+                         "Route loop bodies through Flow.Continue and the loop continue input.");
+    }
+
+    std::unordered_set<std::string> reachable;
+    std::deque<std::string> frontier{control_flow.entry_node_id};
+    while (!frontier.empty()) {
+        const auto node_id = frontier.front();
+        frontier.pop_front();
+        if (!reachable.insert(node_id).second) continue;
+        for (const auto& target : outgoing[node_id]) frontier.push_back(target);
+    }
+    for (const auto& node : graph.nodes) {
+        if (node.activation_mode == blueprint::NodeActivationMode::kExecAction &&
+            reachable.find(node.id) == reachable.end()) {
+            result.add_error("OO-COMPILER-HYBRID-004",
+                             "exec action is unreachable from Flow.Entry",
+                             node.id, {}, "nodes." + node.id,
+                             "Connect the action to the explicit exec control plane.");
+        }
+    }
+    return control_flow;
 }
 
 void validate_pin_contracts(const Graph& graph, CompileResult& result) {
@@ -669,11 +897,16 @@ void validate_required_payload_fields(
 
 [[nodiscard]] ExecutionPlan build_plan(const Graph& graph, const std::vector<std::string>& order,
                                        const CompileOptions& options,
-                                       const ConnectionMap& connections) {
+                                       const ConnectionMap& connections,
+                                       CompiledControlFlow control_flow) {
     ExecutionPlan plan;
     plan.id = options.plan_id_prefix.empty() ? graph.id + ".plan.v0" : options.plan_id_prefix + "." + graph.id;
     plan.graph_id = graph.id;
-    plan.version = 0;
+    plan.execution_model = graph.execution_model;
+    plan.version = graph.execution_model == blueprint::GraphExecutionModel::kHybridToken ? 4U : 0U;
+    plan.context_schema_version = graph.execution_model ==
+        blueprint::GraphExecutionModel::kHybridToken ? 1U : 0U;
+    plan.control_flow = std::move(control_flow);
     plan.topological_order = order;
 
     for (const auto& node_id : order) {
@@ -755,10 +988,14 @@ CompileResult GraphCompiler::compile_graph(
         payload_connections = validate_payload_connections(graph, options, node_payloads, result);
     }
 
-    auto order = topological_sort(graph, result);
+    auto control_flow = compile_control_flow(graph, result);
+    auto order = topological_sort(
+        graph, result,
+        graph.execution_model == blueprint::GraphExecutionModel::kHybridToken);
     if (std::any_of(result.diagnostics.begin(), result.diagnostics.end(), is_error)) return result;
 
-    result.plan = build_plan(graph, order, options, payload_connections);
+    result.plan = build_plan(graph, order, options, payload_connections,
+                             std::move(control_flow));
     return result;
 }
 
@@ -861,9 +1098,12 @@ CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& documen
 
     auto result = compile_graph(document.graph, options, &document.node_payloads);
     if (!result.plan.has_value()) return result;
-    result.plan->version = 2;
+    const bool hybrid = document.graph.execution_model ==
+        blueprint::GraphExecutionModel::kHybridToken;
+    result.plan->version = hybrid ? 4U : 2U;
+    result.plan->context_schema_version = hybrid ? 1U : 0U;
     result.plan->id = options.plan_id_prefix.empty()
-        ? document.graph.id + ".plan.v2"
+        ? document.graph.id + (hybrid ? ".plan.v4" : ".plan.v2")
         : options.plan_id_prefix + "." + document.graph.id;
     result.plan->simulation = document.simulation;
     auto execution_digest = document.compute_execution_digest();

@@ -151,6 +151,7 @@ export interface BlueprintDocumentResponse extends GraphResponse {
 
 export interface OpenOceanGraph {
   id: string;
+  execution_model?: 'dataflow' | 'hybrid_token';
   metadata?: {
     name?: string;
     version?: number;
@@ -194,6 +195,7 @@ export interface OpenOceanGraphPort {
 
 export interface OpenOceanGraphEdge {
   id: string;
+  kind?: 'data' | 'exec' | 'event' | string;
   from_node_id?: string;
   to_node_id?: string;
   from_pin_id?: string;
@@ -369,6 +371,8 @@ export interface BlueprintNodeTemplate {
   plugin_version: string;
   category: 'algorithm' | 'adapter' | 'output' | 'language' | 'compatibility' | string;
   node_role: 'algorithm' | 'adapter' | 'source' | 'sink' | 'visualization' | string;
+  activation_mode?: 'exec_action' | 'pure_data' | string;
+  flow_node_kind?: string;
   adapter_source_schema_id: string;
   adapter_target_schema_id: string;
   adapter_lossless: boolean;
@@ -384,6 +388,7 @@ export interface BlueprintSocketDescriptor {
   pin_id: string;
   field_path: string;
   direction: 'input' | 'output';
+  socket_kind?: 'data' | 'exec' | string;
   schema_id: string;
   type_id: string;
   value_type: string;
@@ -651,6 +656,45 @@ export async function createNodeFromTemplate(
     body: JSON.stringify({ template_id: templateId, position_x: positionX, position_y: positionY }),
   });
   await ensureOk(response, 'plugin node create failed');
+  return response.json() as Promise<GraphMutationResponse>;
+}
+
+export async function setGraphExecutionModel(
+  sessionId: string,
+  executionModel: 'dataflow' | 'hybrid_token',
+  expectedRevision?: number,
+): Promise<BlueprintDocumentResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/execution-model`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      execution_model: executionModel,
+      ...(expectedRevision === undefined ? {} : { expected_revision: expectedRevision }),
+    }),
+  });
+  await ensureOk(response, 'execution model update failed');
+  return response.json() as Promise<BlueprintDocumentResponse>;
+}
+
+export async function createFlowNode(
+  sessionId: string, kind: string, positionX: number, positionY: number,
+): Promise<GraphMutationResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/flow-nodes`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, position_x: positionX, position_y: positionY }),
+  });
+  await ensureOk(response, 'flow node create failed');
+  return response.json() as Promise<GraphMutationResponse>;
+}
+
+export async function connectExecSockets(
+  sessionId: string,
+  request: { source_node_id: string; source_pin_id: string; target_node_id: string; target_pin_id: string },
+): Promise<GraphMutationResponse> {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/exec-connections`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  await ensureOk(response, 'execution socket connection failed');
   return response.json() as Promise<GraphMutationResponse>;
 }
 

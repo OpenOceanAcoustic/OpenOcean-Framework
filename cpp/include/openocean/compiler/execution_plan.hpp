@@ -3,6 +3,7 @@
 /// @brief Compile-only execution plan emitted from a Blueprint Graph.
 
 #include "openocean/blueprint/edge.hpp"
+#include "openocean/blueprint/graph.hpp"
 #include "openocean/blueprint/node.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/simulation/contracts.hpp"
@@ -76,6 +77,7 @@ struct PlanNode {
     blueprint::ControlSpec control;
     blueprint::LanguageNodeSpec language;
     simulation::NodeExecutionSpec execution;
+    blueprint::NodeActivationMode activation_mode = blueprint::NodeActivationMode::kExecAction;
 
     [[nodiscard]] bool operator==(const PlanNode& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PlanNode& rhs) const noexcept { return !(*this == rhs); }
@@ -96,6 +98,42 @@ struct PlanEdge {
 
     [[nodiscard]] bool operator==(const PlanEdge& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PlanEdge& rhs) const noexcept { return !(*this == rhs); }
+};
+
+struct CompiledControlSuccessor {
+    std::string edge_id;
+    std::string source_node_id;
+    std::string source_pin_id;
+    std::string target_node_id;
+    std::string target_pin_id;
+
+    [[nodiscard]] bool operator==(const CompiledControlSuccessor&) const = default;
+};
+
+struct CompiledLoop {
+    std::string node_id;
+    blueprint::ControlNodeKind kind = blueprint::ControlNodeKind::kNone;
+    std::uint64_t max_iterations = 0;
+    std::uint64_t max_elapsed_ms = 0;
+    std::string parameter_pin_id;
+    std::string condition_pin_id;
+    std::string body_pin_id;
+    std::string continue_pin_id = "continue";
+    std::string break_pin_id = "break";
+    std::string completed_pin_id = "completed";
+
+    [[nodiscard]] bool operator==(const CompiledLoop&) const = default;
+};
+
+struct CompiledControlFlow {
+    std::string entry_node_id;
+    std::vector<CompiledControlSuccessor> successors;
+    std::vector<CompiledLoop> loops;
+
+    [[nodiscard]] bool empty() const noexcept {
+        return entry_node_id.empty() && successors.empty() && loops.empty();
+    }
+    [[nodiscard]] bool operator==(const CompiledControlFlow&) const = default;
 };
 
 struct CompiledCallable {
@@ -142,11 +180,14 @@ struct ExecutionPlan {
     std::string blueprint_authoring_digest;
     std::string blueprint_digest;
     std::uint64_t blueprint_revision = 0;
+    blueprint::GraphExecutionModel execution_model = blueprint::GraphExecutionModel::kDataflow;
+    std::uint32_t context_schema_version = 0;
     std::vector<PlanNode> nodes;
     std::vector<PlanEdge> edges;
     std::vector<std::string> topological_order;
     simulation::SimulationSpec simulation;
     LanguageProgram language;
+    CompiledControlFlow control_flow;
 
     [[nodiscard]] bool empty() const noexcept;
     [[nodiscard]] bool operator==(const ExecutionPlan& rhs) const noexcept;
@@ -164,6 +205,12 @@ void to_json(nlohmann::json& j, const PlanNode& node);
 void from_json(const nlohmann::json& j, PlanNode& node);
 void to_json(nlohmann::json& j, const PlanEdge& edge);
 void from_json(const nlohmann::json& j, PlanEdge& edge);
+void to_json(nlohmann::json& j, const CompiledControlSuccessor& value);
+void from_json(const nlohmann::json& j, CompiledControlSuccessor& value);
+void to_json(nlohmann::json& j, const CompiledLoop& value);
+void from_json(const nlohmann::json& j, CompiledLoop& value);
+void to_json(nlohmann::json& j, const CompiledControlFlow& value);
+void from_json(const nlohmann::json& j, CompiledControlFlow& value);
 void to_json(nlohmann::json& j, const CompiledCallable& value);
 void from_json(const nlohmann::json& j, CompiledCallable& value);
 void to_json(nlohmann::json& j, const PlanCallSite& value);

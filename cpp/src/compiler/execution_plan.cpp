@@ -66,7 +66,8 @@ bool PlanNode::operator==(const PlanNode& rhs) const noexcept {
            outputs == rhs.outputs &&
            control == rhs.control &&
            language == rhs.language &&
-           execution == rhs.execution;
+           execution == rhs.execution &&
+           activation_mode == rhs.activation_mode;
 }
 
 bool PlanEdge::operator==(const PlanEdge& rhs) const noexcept {
@@ -99,11 +100,14 @@ bool ExecutionPlan::operator==(const ExecutionPlan& rhs) const noexcept {
            blueprint_authoring_digest == rhs.blueprint_authoring_digest &&
            blueprint_digest == rhs.blueprint_digest &&
            blueprint_revision == rhs.blueprint_revision &&
+           execution_model == rhs.execution_model &&
+           context_schema_version == rhs.context_schema_version &&
            nodes == rhs.nodes &&
            edges == rhs.edges &&
            topological_order == rhs.topological_order &&
            simulation == rhs.simulation &&
-           language == rhs.language;
+           language == rhs.language &&
+           control_flow == rhs.control_flow;
 }
 
 std::string ExecutionPlan::to_json() const {
@@ -194,6 +198,7 @@ void to_json(nlohmann::json& j, const PlanNode& node) {
         {"inputs", node.inputs},
         {"outputs", node.outputs},
         {"execution", node.execution},
+        {"activation_mode", std::string(blueprint::to_string(node.activation_mode))},
     };
     if (!node.adapter_id.empty()) j["adapter_id"] = node.adapter_id;
     if (!node.adapter_version.empty()) j["adapter_version"] = node.adapter_version;
@@ -242,6 +247,62 @@ void from_json(const nlohmann::json& j, PlanNode& node) {
     }
     node.language = j.value("language", blueprint::LanguageNodeSpec{});
     node.execution = j.value("execution", simulation::NodeExecutionSpec{});
+    node.activation_mode = blueprint::node_activation_mode_from_string(
+        j.value("activation_mode", "exec_action"));
+}
+
+void to_json(nlohmann::json& j, const CompiledControlSuccessor& value) {
+    j = {{"edge_id", value.edge_id},
+         {"source_node_id", value.source_node_id},
+         {"source_pin_id", value.source_pin_id},
+         {"target_node_id", value.target_node_id},
+         {"target_pin_id", value.target_pin_id}};
+}
+
+void from_json(const nlohmann::json& j, CompiledControlSuccessor& value) {
+    value.edge_id = j.value("edge_id", "");
+    value.source_node_id = j.value("source_node_id", "");
+    value.source_pin_id = j.value("source_pin_id", "");
+    value.target_node_id = j.value("target_node_id", "");
+    value.target_pin_id = j.value("target_pin_id", "");
+}
+
+void to_json(nlohmann::json& j, const CompiledLoop& value) {
+    j = {{"node_id", value.node_id},
+         {"kind", std::string(blueprint::to_string(value.kind))},
+         {"max_iterations", value.max_iterations},
+         {"max_elapsed_ms", value.max_elapsed_ms},
+         {"parameter_pin_id", value.parameter_pin_id},
+         {"condition_pin_id", value.condition_pin_id},
+         {"body_pin_id", value.body_pin_id},
+         {"continue_pin_id", value.continue_pin_id},
+         {"break_pin_id", value.break_pin_id},
+         {"completed_pin_id", value.completed_pin_id}};
+}
+
+void from_json(const nlohmann::json& j, CompiledLoop& value) {
+    value.node_id = j.value("node_id", "");
+    value.kind = blueprint::control_node_kind_from_string(j.value("kind", "none"));
+    value.max_iterations = j.value("max_iterations", 0ULL);
+    value.max_elapsed_ms = j.value("max_elapsed_ms", 0ULL);
+    value.parameter_pin_id = j.value("parameter_pin_id", "");
+    value.condition_pin_id = j.value("condition_pin_id", "");
+    value.body_pin_id = j.value("body_pin_id", "");
+    value.continue_pin_id = j.value("continue_pin_id", "continue");
+    value.break_pin_id = j.value("break_pin_id", "break");
+    value.completed_pin_id = j.value("completed_pin_id", "completed");
+}
+
+void to_json(nlohmann::json& j, const CompiledControlFlow& value) {
+    j = {{"entry_node_id", value.entry_node_id},
+         {"successors", value.successors},
+         {"loops", value.loops}};
+}
+
+void from_json(const nlohmann::json& j, CompiledControlFlow& value) {
+    value.entry_node_id = j.value("entry_node_id", "");
+    value.successors = j.value("successors", std::vector<CompiledControlSuccessor>{});
+    value.loops = j.value("loops", std::vector<CompiledLoop>{});
 }
 
 void to_json(nlohmann::json& j, const PlanEdge& edge) {
@@ -335,11 +396,14 @@ void to_json(nlohmann::json& j, const ExecutionPlan& plan) {
         {"blueprint_authoring_digest", plan.blueprint_authoring_digest},
         {"blueprint_digest", plan.blueprint_digest},
         {"blueprint_revision", plan.blueprint_revision},
+        {"execution_model", std::string(blueprint::to_string(plan.execution_model))},
+        {"context_schema_version", plan.context_schema_version},
         {"nodes", plan.nodes},
         {"edges", plan.edges},
         {"topological_order", plan.topological_order},
         {"simulation", plan.simulation},
         {"language", plan.language},
+        {"control_flow", plan.control_flow},
     };
 }
 
@@ -351,6 +415,9 @@ void from_json(const nlohmann::json& j, ExecutionPlan& plan) {
     plan.blueprint_authoring_digest = j.value("blueprint_authoring_digest", "");
     plan.blueprint_digest = j.value("blueprint_digest", "");
     plan.blueprint_revision = j.value("blueprint_revision", 0ULL);
+    plan.execution_model = blueprint::graph_execution_model_from_string(
+        j.value("execution_model", "dataflow"));
+    plan.context_schema_version = j.value("context_schema_version", 0U);
     plan.nodes.clear();
     plan.edges.clear();
     plan.topological_order.clear();
@@ -373,6 +440,7 @@ void from_json(const nlohmann::json& j, ExecutionPlan& plan) {
     }
     plan.simulation = j.value("simulation", simulation::SimulationSpec{});
     plan.language = j.value("language", LanguageProgram{});
+    plan.control_flow = j.value("control_flow", CompiledControlFlow{});
 }
 
 }  // namespace compiler

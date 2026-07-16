@@ -791,6 +791,30 @@ TEST_CASE("Protocol worker executor validates input pin shape and bindings",
     wrong_pin.nodes[0].inputs[0].pin_id = "wrong";
     run_plan_expect(std::move(wrong_pin), "input_pin_id");
 
+    SECTION("exec socket remains on the Framework control plane") {
+        auto plan = protocol_plan(spec);
+        compiler::PlanPinContract exec;
+        exec.pin_id = "in";
+        exec.kind = blueprint::PinKind::kExec;
+        plan.nodes[0].inputs = {exec, input};
+
+        auto options = base_options();
+        options.default_inputs_by_node_id.emplace(
+            "worker", payload(nlohmann::json{{"lhs", 1}, {"rhs", 1}}));
+        runtime::NodeExecutorRegistry exec_registry;
+        REQUIRE(install_protocol_worker_node_executor(exec_registry, options).ok());
+        runtime::DAGExecutor exec_executor;
+        exec_executor.set_node_executor_registry(&exec_registry);
+        runtime::RunContext exec_context(
+            "protocol-run-exec-input", "Protocol Worker Exec Input");
+
+        const auto exec_result = exec_executor.execute(plan, exec_context);
+
+        REQUIRE(exec_result.all_succeeded);
+        REQUIRE(exec_context.has_data(
+            "worker", "output", "ProtocolJson", "protocol.json"));
+    }
+
     runtime::NodeExecutorRegistry registry;
     REQUIRE(install_protocol_worker_node_executor(registry, base_options()).ok());
     runtime::DAGExecutor executor;

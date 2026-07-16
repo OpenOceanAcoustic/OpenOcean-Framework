@@ -492,6 +492,19 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
                             return socket.direction == app::SocketDirection::kOutput &&
                                    socket.socket_id == "output::result";
                         }));
+    REQUIRE(plugin_template->activation_mode == "exec_action");
+    REQUIRE(std::any_of(plugin_template->sockets.begin(),
+                        plugin_template->sockets.end(),
+                        [](const app::BlueprintSocketDescriptor& socket) {
+                            return socket.direction == app::SocketDirection::kInput &&
+                                   socket.pin_id == "in" && socket.socket_kind == "exec";
+                        }));
+    REQUIRE(std::any_of(plugin_template->sockets.begin(),
+                        plugin_template->sockets.end(),
+                        [](const app::BlueprintSocketDescriptor& socket) {
+                            return socket.direction == app::SocketDirection::kOutput &&
+                                   socket.pin_id == "failed" && socket.socket_kind == "exec";
+                        }));
 
     auto graph = plugin::load_installed_sample_graph(temp.path / "plugin_store",
                                                      "openocean.example.core_chain");
@@ -579,6 +592,60 @@ TEST_CASE("OpenOceanEngine exposes backend socket templates and creates graph so
     }
     INFO(validation_messages);
     REQUIRE(validation.ok());
+}
+
+TEST_CASE("OpenOceanEngine authors hybrid flow nodes and exec connections through high level APIs",
+          "[unit][app][facade][hybrid][flow]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+
+    auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto entry_template = std::find_if(
+        templates.value().begin(), templates.value().end(), [](const auto& item) {
+            return item.manifest_node_id == "Flow.Entry";
+        });
+    REQUIRE(entry_template != templates.value().end());
+    REQUIRE(entry_template->category == "flow");
+    REQUIRE(entry_template->activation_mode == "exec_action");
+    REQUIRE(std::any_of(entry_template->sockets.begin(), entry_template->sockets.end(),
+                        [](const auto& socket) {
+                            return socket.pin_id == "out" && socket.socket_kind == "exec";
+                        }));
+
+    blueprint::Graph graph;
+    graph.id = "hybrid-authoring-graph";
+    REQUIRE(engine.create_session("hybrid.authoring", graph).ok());
+
+    app::CreateFlowNodeRequest entry_request{
+        "hybrid.authoring", blueprint::ControlNodeKind::kEntry, 10.0, 20.0};
+    REQUIRE_FALSE(engine.create_flow_node(entry_request).ok());
+    REQUIRE(engine.set_graph_execution_model(
+        "hybrid.authoring", blueprint::GraphExecutionModel::kHybridToken).ok());
+
+    auto entry = engine.create_flow_node(entry_request);
+    REQUIRE(entry.ok());
+    auto returned = engine.create_flow_node(app::CreateFlowNodeRequest{
+        "hybrid.authoring", blueprint::ControlNodeKind::kReturn, 220.0, 20.0});
+    REQUIRE(returned.ok());
+    auto edge = engine.connect_exec_sockets(app::ConnectExecSocketsRequest{
+        "hybrid.authoring", entry.value().created_node_id, "out",
+        returned.value().created_node_id, "in"});
+    REQUIRE(edge.ok());
+
+    auto document_text = engine.export_blueprint_document_json("hybrid.authoring");
+    REQUIRE(document_text.ok());
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    REQUIRE(document.ok());
+    REQUIRE(document.value().graph.execution_model ==
+            blueprint::GraphExecutionModel::kHybridToken);
+    REQUIRE(document.value().graph.edges.size() == 1);
+    REQUIRE(document.value().graph.edges.front().kind == blueprint::EdgeKind::kExec);
+    REQUIRE(document.value().graph.find_node(entry.value().created_node_id)->control.kind ==
+            blueprint::ControlNodeKind::kEntry);
+    REQUIRE_FALSE(engine.connect_exec_sockets(app::ConnectExecSocketsRequest{
+        "hybrid.authoring", entry.value().created_node_id, "out",
+        returned.value().created_node_id, "in"}).ok());
 }
 
 TEST_CASE("OpenOceanEngine runs builtin value control to sink through Runner",

@@ -22,6 +22,7 @@ enum class GraphPatchKind : std::uint8_t {
     kSetEdgeFieldBindings,
     kSetGraphMetadata,
     kSetNodeMetadata,
+    kSetExecutionModel,
 };
 
 struct GraphPatchOperation {
@@ -34,6 +35,7 @@ struct GraphPatchOperation {
     std::string edge_id;
     std::string payload_json;
     std::vector<contracts::FieldBinding> field_bindings;
+    GraphExecutionModel execution_model = GraphExecutionModel::kDataflow;
 };
 
 struct GraphPatch {

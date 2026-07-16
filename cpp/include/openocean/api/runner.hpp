@@ -53,7 +53,6 @@ struct RunnerRequest {
     std::filesystem::path resume_snapshot_path;
     const runtime::NodeExecutorRegistry* node_executors = nullptr;
     const runtime::ContractAdapterExecutorRegistry* adapter_executors = nullptr;
-    const runtime::ControlRuntimeOptions* control_options = nullptr;
     std::shared_ptr<runtime::RunControl> run_control;
     runtime::RunContext::EventSink event_sink;
     std::optional<trace::TraceSessionConfig> trace_config;

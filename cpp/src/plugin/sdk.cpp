@@ -1303,6 +1303,19 @@ InterfaceBindBuilder& InterfaceBindBuilder::node_role(std::string node_id,
     return *this;
 }
 
+InterfaceBindBuilder& InterfaceBindBuilder::node_activation_mode(
+    std::string node_id, PluginNodeActivationMode mode) {
+    const auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
+        [&](const auto& item) { return item.node_id == node_id; });
+    if (it == package_nodes_.end()) {
+        package_nodes_.push_back(PackageNodeContract{
+            std::move(node_id), PluginNodeRole::kAlgorithm, std::nullopt, mode});
+    } else {
+        it->activation_mode = mode;
+    }
+    return *this;
+}
+
 InterfaceBindBuilder& InterfaceBindBuilder::adapter_contract(
     std::string node_id, AdapterContract contract) {
     const auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
@@ -1402,6 +1415,22 @@ PluginNodeRole plugin_node_role_from_string(std::string_view text) noexcept {
     if (text == "sink") return PluginNodeRole::kSink;
     if (text == "visualization") return PluginNodeRole::kVisualization;
     return PluginNodeRole::kUnknown;
+}
+
+std::string_view to_string(PluginNodeActivationMode mode) noexcept {
+    switch (mode) {
+    case PluginNodeActivationMode::kExecAction: return "exec_action";
+    case PluginNodeActivationMode::kPureData: return "pure_data";
+    case PluginNodeActivationMode::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+PluginNodeActivationMode plugin_node_activation_mode_from_string(
+    std::string_view text) noexcept {
+    if (text == "exec_action") return PluginNodeActivationMode::kExecAction;
+    if (text == "pure_data") return PluginNodeActivationMode::kPureData;
+    return PluginNodeActivationMode::kUnknown;
 }
 
 std::string_view to_string(PackageExecutionKind kind) noexcept {
@@ -1636,6 +1665,11 @@ contracts::ContractValidationResult validate_plugin_package_spec(
         if (node.role == PluginNodeRole::kUnknown) {
             add_error(result, "package_spec.node_role", "node role is required", path + ".role");
         }
+        if (node.activation_mode == PluginNodeActivationMode::kUnknown) {
+            add_error(result, "package_spec.node_activation_mode",
+                      "node activation mode must be exec_action or pure_data",
+                      path + ".activation_mode");
+        }
         if (node.role == PluginNodeRole::kAdapter && !node.adapter.has_value()) {
             add_error(result, "package_spec.adapter_contract", "adapter role requires a contract",
                       path + ".adapter");
@@ -1681,7 +1715,9 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
                                                                     {"input_artifact_field", spec.execution.cli.input_artifact_field},
                                                                     {"output_file_field", spec.execution.cli.output_file_field}}}}}};
     for (const auto& node : spec.nodes) {
-        OrderedJson item{{"node_id", node.node_id}, {"role", owned(to_string(node.role))}};
+        OrderedJson item{{"node_id", node.node_id},
+                         {"role", owned(to_string(node.role))},
+                         {"activation_mode", owned(to_string(node.activation_mode))}};
         if (node.adapter.has_value()) {
             item["adapter"] = OrderedJson{{"source_schema_id", node.adapter->source_schema_id},
                                            {"target_schema_id", node.adapter->target_schema_id},
@@ -1739,6 +1775,8 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
             PackageNodeContract node;
             node.node_id = item.value("node_id", "");
             node.role = plugin_node_role_from_string(item.value("role", ""));
+            node.activation_mode = plugin_node_activation_mode_from_string(
+                item.value("activation_mode", "exec_action"));
             if (item.contains("adapter")) {
                 const auto& adapter = item["adapter"];
                 node.adapter = AdapterContract{adapter.value("source_schema_id", ""),

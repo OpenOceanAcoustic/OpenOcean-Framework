@@ -2,6 +2,7 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { NodeRuntimeState } from '../studio/runtimeStatus';
 import { fieldLabel, groupLabel, runtimeStateLabel } from '../i18n/zh-CN';
 import { NodeDeleteButton, type NodeDeleteAction } from './NodeDeleteButton';
+import type { BlueprintSocketDescriptor } from '../api/client';
 
 export interface PortFieldView {
   id: string;
@@ -49,6 +50,8 @@ export interface PluginNodeData extends NodeDeleteAction {
   pluginVersion?: string;
   inputs: PortView[];
   outputs: PortView[];
+  execInputs?: BlueprintSocketDescriptor[];
+  execOutputs?: BlueprintSocketDescriptor[];
   disabled?: boolean;
   runtimeStatus?: NodeRuntimeState;
   connectedHandles?: string[];
@@ -75,13 +78,30 @@ export function PluginNode({ data, selected }: NodeProps) {
           {node.pluginId ? ` / ${node.pluginId}@${node.pluginVersion ?? 'unknown'}` : ''}
         </span>
       </div>
+      <ExecSocketStrip direction="input" sockets={node.execInputs ?? []} />
       <div className="plugin-node-body">
         <PortColumn direction="input" node={node} ports={node.inputs ?? []} />
         <PortColumn direction="output" node={node} ports={node.outputs ?? []} />
       </div>
+      <ExecSocketStrip direction="output" sockets={node.execOutputs ?? []} />
       {node.manifestNodeId ? <div className="plugin-node-foot">{node.manifestNodeId}</div> : null}
     </div>
   );
+}
+
+function ExecSocketStrip({ direction, sockets }: {
+  direction: 'input' | 'output'; sockets: BlueprintSocketDescriptor[];
+}) {
+  if (sockets.length === 0) return null;
+  return <div className={`plugin-exec-strip ${direction}`}>
+    {sockets.map((socket) => <div className="plugin-exec-socket" key={socket.socket_id}>
+      <Handle className="exec-handle"
+        type={direction === 'input' ? 'target' : 'source'}
+        position={direction === 'input' ? Position.Left : Position.Right}
+        id={socket.pin_id} />
+      <span>{socket.display_name || socket.pin_id}</span>
+    </div>)}
+  </div>;
 }
 
 function PortColumn({ direction, node, ports }: {

@@ -3,6 +3,7 @@
 
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/memory/pool_policy.hpp"
+#include "openocean/runtime/execution_context.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -13,11 +14,17 @@ namespace runtime {
 
 namespace {
 
-std::string data_key(const std::string& node_id,
+constexpr std::size_t kMaxCheckpointDataEntries = 4096;
+constexpr std::size_t kMaxCheckpointDataBytes = 64U * 1024U * 1024U;
+constexpr std::size_t kMaxCheckpointStorageKeyBytes = 4096;
+
+std::string data_key(const ContextAddress& context,
+                     const std::string& node_id,
                      const std::string& pin_id,
                      const std::string& schema_id,
                      const std::string& type_id) {
-    return node_id + '\x1f' + pin_id + '\x1f' + schema_id + '\x1f' + type_id;
+    return context.canonical() + '\x1f' + node_id + '\x1f' + pin_id + '\x1f' +
+           schema_id + '\x1f' + type_id;
 }
 
 void normalize_node_ids(std::vector<std::string>& ids) {
@@ -76,6 +83,11 @@ trace::TraceEvent make_trace_event(const ExecutionEvent& event) {
             trace_event.channel = trace::TraceChannel::kControl;
             trace_event.name = "resume.node_skipped";
             trace_event.attributes["checkpoint_id"] = event.message;
+            break;
+        case ExecutionEvent::Type::kTaskSkippedByControl:
+            trace_event.channel = trace::TraceChannel::kControl;
+            trace_event.name = "control.node_skipped";
+            trace_event.attributes["reason"] = event.message;
             break;
         case ExecutionEvent::Type::kRunStarted:
             trace_event.channel = trace::TraceChannel::kRuntime;
@@ -194,26 +206,87 @@ void RunContext::put_data(const std::string& node_id,
                           const std::string& schema_id,
                           const std::string& type_id,
                           DataPayload payload) {
+    put_data(ContextAddress::root(), node_id, pin_id, schema_id, type_id,
+             std::move(payload));
+}
+
+void RunContext::put_data(const ContextAddress& context,
+                          const std::string& node_id,
+                          const std::string& pin_id,
+                          const std::string& schema_id,
+                          const std::string& type_id,
+                          DataPayload payload) {
     std::lock_guard<std::mutex> lock(data_mutex_);
-    data_store_[data_key(node_id, pin_id, schema_id, type_id)] = std::move(payload);
+    data_store_[data_key(context, node_id, pin_id, schema_id, type_id)] = std::move(payload);
 }
 
 bool RunContext::has_data(const std::string& node_id,
                           const std::string& pin_id,
                           const std::string& schema_id,
                           const std::string& type_id) const {
+    return has_data(ContextAddress::root(), node_id, pin_id, schema_id, type_id);
+}
+
+bool RunContext::has_data(const ContextAddress& context,
+                          const std::string& node_id,
+                          const std::string& pin_id,
+                          const std::string& schema_id,
+                          const std::string& type_id) const {
     std::lock_guard<std::mutex> lock(data_mutex_);
-    return data_store_.find(data_key(node_id, pin_id, schema_id, type_id)) != data_store_.end();
+    return data_store_.find(data_key(context, node_id, pin_id, schema_id, type_id)) !=
+           data_store_.end();
 }
 
 RunContext::DataPayload RunContext::get_data(const std::string& node_id,
                                              const std::string& pin_id,
                                              const std::string& schema_id,
                                              const std::string& type_id) const {
+    return get_data(ContextAddress::root(), node_id, pin_id, schema_id, type_id);
+}
+
+RunContext::DataPayload RunContext::get_data(const ContextAddress& context,
+                                             const std::string& node_id,
+                                             const std::string& pin_id,
+                                             const std::string& schema_id,
+                                             const std::string& type_id) const {
     std::lock_guard<std::mutex> lock(data_mutex_);
-    const auto it = data_store_.find(data_key(node_id, pin_id, schema_id, type_id));
+    const auto it = data_store_.find(data_key(context, node_id, pin_id, schema_id, type_id));
     if (it == data_store_.end()) return {};
     return it->second;
+}
+
+std::map<std::string, RunContext::DataPayload> RunContext::checkpoint_data() const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    return {data_store_.begin(), data_store_.end()};
+}
+
+Status RunContext::restore_checkpoint_data(
+    std::map<std::string, DataPayload> entries) noexcept {
+    if (entries.size() > kMaxCheckpointDataEntries) {
+        return Status::Error(ErrorCode::kResourceExhausted,
+                             "Checkpoint contains too many scoped data entries",
+                             "runtime.run_context.checkpoint_data");
+    }
+    std::size_t total_bytes = 0;
+    for (const auto& [key, payload] : entries) {
+        if (key.empty() || key.size() > kMaxCheckpointStorageKeyBytes ||
+            std::count(key.begin(), key.end(), '\x1f') != 4) {
+            return Status::Error(ErrorCode::kSchemaViolation,
+                                 "Checkpoint contains an invalid scoped data key",
+                                 "runtime.run_context.checkpoint_data");
+        }
+        if (payload.size() > kMaxCheckpointDataBytes -
+                                 std::min(total_bytes, kMaxCheckpointDataBytes)) {
+            return Status::Error(ErrorCode::kResourceExhausted,
+                                 "Checkpoint scoped data exceeds 64 MiB",
+                                 "runtime.run_context.checkpoint_data");
+        }
+        total_bytes += payload.size();
+    }
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    data_store_.clear();
+    data_store_.insert(entries.begin(), entries.end());
+    return Status::Ok();
 }
 
 void RunContext::set_data_input_bindings(const std::string& node_id,

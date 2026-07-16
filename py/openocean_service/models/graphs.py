@@ -77,6 +77,7 @@ class BlueprintSocketDescriptor(BaseModel):
     pin_id: str = Field(description="Blueprint pin id that owns this field socket.")
     field_path: str = Field(description="Dot-path field inside the pin payload.")
     direction: str = Field(description="Socket direction: input or output.")
+    socket_kind: str = Field(default="data", description="Socket transport: data or exec.")
     schema_id: str = Field(description="Payload schema id.")
     type_id: str = Field(description="Pin or payload type id.")
     value_type: str = Field(description="Field value type from plugin schema.")
@@ -105,8 +106,13 @@ class BlueprintNodeTemplate(BaseModel):
     plugin_id: str = Field(description="Owning plugin id.")
     plugin_version: str = Field(description="Owning plugin version.")
     abi_version: str = Field(description="ABI version recorded by the package.")
-    category: str = Field(default="algorithm", description="algorithm, adapter, output, language, or compatibility.")
+    category: str = Field(default="algorithm", description="algorithm, adapter, output, flow, language, or compatibility.")
     node_role: str = Field(default="algorithm", description="Canonical package role: algorithm, adapter, source, sink, or visualization.")
+    activation_mode: str = Field(
+        default="exec_action",
+        description="Runtime activation semantics: exec_action or pure_data.",
+    )
+    flow_node_kind: str = Field(default="", description="Framework flow-node kind, when category is flow.")
     adapter_source_schema_id: str = ""
     adapter_target_schema_id: str = ""
     adapter_lossless: bool = False
@@ -202,6 +208,24 @@ class CreateNodeFromTemplateRequest(BaseModel):
     template_id: str
     position_x: float = 0.0
     position_y: float = 0.0
+
+
+class SetExecutionModelRequest(BaseModel):
+    execution_model: str = Field(description="Explicit graph execution model: dataflow or hybrid_token.")
+    expected_revision: int | None = Field(default=None, ge=0)
+
+
+class CreateFlowNodeRequest(BaseModel):
+    kind: str = Field(description="Framework-owned flow node kind, such as entry or branch.")
+    position_x: float = 0.0
+    position_y: float = 0.0
+
+
+class ConnectExecSocketsRequest(BaseModel):
+    source_node_id: str
+    source_pin_id: str
+    target_node_id: str
+    target_pin_id: str
 
 
 class ConnectSocketsRequest(BaseModel):

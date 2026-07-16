@@ -19,14 +19,15 @@ struct ExecutionEvent {
         kTaskCancelled,
         kTaskSkippedByCache,
         kTaskSkippedByResume,
+        kTaskSkippedByControl,
         kRunStarted,
         kRunCompleted,
         kRunCancelled,
         kRunPaused,
     };
 
-    Type type;
-    TaskId task_id;
+    Type type = Type::kRunStarted;
+    TaskId task_id = 0;
     std::string run_id;
     std::string graph_id;
     std::string plan_id;
@@ -39,7 +40,7 @@ struct ExecutionEvent {
     std::string dataset_mapping_id;
     std::string node_name;
     std::string message;
-    std::chrono::system_clock::time_point timestamp;
+    std::chrono::system_clock::time_point timestamp{};
 };
 
 }  // namespace runtime

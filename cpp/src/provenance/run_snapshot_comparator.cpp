@@ -102,7 +102,7 @@ void scrub_timestamps(RunSnapshot& snapshot) {
 
 [[nodiscard]] bool has_status_fact(const NodeExecutionRecord& node) noexcept {
     return node.completed || node.failed || node.cancelled || node.skipped_by_cache ||
-           node.skipped_by_resume ||
+           node.skipped_by_resume || node.skipped_by_control ||
            node.attributes.find("lifecycle.state") != node.attributes.end();
 }
 
@@ -205,12 +205,15 @@ std::vector<diagnostics::Diagnostic> validate_run_snapshot_consistency(
     std::size_t cancelled = 0;
     std::size_t skipped_by_cache = 0;
     std::size_t skipped_by_resume = 0;
+    std::size_t skipped_by_control = 0;
     for (const auto& node : snapshot.nodes) {
         if (node.failed) ++failed;
         if (node.cancelled) ++cancelled;
         if (node.skipped_by_cache) ++skipped_by_cache;
         if (node.skipped_by_resume) ++skipped_by_resume;
-        if (node.completed && !node.skipped_by_cache && !node.skipped_by_resume) {
+        if (node.skipped_by_control) ++skipped_by_control;
+        if (node.completed && !node.skipped_by_cache && !node.skipped_by_resume &&
+            !node.skipped_by_control) {
             ++succeeded;
         }
     }
@@ -239,6 +242,12 @@ std::vector<diagnostics::Diagnostic> validate_run_snapshot_consistency(
         emit("OO-SNAPSHOT-CONSISTENCY-014",
              "RunSnapshot resume-skip node count does not match ExecutionResult",
              {}, "nodes.skipped_by_resume", "Record every resume skip with a node record.");
+    }
+    if (execution.skipped_by_control != skipped_by_control) {
+        emit("OO-SNAPSHOT-CONSISTENCY-015",
+             "RunSnapshot control-skip node count does not match ExecutionResult",
+             {}, "nodes.skipped_by_control",
+             "Record every unselected hybrid branch as skipped_by_control.");
     }
 
     if (execution.all_succeeded && snapshot.metadata.outcome != RunOutcome::kSucceeded) {

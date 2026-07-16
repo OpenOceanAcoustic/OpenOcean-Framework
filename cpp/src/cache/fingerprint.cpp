@@ -439,7 +439,15 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     builder.feed_param("plan.graph_id", plan.graph_id);
     builder.feed_param("plan.version", static_cast<std::int64_t>(plan.version));
     builder.feed_param("plan.blueprint_digest", plan.blueprint_digest);
+    builder.feed_param("plan.execution_model",
+                       std::string(blueprint::to_string(plan.execution_model)));
+    builder.feed_param("plan.context_schema_version",
+                       static_cast<std::int64_t>(plan.context_schema_version));
     status = builder.feed_json("plan.simulation", nlohmann::json(plan.simulation));
+    if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
+    status = builder.feed_json("plan.language", nlohmann::json(plan.language));
+    if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
+    status = builder.feed_json("plan.control_flow", nlohmann::json(plan.control_flow));
     if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
 
     auto nodes = plan.nodes;
@@ -475,6 +483,10 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
         builder.feed_param(node_prefix + ".input_mode", node.input_mode);
         builder.feed_param(node_prefix + ".streaming_mode", node.streaming_mode);
         builder.feed_param(node_prefix + ".configuration_digest", node.configuration_digest);
+        builder.feed_param(node_prefix + ".activation_mode",
+                           std::string(blueprint::to_string(node.activation_mode)));
+        status = builder.feed_json(node_prefix + ".control", nlohmann::json(node.control));
+        if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
         status = builder.feed_json(node_prefix + ".execution", nlohmann::json(node.execution));
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
 

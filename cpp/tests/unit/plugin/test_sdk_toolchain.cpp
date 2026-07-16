@@ -988,9 +988,11 @@ TEST_CASE("canonical plugin package spec preserves node roles and adapter contra
         .node(adapter)
         .license_text("Demo license\n")
         .node_role("Demo.Algorithm", PluginNodeRole::kAlgorithm)
+        .node_activation_mode("Demo.Algorithm", PluginNodeActivationMode::kExecAction)
         .adapter_contract("Demo.Adapter",
             AdapterContract{"demo.result.v1", "openocean.artifact_ref.v1", true,
                             true, false, false})
+        .node_activation_mode("Demo.Adapter", PluginNodeActivationMode::kPureData)
         .native_worker({}, "runtime/demo_worker.exe")
         .certification_fault_fixture(std::move(certification))
         .build_package_spec();
@@ -1003,7 +1005,11 @@ TEST_CASE("canonical plugin package spec preserves node roles and adapter contra
     REQUIRE(parsed.value().format == "openocean.plugin_package_spec.v1");
     REQUIRE(parsed.value().nodes.size() == 2);
     REQUIRE(parsed.value().nodes[0].role == PluginNodeRole::kAlgorithm);
+    REQUIRE(parsed.value().nodes[0].activation_mode ==
+            PluginNodeActivationMode::kExecAction);
     REQUIRE(parsed.value().nodes[1].role == PluginNodeRole::kAdapter);
+    REQUIRE(parsed.value().nodes[1].activation_mode ==
+            PluginNodeActivationMode::kPureData);
     REQUIRE(parsed.value().nodes[1].adapter.has_value());
     REQUIRE(parsed.value().nodes[1].adapter->source_schema_id == "demo.result.v1");
     REQUIRE(parsed.value().plugin.certification_fault_fixture.has_value());

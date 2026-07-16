@@ -786,6 +786,10 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
     builder.feed_param("plan.graph_id", plan.graph_id);
     builder.feed_param("plan.version", static_cast<std::int64_t>(plan.version));
     builder.feed_param("plan.blueprint_digest", plan.blueprint_digest);
+    builder.feed_param("plan.execution_model",
+                       std::string(blueprint::to_string(plan.execution_model)));
+    builder.feed_param("plan.context_schema_version",
+                       static_cast<std::int64_t>(plan.context_schema_version));
     builder.feed_param("node.configuration_digest", node.configuration_digest);
     builder.feed_param("node.node_id", node.node_id);
     builder.feed_param("node.manifest_node_id", node.manifest_node_id);
@@ -800,6 +804,8 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
     versioning::feed_version_lock(builder, "version_lock.node", versioning::make_version_lock(node));
     builder.feed_param("node.input_mode", node.input_mode);
     builder.feed_param("node.streaming_mode", node.streaming_mode);
+    builder.feed_param("node.activation_mode",
+                       std::string(blueprint::to_string(node.activation_mode)));
     if (!node.control.empty()) {
         builder.feed_param("node.control.kind", std::string(blueprint::to_string(node.control.kind)));
         builder.feed_param("node.control.version", static_cast<std::int64_t>(node.control.version));
@@ -1065,727 +1071,6 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
     return Status::Ok();
 }
 
-[[nodiscard]] bool has_prefix(std::string_view value, std::string_view prefix) noexcept {
-    return value.size() >= prefix.size()
-        && value.substr(0, prefix.size()) == prefix;
-}
-
-[[nodiscard]] std::map<std::string, std::map<std::string, std::string>>
-inherited_control_provenance_attributes(RunContext& ctx) {
-    std::map<std::string, std::map<std::string, std::string>> inherited;
-    for (const auto& [node_id, attributes] : ctx.all_node_provenance_attributes()) {
-        std::map<std::string, std::string> filtered;
-        for (const auto& [key, value] : attributes) {
-            if (has_prefix(key, "control.")) filtered[key] = value;
-        }
-        if (!filtered.empty()) inherited[node_id] = std::move(filtered);
-    }
-    return inherited;
-}
-
-[[nodiscard]] bool has_runtime_control_options_for_node(
-    const compiler::PlanNode& node,
-    const ControlRuntimeOptions* options) noexcept {
-    if (options == nullptr) return false;
-    return options->foreach_values_by_node_id.find(node.node_id)
-            != options->foreach_values_by_node_id.end()
-        || options->if_conditions_by_node_id.find(node.node_id)
-            != options->if_conditions_by_node_id.end()
-        || options->if_then_plans_by_node_id.find(node.node_id)
-            != options->if_then_plans_by_node_id.end()
-        || options->if_else_plans_by_node_id.find(node.node_id)
-            != options->if_else_plans_by_node_id.end()
-        || options->while_predicates_by_node_id.find(node.node_id)
-            != options->while_predicates_by_node_id.end()
-        || options->body_plans_by_node_id.find(node.node_id)
-            != options->body_plans_by_node_id.end()
-        || options->subworkflow_plans_by_node_id.find(node.node_id)
-            != options->subworkflow_plans_by_node_id.end();
-}
-
-[[nodiscard]] bool is_control_manifest_for_kind(
-    const compiler::PlanNode& node,
-    blueprint::ControlNodeKind kind) noexcept {
-    switch (kind) {
-        case blueprint::ControlNodeKind::kIf:
-            return node.manifest_node_id == "ControlIf";
-        case blueprint::ControlNodeKind::kForEach:
-            return node.manifest_node_id == "ControlForEach";
-        case blueprint::ControlNodeKind::kWhile:
-            return node.manifest_node_id == "ControlWhile";
-        case blueprint::ControlNodeKind::kSubWorkflow:
-            return node.manifest_node_id == "ControlSubWorkflow";
-        case blueprint::ControlNodeKind::kOptimizer:
-            return node.manifest_node_id == "ControlOptimizer";
-        case blueprint::ControlNodeKind::kNone:
-        case blueprint::ControlNodeKind::kUnknown:
-            return false;
-    }
-    return false;
-}
-
-[[nodiscard]] bool is_runtime_control_node(const compiler::PlanNode& node,
-                                           const ControlRuntimeOptions* options) noexcept {
-    switch (node.control.kind) {
-        case blueprint::ControlNodeKind::kIf:
-        case blueprint::ControlNodeKind::kForEach:
-        case blueprint::ControlNodeKind::kWhile:
-        case blueprint::ControlNodeKind::kSubWorkflow:
-        case blueprint::ControlNodeKind::kOptimizer:
-            return is_control_manifest_for_kind(node, node.control.kind)
-                || has_runtime_control_options_for_node(node, options);
-        case blueprint::ControlNodeKind::kNone:
-        case blueprint::ControlNodeKind::kUnknown:
-            return false;
-    }
-    return false;
-}
-
-[[nodiscard]] std::string control_run_status_to_string(control::ControlRunStatus status) {
-    switch (status) {
-        case control::ControlRunStatus::kRunning: return "running";
-        case control::ControlRunStatus::kCompleted: return "completed";
-        case control::ControlRunStatus::kStopped: return "stopped";
-        case control::ControlRunStatus::kCancelled: return "cancelled";
-        case control::ControlRunStatus::kPaused: return "paused";
-        case control::ControlRunStatus::kFailed: return "failed";
-    }
-    return "unknown";
-}
-
-[[nodiscard]] Status runtime_control_status(ErrorCode code,
-                                            std::string message,
-                                            std::string node_id,
-                                            std::string field_path,
-                                            std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "runtime.control",
-                         std::move(node_id),
-                         {},
-                         std::move(field_path),
-                         std::move(suggestion));
-}
-
-[[nodiscard]] Status emit_control_error(RunContext& ctx,
-                                        std::string code,
-                                        ErrorCode error_code,
-                                        std::string message,
-                                        std::string node_id,
-                                        std::string field_path,
-                                        std::string suggestion) {
-    emit_runtime_diagnostic(ctx,
-                            std::move(code),
-                            message,
-                            node_id,
-                            {},
-                            field_path,
-                            suggestion);
-    return runtime_control_status(error_code,
-                                  std::move(message),
-                                  std::move(node_id),
-                                  std::move(field_path),
-                                  std::move(suggestion));
-}
-
-[[nodiscard]] control::ControlRunOptions control_run_options_from_spec(
-    const blueprint::ControlSpec& spec,
-    RunContext& ctx) {
-    control::ControlRunOptions options;
-    if (spec.max_iterations > 0) {
-        options.max_iterations = spec.max_iterations;
-    }
-    if (spec.max_elapsed_ms > 0) {
-        options.max_elapsed = std::chrono::milliseconds(spec.max_elapsed_ms);
-    }
-    options.cancellation = ctx.cancellation_token();
-    options.pause = ctx.pause_token();
-    return options;
-}
-
-[[nodiscard]] std::map<std::string, std::string> runtime_control_attributes(
-    const control::IterationState& state) {
-    std::map<std::string, std::string> attributes;
-    attributes["control.runtime.status"] = control_run_status_to_string(state.status());
-    attributes["control.stop_reason"] = state.stop_reason();
-    attributes["control.iteration.count"] = std::to_string(state.iterations());
-    attributes["control.elapsed_ms"] = std::to_string(state.elapsed().count());
-    for (const auto& [key, value] : state.attributes()) {
-        if (!key.empty()) attributes["control.state." + key] = value;
-    }
-    return attributes;
-}
-
-void merge_runtime_control_attributes(RunContext& ctx,
-                                      const std::string& node_id,
-                                      const control::IterationState& state) {
-    ctx.merge_node_provenance_attributes(node_id, runtime_control_attributes(state));
-}
-
-[[nodiscard]] std::map<std::string, std::string> iteration_child_attributes(
-    const std::string& control_node_id,
-    std::size_t iteration_index,
-    const control::ControlValue& value) {
-    std::map<std::string, std::string> attributes;
-    attributes["control.parent_node_id"] = control_node_id;
-    attributes["control.iteration.index"] = std::to_string(iteration_index);
-    attributes["control.iteration.value"] = value.describe();
-    return attributes;
-}
-
-[[nodiscard]] compiler::ExecutionPlan child_plan_for_iteration(
-    const compiler::ExecutionPlan& plan,
-    const std::string& control_node_id,
-    std::size_t iteration_index,
-    const std::string& value_description) {
-    auto child_plan = plan;
-    const auto suffix = ".control." + control_node_id + ".iter."
-        + std::to_string(iteration_index);
-    child_plan.id += suffix;
-    child_plan.graph_id += ".control." + control_node_id;
-    for (auto& node : child_plan.nodes) {
-        const auto control_scope = "control_parent=" + control_node_id
-            + ";iteration=" + std::to_string(iteration_index)
-            + ";value=" + value_description;
-        if (!node.adapter_id.empty()) node.adapter_id += "|";
-        node.adapter_id += control_scope;
-    }
-    return child_plan;
-}
-
-[[nodiscard]] compiler::ExecutionPlan child_plan_for_subworkflow(
-    const compiler::ExecutionPlan& plan,
-    const std::string& control_node_id) {
-    auto child_plan = plan;
-    child_plan.id += ".control." + control_node_id + ".subworkflow";
-    child_plan.graph_id += ".control." + control_node_id;
-    for (auto& node : child_plan.nodes) {
-        if (!node.adapter_id.empty()) node.adapter_id += "|";
-        node.adapter_id += "control_parent=" + control_node_id + ";subworkflow=true";
-    }
-    return child_plan;
-}
-
-[[nodiscard]] compiler::ExecutionPlan child_plan_for_if_branch(
-    const compiler::ExecutionPlan& plan,
-    const std::string& control_node_id,
-    std::string_view branch_name) {
-    auto child_plan = plan;
-    child_plan.id += ".control." + control_node_id + ".if." + std::string(branch_name);
-    child_plan.graph_id += ".control." + control_node_id;
-    for (auto& node : child_plan.nodes) {
-        if (!node.adapter_id.empty()) node.adapter_id += "|";
-        node.adapter_id += "control_parent=" + control_node_id
-            + ";branch=" + std::string(branch_name);
-    }
-    return child_plan;
-}
-
-void merge_child_diagnostics(RunContext& parent_ctx, RunContext& child_ctx) {
-    for (auto diagnostic : child_ctx.diagnostic_sink().collect_all()) {
-        if (diagnostic.run_id.empty()) diagnostic.run_id = parent_ctx.run_id();
-        parent_ctx.diagnostic_sink().emit(std::move(diagnostic));
-    }
-}
-
-[[nodiscard]] Status execute_child_control_plan(
-    const compiler::ExecutionPlan& child_plan,
-    RunContext& parent_ctx,
-    const NodeExecutorRegistry* registry,
-    const ControlRuntimeOptions* control_options,
-    const std::string& control_node_id,
-    const std::map<std::string, std::string>& inherited_attributes,
-    std::string field_path) {
-    RunContext child_ctx(parent_ctx.run_id(), parent_ctx.workflow_name());
-    child_ctx.set_thread_pool(parent_ctx.thread_pool());
-    child_ctx.set_cache_store(parent_ctx.cache_store());
-    child_ctx.merge_node_provenance_attributes(control_node_id, inherited_attributes);
-    child_ctx.set_event_sink([&parent_ctx](const ExecutionEvent& event) {
-        parent_ctx.emit_event(event);
-    });
-
-    DAGExecutor child_executor;
-    child_executor.set_node_executor_registry(registry);
-    child_executor.set_control_runtime_options(control_options);
-    const auto child_result = child_executor.execute(child_plan, child_ctx);
-    merge_child_diagnostics(parent_ctx, child_ctx);
-
-    if (child_ctx.cancellation_token().is_cancelled() || child_result.cancelled > 0) {
-        parent_ctx.request_cancel();
-        return runtime_control_status(ErrorCode::kCancelled,
-                                      "control child plan requested cancellation",
-                                      control_node_id,
-                                      std::move(field_path),
-                                      "Stop the current control node and propagate cancellation.");
-    }
-    if (child_result.failed > 0) {
-        std::ostringstream message;
-        message << "control child plan failed: " << child_plan.id
-                << " (failed=" << child_result.failed
-                << ", cancelled=" << child_result.cancelled << ")";
-        return runtime_control_status(ErrorCode::kTaskFailed,
-                                      message.str(),
-                                      control_node_id,
-                                      std::move(field_path),
-                                      "Inspect child plan diagnostics and executor contracts.");
-    }
-    if (child_ctx.pause_requested() || child_result.paused > 0) {
-        parent_ctx.request_pause(child_ctx.pause_reason());
-        return Status::Ok();
-    }
-    if (!child_result.all_succeeded) {
-        std::ostringstream message;
-        message << "control child plan failed: " << child_plan.id
-                << " (failed=" << child_result.failed
-                << ", cancelled=" << child_result.cancelled << ")";
-        return runtime_control_status(ErrorCode::kTaskFailed,
-                                      message.str(),
-                                      control_node_id,
-                                      std::move(field_path),
-                                      "Inspect child plan diagnostics and executor contracts.");
-    }
-    return Status::Ok();
-}
-
-[[nodiscard]] const compiler::ExecutionPlan* find_body_plan(
-    const ControlRuntimeOptions& options,
-    const std::string& node_id) noexcept {
-    const auto it = options.body_plans_by_node_id.find(node_id);
-    return it == options.body_plans_by_node_id.end() ? nullptr : &it->second;
-}
-
-[[nodiscard]] const compiler::ExecutionPlan* find_subworkflow_plan(
-    const ControlRuntimeOptions& options,
-    const std::string& node_id) noexcept {
-    const auto it = options.subworkflow_plans_by_node_id.find(node_id);
-    return it == options.subworkflow_plans_by_node_id.end() ? nullptr : &it->second;
-}
-
-[[nodiscard]] const compiler::ExecutionPlan* find_if_branch_plan(
-    const ControlRuntimeOptions& options,
-    const std::string& node_id,
-    bool condition) noexcept {
-    const auto& plans = condition
-        ? options.if_then_plans_by_node_id
-        : options.if_else_plans_by_node_id;
-    const auto it = plans.find(node_id);
-    return it == plans.end() ? nullptr : &it->second;
-}
-
-[[nodiscard]] Status execute_if_control_node(
-    const compiler::PlanNode& node,
-    RunContext& ctx,
-    const NodeExecutorRegistry* registry,
-    const ControlRuntimeOptions& options) {
-    const auto condition_it = options.if_conditions_by_node_id.find(node.node_id);
-    if (condition_it == options.if_conditions_by_node_id.end()) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-009",
-                                  ErrorCode::kInvalidArgument,
-                                  "If control node has no condition",
-                                  node.node_id,
-                                  "control.condition",
-                                  "Bind a deterministic condition before executing this If control node.");
-    }
-
-    const bool condition = condition_it->second;
-    const auto branch_name = condition ? std::string("then") : std::string("else");
-    const auto branch_plan = find_if_branch_plan(options, node.node_id, condition);
-    if (branch_plan == nullptr) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-010",
-                                  ErrorCode::kInvalidArgument,
-                                  "If control node has no selected branch plan",
-                                  node.node_id,
-                                  condition ? "control.then_plan" : "control.else_plan",
-                                  "Attach a compiled ExecutionPlan for the selected If branch.");
-    }
-
-    control::IterationState state(node.node_id);
-    state.set_attribute("branch_selected", branch_name);
-    state.set_attribute("branch_plan_id", branch_plan->id);
-
-    std::map<std::string, std::string> inherited;
-    inherited["control.parent_node_id"] = node.node_id;
-    inherited["control.branch.selected"] = branch_name;
-    inherited["control.branch.plan_id"] = branch_plan->id;
-    inherited["control.condition.value"] = condition ? "true" : "false";
-
-    auto child_plan = child_plan_for_if_branch(*branch_plan, node.node_id, branch_name);
-    auto child_status = execute_child_control_plan(child_plan,
-                                                   ctx,
-                                                   registry,
-                                                   &options,
-                                                   node.node_id,
-                                                   inherited,
-                                                   condition ? "control.then_plan" : "control.else_plan");
-    if (!child_status.ok()) {
-        if (child_status.code() == ErrorCode::kCancelled) {
-            state.mark_cancelled();
-            auto attributes = runtime_control_attributes(state);
-            attributes["control.branch.selected"] = branch_name;
-            attributes["control.branch.plan_id"] = branch_plan->id;
-            attributes["control.condition.value"] = condition ? "true" : "false";
-            ctx.merge_node_provenance_attributes(node.node_id, std::move(attributes));
-            return child_status;
-        }
-        state.mark_failed();
-        auto attributes = runtime_control_attributes(state);
-        attributes["control.branch.selected"] = branch_name;
-        attributes["control.branch.plan_id"] = branch_plan->id;
-        attributes["control.condition.value"] = condition ? "true" : "false";
-        ctx.merge_node_provenance_attributes(node.node_id, std::move(attributes));
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-006",
-                                  child_status.code(),
-                                  child_status.message(),
-                                  node.node_id,
-                                  child_status.field_path(),
-                                  child_status.suggestion());
-    }
-
-    state.record_iteration();
-    state.mark_completed();
-    auto attributes = runtime_control_attributes(state);
-    attributes["control.branch.selected"] = branch_name;
-    attributes["control.branch.plan_id"] = branch_plan->id;
-    attributes["control.condition.value"] = condition ? "true" : "false";
-    ctx.merge_node_provenance_attributes(node.node_id, std::move(attributes));
-    return Status::Ok();
-}
-
-[[nodiscard]] Status execute_foreach_control_node(
-    const compiler::PlanNode& node,
-    RunContext& ctx,
-    const NodeExecutorRegistry* registry,
-    const ControlRuntimeOptions& options) {
-    const auto body_plan = find_body_plan(options, node.node_id);
-    if (body_plan == nullptr) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-002",
-                                  ErrorCode::kInvalidArgument,
-                                  "ForEach control node has no compiled body plan",
-                                  node.node_id,
-                                  "control.body_plan",
-                                  "Attach a compiled body ExecutionPlan for this control node.");
-    }
-
-    const auto values_it = options.foreach_values_by_node_id.find(node.node_id);
-    const auto values = values_it == options.foreach_values_by_node_id.end()
-        ? ControlRuntimeOptions::ControlValues{}
-        : values_it->second;
-
-    auto run_options = control_run_options_from_spec(node.control, ctx);
-    control::StopCondition stop(run_options);
-    auto stop_status = stop.validate(node.node_id);
-    if (!stop_status.ok()) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-007",
-                                  stop_status.code(),
-                                  stop_status.message(),
-                                  node.node_id,
-                                  stop_status.field_path(),
-                                  stop_status.suggestion());
-    }
-
-    control::IterationState state(node.node_id);
-    if (values.empty()) {
-        state.mark_completed(std::string(control::kStopReasonInputExhausted));
-        merge_runtime_control_attributes(ctx, node.node_id, state);
-        return Status::Ok();
-    }
-
-    for (std::size_t index = 0; index < values.size(); ++index) {
-        const auto decision = stop.evaluate(state);
-        if (decision.should_stop) {
-            if (decision.status == control::ControlRunStatus::kCancelled) {
-                state.mark_cancelled();
-                merge_runtime_control_attributes(ctx, node.node_id, state);
-                return runtime_control_status(ErrorCode::kCancelled,
-                                              "ForEach control node was cancelled",
-                                              node.node_id,
-                                              "control.cancellation",
-                                              "Runtime cancellation was requested.");
-            }
-            if (decision.status == control::ControlRunStatus::kPaused) {
-                state.mark_paused(decision.reason);
-                merge_runtime_control_attributes(ctx, node.node_id, state);
-                return Status::Ok();
-            }
-            state.mark_stopped(decision.reason);
-            merge_runtime_control_attributes(ctx, node.node_id, state);
-            return Status::Ok();
-        }
-
-        const auto value_description = values[index].describe();
-        state.set_attribute("last_index", std::to_string(index));
-        state.set_attribute("last_value", value_description);
-        auto inherited = iteration_child_attributes(node.node_id, index, values[index]);
-        auto child_plan = child_plan_for_iteration(*body_plan, node.node_id, index, value_description);
-        auto child_status = execute_child_control_plan(child_plan,
-                                                       ctx,
-                                                       registry,
-                                                       &options,
-                                                       node.node_id,
-                                                       inherited,
-                                                       "control.body_plan");
-        if (!child_status.ok()) {
-            if (child_status.code() == ErrorCode::kCancelled) {
-                state.mark_cancelled();
-                merge_runtime_control_attributes(ctx, node.node_id, state);
-                return child_status;
-            }
-            state.mark_failed();
-            merge_runtime_control_attributes(ctx, node.node_id, state);
-            return emit_control_error(ctx,
-                                      "OO-RUNTIME-CONTROL-006",
-                                      child_status.code(),
-                                      child_status.message(),
-                                      node.node_id,
-                                      child_status.field_path(),
-                                      child_status.suggestion());
-        }
-        ctx.set_node_provenance_attribute(node.node_id,
-                                          "control.iteration." + std::to_string(index) + ".value",
-                                          value_description);
-        state.record_iteration();
-    }
-
-    const auto final_decision = stop.evaluate(state);
-    if (final_decision.should_stop && final_decision.status == control::ControlRunStatus::kCancelled) {
-        state.mark_cancelled();
-        merge_runtime_control_attributes(ctx, node.node_id, state);
-        return runtime_control_status(ErrorCode::kCancelled,
-                                      "ForEach control node was cancelled",
-                                      node.node_id,
-                                      "control.cancellation",
-                                      "Runtime cancellation was requested.");
-    }
-    if (final_decision.should_stop && final_decision.status == control::ControlRunStatus::kPaused) {
-        state.mark_paused(final_decision.reason);
-        merge_runtime_control_attributes(ctx, node.node_id, state);
-        return Status::Ok();
-    }
-    state.mark_completed(std::string(control::kStopReasonInputExhausted));
-    merge_runtime_control_attributes(ctx, node.node_id, state);
-    return Status::Ok();
-}
-
-[[nodiscard]] Status execute_while_control_node(
-    const compiler::PlanNode& node,
-    RunContext& ctx,
-    const NodeExecutorRegistry* registry,
-    const ControlRuntimeOptions& options) {
-    const auto body_plan = find_body_plan(options, node.node_id);
-    if (body_plan == nullptr) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-002",
-                                  ErrorCode::kInvalidArgument,
-                                  "While control node has no compiled body plan",
-                                  node.node_id,
-                                  "control.body_plan",
-                                  "Attach a compiled body ExecutionPlan for this control node.");
-    }
-    const auto predicate_it = options.while_predicates_by_node_id.find(node.node_id);
-    if (predicate_it == options.while_predicates_by_node_id.end() || !predicate_it->second) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-004",
-                                  ErrorCode::kInvalidArgument,
-                                  "While control node has no predicate",
-                                  node.node_id,
-                                  "control.predicate",
-                                  "Attach a deterministic predicate for this control node.");
-    }
-
-    auto run_options = control_run_options_from_spec(node.control, ctx);
-    control::StopCondition stop(run_options);
-    auto stop_status = stop.validate(node.node_id);
-    if (!stop_status.ok()) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-007",
-                                  stop_status.code(),
-                                  stop_status.message(),
-                                  node.node_id,
-                                  stop_status.field_path(),
-                                  stop_status.suggestion());
-    }
-
-    control::IterationState state(node.node_id);
-    for (;;) {
-        const auto decision = stop.evaluate(state);
-        if (decision.should_stop) {
-            if (decision.status == control::ControlRunStatus::kCancelled) {
-                state.mark_cancelled();
-                merge_runtime_control_attributes(ctx, node.node_id, state);
-                return runtime_control_status(ErrorCode::kCancelled,
-                                              "While control node was cancelled",
-                                              node.node_id,
-                                              "control.cancellation",
-                                              "Runtime cancellation was requested.");
-            }
-            if (decision.status == control::ControlRunStatus::kPaused) {
-                state.mark_paused(decision.reason);
-                merge_runtime_control_attributes(ctx, node.node_id, state);
-                return Status::Ok();
-            }
-            state.mark_stopped(decision.reason);
-            merge_runtime_control_attributes(ctx, node.node_id, state);
-            return Status::Ok();
-        }
-
-        auto predicate = predicate_it->second(state);
-        if (predicate.is_error()) {
-            state.mark_failed();
-            merge_runtime_control_attributes(ctx, node.node_id, state);
-            return emit_control_error(ctx,
-                                      "OO-RUNTIME-CONTROL-004",
-                                      predicate.status().code(),
-                                      predicate.status().message(),
-                                      node.node_id,
-                                      "control.predicate",
-                                      predicate.status().suggestion());
-        }
-        if (!predicate.value()) {
-            state.mark_completed(std::string(control::kStopReasonPredicateFalse));
-            merge_runtime_control_attributes(ctx, node.node_id, state);
-            return Status::Ok();
-        }
-
-        const auto iteration_value = control::ControlValue::from_int64(
-            static_cast<std::int64_t>(state.iterations()));
-        const auto value_description = iteration_value.describe();
-        state.set_attribute("last_index", std::to_string(state.iterations()));
-        state.set_attribute("last_value", value_description);
-        auto inherited = iteration_child_attributes(node.node_id, state.iterations(), iteration_value);
-        auto child_plan = child_plan_for_iteration(*body_plan,
-                                                   node.node_id,
-                                                   state.iterations(),
-                                                   value_description);
-        auto child_status = execute_child_control_plan(child_plan,
-                                                       ctx,
-                                                       registry,
-                                                       &options,
-                                                       node.node_id,
-                                                       inherited,
-                                                       "control.body_plan");
-        if (!child_status.ok()) {
-            if (child_status.code() == ErrorCode::kCancelled) {
-                state.mark_cancelled();
-                merge_runtime_control_attributes(ctx, node.node_id, state);
-                return child_status;
-            }
-            state.mark_failed();
-            merge_runtime_control_attributes(ctx, node.node_id, state);
-            return emit_control_error(ctx,
-                                      "OO-RUNTIME-CONTROL-006",
-                                      child_status.code(),
-                                      child_status.message(),
-                                      node.node_id,
-                                      child_status.field_path(),
-                                      child_status.suggestion());
-        }
-        state.record_iteration();
-    }
-}
-
-[[nodiscard]] Status execute_subworkflow_control_node(
-    const compiler::PlanNode& node,
-    RunContext& ctx,
-    const NodeExecutorRegistry* registry,
-    const ControlRuntimeOptions& options) {
-    const auto subworkflow_plan = find_subworkflow_plan(options, node.node_id);
-    if (subworkflow_plan == nullptr) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-005",
-                                  ErrorCode::kInvalidArgument,
-                                  "SubWorkflow control node has no compiled child plan",
-                                  node.node_id,
-                                  "control.subworkflow_plan",
-                                  "Attach a compiled subworkflow ExecutionPlan for this control node.");
-    }
-
-    control::IterationState state(node.node_id);
-    state.set_attribute("workflow_id", node.control.subworkflow_id);
-    state.set_attribute("subworkflow_plan_id", subworkflow_plan->id);
-    std::map<std::string, std::string> inherited;
-    inherited["control.parent_node_id"] = node.node_id;
-    inherited["control.subworkflow_id"] = node.control.subworkflow_id;
-    inherited["control.subworkflow.plan_id"] = subworkflow_plan->id;
-
-    auto child_plan = child_plan_for_subworkflow(*subworkflow_plan, node.node_id);
-    auto child_status = execute_child_control_plan(child_plan,
-                                                   ctx,
-                                                   registry,
-                                                   &options,
-                                                   node.node_id,
-                                                   inherited,
-                                                   "control.subworkflow_plan");
-    if (!child_status.ok()) {
-        if (child_status.code() == ErrorCode::kCancelled) {
-            state.mark_cancelled();
-            merge_runtime_control_attributes(ctx, node.node_id, state);
-            return child_status;
-        }
-        state.mark_failed();
-        merge_runtime_control_attributes(ctx, node.node_id, state);
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-006",
-                                  child_status.code(),
-                                  child_status.message(),
-                                  node.node_id,
-                                  child_status.field_path(),
-                                  child_status.suggestion());
-    }
-
-    state.record_iteration();
-    state.mark_completed();
-    auto attributes = runtime_control_attributes(state);
-    attributes["control.subworkflow.plan_id"] = subworkflow_plan->id;
-    attributes["control.subworkflow_id"] = node.control.subworkflow_id;
-    ctx.merge_node_provenance_attributes(node.node_id, std::move(attributes));
-    return Status::Ok();
-}
-
-[[nodiscard]] Status execute_runtime_control_node(
-    const compiler::PlanNode& node,
-    RunContext& ctx,
-    const NodeExecutorRegistry* registry,
-    const ControlRuntimeOptions* options) {
-    if (node.control.kind == blueprint::ControlNodeKind::kOptimizer) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-008",
-                                  ErrorCode::kNotImplemented,
-                                  "Optimizer control node is not implemented in M12.4",
-                                  node.node_id,
-                                  "control.optimizer",
-                                  "Implement optimizer objective/search-space contracts before enabling runtime execution.");
-    }
-    if (options == nullptr) {
-        return emit_control_error(ctx,
-                                  "OO-RUNTIME-CONTROL-001",
-                                  ErrorCode::kInvalidArgument,
-                                  "Runtime control node requires ControlRuntimeOptions",
-                                  node.node_id,
-                                  "control_runtime_options",
-                                  "Install ControlRuntimeOptions before executing control nodes.");
-    }
-
-    switch (node.control.kind) {
-        case blueprint::ControlNodeKind::kIf:
-            return execute_if_control_node(node, ctx, registry, *options);
-        case blueprint::ControlNodeKind::kForEach:
-            return execute_foreach_control_node(node, ctx, registry, *options);
-        case blueprint::ControlNodeKind::kWhile:
-            return execute_while_control_node(node, ctx, registry, *options);
-        case blueprint::ControlNodeKind::kSubWorkflow:
-            return execute_subworkflow_control_node(node, ctx, registry, *options);
-        case blueprint::ControlNodeKind::kNone:
-        case blueprint::ControlNodeKind::kOptimizer:
-        case blueprint::ControlNodeKind::kUnknown:
-            break;
-    }
-    return Status::Ok();
-}
 
 std::string connection_prefix(const compiler::PlanEdge& edge) {
     return "connection." + edge.edge_id;
@@ -2767,12 +2052,8 @@ ExecutionResult DAGExecutor::execute(
                       "Ensure every PlanNode appears exactly once in topological_order.");
     }
 
-    const auto inherited_control_attributes = inherited_control_provenance_attributes(ctx);
     ctx.clear_data_input_bindings();
     ctx.clear_node_provenance_attributes();
-    for (const auto& [node_id, attributes] : inherited_control_attributes) {
-        ctx.merge_node_provenance_attributes(node_id, attributes);
-    }
     std::unordered_map<std::string, std::vector<std::string>> dependencies;
     std::unordered_map<std::string, std::vector<DataInputBinding>> data_bindings;
     IncomingEdgeMap incoming_edges;
@@ -3078,12 +2359,27 @@ ExecutionResult DAGExecutor::execute(
             return;
         }
 
-        const bool runtime_control_node = is_runtime_control_node(*node, control_runtime_options_);
+        if (node->control.kind != blueprint::ControlNodeKind::kNone
+            && node->control.kind != blueprint::ControlNodeKind::kUnknown) {
+            failed.fetch_add(1, std::memory_order_relaxed);
+            emit(ExecutionEvent::Type::kTaskFailed, id,
+                 "Framework control nodes require hybrid-token execution");
+            emit_runtime_diagnostic(
+                ctx,
+                "OO-RUNTIME-HYBRID-REQUIRED-001",
+                "Framework control nodes cannot execute through the dataflow DAG runtime",
+                node->node_id,
+                {},
+                "nodes." + node->node_id + ".control.kind",
+                "Compile the BlueprintDocument with execution_model=hybrid_token and execute ExecutionPlan v4.");
+            scheduler.mark_completed(id, false);
+            return;
+        }
         const bool language_call_node =
             node->language.kind == blueprint::LanguageNodeKind::kCall ||
             node->language.kind == blueprint::LanguageNodeKind::kInterfaceCall;
         const NodeExecutor* node_executor = nullptr;
-        if (!runtime_control_node && !language_call_node && node_executor_registry_ != nullptr) {
+        if (!language_call_node && node_executor_registry_ != nullptr) {
             node_executor = node_executor_registry_->find_executor(node->manifest_node_id);
         }
         if (language_call_node && blueprint_language_runtime_ == nullptr) {
@@ -3092,7 +2388,7 @@ ExecutionResult DAGExecutor::execute(
             scheduler.mark_completed(id, false);
             return;
         }
-        if (!runtime_control_node && !language_call_node && node_executor == nullptr) {
+        if (!language_call_node && node_executor == nullptr) {
             failed.fetch_add(1, std::memory_order_relaxed);
             emit(ExecutionEvent::Type::kTaskFailed, id, "missing node executor");
             emit_runtime_diagnostic(ctx, "OO-RUNTIME-EXECUTOR-001",
@@ -3107,13 +2403,11 @@ ExecutionResult DAGExecutor::execute(
         running.fetch_add(1, std::memory_order_release);
         const auto cache_key_for_write = runtime_cache_key;
         auto* cache_store_for_write = runtime_cache_store;
-        const auto* registry_for_control = node_executor_registry_;
-        const auto* control_options_for_node = control_runtime_options_;
         const auto* adapter_registry_for_node = contract_adapter_executor_registry_;
         auto* language_runtime_for_node = blueprint_language_runtime_;
         const bool submitted = pool->submit_detached(concurrency::TaskPriority::kNormal,
-            [&, id, node, node_executor, runtime_control_node, cache_key_for_write,
-             cache_store_for_write, registry_for_control, control_options_for_node,
+            [&, id, node, node_executor, cache_key_for_write,
+             cache_store_for_write,
              adapter_registry_for_node, language_call_node, language_runtime_for_node]() {
                 bool ok = false;
                 bool cancelled_status = false;
@@ -3129,14 +2423,6 @@ ExecutionResult DAGExecutor::execute(
                     if (!adapter_status.ok()) {
                         contract_error = adapter_status;
                         error_msg = adapter_status.message();
-                    } else if (runtime_control_node) {
-                        auto status = execute_runtime_control_node(*node,
-                                                                   ctx,
-                                                                   registry_for_control,
-                                                                   control_options_for_node);
-                        ok = status.ok();
-                        cancelled_status = status.code() == ErrorCode::kCancelled;
-                        if (!ok) error_msg = status.message();
                     } else if (language_call_node) {
                         std::map<std::string, RunContext::DataPayload> inputs;
                         for (const auto& pin : node->inputs) {
@@ -3214,7 +2500,7 @@ ExecutionResult DAGExecutor::execute(
                     emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
                     if (contract_error.has_value()) {
                         emit_runtime_contract_diagnostic(ctx, *node, *contract_error);
-                    } else if (!runtime_control_node) {
+                    } else {
                         emit_runtime_diagnostic(ctx, "OO-RUNTIME-TASK-001",
                                                 error_msg.empty() ? "node executor failed" : error_msg,
                                                 node->node_id, {}, "nodes." + node->node_id,

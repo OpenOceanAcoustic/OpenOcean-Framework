@@ -169,19 +169,22 @@ void record_process_trace(runtime::RunContext& context,
     const auto default_payload = default_it == options.default_inputs_by_node_id.end()
         ? options.default_input_payload
         : default_it->second;
-    if (node.inputs.empty()) {
+    const compiler::PlanPinContract* input = nullptr;
+    for (const auto& candidate : node.inputs) {
+        if (candidate.kind != blueprint::PinKind::kData) continue;
+        if (input != nullptr) {
+            return Result<ProtocolWorkerPayload>::Error(protocol_error(
+                ErrorCode::kInvalidArgument,
+                "protocol worker node supports exactly one data input pin",
+                "inputs",
+                "Use one Stable ABI payload input; exec pins stay on the Framework control plane."));
+        }
+        input = &candidate;
+    }
+    if (input == nullptr) {
         return Result<ProtocolWorkerPayload>::Ok(default_payload);
     }
-    if (node.inputs.size() != 1U) {
-        return Result<ProtocolWorkerPayload>::Error(protocol_error(
-            ErrorCode::kInvalidArgument,
-            "protocol worker node supports exactly one input pin",
-            "inputs",
-            "Use one JSON input payload for the protocol worker runtime."));
-    }
-
-    const auto& input = node.inputs.front();
-    if (input.pin_id != spec.input_pin_id) {
+    if (input->pin_id != spec.input_pin_id) {
         return Result<ProtocolWorkerPayload>::Error(protocol_error(
             ErrorCode::kInvalidArgument,
             "protocol worker input pin does not match runtime spec",
@@ -189,18 +192,18 @@ void record_process_trace(runtime::RunContext& context,
             "Set ProtocolWorkerRuntimeSpec::input_pin_id to the compiled input pin."));
     }
 
-    if (context.has_data(node.node_id, input.pin_id, input.schema_id, input.type_id)) {
+    if (context.has_data(node.node_id, input->pin_id, input->schema_id, input->type_id)) {
         auto materialized = context.get_data(node.node_id,
-                                             input.pin_id,
-                                             input.schema_id,
-                                             input.type_id);
+                                             input->pin_id,
+                                             input->schema_id,
+                                             input->type_id);
         materialized = overlay_payloads(default_payload, materialized);
         return Result<ProtocolWorkerPayload>::Ok(std::move(materialized));
     }
 
     const auto bindings = context.data_input_bindings(node.node_id);
     const auto binding_it = std::find_if(bindings.begin(), bindings.end(), [&](const auto& binding) {
-        return binding.target_pin_id == input.pin_id;
+        return binding.target_pin_id == input->pin_id;
     });
     if (binding_it == bindings.end()) {
         if (default_it != options.default_inputs_by_node_id.end()) {

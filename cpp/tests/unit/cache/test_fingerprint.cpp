@@ -293,6 +293,29 @@ TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint covers semantic plan fi
     auto changed_mapping_argument_fp = fingerprint_execution_plan(changed_mapping_argument);
     REQUIRE(changed_mapping_argument_fp.ok());
     REQUIRE(changed_mapping_fp.value() != changed_mapping_argument_fp.value());
+
+    auto hybrid = plan;
+    hybrid.version = 4;
+    hybrid.execution_model = openocean::blueprint::GraphExecutionModel::kHybridToken;
+    hybrid.context_schema_version = 1;
+    hybrid.control_flow.entry_node_id = "source";
+    hybrid.control_flow.successors.push_back(
+        {"exec-source-sink", "source", "out", "sink", "in"});
+    auto hybrid_fp = fingerprint_execution_plan(hybrid);
+    REQUIRE(hybrid_fp.ok());
+
+    auto changed_successor = hybrid;
+    changed_successor.control_flow.successors[0].source_pin_id = "other";
+    auto changed_successor_fp = fingerprint_execution_plan(changed_successor);
+    REQUIRE(changed_successor_fp.ok());
+    REQUIRE(hybrid_fp.value() != changed_successor_fp.value());
+
+    auto changed_activation = hybrid;
+    changed_activation.nodes[0].activation_mode =
+        openocean::blueprint::NodeActivationMode::kPureData;
+    auto changed_activation_fp = fingerprint_execution_plan(changed_activation);
+    REQUIRE(changed_activation_fp.ok());
+    REQUIRE(hybrid_fp.value() != changed_activation_fp.value());
 }
 
 TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint rejects incomplete contracts", "[cache]") {
