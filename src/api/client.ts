@@ -241,6 +241,51 @@ export interface FileContentResponse {
   content: string;
 }
 
+export interface CompositeAssetFact {
+  asset_path: string;
+  asset_id: string;
+  asset_type: string;
+  content_digest: string;
+  execution_digest: string;
+}
+
+export interface CompositePackageInspection {
+  plugin_id: string;
+  plugin_version: string;
+  package_digest: string;
+  root_asset_id: string;
+  root_content_digest: string;
+  root_execution_digest: string;
+  max_call_depth: number;
+  assets: CompositeAssetFact[];
+  public_bindings: Array<Record<string, unknown>>;
+  dependencies: Array<Record<string, unknown>>;
+}
+
+export interface CompositeDependencyGraph {
+  root: string;
+  nodes: Array<{
+    plugin_id: string;
+    plugin_version: string;
+    package_digest: string;
+    interface_hash: string;
+    composite: boolean;
+    dependencies: string[];
+  }>;
+}
+
+export interface CompositePublicPortBinding {
+  public_pin_id: string;
+  direction: 'input' | 'output';
+  kind: 'data' | 'exec' | 'event';
+  schema_id: string;
+  type_id: string;
+  internal_asset_id: string;
+  internal_node_id: string;
+  internal_pin_id: string;
+  field_path: string;
+}
+
 export interface SimulationStatusResponse {
   ok: boolean;
   run_id: string;
@@ -369,6 +414,7 @@ export interface BlueprintNodeTemplate {
   plugin_display_name: string;
   plugin_id: string;
   plugin_version: string;
+  package_execution_kind?: 'native_worker' | 'generic_cli' | 'blueprint_program' | string;
   category: 'algorithm' | 'adapter' | 'output' | 'language' | 'compatibility' | string;
   node_role: 'algorithm' | 'adapter' | 'source' | 'sink' | 'visualization' | string;
   activation_mode?: 'exec_action' | 'pure_data' | string;
@@ -622,6 +668,32 @@ export async function getReport(runId: string): Promise<FileContentResponse> {
   return response.json() as Promise<FileContentResponse>;
 }
 
+export async function inspectCompositePackage(
+  pluginId: string,
+  pluginVersion: string,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; inspection: CompositePackageInspection }> {
+  const response = await fetch(
+    `/api/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(pluginVersion)}/composite`,
+    { signal },
+  );
+  await ensureOk(response, 'composite package inspect failed');
+  return response.json() as Promise<{ ok: boolean; inspection: CompositePackageInspection }>;
+}
+
+export async function getCompositeDependencyGraph(
+  pluginId: string,
+  pluginVersion: string,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; dependency_graph: CompositeDependencyGraph }> {
+  const response = await fetch(
+    `/api/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(pluginVersion)}/composite/dependencies`,
+    { signal },
+  );
+  await ensureOk(response, 'composite dependency graph failed');
+  return response.json() as Promise<{ ok: boolean; dependency_graph: CompositeDependencyGraph }>;
+}
+
 export async function buildPluginPackage(
   packageName: string, packageSpec: Record<string, unknown>,
 ): Promise<{ ok: boolean; package_path: string; builder_stdout: string }> {
@@ -834,6 +906,40 @@ export async function createProjectAsset(
   });
   await ensureOk(response, 'project asset create failed');
   return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function deriveCompositePackage(
+  projectId: string,
+  pluginId: string,
+  pluginVersion: string,
+): Promise<{ ok: boolean; derivation: Record<string, unknown> }> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/composites/derive`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plugin_id: pluginId, plugin_version: pluginVersion, author: 'OpenOcean Studio' }),
+  });
+  await ensureOk(response, 'composite package derivation failed');
+  return response.json() as Promise<{ ok: boolean; derivation: Record<string, unknown> }>;
+}
+
+export async function buildCompositePackage(
+  projectId: string,
+  request: {
+    source_plugin_id?: string;
+    source_plugin_version?: string;
+    project_root_asset_id?: string;
+    plugin_id: string;
+    plugin_version: string;
+    display_name: string;
+    output_path: string;
+    bundle_dependencies: boolean;
+    public_bindings?: CompositePublicPortBinding[];
+  },
+): Promise<{ ok: boolean; build: Record<string, unknown> }> {
+  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/composites/build`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+  });
+  await ensureOk(response, 'composite package build failed');
+  return response.json() as Promise<{ ok: boolean; build: Record<string, unknown> }>;
 }
 
 export async function getProjectAsset(projectId: string, assetId: string): Promise<ProjectAssetResponse> {

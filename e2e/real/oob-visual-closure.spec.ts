@@ -117,6 +117,16 @@ test('中文 Studio 拖入 OOB 计算和 SHD 写入器并导出真实 SHD', asyn
 });
 
 async function installArchive(page: Page, archive: string, identity: string) {
+  const separator = identity.lastIndexOf('@');
+  const pluginId = identity.slice(0, separator);
+  const pluginVersion = identity.slice(separator + 1);
+  const installed = await page.request.get('/api/plugins');
+  expect(installed.ok(), await installed.text()).toBeTruthy();
+  const packages = (await installed.json()).packages as Array<{
+    plugin_id: string;
+    plugin_version: string;
+  }>;
+  if (packages.some((item) => item.plugin_id === pluginId && item.plugin_version === pluginVersion)) return;
   await page.getByRole('textbox', { name: '.apkg 路径', exact: true }).fill(archive);
   await page.getByRole('button', { name: '安装', exact: true }).click();
   await page.getByRole('button', { name: '输出' }).click();

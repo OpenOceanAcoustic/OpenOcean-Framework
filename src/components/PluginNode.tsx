@@ -35,6 +35,7 @@ export interface PortView {
   id: string;
   label: string;
   schemaId: string;
+  typeId?: string;
   fields: PortFieldView[];
   groups?: PortGroupView[];
 }
@@ -48,6 +49,7 @@ export interface PluginNodeData extends NodeDeleteAction {
   manifestNodeId?: string;
   pluginId?: string;
   pluginVersion?: string;
+  packageExecutionKind?: string;
   inputs: PortView[];
   outputs: PortView[];
   execInputs?: BlueprintSocketDescriptor[];
@@ -56,13 +58,15 @@ export interface PluginNodeData extends NodeDeleteAction {
   runtimeStatus?: NodeRuntimeState;
   connectedHandles?: string[];
   payload?: Record<string, unknown>;
+  onOpenComposite?: (nodeId: string) => void;
   onFieldValueChange?: (nodeId: string, pinId: string, field: PortFieldView, value: unknown) => void;
 }
 
 export function PluginNode({ data, selected }: NodeProps) {
   const node = data as unknown as PluginNodeData;
   return (
-    <div className={selected ? 'plugin-node selected' : 'plugin-node'}>
+    <div className={selected ? 'plugin-node selected' : 'plugin-node'}
+      onDoubleClick={() => node.onOpenComposite?.(node.nodeId)}>
       <div className="plugin-node-header">
         <div className="node-title-line">
           <strong>{node.label}</strong>

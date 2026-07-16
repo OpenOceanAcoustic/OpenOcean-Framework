@@ -7,9 +7,11 @@ import {
   applyGraphPatch,
   bindSessionToAsset,
   cancelRun,
+  buildCompositePackage,
   createProject,
   createProjectAsset,
   createSession,
+  deriveCompositePackage,
   createNodeFromTemplate,
   createFlowNode,
   connectBlueprintSockets,
@@ -21,6 +23,7 @@ import {
   getDebugStatus,
   getDebugWatchValues,
   getEvents,
+  getCompositeDependencyGraph,
   getProjectHistory,
   getReport,
   getRun,
@@ -28,6 +31,7 @@ import {
   getSnapshot,
   getTraceEvents,
   inspectPlugin,
+  inspectCompositePackage,
   installPlugin,
   listPlugins,
   listNodeTemplates,
@@ -50,6 +54,8 @@ import {
   undoProject,
   validateGraph,
   type EventsResponse,
+  type CompositeDependencyGraph,
+  type CompositePackageInspection,
   type FileContentResponse,
   type PluginInspectResponse,
   type ProjectAssetEntry,
@@ -79,6 +85,12 @@ import { SimulationPanel } from './panels/SimulationPanel';
 import { TracePanel } from './panels/TracePanel';
 import { WatchPanel } from './panels/WatchPanel';
 import { ProjectExplorer } from './project/ProjectExplorer';
+import { CompositePackagePanel, type CompositeBuildDraft } from './project/CompositePackagePanel';
+import {
+  CompositePublishPanel,
+  type CompositePublicPortCandidate,
+  type CompositePublishDraft,
+} from './project/CompositePublishPanel';
 import { mapRuntimeEventsToNodeStates } from './runtimeStatus';
 import { ScratchNodeLibrary } from './scratch/ScratchNodeLibrary';
 import {
@@ -118,6 +130,11 @@ export function ScratchStudio() {
   const [projectRoot, setProjectRoot] = useState('E:/phD_sysu/Framework/OpenOceanProjects/OpenOceanProject');
   const [project, setProject] = useState<ProjectResponse['project'] | null>(null);
   const [debugSessionId, setDebugSessionId] = useState('');
+  const [compositeView, setCompositeView] = useState<{
+    inspection: CompositePackageInspection;
+    dependencyGraph: CompositeDependencyGraph;
+  } | null>(null);
+  const [compositePublishAsset, setCompositePublishAsset] = useState<ProjectAssetEntry | null>(null);
 
   const contractQuery = useQuery({ queryKey: ['contract'], queryFn: ({ signal }) => fetchContract(signal), retry: 1 });
   const pluginsQuery = useQuery({
@@ -322,6 +339,7 @@ export function ScratchStudio() {
     runtimeStates,
     updateInlineField,
     deleteNode,
+    inspectCompositeNode,
   ));
   const preflightProblems = useMemo(
     () => preflightBlueprint(flowNodes, edges),
@@ -428,7 +446,15 @@ export function ScratchStudio() {
         ? { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected }
         : pluginMetadata;
       setPluginMetadata(nextMetadata);
-      const converted = graphToReactFlow(mutation.graph_json, { pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+      const currentTemplates = nodeTemplatesQuery.data?.templates ?? [];
+      const conversionTemplates = currentTemplates.some((item) =>
+        item.node_template_id === template.node_template_id)
+        ? currentTemplates
+        : [...currentTemplates, template];
+      const converted = graphToReactFlow(mutation.graph_json, {
+        pluginMetadata: nextMetadata,
+        nodeTemplates: conversionTemplates,
+      });
       setNodes(converted.nodes);
       setEdges(converted.edges);
       recordGraphRevision(mutation.graph_revision);
@@ -597,13 +623,105 @@ export function ScratchStudio() {
     },
     onError: appendError,
   });
+  const deriveCompositeMutation = useMutation({
+    mutationFn: () => {
+      if (!project) throw new Error('请先创建或打开项目');
+      if (!compositeView) throw new Error('没有选中的复合蓝图包');
+      return deriveCompositePackage(
+        project.project_id,
+        compositeView.inspection.plugin_id,
+        compositeView.inspection.plugin_version,
+      );
+    },
+    onSuccess: async (response) => {
+      const rootAssetId = String(response.derivation.root_asset_id ?? '');
+      const refreshed = await projectAssetsQuery.refetch();
+      await projectHistoryQuery.refetch();
+      const rootAsset = refreshed.data?.assets.find((asset) => asset.asset_id === rootAssetId);
+      appendLog(`composite derived ${rootAssetId}`);
+      setCompositeView(null);
+      if (rootAsset) await openProjectAsset(rootAsset);
+    },
+    onError: appendError,
+  });
+  const buildCompositeMutation = useMutation({
+    mutationFn: (draft: CompositeBuildDraft) => {
+      if (!project) throw new Error('请先创建或打开项目');
+      if (!compositeView) throw new Error('没有选中的复合蓝图包');
+      return buildCompositePackage(project.project_id, {
+        source_plugin_id: compositeView.inspection.plugin_id,
+        source_plugin_version: compositeView.inspection.plugin_version,
+        plugin_id: draft.pluginId,
+        plugin_version: draft.pluginVersion,
+        display_name: draft.displayName,
+        output_path: draft.outputPath,
+        bundle_dependencies: draft.bundleDependencies,
+      });
+    },
+    onSuccess: (response) => {
+      appendLog(`composite built ${String(response.build.package_path ?? '')}`);
+    },
+    onError: appendError,
+  });
+  const publishCompositeMutation = useMutation({
+    mutationFn: (draft: CompositePublishDraft) => {
+      if (!project || !compositePublishAsset) {
+        throw new Error('请选择项目中的工作流或函数资产');
+      }
+      return buildCompositePackage(project.project_id, {
+        project_root_asset_id: compositePublishAsset.asset_id,
+        plugin_id: draft.pluginId,
+        plugin_version: draft.pluginVersion,
+        display_name: draft.displayName,
+        output_path: draft.outputPath,
+        bundle_dependencies: draft.bundleDependencies,
+        public_bindings: draft.publicBindings,
+      });
+    },
+    onSuccess: (response) => {
+      appendLog(`composite published ${String(response.build.package_path ?? '')}`);
+      setCompositePublishAsset(null);
+    },
+    onError: appendError,
+  });
 
   const isBusy = installMutation.isPending || uploadMutation.isPending || sessionMutation.isPending
     || loadSampleMutation.isPending || createTemplateNodeMutation.isPending || validateMutation.isPending || runMutation.isPending
-    || createProjectMutation.isPending || openProjectMutation.isPending || createAssetMutation.isPending;
+    || createProjectMutation.isPending || openProjectMutation.isPending || createAssetMutation.isPending
+    || deriveCompositeMutation.isPending || buildCompositeMutation.isPending
+    || publishCompositeMutation.isPending;
 
   function selectNode(nodeId: string) {
     dispatch({ type: 'node/select', nodeId });
+  }
+
+  async function inspectCompositeNode(nodeId: string) {
+    const node = nodes.find((item) => item.id === nodeId);
+    const data = node?.data as unknown as Partial<PluginNodeData> | undefined;
+    const currentTemplate = nodeTemplatesQuery.data?.templates.find((item) =>
+      item.plugin_id === data?.pluginId
+      && item.plugin_version === data?.pluginVersion
+      && item.manifest_node_id === data?.manifestNodeId);
+    if (!data?.pluginId || !data.pluginVersion) {
+      return;
+    }
+    try {
+      const [inspection, dependencyGraph] = await Promise.all([
+        inspectCompositePackage(data.pluginId, data.pluginVersion),
+        getCompositeDependencyGraph(data.pluginId, data.pluginVersion),
+      ]);
+      setCompositeView({
+        inspection: inspection.inspection,
+        dependencyGraph: dependencyGraph.dependency_graph,
+      });
+      setCompositePublishAsset(null);
+      appendLog(`composite opened ${data.pluginId}@${data.pluginVersion}`);
+    } catch (error) {
+      if (data.packageExecutionKind === 'blueprint_program'
+        || currentTemplate?.package_execution_kind === 'blueprint_program') {
+        appendError(error);
+      }
+    }
   }
 
   function addBreakpoint(boundary: 'before_node' | 'after_node' | 'event') {
@@ -1110,6 +1228,10 @@ export function ScratchStudio() {
         onOpenProject={() => openProjectMutation.mutate()}
         onCreateAsset={(name, type) => createAssetMutation.mutate({ name, type })}
         onOpenAsset={(asset) => void openProjectAsset(asset)}
+        onPublishAsset={(asset) => {
+          setCompositeView(null);
+          setCompositePublishAsset(asset);
+        }}
       />}
       nodeLibrary={
         <ScratchNodeLibrary
@@ -1135,18 +1257,36 @@ export function ScratchStudio() {
         />
       }
       editor={
-        <BlueprintCanvas
-          nodes={flowNodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onNodeSelect={selectNode}
-          onNodeDragStop={(node) => void persistNodePosition(node)}
-          onConnect={(connection) => void connectFields(connection)}
-          onEdgesDelete={(deletedEdges) => void deleteConnections(deletedEdges)}
-          onTemplateDrop={(templateId, position) => createTemplateNodeMutation.mutate({ templateId, ...position })}
-        />
+        <div className="studio-canvas-stack">
+          <BlueprintCanvas
+            nodes={flowNodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onNodeSelect={selectNode}
+            onNodeDragStop={(node) => void persistNodePosition(node)}
+            onConnect={(connection) => void connectFields(connection)}
+            onEdgesDelete={(deletedEdges) => void deleteConnections(deletedEdges)}
+            onTemplateDrop={(templateId, position) => createTemplateNodeMutation.mutate({ templateId, ...position })}
+          />
+          {compositeView ? <CompositePackagePanel
+            inspection={compositeView.inspection}
+            dependencyGraph={compositeView.dependencyGraph}
+            projectAvailable={Boolean(project)}
+            busy={isBusy}
+            onClose={() => setCompositeView(null)}
+            onDerive={() => deriveCompositeMutation.mutate()}
+            onBuild={(draft) => buildCompositeMutation.mutate(draft)}
+          /> : null}
+          {compositePublishAsset ? <CompositePublishPanel
+            asset={compositePublishAsset}
+            publicPortCandidates={compositePublicPortCandidates(nodes, compositePublishAsset.asset_id)}
+            busy={isBusy}
+            onClose={() => setCompositePublishAsset(null)}
+            onPublish={(draft) => publishCompositeMutation.mutate(draft)}
+          /> : null}
+        </div>
       }
       inspector={
         <ScratchInspectorPanel
@@ -1191,6 +1331,51 @@ export function ScratchStudio() {
       simulation={<SimulationPanel status={simulationStatus} availability={!activeRunId ? 'empty' : simulationQuery.isLoading ? 'loading' : simulationQuery.error ? 'degraded' : 'ready'} />}
     />
   );
+}
+
+export function compositePublicPortCandidates(
+  nodes: Node[],
+  assetId: string,
+): CompositePublicPortCandidate[] {
+  const candidates: Array<Omit<CompositePublicPortCandidate, 'publicPinId'>> = [];
+  for (const node of nodes) {
+    const data = node.data as unknown as Partial<PluginNodeData>;
+    const isEntry = data.manifestNodeId === 'Language.Entry'
+      || data.manifestNodeId === 'Language.EventEntry';
+    const isReturn = data.manifestNodeId === 'Language.Return';
+    if (!isEntry && !isReturn) continue;
+    const direction = isEntry ? 'input' : 'output';
+    const ports = isEntry ? data.outputs ?? [] : data.inputs ?? [];
+    for (const port of ports) {
+      if (!port.id || !port.schemaId || !port.typeId) continue;
+      candidates.push({
+        id: `${direction}:${node.id}:${port.id}`,
+        label: `${direction === 'input' ? '输入' : '输出'} / ${port.label}`,
+        direction,
+        kind: 'data',
+        schemaId: port.schemaId,
+        typeId: port.typeId,
+        internalAssetId: assetId,
+        internalNodeId: node.id,
+        internalPinId: port.id,
+        fieldPath: '',
+      });
+    }
+  }
+  const counts = {
+    input: candidates.filter((candidate) => candidate.direction === 'input').length,
+    output: candidates.filter((candidate) => candidate.direction === 'output').length,
+  };
+  const indexes = { input: 0, output: 0 };
+  return candidates.map((candidate) => {
+    const index = indexes[candidate.direction]++;
+    return {
+      ...candidate,
+      publicPinId: counts[candidate.direction] === 1
+        ? candidate.direction
+        : `${candidate.direction}_${index}`,
+    };
+  });
 }
 
 function isExecHandle(

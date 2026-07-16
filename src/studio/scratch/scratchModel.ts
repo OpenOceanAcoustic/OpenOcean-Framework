@@ -96,6 +96,7 @@ export function enrichNodeData(
   runtimeStates: NodeRuntimeStateMap,
   onFieldValueChange: (nodeId: string, pinId: string, field: PortFieldView, value: unknown) => void,
   onDelete: (nodeId: string) => void,
+  onOpenComposite?: (nodeId: string) => void,
 ): Node {
   const runtimeStatus = runtimeStates[node.id] ?? 'idle';
   const className = [typeof node.className === 'string' ? node.className : '', `runtime-node-${runtimeStatus}`]
@@ -106,7 +107,7 @@ export function enrichNodeData(
     return {
       ...node,
       className,
-      data: { ...data, disabled, deleteDisabled: disabled, runtimeStatus, payload, connectedHandles: [...connectedHandles], onFieldValueChange, onDelete } as unknown as Record<string, unknown>,
+      data: { ...data, disabled, deleteDisabled: disabled, runtimeStatus, payload, connectedHandles: [...connectedHandles], onFieldValueChange, onDelete, onOpenComposite } as unknown as Record<string, unknown>,
     };
   }
   if (node.type === 'valueControlNode') {
