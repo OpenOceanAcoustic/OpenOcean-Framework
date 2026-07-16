@@ -21,6 +21,10 @@ from openocean_service.models.projects import (
     TransactionResponse,
     UpdateBlueprintAssetRequest,
     UpdateBlueprintLanguageRequest,
+    BuildCompositeRequest,
+    CompositeBuildResponse,
+    CompositeDerivationResponse,
+    DeriveCompositeRequest,
 )
 from openocean_service.models.graphs import NodeTemplatesResponse
 from openocean_service.services.dependencies import engine_service
@@ -42,6 +46,36 @@ def open_project(request: OpenProjectRequest, service: EngineService = Depends(e
 @router.get("/projects/{project_id}", response_model=ProjectResponse)
 def project_status(project_id: str, service: EngineService = Depends(engine_service)) -> dict:
     return service.project_command({"command": "project_status", "project_id": project_id})
+
+
+@router.post(
+    "/projects/{project_id}/composites/derive",
+    response_model=CompositeDerivationResponse,
+    summary="Derive an immutable composite package into a project working copy",
+)
+def derive_composite(
+    project_id: str,
+    request: DeriveCompositeRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.project_command({"command": "derive_composite_to_project",
+                                    "project_id": project_id,
+                                    **request.model_dump()})
+
+
+@router.post(
+    "/projects/{project_id}/composites/build",
+    response_model=CompositeBuildResponse,
+    summary="Build a project-derived composite through the Official Builder",
+)
+def build_composite(
+    project_id: str,
+    request: BuildCompositeRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.project_command({"command": "build_composite_package",
+                                    "project_id": project_id,
+                                    **request.model_dump()})
 
 
 @router.delete("/projects/{project_id}")

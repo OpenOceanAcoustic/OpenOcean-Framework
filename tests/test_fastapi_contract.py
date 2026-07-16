@@ -30,7 +30,7 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     assert "pause" in body["run_controls"]
     assert body["error_envelope"]["status"]["field_path"]
     assert "GET /runs/{run_id}/events" in body["event_polling"]
-    assert body["app_control_contract_version"] == "pbe1-application-control-v2"
+    assert body["app_control_contract_version"] == "pbe1-application-control-v3"
     command_names = {item["name"] for item in body["app_host_commands"]}
     assert "create_session" in command_names
     assert "create_value_control_for_socket" in command_names
@@ -42,6 +42,11 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     assert "events_since" in command_names
     assert "create_project" in command_names
     assert "apply_blueprint_transaction" in command_names
+    assert "inspect_composite_package" in command_names
+    assert "resolve_package_dependency_graph" in command_names
+    assert "derive_composite_to_project" in command_names
+    assert "build_composite_package" in command_names
+    assert "validate_composite_package" in command_names
     create_session = next(item for item in body["app_host_commands"] if item["name"] == "create_session")
     assert create_session["required_fields"] == ["session_id"]
     assert create_session["category"] == "session"
@@ -87,7 +92,12 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "/ops/health",
         "/plugins/install",
         "/plugins/{plugin_id}/{plugin_version}/inspect",
+        "/plugins/{plugin_id}/{plugin_version}/composite",
+        "/plugins/{plugin_id}/{plugin_version}/composite/dependencies",
+        "/plugins/composites/validate",
         "/projects",
+        "/projects/{project_id}/composites/derive",
+        "/projects/{project_id}/composites/build",
         "/projects/{project_id}/assets",
         "/projects/{project_id}/assets/{asset_id}",
         "/projects/{project_id}/assets/{asset_id}/restore",
@@ -121,9 +131,58 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
         "CreateBlueprintAssetRequest",
         "UpdateBlueprintAssetRequest",
         "UpdateBlueprintLanguageRequest",
+        "CompositeInspectionResponse",
+        "CompositeDependencyGraphResponse",
+        "DeriveCompositeRequest",
+        "CompositeDerivationResponse",
+        "BuildCompositeRequest",
+        "CompositeBuildResponse",
+        "ValidateCompositeRequest",
+        "CompositeValidationResponse",
     ]:
         assert schema_name in schemas
     assert spec["info"]["version"] == CONTRACT_VERSION
+
+
+def test_composite_routes_forward_to_cpp_contract(client: TestClient, tmp_path: Path) -> None:
+    missing = client.get("/plugins/missing.composite/1.0.0/composite")
+    assert missing.status_code == 404
+    assert missing.json()["status"]["code"] in {"FileNotFound", "MissingDependency"}
+
+    dependencies = client.get(
+        "/plugins/missing.composite/1.0.0/composite/dependencies"
+    )
+    assert dependencies.status_code == 404
+
+    validation = client.post(
+        "/plugins/composites/validate",
+        json={"package_path": str(tmp_path / "missing.apkg"), "profile": "static"},
+    )
+    assert validation.status_code == 404
+
+    created = client.post(
+        "/projects", json={"project_root": "projects/composite", "name": "composite"}
+    )
+    assert created.status_code == 200, created.text
+    project_id = created.json()["project"]["project_id"]
+    derive = client.post(
+        f"/projects/{project_id}/composites/derive",
+        json={"plugin_id": "missing.composite", "plugin_version": "1.0.0"},
+    )
+    assert derive.status_code == 404
+
+    build = client.post(
+        f"/projects/{project_id}/composites/build",
+        json={
+            "source_plugin_id": "missing.composite",
+            "source_plugin_version": "1.0.0",
+            "plugin_id": "derived.composite",
+            "plugin_version": "1.1.0",
+            "display_name": "Derived",
+            "output_path": "derived.apkg",
+        },
+    )
+    assert build.status_code == 404
 
 
 def test_validation_errors_use_contract_envelope(client: TestClient) -> None:
