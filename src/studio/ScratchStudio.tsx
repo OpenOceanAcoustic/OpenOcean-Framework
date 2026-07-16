@@ -928,6 +928,7 @@ export function ScratchStudio() {
         appendLog(`execution linked ${connection.sourceHandle} -> ${connection.targetHandle}`);
       } catch (error) {
         appendError(error);
+        await reloadCurrentDocument();
       }
       return;
     }
@@ -966,6 +967,7 @@ export function ScratchStudio() {
           appendError(recommendationError);
         }
       }
+      await reloadCurrentDocument();
     }
   }
 
@@ -980,6 +982,7 @@ export function ScratchStudio() {
       appendLog(`compatible fields linked ${sourceNodeId} -> ${selectedNodeId} (${result.affected_binding_count ?? 0})`);
     } catch (error) {
       appendError(error);
+      await reloadCurrentDocument();
     }
   }
 
@@ -1273,6 +1276,7 @@ export function ScratchStudio() {
             onNodeDragStop={(node) => void persistNodePosition(node)}
             onConnect={(connection) => void connectFields(connection)}
             onEdgesDelete={(deletedEdges) => void deleteConnections(deletedEdges)}
+            edgeDeletionDisabled={graphEditDisabled}
             onTemplateDrop={(templateId, position) => createTemplateNodeMutation.mutate({ templateId, ...position })}
           />
           {compositeView ? <CompositePackagePanel

@@ -27,9 +27,9 @@ test('Studio 用 Branch 控制真实 OOB 计算与 SHD 写入的执行和跳过'
   await expect(output(page).getByText('execution model hybrid_token', { exact: false })).toBeVisible();
 
   await dragTemplate(page, 'Entry', 'Flow.Entry', { x: 0.03, y: 0.03 });
-  await dragTemplate(page, 'Branch', 'Flow.Branch', { x: 0.22, y: 0.03 });
+  await dragTemplate(page, 'Branch', 'Flow.Branch', { x: 0.34, y: 0.03 });
   await dragTemplate(page, 'Return', 'Flow.Return', { x: 0.78, y: 0.03 });
-  await dragTemplate(page, 'Return', 'Flow.Return-2', { x: 0.78, y: 0.16 });
+  await dragTemplate(page, 'Return', 'Flow.Return-2', { x: 0.78, y: 0.22 });
 
   const branch = page.getByTestId('rf__node-Flow.Branch');
 
@@ -39,8 +39,8 @@ test('Studio 用 Branch 控制真实 OOB 计算与 SHD 写入的执行和跳过'
   await condition.check();
   await expectDocumentField(page, sessionId, 'Flow.Branch', 'value', true);
 
-  await dragTemplate(page, 'OOB 计算', 'OOB.Run', { x: 0.03, y: 0.28 });
-  await dragTemplate(page, 'OOB SHD 写入器', 'OOB.ShdWriter', { x: 0.68, y: 0.28 });
+  await dragTemplate(page, 'OOB 计算', 'OOB.Run', { x: 0.01, y: 0.30 });
+  await dragTemplate(page, 'OOB SHD 写入器', 'OOB.ShdWriter', { x: 0.50, y: 0.30 });
   const oob = page.getByTestId('rf__node-OOB.Run');
   const writer = page.getByTestId('rf__node-OOB.ShdWriter');
 
@@ -60,13 +60,14 @@ test('Studio 用 Branch 控制真实 OOB 计算与 SHD 写入的执行和跳过'
   await page.getByRole('button', { name: '连接兼容字段' }).click();
   await expect(page.locator('.react-flow__edge')).toHaveCount(8);
 
-  await connectExecViaApi(page, sessionId, 'Flow.Entry', 'out', 'Flow.Branch', 'in');
-  await connectExecViaApi(page, sessionId, 'Flow.Branch', 'then', 'OOB.Run', 'in');
-  await connectExecViaApi(page, sessionId, 'OOB.Run', 'out', 'OOB.ShdWriter', 'in');
-  await connectExecViaApi(page, sessionId, 'OOB.ShdWriter', 'out', 'Flow.Return', 'in');
-  await connectExecViaApi(page, sessionId, 'Flow.Branch', 'else', 'Flow.Return-2', 'in');
-  await page.getByRole('button', { name: '刷新蓝图' }).click();
-  await expect(page.locator('.react-flow__edge')).toHaveCount(13);
+  await connectAndExpectEdgeCount(page,
+    socket(page.getByTestId('rf__node-Flow.Entry'), 'out'), socket(branch, 'in'), 9);
+  await connectAndExpectEdgeCount(page, socket(branch, 'then'), socket(oob, 'in'), 10);
+  await connectAndExpectEdgeCount(page, socket(oob, 'out'), socket(writer, 'in'), 11);
+  await connectAndExpectEdgeCount(page,
+    socket(writer, 'out'), socket(page.getByTestId('rf__node-Flow.Return'), 'in'), 12);
+  await connectAndExpectEdgeCount(page,
+    socket(branch, 'else'), socket(page.getByTestId('rf__node-Flow.Return-2'), 'in'), 13);
 
   await validateAndRun(page);
   const trueRun = await waitForTerminalRun(page, sessionId);
@@ -167,28 +168,6 @@ async function installArchive(page: Page, archive: string, identity: string) {
   await expect(output(page).getByText(`installed ${identity}`, { exact: false })).toBeVisible();
 }
 
-async function connectExecViaApi(
-  page: Page,
-  sessionId: string,
-  sourceNodeId: string,
-  sourcePinId: string,
-  targetNodeId: string,
-  targetPinId: string,
-) {
-  const response = await page.request.post(
-    `/api/sessions/${encodeURIComponent(sessionId)}/graph/exec-connections`,
-    {
-      data: {
-        source_node_id: sourceNodeId,
-        source_pin_id: sourcePinId,
-        target_node_id: targetNodeId,
-        target_pin_id: targetPinId,
-      },
-    },
-  );
-  expect(response.ok(), await response.text()).toBeTruthy();
-}
-
 async function dragTemplate(page: Page, name: string, nodeId: string, position: { x: number; y: number }) {
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const source = page.getByRole('button', { name: new RegExp(`^${escapedName}(?:\\s|$)`) }).first();
@@ -261,6 +240,16 @@ async function connect(page: Page, source: Locator, target: Locator) {
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
   await page.mouse.up();
+}
+
+async function connectAndExpectEdgeCount(
+  page: Page,
+  source: Locator,
+  target: Locator,
+  count: number,
+) {
+  await connect(page, source, target);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(count);
 }
 
 async function validateAndRun(page: Page) {

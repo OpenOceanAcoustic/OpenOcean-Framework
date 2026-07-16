@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import {
   Background,
   BackgroundVariant,
@@ -23,6 +25,7 @@ export function BlueprintCanvas({
   onNodeDragStop,
   onConnect,
   onEdgesDelete,
+  edgeDeletionDisabled = false,
   onTemplateDrop,
 }: {
   nodes: Node[];
@@ -35,8 +38,13 @@ export function BlueprintCanvas({
   onNodeDragStop?: (node: Node) => void;
   onConnect: (connection: Connection) => void;
   onEdgesDelete?: (edges: Edge[]) => void;
+  edgeDeletionDisabled?: boolean;
   onTemplateDrop?: (templateId: string, position: { x: number; y: number }) => void;
 }) {
+  const [edgeMenu, setEdgeMenu] = useState<{
+    edge: Edge;
+    position: { x: number; y: number };
+  } | null>(null);
   return (
     <section className="canvas-region" aria-label="蓝图画布">
       <ReactFlow
@@ -50,6 +58,12 @@ export function BlueprintCanvas({
         onNodeDragStop={(_, node) => onNodeDragStop?.(node)}
         onConnect={onConnect}
         onEdgesDelete={onEdgesDelete}
+        onEdgeContextMenu={(event, edge) => {
+          event.preventDefault();
+          setEdgeMenu({ edge, position: { x: event.clientX, y: event.clientY } });
+        }}
+        onPaneClick={() => setEdgeMenu(null)}
+        onMoveStart={() => setEdgeMenu(null)}
         deleteKeyCode={['Backspace', 'Delete']}
         onDragOver={(event) => {
           if (event.dataTransfer.types.includes('application/openocean-node-template')) {
@@ -72,6 +86,30 @@ export function BlueprintCanvas({
         <MiniMap pannable zoomable className="studio-minimap" />
         <Controls position="bottom-left" />
       </ReactFlow>
+      {edgeMenu ? <EdgeContextMenu
+        edge={edgeMenu.edge}
+        position={edgeMenu.position}
+        disabled={edgeDeletionDisabled}
+        onDelete={(edge) => onEdgesDelete?.([edge])}
+        onDismiss={() => setEdgeMenu(null)}
+      /> : null}
     </section>
   );
+}
+
+export function EdgeContextMenu({ edge, position, disabled, onDelete, onDismiss }: {
+  edge: Edge;
+  position: { x: number; y: number };
+  disabled: boolean;
+  onDelete: (edge: Edge) => void;
+  onDismiss: () => void;
+}) {
+  return <div className="edge-context-menu" role="menu"
+    style={{ left: position.x, top: position.y }}>
+    <button type="button" role="menuitem" disabled={disabled} aria-label="删除连接"
+      title="删除连接" onClick={() => { onDelete(edge); onDismiss(); }}>
+      <Trash2 size={14} aria-hidden="true" />
+      <span>删除连接</span>
+    </button>
+  </div>;
 }
