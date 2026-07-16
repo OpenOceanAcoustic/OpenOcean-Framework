@@ -149,10 +149,11 @@ class FileBackedStateStore:
 
     def get_session(self, session_id: str) -> SessionRecord:
         session_id = _safe_id(session_id, field="session_id")
-        path = self._session_path(session_id)
-        if not path.exists():
-            raise KeyError("session not found")
-        return SessionRecord.from_json(self._read_json(path))
+        with self._lock:
+            path = self._session_path(session_id)
+            if not path.exists():
+                raise KeyError("session not found")
+            return SessionRecord.from_json(self._read_json(path))
 
     def save_session(self, record: SessionRecord) -> SessionRecord:
         record.session_id = _safe_id(record.session_id, field="session_id")
@@ -189,10 +190,11 @@ class FileBackedStateStore:
 
     def get_run(self, run_id: str) -> RunRecord:
         run_id = _safe_id(run_id, field="run_id")
-        path = self._run_path(run_id)
-        if not path.exists():
-            raise KeyError("run not found")
-        return RunRecord.from_json(self._read_json(path))
+        with self._lock:
+            path = self._run_path(run_id)
+            if not path.exists():
+                raise KeyError("run not found")
+            return RunRecord.from_json(self._read_json(path))
 
     def list_runs(self, lifecycle: str | None = None) -> list[RunRecord]:
         with self._lock:
