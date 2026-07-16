@@ -1726,25 +1726,35 @@ struct OpenOceanEngine::Impl {
             plan.language.root_asset_id = plan.graph_id;
         }
         for (const auto& prepared : composites) {
-            auto callable = plugin::compile_composite_callable(
+            auto composite_program = plugin::compile_composite_program(
                 prepared.package, type_registry, compile_options);
-            if (callable.is_error()) return callable.status();
-            const auto duplicate = std::find_if(
-                plan.language.callables.begin(), plan.language.callables.end(),
-                [&](const compiler::CompiledCallable& existing) {
-                    return existing.asset_id == callable.value().asset_id;
-                });
-            if (duplicate != plan.language.callables.end()) {
-                if (duplicate->asset_digest != callable.value().asset_digest ||
-                    duplicate->public_bindings != callable.value().public_bindings) {
-                    return app_status(
-                        ErrorCode::kPluginVersionMismatch,
-                        "composite callable asset id resolves to conflicting package facts",
-                        "language.callables",
-                        "Use unique immutable AssetIds or install matching package versions.");
+            if (composite_program.is_error()) return composite_program.status();
+            for (const auto& callable : composite_program.value().callables) {
+                const auto duplicate = std::find_if(
+                    plan.language.callables.begin(), plan.language.callables.end(),
+                    [&](const compiler::CompiledCallable& existing) {
+                        return existing.asset_id == callable.asset_id;
+                    });
+                if (duplicate != plan.language.callables.end()) {
+                    if (duplicate->asset_digest != callable.asset_digest ||
+                        duplicate->public_bindings != callable.public_bindings) {
+                        return app_status(
+                            ErrorCode::kPluginVersionMismatch,
+                            "composite callable AssetId resolves to conflicting package facts",
+                            "language.callables",
+                            "Use unique immutable AssetIds or install matching package versions.");
+                    }
+                } else {
+                    plan.language.callables.push_back(callable);
                 }
-            } else {
-                plan.language.callables.push_back(std::move(callable).value());
+            }
+            for (const auto& binding : composite_program.value().interface_bindings) {
+                const auto duplicate = std::find(
+                    plan.language.interface_bindings.begin(),
+                    plan.language.interface_bindings.end(), binding);
+                if (duplicate == plan.language.interface_bindings.end()) {
+                    plan.language.interface_bindings.push_back(binding);
+                }
             }
 
             const auto& spec = *prepared.package.package_spec.execution.composite;
@@ -2128,13 +2138,21 @@ struct OpenOceanEngine::Impl {
                                     } else {
                                         compiler::BlueprintProgramCompiler program_compiler(
                                             catalog_value.types);
+                                        auto compile_root = std::move(root_asset).value();
+                                        compile_root.document = *request.blueprint_document;
+                                        std::set<std::string> external_call_targets;
+                                        for (const auto& prepared : composites) {
+                                            external_call_targets.insert(
+                                                prepared.package.root_asset.asset_id.value());
+                                        }
                                         auto program = program_compiler.compile(
-                                            root_asset.value(),
+                                            compile_root,
                                             project_handle->workspace.store().registry(),
                                             [&](const project::AssetId& asset_id) {
                                                 return project_handle->workspace.load_working_asset(
                                                     asset_id);
-                                            }, request.compile_options);
+                                            }, request.compile_options,
+                                            external_call_targets);
                                         if (!program.ok()) {
                                             result.diagnostics.insert(
                                                 result.diagnostics.end(),
@@ -3282,11 +3300,18 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
         auto root = project_handle->workspace.load_working_asset(binding->asset_id);
         if (!root.ok()) return invalid_runner_result(root.status().message(), "asset_id");
         compiler::BlueprintProgramCompiler program_compiler(catalog_value.types);
+        auto compile_root = std::move(root).value();
+        compile_root.document = *request.blueprint_document;
+        std::set<std::string> external_call_targets;
+        for (const auto& prepared : composites) {
+            external_call_targets.insert(
+                prepared.package.root_asset.asset_id.value());
+        }
         auto program = program_compiler.compile(
-            root.value(), project_handle->workspace.store().registry(),
+            compile_root, project_handle->workspace.store().registry(),
             [&](const project::AssetId& asset_id) {
                 return project_handle->workspace.load_working_asset(asset_id);
-            }, request.compile_options);
+            }, request.compile_options, external_call_targets);
         if (!program.ok()) {
             api::RunnerResult failed;
             failed.stage = api::RunnerStage::kCompile;

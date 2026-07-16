@@ -552,31 +552,57 @@ Result<ResolvedCompositePackage> resolve_composite_package(
             "Resolve process and CLI packages through their dedicated runtime paths."));
     }
     const auto& composite = *package_spec.value().execution.composite;
-    const auto* asset_file = package_file(package.value(), composite.root_asset_path);
-    if (asset_file == nullptr ||
-        asset_file->kind != GeneratedFileKind::kBlueprintAsset) {
+    auto asset_specs = composite.assets;
+    if (asset_specs.empty()) {
+        asset_specs.push_back(CompositeAssetSpec{
+            composite.root_asset_path, composite.root_asset_id, {},
+            composite.content_digest, composite.execution_digest});
+    }
+    std::vector<project::BlueprintAsset> assets;
+    assets.reserve(asset_specs.size());
+    std::optional<project::BlueprintAsset> root_asset;
+    for (std::size_t index = 0; index < asset_specs.size(); ++index) {
+        const auto& declared = asset_specs[index];
+        const auto* asset_file = package_file(package.value(), declared.asset_path);
+        if (asset_file == nullptr ||
+            asset_file->kind != GeneratedFileKind::kBlueprintAsset) {
+            return Result<ResolvedCompositePackage>::Error(resolver_status(
+                ErrorCode::kFieldMissing,
+                "declared composite Blueprint asset is missing from the installed package",
+                "execution.composite.assets[" + std::to_string(index) + "]",
+                "Rebuild the package with every declared Blueprint asset."));
+        }
+        auto parsed = project::BlueprintAsset::from_json(asset_file->content);
+        if (parsed.is_error()) {
+            return Result<ResolvedCompositePackage>::Error(parsed.status());
+        }
+        auto execution_digest = parsed.value().document.compute_execution_digest();
+        if (execution_digest.is_error()) {
+            return Result<ResolvedCompositePackage>::Error(execution_digest.status());
+        }
+        const auto expected_type = declared.asset_type.empty()
+            ? parsed.value().asset_type : declared.asset_type;
+        if (parsed.value().asset_id.value() != declared.asset_id ||
+            parsed.value().asset_type != expected_type ||
+            parsed.value().document.content_digest != declared.content_digest ||
+            execution_digest.value() != declared.execution_digest) {
+            return Result<ResolvedCompositePackage>::Error(resolver_status(
+                ErrorCode::kCacheCorrupt,
+                "composite Blueprint asset facts do not match PackageSpec",
+                "execution.composite.assets[" + std::to_string(index) + "]",
+                "Reject the package and rebuild it from the current asset revision."));
+        }
+        if (parsed.value().asset_id.value() == composite.root_asset_id) {
+            root_asset = parsed.value();
+        }
+        assets.push_back(std::move(parsed).value());
+    }
+    if (!root_asset.has_value()) {
         return Result<ResolvedCompositePackage>::Error(resolver_status(
             ErrorCode::kFieldMissing,
-            "composite root Blueprint asset is missing from the installed package",
-            "execution.composite.root_asset_path",
-            "Rebuild the package from the canonical Blueprint asset."));
-    }
-    auto root_asset = project::BlueprintAsset::from_json(asset_file->content);
-    if (root_asset.is_error()) {
-        return Result<ResolvedCompositePackage>::Error(root_asset.status());
-    }
-    auto execution_digest = root_asset.value().document.compute_execution_digest();
-    if (execution_digest.is_error()) {
-        return Result<ResolvedCompositePackage>::Error(execution_digest.status());
-    }
-    if (root_asset.value().asset_id.value() != composite.root_asset_id ||
-        root_asset.value().document.content_digest != composite.content_digest ||
-        execution_digest.value() != composite.execution_digest) {
-        return Result<ResolvedCompositePackage>::Error(resolver_status(
-            ErrorCode::kCacheCorrupt,
-            "composite root asset facts do not match PackageSpec",
-            "execution.composite",
-            "Reject the package and rebuild it from the current asset revision."));
+            "composite root Blueprint asset is absent from the asset closure",
+            "execution.composite.root_asset_id",
+            "Declare the exact root asset in execution.composite.assets."));
     }
 
     const auto* lock_file = package_file(package.value(), "dependencies.lock.json");
@@ -640,37 +666,48 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     resolved.entry = std::move(entry).value();
     resolved.package = std::move(package).value();
     resolved.package_spec = std::move(package_spec).value();
-    resolved.root_asset = std::move(root_asset).value();
+    resolved.root_asset = std::move(*root_asset);
+    resolved.assets = std::move(assets);
     resolved.dependencies = std::move(dependencies);
     return Result<ResolvedCompositePackage>::Ok(std::move(resolved));
 }
 
-Result<compiler::CompiledCallable> compile_composite_callable(
+Result<compiler::LanguageProgram> compile_composite_program(
     const ResolvedCompositePackage& resolved,
     types::TypeRegistry type_registry,
     const compiler::CompileOptions& options) {
     if (resolved.package_spec.execution.kind !=
             PackageExecutionKind::kBlueprintProgram ||
         !resolved.package_spec.execution.composite.has_value()) {
-        return Result<compiler::CompiledCallable>::Error(resolver_status(
+        return Result<compiler::LanguageProgram>::Error(resolver_status(
             ErrorCode::kInvalidArgument,
             "resolved package is not a composite blueprint program",
             "execution.kind", "Resolve a PackageSpec v2 blueprint_program package."));
     }
     project::AssetRegistry registry;
-    project::AssetRegistryEntry registry_entry;
-    registry_entry.asset_id = resolved.root_asset.asset_id;
-    registry_entry.relative_path =
-        resolved.package_spec.execution.composite->root_asset_path;
-    registry_entry.asset_type = resolved.root_asset.asset_type;
-    registry_entry.document_digest = resolved.root_asset.document.content_digest;
-    registry_entry.revision = resolved.root_asset.document.revision;
-    for (const auto& dependency : resolved.root_asset.dependencies) {
-        registry_entry.dependencies.push_back(dependency.asset_id);
-    }
-    auto inserted = registry.insert(std::move(registry_entry));
-    if (!inserted.ok()) {
-        return Result<compiler::CompiledCallable>::Error(std::move(inserted));
+    std::map<project::AssetId, project::BlueprintAsset> packaged_assets;
+    const auto& composite = *resolved.package_spec.execution.composite;
+    const auto& declared_assets = composite.assets;
+    for (const auto& asset : resolved.assets) {
+        const auto declared = std::find_if(
+            declared_assets.begin(), declared_assets.end(), [&](const auto& value) {
+                return value.asset_id == asset.asset_id.value();
+            });
+        project::AssetRegistryEntry registry_entry;
+        registry_entry.asset_id = asset.asset_id;
+        registry_entry.relative_path = declared == declared_assets.end()
+            ? composite.root_asset_path : declared->asset_path;
+        registry_entry.asset_type = asset.asset_type;
+        registry_entry.document_digest = asset.document.content_digest;
+        registry_entry.revision = asset.document.revision;
+        for (const auto& dependency : asset.dependencies) {
+            registry_entry.dependencies.push_back(dependency.asset_id);
+        }
+        auto inserted = registry.insert(std::move(registry_entry));
+        if (!inserted.ok()) {
+            return Result<compiler::LanguageProgram>::Error(std::move(inserted));
+        }
+        packaged_assets.emplace(asset.asset_id, asset);
     }
 
     auto effective_options = options;
@@ -690,7 +727,7 @@ Result<compiler::CompiledCallable> compile_composite_callable(
     for (const auto& dependency : resolved.dependencies) {
         auto dependency_package = inspect_apkg_package(dependency.install_root);
         if (dependency_package.is_error()) {
-            return Result<compiler::CompiledCallable>::Error(
+            return Result<compiler::LanguageProgram>::Error(
                 dependency_package.status());
         }
         auto dependency_spec = package_spec_from_package(dependency_package.value());
@@ -701,12 +738,12 @@ Result<compiler::CompiledCallable> compile_composite_callable(
     }
 
     compiler::BlueprintProgramCompiler compiler(std::move(type_registry));
-    const auto root_id = resolved.root_asset.asset_id;
     auto compiled = compiler.compile(
         resolved.root_asset, registry,
         [&](const project::AssetId& asset_id) -> Result<project::BlueprintAsset> {
-            if (asset_id == root_id) {
-                return Result<project::BlueprintAsset>::Ok(resolved.root_asset);
+            const auto found = packaged_assets.find(asset_id);
+            if (found != packaged_assets.end()) {
+                return Result<project::BlueprintAsset>::Ok(found->second);
             }
             return Result<project::BlueprintAsset>::Error(resolver_status(
                 ErrorCode::kPluginNotFound,
@@ -719,7 +756,7 @@ Result<compiler::CompiledCallable> compile_composite_callable(
         const auto message = compiled.diagnostics.empty()
             ? std::string("composite Blueprint compilation failed")
             : compiled.diagnostics.front().message;
-        return Result<compiler::CompiledCallable>::Error(resolver_status(
+        return Result<compiler::LanguageProgram>::Error(resolver_status(
             ErrorCode::kSchemaViolation, message, "blueprint_program",
             "Fix the composite Blueprint before packaging it."));
     }
@@ -735,11 +772,10 @@ Result<compiler::CompiledCallable> compile_composite_callable(
     callable.execution_model = compiled.plan->execution_model;
     callable.control_flow = compiled.plan->control_flow;
 
-    const auto& composite = *resolved.package_spec.execution.composite;
     callable.max_call_depth = composite.max_call_depth;
     for (const auto& binding : composite.public_bindings) {
         if (binding.internal_asset_id != callable.asset_id) {
-            return Result<compiler::CompiledCallable>::Error(resolver_status(
+            return Result<compiler::LanguageProgram>::Error(resolver_status(
                 ErrorCode::kMissingDependency,
                 "public binding targets an asset not packaged with the composite",
                 binding.public_pin_id,
@@ -751,7 +787,7 @@ Result<compiler::CompiledCallable> compile_composite_callable(
                 return item.node_id == binding.internal_node_id;
             });
         if (node == callable.nodes.end()) {
-            return Result<compiler::CompiledCallable>::Error(resolver_status(
+            return Result<compiler::LanguageProgram>::Error(resolver_status(
                 ErrorCode::kFieldMissing,
                 "public binding targets a missing internal node",
                 binding.public_pin_id,
@@ -777,7 +813,7 @@ Result<compiler::CompiledCallable> compile_composite_callable(
             (expected_kind == blueprint::PinKind::kData &&
              (pin->schema_id != binding.schema_id ||
               pin->type_id != binding.type_id))) {
-            return Result<compiler::CompiledCallable>::Error(resolver_status(
+            return Result<compiler::LanguageProgram>::Error(resolver_status(
                 ErrorCode::kTypeMismatch,
                 "public binding does not match the internal pin contract",
                 binding.public_pin_id,
@@ -796,7 +832,36 @@ Result<compiler::CompiledCallable> compile_composite_callable(
             .field_path = binding.field_path,
         });
     }
-    return Result<compiler::CompiledCallable>::Ok(std::move(callable));
+    auto program = std::move(compiled.plan->language);
+    program.callables.push_back(std::move(callable));
+    std::sort(program.callables.begin(), program.callables.end(),
+              [](const auto& lhs, const auto& rhs) {
+                  return lhs.asset_id < rhs.asset_id;
+              });
+    return Result<compiler::LanguageProgram>::Ok(std::move(program));
+}
+
+Result<compiler::CompiledCallable> compile_composite_callable(
+    const ResolvedCompositePackage& resolved,
+    types::TypeRegistry type_registry,
+    const compiler::CompileOptions& options) {
+    auto program = compile_composite_program(resolved, std::move(type_registry), options);
+    if (program.is_error()) {
+        return Result<compiler::CompiledCallable>::Error(program.status());
+    }
+    const auto found = std::find_if(
+        program.value().callables.begin(), program.value().callables.end(),
+        [&](const compiler::CompiledCallable& callable) {
+            return callable.asset_id == resolved.root_asset.asset_id.value();
+        });
+    if (found == program.value().callables.end()) {
+        return Result<compiler::CompiledCallable>::Error(resolver_status(
+            ErrorCode::kCacheCorrupt,
+            "compiled composite program is missing its root callable",
+            "language.callables",
+            "Reject the package and rebuild its Blueprint asset closure."));
+    }
+    return Result<compiler::CompiledCallable>::Ok(*found);
 }
 
 Result<ResolvedCommandRuntime> resolve_command_runtime(

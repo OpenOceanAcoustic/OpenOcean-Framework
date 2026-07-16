@@ -337,6 +337,7 @@ TEST_CASE("RuntimeResolver: installed composite package resolves immutable bluep
         .content_digest = asset.document.content_digest,
         .execution_digest = execution_digest.value(),
         .max_call_depth = 64,
+        .assets = {},
         .public_bindings = {
             {.public_pin_id = "input",
              .direction = CompositePortDirection::kInput,
@@ -404,4 +405,102 @@ TEST_CASE("RuntimeResolver: installed composite package resolves immutable bluep
                                    {{"input", payload}}, context);
     REQUIRE(invoked.ok());
     REQUIRE(invoked.value().outputs.at("output") == payload);
+}
+
+TEST_CASE("RuntimeResolver: composite package compiles its complete Blueprint asset closure",
+          "[unit][plugin][runtime_resolver][composite][language]") {
+    TempRoot temp;
+    const auto make_asset = [](std::string_view asset_id, std::string_view name) {
+        project::BlueprintAsset value;
+        value.asset_id = project::AssetId::parse(asset_id).value();
+        value.asset_type = "function_blueprint";
+        value.display_name = std::string(name);
+        value.language.callable.kind = blueprint::CallableKind::kProcedure;
+        value.language.callable.signature_id = std::string(name);
+        blueprint::Graph graph;
+        graph.id = std::string(name);
+        for (const auto [node_id, kind] : {
+                 std::pair{"entry", blueprint::LanguageNodeKind::kEntry},
+                 std::pair{"return", blueprint::LanguageNodeKind::kReturn}}) {
+            blueprint::Node node;
+            node.id = node_id;
+            node.manifest_node_id = "Builtin.Language";
+            node.language.kind = kind;
+            REQUIRE(graph.add_node(std::move(node)));
+        }
+        auto document = blueprint::BlueprintDocument::from_graph(std::move(graph));
+        REQUIRE(document.ok());
+        value.document = std::move(document).value();
+        return value;
+    };
+
+    auto root = make_asset("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "root");
+    auto helper = make_asset("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "helper");
+    blueprint::Node call;
+    call.id = "call.helper";
+    call.manifest_node_id = "Builtin.Language";
+    call.language.kind = blueprint::LanguageNodeKind::kCall;
+    call.language.target_asset_id = helper.asset_id.value();
+    REQUIRE(root.document.graph.add_node(std::move(call)));
+    root.dependencies.push_back(
+        {helper.asset_id, std::string("function_blueprint"), std::nullopt});
+    REQUIRE(root.document.refresh_content_digest().ok());
+
+    write_text(temp.path / "assets" / "root.oobp.json", root.to_json());
+    write_text(temp.path / "assets" / "helper.oobp.json", helper.to_json());
+    auto root_execution = root.document.compute_execution_digest();
+    auto helper_execution = helper.document.compute_execution_digest();
+    REQUIRE(root_execution.ok());
+    REQUIRE(helper_execution.ok());
+
+    PluginPackageSpec spec;
+    spec.format = std::string(kPluginPackageSpecV2Format);
+    spec.plugin = build_arithmetic_example_plugin_package();
+    spec.plugin.spec.plugin_id = "openocean.composite.asset-closure";
+    spec.plugin.spec.name = "Asset Closure Composite";
+    spec.nodes.push_back(PackageNodeContract{
+        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
+        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
+    spec.execution.composite = CompositeProgramSpec{
+        .root_asset_path = "assets/root.oobp.json",
+        .root_asset_id = root.asset_id.value(),
+        .content_digest = root.document.content_digest,
+        .execution_digest = root_execution.value(),
+        .max_call_depth = 64,
+        .assets = {
+            {"assets/root.oobp.json", root.asset_id.value(), root.asset_type,
+             root.document.content_digest, root_execution.value()},
+            {"assets/helper.oobp.json", helper.asset_id.value(), helper.asset_type,
+             helper.document.content_digest, helper_execution.value()},
+        },
+        .public_bindings = {},
+        .dependencies = {},
+    };
+
+    CompositeApkgBuildOptions build_options;
+    build_options.authoring_root = temp.path;
+    auto archive = build_composite_apkg_archive(
+        spec, temp.path / "asset-closure.apkg", build_options);
+    INFO((archive.is_error() ? archive.status().message() : std::string{}));
+    REQUIRE(archive.ok());
+    PluginInstallOptions install_options;
+    install_options.plugin_store_root = temp.path / "plugin_store";
+    REQUIRE(install_apkg_package(archive.value().package_root, install_options).ok());
+
+    RuntimeResolveOptions resolve_options;
+    resolve_options.plugin_store_root = install_options.plugin_store_root;
+    resolve_options.plugin_id = spec.plugin.spec.plugin_id;
+    resolve_options.plugin_version = spec.plugin.spec.version;
+    auto resolved = resolve_composite_package(resolve_options);
+    INFO((resolved.is_error() ? resolved.status().message() : std::string{}));
+    REQUIRE(resolved.ok());
+    REQUIRE(resolved.value().assets.size() == 2);
+    auto program = compile_composite_program(
+        resolved.value(), {}, relaxed_runtime_compile_options("asset-closure"));
+    INFO((program.is_error() ? program.status().message() : std::string{}));
+    REQUIRE(program.ok());
+    REQUIRE(program.value().callables.size() == 2);
+    REQUIRE(program.value().call_sites.size() == 1);
+    CHECK(program.value().call_sites.front().target_asset_id == helper.asset_id.value());
 }

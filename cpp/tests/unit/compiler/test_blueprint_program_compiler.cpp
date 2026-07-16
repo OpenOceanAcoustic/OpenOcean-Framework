@@ -114,6 +114,36 @@ TEST_CASE("program compiler rejects direct recursion before runtime",
     CHECK_FALSE(result.ok());
 }
 
+TEST_CASE("program compiler preserves explicitly external composite call targets",
+          "[language][compiler][composite]") {
+    auto root = asset("12121212-1212-4212-8212-121212121212",
+                      "workflow_blueprint");
+    const std::string external_asset =
+        "34343434-3434-4434-8434-343434343434";
+    add_language_node(root, "call.composite", blueprint::LanguageNodeKind::kCall,
+                      external_asset);
+    std::map<project::AssetId, project::BlueprintAsset> assets{
+        {root.asset_id, root}};
+    const auto registry = registry_for(assets);
+    compiler::BlueprintProgramCompiler compiler;
+    const auto result = compiler.compile(
+        root, registry,
+        [&](const project::AssetId&) {
+            return Result<project::BlueprintAsset>::Error(
+                ErrorCode::kPluginNotFound, "external target must not use project resolver");
+        },
+        permissive_options(), {external_asset});
+    REQUIRE(result.ok());
+    REQUIRE(result.plan.has_value());
+    REQUIRE(result.plan->language.call_sites.size() == 1);
+    CHECK(result.plan->language.call_sites.front().target_asset_id == external_asset);
+    const auto node = std::find_if(
+        result.plan->nodes.begin(), result.plan->nodes.end(),
+        [](const auto& item) { return item.node_id == "call.composite"; });
+    REQUIRE(node != result.plan->nodes.end());
+    CHECK(node->language.target_asset_id == external_asset);
+}
+
 TEST_CASE("program compiler statically binds interfaces and rejects signature drift",
           "[language][compiler][interface]") {
     auto root=asset("55555555-5555-4555-8555-555555555555","workflow_blueprint");

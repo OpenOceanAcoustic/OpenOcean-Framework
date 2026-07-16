@@ -1084,6 +1084,22 @@ TEST_CASE("package spec v2 preserves composite blueprint contracts",
         .content_digest = std::string(64, 'a'),
         .execution_digest = std::string(64, 'b'),
         .max_call_depth = 64,
+        .assets = {
+            CompositeAssetSpec{
+                .asset_path = "assets/pipeline.oobp.json",
+                .asset_id = "11111111-1111-4111-8111-111111111111",
+                .asset_type = "workflow_blueprint",
+                .content_digest = std::string(64, 'a'),
+                .execution_digest = std::string(64, 'b'),
+            },
+            CompositeAssetSpec{
+                .asset_path = "assets/helper.oobp.json",
+                .asset_id = "22222222-2222-4222-8222-222222222222",
+                .asset_type = "function_blueprint",
+                .content_digest = std::string(64, 'e'),
+                .execution_digest = std::string(64, 'f'),
+            },
+        },
         .public_bindings = {
             CompositePublicPortBinding{
                 .public_pin_id = "input",
@@ -1123,12 +1139,16 @@ TEST_CASE("package spec v2 preserves composite blueprint contracts",
     const auto json = plugin_package_spec_to_json(spec);
     REQUIRE(json.at("format") == kPluginPackageSpecV2Format);
     REQUIRE(json.at("execution").at("kind") == "blueprint_program");
+    REQUIRE(json.at("execution").at("composite").at("assets").size() == 2);
     REQUIRE(json.at("execution").at("composite").at("dependencies").size() == 1);
 
     auto parsed = plugin_package_spec_from_json(json.dump());
     REQUIRE(parsed.ok());
     REQUIRE(parsed.value().execution.kind == PackageExecutionKind::kBlueprintProgram);
     REQUIRE(parsed.value().execution.composite.has_value());
+    REQUIRE(parsed.value().execution.composite->assets.size() == 2);
+    REQUIRE(parsed.value().execution.composite->assets.at(1).asset_type ==
+            "function_blueprint");
     REQUIRE(parsed.value().execution.composite->public_bindings.size() == 2);
     REQUIRE(parsed.value().execution.composite->dependencies.front().version == "2.1.0");
     REQUIRE(plugin_package_spec_to_json(parsed.value()).dump() == json.dump());
@@ -1149,6 +1169,7 @@ TEST_CASE("package spec v2 rejects unsafe or ambiguous composite contracts",
         .content_digest = "bad",
         .execution_digest = "bad",
         .max_call_depth = 0,
+        .assets = {},
         .public_bindings = {},
         .dependencies = {},
     };
@@ -1210,6 +1231,7 @@ TEST_CASE("composite APKG bundles exact dependencies and installs into an empty 
         .content_digest = asset.document.content_digest,
         .execution_digest = execution_digest.value(),
         .max_call_depth = 64,
+        .assets = {},
         .public_bindings = {},
         .dependencies = {
             PluginDependencySpec{

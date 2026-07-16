@@ -221,6 +221,7 @@ void install_identity_composite_package(app::OpenOceanEngine& engine,
         .content_digest = asset.document.content_digest,
         .execution_digest = execution_digest.value(),
         .max_call_depth = 8,
+        .assets = {},
         .public_bindings = {
             {.public_pin_id = "input",
              .direction = plugin::CompositePortDirection::kInput,
@@ -302,6 +303,68 @@ TEST_CASE("OpenOceanEngine runs an installed composite Blueprint package through
     CHECK(snapshot.value().attributes.at(
               "language.composite." + mutation.value().created_node_id +
               ".package_digest").size() > 32U);
+}
+
+TEST_CASE("OpenOceanEngine compiles composite calls from project-bound Blueprint assets",
+          "[unit][app][project][plugin][composite]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    install_identity_composite_package(engine, temp);
+    REQUIRE(engine.create_session("composite.authoring").ok());
+    auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto templ = std::find_if(templates.value().begin(), templates.value().end(),
+        [](const auto& item) {
+            return item.plugin_id == "openocean.test.composite.identity";
+        });
+    REQUIRE(templ != templates.value().end());
+    app::CreateNodeFromTemplateRequest create;
+    create.session_id = "composite.authoring";
+    create.template_id = templ->node_template_id;
+    auto mutation = engine.create_node_from_template(create);
+    REQUIRE(mutation.ok());
+    for (const auto& [field, value] :
+         std::vector<std::pair<std::string, std::string>>{{"lhs", "8"}, {"rhs", "5"}}) {
+        app::UpdateNodeFieldValueRequest update;
+        update.session_id = create.session_id;
+        update.node_id = mutation.value().created_node_id;
+        update.pin_id = "input";
+        update.field_path = field;
+        update.value_json = value;
+        REQUIRE(engine.update_node_field_value(update).ok());
+    }
+    auto document = blueprint::BlueprintDocument::from_json(
+        engine.export_blueprint_document_json(create.session_id).value());
+    REQUIRE(document.ok());
+
+    const auto project_summary =
+        engine.create_project(temp.path / "project", "composite-project").value();
+    project::BlueprintAsset asset;
+    asset.asset_id = project::AssetId::parse(
+        "56565656-5656-4656-8656-565656565656").value();
+    asset.asset_type = "workflow_blueprint";
+    asset.display_name = "Composite Project Workflow";
+    asset.document = std::move(document).value();
+    REQUIRE(engine.create_blueprint_asset(
+        project_summary.project_id, asset,
+        "Assets/Blueprints/composite.oobp.json", "test", 0).ok());
+
+    REQUIRE(engine.create_session("composite.project").ok());
+    REQUIRE(engine.bind_session_to_asset(
+        "composite.project", project_summary.project_id, asset.asset_id).ok());
+    auto validated = engine.validate_graph("composite.project");
+    INFO((validated.diagnostics.empty() ? std::string{} :
+          validated.diagnostics.front().message));
+    REQUIRE(validated.ok());
+    REQUIRE(validated.plan.has_value());
+    REQUIRE(validated.plan->language.composite_call_sites.size() == 1);
+
+    app::RunOptions run;
+    run.run_id = "composite-project-run";
+    run.snapshot_path = temp.path / "composite-project.snapshot.json";
+    auto result = engine.run_blocking("composite.project", run);
+    REQUIRE(result.ok());
+    REQUIRE(result.value().ok());
 }
 
 TEST_CASE("OpenOceanEngine manages sessions and graph patches",

@@ -1577,14 +1577,34 @@ namespace {
                                 json.value("interface_hash", "")};
 }
 
+[[nodiscard]] OrderedJson composite_asset_json(const CompositeAssetSpec& asset) {
+    return OrderedJson{{"asset_path", asset.asset_path},
+                       {"asset_id", asset.asset_id},
+                       {"asset_type", asset.asset_type},
+                       {"content_digest", asset.content_digest},
+                       {"execution_digest", asset.execution_digest}};
+}
+
+[[nodiscard]] CompositeAssetSpec composite_asset_from_json(const OrderedJson& json) {
+    return CompositeAssetSpec{json.value("asset_path", ""),
+                              json.value("asset_id", ""),
+                              json.value("asset_type", ""),
+                              json.value("content_digest", ""),
+                              json.value("execution_digest", "")};
+}
+
 [[nodiscard]] OrderedJson composite_program_json(const CompositeProgramSpec& composite) {
     OrderedJson json{{"root_asset_path", composite.root_asset_path},
                      {"root_asset_id", composite.root_asset_id},
                      {"content_digest", composite.content_digest},
                      {"execution_digest", composite.execution_digest},
                      {"max_call_depth", composite.max_call_depth},
+                     {"assets", OrderedJson::array()},
                      {"public_bindings", OrderedJson::array()},
                      {"dependencies", OrderedJson::array()}};
+    for (const auto& asset : composite.assets) {
+        json["assets"].push_back(composite_asset_json(asset));
+    }
     for (const auto& binding : composite.public_bindings) {
         json["public_bindings"].push_back(composite_binding_json(binding));
     }
@@ -1602,6 +1622,9 @@ namespace {
     composite.content_digest = json.value("content_digest", "");
     composite.execution_digest = json.value("execution_digest", "");
     composite.max_call_depth = json.value("max_call_depth", std::uint32_t{64});
+    for (const auto& item : json.value("assets", OrderedJson::array())) {
+        composite.assets.push_back(composite_asset_from_json(item));
+    }
     for (const auto& item : json.value("public_bindings", OrderedJson::array())) {
         composite.public_bindings.push_back(composite_binding_from_json(item));
     }
@@ -1827,6 +1850,49 @@ contracts::ContractValidationResult validate_plugin_package_spec(
                 add_error(result, "package_spec.composite_call_depth",
                           "composite max_call_depth must be between 1 and 64",
                           "execution.composite.max_call_depth");
+            }
+
+            std::set<std::string> asset_paths;
+            std::set<std::string> asset_ids;
+            bool root_declared = composite.assets.empty();
+            for (std::size_t index = 0; index < composite.assets.size(); ++index) {
+                const auto& asset = composite.assets[index];
+                const auto path = "execution.composite.assets[" +
+                                  std::to_string(index) + "]";
+                const std::filesystem::path package_path(asset.asset_path);
+                if (unsafe_relative_path(package_path) ||
+                    !asset.asset_path.ends_with(".oobp.json")) {
+                    add_error(result, "package_spec.composite_asset_path",
+                              "composite asset must use a safe .oobp.json package path",
+                              path + ".asset_path");
+                }
+                if (asset.asset_id.empty() || contains_nul(asset.asset_id) ||
+                    (asset.asset_type != "workflow_blueprint" &&
+                     asset.asset_type != "function_blueprint" &&
+                     asset.asset_type != "blueprint_interface")) {
+                    add_error(result, "package_spec.composite_asset",
+                              "composite asset identity or type is invalid", path);
+                }
+                if (!valid_digest(asset.content_digest) ||
+                    !valid_digest(asset.execution_digest)) {
+                    add_error(result, "package_spec.composite_asset_digest",
+                              "composite asset digests must be canonical hashes", path);
+                }
+                if (!asset_paths.insert(asset.asset_path).second ||
+                    !asset_ids.insert(asset.asset_id).second) {
+                    add_error(result, "package_spec.composite_asset_duplicate",
+                              "composite asset path and AssetId must be unique", path);
+                }
+                if (asset.asset_id == composite.root_asset_id) {
+                    root_declared = asset.asset_path == composite.root_asset_path &&
+                        asset.content_digest == composite.content_digest &&
+                        asset.execution_digest == composite.execution_digest;
+                }
+            }
+            if (!root_declared) {
+                add_error(result, "package_spec.composite_root_asset",
+                          "composite asset list must contain the exact root asset facts",
+                          "execution.composite.assets");
             }
 
             std::set<std::pair<CompositePortDirection, std::string>> public_pins;
@@ -3057,41 +3123,56 @@ Result<ApkgPackage> build_composite_apkg_archive(
             "authoring_root", "Pass an existing local authoring directory."));
     }
     const auto& composite = *spec.execution.composite;
-    const auto asset_path =
-        std::filesystem::weakly_canonical(authoring_root / composite.root_asset_path, ec);
-    if (ec || !std::filesystem::is_regular_file(asset_path, ec) || ec ||
-        !path_is_within(asset_path, authoring_root)) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "composite root asset is missing or escapes the authoring root",
-            "execution.composite.root_asset_path",
-            "Package an existing .oobp.json below the authoring root."));
-    }
-    auto asset_text = read_text_file(asset_path, "execution.composite.root_asset_path");
-    if (asset_text.is_error()) return Result<ApkgPackage>::Error(asset_text.status());
-    auto asset = project::BlueprintAsset::from_json(asset_text.value());
-    if (asset.is_error()) return Result<ApkgPackage>::Error(asset.status());
-    auto execution_digest = asset.value().document.compute_execution_digest();
-    if (execution_digest.is_error()) {
-        return Result<ApkgPackage>::Error(execution_digest.status());
-    }
-    if (asset.value().asset_id.value() != composite.root_asset_id ||
-        asset.value().document.content_digest != composite.content_digest ||
-        execution_digest.value() != composite.execution_digest) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kCacheCorrupt,
-            "composite root asset identity or digest does not match PackageSpec",
-            "execution.composite",
-            "Refresh the composite PackageSpec from the current blueprint asset."));
-    }
-
     ApkgBuildOptions build_options;
     build_options.include_samples = false;
-    build_options.additional_files.push_back(GeneratedFile{
-        GeneratedFileKind::kBlueprintAsset,
-        composite.root_asset_path,
-        asset_text.value(),
-    });
+    auto asset_specs = composite.assets;
+    if (asset_specs.empty()) {
+        asset_specs.push_back(CompositeAssetSpec{
+            composite.root_asset_path, composite.root_asset_id, {},
+            composite.content_digest, composite.execution_digest});
+    }
+    for (std::size_t index = 0; index < asset_specs.size(); ++index) {
+        const auto& declared = asset_specs[index];
+        const auto field_path = "execution.composite.assets[" +
+                                std::to_string(index) + "]";
+        const auto asset_path = std::filesystem::weakly_canonical(
+            authoring_root / declared.asset_path, ec);
+        if (ec || !std::filesystem::is_regular_file(asset_path, ec) || ec ||
+            !path_is_within(asset_path, authoring_root)) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kInvalidArgument,
+                "composite Blueprint asset is missing or escapes the authoring root",
+                field_path + ".asset_path",
+                "Package every declared .oobp.json below the authoring root."));
+        }
+        auto asset_text = read_text_file(asset_path, field_path + ".asset_path");
+        if (asset_text.is_error()) {
+            return Result<ApkgPackage>::Error(asset_text.status());
+        }
+        auto asset = project::BlueprintAsset::from_json(asset_text.value());
+        if (asset.is_error()) return Result<ApkgPackage>::Error(asset.status());
+        auto execution_digest = asset.value().document.compute_execution_digest();
+        if (execution_digest.is_error()) {
+            return Result<ApkgPackage>::Error(execution_digest.status());
+        }
+        const auto expected_type = declared.asset_type.empty()
+            ? asset.value().asset_type : declared.asset_type;
+        if (asset.value().asset_id.value() != declared.asset_id ||
+            asset.value().asset_type != expected_type ||
+            asset.value().document.content_digest != declared.content_digest ||
+            execution_digest.value() != declared.execution_digest) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kCacheCorrupt,
+                "composite Blueprint asset facts do not match PackageSpec",
+                field_path,
+                "Refresh the composite PackageSpec from the current Blueprint assets."));
+        }
+        build_options.additional_files.push_back(GeneratedFile{
+            GeneratedFileKind::kBlueprintAsset,
+            declared.asset_path,
+            asset_text.value(),
+        });
+    }
 
     OrderedJson dependency_lock{
         {"format", "openocean.plugin_dependency_lock.v1"},

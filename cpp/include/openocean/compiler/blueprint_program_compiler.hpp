@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <utility>
 
 namespace openocean::compiler {
@@ -27,7 +28,8 @@ public:
         const project::BlueprintAsset& root,
         const project::AssetRegistry& registry,
         const ProjectAssetResolver& resolver,
-        const CompileOptions& options = {}) const;
+        const CompileOptions& options = {},
+        const std::set<std::string>& external_call_targets = {}) const;
 private:
     GraphCompiler graph_compiler_;
 };

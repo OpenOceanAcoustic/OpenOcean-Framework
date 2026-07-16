@@ -198,12 +198,23 @@ struct PluginDependencySpec {
     [[nodiscard]] bool operator==(const PluginDependencySpec&) const = default;
 };
 
+struct CompositeAssetSpec {
+    std::string asset_path;
+    std::string asset_id;
+    std::string asset_type;
+    std::string content_digest;
+    std::string execution_digest;
+
+    [[nodiscard]] bool operator==(const CompositeAssetSpec&) const = default;
+};
+
 struct CompositeProgramSpec {
     std::string root_asset_path;
     std::string root_asset_id;
     std::string content_digest;
     std::string execution_digest;
     std::uint32_t max_call_depth = 64;
+    std::vector<CompositeAssetSpec> assets;
     std::vector<CompositePublicPortBinding> public_bindings;
     std::vector<PluginDependencySpec> dependencies;
 

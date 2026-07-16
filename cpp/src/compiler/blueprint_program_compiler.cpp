@@ -36,7 +36,8 @@ bool ProgramCompileResult::ok() const noexcept { return plan.has_value() && !has
 
 ProgramCompileResult BlueprintProgramCompiler::compile(
     const project::BlueprintAsset& root, const project::AssetRegistry& registry,
-    const ProjectAssetResolver& resolver, const CompileOptions& options) const {
+    const ProjectAssetResolver& resolver, const CompileOptions& options,
+    const std::set<std::string>& external_call_targets) const {
     ProgramCompileResult result;
     if (!resolver) {
         add_error(result, "OO-LANGUAGE-RESOLVER-001", "Project asset resolver is missing");
@@ -128,6 +129,19 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                           "Blueprint function recursion is forbidden", node.id);
                 visiting.erase(owner_id);
                 return false;
+            }
+            if (node.language.kind == blueprint::LanguageNodeKind::kCall &&
+                external_call_targets.contains(target)) {
+                plan.language.call_sites.push_back({node.id, target, {}, {}});
+                if (owner.asset_id == root.asset_id) {
+                    const auto root_node = std::find_if(
+                        plan.nodes.begin(), plan.nodes.end(),
+                        [&](const auto& item) { return item.node_id == node.id; });
+                    if (root_node != plan.nodes.end()) {
+                        root_node->language.target_asset_id = target;
+                    }
+                }
+                continue;
             }
             const auto* entry = registry.find(parsed.value());
             if (entry == nullptr || entry->deleted) {

@@ -55,6 +55,7 @@ struct ResolvedCompositePackage {
     ApkgPackage package;
     PluginPackageSpec package_spec;
     project::BlueprintAsset root_asset;
+    std::vector<project::BlueprintAsset> assets;
     std::vector<PluginStoreEntry> dependencies;
 };
 
@@ -69,6 +70,11 @@ struct ResolvedCompositePackage {
     const RuntimeResolveOptions& options);
 
 [[nodiscard]] Result<compiler::CompiledCallable> compile_composite_callable(
+    const ResolvedCompositePackage& resolved,
+    types::TypeRegistry type_registry = {},
+    const compiler::CompileOptions& options = {});
+
+[[nodiscard]] Result<compiler::LanguageProgram> compile_composite_program(
     const ResolvedCompositePackage& resolved,
     types::TypeRegistry type_registry = {},
     const compiler::CompileOptions& options = {});
