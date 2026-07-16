@@ -26,6 +26,7 @@ Graph one_node_graph() {
         .type_id = "core.number",
         .adapter_id = {},
         .dataset_mapping_id = {},
+        .exec = {},
     });
     REQUIRE(graph.add_node(std::move(node)));
     return graph;

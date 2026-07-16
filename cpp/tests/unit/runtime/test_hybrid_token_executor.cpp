@@ -5,6 +5,7 @@
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/provenance/run_snapshot_comparator.hpp"
 #include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/hybrid_checkpoint.hpp"
 #include "openocean/runtime/run_context.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -64,6 +65,24 @@ CompiledControlSuccessor successor(std::string edge,
                                    std::string target_pin = "in") {
     return {std::move(edge), std::move(source), std::move(source_pin),
             std::move(target), std::move(target_pin)};
+}
+
+CompiledOutcomeRoute outcome_route(std::string source,
+                                   std::string source_pin,
+                                   ExecOutcomeClass outcome_class,
+                                   OutcomeRouteKind route_kind,
+                                   std::string edge = {},
+                                   std::string target = {}) {
+    CompiledOutcomeRoute route;
+    route.source_node_id = std::move(source);
+    route.source_pin_id = source_pin;
+    route.outcome_id = std::move(source_pin);
+    route.outcome_class = outcome_class;
+    route.route_kind = route_kind;
+    route.successor_edge_id = std::move(edge);
+    route.target_node_id = std::move(target);
+    route.target_pin_id = route.target_node_id.empty() ? std::string{} : "in";
+    return route;
 }
 
 ExecutionPlan hybrid_plan() {
@@ -416,6 +435,9 @@ TEST_CASE("HybridTokenExecutor routes a node failure only through an explicit fa
         successor("action-recovery", "action", "failed", "recovery"),
         successor("recovery-return", "recovery", "out", "return"),
     };
+    plan.control_flow.outcome_routes.push_back(outcome_route(
+        "action", "failed", ExecOutcomeClass::kFailure,
+        OutcomeRouteKind::kExplicitSuccessor, "action-recovery", "recovery"));
 
     NodeExecutorRegistry registry;
     REQUIRE(registry.register_executor("Test.FailingAction",
@@ -423,14 +445,94 @@ TEST_CASE("HybridTokenExecutor routes a node failure only through an explicit fa
     std::size_t recovered = 0;
     REQUIRE(registry.register_executor("Test.Recovery",
         [&](const PlanNode&, RunContext&) { ++recovered; }));
+    const auto snapshot_path = std::filesystem::temp_directory_path() /
+                               "openocean-hybrid-recovered-snapshot.json";
+    std::error_code ec;
+    std::filesystem::remove(snapshot_path, ec);
     RunContext context("hybrid-failed-outlet", "workflow");
+    context.set_run_snapshot_path(snapshot_path);
     HybridTokenExecutor executor(&registry, nullptr);
 
     const auto result = executor.execute(plan, context);
-    REQUIRE(result.all_succeeded);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE(result.completed_with_recovery);
     CHECK(result.failed == 0);
+    CHECK(result.handled_failures == 1);
     CHECK(recovered == 1);
     CHECK(context.node_provenance_attributes("action").at("control.failure.handled") == "true");
+    provenance::ProvenanceWriter writer;
+    const auto snapshot = writer.read_json(snapshot_path);
+    REQUIRE(snapshot.ok());
+    CHECK(snapshot.value().metadata.outcome ==
+          provenance::RunOutcome::kCompletedWithRecovery);
+    const auto failed = std::find_if(
+        snapshot.value().nodes.begin(), snapshot.value().nodes.end(),
+        [](const auto& record) { return record.node_id == "action"; });
+    REQUIRE(failed != snapshot.value().nodes.end());
+    CHECK(failed->failed);
+    CHECK(failed->failure_handled);
+    CHECK(failed->attributes.at("control.outcome.route") == "explicit_successor");
+    std::filesystem::remove(snapshot_path, ec);
+}
+
+TEST_CASE("HybridTokenExecutor routes an unconnected failure to Graph Failed",
+          "[runtime][hybrid][failure][terminal]") {
+    auto plan = hybrid_plan();
+    plan.version = 5;
+    auto entry = flow_node("entry", ControlNodeKind::kEntry);
+    entry.outputs.push_back(exec_pin("out"));
+    auto action = action_node("action", "Test.FailingAction");
+    action.outputs.push_back(exec_pin("failed"));
+    auto unreachable = action_node("unreachable", "Test.Unreachable");
+    plan.nodes = {entry, action, unreachable};
+    plan.topological_order = {"entry", "action", "unreachable"};
+    plan.control_flow.entry_node_id = "entry";
+    plan.control_flow.successors = {
+        successor("entry-action", "entry", "out", "action"),
+    };
+    plan.control_flow.outcome_routes.push_back(outcome_route(
+        "action", "failed", ExecOutcomeClass::kFailure,
+        OutcomeRouteKind::kGraphFailed));
+
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("Test.FailingAction",
+        [](const PlanNode&, RunContext&) { throw std::runtime_error("expected failure"); }));
+    std::size_t unreachable_calls = 0;
+    REQUIRE(registry.register_executor("Test.Unreachable",
+        [&](const PlanNode&, RunContext&) { ++unreachable_calls; }));
+    RunContext context("hybrid-graph-failed", "workflow");
+    HybridTokenExecutor executor(&registry, nullptr);
+
+    const auto result = executor.execute(plan, context);
+    REQUIRE_FALSE(result.all_succeeded);
+    REQUIRE_FALSE(result.completed_with_recovery);
+    CHECK(result.failed == 1);
+    CHECK(result.handled_failures == 0);
+    CHECK(unreachable_calls == 0);
+    CHECK(context.node_provenance_attributes("action").at("control.failure.route") ==
+          "graph_failed");
+}
+
+TEST_CASE("Hybrid checkpoint preserves handled failures across resume",
+          "[runtime][hybrid][checkpoint][failure]") {
+    HybridExecutionCheckpoint checkpoint;
+    checkpoint.context_schema_version = 1;
+    checkpoint.source_run_id = "source-run";
+    checkpoint.plan_id = "plan";
+    checkpoint.plan_digest = std::string(64, 'a');
+    checkpoint.blueprint_digest = std::string(64, 'b');
+    checkpoint.version_lock_digest = std::string(64, 'c');
+    checkpoint.next_sequence = 3;
+    checkpoint.next_activation_sequence = 4;
+    checkpoint.handled_failure_nodes = {"writer", "compute", "writer"};
+
+    const auto encoded = serialize_hybrid_checkpoint(checkpoint);
+    REQUIRE(encoded.ok());
+    const auto decoded = parse_hybrid_checkpoint(encoded.value());
+    REQUIRE(decoded.ok());
+    CHECK(decoded.value().version == kHybridCheckpointVersion);
+    CHECK(decoded.value().handled_failure_nodes ==
+          std::vector<std::string>{"compute", "writer"});
 }
 
 TEST_CASE("Runner executes a typed Blueprint callable from a hybrid action",

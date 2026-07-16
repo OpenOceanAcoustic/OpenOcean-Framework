@@ -20,8 +20,11 @@ struct ExecutionEvent {
         kTaskSkippedByCache,
         kTaskSkippedByResume,
         kTaskSkippedByControl,
+        kControlOutcomeRouted,
+        kGraphTerminalEntered,
         kRunStarted,
         kRunCompleted,
+        kRunFailed,
         kRunCancelled,
         kRunPaused,
     };
@@ -40,6 +43,12 @@ struct ExecutionEvent {
     std::string dataset_mapping_id;
     std::string node_name;
     std::string message;
+    std::string outcome_id;
+    std::string outcome_class;
+    std::string route_kind;
+    std::string target_node_id;
+    std::string target_pin_id;
+    bool failure_handled = false;
     std::chrono::system_clock::time_point timestamp{};
 };
 

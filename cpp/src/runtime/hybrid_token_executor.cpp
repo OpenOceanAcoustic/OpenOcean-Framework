@@ -38,6 +38,9 @@ provenance::RunOutcome snapshot_outcome(const ExecutionResult& result) noexcept 
     if (result.failed > 0) return provenance::RunOutcome::kFailed;
     if (result.cancelled > 0) return provenance::RunOutcome::kCancelled;
     if (result.paused > 0) return provenance::RunOutcome::kPaused;
+    if (result.completed_with_recovery) {
+        return provenance::RunOutcome::kCompletedWithRecovery;
+    }
     if (result.all_succeeded) return provenance::RunOutcome::kSucceeded;
     return provenance::RunOutcome::kUnknown;
 }
@@ -121,8 +124,16 @@ public:
             std::to_string(plan_.control_flow.successors.size());
         snapshot.attributes["control.loop_count"] =
             std::to_string(plan_.control_flow.loops.size());
+        snapshot.attributes["control.outcome_route_count"] =
+            std::to_string(plan_.control_flow.outcome_routes.size());
+        snapshot.attributes["control.policy.version"] =
+            std::to_string(plan_.control_policy.version);
+        snapshot.attributes["control.policy.unhandled_failure"] =
+            std::string(blueprint::to_string(plan_.control_policy.unhandled_failure));
         snapshot.attributes["control.skipped_count"] =
             std::to_string(result.skipped_by_control);
+        snapshot.attributes["control.handled_failure_count"] =
+            std::to_string(result.handled_failures);
         if (!plan_.language.empty()) {
             snapshot.attributes["language.root_asset_id"] = plan_.language.root_asset_id;
             snapshot.attributes["language.program_digest"] = plan_.language.digest;
@@ -242,7 +253,8 @@ public:
             if (record.skipped_by_control) {
                 record.attributes["lifecycle.state"] = "skipped_by_control";
             } else if (record.failed) {
-                record.attributes["lifecycle.state"] = "failed";
+                record.attributes["lifecycle.state"] = record.failure_handled
+                    ? "failed_recovered" : "failed";
             } else if (record.cancelled) {
                 record.attributes["lifecycle.state"] = "cancelled";
             } else if (record.completed) {
@@ -296,6 +308,19 @@ std::vector<const compiler::CompiledControlSuccessor*> successors_for(
                std::tie(rhs->source_pin_id, rhs->edge_id, rhs->target_node_id);
     });
     return values;
+}
+
+const compiler::CompiledOutcomeRoute* outcome_route_for(
+    const compiler::ExecutionPlan& plan,
+    std::string_view node_id,
+    std::string_view source_pin) noexcept {
+    const auto it = std::find_if(
+        plan.control_flow.outcome_routes.begin(),
+        plan.control_flow.outcome_routes.end(),
+        [&](const compiler::CompiledOutcomeRoute& route) {
+            return route.source_node_id == node_id && route.source_pin_id == source_pin;
+        });
+    return it == plan.control_flow.outcome_routes.end() ? nullptr : &*it;
 }
 
 Status runtime_error(const compiler::PlanNode* node, std::string message) noexcept {
@@ -427,8 +452,16 @@ public:
         if (paused_run_) {
             emit_run_event(ExecutionEvent::Type::kRunPaused, context_.pause_reason());
         } else {
-            emit_run_event(cancelled_run_ ? ExecutionEvent::Type::kRunCancelled
-                                          : ExecutionEvent::Type::kRunCompleted);
+            if (cancelled_run_) {
+                emit_run_event(ExecutionEvent::Type::kRunCancelled);
+            } else if (fatal_error_) {
+                emit_run_event(ExecutionEvent::Type::kRunFailed);
+            } else {
+                emit_run_event(ExecutionEvent::Type::kRunCompleted,
+                               result_.completed_with_recovery
+                                   ? "completed_with_recovery"
+                                   : std::string{});
+            }
         }
         return result_;
     }
@@ -502,11 +535,22 @@ private:
         const auto status = activation_engine_.execute(
             plan_, *node, context_, token.context, token.activation_id);
         if (!status.ok()) {
+            const auto* route = outcome_route_for(plan_, node->node_id, "failed");
             const auto failed_successors = successors_for(plan_, node->node_id, "failed");
-            if (!failed_successors.empty()) {
+            const bool explicit_recovery =
+                route != nullptr
+                    ? route->route_kind == compiler::OutcomeRouteKind::kExplicitSuccessor
+                    : !failed_successors.empty();
+            if (explicit_recovery) {
+                succeeded_nodes_.erase(node->node_id);
+                resumed_nodes_.erase(node->node_id);
+                handled_failed_nodes_.insert(node->node_id);
+                emit_node_event(ExecutionEvent::Type::kTaskFailed, *node, status.message());
                 context_.merge_node_provenance_attributes(node->node_id, {
                     {"control.failure.handled", "true"},
                     {"control.failure.code", std::string(to_string(status.code()))},
+                    {"control.failure.outcome", "failed"},
+                    {"control.failure.route", "explicit_successor"},
                 });
                 context_.diagnostic_sink().emit(diagnostics::Diagnostic::from_status(
                     Status::Error(status.code(),
@@ -517,10 +561,18 @@ private:
                                   {},
                                   "Inspect the original worker diagnostics and the failed branch"),
                     context_.run_id()));
+                emit_outcome_event(*node, route, true);
                 enqueue_successors(*node, token.context, std::nullopt, "failed");
-                mark_succeeded(*node);
                 return;
             }
+            context_.merge_node_provenance_attributes(node->node_id, {
+                {"control.failure.handled", "false"},
+                {"control.failure.code", std::string(to_string(status.code()))},
+                {"control.failure.outcome", "failed"},
+                {"control.failure.route", "graph_failed"},
+            });
+            emit_outcome_event(*node, route, false);
+            emit_graph_terminal_event(*node, status.message());
             fail(node, status);
             return;
         }
@@ -793,6 +845,22 @@ private:
             emit_node_event(ExecutionEvent::Type::kTaskSkippedByResume, *node,
                             checkpoint_id);
         }
+        for (const auto& node_id : checkpoint.handled_failure_nodes) {
+            const auto* node = find_node(plan_, node_id);
+            if (node == nullptr) {
+                return runtime_error(nullptr,
+                    "Hybrid checkpoint references an unknown handled-failure node");
+            }
+            handled_failed_nodes_.insert(node_id);
+            context_.merge_node_provenance_attributes(node_id, {
+                {"control.failure.handled", "true"},
+                {"control.failure.route", "explicit_successor"},
+                {"resume.skipped", "true"},
+            });
+            emit_node_event(ExecutionEvent::Type::kTaskFailed, *node,
+                            "restored handled failure from checkpoint");
+            emit_outcome_event(*node, outcome_route_for(plan_, node_id, "failed"), true);
+        }
         return Status::Ok();
     }
 
@@ -838,6 +906,8 @@ private:
         checkpoint.succeeded_nodes.assign(resumed_nodes_.begin(), resumed_nodes_.end());
         checkpoint.succeeded_nodes.insert(checkpoint.succeeded_nodes.end(),
                                           succeeded_nodes_.begin(), succeeded_nodes_.end());
+        checkpoint.handled_failure_nodes.assign(handled_failed_nodes_.begin(),
+                                                handled_failed_nodes_.end());
         checkpoint_ = std::move(checkpoint);
         paused_run_ = true;
         const auto checkpoint_id = context_.run_id() + ".hybrid.pause";
@@ -1119,6 +1189,7 @@ private:
         result_.total_tasks = plan_.nodes.size();
         result_.succeeded = succeeded_nodes_.size();
         result_.failed = failed_nodes_.size();
+        result_.handled_failures = handled_failed_nodes_.size();
         result_.skipped_by_cache = cache_hit_nodes_.size();
         result_.skipped_by_resume = resumed_nodes_.size();
         result_.skipped_by_control = 0;
@@ -1128,7 +1199,8 @@ private:
             if (succeeded_nodes_.find(node.node_id) != succeeded_nodes_.end() ||
                 cache_hit_nodes_.find(node.node_id) != cache_hit_nodes_.end() ||
                 resumed_nodes_.find(node.node_id) != resumed_nodes_.end() ||
-                failed_nodes_.find(node.node_id) != failed_nodes_.end()) {
+                failed_nodes_.find(node.node_id) != failed_nodes_.end() ||
+                handled_failed_nodes_.find(node.node_id) != handled_failed_nodes_.end()) {
                 continue;
             }
             if (paused_run_) {
@@ -1144,11 +1216,68 @@ private:
             }
         }
         if (paused_run_ && result_.paused == 0) result_.paused = 1;
+        result_.completed_with_recovery =
+            result_.failed == 0 && result_.cancelled == 0 && result_.paused == 0 &&
+            result_.handled_failures > 0 &&
+            result_.succeeded + result_.handled_failures + result_.skipped_by_cache +
+                    result_.skipped_by_resume + result_.skipped_by_control ==
+                result_.total_tasks;
         result_.all_succeeded = result_.failed == 0 && result_.cancelled == 0 &&
                                 result_.paused == 0 &&
+                                result_.handled_failures == 0 &&
                                 result_.succeeded + result_.skipped_by_cache +
                                     result_.skipped_by_resume + result_.skipped_by_control ==
                                     result_.total_tasks;
+    }
+
+    void emit_outcome_event(const compiler::PlanNode& node,
+                            const compiler::CompiledOutcomeRoute* route,
+                            bool handled) {
+        ExecutionEvent event;
+        event.type = ExecutionEvent::Type::kControlOutcomeRouted;
+        event.run_id = context_.run_id();
+        event.graph_id = plan_.graph_id;
+        event.plan_id = plan_.id;
+        event.node_id = node.node_id;
+        event.manifest_node_id = node.manifest_node_id;
+        event.plugin_id = node.plugin_id;
+        event.node_name = node.manifest_node_id;
+        event.outcome_id = route == nullptr ? "failed" : route->outcome_id;
+        event.outcome_class = route == nullptr
+            ? "failure"
+            : std::string(blueprint::to_string(route->outcome_class));
+        event.route_kind = route == nullptr
+            ? (handled ? "explicit_successor" : "graph_failed")
+            : std::string(compiler::to_string(route->route_kind));
+        if (route != nullptr) {
+            event.target_node_id = route->target_node_id;
+            event.target_pin_id = route->target_pin_id;
+        }
+        event.failure_handled = handled;
+        event.message = handled
+            ? "failure outcome routed to explicit recovery successor"
+            : "unhandled failure outcome routed to Graph Failed";
+        event.timestamp = std::chrono::system_clock::now();
+        context_.emit_event(event);
+    }
+
+    void emit_graph_terminal_event(const compiler::PlanNode& node,
+                                   std::string message) {
+        ExecutionEvent event;
+        event.type = ExecutionEvent::Type::kGraphTerminalEntered;
+        event.run_id = context_.run_id();
+        event.graph_id = plan_.graph_id;
+        event.plan_id = plan_.id;
+        event.node_id = node.node_id;
+        event.manifest_node_id = node.manifest_node_id;
+        event.plugin_id = node.plugin_id;
+        event.node_name = node.manifest_node_id;
+        event.outcome_id = "failed";
+        event.outcome_class = "failure";
+        event.route_kind = "graph_failed";
+        event.message = std::move(message);
+        event.timestamp = std::chrono::system_clock::now();
+        context_.emit_event(event);
     }
 
     void emit_node_event(ExecutionEvent::Type type,
@@ -1194,6 +1323,7 @@ private:
     std::set<std::string> cache_hit_nodes_;
     std::set<std::string> resumed_nodes_;
     std::set<std::string> failed_nodes_;
+    std::set<std::string> handled_failed_nodes_;
     std::optional<HybridExecutionCheckpoint> checkpoint_;
     bool cancelled_run_ = false;
     bool paused_run_ = false;

@@ -116,6 +116,10 @@ struct BlueprintSocketDescriptor {
     std::string display_name;
     std::string description;
     std::string socket_kind = "data";
+    std::string outcome_id;
+    std::string outcome_class;
+    bool terminal_allowed = false;
+    std::string default_route;
 };
 
 struct BlueprintNodeTemplate {
@@ -217,6 +221,12 @@ struct EngineEvent {
     std::string node_id;
     std::string type;
     std::string message;
+    std::string outcome_id;
+    std::string outcome_class;
+    std::string route_kind;
+    std::string target_node_id;
+    std::string target_pin_id;
+    bool failure_handled = false;
 };
 
 struct EngineEvents {

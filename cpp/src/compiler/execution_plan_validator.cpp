@@ -164,25 +164,25 @@ void validate_hybrid_contracts(
     const std::unordered_map<std::string, const PlanNode*>& nodes,
     std::vector<diagnostics::Diagnostic>& diagnostics) {
     if (plan.execution_model != blueprint::GraphExecutionModel::kHybridToken) {
-        if (plan.version == 4U) {
+        if (plan.version == 4U || plan.version == 5U) {
             diagnostics.push_back(plan_error(
                 "OO-PLAN-VALIDATION-081",
-                "ExecutionPlan v4 must declare hybrid_token execution_model",
+                "ExecutionPlan v4/v5 must declare hybrid_token execution_model",
                 {}, {}, "execution_model",
                 "Recompile the Blueprint graph using its explicit execution model."));
         }
         return;
     }
-    if (plan.version != 4U) {
+    if (plan.version != 4U && plan.version != 5U) {
         diagnostics.push_back(plan_error(
             "OO-PLAN-VALIDATION-080",
-            "hybrid_token ExecutionPlan must use plan version 4",
-            {}, {}, "version", "Recompile the Blueprint graph with GraphCompiler v4."));
+            "hybrid_token ExecutionPlan must use plan version 4 or 5",
+            {}, {}, "version", "Recompile the Blueprint graph with the current GraphCompiler."));
     }
     if (plan.context_schema_version != 1U) {
         diagnostics.push_back(plan_error(
             "OO-PLAN-VALIDATION-082",
-            "ExecutionPlan v4 requires context_schema_version 1",
+            "Hybrid ExecutionPlan requires context_schema_version 1",
             {}, {}, "context_schema_version",
             "Use the versioned hierarchical context schema emitted by GraphCompiler."));
     }
@@ -254,6 +254,85 @@ void validate_hybrid_contracts(
         }
         outgoing[successor.source_node_id].push_back(successor.target_node_id);
         successors_by_source[successor.source_node_id].push_back(&successor);
+    }
+
+    if (plan.version >= 5U) {
+        std::unordered_set<std::string> routed_outputs;
+        for (std::size_t index = 0; index < plan.control_flow.outcome_routes.size(); ++index) {
+            const auto& route = plan.control_flow.outcome_routes[index];
+            const auto base = "control_flow.outcome_routes[" + std::to_string(index) + "]";
+            const auto source = nodes.find(route.source_node_id);
+            const auto route_key = route.source_node_id + '\x1f' + route.source_pin_id;
+            if (source == nodes.end() || route.source_pin_id.empty() ||
+                !routed_outputs.insert(route_key).second) {
+                diagnostics.push_back(plan_error(
+                    "OO-PLAN-VALIDATION-095",
+                    "outcome route requires a unique existing source node and exec output",
+                    route.source_node_id, route.source_pin_id, base,
+                    "Recompile the Blueprint and preserve one route per outcome socket."));
+                continue;
+            }
+            const auto* pin = find_pin(source->second->outputs, route.source_pin_id,
+                                       blueprint::PinKind::kExec);
+            if (pin == nullptr || pin->exec.empty() ||
+                pin->exec.outcome_id != route.outcome_id ||
+                pin->exec.outcome_class != route.outcome_class) {
+                diagnostics.push_back(plan_error(
+                    "OO-PLAN-VALIDATION-096",
+                    "outcome route does not match its source exec pin semantics",
+                    route.source_node_id, route.source_pin_id, base,
+                    "Preserve outcome_id and outcome_class from the Blueprint socket."));
+                continue;
+            }
+            if (route.route_kind == OutcomeRouteKind::kGraphFailed &&
+                route.outcome_class != blueprint::ExecOutcomeClass::kFailure) {
+                diagnostics.push_back(plan_error(
+                    "OO-PLAN-VALIDATION-097",
+                    "only a failure outcome may use the Graph Failed route",
+                    route.source_node_id, route.source_pin_id, base + ".route_kind",
+                    "Classify the outlet as failure or connect an explicit successor."));
+            }
+            if (route.route_kind == OutcomeRouteKind::kActivationComplete &&
+                !pin->exec.terminal_allowed) {
+                diagnostics.push_back(plan_error(
+                    "OO-PLAN-VALIDATION-098",
+                    "non-terminal outcome cannot end an activation",
+                    route.source_node_id, route.source_pin_id, base + ".route_kind",
+                    "Connect the outlet or mark a success outcome terminal_allowed."));
+            }
+            if (route.route_kind == OutcomeRouteKind::kExplicitSuccessor) {
+                const auto successor = std::find_if(
+                    plan.control_flow.successors.begin(),
+                    plan.control_flow.successors.end(),
+                    [&](const CompiledControlSuccessor& candidate) {
+                        return candidate.edge_id == route.successor_edge_id &&
+                               candidate.source_node_id == route.source_node_id &&
+                               candidate.source_pin_id == route.source_pin_id &&
+                               candidate.target_node_id == route.target_node_id &&
+                               candidate.target_pin_id == route.target_pin_id;
+                    });
+                if (successor == plan.control_flow.successors.end()) {
+                    diagnostics.push_back(plan_error(
+                        "OO-PLAN-VALIDATION-099",
+                        "explicit outcome route does not match a compiled successor",
+                        route.source_node_id, route.source_pin_id, base,
+                        "Recompile the explicit exec edge without editing the plan wire."));
+                }
+            }
+        }
+        for (const auto& [node_id, node] : nodes) {
+            for (const auto& pin : node->outputs) {
+                if (pin.kind != blueprint::PinKind::kExec || pin.exec.empty()) continue;
+                if (routed_outputs.find(node_id + '\x1f' + pin.pin_id) ==
+                    routed_outputs.end()) {
+                    diagnostics.push_back(plan_error(
+                        "OO-PLAN-VALIDATION-100",
+                        "semantic exec outcome is missing its compiled route",
+                        node_id, pin.pin_id, "control_flow.outcome_routes",
+                        "Recompile the Blueprint so every outcome has an explicit or default route."));
+                }
+            }
+        }
     }
 
     std::unordered_map<std::string, const CompiledLoop*> loops;
@@ -431,7 +510,8 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
                                          {}, {}, "topological_order",
                                          "Regenerate the plan with GraphCompiler."));
     }
-    if (plan.version == 2U || (plan.version == 4U && plan.simulation.enabled)) {
+    if (plan.version == 2U ||
+        ((plan.version == 4U || plan.version == 5U) && plan.simulation.enabled)) {
         const auto simulation_status = plan.simulation.validate();
         if (!simulation_status.ok()) {
             diagnostics.push_back(plan_error(
@@ -505,7 +585,8 @@ std::vector<diagnostics::Diagnostic> validate_execution_plan(
                 base + ".configuration_digest",
                 "Compile the complete BlueprintDocument instead of a detached Graph."));
         }
-        if (plan.version == 2U || (plan.version == 4U && plan.simulation.enabled)) {
+        if (plan.version == 2U ||
+            ((plan.version == 4U || plan.version == 5U) && plan.simulation.enabled)) {
             const auto execution_status = node.execution.validate();
             if (!execution_status.ok()) {
                 diagnostics.push_back(plan_error(

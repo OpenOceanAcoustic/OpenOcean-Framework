@@ -31,7 +31,7 @@ void append_metadata_row(std::ostringstream& out,
 }
 
 std::string node_state(const provenance::NodeExecutionRecord& node) {
-    if (node.failed) return "failed";
+    if (node.failed) return node.failure_handled ? "failed_recovered" : "failed";
     if (node.cancelled) return "cancelled";
     if (node.skipped_by_cache) return "skipped_by_cache";
     if (node.skipped_by_resume) return "skipped_by_resume";

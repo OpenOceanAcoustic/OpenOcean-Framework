@@ -132,12 +132,15 @@ void print_usage(std::ostream& out) {
         {"dropped_event_count", status.dropped_event_count},
         {"execution", Json{
             {"all_succeeded", status.execution.all_succeeded},
+            {"completed_with_recovery", status.execution.completed_with_recovery},
+            {"handled_failures", status.execution.handled_failures},
             {"succeeded", status.execution.succeeded},
             {"failed", status.execution.failed},
             {"cancelled", status.execution.cancelled},
             {"paused", status.execution.paused},
             {"skipped_by_cache", status.execution.skipped_by_cache},
             {"skipped_by_resume", status.execution.skipped_by_resume},
+            {"skipped_by_control", status.execution.skipped_by_control},
         }},
         {"diagnostics", std::move(diagnostics)},
     };
@@ -197,6 +200,12 @@ void print_usage(std::ostream& out) {
         {"node_id", event.node_id},
         {"type", event.type},
         {"message", event.message},
+        {"outcome_id", event.outcome_id},
+        {"outcome_class", event.outcome_class},
+        {"route_kind", event.route_kind},
+        {"target_node_id", event.target_node_id},
+        {"target_pin_id", event.target_pin_id},
+        {"failure_handled", event.failure_handled},
     };
 }
 
@@ -704,6 +713,10 @@ bool parse_interactive_args(int argc,
         {"display_name", socket.display_name},
         {"description", socket.description},
         {"socket_kind", socket.socket_kind},
+        {"outcome_id", socket.outcome_id},
+        {"outcome_class", socket.outcome_class},
+        {"terminal_allowed", socket.terminal_allowed},
+        {"default_route", socket.default_route},
     };
 }
 

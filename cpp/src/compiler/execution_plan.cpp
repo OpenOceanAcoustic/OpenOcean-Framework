@@ -26,6 +26,21 @@ PlanConnectionResolution plan_connection_resolution_from_string(std::string_view
     return PlanConnectionResolution::kUnknown;
 }
 
+std::string_view to_string(OutcomeRouteKind kind) noexcept {
+    switch (kind) {
+        case OutcomeRouteKind::kExplicitSuccessor: return "explicit_successor";
+        case OutcomeRouteKind::kGraphFailed: return "graph_failed";
+        case OutcomeRouteKind::kActivationComplete: return "activation_complete";
+    }
+    return "activation_complete";
+}
+
+OutcomeRouteKind outcome_route_kind_from_string(std::string_view text) noexcept {
+    if (text == "explicit_successor") return OutcomeRouteKind::kExplicitSuccessor;
+    if (text == "graph_failed") return OutcomeRouteKind::kGraphFailed;
+    return OutcomeRouteKind::kActivationComplete;
+}
+
 bool PlanPinContract::operator==(const PlanPinContract& rhs) const noexcept {
     return pin_id == rhs.pin_id &&
            kind == rhs.kind &&
@@ -33,7 +48,8 @@ bool PlanPinContract::operator==(const PlanPinContract& rhs) const noexcept {
            contract_version == rhs.contract_version &&
            type_id == rhs.type_id &&
            adapter_id == rhs.adapter_id &&
-           dataset_mapping_id == rhs.dataset_mapping_id;
+           dataset_mapping_id == rhs.dataset_mapping_id &&
+           exec == rhs.exec;
 }
 
 bool PlanConnectionContract::operator==(const PlanConnectionContract& rhs) const noexcept {
@@ -103,6 +119,7 @@ bool ExecutionPlan::operator==(const ExecutionPlan& rhs) const noexcept {
            blueprint_revision == rhs.blueprint_revision &&
            execution_model == rhs.execution_model &&
            context_schema_version == rhs.context_schema_version &&
+           control_policy == rhs.control_policy &&
            nodes == rhs.nodes &&
            edges == rhs.edges &&
            topological_order == rhs.topological_order &&
@@ -134,6 +151,7 @@ void to_json(nlohmann::json& j, const PlanPinContract& pin) {
     };
     if (!pin.adapter_id.empty()) j["adapter_id"] = pin.adapter_id;
     if (!pin.dataset_mapping_id.empty()) j["dataset_mapping_id"] = pin.dataset_mapping_id;
+    if (!pin.exec.empty()) j["exec"] = pin.exec;
 }
 
 void from_json(const nlohmann::json& j, PlanPinContract& pin) {
@@ -145,6 +163,10 @@ void from_json(const nlohmann::json& j, PlanPinContract& pin) {
     pin.type_id = j.value("type_id", "");
     pin.adapter_id = j.value("adapter_id", "");
     pin.dataset_mapping_id = j.value("dataset_mapping_id", "");
+    pin.exec = blueprint::ExecPinSemantics{};
+    if (auto it = j.find("exec"); it != j.end()) {
+        blueprint::from_json(*it, pin.exec);
+    }
 }
 
 void to_json(nlohmann::json& j, const PlanConnectionContract& connection) {
@@ -268,6 +290,32 @@ void from_json(const nlohmann::json& j, CompiledControlSuccessor& value) {
     value.target_pin_id = j.value("target_pin_id", "");
 }
 
+void to_json(nlohmann::json& j, const CompiledOutcomeRoute& value) {
+    j = {
+        {"source_node_id", value.source_node_id},
+        {"source_pin_id", value.source_pin_id},
+        {"outcome_id", value.outcome_id},
+        {"outcome_class", std::string(blueprint::to_string(value.outcome_class))},
+        {"route_kind", std::string(to_string(value.route_kind))},
+        {"successor_edge_id", value.successor_edge_id},
+        {"target_node_id", value.target_node_id},
+        {"target_pin_id", value.target_pin_id},
+    };
+}
+
+void from_json(const nlohmann::json& j, CompiledOutcomeRoute& value) {
+    value.source_node_id = j.value("source_node_id", "");
+    value.source_pin_id = j.value("source_pin_id", "");
+    value.outcome_id = j.value("outcome_id", "");
+    value.outcome_class = blueprint::exec_outcome_class_from_string(
+        j.value("outcome_class", "none"));
+    value.route_kind = outcome_route_kind_from_string(
+        j.value("route_kind", "activation_complete"));
+    value.successor_edge_id = j.value("successor_edge_id", "");
+    value.target_node_id = j.value("target_node_id", "");
+    value.target_pin_id = j.value("target_pin_id", "");
+}
+
 void to_json(nlohmann::json& j, const CompiledLoop& value) {
     j = {{"node_id", value.node_id},
          {"kind", std::string(blueprint::to_string(value.kind))},
@@ -297,13 +345,16 @@ void from_json(const nlohmann::json& j, CompiledLoop& value) {
 void to_json(nlohmann::json& j, const CompiledControlFlow& value) {
     j = {{"entry_node_id", value.entry_node_id},
          {"successors", value.successors},
-         {"loops", value.loops}};
+         {"loops", value.loops},
+         {"outcome_routes", value.outcome_routes}};
 }
 
 void from_json(const nlohmann::json& j, CompiledControlFlow& value) {
     value.entry_node_id = j.value("entry_node_id", "");
     value.successors = j.value("successors", std::vector<CompiledControlSuccessor>{});
     value.loops = j.value("loops", std::vector<CompiledLoop>{});
+    value.outcome_routes = j.value(
+        "outcome_routes", std::vector<CompiledOutcomeRoute>{});
 }
 
 void to_json(nlohmann::json& j, const PlanEdge& edge) {
@@ -463,6 +514,7 @@ void to_json(nlohmann::json& j, const ExecutionPlan& plan) {
         {"blueprint_revision", plan.blueprint_revision},
         {"execution_model", std::string(blueprint::to_string(plan.execution_model))},
         {"context_schema_version", plan.context_schema_version},
+        {"control_policy", plan.control_policy},
         {"nodes", plan.nodes},
         {"edges", plan.edges},
         {"topological_order", plan.topological_order},
@@ -483,6 +535,8 @@ void from_json(const nlohmann::json& j, ExecutionPlan& plan) {
     plan.execution_model = blueprint::graph_execution_model_from_string(
         j.value("execution_model", "dataflow"));
     plan.context_schema_version = j.value("context_schema_version", 0U);
+    plan.control_policy = j.value(
+        "control_policy", blueprint::GraphControlPolicy{});
     plan.nodes.clear();
     plan.edges.clear();
     plan.topological_order.clear();

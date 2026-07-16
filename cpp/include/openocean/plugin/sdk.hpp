@@ -159,11 +159,24 @@ struct AdapterContract {
     bool streaming = false;
 };
 
+struct PluginExecOutcomeContract {
+    std::string outcome_id;
+    std::string display_name;
+    blueprint::ExecOutcomeClass outcome_class = blueprint::ExecOutcomeClass::kNone;
+    bool terminal_allowed = false;
+
+    [[nodiscard]] bool operator==(const PluginExecOutcomeContract&) const = default;
+};
+
 struct PackageNodeContract {
     std::string node_id;
     PluginNodeRole role = PluginNodeRole::kUnknown;
     std::optional<AdapterContract> adapter;
     PluginNodeActivationMode activation_mode = PluginNodeActivationMode::kExecAction;
+    std::vector<PluginExecOutcomeContract> exec_outcomes{
+        {"done", "Done", blueprint::ExecOutcomeClass::kSuccess, true},
+        {"failed", "Failed", blueprint::ExecOutcomeClass::kFailure, false},
+    };
 };
 
 struct GenericCliMapping {
@@ -821,6 +834,12 @@ public:
     InterfaceBindBuilder& node_role(std::string node_id, PluginNodeRole role);
     InterfaceBindBuilder& node_activation_mode(
         std::string node_id, PluginNodeActivationMode mode);
+    InterfaceBindBuilder& exec_outcome(
+        std::string node_id,
+        std::string outcome_id,
+        std::string display_name,
+        blueprint::ExecOutcomeClass outcome_class,
+        bool terminal_allowed = false);
     InterfaceBindBuilder& adapter_contract(std::string node_id,
                                            AdapterContract contract);
     InterfaceBindBuilder& native_worker(std::filesystem::path source_executable,

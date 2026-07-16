@@ -22,6 +22,18 @@ GraphExecutionModel graph_execution_model_from_string(std::string_view text) noe
                                   : GraphExecutionModel::kDataflow;
 }
 
+std::string_view to_string(UnhandledFailurePolicy policy) noexcept {
+    switch (policy) {
+        case UnhandledFailurePolicy::kGraphFailed: return "graph_failed";
+    }
+    return "graph_failed";
+}
+
+UnhandledFailurePolicy unhandled_failure_policy_from_string(
+    std::string_view) noexcept {
+    return UnhandledFailurePolicy::kGraphFailed;
+}
+
 std::string_view to_string(NodeActivationMode mode) noexcept {
     switch (mode) {
         case NodeActivationMode::kExecAction: return "exec_action";
@@ -130,6 +142,25 @@ PinKind pin_kind_from_string(std::string_view text) noexcept {
     return PinKind::kData;
 }
 
+std::string_view to_string(ExecOutcomeClass value) noexcept {
+    switch (value) {
+        case ExecOutcomeClass::kNone: return "none";
+        case ExecOutcomeClass::kSuccess: return "success";
+        case ExecOutcomeClass::kControl: return "control";
+        case ExecOutcomeClass::kFailure: return "failure";
+        case ExecOutcomeClass::kCancellation: return "cancellation";
+    }
+    return "none";
+}
+
+ExecOutcomeClass exec_outcome_class_from_string(std::string_view text) noexcept {
+    if (text == "success") return ExecOutcomeClass::kSuccess;
+    if (text == "control") return ExecOutcomeClass::kControl;
+    if (text == "failure") return ExecOutcomeClass::kFailure;
+    if (text == "cancellation") return ExecOutcomeClass::kCancellation;
+    return ExecOutcomeClass::kNone;
+}
+
 std::string_view to_string(EdgeKind kind) noexcept {
     switch (kind) {
         case EdgeKind::kData: return "data";
@@ -191,7 +222,24 @@ bool Pin::operator==(const Pin& rhs) const noexcept {
            contract_version == rhs.contract_version &&
            type_id == rhs.type_id &&
            adapter_id == rhs.adapter_id &&
-           dataset_mapping_id == rhs.dataset_mapping_id;
+           dataset_mapping_id == rhs.dataset_mapping_id &&
+           exec == rhs.exec;
+}
+
+void to_json(nlohmann::json& j, const ExecPinSemantics& semantics) {
+    j = nlohmann::json{
+        {"outcome_id", semantics.outcome_id},
+        {"outcome_class", std::string(to_string(semantics.outcome_class))},
+        {"terminal_allowed", semantics.terminal_allowed},
+    };
+}
+
+void from_json(const nlohmann::json& j, ExecPinSemantics& semantics) {
+    if (!j.is_object()) return;
+    semantics.outcome_id = j.value("outcome_id", "");
+    semantics.outcome_class = exec_outcome_class_from_string(
+        j.value("outcome_class", "none"));
+    semantics.terminal_allowed = j.value("terminal_allowed", false);
 }
 
 void to_json(nlohmann::json& j, const Pin& pin) {
@@ -206,6 +254,7 @@ void to_json(nlohmann::json& j, const Pin& pin) {
     };
     if (!pin.adapter_id.empty()) j["adapter_id"] = pin.adapter_id;
     if (!pin.dataset_mapping_id.empty()) j["dataset_mapping_id"] = pin.dataset_mapping_id;
+    if (!pin.exec.empty()) j["exec"] = pin.exec;
 }
 
 void from_json(const nlohmann::json& j, Pin& pin) {
@@ -219,6 +268,8 @@ void from_json(const nlohmann::json& j, Pin& pin) {
     pin.type_id = j.value("type_id", "");
     pin.adapter_id = j.value("adapter_id", "");
     pin.dataset_mapping_id = j.value("dataset_mapping_id", "");
+    pin.exec = ExecPinSemantics{};
+    if (auto it = j.find("exec"); it != j.end()) from_json(*it, pin.exec);
 }
 
 bool NodeMetadata::operator==(const NodeMetadata& rhs) const noexcept {
@@ -467,6 +518,21 @@ bool GraphMetadata::operator==(const GraphMetadata& rhs) const noexcept {
            ui == rhs.ui;
 }
 
+void to_json(nlohmann::json& j, const GraphControlPolicy& policy) {
+    j = nlohmann::json{
+        {"version", policy.version},
+        {"unhandled_failure", std::string(to_string(policy.unhandled_failure))},
+    };
+}
+
+void from_json(const nlohmann::json& j, GraphControlPolicy& policy) {
+    policy = GraphControlPolicy{};
+    if (!j.is_object()) return;
+    policy.version = j.value("version", 1U);
+    policy.unhandled_failure = unhandled_failure_policy_from_string(
+        j.value("unhandled_failure", "graph_failed"));
+}
+
 bool SubGraph::operator==(const SubGraph& rhs) const noexcept {
     return id == rhs.id &&
            display_name == rhs.display_name &&
@@ -571,6 +637,13 @@ GraphValidationResult Graph::validate() const {
         result.add_error("OO-BLUEPRINT-GRAPH-001", "graph id is required", {}, {}, "id",
                          "Provide a stable graph id for persistence and diagnostics.");
     }
+    if (control_policy.version != 1 ||
+        control_policy.unhandled_failure != UnhandledFailurePolicy::kGraphFailed) {
+        result.add_error("OO-BLUEPRINT-CONTROL-001",
+                         "unsupported graph control policy",
+                         {}, {}, "control_policy",
+                         "Use control policy v1 with unhandled_failure=graph_failed.");
+    }
 
     std::unordered_set<std::string> node_ids;
     for (std::size_t i = 0; i < nodes.size(); ++i) {
@@ -590,6 +663,70 @@ GraphValidationResult Graph::validate() const {
                              "Reference a NodeManifest id instead of embedding SDK private types.");
         }
         validate_pins(node, i, result);
+
+        if (execution_model == GraphExecutionModel::kHybridToken &&
+            node.activation_mode == NodeActivationMode::kExecAction &&
+            node.control.kind == ControlNodeKind::kNone) {
+            const auto* exec_input = node.find_pin("in");
+            if (exec_input == nullptr || exec_input->direction != PinDirection::kInput ||
+                exec_input->kind != PinKind::kExec) {
+                result.add_error("OO-BLUEPRINT-CONTROL-002",
+                                 "external action node requires an exec input named in",
+                                 node.id, "in", base + ".inputs",
+                                 "Declare the required in exec pin in the package interface.");
+            }
+
+            bool has_done = false;
+            bool has_failed = false;
+            std::unordered_set<std::string> outcome_ids;
+            for (std::size_t output_index = 0; output_index < node.outputs.size(); ++output_index) {
+                const auto& pin = node.outputs[output_index];
+                if (pin.kind != PinKind::kExec) continue;
+                const auto field_path = base + ".outputs[" +
+                    std::to_string(output_index) + "].exec";
+                if (pin.exec.outcome_id.empty() ||
+                    pin.exec.outcome_class == ExecOutcomeClass::kNone) {
+                    result.add_error("OO-BLUEPRINT-PIN-005",
+                                     "exec output requires formal outcome semantics",
+                                     node.id, pin.id, field_path,
+                                     "Declare outcome_id, outcome_class and terminal behavior.");
+                    continue;
+                }
+                if (!outcome_ids.insert(pin.exec.outcome_id).second) {
+                    result.add_error("OO-BLUEPRINT-PIN-006",
+                                     "duplicate exec outcome id",
+                                     node.id, pin.id, field_path + ".outcome_id",
+                                     "Outcome ids must be unique inside an action node.");
+                }
+                if (pin.exec.outcome_class == ExecOutcomeClass::kFailure &&
+                    pin.exec.terminal_allowed) {
+                    result.add_error("OO-BLUEPRINT-PIN-007",
+                                     "failure outcomes cannot terminate silently",
+                                     node.id, pin.id, field_path + ".terminal_allowed",
+                                     "Route an unconnected failure to graph_failed.");
+                }
+                has_done = has_done ||
+                    (pin.exec.outcome_id == "done" &&
+                     pin.exec.outcome_class == ExecOutcomeClass::kSuccess &&
+                     pin.exec.terminal_allowed);
+                has_failed = has_failed ||
+                    (pin.exec.outcome_id == "failed" &&
+                     pin.exec.outcome_class == ExecOutcomeClass::kFailure &&
+                     !pin.exec.terminal_allowed);
+            }
+            if (!has_done) {
+                result.add_error("OO-BLUEPRINT-CONTROL-003",
+                                 "external action node requires a terminal done outcome",
+                                 node.id, "done", base + ".outputs",
+                                 "Declare done as a terminal success outcome.");
+            }
+            if (!has_failed) {
+                result.add_error("OO-BLUEPRINT-CONTROL-004",
+                                 "external action node requires a non-terminal failed outcome",
+                                 node.id, "failed", base + ".outputs",
+                                 "Declare failed as a non-terminal failure outcome.");
+            }
+        }
     }
 
     std::unordered_set<std::string> edge_ids;
@@ -668,6 +805,7 @@ GraphValidationResult Graph::validate() const {
 bool Graph::operator==(const Graph& rhs) const noexcept {
     return id == rhs.id &&
            execution_model == rhs.execution_model &&
+           control_policy == rhs.control_policy &&
            metadata == rhs.metadata &&
            nodes == rhs.nodes &&
            edges == rhs.edges &&
@@ -727,6 +865,7 @@ void to_json(nlohmann::json& j, const Graph& graph) {
     j = nlohmann::json{
         {"id", graph.id},
         {"execution_model", std::string(to_string(graph.execution_model))},
+        {"control_policy", graph.control_policy},
         {"metadata", graph.metadata},
         {"nodes", graph.nodes},
         {"edges", graph.edges},
@@ -739,6 +878,10 @@ void from_json(const nlohmann::json& j, Graph& graph) {
     graph.id = j.value("id", "");
     graph.execution_model = graph_execution_model_from_string(
         j.value("execution_model", "dataflow"));
+    graph.control_policy = GraphControlPolicy{};
+    if (auto it = j.find("control_policy"); it != j.end()) {
+        from_json(*it, graph.control_policy);
+    }
     graph.nodes.clear();
     graph.edges.clear();
     graph.subgraphs.clear();

@@ -76,6 +76,7 @@ void append_contract_diagnostics(CompileResult& result,
         .adapter_id = pin.adapter_id,
         .dataset_mapping_id = pin.dataset_mapping_id,
         .kind = pin.kind,
+        .exec = pin.exec,
     };
 }
 
@@ -263,6 +264,41 @@ CompiledControlFlow compile_control_flow(const Graph& graph, CompileResult& resu
         if (is_structured_loop_return_edge(graph, edge)) continue;
         outgoing[edge.from_node_id].push_back(edge.to_node_id);
         ++indegree[edge.to_node_id];
+    }
+
+    for (const auto& node : graph.nodes) {
+        for (const auto& pin : node.outputs) {
+            if (pin.kind != PinKind::kExec || pin.exec.empty()) continue;
+            const auto edge_it = std::find_if(
+                graph.edges.begin(), graph.edges.end(), [&](const Edge& edge) {
+                    return edge.kind == EdgeKind::kExec &&
+                           edge.from_node_id == node.id &&
+                           edge.from_pin_id == pin.id;
+                });
+            CompiledOutcomeRoute route;
+            route.source_node_id = node.id;
+            route.source_pin_id = pin.id;
+            route.outcome_id = pin.exec.outcome_id;
+            route.outcome_class = pin.exec.outcome_class;
+            if (edge_it != graph.edges.end()) {
+                route.route_kind = OutcomeRouteKind::kExplicitSuccessor;
+                route.successor_edge_id = edge_it->id;
+                route.target_node_id = edge_it->to_node_id;
+                route.target_pin_id = edge_it->to_pin_id;
+            } else if (pin.exec.outcome_class == blueprint::ExecOutcomeClass::kFailure) {
+                route.route_kind = OutcomeRouteKind::kGraphFailed;
+            } else if (pin.exec.terminal_allowed) {
+                route.route_kind = OutcomeRouteKind::kActivationComplete;
+            } else {
+                result.add_error(
+                    "OO-COMPILER-HYBRID-010",
+                    "non-terminal execution outcome requires an explicit successor",
+                    node.id, pin.id, "nodes." + node.id + ".outputs." + pin.id,
+                    "Connect this execution outcome or mark a successful outcome as terminal.");
+                continue;
+            }
+            control_flow.outcome_routes.push_back(std::move(route));
+        }
     }
 
     const auto reachable_from = [&](const std::string& start,
@@ -903,10 +939,11 @@ void validate_required_payload_fields(
     plan.id = options.plan_id_prefix.empty() ? graph.id + ".plan.v0" : options.plan_id_prefix + "." + graph.id;
     plan.graph_id = graph.id;
     plan.execution_model = graph.execution_model;
-    plan.version = graph.execution_model == blueprint::GraphExecutionModel::kHybridToken ? 4U : 0U;
+    plan.version = graph.execution_model == blueprint::GraphExecutionModel::kHybridToken ? 5U : 0U;
     plan.context_schema_version = graph.execution_model ==
         blueprint::GraphExecutionModel::kHybridToken ? 1U : 0U;
     plan.control_flow = std::move(control_flow);
+    plan.control_policy = graph.control_policy;
     plan.topological_order = order;
 
     for (const auto& node_id : order) {
@@ -1100,10 +1137,10 @@ CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& documen
     if (!result.plan.has_value()) return result;
     const bool hybrid = document.graph.execution_model ==
         blueprint::GraphExecutionModel::kHybridToken;
-    result.plan->version = hybrid ? 4U : 2U;
+    result.plan->version = hybrid ? 5U : 2U;
     result.plan->context_schema_version = hybrid ? 1U : 0U;
     result.plan->id = options.plan_id_prefix.empty()
-        ? document.graph.id + (hybrid ? ".plan.v4" : ".plan.v2")
+        ? document.graph.id + (hybrid ? ".plan.v5" : ".plan.v2")
         : options.plan_id_prefix + "." + document.graph.id;
     result.plan->simulation = document.simulation;
     auto execution_digest = document.compute_execution_digest();

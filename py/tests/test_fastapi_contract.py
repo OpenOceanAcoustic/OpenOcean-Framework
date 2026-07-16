@@ -28,6 +28,9 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     assert body["contract_version"] == CONTRACT_VERSION
     assert "running" in body["lifecycle_states"]
     assert "pause" in body["run_controls"]
+    assert "completed_with_recovery" in body["run_outcomes"]
+    assert body["control_policy"]["unhandled_failure"] == "graph_failed"
+    assert body["control_policy"]["default_route_is_edge"] is False
     assert body["error_envelope"]["status"]["field_path"]
     assert "GET /runs/{run_id}/events" in body["event_polling"]
     assert body["app_control_contract_version"] == "pbe1-application-control-v3"

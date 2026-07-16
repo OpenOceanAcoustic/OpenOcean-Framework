@@ -44,4 +44,19 @@ describe('mapRuntimeEventsToNodeStates', () => {
     const states = mapRuntimeEventsToNodeStates([{ type: 'task_skipped_by_cache', node_id: 'cached' }]);
     expect(states.cached).toBe('cache-hit');
   });
+
+  it('keeps the original failure visible when an explicit recovery route handles it', () => {
+    const states = mapRuntimeEventsToNodeStates([
+      { type: 'task_failed', node_id: 'writer' },
+      {
+        type: 'control_outcome_routed',
+        node_id: 'writer',
+        outcome_class: 'failure',
+        route_kind: 'explicit_successor',
+        failure_handled: true,
+      },
+    ]);
+
+    expect(states.writer).toBe('failed-recovered');
+  });
 });

@@ -723,6 +723,13 @@ TEST_CASE("openocean_app_host scenario drives the Application Facade E2E",
     REQUIRE(result.at("commands").at(5).at("result").at("trace_event_count")
                 .get<std::uint64_t>() >= 4U);
     REQUIRE(result.at("commands").at(6).at("event_count").get<std::size_t>() > 0U);
+    const auto& runtime_event = result.at("commands").at(6).at("events").front();
+    REQUIRE(runtime_event.contains("outcome_id"));
+    REQUIRE(runtime_event.contains("outcome_class"));
+    REQUIRE(runtime_event.contains("route_kind"));
+    REQUIRE(runtime_event.contains("target_node_id"));
+    REQUIRE(runtime_event.contains("target_pin_id"));
+    REQUIRE(runtime_event.contains("failure_handled"));
     REQUIRE(result.at("commands").at(7).at("result").at("run_id") == "host-run");
     REQUIRE(result.at("commands").at(8).at("summary").at("event_count")
                 .get<std::uint64_t>() >= 4U);

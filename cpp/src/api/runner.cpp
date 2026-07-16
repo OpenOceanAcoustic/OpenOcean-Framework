@@ -588,7 +588,8 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     result.trace_status = context.finalize_trace();
     result.trace_summary = context.trace_summary();
 
-    if (!result.execution.all_succeeded) {
+    if (!result.execution.all_succeeded &&
+        !result.execution.completed_with_recovery) {
         result.stage = RunnerStage::kRuntime;
         result.status = RunnerStatus::kRuntimeFailed;
         return result;

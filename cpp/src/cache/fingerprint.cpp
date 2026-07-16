@@ -443,6 +443,8 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
                        std::string(blueprint::to_string(plan.execution_model)));
     builder.feed_param("plan.context_schema_version",
                        static_cast<std::int64_t>(plan.context_schema_version));
+    status = builder.feed_json("plan.control_policy", nlohmann::json(plan.control_policy));
+    if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
     status = builder.feed_json("plan.simulation", nlohmann::json(plan.simulation));
     if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
     status = builder.feed_json("plan.language", nlohmann::json(plan.language));

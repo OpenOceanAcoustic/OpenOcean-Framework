@@ -89,6 +89,23 @@ trace::TraceEvent make_trace_event(const ExecutionEvent& event) {
             trace_event.name = "control.node_skipped";
             trace_event.attributes["reason"] = event.message;
             break;
+        case ExecutionEvent::Type::kControlOutcomeRouted:
+            trace_event.channel = trace::TraceChannel::kControl;
+            trace_event.name = "control.outcome_routed";
+            trace_event.attributes["outcome_id"] = event.outcome_id;
+            trace_event.attributes["outcome_class"] = event.outcome_class;
+            trace_event.attributes["route_kind"] = event.route_kind;
+            trace_event.attributes["target_node_id"] = event.target_node_id;
+            trace_event.attributes["target_pin_id"] = event.target_pin_id;
+            trace_event.attributes["failure_handled"] =
+                event.failure_handled ? "true" : "false";
+            break;
+        case ExecutionEvent::Type::kGraphTerminalEntered:
+            trace_event.channel = trace::TraceChannel::kControl;
+            trace_event.name = "graph.terminal_entered";
+            trace_event.attributes["route_kind"] = event.route_kind;
+            trace_event.attributes["message"] = event.message;
+            break;
         case ExecutionEvent::Type::kRunStarted:
             trace_event.channel = trace::TraceChannel::kRuntime;
             trace_event.name = "run.started";
@@ -96,6 +113,13 @@ trace::TraceEvent make_trace_event(const ExecutionEvent& event) {
         case ExecutionEvent::Type::kRunCompleted:
             trace_event.channel = trace::TraceChannel::kRuntime;
             trace_event.name = "run.completed";
+            if (!event.message.empty()) {
+                trace_event.attributes["outcome"] = event.message;
+            }
+            break;
+        case ExecutionEvent::Type::kRunFailed:
+            trace_event.channel = trace::TraceChannel::kRuntime;
+            trace_event.name = "run.failed";
             break;
         case ExecutionEvent::Type::kRunCancelled:
             trace_event.channel = trace::TraceChannel::kControl;

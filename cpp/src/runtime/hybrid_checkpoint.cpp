@@ -132,7 +132,8 @@ OrderedJson payload_json(const HybridExecutionCheckpoint& checkpoint) {
                      {"pending_tokens", OrderedJson::array()},
                      {"loops", OrderedJson::array()},
                      {"scoped_data", OrderedJson::array()},
-                     {"succeeded_nodes", checkpoint.succeeded_nodes}};
+                     {"succeeded_nodes", checkpoint.succeeded_nodes},
+                     {"handled_failure_nodes", checkpoint.handled_failure_nodes}};
     for (const auto& token : checkpoint.pending_tokens) {
         json["pending_tokens"].push_back(token_json(token));
     }
@@ -153,7 +154,7 @@ OrderedJson payload_json(const HybridExecutionCheckpoint& checkpoint) {
 
 std::string digest_json(const OrderedJson& json) {
     hashing::HashBuilder builder;
-    builder.update("openocean.hybrid_execution_checkpoint.v1");
+    builder.update("openocean.hybrid_execution_checkpoint.v2");
     builder.update(json.dump());
     return builder.finalize().to_hex();
 }
@@ -222,6 +223,12 @@ Result<std::string> serialize_hybrid_checkpoint(
         normalized.succeeded_nodes.erase(
             std::unique(normalized.succeeded_nodes.begin(), normalized.succeeded_nodes.end()),
             normalized.succeeded_nodes.end());
+        std::sort(normalized.handled_failure_nodes.begin(),
+                  normalized.handled_failure_nodes.end());
+        normalized.handled_failure_nodes.erase(
+            std::unique(normalized.handled_failure_nodes.begin(),
+                        normalized.handled_failure_nodes.end()),
+            normalized.handled_failure_nodes.end());
         const auto validation = validate_checkpoint(normalized);
         if (!validation.ok()) return Result<std::string>::Error(validation);
         auto json = payload_json(normalized);
@@ -274,6 +281,8 @@ Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(
         checkpoint.processed_tokens = json.value("processed_tokens", std::uint64_t{0});
         checkpoint.succeeded_nodes =
             json.value("succeeded_nodes", std::vector<std::string>{});
+        checkpoint.handled_failure_nodes =
+            json.value("handled_failure_nodes", std::vector<std::string>{});
         checkpoint.payload_digest = claimed_digest;
 
         const auto& tokens = json.at("pending_tokens");

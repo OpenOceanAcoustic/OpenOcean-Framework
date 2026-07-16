@@ -26,6 +26,21 @@ enum class GraphExecutionModel : std::uint8_t {
 [[nodiscard]] GraphExecutionModel graph_execution_model_from_string(
     std::string_view text) noexcept;
 
+enum class UnhandledFailurePolicy : std::uint8_t {
+    kGraphFailed = 0,
+};
+
+[[nodiscard]] std::string_view to_string(UnhandledFailurePolicy policy) noexcept;
+[[nodiscard]] UnhandledFailurePolicy unhandled_failure_policy_from_string(
+    std::string_view text) noexcept;
+
+struct GraphControlPolicy {
+    std::uint32_t version = 1;
+    UnhandledFailurePolicy unhandled_failure = UnhandledFailurePolicy::kGraphFailed;
+
+    [[nodiscard]] bool operator==(const GraphControlPolicy&) const = default;
+};
+
 struct GraphMetadata {
     std::string name;
     std::uint32_t version = 1;
@@ -63,6 +78,7 @@ class Graph {
 public:
     std::string id;
     GraphExecutionModel execution_model = GraphExecutionModel::kDataflow;
+    GraphControlPolicy control_policy;
     GraphMetadata metadata;
     std::vector<Node> nodes;
     std::vector<Edge> edges;
@@ -89,6 +105,8 @@ public:
 
 void to_json(nlohmann::json& j, const GraphMetadata& metadata);
 void from_json(const nlohmann::json& j, GraphMetadata& metadata);
+void to_json(nlohmann::json& j, const GraphControlPolicy& policy);
+void from_json(const nlohmann::json& j, GraphControlPolicy& policy);
 void to_json(nlohmann::json& j, const SubGraph& subgraph);
 void from_json(const nlohmann::json& j, SubGraph& subgraph);
 void to_json(nlohmann::json& j, const Graph& graph);

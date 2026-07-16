@@ -107,6 +107,34 @@ describe('blueprint node cards', () => {
     expect(controlBar?.querySelector('[data-handleid="failed"]')).not.toBeNull();
   });
 
+  it('shows the Graph Failed default route until failure is explicitly connected', () => {
+    const failure = {
+      ...blueprintSocket('failed', 'output', 'Failed'),
+      outcome_id: 'failed',
+      outcome_class: 'failure',
+      terminal_allowed: false,
+      default_route: 'graph_failed',
+    };
+    const { rerender } = renderNode(PluginNode, {
+      label: 'OOB', nodeId: 'oob', inputs: [], outputs: [],
+      execInputs: [blueprintSocket('in', 'input', 'In')],
+      execOutputs: [failure],
+      connectedHandles: [],
+    } satisfies PluginNodeData);
+    expect(screen.getByText('默认失败路由 → 图失败')).toBeVisible();
+
+    const connected = {
+      label: 'OOB', nodeId: 'oob', inputs: [], outputs: [],
+      execInputs: [blueprintSocket('in', 'input', 'In')],
+      execOutputs: [failure],
+      connectedHandles: ['failed'],
+    } satisfies PluginNodeData;
+    rerender(<ReactFlowProvider><PluginNode {...({
+      id: connected.nodeId, data: connected, selected: false,
+    } as unknown as NodeProps)} /></ReactFlowProvider>);
+    expect(screen.getByText('失败 → 已连接')).toBeVisible();
+  });
+
   it('edits an unconnected Branch condition from the flow card', async () => {
     const user = userEvent.setup();
     const onFieldValueChange = vi.fn();
@@ -206,5 +234,6 @@ function blueprintSocket(
     unit: '', shape: [], semantic_tags: [], required: direction === 'input',
     widget: '', enum_values: [], default_value: '', connectable: true,
     group: 'Execution', importance: 'primary', display_name: displayName, description: '',
+    outcome_id: '', outcome_class: '', terminal_allowed: false, default_route: '',
   };
 }

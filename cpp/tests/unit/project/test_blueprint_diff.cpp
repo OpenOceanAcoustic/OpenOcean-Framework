@@ -28,6 +28,7 @@ blueprint::BlueprintDocument make_document() {
         .type_id = "core.json",
         .adapter_id = {},
         .dataset_mapping_id = {},
+        .exec = {},
     });
     REQUIRE(graph.add_node(std::move(node)));
     auto document = blueprint::BlueprintDocument::from_graph(std::move(graph)).value();
@@ -82,6 +83,7 @@ TEST_CASE("BlueprintDiff reports stable node and edge ordering",
         .type_id = "core.json",
         .adapter_id = {},
         .dataset_mapping_id = {},
+        .exec = {},
     });
     REQUIRE(after.graph.add_node(std::move(second)));
 

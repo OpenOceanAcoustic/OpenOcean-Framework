@@ -71,6 +71,7 @@ import {
 } from '../blueprint/schemaInterpreter';
 import { graphToReactFlow, pluginKey } from '../blueprint/toReactFlow';
 import { preflightBlueprint } from './blueprint/preflight';
+import { AuthoringQueue } from './authoringQueue';
 import { PluginNode, type PluginNodeData, type PortFieldView } from '../components/PluginNode';
 import { FlowNode, type FlowNodeData } from '../components/FlowNode';
 import { SinkNode, type SinkNodeData } from '../components/SinkNode';
@@ -114,6 +115,7 @@ export function ScratchStudio() {
   const [graphRevision, setGraphRevision] = useState(0);
   const [executionModel, setExecutionModel] = useState<'dataflow' | 'hybrid_token'>('dataflow');
   const graphRevisionRef = useRef(0);
+  const authoringQueueRef = useRef(new AuthoringQueue());
   const [activeRunId, setActiveRunId] = useState('');
   const [eventSequence, setEventSequence] = useState(0);
   const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
@@ -402,7 +404,7 @@ export function ScratchStudio() {
     onError: appendError,
   });
   const sessionMutation = useMutation({
-    mutationFn: () => createSession(sessionId),
+    mutationFn: () => authoringQueueRef.current.run(() => createSession(sessionId)),
     onSuccess: (session) => { recordGraphRevision(session.graph_revision); appendLog(`session ready ${session.session_id}`); },
     onError: appendError,
   });
@@ -433,7 +435,7 @@ export function ScratchStudio() {
     onError: appendError,
   });
   const createTemplateNodeMutation = useMutation({
-    mutationFn: async ({ templateId, x, y }: { templateId: string; x: number; y: number }) => {
+    mutationFn: ({ templateId, x, y }: { templateId: string; x: number; y: number }) => authoringQueueRef.current.run(async () => {
       const template = nodeTemplatesQuery.data?.templates.find((item) => item.node_template_id === templateId);
       if (!template) throw new Error('node template is no longer available');
       if (template.category === 'flow') {
@@ -443,7 +445,7 @@ export function ScratchStudio() {
       const inspected = await inspectPlugin(template.plugin_id, template.plugin_version);
       const mutation = await createNodeFromTemplate(sessionId, templateId, x, y);
       return { mutation, inspected, template };
-    },
+    }),
     onSuccess: ({ mutation, inspected, template }) => {
       const nextMetadata = inspected
         ? { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected }
@@ -811,9 +813,9 @@ export function ScratchStudio() {
   async function changeExecutionModel(value: 'dataflow' | 'hybrid_token') {
     if (graphEditDisabled) return appendLog('execution model update blocked: active run');
     try {
-      const document = await setGraphExecutionModel(
+      const document = await authoringQueueRef.current.run(() => setGraphExecutionModel(
         sessionId, value, graphRevisionRef.current,
-      );
+      ));
       const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
       const converted = graphToReactFlow(document.graph_json, {
         pluginMetadata,

@@ -3,6 +3,7 @@ export type NodeRuntimeState =
   | 'running'
   | 'succeeded'
   | 'failed'
+  | 'failed-recovered'
   | 'paused'
   | 'canceled'
   | 'skipped'
@@ -25,6 +26,14 @@ export function mapRuntimeEventsToNodeStates(
       stringValue(event.name) ??
       ''
     ).toLowerCase();
+    const failureHandled = booleanValue(event.failure_handled) ?? booleanValue(attributes.failure_handled);
+    const outcomeClass = (
+      stringValue(event.outcome_class) ?? stringValue(attributes.outcome_class) ?? ''
+    ).toLowerCase();
+    if (eventName.includes('control_outcome_routed') && failureHandled && outcomeClass === 'failure') {
+      next[nodeId] = 'failed-recovered';
+      continue;
+    }
     const explicitStatus = (stringValue(event.status) ?? stringValue(attributes.status) ?? '').toLowerCase();
     const state = eventState(`${eventName} ${explicitStatus}`);
     if (state) next[nodeId] = state;
@@ -49,4 +58,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function booleanValue(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
 }

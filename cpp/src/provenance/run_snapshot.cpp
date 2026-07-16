@@ -136,12 +136,19 @@ bool is_error_or_fatal(diagnostics::Severity severity) noexcept {
 
 bool has_failed_fact(const RunSnapshot& snapshot) noexcept {
     for (const auto& node : snapshot.nodes) {
-        if (node.failed) return true;
+        if (node.failed && !node.failure_handled) return true;
     }
     for (const auto& diagnostic : snapshot.diagnostics) {
         if (is_error_or_fatal(diagnostic.severity)) return true;
     }
     return false;
+}
+
+bool has_handled_failure_fact(const RunSnapshot& snapshot) noexcept {
+    return std::any_of(snapshot.nodes.begin(), snapshot.nodes.end(),
+                       [](const NodeExecutionRecord& node) {
+                           return node.failed && node.failure_handled;
+                       });
 }
 
 bool has_cancelled_fact(const RunSnapshot& snapshot) noexcept {
@@ -217,6 +224,7 @@ RunOutcome infer_outcome(const RunSnapshot& snapshot) noexcept {
     if (has_failed_fact(snapshot)) return RunOutcome::kFailed;
     if (has_cancelled_fact(snapshot)) return RunOutcome::kCancelled;
     if (has_paused_fact(snapshot)) return RunOutcome::kPaused;
+    if (has_handled_failure_fact(snapshot)) return RunOutcome::kCompletedWithRecovery;
     if (has_success_fact(snapshot)) return RunOutcome::kSucceeded;
     return snapshot.metadata.outcome;
 }
@@ -226,6 +234,7 @@ RunOutcome infer_outcome(const RunSnapshot& snapshot) noexcept {
 std::string_view to_string(RunOutcome outcome) noexcept {
     switch (outcome) {
     case RunOutcome::kSucceeded: return "succeeded";
+    case RunOutcome::kCompletedWithRecovery: return "completed_with_recovery";
     case RunOutcome::kFailed: return "failed";
     case RunOutcome::kCancelled: return "cancelled";
     case RunOutcome::kPaused: return "paused";
@@ -236,6 +245,7 @@ std::string_view to_string(RunOutcome outcome) noexcept {
 
 RunOutcome run_outcome_from_string(std::string_view text) noexcept {
     if (text == "succeeded") return RunOutcome::kSucceeded;
+    if (text == "completed_with_recovery") return RunOutcome::kCompletedWithRecovery;
     if (text == "failed") return RunOutcome::kFailed;
     if (text == "cancelled") return RunOutcome::kCancelled;
     if (text == "paused") return RunOutcome::kPaused;
@@ -266,6 +276,7 @@ bool NodeExecutionRecord::operator==(const NodeExecutionRecord& rhs) const noexc
            started == rhs.started &&
            completed == rhs.completed &&
            failed == rhs.failed &&
+           failure_handled == rhs.failure_handled &&
            cancelled == rhs.cancelled &&
            skipped_by_cache == rhs.skipped_by_cache &&
            skipped_by_resume == rhs.skipped_by_resume &&
@@ -378,8 +389,14 @@ void RunSnapshotBuilder::record_event(const runtime::ExecutionEvent& event) {
     case runtime::ExecutionEvent::Type::kRunCompleted:
         snapshot_.metadata.finished_unix_millis = timestamp;
         if (!has_failed_fact(snapshot_) && !has_cancelled_fact(snapshot_) && !has_paused_fact(snapshot_)) {
-            snapshot_.metadata.outcome = RunOutcome::kSucceeded;
+            snapshot_.metadata.outcome = has_handled_failure_fact(snapshot_)
+                ? RunOutcome::kCompletedWithRecovery
+                : RunOutcome::kSucceeded;
         }
+        return;
+    case runtime::ExecutionEvent::Type::kRunFailed:
+        snapshot_.metadata.finished_unix_millis = timestamp;
+        snapshot_.metadata.outcome = RunOutcome::kFailed;
         return;
     case runtime::ExecutionEvent::Type::kRunCancelled:
         snapshot_.metadata.finished_unix_millis = timestamp;
@@ -403,6 +420,8 @@ void RunSnapshotBuilder::record_event(const runtime::ExecutionEvent& event) {
     case runtime::ExecutionEvent::Type::kTaskSkippedByCache:
     case runtime::ExecutionEvent::Type::kTaskSkippedByResume:
     case runtime::ExecutionEvent::Type::kTaskSkippedByControl:
+    case runtime::ExecutionEvent::Type::kControlOutcomeRouted:
+    case runtime::ExecutionEvent::Type::kGraphTerminalEntered:
         break;
     }
 
@@ -459,8 +478,31 @@ void RunSnapshotBuilder::record_event(const runtime::ExecutionEvent& event) {
         node.attributes["lifecycle.state"] = "skipped_by_control";
         if (!event.message.empty()) node.attributes["control.skip_reason"] = event.message;
         break;
+    case runtime::ExecutionEvent::Type::kControlOutcomeRouted:
+        node.attributes["control.outcome.id"] = event.outcome_id;
+        node.attributes["control.outcome.class"] = event.outcome_class;
+        node.attributes["control.outcome.route"] = event.route_kind;
+        if (!event.target_node_id.empty()) {
+            node.attributes["control.outcome.target_node_id"] = event.target_node_id;
+        }
+        if (!event.target_pin_id.empty()) {
+            node.attributes["control.outcome.target_pin_id"] = event.target_pin_id;
+        }
+        node.failure_handled = event.failure_handled;
+        if (node.failed && node.failure_handled) {
+            snapshot_.metadata.outcome = RunOutcome::kCompletedWithRecovery;
+        }
+        break;
+    case runtime::ExecutionEvent::Type::kGraphTerminalEntered:
+        node.attributes["control.outcome.route"] = "graph_failed";
+        node.attributes["graph.terminal"] = "failed";
+        snapshot_.attributes["graph.failed.source_node_id"] = node.node_id;
+        snapshot_.attributes["graph.failed.message"] = event.message;
+        snapshot_.metadata.outcome = RunOutcome::kFailed;
+        break;
     case runtime::ExecutionEvent::Type::kRunStarted:
     case runtime::ExecutionEvent::Type::kRunCompleted:
+    case runtime::ExecutionEvent::Type::kRunFailed:
     case runtime::ExecutionEvent::Type::kRunCancelled:
     case runtime::ExecutionEvent::Type::kRunPaused:
         break;
@@ -544,6 +586,7 @@ void to_json(nlohmann::json& j, const NodeExecutionRecord& record) {
         {"started", record.started},
         {"completed", record.completed},
         {"failed", record.failed},
+        {"failure_handled", record.failure_handled},
         {"cancelled", record.cancelled},
         {"skipped_by_cache", record.skipped_by_cache},
         {"skipped_by_resume", record.skipped_by_resume},
@@ -570,6 +613,7 @@ void from_json(const nlohmann::json& j, NodeExecutionRecord& record) {
     record.started = bool_or(j, "started");
     record.completed = bool_or(j, "completed");
     record.failed = bool_or(j, "failed");
+    record.failure_handled = bool_or(j, "failure_handled");
     record.cancelled = bool_or(j, "cancelled");
     record.skipped_by_cache = bool_or(j, "skipped_by_cache");
     record.skipped_by_resume = bool_or(j, "skipped_by_resume");

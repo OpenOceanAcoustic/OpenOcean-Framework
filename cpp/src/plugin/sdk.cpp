@@ -1358,6 +1358,36 @@ InterfaceBindBuilder& InterfaceBindBuilder::node_activation_mode(
     return *this;
 }
 
+InterfaceBindBuilder& InterfaceBindBuilder::exec_outcome(
+    std::string node_id,
+    std::string outcome_id,
+    std::string display_name,
+    blueprint::ExecOutcomeClass outcome_class,
+    bool terminal_allowed) {
+    auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
+        [&](const auto& item) { return item.node_id == node_id; });
+    if (it == package_nodes_.end()) {
+        package_nodes_.push_back(PackageNodeContract{
+            std::move(node_id), PluginNodeRole::kAlgorithm, std::nullopt,
+            PluginNodeActivationMode::kExecAction, {}});
+        it = std::prev(package_nodes_.end());
+    }
+    it->activation_mode = PluginNodeActivationMode::kExecAction;
+    const auto existing = std::find_if(
+        it->exec_outcomes.begin(), it->exec_outcomes.end(),
+        [&](const PluginExecOutcomeContract& outcome) {
+            return outcome.outcome_id == outcome_id;
+        });
+    PluginExecOutcomeContract outcome{std::move(outcome_id), std::move(display_name),
+                                      outcome_class, terminal_allowed};
+    if (existing == it->exec_outcomes.end()) {
+        it->exec_outcomes.push_back(std::move(outcome));
+    } else {
+        *existing = std::move(outcome);
+    }
+    return *this;
+}
+
 InterfaceBindBuilder& InterfaceBindBuilder::adapter_contract(
     std::string node_id, AdapterContract contract) {
     const auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
@@ -1433,6 +1463,38 @@ PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
             out.nodes.push_back(PackageNodeContract{
                 node.id, PluginNodeRole::kAlgorithm, std::nullopt});
         }
+    }
+    for (auto& node : out.nodes) {
+        if (node.activation_mode != PluginNodeActivationMode::kExecAction) {
+            node.exec_outcomes.clear();
+            continue;
+        }
+        const auto ensure_outcome = [&](PluginExecOutcomeContract required,
+                                        std::size_t position) {
+            const auto found = std::find_if(
+                node.exec_outcomes.begin(), node.exec_outcomes.end(),
+                [&](const PluginExecOutcomeContract& existing) {
+                    return existing.outcome_id == required.outcome_id;
+                });
+            if (found != node.exec_outcomes.end()) {
+                *found = std::move(required);
+                const auto value = std::move(*found);
+                node.exec_outcomes.erase(found);
+                node.exec_outcomes.insert(
+                    node.exec_outcomes.begin() +
+                        static_cast<std::ptrdiff_t>(
+                            std::min(position, node.exec_outcomes.size())),
+                    std::move(value));
+                return;
+            }
+            node.exec_outcomes.insert(
+                node.exec_outcomes.begin() +
+                    static_cast<std::ptrdiff_t>(
+                        std::min(position, node.exec_outcomes.size())),
+                std::move(required));
+        };
+        ensure_outcome({"done", "Done", blueprint::ExecOutcomeClass::kSuccess, true}, 0);
+        ensure_outcome({"failed", "Failed", blueprint::ExecOutcomeClass::kFailure, false}, 1);
     }
     out.execution = package_execution_;
     return out;
@@ -1991,6 +2053,50 @@ contracts::ContractValidationResult validate_plugin_package_spec(
                       "node activation mode must be exec_action or pure_data",
                       path + ".activation_mode");
         }
+        if (node.activation_mode == PluginNodeActivationMode::kExecAction) {
+            std::set<std::string> outcome_ids;
+            bool has_done = false;
+            bool has_failed = false;
+            for (std::size_t outcome_index = 0;
+                 outcome_index < node.exec_outcomes.size(); ++outcome_index) {
+                const auto& outcome = node.exec_outcomes[outcome_index];
+                const auto outcome_path = path + ".exec_outcomes[" +
+                                          std::to_string(outcome_index) + "]";
+                if (outcome.outcome_id.empty() ||
+                    !outcome_ids.insert(outcome.outcome_id).second ||
+                    outcome.outcome_class == blueprint::ExecOutcomeClass::kNone) {
+                    add_error(result, "package_spec.exec_outcome",
+                              "exec outcome requires a unique id and semantic class",
+                              outcome_path);
+                }
+                if (outcome.outcome_id == "done") {
+                    has_done = outcome.outcome_class ==
+                                   blueprint::ExecOutcomeClass::kSuccess &&
+                               outcome.terminal_allowed;
+                }
+                if (outcome.outcome_id == "failed") {
+                    has_failed = outcome.outcome_class ==
+                                     blueprint::ExecOutcomeClass::kFailure &&
+                                 !outcome.terminal_allowed;
+                }
+                if (outcome.outcome_class == blueprint::ExecOutcomeClass::kFailure &&
+                    outcome.terminal_allowed) {
+                    add_error(result, "package_spec.failure_outcome_terminal",
+                              "failure outcomes cannot silently terminate an activation",
+                              outcome_path + ".terminal_allowed");
+                }
+            }
+            if (!has_done || !has_failed) {
+                add_error(result, "package_spec.base_exec_outcomes",
+                          "exec_action requires semantic done and failed outcomes",
+                          path + ".exec_outcomes",
+                          "Build the package through interface_bind so base outcomes are generated.");
+            }
+        } else if (!node.exec_outcomes.empty()) {
+            add_error(result, "package_spec.pure_data_exec_outcomes",
+                      "pure_data nodes cannot declare exec outcomes",
+                      path + ".exec_outcomes");
+        }
         if (node.role == PluginNodeRole::kAdapter && !node.adapter.has_value()) {
             add_error(result, "package_spec.adapter_contract", "adapter role requires a contract",
                       path + ".adapter");
@@ -2038,7 +2144,16 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
     for (const auto& node : spec.nodes) {
         OrderedJson item{{"node_id", node.node_id},
                          {"role", owned(to_string(node.role))},
-                         {"activation_mode", owned(to_string(node.activation_mode))}};
+                         {"activation_mode", owned(to_string(node.activation_mode))},
+                         {"exec_outcomes", OrderedJson::array()}};
+        for (const auto& outcome : node.exec_outcomes) {
+            item["exec_outcomes"].push_back(OrderedJson{
+                {"outcome_id", outcome.outcome_id},
+                {"display_name", outcome.display_name},
+                {"outcome_class", owned(blueprint::to_string(outcome.outcome_class))},
+                {"terminal_allowed", outcome.terminal_allowed},
+            });
+        }
         if (node.adapter.has_value()) {
             item["adapter"] = OrderedJson{{"source_schema_id", node.adapter->source_schema_id},
                                            {"target_schema_id", node.adapter->target_schema_id},
@@ -2108,6 +2223,18 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
             node.role = plugin_node_role_from_string(item.value("role", ""));
             node.activation_mode = plugin_node_activation_mode_from_string(
                 item.value("activation_mode", "exec_action"));
+            node.exec_outcomes.clear();
+            if (item.contains("exec_outcomes") && item["exec_outcomes"].is_array()) {
+                for (const auto& outcome : item["exec_outcomes"]) {
+                    node.exec_outcomes.push_back(PluginExecOutcomeContract{
+                        outcome.value("outcome_id", ""),
+                        outcome.value("display_name", ""),
+                        blueprint::exec_outcome_class_from_string(
+                            outcome.value("outcome_class", "none")),
+                        outcome.value("terminal_allowed", false),
+                    });
+                }
+            }
             if (item.contains("adapter")) {
                 const auto& adapter = item["adapter"];
                 node.adapter = AdapterContract{adapter.value("source_schema_id", ""),
@@ -4589,9 +4716,11 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
                                256},
     };
 
-    return interface_bind(owned(kCoreChainPluginId),
-                          "OpenOcean CoreChain APKG Gate",
-                          owned(kCoreChainPluginVersion))
+    const auto packaged_worker = std::filesystem::path("runtime") /
+                                 std::filesystem::path(worker_entrypoint).filename();
+    auto package = interface_bind(owned(kCoreChainPluginId),
+                                  "OpenOcean CoreChain APKG Gate",
+                                  owned(kCoreChainPluginVersion))
         .abi_version("openocean.process.abi.v1")
         .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
         .payload(core_chain_request_payload())
@@ -4603,6 +4732,15 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
         .sdk_log(std::move(log))
         .certification_fault_fixture(std::move(fault_fixture))
         .build_package();
+    PluginPackageSpec package_spec;
+    package_spec.plugin = package;
+    package_spec.nodes.push_back(PackageNodeContract{
+        owned(kCoreChainNodeId), PluginNodeRole::kAlgorithm, std::nullopt,
+        PluginNodeActivationMode::kExecAction});
+    package_spec.execution.kind = PackageExecutionKind::kNativeWorker;
+    package_spec.execution.entrypoint = packaged_worker.generic_string();
+    package.package_spec_json = plugin_package_spec_to_json(package_spec).dump();
+    return package;
 }
 
 compiler::ExecutionPlan arithmetic_example_execution_plan(std::string node_id) {

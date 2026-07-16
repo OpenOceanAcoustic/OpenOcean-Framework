@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+
 using namespace openocean::blueprint;
 
 namespace {
@@ -204,12 +206,119 @@ TEST_CASE("BlueprintGraph: nlohmann ADL conversion preserves graph semantics", "
     REQUIRE(parsed == graph);
 }
 
+TEST_CASE("BlueprintGraph: persists graph failure policy and exec outcome semantics",
+          "[unit][blueprint][control]") {
+    Graph graph;
+    graph.id = "control-policy";
+    graph.execution_model = GraphExecutionModel::kHybridToken;
+    graph.control_policy.unhandled_failure = UnhandledFailurePolicy::kGraphFailed;
+
+    Node action;
+    action.id = "action";
+    Pin input;
+    input.id = "in";
+    input.display_name = "In";
+    input.direction = PinDirection::kInput;
+    input.kind = PinKind::kExec;
+    action.inputs.push_back(input);
+    Pin done;
+    done.id = "done";
+    done.display_name = "Done";
+    done.direction = PinDirection::kOutput;
+    done.kind = PinKind::kExec;
+    done.exec = ExecPinSemantics{
+        .outcome_id = "done",
+        .outcome_class = ExecOutcomeClass::kSuccess,
+        .terminal_allowed = true,
+    };
+    action.outputs.push_back(done);
+    Pin failed;
+    failed.id = "failed";
+    failed.display_name = "Failed";
+    failed.direction = PinDirection::kOutput;
+    failed.kind = PinKind::kExec;
+    failed.exec = ExecPinSemantics{
+        .outcome_id = "failed",
+        .outcome_class = ExecOutcomeClass::kFailure,
+    };
+    action.outputs.push_back(failed);
+    graph.nodes.push_back(action);
+
+    const auto restored = Graph::from_json(graph.to_json());
+    REQUIRE(restored.control_policy.unhandled_failure ==
+            UnhandledFailurePolicy::kGraphFailed);
+    REQUIRE(restored.nodes.size() == 1);
+    REQUIRE(restored.nodes.front().outputs.at(0).exec.outcome_id == "done");
+    REQUIRE(restored.nodes.front().outputs.at(0).exec.outcome_class ==
+            ExecOutcomeClass::kSuccess);
+    REQUIRE(restored.nodes.front().outputs.at(0).exec.terminal_allowed);
+    REQUIRE(restored.nodes.front().outputs.at(1).exec.outcome_class ==
+            ExecOutcomeClass::kFailure);
+
+    const auto legacy = Graph::from_json(R"({"id":"legacy","nodes":[],"edges":[]})");
+    REQUIRE(legacy.control_policy.unhandled_failure ==
+            UnhandledFailurePolicy::kGraphFailed);
+}
+
 TEST_CASE("BlueprintGraph: validation accepts a generic expression graph", "[unit][blueprint]") {
     auto graph = pipeline_mock_graph();
     auto result = graph.validate();
 
     REQUIRE(result.ok());
     REQUIRE(result.diagnostics.empty());
+}
+
+TEST_CASE("BlueprintGraph: validation rejects unsupported control policy versions",
+          "[unit][blueprint][control]") {
+    Graph graph;
+    graph.id = "unsupported-policy";
+    graph.execution_model = GraphExecutionModel::kHybridToken;
+    graph.control_policy.version = 2;
+
+    const auto result = graph.validate();
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-BLUEPRINT-CONTROL-001";
+    }));
+}
+
+TEST_CASE("BlueprintGraph: validation requires formal outcomes on external action nodes",
+          "[unit][blueprint][control]") {
+    Graph graph;
+    graph.id = "missing-action-outcomes";
+    graph.execution_model = GraphExecutionModel::kHybridToken;
+
+    Node action;
+    action.id = "action";
+    action.manifest_node_id = "Test.Action";
+    action.activation_mode = NodeActivationMode::kExecAction;
+
+    Pin in;
+    in.id = "in";
+    in.direction = PinDirection::kInput;
+    in.kind = PinKind::kExec;
+    action.inputs.push_back(in);
+
+    Pin out;
+    out.id = "out";
+    out.direction = PinDirection::kOutput;
+    out.kind = PinKind::kExec;
+    action.outputs.push_back(out);
+    graph.nodes.push_back(action);
+
+    const auto result = graph.validate();
+
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-BLUEPRINT-PIN-005";
+    }));
+    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-BLUEPRINT-CONTROL-003";
+    }));
+    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-BLUEPRINT-CONTROL-004";
+    }));
 }
 
 TEST_CASE("BlueprintGraph: validation reports duplicate nodes and dangling edges", "[unit][blueprint]") {

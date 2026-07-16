@@ -19,11 +19,12 @@
 namespace openocean {
 namespace provenance {
 
-inline constexpr std::uint32_t kRunSnapshotSchemaVersion = 3;
+inline constexpr std::uint32_t kRunSnapshotSchemaVersion = 4;
 
 enum class RunOutcome : std::uint8_t {
     kUnknown = 0,
     kSucceeded,
+    kCompletedWithRecovery,
     kFailed,
     kCancelled,
     kPaused,
@@ -58,6 +59,7 @@ struct NodeExecutionRecord {
     bool started = false;
     bool completed = false;
     bool failed = false;
+    bool failure_handled = false;
     bool cancelled = false;
     bool skipped_by_cache = false;
     bool skipped_by_resume = false;

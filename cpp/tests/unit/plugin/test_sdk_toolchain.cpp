@@ -1016,6 +1016,8 @@ TEST_CASE("canonical plugin package spec preserves node roles and adapter contra
         .license_text("Demo license\n")
         .node_role("Demo.Algorithm", PluginNodeRole::kAlgorithm)
         .node_activation_mode("Demo.Algorithm", PluginNodeActivationMode::kExecAction)
+        .exec_outcome("Demo.Algorithm", "timed_out", "Timed Out",
+                      blueprint::ExecOutcomeClass::kFailure, false)
         .adapter_contract("Demo.Adapter",
             AdapterContract{"demo.result.v1", "openocean.artifact_ref.v1", true,
                             true, false, false})
@@ -1034,6 +1036,14 @@ TEST_CASE("canonical plugin package spec preserves node roles and adapter contra
     REQUIRE(parsed.value().nodes[0].role == PluginNodeRole::kAlgorithm);
     REQUIRE(parsed.value().nodes[0].activation_mode ==
             PluginNodeActivationMode::kExecAction);
+    REQUIRE(parsed.value().nodes[0].exec_outcomes.size() == 3);
+    CHECK(parsed.value().nodes[0].exec_outcomes[0].outcome_id == "done");
+    CHECK(parsed.value().nodes[0].exec_outcomes[0].outcome_class ==
+          blueprint::ExecOutcomeClass::kSuccess);
+    CHECK(parsed.value().nodes[0].exec_outcomes[1].outcome_id == "failed");
+    CHECK(parsed.value().nodes[0].exec_outcomes[1].outcome_class ==
+          blueprint::ExecOutcomeClass::kFailure);
+    CHECK(parsed.value().nodes[0].exec_outcomes[2].outcome_id == "timed_out");
     REQUIRE(parsed.value().nodes[1].role == PluginNodeRole::kAdapter);
     REQUIRE(parsed.value().nodes[1].activation_mode ==
             PluginNodeActivationMode::kPureData);
@@ -1067,6 +1077,31 @@ TEST_CASE("canonical package spec rejects executable script escape hatches",
     const auto adapter_validation = validate_plugin_package_spec(spec);
     REQUIRE_FALSE(adapter_validation.ok());
     REQUIRE(has_code(adapter_validation, "package_spec.adapter_schema"));
+}
+
+TEST_CASE("canonical package spec rejects missing or terminal failure outcomes",
+          "[unit][plugin][sdk][package-spec][outcome][defensive]") {
+    PluginPackageSpec spec;
+    spec.plugin = build_arithmetic_example_plugin_package();
+    spec.nodes.push_back(PackageNodeContract{
+        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
+        std::nullopt, PluginNodeActivationMode::kExecAction});
+
+    spec.nodes.front().exec_outcomes.clear();
+    auto validation = validate_plugin_package_spec(spec);
+    REQUIRE_FALSE(validation.ok());
+    REQUIRE(has_code(validation, "package_spec.base_exec_outcomes"));
+
+    spec.nodes.front().exec_outcomes = {
+        PluginExecOutcomeContract{"done", "Done",
+                                  blueprint::ExecOutcomeClass::kSuccess, true},
+        PluginExecOutcomeContract{"failed", "Failed",
+                                  blueprint::ExecOutcomeClass::kFailure, true},
+    };
+    validation = validate_plugin_package_spec(spec);
+    REQUIRE_FALSE(validation.ok());
+    REQUIRE(has_code(validation, "package_spec.failure_outcome_terminal"));
+    REQUIRE(has_code(validation, "package_spec.base_exec_outcomes"));
 }
 
 TEST_CASE("package spec v2 preserves composite blueprint contracts",

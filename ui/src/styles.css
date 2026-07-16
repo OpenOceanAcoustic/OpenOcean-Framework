@@ -678,6 +678,36 @@ button {
   text-align: right;
 }
 
+.plugin-exec-socket.failure-outcome:not(.connected)::after {
+  content: '';
+  display: block;
+  width: 22px;
+  margin: 3px 0 0 auto;
+  border-top: 1px dashed #dc2626;
+}
+
+.failure-route-badge {
+  display: block;
+  margin-top: 3px;
+  color: #b91c1c;
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.graph-control-policy {
+  border-left: 3px solid #dc2626;
+  background: #fff7f7;
+  padding: 6px 8px;
+  color: #991b1b;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.plugin-exec-socket.failure-outcome.connected .failure-route-badge {
+  color: #475569;
+}
+
 .field-tree-group {
   border-left: 2px solid #cbd5e1;
   padding-left: 6px;
@@ -1734,6 +1764,7 @@ button {
 .node-runtime-chip.state-running { background: #dbeafe; color: #1d4ed8; }
 .node-runtime-chip.state-succeeded { background: #dcfce7; color: #15803d; }
 .node-runtime-chip.state-failed { background: #fee2e2; color: #b91c1c; }
+.node-runtime-chip.state-failed-recovered { background: #ffedd5; color: #9a3412; }
 .node-runtime-chip.state-paused { background: #fef3c7; color: #92400e; }
 .node-runtime-chip.state-canceled { background: #e5e7eb; color: #4b5563; }
 .node-runtime-chip.state-cache-hit { background: #ede9fe; color: #6d28d9; }
@@ -1741,6 +1772,7 @@ button {
 .react-flow__node.runtime-node-running { box-shadow: 0 0 0 2px #3b82f6, 0 8px 18px rgb(15 23 42 / .12); }
 .react-flow__node.runtime-node-succeeded { box-shadow: 0 0 0 2px #22c55e, 0 8px 18px rgb(15 23 42 / .1); }
 .react-flow__node.runtime-node-failed { box-shadow: 0 0 0 2px #ef4444, 0 8px 18px rgb(15 23 42 / .12); }
+.react-flow__node.runtime-node-failed-recovered { box-shadow: 0 0 0 2px #f97316, 0 8px 18px rgb(15 23 42 / .12); }
 .react-flow__node.runtime-node-paused { box-shadow: 0 0 0 2px #f59e0b, 0 8px 18px rgb(15 23 42 / .12); }
 .react-flow__node.runtime-node-cache-hit { box-shadow: 0 0 0 2px #8b5cf6, 0 8px 18px rgb(15 23 42 / .1); }
 

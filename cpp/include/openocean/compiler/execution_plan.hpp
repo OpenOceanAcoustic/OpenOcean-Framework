@@ -27,6 +27,7 @@ struct PlanPinContract {
     std::string adapter_id;
     std::string dataset_mapping_id;
     blueprint::PinKind kind = blueprint::PinKind::kData;
+    blueprint::ExecPinSemantics exec{};
 
     [[nodiscard]] bool operator==(const PlanPinContract& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PlanPinContract& rhs) const noexcept { return !(*this == rhs); }
@@ -111,6 +112,29 @@ struct CompiledControlSuccessor {
     [[nodiscard]] bool operator==(const CompiledControlSuccessor&) const = default;
 };
 
+enum class OutcomeRouteKind : std::uint8_t {
+    kExplicitSuccessor = 0,
+    kGraphFailed,
+    kActivationComplete,
+};
+
+[[nodiscard]] std::string_view to_string(OutcomeRouteKind kind) noexcept;
+[[nodiscard]] OutcomeRouteKind outcome_route_kind_from_string(
+    std::string_view text) noexcept;
+
+struct CompiledOutcomeRoute {
+    std::string source_node_id;
+    std::string source_pin_id;
+    std::string outcome_id;
+    blueprint::ExecOutcomeClass outcome_class = blueprint::ExecOutcomeClass::kNone;
+    OutcomeRouteKind route_kind = OutcomeRouteKind::kActivationComplete;
+    std::string successor_edge_id;
+    std::string target_node_id;
+    std::string target_pin_id;
+
+    [[nodiscard]] bool operator==(const CompiledOutcomeRoute&) const = default;
+};
+
 struct CompiledLoop {
     std::string node_id;
     blueprint::ControlNodeKind kind = blueprint::ControlNodeKind::kNone;
@@ -130,9 +154,11 @@ struct CompiledControlFlow {
     std::string entry_node_id;
     std::vector<CompiledControlSuccessor> successors;
     std::vector<CompiledLoop> loops;
+    std::vector<CompiledOutcomeRoute> outcome_routes;
 
     [[nodiscard]] bool empty() const noexcept {
-        return entry_node_id.empty() && successors.empty() && loops.empty();
+        return entry_node_id.empty() && successors.empty() && loops.empty() &&
+               outcome_routes.empty();
     }
     [[nodiscard]] bool operator==(const CompiledControlFlow&) const = default;
 };
@@ -225,6 +251,7 @@ struct ExecutionPlan {
     std::uint64_t blueprint_revision = 0;
     blueprint::GraphExecutionModel execution_model = blueprint::GraphExecutionModel::kDataflow;
     std::uint32_t context_schema_version = 0;
+    blueprint::GraphControlPolicy control_policy;
     std::vector<PlanNode> nodes;
     std::vector<PlanEdge> edges;
     std::vector<std::string> topological_order;
@@ -250,6 +277,8 @@ void to_json(nlohmann::json& j, const PlanEdge& edge);
 void from_json(const nlohmann::json& j, PlanEdge& edge);
 void to_json(nlohmann::json& j, const CompiledControlSuccessor& value);
 void from_json(const nlohmann::json& j, CompiledControlSuccessor& value);
+void to_json(nlohmann::json& j, const CompiledOutcomeRoute& value);
+void from_json(const nlohmann::json& j, CompiledOutcomeRoute& value);
 void to_json(nlohmann::json& j, const CompiledLoop& value);
 void from_json(const nlohmann::json& j, CompiledLoop& value);
 void to_json(nlohmann::json& j, const CompiledControlFlow& value);

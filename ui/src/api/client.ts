@@ -450,6 +450,10 @@ export interface BlueprintSocketDescriptor {
   importance: string;
   display_name: string;
   description: string;
+  outcome_id?: string;
+  outcome_class?: 'success' | 'control' | 'failure' | 'cancellation' | string;
+  terminal_allowed?: boolean;
+  default_route?: 'graph_failed' | 'activation_complete' | 'explicit_connection_required' | string;
 }
 
 export interface AdapterRecommendation {

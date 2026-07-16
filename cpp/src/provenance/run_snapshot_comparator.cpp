@@ -202,12 +202,17 @@ std::vector<diagnostics::Diagnostic> validate_run_snapshot_consistency(
 
     std::size_t succeeded = 0;
     std::size_t failed = 0;
+    std::size_t handled_failures = 0;
     std::size_t cancelled = 0;
     std::size_t skipped_by_cache = 0;
     std::size_t skipped_by_resume = 0;
     std::size_t skipped_by_control = 0;
     for (const auto& node : snapshot.nodes) {
-        if (node.failed) ++failed;
+        if (node.failed && node.failure_handled) {
+            ++handled_failures;
+        } else if (node.failed) {
+            ++failed;
+        }
         if (node.cancelled) ++cancelled;
         if (node.skipped_by_cache) ++skipped_by_cache;
         if (node.skipped_by_resume) ++skipped_by_resume;
@@ -243,6 +248,12 @@ std::vector<diagnostics::Diagnostic> validate_run_snapshot_consistency(
              "RunSnapshot resume-skip node count does not match ExecutionResult",
              {}, "nodes.skipped_by_resume", "Record every resume skip with a node record.");
     }
+    if (execution.handled_failures != handled_failures) {
+        emit("OO-SNAPSHOT-CONSISTENCY-016",
+             "RunSnapshot handled-failure count does not match ExecutionResult",
+             {}, "nodes.failure_handled",
+             "Keep explicit recovery routing and Snapshot failure facts aligned.");
+    }
     if (execution.skipped_by_control != skipped_by_control) {
         emit("OO-SNAPSHOT-CONSISTENCY-015",
              "RunSnapshot control-skip node count does not match ExecutionResult",
@@ -254,6 +265,13 @@ std::vector<diagnostics::Diagnostic> validate_run_snapshot_consistency(
         emit("OO-SNAPSHOT-CONSISTENCY-020",
              "Successful ExecutionResult must produce a succeeded RunSnapshot",
              {}, "metadata.outcome", "Use RunSnapshotBuilder::finish with the Runtime outcome.");
+    }
+    if (execution.completed_with_recovery &&
+        snapshot.metadata.outcome != RunOutcome::kCompletedWithRecovery) {
+        emit("OO-SNAPSHOT-CONSISTENCY-024",
+             "Recovered ExecutionResult must produce a completed_with_recovery RunSnapshot",
+             {}, "metadata.outcome",
+             "Preserve handled failures instead of rewriting them as success.");
     }
     if (execution.failed > 0 && snapshot.metadata.outcome != RunOutcome::kFailed) {
         emit("OO-SNAPSHOT-CONSISTENCY-021",

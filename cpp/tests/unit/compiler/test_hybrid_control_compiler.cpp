@@ -19,6 +19,15 @@ Pin exec_pin(std::string id, PinDirection direction) {
     return pin;
 }
 
+Pin outcome_pin(std::string id, ExecOutcomeClass outcome_class,
+                bool terminal_allowed = false) {
+    auto pin = exec_pin(id, PinDirection::kOutput);
+    pin.exec.outcome_id = id;
+    pin.exec.outcome_class = outcome_class;
+    pin.exec.terminal_allowed = terminal_allowed;
+    return pin;
+}
+
 Pin data_pin(std::string id, PinDirection direction, std::string type = "json") {
     Pin pin;
     pin.id = std::move(id);
@@ -49,7 +58,10 @@ Node action_node(std::string id) {
     node.plugin_id = "openocean.test";
     node.activation_mode = NodeActivationMode::kExecAction;
     node.inputs.push_back(exec_pin("in", PinDirection::kInput));
-    node.outputs.push_back(exec_pin("out", PinDirection::kOutput));
+    node.outputs = {
+        outcome_pin("done", ExecOutcomeClass::kSuccess, true),
+        outcome_pin("failed", ExecOutcomeClass::kFailure),
+    };
     return node;
 }
 
@@ -91,7 +103,7 @@ Graph simple_hybrid_graph() {
     graph.nodes = {entry, action, done};
     graph.edges = {
         exec_edge("entry-action", "entry", "out", "action", "in"),
-        exec_edge("action-return", "action", "out", "return", "in"),
+        exec_edge("action-return", "action", "done", "return", "in"),
     };
     return graph;
 }
@@ -112,23 +124,65 @@ TEST_CASE("Blueprint graph persists explicit execution model and activation mode
     REQUIRE(migrated.execution_model == GraphExecutionModel::kDataflow);
 }
 
-TEST_CASE("GraphCompiler emits ExecutionPlan v4 control successors",
+TEST_CASE("GraphCompiler emits ExecutionPlan v5 control successors",
           "[compiler][hybrid]") {
     GraphCompiler compiler;
     const auto result = compiler.compile(simple_hybrid_graph(), relaxed_options());
     REQUIRE(result.ok());
-    REQUIRE(result.plan->version == 4);
+    REQUIRE(result.plan->version == 5);
     REQUIRE(result.plan->execution_model == GraphExecutionModel::kHybridToken);
     REQUIRE(result.plan->context_schema_version == 1);
     REQUIRE(result.plan->control_flow.entry_node_id == "entry");
     REQUIRE(result.plan->control_flow.successors.size() == 2);
 }
 
+TEST_CASE("GraphCompiler v5 compiles default and explicit failure outcome routes",
+          "[compiler][hybrid][outcome]") {
+    auto graph = simple_hybrid_graph();
+    auto* action = graph.find_node("action");
+    REQUIRE(action != nullptr);
+    action->outputs.clear();
+    action->outputs = {
+        outcome_pin("done", ExecOutcomeClass::kSuccess, true),
+        outcome_pin("failed", ExecOutcomeClass::kFailure),
+    };
+    auto* return_node = graph.find_node("return");
+    REQUIRE(return_node != nullptr);
+    for (auto& edge : graph.edges) {
+        if (edge.from_node_id == "action") edge.from_pin_id = "done";
+    }
+
+    GraphCompiler compiler;
+    auto result = compiler.compile(graph, relaxed_options());
+    REQUIRE(result.ok());
+    REQUIRE(result.plan->version == 5U);
+    const auto default_route = std::find_if(
+        result.plan->control_flow.outcome_routes.begin(),
+        result.plan->control_flow.outcome_routes.end(), [](const auto& route) {
+            return route.source_node_id == "action" && route.outcome_id == "failed";
+        });
+    REQUIRE(default_route != result.plan->control_flow.outcome_routes.end());
+    REQUIRE(default_route->route_kind == OutcomeRouteKind::kGraphFailed);
+
+    graph.edges.push_back(exec_edge(
+        "action-failed-return", "action", "failed", "return", "in"));
+    result = compiler.compile(graph, relaxed_options());
+    REQUIRE(result.ok());
+    const auto explicit_route = std::find_if(
+        result.plan->control_flow.outcome_routes.begin(),
+        result.plan->control_flow.outcome_routes.end(), [](const auto& route) {
+            return route.source_node_id == "action" && route.outcome_id == "failed";
+        });
+    REQUIRE(explicit_route != result.plan->control_flow.outcome_routes.end());
+    REQUIRE(explicit_route->route_kind == OutcomeRouteKind::kExplicitSuccessor);
+    REQUIRE(explicit_route->successor_edge_id == "action-failed-return");
+}
+
 TEST_CASE("GraphCompiler rejects arbitrary exec cycles",
           "[compiler][hybrid][defensive]") {
     auto graph = simple_hybrid_graph();
     graph.edges.pop_back();
-    graph.edges.push_back(exec_edge("action-entry", "action", "out", "entry", "out"));
+    graph.edges.push_back(exec_edge("action-entry", "action", "done", "entry", "out"));
 
     GraphCompiler compiler;
     const auto result = compiler.compile(graph, relaxed_options());
@@ -172,7 +226,7 @@ TEST_CASE("GraphCompiler accepts only explicit Continue to Loop backedges",
     graph.edges = {
         exec_edge("entry-loop", "entry", "out", "loop", "in"),
         exec_edge("loop-step", "loop", "body", "step", "in"),
-        exec_edge("step-continue", "step", "out", "continue", "in"),
+        exec_edge("step-continue", "step", "done", "continue", "in"),
         exec_edge("continue-loop", "continue", "out", "loop", "continue"),
         exec_edge("loop-return", "loop", "completed", "return", "in"),
     };
@@ -322,7 +376,7 @@ TEST_CASE("GraphCompiler rejects a loop body path without an explicit exit",
     }));
 }
 
-TEST_CASE("BlueprintDocument preserves hybrid ExecutionPlan v4",
+TEST_CASE("BlueprintDocument preserves hybrid ExecutionPlan v5",
           "[compiler][hybrid][document]") {
     auto document = BlueprintDocument::from_graph(simple_hybrid_graph());
     REQUIRE(document.ok());
@@ -331,7 +385,7 @@ TEST_CASE("BlueprintDocument preserves hybrid ExecutionPlan v4",
     GraphCompiler compiler;
     const auto result = compiler.compile(document.value(), relaxed_options());
     REQUIRE(result.ok());
-    REQUIRE(result.plan->version == 4);
+    REQUIRE(result.plan->version == 5);
     REQUIRE(result.plan->execution_model == GraphExecutionModel::kHybridToken);
     REQUIRE(result.plan->context_schema_version == 1);
 }

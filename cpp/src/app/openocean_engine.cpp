@@ -69,8 +69,11 @@ using Json = nlohmann::ordered_json;
         case runtime::ExecutionEvent::Type::kTaskSkippedByCache: return "task_skipped_by_cache";
         case runtime::ExecutionEvent::Type::kTaskSkippedByResume: return "task_skipped_by_resume";
         case runtime::ExecutionEvent::Type::kTaskSkippedByControl: return "task_skipped_by_control";
+        case runtime::ExecutionEvent::Type::kControlOutcomeRouted: return "control_outcome_routed";
+        case runtime::ExecutionEvent::Type::kGraphTerminalEntered: return "graph_terminal_entered";
         case runtime::ExecutionEvent::Type::kRunStarted: return "run_started";
         case runtime::ExecutionEvent::Type::kRunCompleted: return "run_completed";
+        case runtime::ExecutionEvent::Type::kRunFailed: return "run_failed";
         case runtime::ExecutionEvent::Type::kRunCancelled: return "run_cancelled";
         case runtime::ExecutionEvent::Type::kRunPaused: return "run_paused";
     }
@@ -80,7 +83,9 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] SessionLifecycle lifecycle_from_result(const api::RunnerResult& result) noexcept {
     if (result.execution.paused > 0U) return SessionLifecycle::kPaused;
     if (result.execution.cancelled > 0U) return SessionLifecycle::kCancelled;
-    if (result.ok()) return SessionLifecycle::kCompleted;
+    if (result.ok() || result.execution.completed_with_recovery) {
+        return SessionLifecycle::kCompleted;
+    }
     return SessionLifecycle::kFailed;
 }
 
@@ -480,7 +485,10 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
 void add_exec_socket(BlueprintNodeTemplate& node,
                      std::string pin_id,
                      SocketDirection direction,
-                     std::string display_name) {
+                     std::string display_name,
+                     blueprint::ExecOutcomeClass outcome_class =
+                         blueprint::ExecOutcomeClass::kNone,
+                     bool terminal_allowed = false) {
     BlueprintSocketDescriptor socket;
     socket.socket_id = socket_id(pin_id, "exec");
     socket.node_template_id = node.node_template_id;
@@ -494,6 +502,19 @@ void add_exec_socket(BlueprintNodeTemplate& node,
     socket.group = "Flow";
     socket.display_name = std::move(display_name);
     socket.socket_kind = "exec";
+    if (direction == SocketDirection::kOutput &&
+        outcome_class != blueprint::ExecOutcomeClass::kNone) {
+        socket.outcome_id = socket.pin_id;
+        socket.outcome_class = std::string(blueprint::to_string(outcome_class));
+        socket.terminal_allowed = terminal_allowed;
+        if (outcome_class == blueprint::ExecOutcomeClass::kFailure) {
+            socket.default_route = "graph_failed";
+        } else if (terminal_allowed) {
+            socket.default_route = "activation_complete";
+        } else {
+            socket.default_route = "explicit_connection_required";
+        }
+    }
     node.sockets.push_back(std::move(socket));
 }
 
@@ -826,8 +847,14 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
         }
         if (node.activation_mode == "exec_action") {
             add_exec_socket(node, "in", SocketDirection::kInput, "In");
-            add_exec_socket(node, "out", SocketDirection::kOutput, "Out");
-            add_exec_socket(node, "failed", SocketDirection::kOutput, "Failed");
+            const auto contract = package_nodes.find(manifest_node.id);
+            if (contract != package_nodes.end()) {
+                for (const auto& outcome : contract->second.exec_outcomes) {
+                    add_exec_socket(node, outcome.outcome_id, SocketDirection::kOutput,
+                                    outcome.display_name, outcome.outcome_class,
+                                    outcome.terminal_allowed);
+                }
+            }
         }
         out.push_back(std::move(node));
     }
@@ -1652,6 +1679,12 @@ struct OpenOceanEngine::Impl {
         out.node_id = event.node_id;
         out.type = event_type(event.type);
         out.message = event.message;
+        out.outcome_id = event.outcome_id;
+        out.outcome_class = event.outcome_class;
+        out.route_kind = event.route_kind;
+        out.target_node_id = event.target_node_id;
+        out.target_pin_id = event.target_pin_id;
+        out.failure_handled = event.failure_handled;
         run->events.push_back(std::move(out));
         run->status.event_count = run->events.size();
         run->status.dropped_event_count = run->dropped_events;
@@ -3772,12 +3805,19 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
         if (std::none_of(pins.begin(), pins.end(), [&](const auto& pin) {
                 return pin.id == socket.pin_id;
             })) {
-            pins.push_back(graph_pin(socket.pin_id,
+            auto pin = graph_pin(socket.pin_id,
                 socket.direction == SocketDirection::kInput
                     ? blueprint::PinDirection::kInput : blueprint::PinDirection::kOutput,
                 socket.schema_id, socket.type_id,
                 socket.socket_kind == "exec" ? blueprint::PinKind::kExec
-                                               : blueprint::PinKind::kData));
+                                               : blueprint::PinKind::kData);
+            if (socket.socket_kind == "exec" && !socket.outcome_id.empty()) {
+                pin.exec.outcome_id = socket.outcome_id;
+                pin.exec.outcome_class = blueprint::exec_outcome_class_from_string(
+                    socket.outcome_class);
+                pin.exec.terminal_allowed = socket.terminal_allowed;
+            }
+            pins.push_back(std::move(pin));
         }
         if (socket.direction == SocketDirection::kInput && !socket.default_value.empty()) {
             auto default_status = write_json_path(
