@@ -1,6 +1,7 @@
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/command/command_runtime.hpp"
+#include "openocean/hashing/hash_builder.hpp"
 
 #include "openocean/process/process_pool.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
@@ -1317,6 +1318,11 @@ struct OpenOceanEngine::Impl {
         resource::ResourceManager temp_resources;
     };
 
+    struct PreparedComposite {
+        std::string node_id;
+        plugin::ResolvedCompositePackage package;
+    };
+
     struct RunRecord {
         EngineRunStatus status;
         std::shared_ptr<runtime::RunControl> control;
@@ -1459,6 +1465,24 @@ struct OpenOceanEngine::Impl {
         catalog.options.payload_schemas.push_back(
             builtin_payload_schema("BuiltinSinkSummary", "summary"));
         std::unordered_set<std::string> schema_ids{"BuiltinValue", "BuiltinSinkSummary"};
+        std::map<std::string, std::string> type_schemas{
+            {"builtin.value", "BuiltinValue"},
+            {"builtin.sink_summary", "BuiltinSinkSummary"}};
+        const auto remember_type = [&](std::string_view type_id,
+                                       std::string_view schema_id,
+                                       bool reject_conflict) -> Status {
+            if (type_id.empty() || schema_id.empty()) return Status::Ok();
+            const auto [found, inserted] = type_schemas.emplace(
+                std::string(type_id), std::string(schema_id));
+            if (reject_conflict && !inserted && found->second != schema_id) {
+                return app_status(
+                    ErrorCode::kSchemaViolation,
+                    "one pin type id resolves to multiple payload schemas",
+                    "compile_catalog.types." + std::string(type_id),
+                    "Publish unique type ids or one canonical schema binding.");
+            }
+            return Status::Ok();
+        };
 
         auto plugins = plugin::list_installed_plugins(config.plugin_store_root);
         if (plugins.is_error() && plugins.status().code() != ErrorCode::kFileNotFound) {
@@ -1469,6 +1493,24 @@ struct OpenOceanEngine::Impl {
                 auto package = plugin::inspect_apkg_package(entry.install_root);
                 if (package.is_error()) {
                     return Result<ProductCompileCatalog>::Error(package.status());
+                }
+                for (const auto& file : package.value().files) {
+                    if (file.relative_path.generic_string() != "package-spec.json") continue;
+                    auto spec = plugin::plugin_package_spec_from_json(file.content);
+                    if (spec.is_error()) {
+                        return Result<ProductCompileCatalog>::Error(spec.status());
+                    }
+                    if (spec.value().execution.composite.has_value()) {
+                        for (const auto& binding :
+                             spec.value().execution.composite->public_bindings) {
+                            const auto remembered = remember_type(
+                                binding.type_id, binding.schema_id, true);
+                            if (!remembered.ok()) {
+                                return Result<ProductCompileCatalog>::Error(remembered);
+                            }
+                        }
+                    }
+                    break;
                 }
                 for (const auto& file : package.value().files) {
                     const auto path = file.relative_path.generic_string();
@@ -1492,26 +1534,28 @@ struct OpenOceanEngine::Impl {
 
         auto templates = list_templates();
         if (templates.is_error()) return Result<ProductCompileCatalog>::Error(templates.status());
-        std::unordered_set<std::string> type_ids;
         for (const auto& node : templates.value()) {
             for (const auto& socket : node.sockets) {
-                if (socket.type_id.empty() || socket.schema_id.empty() ||
-                    !type_ids.insert(socket.type_id).second) {
-                    continue;
+                const auto remembered = remember_type(
+                    socket.type_id, socket.schema_id, false);
+                if (!remembered.ok()) {
+                    return Result<ProductCompileCatalog>::Error(remembered);
                 }
-                types::PinType type;
-                type.id = socket.type_id;
-                type.schema_id = socket.schema_id;
-                type.contract_version = 1;
-                auto registered = catalog.types.register_type(std::move(type));
-                if (!registered.ok()) {
-                    const auto& diagnostic = registered.diagnostics.front();
-                    return Result<ProductCompileCatalog>::Error(app_status(
-                        ErrorCode::kSchemaViolation,
-                        diagnostic.message,
-                        "compile_catalog.types." + socket.type_id,
-                        diagnostic.suggestion));
-                }
+            }
+        }
+        for (const auto& [type_id, schema_id] : type_schemas) {
+            types::PinType type;
+            type.id = type_id;
+            type.schema_id = schema_id;
+            type.contract_version = 1;
+            auto registered = catalog.types.register_type(std::move(type));
+            if (!registered.ok()) {
+                const auto& diagnostic = registered.diagnostics.front();
+                return Result<ProductCompileCatalog>::Error(app_status(
+                    ErrorCode::kSchemaViolation,
+                    diagnostic.message,
+                    "compile_catalog.types." + type_id,
+                    diagnostic.suggestion));
             }
         }
         return Result<ProductCompileCatalog>::Ok(std::move(catalog));
@@ -1625,6 +1669,130 @@ struct OpenOceanEngine::Impl {
         return Status::Ok();
     }
 
+    [[nodiscard]] Status resolve_composite_nodes(
+        blueprint::Graph& graph,
+        std::vector<PreparedComposite>& composites) const {
+        for (auto& node : graph.nodes) {
+            if (node.plugin_id.empty() || node.plugin_id == "openocean.builtin" ||
+                node.plugin_id == "openocean.flow" ||
+                node.plugin_id == "openocean.language") {
+                continue;
+            }
+            plugin::RuntimeResolveOptions options;
+            options.plugin_store_root = config.plugin_store_root;
+            options.plugin_id = node.plugin_id;
+            options.plugin_version = node.plugin_version;
+            auto kind = plugin::resolve_package_execution_kind(options);
+            if (kind.is_error()) {
+                if (kind.status().code() == ErrorCode::kFieldMissing) continue;
+                return kind.status();
+            }
+            if (kind.value() != plugin::PackageExecutionKind::kBlueprintProgram) {
+                continue;
+            }
+            auto resolved = plugin::resolve_composite_package(options);
+            if (resolved.is_error()) return resolved.status();
+            const auto declared_node = std::find_if(
+                resolved.value().package_spec.nodes.begin(),
+                resolved.value().package_spec.nodes.end(),
+                [&](const plugin::PackageNodeContract& item) {
+                    return item.node_id == node.manifest_node_id;
+                });
+            if (declared_node == resolved.value().package_spec.nodes.end()) {
+                return app_status(
+                    ErrorCode::kPluginVersionMismatch,
+                    "composite graph node is not declared by the installed package",
+                    "graph.nodes[].manifest_node_id",
+                    "Reload the node from the installed package template.");
+            }
+            node.language.kind = blueprint::LanguageNodeKind::kCall;
+            node.language.target_asset_id = resolved.value().root_asset.asset_id.value();
+            composites.push_back(PreparedComposite{
+                node.id, std::move(resolved).value()});
+        }
+        return Status::Ok();
+    }
+
+    [[nodiscard]] Status attach_composite_programs(
+        compiler::ExecutionPlan& plan,
+        const std::vector<PreparedComposite>& composites,
+        const types::TypeRegistry& type_registry,
+        const compiler::CompileOptions& compile_options) const {
+        if (composites.empty()) return Status::Ok();
+        hashing::HashBuilder digest;
+        digest.update("openocean.language.composite.v1");
+        digest.update(plan.language.digest);
+        if (plan.language.root_asset_id.empty()) {
+            plan.language.root_asset_id = plan.graph_id;
+        }
+        for (const auto& prepared : composites) {
+            auto callable = plugin::compile_composite_callable(
+                prepared.package, type_registry, compile_options);
+            if (callable.is_error()) return callable.status();
+            const auto duplicate = std::find_if(
+                plan.language.callables.begin(), plan.language.callables.end(),
+                [&](const compiler::CompiledCallable& existing) {
+                    return existing.asset_id == callable.value().asset_id;
+                });
+            if (duplicate != plan.language.callables.end()) {
+                if (duplicate->asset_digest != callable.value().asset_digest ||
+                    duplicate->public_bindings != callable.value().public_bindings) {
+                    return app_status(
+                        ErrorCode::kPluginVersionMismatch,
+                        "composite callable asset id resolves to conflicting package facts",
+                        "language.callables",
+                        "Use unique immutable AssetIds or install matching package versions.");
+                }
+            } else {
+                plan.language.callables.push_back(std::move(callable).value());
+            }
+
+            const auto& spec = *prepared.package.package_spec.execution.composite;
+            hashing::HashBuilder lock_digest;
+            lock_digest.update("openocean.plugin_dependency_lock.v1");
+            for (const auto& dependency : spec.dependencies) {
+                lock_digest.update(dependency.plugin_id);
+                lock_digest.update(dependency.version);
+                lock_digest.update(dependency.package_digest);
+                lock_digest.update(dependency.interface_hash);
+            }
+            const auto lock_hex = lock_digest.finalize().to_hex();
+            plan.language.call_sites.push_back({
+                prepared.node_id, spec.root_asset_id, {}, {}});
+            plan.language.composite_call_sites.push_back({
+                prepared.node_id,
+                prepared.package.entry.plugin_id,
+                prepared.package.entry.plugin_version,
+                prepared.package.entry.package_digest,
+                spec.root_asset_id,
+                lock_hex,
+                spec.max_call_depth});
+            digest.update(prepared.node_id);
+            digest.update(prepared.package.entry.plugin_id);
+            digest.update(prepared.package.entry.plugin_version);
+            digest.update(prepared.package.entry.package_digest);
+            digest.update(spec.root_asset_id);
+            digest.update(spec.content_digest);
+            digest.update(spec.execution_digest);
+            digest.update(lock_hex);
+        }
+        std::sort(plan.language.callables.begin(), plan.language.callables.end(),
+                  [](const auto& lhs, const auto& rhs) {
+                      return lhs.asset_id < rhs.asset_id;
+                  });
+        std::sort(plan.language.call_sites.begin(), plan.language.call_sites.end(),
+                  [](const auto& lhs, const auto& rhs) {
+                      return lhs.node_id < rhs.node_id;
+                  });
+        std::sort(plan.language.composite_call_sites.begin(),
+                  plan.language.composite_call_sites.end(),
+                  [](const auto& lhs, const auto& rhs) {
+                      return lhs.node_id < rhs.node_id;
+                  });
+        plan.language.digest = digest.finalize().to_hex();
+        return Status::Ok();
+    }
+
     [[nodiscard]] Status prepare_runtime(const std::string& run_id,
                                          blueprint::Graph& graph,
                                          const std::unordered_map<std::string, runtime::RunContext::DataPayload>& payloads,
@@ -1708,6 +1876,10 @@ struct OpenOceanEngine::Impl {
             if (execution_kind.is_error() &&
                 execution_kind.status().code() != ErrorCode::kFieldMissing) {
                 return execution_kind.status();
+            }
+            if (execution_kind.ok() && execution_kind.value() ==
+                    plugin::PackageExecutionKind::kBlueprintProgram) {
+                continue;
             }
             if (generic_cli) {
                 auto resolved = plugin::resolve_command_runtime(options, node.manifest_node_id);
@@ -1812,7 +1984,15 @@ struct OpenOceanEngine::Impl {
         result.stage = api::RunnerStage::kRequestValidation;
         result.status = api::RunnerStatus::kRuntimeFailed;
 
-        auto dir_status = ensure_directory(config.cache_root, "cache_root");
+        std::vector<PreparedComposite> composites;
+        auto dir_status = resolve_composite_nodes(graph, composites);
+        const bool composite_resolved = dir_status.ok();
+        if (!dir_status.ok()) {
+            result.diagnostics.push_back(diagnostics::Diagnostic::error(
+                "OO-APP-ENGINE-COMPOSITE-001", dir_status.message()));
+            result.status = api::RunnerStatus::kInvalidRequest;
+        }
+        if (dir_status.ok()) dir_status = ensure_directory(config.cache_root, "cache_root");
         if (dir_status.ok()) dir_status = ensure_directory(config.snapshot_root, "snapshot_root");
         if (dir_status.ok()) dir_status = ensure_directory(config.report_root, "report_root");
         if (dir_status.ok() && options.write_trace) {
@@ -1820,10 +2000,12 @@ struct OpenOceanEngine::Impl {
         }
         if (dir_status.ok()) dir_status = ensure_directory(config.process_pool_root, "process_pool_root");
         if (!dir_status.ok()) {
-            result.diagnostics.push_back(diagnostics::Diagnostic::error(
-                "OO-APP-ENGINE-DIR-001",
-                dir_status.message()));
-            result.status = api::RunnerStatus::kInvalidRequest;
+            if (composite_resolved) {
+                result.diagnostics.push_back(diagnostics::Diagnostic::error(
+                    "OO-APP-ENGINE-DIR-001",
+                    dir_status.message()));
+                result.status = api::RunnerStatus::kInvalidRequest;
+            }
         } else {
             auto& artifact_store = run->resources->shared_artifacts;
             auto& pool = run->resources->process_pool;
@@ -1911,6 +2093,22 @@ struct OpenOceanEngine::Impl {
                             }
 
                             bool language_compile_ok = true;
+                            if (!project_binding.has_value() && !composites.empty()) {
+                                compiler::GraphCompiler graph_compiler(catalog_value.types);
+                                auto compiled = graph_compiler.compile(
+                                    *request.blueprint_document,
+                                    request.compile_options);
+                                result.diagnostics.insert(
+                                    result.diagnostics.end(),
+                                    compiled.diagnostics.begin(),
+                                    compiled.diagnostics.end());
+                                if (!compiled.ok() || !compiled.plan.has_value()) {
+                                    result.status = api::RunnerStatus::kCompileFailed;
+                                    language_compile_ok = false;
+                                } else {
+                                    request.precompiled_plan = std::move(*compiled.plan);
+                                }
+                            }
                             if (project_binding.has_value()) {
                                 if (!project_handle) {
                                     result.diagnostics.push_back(diagnostics::Diagnostic::error(
@@ -1947,6 +2145,26 @@ struct OpenOceanEngine::Impl {
                                         } else {
                                             request.precompiled_plan = std::move(*program.plan);
                                         }
+                                    }
+                                }
+                            }
+                            if (language_compile_ok && !composites.empty()) {
+                                if (!request.precompiled_plan.has_value()) {
+                                    result.diagnostics.push_back(
+                                        diagnostics::Diagnostic::error(
+                                            "OO-APP-COMPOSITE-PLAN-001",
+                                            "Composite package requires a precompiled execution plan"));
+                                    result.status = api::RunnerStatus::kCompileFailed;
+                                    language_compile_ok = false;
+                                } else {
+                                    auto attached = attach_composite_programs(
+                                        *request.precompiled_plan, composites,
+                                        catalog_value.types, request.compile_options);
+                                    if (!attached.ok()) {
+                                        result.diagnostics.push_back(
+                                            diagnostics::Diagnostic::from_status(attached));
+                                        result.status = api::RunnerStatus::kCompileFailed;
+                                        language_compile_ok = false;
                                     }
                                 }
                             }
@@ -3010,6 +3228,21 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
         }
     }
 
+    std::vector<Impl::PreparedComposite> composites;
+    auto composite_status = impl_->resolve_composite_nodes(
+        document.graph, composites);
+    if (!composite_status.ok()) {
+        return invalid_runner_result(composite_status.message(),
+                                     "graph.nodes[].plugin_id");
+    }
+    if (!composites.empty()) {
+        auto refreshed = document.refresh_content_digest();
+        if (!refreshed.ok()) {
+            return invalid_runner_result(refreshed.message(),
+                                         "blueprint_document.content_digest");
+        }
+    }
+
     auto socket_diagnostics = impl_->validate_socket_graph(document.graph, payloads);
     if (!socket_diagnostics.empty()) {
         api::RunnerResult result;
@@ -3028,6 +3261,19 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
     request.compile_options = catalog.value().options;
     request.compile_options.plan_id_prefix = "app-validate";
     auto catalog_value = std::move(catalog).value();
+    if (!binding.has_value() && !composites.empty()) {
+        compiler::GraphCompiler graph_compiler(catalog_value.types);
+        auto compiled = graph_compiler.compile(
+            *request.blueprint_document, request.compile_options);
+        if (!compiled.ok() || !compiled.plan.has_value()) {
+            api::RunnerResult failed;
+            failed.stage = api::RunnerStage::kCompile;
+            failed.status = api::RunnerStatus::kCompileFailed;
+            failed.diagnostics = std::move(compiled.diagnostics);
+            return failed;
+        }
+        request.precompiled_plan = std::move(*compiled.plan);
+    }
     if (binding.has_value()) {
         if (!project_handle) {
             return invalid_runner_result("bound project is not open", "project_id");
@@ -3049,6 +3295,20 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
             return failed;
         }
         request.precompiled_plan = std::move(*program.plan);
+    }
+    if (!composites.empty()) {
+        if (!request.precompiled_plan.has_value()) {
+            return invalid_runner_result(
+                "composite package requires a precompiled execution plan",
+                "execution_plan");
+        }
+        auto attached = impl_->attach_composite_programs(
+            *request.precompiled_plan, composites, catalog_value.types,
+            request.compile_options);
+        if (!attached.ok()) {
+            return invalid_runner_result(attached.message(),
+                                         "language.composite_call_sites");
+        }
     }
     api::Runner runner(std::move(catalog_value.types));
     return runner.compile(request);

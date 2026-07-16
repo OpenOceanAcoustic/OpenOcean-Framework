@@ -157,7 +157,152 @@ void install_mock_process_package(app::OpenOceanEngine& engine,
     REQUIRE(installed.ok());
 }
 
+void install_identity_composite_package(app::OpenOceanEngine& engine,
+                                        const TempRoot& temp) {
+    const auto asset_id = project::AssetId::parse(
+        "22222222-2222-4222-8222-222222222222");
+    REQUIRE(asset_id.ok());
+    blueprint::Graph graph;
+    graph.id = "engine.composite.identity";
+    auto input = pin("internal_input", blueprint::PinDirection::kOutput,
+                     std::string(plugin::kArithmeticRequestSchemaId));
+    input.type_id = std::string(plugin::kArithmeticRequestTypeId);
+    blueprint::Node entry;
+    entry.id = "entry";
+    entry.manifest_node_id = "Builtin.Language";
+    entry.language.kind = blueprint::LanguageNodeKind::kEntry;
+    entry.outputs.push_back(input);
+    REQUIRE(graph.add_node(entry));
+
+    auto output = input;
+    output.id = "internal_output";
+    output.direction = blueprint::PinDirection::kInput;
+    blueprint::Node ret;
+    ret.id = "return";
+    ret.manifest_node_id = "Builtin.Language";
+    ret.language.kind = blueprint::LanguageNodeKind::kReturn;
+    ret.inputs.push_back(output);
+    REQUIRE(graph.add_node(ret));
+    blueprint::Edge edge;
+    edge.id = "identity";
+    edge.from_node_id = "entry";
+    edge.from_pin_id = "internal_input";
+    edge.to_node_id = "return";
+    edge.to_pin_id = "internal_output";
+    REQUIRE(graph.add_edge(edge));
+
+    auto document = blueprint::BlueprintDocument::from_graph(std::move(graph));
+    REQUIRE(document.ok());
+    project::BlueprintAsset asset;
+    asset.asset_id = asset_id.value();
+    asset.asset_type = "function_blueprint";
+    asset.display_name = "Engine Identity Composite";
+    asset.document = document.value();
+    asset.language.callable.kind = blueprint::CallableKind::kProcedure;
+    asset.language.callable.signature_id = "engine.composite.identity";
+    REQUIRE(asset.validate().ok());
+    write_text(temp.path / "assets" / "identity.oobp.json", asset.to_json());
+    const auto execution_digest = asset.document.compute_execution_digest();
+    REQUIRE(execution_digest.ok());
+
+    plugin::PluginPackageSpec spec;
+    spec.format = std::string(plugin::kPluginPackageSpecV2Format);
+    spec.plugin = plugin::build_arithmetic_example_plugin_package();
+    spec.plugin.spec.plugin_id = "openocean.test.composite.identity";
+    spec.plugin.spec.name = "Engine Identity Composite";
+    spec.nodes.push_back(plugin::PackageNodeContract{
+        std::string(plugin::kArithmeticExampleNodeId),
+        plugin::PluginNodeRole::kAlgorithm, std::nullopt,
+        plugin::PluginNodeActivationMode::kExecAction});
+    spec.execution.kind = plugin::PackageExecutionKind::kBlueprintProgram;
+    spec.execution.composite = plugin::CompositeProgramSpec{
+        .root_asset_path = "assets/identity.oobp.json",
+        .root_asset_id = asset.asset_id.value(),
+        .content_digest = asset.document.content_digest,
+        .execution_digest = execution_digest.value(),
+        .max_call_depth = 8,
+        .public_bindings = {
+            {.public_pin_id = "input",
+             .direction = plugin::CompositePortDirection::kInput,
+             .kind = plugin::CompositePortKind::kData,
+             .schema_id = std::string(plugin::kArithmeticRequestSchemaId),
+             .type_id = std::string(plugin::kArithmeticRequestTypeId),
+             .internal_asset_id = asset.asset_id.value(),
+             .internal_node_id = "entry",
+             .internal_pin_id = "internal_input",
+             .field_path = ""},
+            {.public_pin_id = "output",
+             .direction = plugin::CompositePortDirection::kOutput,
+             .kind = plugin::CompositePortKind::kData,
+             .schema_id = std::string(plugin::kArithmeticRequestSchemaId),
+             .type_id = std::string(plugin::kArithmeticRequestTypeId),
+             .internal_asset_id = asset.asset_id.value(),
+             .internal_node_id = "return",
+             .internal_pin_id = "internal_output",
+             .field_path = ""},
+        },
+        .dependencies = {}};
+    plugin::CompositeApkgBuildOptions options;
+    options.authoring_root = temp.path;
+    auto archive = plugin::build_composite_apkg_archive(
+        spec, temp.path / "identity.apkg", options);
+    REQUIRE(archive.ok());
+    REQUIRE(engine.install_plugin(archive.value().package_root).ok());
+}
+
 }  // namespace
+
+TEST_CASE("OpenOceanEngine runs an installed composite Blueprint package through CallFrame",
+          "[unit][app][plugin][composite]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    install_identity_composite_package(engine, temp);
+    REQUIRE(engine.create_session("composite.engine").ok());
+    auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto templ = std::find_if(templates.value().begin(), templates.value().end(),
+        [](const auto& item) {
+            return item.plugin_id == "openocean.test.composite.identity";
+        });
+    REQUIRE(templ != templates.value().end());
+    app::CreateNodeFromTemplateRequest create;
+    create.session_id = "composite.engine";
+    create.template_id = templ->node_template_id;
+    auto mutation = engine.create_node_from_template(create);
+    REQUIRE(mutation.ok());
+    for (const auto& [field, value] :
+         std::vector<std::pair<std::string, std::string>>{{"lhs", "3"}, {"rhs", "4"}}) {
+        app::UpdateNodeFieldValueRequest update;
+        update.session_id = create.session_id;
+        update.node_id = mutation.value().created_node_id;
+        update.pin_id = "input";
+        update.field_path = field;
+        update.value_json = value;
+        REQUIRE(engine.update_node_field_value(update).ok());
+    }
+    auto validated = engine.validate_graph(create.session_id);
+    REQUIRE(validated.ok());
+    REQUIRE(validated.plan.has_value());
+    CHECK(validated.plan->language.composite_call_sites.size() == 1U);
+    app::RunOptions run;
+    run.run_id = "composite-engine-run";
+    run.snapshot_path = temp.path / "composite.snapshot.json";
+    auto result = engine.run_blocking(create.session_id, run);
+    REQUIRE(result.ok());
+    std::string diagnostic_text;
+    for (const auto& diagnostic : result.value().diagnostics) {
+        diagnostic_text += diagnostic.code + ": " + diagnostic.message +
+            " [" + diagnostic.node_id + "/" + diagnostic.pin_id + "]\n";
+    }
+    INFO(diagnostic_text);
+    REQUIRE(result.value().ok());
+    auto snapshot = provenance::ProvenanceWriter{}.read_json(run.snapshot_path);
+    REQUIRE(snapshot.ok());
+    CHECK(snapshot.value().attributes.at("language.composite_call_site_count") == "1");
+    CHECK(snapshot.value().attributes.at(
+              "language.composite." + mutation.value().created_node_id +
+              ".package_digest").size() > 32U);
+}
 
 TEST_CASE("OpenOceanEngine manages sessions and graph patches",
           "[unit][app][facade]") {

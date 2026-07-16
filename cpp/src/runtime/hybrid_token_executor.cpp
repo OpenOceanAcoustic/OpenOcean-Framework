@@ -123,6 +123,27 @@ public:
             std::to_string(plan_.control_flow.loops.size());
         snapshot.attributes["control.skipped_count"] =
             std::to_string(result.skipped_by_control);
+        if (!plan_.language.empty()) {
+            snapshot.attributes["language.root_asset_id"] = plan_.language.root_asset_id;
+            snapshot.attributes["language.program_digest"] = plan_.language.digest;
+            snapshot.attributes["language.callable_count"] =
+                std::to_string(plan_.language.callables.size());
+            snapshot.attributes["language.interface_binding_count"] =
+                std::to_string(plan_.language.interface_bindings.size());
+            snapshot.attributes["language.composite_call_site_count"] =
+                std::to_string(plan_.language.composite_call_sites.size());
+            for (const auto& site : plan_.language.composite_call_sites) {
+                const auto prefix = "language.composite." + site.node_id + ".";
+                snapshot.attributes[prefix + "plugin_id"] = site.plugin_id;
+                snapshot.attributes[prefix + "plugin_version"] = site.plugin_version;
+                snapshot.attributes[prefix + "package_digest"] = site.package_digest;
+                snapshot.attributes[prefix + "root_asset_id"] = site.root_asset_id;
+                snapshot.attributes[prefix + "dependency_lock_digest"] =
+                    site.dependency_lock_digest;
+                snapshot.attributes[prefix + "max_call_depth"] =
+                    std::to_string(site.max_call_depth);
+            }
+        }
         if (result.paused > 0) {
             snapshot.attributes["lifecycle.state"] = "paused";
             snapshot.attributes["checkpoint.id"] = context_.pause_checkpoint_id();

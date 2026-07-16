@@ -90,7 +90,8 @@ bool ExecutionPlan::empty() const noexcept {
 
 bool LanguageProgram::empty() const noexcept {
     return root_asset_id.empty() && digest.empty() && callables.empty() &&
-           call_sites.empty() && interface_bindings.empty();
+           call_sites.empty() && composite_call_sites.empty() &&
+           interface_bindings.empty();
 }
 
 bool ExecutionPlan::operator==(const ExecutionPlan& rhs) const noexcept {

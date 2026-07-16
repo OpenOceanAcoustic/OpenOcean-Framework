@@ -310,12 +310,25 @@ void append_node_provenance_attributes(const compiler::ExecutionPlan& plan,
                                        RunContext& ctx,
                                        provenance::RunSnapshot& snapshot) {
     const auto all_attributes = ctx.all_node_provenance_attributes();
+    std::size_t internal_node_count = 0;
     for (const auto& [node_id, attributes] : all_attributes) {
         if (attributes.empty()) continue;
+        const auto plan_node = std::find_if(
+            plan.nodes.begin(), plan.nodes.end(), [&](const auto& candidate) {
+                return candidate.node_id == node_id;
+            });
+        if (plan_node == plan.nodes.end()) {
+            ++internal_node_count;
+            continue;
+        }
         auto& record = node_record_for_plan_node(plan, node_id, snapshot);
         for (const auto& [key, value] : attributes) {
             if (!key.empty()) record.attributes[key] = value;
         }
+    }
+    if (internal_node_count != 0U) {
+        snapshot.attributes["language.internal_provenance_node_count"] =
+            std::to_string(internal_node_count);
     }
 }
 
@@ -486,6 +499,19 @@ public:
                 std::to_string(plan_.language.callables.size());
             snapshot.attributes["language.interface_binding_count"] =
                 std::to_string(plan_.language.interface_bindings.size());
+            snapshot.attributes["language.composite_call_site_count"] =
+                std::to_string(plan_.language.composite_call_sites.size());
+            for (const auto& site : plan_.language.composite_call_sites) {
+                const auto prefix = "language.composite." + site.node_id + ".";
+                snapshot.attributes[prefix + "plugin_id"] = site.plugin_id;
+                snapshot.attributes[prefix + "plugin_version"] = site.plugin_version;
+                snapshot.attributes[prefix + "package_digest"] = site.package_digest;
+                snapshot.attributes[prefix + "root_asset_id"] = site.root_asset_id;
+                snapshot.attributes[prefix + "dependency_lock_digest"] =
+                    site.dependency_lock_digest;
+                snapshot.attributes[prefix + "max_call_depth"] =
+                    std::to_string(site.max_call_depth);
+            }
         }
         if (const auto trace = ctx_.trace_summary(); trace.has_value()) {
             snapshot.attributes["trace.format_version"] =
@@ -881,7 +907,12 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
 
 Result<cache::CacheEntry> build_runtime_node_cache_entry(const compiler::PlanNode& node,
                                                          RunContext& ctx) {
-    if (node.outputs.empty()) {
+    auto outputs = sorted_pins(node.outputs);
+    outputs.erase(std::remove_if(outputs.begin(), outputs.end(), [](const auto& pin) {
+                      return pin.kind != blueprint::PinKind::kData;
+                  }),
+                  outputs.end());
+    if (outputs.empty()) {
         return Result<cache::CacheEntry>::Error(Status::Error(
             ErrorCode::kCacheError,
             "Node has no declared outputs to cache",
@@ -894,7 +925,6 @@ Result<cache::CacheEntry> build_runtime_node_cache_entry(const compiler::PlanNod
 
     std::vector<std::uint8_t> bytes;
     bytes.insert(bytes.end(), kRuntimeNodeCacheMagic.begin(), kRuntimeNodeCacheMagic.end());
-    const auto outputs = sorted_pins(node.outputs);
     append_u64_le(bytes, static_cast<std::uint64_t>(outputs.size()));
     for (const auto& output : outputs) {
         if (!ctx.has_data(node.node_id, output.pin_id, output.schema_id, output.type_id)) {

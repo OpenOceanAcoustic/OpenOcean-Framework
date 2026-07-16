@@ -56,6 +56,42 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
                   std::make_move_iterator(source.end()));
 }
 
+[[nodiscard]] Status seed_blueprint_node_payloads(
+    const RunnerRequest& request,
+    const compiler::ExecutionPlan& plan,
+    runtime::RunContext& context) noexcept {
+    if (!request.blueprint_document.has_value()) return Status::Ok();
+    for (const auto& node : plan.nodes) {
+        const auto payload = request.blueprint_document->node_payloads.find(node.node_id);
+        if (payload == request.blueprint_document->node_payloads.end()) continue;
+        std::string text;
+        try {
+            text = payload->second.dump();
+        } catch (const nlohmann::json::exception&) {
+            return Status::Error(
+                ErrorCode::kJsonSyntax,
+                "Blueprint fixed node payload cannot be serialized",
+                "runner.blueprint_payload", node.node_id, {}, {},
+                "Store a finite canonical JSON payload in BlueprintDocument.");
+        }
+        runtime::RunContext::DataPayload bytes(text.begin(), text.end());
+        std::size_t seeded = 0;
+        for (const auto& pin : node.inputs) {
+            if (pin.kind != blueprint::PinKind::kData) continue;
+            context.put_data(runtime::ContextAddress::root(), node.node_id,
+                             pin.pin_id, pin.schema_id, pin.type_id, bytes);
+            ++seeded;
+        }
+        if (seeded != 0U) {
+            context.merge_node_provenance_attributes(node.node_id, {
+                {"blueprint.fixed_input.seeded", "true"},
+                {"blueprint.fixed_input.pin_count", std::to_string(seeded)},
+            });
+        }
+    }
+    return Status::Ok();
+}
+
 [[nodiscard]] Status seed_hybrid_control_payloads(
     const RunnerRequest& request,
     const compiler::ExecutionPlan& plan,
@@ -497,6 +533,18 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     if (!request.snapshot_path.empty()) context.set_run_snapshot_path(request.snapshot_path);
     if (!request.resume_snapshot_path.empty()) {
         context.set_resume_checkpoint(std::move(resume_checkpoint));
+    }
+
+    const auto seeded_payloads = seed_blueprint_node_payloads(
+        request, *result.plan, context);
+    if (!seeded_payloads.ok()) {
+        result.diagnostics.push_back(runner_error(
+            "OO-RUNNER-PAYLOAD-001", seeded_payloads.message(),
+            "blueprint_document.node_payloads",
+            "Fix the node fixed payload before running."));
+        result.execution.failed = 1;
+        result.execution.all_succeeded = false;
+        return result;
     }
 
     if (result.plan->simulation.enabled) {
