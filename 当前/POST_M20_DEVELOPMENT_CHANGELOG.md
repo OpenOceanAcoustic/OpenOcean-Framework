@@ -291,3 +291,12 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
 - Status: Functionally Verified; LCOV, sanitizer, MSVC matrix and 1h/8h soak
   remain explicitly uncertified. See
   [closure report](后M20开发日志/2026-07-14_v0.0.1_Release_Candidate_Closure_Report.md).
+# 2026-07-16 - PBE-1 Card Control Outcome Routing
+
+- 状态：Functionally Verified。
+- 固化插件卡片 `In/Done/Failed` 控制出口和 Framework-owned Graph Failed 默认路由。
+- 显式失败恢复成功后的运行终态为 `completed_with_recovery`。
+- 设计：`宏大里程碑/PBE-1_Production_Blueprint_Engine/PBE-04_05_CARD_CONTROL_OUTCOME_ROUTING_DESIGN.md`。
+- 验收：CTest 97/97、Python 31 passed/1 skipped、Studio 51/51、基础 Playwright 4/4、真实浏览器 4/4。
+- 真实 OOB Hybrid 同时覆盖正常、跳过、默认 Graph Failed 与显式恢复；原始失败事实保留在 Snapshot/Trace/Report。
+- LCOV、sanitizer、MSVC 与长时 soak 仍由 PBE-09 发行认证门禁处理。
