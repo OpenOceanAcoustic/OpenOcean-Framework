@@ -166,7 +166,25 @@ def test_official_builder_frontend_builds_canonical_generic_cli_package(
             }],
         },
         "license": "Test only\n",
-        "nodes": [{"node_id": "Builder.Fixture", "role": "algorithm"}],
+            "nodes": [{
+                "node_id": "Builder.Fixture",
+                "role": "algorithm",
+                "activation_mode": "exec_action",
+                "exec_outcomes": [
+                    {
+                        "outcome_id": "done",
+                        "display_name": "Done",
+                        "outcome_class": "success",
+                        "terminal_allowed": True,
+                    },
+                    {
+                        "outcome_id": "failed",
+                        "display_name": "Failed",
+                        "outcome_class": "failure",
+                        "terminal_allowed": False,
+                    },
+                ],
+            }],
         "execution": {
             "kind": "generic_cli", "entrypoint": "runtime/command_mock_tool.exe",
             "source_executable": str(executable), "timeout_ms": 30000,
@@ -645,7 +663,13 @@ def test_hybrid_fastapi_chain_runs_installed_process_plugin_on_selected_branch(
         and item["manifest_node_id"] == "Example.CoreChain.Sum"
     )
     assert {socket["pin_id"] for socket in plugin_template["sockets"]
-            if socket["socket_kind"] == "exec"} >= {"in", "out", "failed"}
+            if socket["socket_kind"] == "exec"} >= {"in", "done", "failed"}
+    failure_socket = next(
+        socket for socket in plugin_template["sockets"]
+        if socket["pin_id"] == "failed"
+    )
+    assert failure_socket["outcome_class"] == "failure"
+    assert failure_socket["default_route"] == "graph_failed"
 
     session_id = "hybrid.process.e2e"
     assert client.post("/sessions", json={"session_id": session_id}).status_code == 200
@@ -698,7 +722,7 @@ def test_hybrid_fastapi_chain_runs_installed_process_plugin_on_selected_branch(
         assert response.status_code == 200, response.text
 
     connect(entry, "out", action, "in")
-    connect(action, "out", branch, "in")
+    connect(action, "done", branch, "in")
     connect(branch, "then", then_return, "in")
     connect(branch, "else", else_return, "in")
 

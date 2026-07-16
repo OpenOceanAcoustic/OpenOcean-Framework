@@ -96,6 +96,16 @@ class BlueprintSocketDescriptor(BaseModel):
     importance: str = Field(default="normal", description="primary, normal, advanced, or hidden editor importance.")
     display_name: str = Field(default="", description="Human-readable field name.")
     description: str = Field(default="", description="Human-readable field help.")
+    outcome_id: str = Field(default="", description="Stable semantic outcome id for exec outputs.")
+    outcome_class: str = Field(
+        default="", description="success, control, failure, or cancellation outcome class."
+    )
+    terminal_allowed: bool = Field(
+        default=False, description="Whether an unconnected success outlet may complete activation."
+    )
+    default_route: str = Field(
+        default="", description="Backend-derived route used while this outcome is unconnected."
+    )
 
 
 class BlueprintNodeTemplate(BaseModel):

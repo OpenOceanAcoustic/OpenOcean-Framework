@@ -69,6 +69,13 @@ def _contract_payload(app_control: dict) -> ContractResponse:
             "failed",
             "cancelled",
         ],
+        run_outcomes=[
+            "succeeded",
+            "completed_with_recovery",
+            "failed",
+            "cancelled",
+            "paused",
+        ],
         run_controls=["start", "pause", "cancel", "resume", "status", "events", "debug", "trace"],
         event_polling="Use GET /runs/{run_id}/events?sequence=N; keep next_sequence for the next poll.",
         error_envelope={
@@ -87,6 +94,12 @@ def _contract_payload(app_control: dict) -> ContractResponse:
             "mapping_rule": "Frontend should prefer backend socket-control/socket-sink APIs; low-level graph patch remains a compatibility/expert path.",
             "socket_rule": "Fixed values are represented as Builtin.Value.* control nodes; field connections are represented as edge.field_bindings.",
             "revision_rule": "Canonical graph patches supply expected_revision and commit atomically; stale revisions are rejected.",
+        },
+        control_policy={
+            "version": 1,
+            "unhandled_failure": "graph_failed",
+            "default_route_is_edge": False,
+            "explicit_failure_edge_overrides_default": True,
         },
         fact_sources=["RunSnapshot", "HTML report generated from RunSnapshot", "run-owned .ootrace for bounded diagnostics", "events_since for live observation"],
         app_control_contract_version=app_control.get("app_control_contract_version", ""),
