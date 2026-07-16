@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 from time import sleep, time
@@ -582,6 +583,144 @@ def test_interactive_run_locks_graph_and_exposes_control_endpoints(
     )
     assert bad_resume.status_code == 400
     assert "paused" in bad_resume.json()["status"]["message"]
+
+
+def test_hybrid_authoring_uses_engine_owned_flow_contract(client: TestClient) -> None:
+    assert client.post("/sessions", json={"session_id": "hybrid.authoring"}).status_code == 200
+
+    selected = client.put(
+        "/sessions/hybrid.authoring/graph/execution-model",
+        json={"execution_model": "hybrid_token", "expected_revision": 0},
+    )
+    assert selected.status_code == 200, selected.text
+    document = selected.json()["blueprint_document_json"]
+    assert document["graph"]["execution_model"] == "hybrid_token"
+
+    templates = client.get("/blueprint/node-templates")
+    assert templates.status_code == 200, templates.text
+    flow_templates = [item for item in templates.json()["templates"] if item["category"] == "flow"]
+    assert {item["flow_node_kind"] for item in flow_templates} >= {"entry", "return"}
+    assert all(
+        socket["socket_kind"] == "exec"
+        for item in flow_templates
+        for socket in item["sockets"]
+        if socket["field_path"] == ""
+    )
+
+    entry = client.post(
+        "/sessions/hybrid.authoring/graph/flow-nodes",
+        json={"kind": "entry", "position_x": 40.0, "position_y": 80.0},
+    )
+    assert entry.status_code == 200, entry.text
+    ret = client.post(
+        "/sessions/hybrid.authoring/graph/flow-nodes",
+        json={"kind": "return", "position_x": 300.0, "position_y": 80.0},
+    )
+    assert ret.status_code == 200, ret.text
+
+    connected = client.post(
+        "/sessions/hybrid.authoring/graph/exec-connections",
+        json={
+            "source_node_id": entry.json()["created_node_id"],
+            "source_pin_id": "out",
+            "target_node_id": ret.json()["created_node_id"],
+            "target_pin_id": "in",
+        },
+    )
+    assert connected.status_code == 200, connected.text
+    edges = connected.json()["graph_json"]["edges"]
+    assert edges[-1]["kind"] == "exec"
+
+
+def test_hybrid_fastapi_chain_runs_installed_process_plugin_on_selected_branch(
+    client: TestClient,
+    core_chain_apkg: Path,
+) -> None:
+    installed = client.post("/plugins/install", json={"apkg_path": str(core_chain_apkg)})
+    assert installed.status_code == 200, installed.text
+    templates = client.get("/blueprint/node-templates").json()["templates"]
+    plugin_template = next(
+        item for item in templates
+        if item["plugin_id"] == "openocean.example.core_chain"
+        and item["manifest_node_id"] == "Example.CoreChain.Sum"
+    )
+    assert {socket["pin_id"] for socket in plugin_template["sockets"]
+            if socket["socket_kind"] == "exec"} >= {"in", "out", "failed"}
+
+    session_id = "hybrid.process.e2e"
+    assert client.post("/sessions", json={"session_id": session_id}).status_code == 200
+    selected = client.put(
+        f"/sessions/{session_id}/graph/execution-model",
+        json={"execution_model": "hybrid_token", "expected_revision": 0},
+    )
+    assert selected.status_code == 200, selected.text
+
+    def flow(kind: str) -> str:
+        response = client.post(
+            f"/sessions/{session_id}/graph/flow-nodes", json={"kind": kind}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["created_node_id"]
+
+    entry = flow("entry")
+    branch = flow("branch")
+    then_return = flow("return")
+    else_return = flow("return")
+    action_response = client.post(
+        f"/sessions/{session_id}/graph/nodes",
+        json={"template_id": plugin_template["node_template_id"]},
+    )
+    assert action_response.status_code == 200, action_response.text
+    action = action_response.json()["created_node_id"]
+
+    for field, value in (("lhs", 9), ("rhs", 1)):
+        updated = client.put(
+            f"/sessions/{session_id}/graph/nodes/{action}/fields",
+            json={"pin_id": "input", "field_path": field, "value": value},
+        )
+        assert updated.status_code == 200, updated.text
+    condition = client.put(
+        f"/sessions/{session_id}/graph/nodes/{branch}/fields",
+        json={"pin_id": "condition", "field_path": "value", "value": True},
+    )
+    assert condition.status_code == 200, condition.text
+
+    def connect(source: str, source_pin: str, target: str, target_pin: str) -> None:
+        response = client.post(
+            f"/sessions/{session_id}/graph/exec-connections",
+            json={
+                "source_node_id": source,
+                "source_pin_id": source_pin,
+                "target_node_id": target,
+                "target_pin_id": target_pin,
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    connect(entry, "out", action, "in")
+    connect(action, "out", branch, "in")
+    connect(branch, "then", then_return, "in")
+    connect(branch, "else", else_return, "in")
+
+    validated = client.post(f"/sessions/{session_id}/graph/validate")
+    assert validated.status_code == 200, validated.text
+    assert validated.json()["ok"] is True, json.dumps(validated.json(), indent=2)
+    started = client.post(
+        f"/sessions/{session_id}/runs",
+        json={"run_id": "hybrid-process-e2e-run", "workflow_name": "Hybrid process E2E"},
+    )
+    assert started.status_code == 200, started.text
+    completed = wait_for_run(client, "hybrid-process-e2e-run")
+    assert completed["lifecycle"] == "completed", json.dumps(completed, indent=2)
+
+    snapshot_response = client.get("/runs/hybrid-process-e2e-run/snapshot")
+    assert snapshot_response.status_code == 200, snapshot_response.text
+    snapshot = json.loads(snapshot_response.json()["content"])
+    records = {item["node_id"]: item for item in snapshot["nodes"]}
+    assert records[action]["completed"] is True
+    assert records[then_return]["completed"] is True
+    assert records[else_return]["skipped_by_control"] is True
+    assert snapshot["attributes"]["execution_model"] == "hybrid_token"
 
 
 def test_interactive_cancel_request_is_forwarded_to_host(
