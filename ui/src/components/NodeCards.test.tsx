@@ -90,6 +90,23 @@ describe('blueprint node cards', () => {
     expect(advanced).not.toHaveAttribute('open');
   });
 
+  it('keeps process exec inputs and outputs in one visible control bar', () => {
+    const { container } = renderNode(PluginNode, {
+      label: 'OOB', nodeId: 'oob', inputs: [], outputs: [],
+      execInputs: [blueprintSocket('in', 'input', 'In')],
+      execOutputs: [
+        blueprintSocket('out', 'output', 'Out'),
+        blueprintSocket('failed', 'output', 'Failed'),
+      ],
+    } satisfies PluginNodeData);
+
+    const controlBar = container.querySelector('.plugin-exec-control-bar');
+    expect(controlBar).not.toBeNull();
+    expect(controlBar?.querySelector('[data-handleid="in"]')).not.toBeNull();
+    expect(controlBar?.querySelector('[data-handleid="out"]')).not.toBeNull();
+    expect(controlBar?.querySelector('[data-handleid="failed"]')).not.toBeNull();
+  });
+
   it('edits an unconnected Branch condition from the flow card', async () => {
     const user = userEvent.setup();
     const onFieldValueChange = vi.fn();
@@ -168,5 +185,26 @@ function flowSocket(
     unit: '', shape: [], semantic_tags: [], required: direction === 'input',
     widget, enum_values: [], default_value: '', connectable: true,
     group: 'Flow', importance: 'primary', display_name: displayName, description: '',
+  };
+}
+
+function blueprintSocket(
+  pinId: string,
+  direction: 'input' | 'output',
+  displayName: string,
+): NonNullable<PluginNodeData['execInputs']>[number] {
+  return {
+    socket_id: pinId,
+    node_template_id: 'openocean.test@1:OOB',
+    pin_id: pinId,
+    field_path: '',
+    direction,
+    socket_kind: 'exec',
+    schema_id: '',
+    type_id: 'exec',
+    value_type: 'exec',
+    unit: '', shape: [], semantic_tags: [], required: direction === 'input',
+    widget: '', enum_values: [], default_value: '', connectable: true,
+    group: 'Execution', importance: 'primary', display_name: displayName, description: '',
   };
 }

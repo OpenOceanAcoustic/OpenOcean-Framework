@@ -82,22 +82,31 @@ export function PluginNode({ data, selected }: NodeProps) {
           {node.pluginId ? ` / ${node.pluginId}@${node.pluginVersion ?? 'unknown'}` : ''}
         </span>
       </div>
-      <ExecSocketStrip direction="input" sockets={node.execInputs ?? []} />
+      <ExecSocketBar inputs={node.execInputs ?? []} outputs={node.execOutputs ?? []} />
       <div className="plugin-node-body">
         <PortColumn direction="input" node={node} ports={node.inputs ?? []} />
         <PortColumn direction="output" node={node} ports={node.outputs ?? []} />
       </div>
-      <ExecSocketStrip direction="output" sockets={node.execOutputs ?? []} />
       {node.manifestNodeId ? <div className="plugin-node-foot">{node.manifestNodeId}</div> : null}
     </div>
   );
 }
 
-function ExecSocketStrip({ direction, sockets }: {
+function ExecSocketBar({ inputs, outputs }: {
+  inputs: BlueprintSocketDescriptor[];
+  outputs: BlueprintSocketDescriptor[];
+}) {
+  if (inputs.length === 0 && outputs.length === 0) return null;
+  return <div className="plugin-exec-control-bar" aria-label="执行端口">
+    <ExecSocketGroup direction="input" sockets={inputs} />
+    <ExecSocketGroup direction="output" sockets={outputs} />
+  </div>;
+}
+
+function ExecSocketGroup({ direction, sockets }: {
   direction: 'input' | 'output'; sockets: BlueprintSocketDescriptor[];
 }) {
-  if (sockets.length === 0) return null;
-  return <div className={`plugin-exec-strip ${direction}`}>
+  return <div className={`plugin-exec-group ${direction}`}>
     {sockets.map((socket) => <div className="plugin-exec-socket" key={socket.socket_id}>
       <Handle className="exec-handle"
         type={direction === 'input' ? 'target' : 'source'}

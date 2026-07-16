@@ -58,6 +58,23 @@ const flowTemplate: BlueprintNodeTemplate = {
   flow_node_kind: 'entry',
 };
 
+const remainingFlowTemplates: BlueprintNodeTemplate[] = [
+  ['Flow.Branch', 'Branch', 'branch'],
+  ['Flow.Sequence', 'Sequence', 'sequence'],
+  ['Flow.ForEach', 'For Each', 'for_each'],
+  ['Flow.While', 'While', 'while'],
+  ['Flow.Continue', 'Continue', 'continue'],
+  ['Flow.Break', 'Break', 'break'],
+  ['Flow.Phi', 'Phi', 'phi'],
+  ['Flow.Return', 'Return', 'return'],
+].map(([manifestNodeId, displayName, flowNodeKind]) => ({
+  ...flowTemplate,
+  node_template_id: `openocean.flow@1:${manifestNodeId}`,
+  manifest_node_id: manifestNodeId,
+  display_name: displayName,
+  flow_node_kind: flowNodeKind,
+}));
+
 describe('ScratchNodeLibrary', () => {
   it('renders package facts and exposes an explicit Blueprint refresh action', async () => {
     const user = userEvent.setup();
@@ -67,7 +84,7 @@ describe('ScratchNodeLibrary', () => {
       apkgPath=""
       sessionId="scratch"
       plugins={[plugin]}
-      templates={[template, languageTemplate, flowTemplate]}
+      templates={[template, languageTemplate, flowTemplate, ...remainingFlowTemplates]}
       selectedPluginKey={`${plugin.plugin_id}@${plugin.plugin_version}`}
       busy={false}
       graphEditDisabled={false}
@@ -92,6 +109,9 @@ describe('ScratchNodeLibrary', () => {
     expect(screen.queryByText('Entry')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '流程' })).toBeInTheDocument();
     expect(screen.getByText('入口')).toBeInTheDocument();
+    for (const name of ['Branch', 'Sequence', 'For Each', 'While', 'Continue', 'Break', 'Phi', 'Return']) {
+      expect(screen.getByText(name)).toBeInTheDocument();
+    }
     await user.click(screen.getByRole('button', { name: '刷新蓝图' }));
     expect(onReload).toHaveBeenCalledTimes(1);
   });
