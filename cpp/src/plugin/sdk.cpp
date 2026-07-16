@@ -1437,6 +1437,7 @@ std::string_view to_string(PackageExecutionKind kind) noexcept {
     switch (kind) {
     case PackageExecutionKind::kNativeWorker: return "native_worker";
     case PackageExecutionKind::kGenericCli: return "generic_cli";
+    case PackageExecutionKind::kBlueprintProgram: return "blueprint_program";
     case PackageExecutionKind::kUnknown: return "unknown";
     }
     return "unknown";
@@ -1445,10 +1446,127 @@ std::string_view to_string(PackageExecutionKind kind) noexcept {
 PackageExecutionKind package_execution_kind_from_string(std::string_view text) noexcept {
     if (text == "native_worker") return PackageExecutionKind::kNativeWorker;
     if (text == "generic_cli") return PackageExecutionKind::kGenericCli;
+    if (text == "blueprint_program") return PackageExecutionKind::kBlueprintProgram;
     return PackageExecutionKind::kUnknown;
 }
 
+std::string_view to_string(CompositePortDirection direction) noexcept {
+    switch (direction) {
+    case CompositePortDirection::kInput: return "input";
+    case CompositePortDirection::kOutput: return "output";
+    case CompositePortDirection::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+CompositePortDirection composite_port_direction_from_string(
+    std::string_view text) noexcept {
+    if (text == "input") return CompositePortDirection::kInput;
+    if (text == "output") return CompositePortDirection::kOutput;
+    return CompositePortDirection::kUnknown;
+}
+
+std::string_view to_string(CompositePortKind kind) noexcept {
+    switch (kind) {
+    case CompositePortKind::kData: return "data";
+    case CompositePortKind::kExec: return "exec";
+    case CompositePortKind::kEvent: return "event";
+    case CompositePortKind::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
+CompositePortKind composite_port_kind_from_string(std::string_view text) noexcept {
+    if (text == "data") return CompositePortKind::kData;
+    if (text == "exec") return CompositePortKind::kExec;
+    if (text == "event") return CompositePortKind::kEvent;
+    return CompositePortKind::kUnknown;
+}
+
 namespace {
+
+[[nodiscard]] bool valid_sha256_hex(std::string_view value) noexcept {
+    return value.size() == 64U && std::all_of(value.begin(), value.end(), [](char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+    });
+}
+
+[[nodiscard]] OrderedJson composite_binding_json(
+    const CompositePublicPortBinding& binding) {
+    return OrderedJson{{"public_pin_id", binding.public_pin_id},
+                       {"direction", owned(to_string(binding.direction))},
+                       {"kind", owned(to_string(binding.kind))},
+                       {"schema_id", binding.schema_id},
+                       {"type_id", binding.type_id},
+                       {"internal_asset_id", binding.internal_asset_id},
+                       {"internal_node_id", binding.internal_node_id},
+                       {"internal_pin_id", binding.internal_pin_id},
+                       {"field_path", binding.field_path}};
+}
+
+[[nodiscard]] CompositePublicPortBinding composite_binding_from_json(
+    const OrderedJson& json) {
+    CompositePublicPortBinding binding;
+    binding.public_pin_id = json.value("public_pin_id", "");
+    binding.direction = composite_port_direction_from_string(
+        json.value("direction", ""));
+    binding.kind = composite_port_kind_from_string(json.value("kind", ""));
+    binding.schema_id = json.value("schema_id", "");
+    binding.type_id = json.value("type_id", "");
+    binding.internal_asset_id = json.value("internal_asset_id", "");
+    binding.internal_node_id = json.value("internal_node_id", "");
+    binding.internal_pin_id = json.value("internal_pin_id", "");
+    binding.field_path = json.value("field_path", "");
+    return binding;
+}
+
+[[nodiscard]] OrderedJson dependency_json(const PluginDependencySpec& dependency) {
+    return OrderedJson{{"plugin_id", dependency.plugin_id},
+                       {"version", dependency.version},
+                       {"package_digest", dependency.package_digest},
+                       {"interface_hash", dependency.interface_hash}};
+}
+
+[[nodiscard]] PluginDependencySpec dependency_from_json(const OrderedJson& json) {
+    return PluginDependencySpec{json.value("plugin_id", ""),
+                                json.value("version", ""),
+                                json.value("package_digest", ""),
+                                json.value("interface_hash", "")};
+}
+
+[[nodiscard]] OrderedJson composite_program_json(const CompositeProgramSpec& composite) {
+    OrderedJson json{{"root_asset_path", composite.root_asset_path},
+                     {"root_asset_id", composite.root_asset_id},
+                     {"content_digest", composite.content_digest},
+                     {"execution_digest", composite.execution_digest},
+                     {"max_call_depth", composite.max_call_depth},
+                     {"public_bindings", OrderedJson::array()},
+                     {"dependencies", OrderedJson::array()}};
+    for (const auto& binding : composite.public_bindings) {
+        json["public_bindings"].push_back(composite_binding_json(binding));
+    }
+    for (const auto& dependency : composite.dependencies) {
+        json["dependencies"].push_back(dependency_json(dependency));
+    }
+    return json;
+}
+
+[[nodiscard]] CompositeProgramSpec composite_program_from_json(
+    const OrderedJson& json) {
+    CompositeProgramSpec composite;
+    composite.root_asset_path = json.value("root_asset_path", "");
+    composite.root_asset_id = json.value("root_asset_id", "");
+    composite.content_digest = json.value("content_digest", "");
+    composite.execution_digest = json.value("execution_digest", "");
+    composite.max_call_depth = json.value("max_call_depth", std::uint32_t{64});
+    for (const auto& item : json.value("public_bindings", OrderedJson::array())) {
+        composite.public_bindings.push_back(composite_binding_from_json(item));
+    }
+    for (const auto& item : json.value("dependencies", OrderedJson::array())) {
+        composite.dependencies.push_back(dependency_from_json(item));
+    }
+    return composite;
+}
 
 [[nodiscard]] OrderedJson package_field_json(const EditorFieldSpec& field) {
     OrderedJson json{{"id", field.id},
@@ -1606,7 +1724,8 @@ namespace {
 contracts::ContractValidationResult validate_plugin_package_spec(
     const PluginPackageSpec& spec) {
     contracts::ContractValidationResult result;
-    if (spec.format != kPluginPackageSpecFormat) {
+    if (spec.format != kPluginPackageSpecFormat &&
+        spec.format != kPluginPackageSpecV2Format) {
         add_error(result, "package_spec.format", "unsupported package spec format", "format");
     }
     result.merge(validate_editor_plugin_spec(spec.plugin.spec));
@@ -1614,13 +1733,106 @@ contracts::ContractValidationResult validate_plugin_package_spec(
         add_error(result, "package_spec.execution_kind", "execution kind is required",
                   "execution.kind");
     }
-    const std::filesystem::path entrypoint(spec.execution.entrypoint);
-    if (spec.execution.entrypoint.empty() || entrypoint.is_absolute() ||
-        spec.execution.entrypoint.find('\0') != std::string::npos ||
-        std::find(entrypoint.begin(), entrypoint.end(), std::filesystem::path("..")) !=
-            entrypoint.end()) {
-        add_error(result, "package_spec.entrypoint", "entrypoint must be a safe package-relative path",
-                  "execution.entrypoint");
+    if (spec.execution.kind != PackageExecutionKind::kBlueprintProgram) {
+        const std::filesystem::path entrypoint(spec.execution.entrypoint);
+        if (unsafe_relative_path(entrypoint)) {
+            add_error(result, "package_spec.entrypoint",
+                      "entrypoint must be a safe package-relative path",
+                      "execution.entrypoint");
+        }
+        if (spec.execution.composite.has_value()) {
+            add_error(result, "package_spec.composite_execution",
+                      "only blueprint_program execution may declare a composite program",
+                      "execution.composite");
+        }
+    } else {
+        if (spec.format != kPluginPackageSpecV2Format) {
+            add_error(result, "package_spec.composite_format",
+                      "blueprint_program requires package spec v2", "format");
+        }
+        if (!spec.execution.entrypoint.empty()) {
+            add_error(result, "package_spec.composite_entrypoint",
+                      "blueprint_program must not declare a process entrypoint",
+                      "execution.entrypoint");
+        }
+        if (!spec.execution.composite.has_value()) {
+            add_error(result, "package_spec.composite_missing",
+                      "blueprint_program requires a composite program contract",
+                      "execution.composite");
+        } else {
+            const auto& composite = *spec.execution.composite;
+            const std::filesystem::path asset_path(composite.root_asset_path);
+            if (unsafe_relative_path(asset_path) ||
+                asset_path.extension() != ".json" ||
+                !composite.root_asset_path.ends_with(".oobp.json")) {
+                add_error(result, "package_spec.composite_asset_path",
+                          "composite root asset must be a safe .oobp.json package path",
+                          "execution.composite.root_asset_path");
+            }
+            if (composite.root_asset_id.empty() || contains_nul(composite.root_asset_id)) {
+                add_error(result, "package_spec.composite_asset_id",
+                          "composite root asset id is required",
+                          "execution.composite.root_asset_id");
+            }
+            if (!valid_sha256_hex(composite.content_digest) ||
+                !valid_sha256_hex(composite.execution_digest)) {
+                add_error(result, "package_spec.composite_digest",
+                          "composite content and execution digests must be lowercase SHA-256 hex",
+                          "execution.composite");
+            }
+            if (composite.max_call_depth == 0U || composite.max_call_depth > 64U) {
+                add_error(result, "package_spec.composite_call_depth",
+                          "composite max_call_depth must be between 1 and 64",
+                          "execution.composite.max_call_depth");
+            }
+
+            std::set<std::pair<CompositePortDirection, std::string>> public_pins;
+            for (std::size_t index = 0; index < composite.public_bindings.size(); ++index) {
+                const auto& binding = composite.public_bindings[index];
+                const auto path = "execution.composite.public_bindings[" +
+                                  std::to_string(index) + "]";
+                if (binding.public_pin_id.empty() || contains_nul(binding.public_pin_id) ||
+                    binding.direction == CompositePortDirection::kUnknown ||
+                    binding.kind == CompositePortKind::kUnknown ||
+                    binding.internal_asset_id.empty() || binding.internal_node_id.empty() ||
+                    binding.internal_pin_id.empty()) {
+                    add_error(result, "package_spec.composite_binding",
+                              "composite public binding is incomplete", path);
+                }
+                if (binding.kind == CompositePortKind::kData &&
+                    (binding.schema_id.empty() || binding.type_id.empty())) {
+                    add_error(result, "package_spec.composite_binding_type",
+                              "composite data binding requires schema_id and type_id", path);
+                }
+                if (!public_pins.emplace(binding.direction, binding.public_pin_id).second) {
+                    add_error(result, "package_spec.composite_binding_duplicate",
+                              "composite public pin is declared more than once",
+                              path + ".public_pin_id");
+                }
+            }
+
+            std::set<std::pair<std::string, std::string>> dependencies;
+            for (std::size_t index = 0; index < composite.dependencies.size(); ++index) {
+                const auto& dependency = composite.dependencies[index];
+                const auto path = "execution.composite.dependencies[" +
+                                  std::to_string(index) + "]";
+                if (dependency.plugin_id.empty() || dependency.version.empty() ||
+                    contains_nul(dependency.plugin_id) || contains_nul(dependency.version)) {
+                    add_error(result, "package_spec.dependency_identity",
+                              "dependency plugin id and exact version are required", path);
+                }
+                if (!valid_sha256_hex(dependency.package_digest) ||
+                    !valid_sha256_hex(dependency.interface_hash)) {
+                    add_error(result, "package_spec.dependency_digest",
+                              "dependency package and interface digests must be lowercase SHA-256 hex",
+                              path);
+                }
+                if (!dependencies.emplace(dependency.plugin_id, dependency.version).second) {
+                    add_error(result, "package_spec.dependency_duplicate",
+                              "dependency id and version are declared more than once", path);
+                }
+            }
+        }
     }
     if (!spec.execution.cli.wrapper_script.empty()) {
         add_error(result, "package_spec.cli_script_forbidden",
@@ -1728,6 +1940,10 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
         }
         json["nodes"].push_back(std::move(item));
     }
+    if (spec.execution.composite.has_value()) {
+        json["execution"]["composite"] = composite_program_json(
+            *spec.execution.composite);
+    }
     if (spec.plugin.certification_fault_fixture.has_value()) {
         json["certification_fault_fixture"] = certification_fault_fixture_to_json(
             *spec.plugin.certification_fault_fixture);
@@ -1756,9 +1972,15 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
         spec.execution.cli.input_artifact_field = cli.value("input_artifact_field", "");
         spec.execution.cli.output_file_field = cli.value("output_file_field", "");
         spec.execution.cli.wrapper_script = cli.value("wrapper_script", "");
+        if (execution.contains("composite") && execution["composite"].is_object()) {
+            spec.execution.composite = composite_program_from_json(
+                execution["composite"]);
+        }
         const auto sdk_kind = spec.execution.kind == PackageExecutionKind::kNativeWorker
-                                  ? SdkExecutorKind::kProcessWorker
-                                  : SdkExecutorKind::kCommandExecutable;
+            ? SdkExecutorKind::kProcessWorker
+            : spec.execution.kind == PackageExecutionKind::kGenericCli
+                ? SdkExecutorKind::kCommandExecutable
+                : SdkExecutorKind::kInProcessCpp;
         spec.plugin = build_sdk_package_from_spec(spec.plugin.spec, sdk_kind,
                                                   spec.execution.entrypoint,
                                                   spec.execution.kind == PackageExecutionKind::kNativeWorker);

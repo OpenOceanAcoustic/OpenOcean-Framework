@@ -1041,3 +1041,105 @@ TEST_CASE("canonical package spec rejects executable script escape hatches",
     REQUIRE_FALSE(adapter_validation.ok());
     REQUIRE(has_code(adapter_validation, "package_spec.adapter_schema"));
 }
+
+TEST_CASE("package spec v2 preserves composite blueprint contracts",
+          "[unit][plugin][sdk][package-spec][composite]") {
+    PluginPackageSpec spec;
+    spec.format = std::string(kPluginPackageSpecV2Format);
+    spec.plugin = build_arithmetic_example_plugin_package();
+    spec.nodes.push_back(PackageNodeContract{
+        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
+        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
+    spec.execution.composite = CompositeProgramSpec{
+        .root_asset_path = "assets/pipeline.oobp.json",
+        .root_asset_id = "11111111-1111-4111-8111-111111111111",
+        .content_digest = std::string(64, 'a'),
+        .execution_digest = std::string(64, 'b'),
+        .max_call_depth = 64,
+        .public_bindings = {
+            CompositePublicPortBinding{
+                .public_pin_id = "input",
+                .direction = CompositePortDirection::kInput,
+                .kind = CompositePortKind::kData,
+                .schema_id = "openocean.arithmetic.request.v1",
+                .type_id = "json",
+                .internal_asset_id = "11111111-1111-4111-8111-111111111111",
+                .internal_node_id = "entry",
+                .internal_pin_id = "input",
+                .field_path = "",
+            },
+            CompositePublicPortBinding{
+                .public_pin_id = "completed",
+                .direction = CompositePortDirection::kOutput,
+                .kind = CompositePortKind::kExec,
+                .schema_id = "",
+                .type_id = "",
+                .internal_asset_id = "11111111-1111-4111-8111-111111111111",
+                .internal_node_id = "return",
+                .internal_pin_id = "completed",
+                .field_path = "",
+            },
+        },
+        .dependencies = {
+            PluginDependencySpec{
+                .plugin_id = "openocean.demo.dependency",
+                .version = "2.1.0",
+                .package_digest = std::string(64, 'c'),
+                .interface_hash = std::string(64, 'd'),
+            },
+        },
+    };
+
+    const auto validation = validate_plugin_package_spec(spec);
+    REQUIRE(validation.ok());
+    const auto json = plugin_package_spec_to_json(spec);
+    REQUIRE(json.at("format") == kPluginPackageSpecV2Format);
+    REQUIRE(json.at("execution").at("kind") == "blueprint_program");
+    REQUIRE(json.at("execution").at("composite").at("dependencies").size() == 1);
+
+    auto parsed = plugin_package_spec_from_json(json.dump());
+    REQUIRE(parsed.ok());
+    REQUIRE(parsed.value().execution.kind == PackageExecutionKind::kBlueprintProgram);
+    REQUIRE(parsed.value().execution.composite.has_value());
+    REQUIRE(parsed.value().execution.composite->public_bindings.size() == 2);
+    REQUIRE(parsed.value().execution.composite->dependencies.front().version == "2.1.0");
+    REQUIRE(plugin_package_spec_to_json(parsed.value()).dump() == json.dump());
+}
+
+TEST_CASE("package spec v2 rejects unsafe or ambiguous composite contracts",
+          "[unit][plugin][sdk][package-spec][composite][defensive]") {
+    PluginPackageSpec spec;
+    spec.format = std::string(kPluginPackageSpecV2Format);
+    spec.plugin = build_arithmetic_example_plugin_package();
+    spec.nodes.push_back(PackageNodeContract{
+        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
+        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
+    spec.execution.composite = CompositeProgramSpec{
+        .root_asset_path = "../escape.oobp.json",
+        .root_asset_id = "root",
+        .content_digest = "bad",
+        .execution_digest = "bad",
+        .max_call_depth = 0,
+        .public_bindings = {},
+        .dependencies = {},
+    };
+    CompositePublicPortBinding duplicate_binding;
+    duplicate_binding.public_pin_id = "value";
+    spec.execution.composite->public_bindings = {duplicate_binding,
+                                                  duplicate_binding};
+    PluginDependencySpec duplicate_dependency;
+    duplicate_dependency.plugin_id = "dep";
+    duplicate_dependency.version = "1.0.0";
+    spec.execution.composite->dependencies = {duplicate_dependency,
+                                               duplicate_dependency};
+
+    const auto validation = validate_plugin_package_spec(spec);
+    REQUIRE_FALSE(validation.ok());
+    REQUIRE(has_code(validation, "package_spec.composite_asset_path"));
+    REQUIRE(has_code(validation, "package_spec.composite_call_depth"));
+    REQUIRE(has_code(validation, "package_spec.composite_binding_duplicate"));
+    REQUIRE(has_code(validation, "package_spec.dependency_duplicate"));
+    REQUIRE(has_code(validation, "package_spec.dependency_digest"));
+}

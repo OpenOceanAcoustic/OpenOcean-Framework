@@ -130,6 +130,20 @@ enum class PackageExecutionKind : std::uint8_t {
     kUnknown = 0,
     kNativeWorker,
     kGenericCli,
+    kBlueprintProgram,
+};
+
+enum class CompositePortDirection : std::uint8_t {
+    kUnknown = 0,
+    kInput,
+    kOutput,
+};
+
+enum class CompositePortKind : std::uint8_t {
+    kUnknown = 0,
+    kData,
+    kExec,
+    kEvent,
 };
 
 struct AdapterContract {
@@ -157,6 +171,41 @@ struct GenericCliMapping {
     std::string wrapper_script;
 };
 
+struct CompositePublicPortBinding {
+    std::string public_pin_id;
+    CompositePortDirection direction = CompositePortDirection::kUnknown;
+    CompositePortKind kind = CompositePortKind::kUnknown;
+    std::string schema_id;
+    std::string type_id;
+    std::string internal_asset_id;
+    std::string internal_node_id;
+    std::string internal_pin_id;
+    std::string field_path;
+
+    [[nodiscard]] bool operator==(const CompositePublicPortBinding&) const = default;
+};
+
+struct PluginDependencySpec {
+    std::string plugin_id;
+    std::string version;
+    std::string package_digest;
+    std::string interface_hash;
+
+    [[nodiscard]] bool operator==(const PluginDependencySpec&) const = default;
+};
+
+struct CompositeProgramSpec {
+    std::string root_asset_path;
+    std::string root_asset_id;
+    std::string content_digest;
+    std::string execution_digest;
+    std::uint32_t max_call_depth = 64;
+    std::vector<CompositePublicPortBinding> public_bindings;
+    std::vector<PluginDependencySpec> dependencies;
+
+    [[nodiscard]] bool operator==(const CompositeProgramSpec&) const = default;
+};
+
 struct PackageExecutionSpec {
     PackageExecutionKind kind = PackageExecutionKind::kUnknown;
     std::string entrypoint;
@@ -165,6 +214,7 @@ struct PackageExecutionSpec {
     std::uint64_t timeout_ms = 30000;
     std::size_t max_stdout_bytes = 1024U * 1024U;
     std::size_t max_stderr_bytes = 256U * 1024U;
+    std::optional<CompositeProgramSpec> composite;
 };
 
 struct PluginPackageSpec;
@@ -789,6 +839,8 @@ struct PluginSdkPackage {
 
 inline constexpr std::string_view kPluginPackageSpecFormat =
     "openocean.plugin_package_spec.v1";
+inline constexpr std::string_view kPluginPackageSpecV2Format =
+    "openocean.plugin_package_spec.v2";
 
 [[nodiscard]] std::string_view to_string(PluginNodeRole role) noexcept;
 [[nodiscard]] PluginNodeRole plugin_node_role_from_string(std::string_view text) noexcept;
@@ -797,6 +849,12 @@ inline constexpr std::string_view kPluginPackageSpecFormat =
     std::string_view text) noexcept;
 [[nodiscard]] std::string_view to_string(PackageExecutionKind kind) noexcept;
 [[nodiscard]] PackageExecutionKind package_execution_kind_from_string(
+    std::string_view text) noexcept;
+[[nodiscard]] std::string_view to_string(CompositePortDirection direction) noexcept;
+[[nodiscard]] CompositePortDirection composite_port_direction_from_string(
+    std::string_view text) noexcept;
+[[nodiscard]] std::string_view to_string(CompositePortKind kind) noexcept;
+[[nodiscard]] CompositePortKind composite_port_kind_from_string(
     std::string_view text) noexcept;
 
 struct PluginPackageSpec {
