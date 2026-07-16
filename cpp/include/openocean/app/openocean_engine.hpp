@@ -9,6 +9,7 @@
 #include "openocean/blueprint/document.hpp"
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/plugin/runtime_resolver.hpp"
+#include "openocean/plugin/certification.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/project/blueprint_diff.hpp"
 #include "openocean/project/project_workspace.hpp"
@@ -325,6 +326,68 @@ struct LanguageProgramStatus {
     std::size_t interface_binding_count = 0;
 };
 
+struct CompositePackageInspection {
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string package_digest;
+    std::string root_asset_id;
+    std::string root_content_digest;
+    std::string root_execution_digest;
+    std::uint32_t max_call_depth = 64;
+    std::vector<plugin::CompositeAssetSpec> assets;
+    std::vector<plugin::CompositePublicPortBinding> public_bindings;
+    std::vector<plugin::PluginDependencySpec> dependencies;
+};
+
+struct CompositeDependencyNode {
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string package_digest;
+    std::string interface_hash;
+    bool composite = false;
+    std::vector<std::string> dependencies;
+};
+
+struct CompositeDependencyGraph {
+    std::string root;
+    std::vector<CompositeDependencyNode> nodes;
+};
+
+struct DeriveCompositeRequest {
+    std::string project_id;
+    std::string plugin_id;
+    std::string plugin_version;
+    std::filesystem::path relative_asset_root;
+    std::string author = "studio";
+};
+
+struct CompositeDerivationResult {
+    std::string source_plugin_id;
+    std::string source_plugin_version;
+    std::string source_package_digest;
+    project::AssetId root_asset_id;
+    std::vector<project::AssetId> asset_ids;
+    project::TransactionResult transaction;
+};
+
+struct BuildCompositeRequest {
+    std::string project_id;
+    std::string source_plugin_id;
+    std::string source_plugin_version;
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string display_name;
+    std::filesystem::path output_path;
+    bool bundle_dependencies = false;
+    std::vector<plugin::CompositePublicPortBinding> public_bindings;
+};
+
+struct CompositeBuildResult {
+    std::filesystem::path package_path;
+    std::string package_digest;
+    plugin::ApkgValidationReport validation;
+};
+
 class OpenOceanEngine {
 public:
     explicit OpenOceanEngine(EngineConfig config);
@@ -481,6 +544,20 @@ public:
     [[nodiscard]] Result<plugin::ResolvedPluginRuntime> resolve_plugin_runtime(
         const std::string& plugin_id,
         const std::string& plugin_version = {});
+    [[nodiscard]] Result<CompositePackageInspection> inspect_composite_package(
+        const std::string& plugin_id,
+        const std::string& plugin_version = {}) const;
+    [[nodiscard]] Result<CompositeDependencyGraph> resolve_package_dependency_graph(
+        const std::string& plugin_id,
+        const std::string& plugin_version = {}) const;
+    [[nodiscard]] Result<CompositeDerivationResult> derive_composite_to_project(
+        DeriveCompositeRequest request);
+    [[nodiscard]] Result<CompositeBuildResult> build_composite_package(
+        BuildCompositeRequest request);
+    [[nodiscard]] plugin::ApkgValidationReport validate_composite_package(
+        const std::filesystem::path& package_path,
+        plugin::ApkgValidationProfile profile =
+            plugin::ApkgValidationProfile::kStatic) const;
     [[nodiscard]] Result<InstalledSample> load_installed_sample(
         const std::string& plugin_id,
         const std::string& plugin_version = {}) const;

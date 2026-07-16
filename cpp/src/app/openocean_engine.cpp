@@ -1,4 +1,5 @@
 #include "openocean/app/openocean_engine.hpp"
+#include "composite_package_service.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -1344,6 +1345,7 @@ struct OpenOceanEngine::Impl {
         if (config.process_pool_root.empty()) {
             config.process_pool_root = config.workspace_root / "process_pool";
         }
+        if (config.export_root.empty()) config.export_root = config.workspace_root / "exports";
         if (config.max_concurrent_runs == 0U) config.max_concurrent_runs = 1;
         if (config.event_ring_capacity == 0U) config.event_ring_capacity = 1;
     }
@@ -4399,6 +4401,78 @@ Result<plugin::ApkgPackage> OpenOceanEngine::inspect_plugin(const fs::path& apkg
     return plugin::inspect_apkg_package(apkg_root);
 }
 
+Result<CompositePackageInspection> OpenOceanEngine::inspect_composite_package(
+    const std::string& plugin_id,
+    const std::string& plugin_version) const {
+    return detail::CompositePackageService(impl_->config).inspect(
+        plugin_id, plugin_version);
+}
+
+Result<CompositeDependencyGraph> OpenOceanEngine::resolve_package_dependency_graph(
+    const std::string& plugin_id,
+    const std::string& plugin_version) const {
+    return detail::CompositePackageService(impl_->config).dependency_graph(
+        plugin_id, plugin_version);
+}
+
+Result<CompositeDerivationResult> OpenOceanEngine::derive_composite_to_project(
+    DeriveCompositeRequest request) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        if (impl_->active_runs != 0U) {
+            return Result<CompositeDerivationResult>::Error(app_status(
+                ErrorCode::kRuntimeError,
+                "composite derivation is blocked while runs are active",
+                "engine.active_runs", "Wait for active runs to finish."));
+        }
+        const auto found = impl_->projects.find(request.project_id);
+        if (found == impl_->projects.end()) {
+            return Result<CompositeDerivationResult>::Error(app_status(
+                ErrorCode::kInvalidArgument, "project is not open", "project_id",
+                "Open the target project before deriving a package."));
+        }
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    auto result = detail::CompositePackageService(impl_->config).derive(
+        handle->workspace, std::move(request));
+    if (result.ok()) {
+        impl_->maybe_autosave_locked(*handle, result.value().transaction.affected_assets);
+    }
+    return result;
+}
+
+Result<CompositeBuildResult> OpenOceanEngine::build_composite_package(
+    BuildCompositeRequest request) {
+    std::shared_ptr<Impl::ProjectHandle> handle;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        if (impl_->active_runs != 0U) {
+            return Result<CompositeBuildResult>::Error(app_status(
+                ErrorCode::kRuntimeError,
+                "composite build is blocked while runs are active",
+                "engine.active_runs", "Wait for active runs to finish."));
+        }
+        const auto found = impl_->projects.find(request.project_id);
+        if (found == impl_->projects.end()) {
+            return Result<CompositeBuildResult>::Error(app_status(
+                ErrorCode::kInvalidArgument, "project is not open", "project_id",
+                "Open the derived project before building."));
+        }
+        handle = found->second;
+    }
+    std::lock_guard<std::mutex> project_lock(handle->mutex);
+    return detail::CompositePackageService(impl_->config).build(
+        handle->workspace, std::move(request));
+}
+
+plugin::ApkgValidationReport OpenOceanEngine::validate_composite_package(
+    const fs::path& package_path,
+    plugin::ApkgValidationProfile profile) const {
+    return detail::CompositePackageService(impl_->config).validate(
+        package_path, profile);
+}
 Result<plugin::ResolvedPluginRuntime> OpenOceanEngine::resolve_plugin_runtime(
     const std::string& plugin_id,
     const std::string& plugin_version) {

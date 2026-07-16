@@ -127,6 +127,18 @@ bool static_checks(ApkgValidationReport& report, const ApkgPackage& package) {
                                      [](const auto& file) {
         return file.relative_path.generic_string().rfind("runtime/", 0) == 0;
     });
+    bool blueprint_program = false;
+    if (const auto* spec_file = file_at(package, "package-spec.json");
+        spec_file != nullptr) {
+        auto spec = plugin_package_spec_from_json(spec_file->content);
+        blueprint_program = spec.ok() &&
+            spec.value().execution.kind == PackageExecutionKind::kBlueprintProgram;
+    }
+    const bool blueprint_assets = std::any_of(
+        package.files.begin(), package.files.end(), [](const auto& file) {
+            return file.kind == GeneratedFileKind::kBlueprintAsset;
+        });
+    const bool dependency_lock = has_file(package, "dependencies.lock.json");
     const auto* fault_file = file_at(package, kCertificationFaultFixturePath);
     const auto certification = metadata.value("certification", Json::object());
     const bool fault_declared = certification.is_object() &&
@@ -151,11 +163,19 @@ bool static_checks(ApkgValidationReport& report, const ApkgPackage& package) {
     check(report, "static.schema_interface", "static", schema && interface_file && editor,
           "schema/interface/editor",
           error(ErrorCode::kSchemaViolation, "missing schema, interface, or editor metadata"));
-    check(report, "static.samples", "static", samples, "graph/input/test payload",
+    check(report, "static.samples", "static", blueprint_program || samples,
+          blueprint_program ? "composite Blueprint assets" : "graph/input/test payload",
           error(ErrorCode::kFieldMissing, "missing certification samples"));
-    check(report, "static.runtime", "static", (process || command) && (!process || runtime),
-          process ? "process" : (command ? "command" : "missing"),
-          error(ErrorCode::kFieldMissing, "missing runtime stub or process binary"));
+    const bool runtime_valid = blueprint_program
+        ? blueprint_assets && dependency_lock
+        : (process || command) && (!process || runtime);
+    check(report, "static.runtime", "static", runtime_valid,
+          blueprint_program ? "blueprint_program"
+                            : (process ? "process" : (command ? "command" : "missing")),
+          error(ErrorCode::kFieldMissing,
+                blueprint_program
+                    ? "missing composite Blueprint asset or dependency lock"
+                    : "missing runtime stub or process binary"));
     check(report, "static.certification_fault_fixture", "static",
           fault_fixture_valid,
           fault_file == nullptr ? "not declared" :
@@ -164,7 +184,9 @@ bool static_checks(ApkgValidationReport& report, const ApkgPackage& package) {
                 "certification fault fixture declaration is inconsistent"));
     report.facts["stable_abi_version"] = abi;
     report.facts["payload_encoding"] = encoding;
-    report.facts["runtime_kind"] = process ? "process" : (command ? "command" : "unknown");
+    report.facts["runtime_kind"] = blueprint_program
+        ? "blueprint_program"
+        : (process ? "process" : (command ? "command" : "unknown"));
     report.facts["interface_count"] = std::to_string(
         metadata.contains("interfaces") && metadata.at("interfaces").is_array()
             ? metadata.at("interfaces").size() : 0U);

@@ -367,6 +367,65 @@ TEST_CASE("OpenOceanEngine compiles composite calls from project-bound Blueprint
     REQUIRE(result.value().ok());
 }
 
+TEST_CASE("OpenOceanEngine derives inspects and rebuilds immutable composite packages",
+          "[unit][app][project][plugin][composite][builder]") {
+    TempRoot temp;
+    auto config = engine_config(temp);
+    config.export_root = temp.path / "exports";
+    app::OpenOceanEngine engine(config);
+    install_identity_composite_package(engine, temp);
+
+    auto inspection = engine.inspect_composite_package(
+        "openocean.test.composite.identity");
+    INFO((inspection.is_error() ? inspection.status().message() : std::string{}));
+    REQUIRE(inspection.ok());
+    REQUIRE(inspection.value().assets.size() == 1);
+    REQUIRE(inspection.value().public_bindings.size() == 2);
+    auto dependencies = engine.resolve_package_dependency_graph(
+        inspection.value().plugin_id, inspection.value().plugin_version);
+    REQUIRE(dependencies.ok());
+    REQUIRE(dependencies.value().nodes.size() == 1);
+
+    const auto project_summary =
+        engine.create_project(temp.path / "derived-project", "derived").value();
+    app::DeriveCompositeRequest derive;
+    derive.project_id = project_summary.project_id;
+    derive.plugin_id = inspection.value().plugin_id;
+    derive.plugin_version = inspection.value().plugin_version;
+    derive.author = "test";
+    auto derived = engine.derive_composite_to_project(derive);
+    REQUIRE(derived.ok());
+    REQUIRE(derived.value().asset_ids.size() == 1);
+    auto asset = engine.get_blueprint_asset(
+        project_summary.project_id, derived.value().root_asset_id);
+    REQUIRE(asset.ok());
+    CHECK(asset.value().document.graph.metadata.ui.at(
+              "openocean.source.package_digest") ==
+          inspection.value().package_digest);
+
+    app::BuildCompositeRequest build;
+    build.project_id = project_summary.project_id;
+    build.source_plugin_id = inspection.value().plugin_id;
+    build.source_plugin_version = inspection.value().plugin_version;
+    build.plugin_id = "openocean.test.composite.derived";
+    build.plugin_version = "1.1.0";
+    build.display_name = "Derived Composite";
+    build.output_path = "composites/derived.apkg";
+    auto rebuilt = engine.build_composite_package(build);
+    INFO((rebuilt.is_error() ? rebuilt.status().message() : std::string{}));
+    REQUIRE(rebuilt.ok());
+    REQUIRE(rebuilt.value().validation.ok());
+    REQUIRE(std::filesystem::is_regular_file(rebuilt.value().package_path));
+    auto package = plugin::inspect_apkg_package(rebuilt.value().package_path);
+    REQUIRE(package.ok());
+    CHECK(package.value().manifest.plugin_id == build.plugin_id);
+    CHECK(package.value().manifest.version == build.plugin_version);
+
+    build.plugin_version = "1.2.0";
+    build.output_path = temp.path / "outside.apkg";
+    REQUIRE(engine.build_composite_package(build).is_error());
+}
+
 TEST_CASE("OpenOceanEngine manages sessions and graph patches",
           "[unit][app][facade]") {
     TempRoot temp;
