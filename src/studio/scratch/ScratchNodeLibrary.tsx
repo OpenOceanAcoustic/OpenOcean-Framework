@@ -10,6 +10,7 @@ export function ScratchNodeLibrary({
   selectedPluginKey,
   busy,
   graphEditDisabled,
+  executionModel,
   onApkgPathChange,
   onSessionIdChange,
   onPluginSelect,
@@ -20,6 +21,7 @@ export function ScratchNodeLibrary({
   onTemplateAdd,
   onValidate,
   onRunAll,
+  onExecutionModelChange,
 }: {
   apkgPath: string;
   sessionId: string;
@@ -28,6 +30,7 @@ export function ScratchNodeLibrary({
   selectedPluginKey: string;
   busy: boolean;
   graphEditDisabled: boolean;
+  executionModel: 'dataflow' | 'hybrid_token';
   onApkgPathChange: (value: string) => void;
   onSessionIdChange: (value: string) => void;
   onPluginSelect: (pluginId: string, pluginVersion: string) => void;
@@ -38,11 +41,12 @@ export function ScratchNodeLibrary({
   onTemplateAdd: (templateId: string) => void;
   onValidate: () => void;
   onRunAll: () => void;
+  onExecutionModelChange: (value: 'dataflow' | 'hybrid_token') => void;
 }) {
   const installedPackageKeys = new Set(plugins.map((plugin) =>
     `${plugin.plugin_id}@${plugin.plugin_version}`));
   const installedTemplates = templates.filter((item) =>
-    installedPackageKeys.has(`${item.plugin_id}@${item.plugin_version}`));
+    item.category === 'flow' || installedPackageKeys.has(`${item.plugin_id}@${item.plugin_version}`));
   const selected = plugins.find((plugin) => `${plugin.plugin_id}@${plugin.plugin_version}` === selectedPluginKey);
   const packageName = (plugin: PluginEntry) => installedTemplates.find((item) =>
     item.plugin_id === plugin.plugin_id && item.plugin_version === plugin.plugin_version,
@@ -71,6 +75,11 @@ export function ScratchNodeLibrary({
           </select>
         </label>
         <label><span>会话</span><input value={sessionId} onChange={(event) => onSessionIdChange(event.target.value)} /></label>
+        <label><span>执行模式</span><select value={executionModel} disabled={graphEditDisabled}
+          onChange={(event) => onExecutionModelChange(event.target.value as 'dataflow' | 'hybrid_token')}>
+          <option value="dataflow">数据流 DAG</option>
+          <option value="hybrid_token">混合控制流</option>
+        </select></label>
         <div className="scratch-action-grid">
           <button type="button" onClick={onInstall} disabled={busy}>安装</button>
           <button type="button" onClick={onCreateSession} disabled={busy}>创建会话</button>
@@ -112,7 +121,7 @@ export function ScratchNodeLibrary({
   );
 }
 
-const preferredRoles = ['algorithm', 'adapter', 'source', 'sink', 'output', 'visualization', 'language'];
+const preferredRoles = ['flow', 'algorithm', 'adapter', 'source', 'sink', 'output', 'visualization', 'language'];
 
 function roleOrder(role: string): number {
   const index = preferredRoles.indexOf(role);
@@ -121,6 +130,7 @@ function roleOrder(role: string): number {
 
 function roleLabel(role: string): string {
   return {
+    flow: '流程',
     algorithm: '算法',
     adapter: '适配器',
     source: '数据源',

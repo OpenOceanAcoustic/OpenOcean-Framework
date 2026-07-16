@@ -10,6 +10,7 @@ import { fieldsForSchema, groupsForSchema, pluginKey } from './schemaInterpreter
 import type { PluginNodeData, PortView } from '../components/PluginNode';
 import type { SinkNodeData } from '../components/SinkNode';
 import type { ValueControlNodeData } from '../components/ValueControlNode';
+import type { FlowNodeData } from '../components/FlowNode';
 
 export interface GraphToReactFlowOptions {
   pluginMetadata?: Record<string, PluginInspectResponse>;
@@ -31,6 +32,20 @@ export function graphToReactFlow(
         y: Number(node.metadata?.position_y ?? 100 + Math.floor(index / 3) * 260),
       },
     };
+    const template = templateForNode(node, options.nodeTemplates);
+    if (template?.category === 'flow') {
+      return {
+        ...base,
+        type: 'flowNode',
+        data: {
+          label: template.display_name,
+          nodeId: node.id,
+          flowNodeKind: template.flow_node_kind ?? '',
+          sockets: template.sockets,
+          authoringMetadata: node.metadata ?? {},
+        } as unknown as Record<string, unknown>,
+      };
+    }
     if (isValueControl(node)) {
       return {
         ...base,
@@ -48,7 +63,15 @@ export function graphToReactFlow(
     return {
       ...base,
       type: 'pluginNode',
-      data: { ...pluginNodeData(node, options.pluginMetadata, options.nodeTemplates), authoringMetadata: node.metadata ?? {} } as unknown as Record<string, unknown>,
+      data: {
+        ...pluginNodeData(
+          node,
+          options.pluginMetadata,
+          options.nodeTemplates,
+          graph.execution_model === 'hybrid_token',
+        ),
+        authoringMetadata: node.metadata ?? {},
+      } as unknown as Record<string, unknown>,
     };
   });
 
@@ -64,6 +87,7 @@ export function graphToReactFlow(
       ? edge.field_bindings as FieldBindingLike[]
       : [];
     if (bindings.length === 0) {
+      const edgeKind = String(edge.kind ?? 'data');
       edges.push({
         id: backendEdgeId,
         source,
@@ -71,7 +95,9 @@ export function graphToReactFlow(
         sourceHandle: sourcePin || undefined,
         targetHandle: targetPin || undefined,
         label: sourcePin && targetPin ? `${sourcePin} -> ${targetPin}` : undefined,
-        data: { backendEdgeId },
+        className: edgeKind === 'exec' ? 'exec-edge' : undefined,
+        animated: edgeKind !== 'exec',
+        data: { backendEdgeId, edgeKind },
       });
       return;
     }
@@ -110,6 +136,7 @@ function pluginNodeData(
   node: OpenOceanGraphNode,
   pluginMetadata?: Record<string, PluginInspectResponse>,
   nodeTemplates?: BlueprintNodeTemplate[],
+  exposeExecSockets = false,
 ): PluginNodeData {
   const metadata = node.plugin_id && node.plugin_version
     ? pluginMetadata?.[pluginKey(node.plugin_id, node.plugin_version)]
@@ -138,7 +165,21 @@ function pluginNodeData(
     pluginVersion: node.plugin_version,
     inputs: portsWithFields(node.inputs ?? [], metadata),
     outputs: portsWithFields(node.outputs ?? [], metadata),
+    execInputs: exposeExecSockets ? template?.sockets.filter((socket) =>
+      socket.direction === 'input' && socket.socket_kind === 'exec') : [],
+    execOutputs: exposeExecSockets ? template?.sockets.filter((socket) =>
+      socket.direction === 'output' && socket.socket_kind === 'exec') : [],
   };
+}
+
+function templateForNode(
+  node: OpenOceanGraphNode,
+  nodeTemplates?: BlueprintNodeTemplate[],
+): BlueprintNodeTemplate | undefined {
+  return nodeTemplates?.find((item) =>
+    item.plugin_id === node.plugin_id &&
+    item.plugin_version === node.plugin_version &&
+    item.manifest_node_id === node.manifest_node_id);
 }
 
 function isValueControl(node: OpenOceanGraphNode): boolean {

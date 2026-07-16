@@ -547,6 +547,96 @@ button {
   background: #0f766e;
 }
 
+.exec-handle.react-flow__handle {
+  width: 11px;
+  height: 11px;
+  border: 2px solid #ffffff;
+  border-radius: 2px;
+  background: #dc2626;
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.react-flow__edge.exec-edge .react-flow__edge-path {
+  stroke: #dc2626;
+  stroke-width: 2.5px;
+}
+
+.flow-node {
+  width: 220px;
+  border: 1px solid #b91c1c;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 5px 15px rgb(15 23 42 / 10%);
+}
+
+.flow-node.selected {
+  outline: 2px solid #fca5a5;
+}
+
+.flow-node > header {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid #fecaca;
+  background: #fef2f2;
+}
+
+.flow-node > header strong {
+  flex: 1;
+  font-size: 12px;
+}
+
+.flow-node-kind {
+  padding: 4px 8px 0;
+  color: #991b1b;
+  font: 10px ui-monospace, monospace;
+}
+
+.flow-socket-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px;
+}
+
+.flow-socket-column {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+}
+
+.flow-socket-column.output {
+  text-align: right;
+}
+
+.flow-socket-row,
+.plugin-exec-socket {
+  position: relative;
+  min-height: 20px;
+  color: #334155;
+  font-size: 10px;
+}
+
+.flow-socket-row.exec,
+.plugin-exec-socket {
+  color: #991b1b;
+  font-weight: 700;
+}
+
+.plugin-exec-strip {
+  display: flex;
+  gap: 8px;
+  padding: 5px 10px;
+  border-block: 1px solid #fee2e2;
+  background: #fff7f7;
+}
+
+.plugin-exec-strip.output {
+  justify-content: flex-end;
+}
+
 .field-tree-group {
   border-left: 2px solid #cbd5e1;
   padding-left: 6px;

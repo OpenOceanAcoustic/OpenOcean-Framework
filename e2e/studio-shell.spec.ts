@@ -43,7 +43,7 @@ for (const viewport of [
       const mobileDrawer = page.getByRole('complementary', { name: '移动项目抽屉' });
       await expect(mobileDrawer).toBeVisible();
       await page.getByRole('button', { name: '节点库' }).last().click();
-      await expect(mobileDrawer.getByText('本地蓝图插件链路校验。')).toBeVisible();
+      await expect(mobileDrawer.getByLabel('执行模式')).toBeVisible();
       await page.getByRole('button', { name: '关闭工作区抽屉' }).last().click();
       await expect(page.getByRole('complementary', { name: '移动项目抽屉' })).toBeHidden();
     }
