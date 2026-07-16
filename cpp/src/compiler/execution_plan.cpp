@@ -340,10 +340,31 @@ void from_json(const nlohmann::json& j, PlanEdge& edge) {
     }
 }
 
+void to_json(nlohmann::json& j, const CompiledCallablePortBinding& v) {
+    j = {{"public_pin_id", v.public_pin_id},
+         {"direction", std::string(blueprint::to_string(v.direction))},
+         {"kind", std::string(blueprint::to_string(v.kind))},
+         {"schema_id", v.schema_id}, {"type_id", v.type_id},
+         {"internal_node_id", v.internal_node_id},
+         {"internal_pin_id", v.internal_pin_id}, {"field_path", v.field_path}};
+}
+void from_json(const nlohmann::json& j, CompiledCallablePortBinding& v) {
+    v.public_pin_id = j.value("public_pin_id", "");
+    v.direction = blueprint::pin_direction_from_string(j.value("direction", "input"));
+    v.kind = blueprint::pin_kind_from_string(j.value("kind", "data"));
+    v.schema_id = j.value("schema_id", "");
+    v.type_id = j.value("type_id", "");
+    v.internal_node_id = j.value("internal_node_id", "");
+    v.internal_pin_id = j.value("internal_pin_id", "");
+    v.field_path = j.value("field_path", "");
+}
 void to_json(nlohmann::json& j, const CompiledCallable& v) {
     j = {{"asset_id", v.asset_id}, {"asset_digest", v.asset_digest},
          {"signature", v.signature}, {"nodes", v.nodes}, {"edges", v.edges},
-         {"topological_order", v.topological_order}, {"state_cells", v.state_cells}};
+         {"topological_order", v.topological_order}, {"state_cells", v.state_cells},
+         {"execution_model", std::string(blueprint::to_string(v.execution_model))},
+         {"control_flow", v.control_flow}, {"public_bindings", v.public_bindings},
+         {"max_call_depth", v.max_call_depth}};
 }
 void from_json(const nlohmann::json& j, CompiledCallable& v) {
     v.asset_id = j.value("asset_id", "");
@@ -353,6 +374,12 @@ void from_json(const nlohmann::json& j, CompiledCallable& v) {
     v.edges = j.value("edges", std::vector<PlanEdge>{});
     v.topological_order = j.value("topological_order", std::vector<std::string>{});
     v.state_cells = j.value("state_cells", std::vector<blueprint::StateCellSpec>{});
+    v.execution_model = blueprint::graph_execution_model_from_string(
+        j.value("execution_model", "dataflow"));
+    v.control_flow = j.value("control_flow", CompiledControlFlow{});
+    v.public_bindings = j.value(
+        "public_bindings", std::vector<CompiledCallablePortBinding>{});
+    v.max_call_depth = j.value("max_call_depth", 64U);
 }
 void to_json(nlohmann::json& j, const PlanCallSite& v) {
     j = {{"node_id", v.node_id}, {"target_asset_id", v.target_asset_id},
@@ -363,6 +390,22 @@ void from_json(const nlohmann::json& j, PlanCallSite& v) {
     v.target_asset_id = j.value("target_asset_id", "");
     v.interface_asset_id = j.value("interface_asset_id", "");
     v.method_id = j.value("method_id", "");
+}
+void to_json(nlohmann::json& j, const CompositeCallSite& v) {
+    j = {{"node_id", v.node_id}, {"plugin_id", v.plugin_id},
+         {"plugin_version", v.plugin_version}, {"package_digest", v.package_digest},
+         {"root_asset_id", v.root_asset_id},
+         {"dependency_lock_digest", v.dependency_lock_digest},
+         {"max_call_depth", v.max_call_depth}};
+}
+void from_json(const nlohmann::json& j, CompositeCallSite& v) {
+    v.node_id = j.value("node_id", "");
+    v.plugin_id = j.value("plugin_id", "");
+    v.plugin_version = j.value("plugin_version", "");
+    v.package_digest = j.value("package_digest", "");
+    v.root_asset_id = j.value("root_asset_id", "");
+    v.dependency_lock_digest = j.value("dependency_lock_digest", "");
+    v.max_call_depth = j.value("max_call_depth", 64U);
 }
 void to_json(nlohmann::json& j, const CompiledInterfaceBinding& v) {
     j = {{"interface_asset_id", v.interface_asset_id}, {"method_id", v.method_id},
@@ -378,6 +421,7 @@ void from_json(const nlohmann::json& j, CompiledInterfaceBinding& v) {
 void to_json(nlohmann::json& j, const LanguageProgram& v) {
     j = {{"root_asset_id", v.root_asset_id}, {"digest", v.digest},
          {"callables", v.callables}, {"call_sites", v.call_sites},
+         {"composite_call_sites", v.composite_call_sites},
          {"interface_bindings", v.interface_bindings}};
 }
 void from_json(const nlohmann::json& j, LanguageProgram& v) {
@@ -385,6 +429,8 @@ void from_json(const nlohmann::json& j, LanguageProgram& v) {
     v.digest = j.value("digest", "");
     v.callables = j.value("callables", std::vector<CompiledCallable>{});
     v.call_sites = j.value("call_sites", std::vector<PlanCallSite>{});
+    v.composite_call_sites = j.value(
+        "composite_call_sites", std::vector<CompositeCallSite>{});
     v.interface_bindings = j.value("interface_bindings", std::vector<CompiledInterfaceBinding>{});
 }
 

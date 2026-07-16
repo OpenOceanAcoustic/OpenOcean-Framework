@@ -136,6 +136,19 @@ struct CompiledControlFlow {
     [[nodiscard]] bool operator==(const CompiledControlFlow&) const = default;
 };
 
+struct CompiledCallablePortBinding {
+    std::string public_pin_id;
+    blueprint::PinDirection direction = blueprint::PinDirection::kInput;
+    blueprint::PinKind kind = blueprint::PinKind::kData;
+    std::string schema_id;
+    std::string type_id;
+    std::string internal_node_id;
+    std::string internal_pin_id;
+    std::string field_path;
+
+    [[nodiscard]] bool operator==(const CompiledCallablePortBinding&) const = default;
+};
+
 struct CompiledCallable {
     std::string asset_id;
     std::string asset_digest;
@@ -144,6 +157,11 @@ struct CompiledCallable {
     std::vector<PlanEdge> edges;
     std::vector<std::string> topological_order;
     std::vector<blueprint::StateCellSpec> state_cells;
+    blueprint::GraphExecutionModel execution_model =
+        blueprint::GraphExecutionModel::kDataflow;
+    CompiledControlFlow control_flow;
+    std::vector<CompiledCallablePortBinding> public_bindings;
+    std::uint32_t max_call_depth = 64;
     [[nodiscard]] bool operator==(const CompiledCallable&) const = default;
 };
 
@@ -153,6 +171,18 @@ struct PlanCallSite {
     std::string interface_asset_id;
     std::string method_id;
     [[nodiscard]] bool operator==(const PlanCallSite&) const = default;
+};
+
+struct CompositeCallSite {
+    std::string node_id;
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string package_digest;
+    std::string root_asset_id;
+    std::string dependency_lock_digest;
+    std::uint32_t max_call_depth = 64;
+
+    [[nodiscard]] bool operator==(const CompositeCallSite&) const = default;
 };
 
 struct CompiledInterfaceBinding {
@@ -168,6 +198,7 @@ struct LanguageProgram {
     std::string digest;
     std::vector<CompiledCallable> callables;
     std::vector<PlanCallSite> call_sites;
+    std::vector<CompositeCallSite> composite_call_sites;
     std::vector<CompiledInterfaceBinding> interface_bindings;
     [[nodiscard]] bool empty() const noexcept;
     [[nodiscard]] bool operator==(const LanguageProgram&) const = default;
@@ -213,8 +244,12 @@ void to_json(nlohmann::json& j, const CompiledControlFlow& value);
 void from_json(const nlohmann::json& j, CompiledControlFlow& value);
 void to_json(nlohmann::json& j, const CompiledCallable& value);
 void from_json(const nlohmann::json& j, CompiledCallable& value);
+void to_json(nlohmann::json& j, const CompiledCallablePortBinding& value);
+void from_json(const nlohmann::json& j, CompiledCallablePortBinding& value);
 void to_json(nlohmann::json& j, const PlanCallSite& value);
 void from_json(const nlohmann::json& j, PlanCallSite& value);
+void to_json(nlohmann::json& j, const CompositeCallSite& value);
+void from_json(const nlohmann::json& j, CompositeCallSite& value);
 void to_json(nlohmann::json& j, const CompiledInterfaceBinding& value);
 void from_json(const nlohmann::json& j, CompiledInterfaceBinding& value);
 void to_json(nlohmann::json& j, const LanguageProgram& value);

@@ -1,6 +1,7 @@
 #include "openocean/plugin/runtime_resolver.hpp"
 
 #include "openocean/plugin/sdk.hpp"
+#include "openocean/runtime/blueprint_language_runtime.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -264,4 +265,143 @@ TEST_CASE("RuntimeResolver: graph runtime patch covers success and structural fa
     REQUIRE(graph_with_node.nodes.front().outputs.size() == 1);
     REQUIRE(graph_with_node.nodes.front().adapter_id.find("openocean.example.core_chain") !=
             std::string::npos);
+}
+
+TEST_CASE("RuntimeResolver: installed composite package resolves immutable blueprint facts",
+          "[unit][plugin][runtime_resolver][composite]") {
+    TempRoot temp;
+    const auto asset_id = project::AssetId::parse(
+        "11111111-1111-4111-8111-111111111111");
+    REQUIRE(asset_id.ok());
+    blueprint::Graph graph;
+    graph.id = "composite.resolver";
+    blueprint::Pin entry_pin;
+    entry_pin.id = "internal_input";
+    entry_pin.direction = blueprint::PinDirection::kOutput;
+    entry_pin.kind = blueprint::PinKind::kData;
+    entry_pin.schema_id = std::string(kArithmeticRequestSchemaId);
+    entry_pin.type_id = std::string(kArithmeticRequestTypeId);
+    blueprint::Node entry_node;
+    entry_node.id = "entry";
+    entry_node.manifest_node_id = "Builtin.Language";
+    entry_node.language.kind = blueprint::LanguageNodeKind::kEntry;
+    entry_node.outputs.push_back(entry_pin);
+    REQUIRE(graph.add_node(entry_node));
+
+    blueprint::Pin return_pin = entry_pin;
+    return_pin.id = "internal_output";
+    return_pin.direction = blueprint::PinDirection::kInput;
+    blueprint::Node return_node;
+    return_node.id = "return";
+    return_node.manifest_node_id = "Builtin.Language";
+    return_node.language.kind = blueprint::LanguageNodeKind::kReturn;
+    return_node.inputs.push_back(return_pin);
+    REQUIRE(graph.add_node(return_node));
+
+    blueprint::Edge pass;
+    pass.id = "pass";
+    pass.from_node_id = "entry";
+    pass.from_pin_id = "internal_input";
+    pass.to_node_id = "return";
+    pass.to_pin_id = "internal_output";
+    pass.kind = blueprint::EdgeKind::kData;
+    REQUIRE(graph.add_edge(pass));
+    auto document = blueprint::BlueprintDocument::from_graph(std::move(graph));
+    REQUIRE(document.ok());
+    project::BlueprintAsset asset;
+    asset.asset_id = asset_id.value();
+    asset.asset_type = "function_blueprint";
+    asset.display_name = "Resolver Composite";
+    asset.document = document.value();
+    asset.language.callable.kind = blueprint::CallableKind::kProcedure;
+    asset.language.callable.signature_id = "resolver.composite";
+    const auto asset_status = asset.validate();
+    INFO(asset_status.message());
+    REQUIRE(asset_status.ok());
+    write_text(temp.path / "assets" / "resolver.oobp.json", asset.to_json());
+    auto execution_digest = asset.document.compute_execution_digest();
+    REQUIRE(execution_digest.ok());
+
+    PluginPackageSpec spec;
+    spec.format = std::string(kPluginPackageSpecV2Format);
+    spec.plugin = build_arithmetic_example_plugin_package();
+    spec.plugin.spec.plugin_id = "openocean.composite.resolver";
+    spec.plugin.spec.name = "Resolver Composite";
+    spec.nodes.push_back(PackageNodeContract{
+        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
+        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
+    spec.execution.composite = CompositeProgramSpec{
+        .root_asset_path = "assets/resolver.oobp.json",
+        .root_asset_id = asset.asset_id.value(),
+        .content_digest = asset.document.content_digest,
+        .execution_digest = execution_digest.value(),
+        .max_call_depth = 64,
+        .public_bindings = {
+            {.public_pin_id = "input",
+             .direction = CompositePortDirection::kInput,
+             .kind = CompositePortKind::kData,
+             .schema_id = std::string(kArithmeticRequestSchemaId),
+             .type_id = std::string(kArithmeticRequestTypeId),
+             .internal_asset_id = asset.asset_id.value(),
+             .internal_node_id = "entry",
+             .internal_pin_id = "internal_input",
+             .field_path = ""},
+            {.public_pin_id = "output",
+             .direction = CompositePortDirection::kOutput,
+             .kind = CompositePortKind::kData,
+             .schema_id = std::string(kArithmeticRequestSchemaId),
+             .type_id = std::string(kArithmeticRequestTypeId),
+             .internal_asset_id = asset.asset_id.value(),
+             .internal_node_id = "return",
+             .internal_pin_id = "internal_output",
+             .field_path = ""},
+        },
+        .dependencies = {},
+    };
+
+    CompositeApkgBuildOptions build_options;
+    build_options.authoring_root = temp.path;
+    auto archive = build_composite_apkg_archive(
+        spec, temp.path / "resolver.apkg", build_options);
+    REQUIRE(archive.ok());
+    PluginInstallOptions install_options;
+    install_options.plugin_store_root = temp.path / "plugin_store";
+    auto installed = install_apkg_package(archive.value().package_root,
+                                          install_options);
+    REQUIRE(installed.ok());
+
+    RuntimeResolveOptions options;
+    options.plugin_store_root = install_options.plugin_store_root;
+    options.plugin_id = spec.plugin.spec.plugin_id;
+    options.plugin_version = spec.plugin.spec.version;
+    auto resolved = resolve_composite_package(options);
+    INFO((resolved.is_error() ? resolved.status().message() : std::string{}));
+    REQUIRE(resolved.ok());
+    REQUIRE(resolved.value().root_asset.asset_id.value() == asset.asset_id.value());
+    REQUIRE(resolved.value().root_asset.document.content_digest ==
+            asset.document.content_digest);
+    REQUIRE(resolved.value().package_spec.execution.kind ==
+            PackageExecutionKind::kBlueprintProgram);
+    REQUIRE(resolved.value().dependencies.empty());
+
+    auto compile_options = relaxed_runtime_compile_options("composite-test");
+    auto callable = compile_composite_callable(
+        resolved.value(), {}, compile_options);
+    INFO((callable.is_error() ? callable.status().message() : std::string{}));
+    REQUIRE(callable.ok());
+    REQUIRE(callable.value().public_bindings.size() == 2);
+    compiler::LanguageProgram program;
+    program.root_asset_id = asset.asset_id.value();
+    program.digest = archive.value().package_digest;
+    program.callables.push_back(callable.value());
+    runtime::NodeExecutorRegistry executors;
+    runtime::LanguageStateStore state;
+    runtime::RunContext context("composite-resolver", "composite");
+    runtime::BlueprintLanguageRuntime language(program, executors, nullptr, state);
+    const runtime::RunContext::DataPayload payload{'{', '}', '\n'};
+    auto invoked = language.invoke(asset.asset_id.value(), "root/composite",
+                                   {{"input", payload}}, context);
+    REQUIRE(invoked.ok());
+    REQUIRE(invoked.value().outputs.at("output") == payload);
 }

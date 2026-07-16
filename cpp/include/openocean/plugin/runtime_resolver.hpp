@@ -5,9 +5,11 @@
 #include "openocean/base/status.hpp"
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
+#include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
+#include "openocean/project/models.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -48,12 +50,28 @@ struct ResolvedCommandRuntime {
     command::CommandSpec spec;
 };
 
+struct ResolvedCompositePackage {
+    PluginStoreEntry entry;
+    ApkgPackage package;
+    PluginPackageSpec package_spec;
+    project::BlueprintAsset root_asset;
+    std::vector<PluginStoreEntry> dependencies;
+};
+
 [[nodiscard]] Result<PackageExecutionKind> resolve_package_execution_kind(
     const RuntimeResolveOptions& options);
 
 [[nodiscard]] Result<ResolvedCommandRuntime> resolve_command_runtime(
     const RuntimeResolveOptions& options,
     std::string manifest_node_id = {});
+
+[[nodiscard]] Result<ResolvedCompositePackage> resolve_composite_package(
+    const RuntimeResolveOptions& options);
+
+[[nodiscard]] Result<compiler::CompiledCallable> compile_composite_callable(
+    const ResolvedCompositePackage& resolved,
+    types::TypeRegistry type_registry = {},
+    const compiler::CompileOptions& options = {});
 
 [[nodiscard]] Result<std::vector<PluginStoreEntry>> list_installed_plugins(
     const std::filesystem::path& plugin_store_root);

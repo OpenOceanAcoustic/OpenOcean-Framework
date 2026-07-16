@@ -419,9 +419,17 @@ private:
             case blueprint::ControlNodeKind::kIf:
                 activate_branch(*node, token.context, token.activation_id);
                 return;
-            case blueprint::ControlNodeKind::kReturn:
+            case blueprint::ControlNodeKind::kReturn: {
+                const auto materialized = activation_engine_.materialize_inputs(
+                    plan_, *node, context_, token.context,
+                    token.activation_id + ":return");
+                if (!materialized.ok()) {
+                    fail(node, materialized);
+                    return;
+                }
                 mark_succeeded(*node);
                 return;
+            }
             case blueprint::ControlNodeKind::kForEach:
             case blueprint::ControlNodeKind::kWhile:
                 activate_loop(*node, token);

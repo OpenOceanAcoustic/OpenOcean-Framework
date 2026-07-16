@@ -71,6 +71,125 @@ TEST_CASE("language runtime publishes typed return values from an isolated frame
     CHECK(result.value().frame_id == "root/call.identity#0");
 }
 
+TEST_CASE("composite callable maps public ports to isolated internal pins",
+          "[language][runtime][composite]") {
+    auto callable = identity_callable("composite-identity");
+    callable.signature.kind = blueprint::CallableKind::kProcedure;
+    callable.public_bindings = {
+        {.public_pin_id = "external_input",
+         .direction = blueprint::PinDirection::kInput,
+         .kind = blueprint::PinKind::kData,
+         .schema_id = "bytes.v1",
+         .type_id = "bytes",
+         .internal_node_id = "entry",
+         .internal_pin_id = "value",
+         .field_path = ""},
+        {.public_pin_id = "external_output",
+         .direction = blueprint::PinDirection::kOutput,
+         .kind = blueprint::PinKind::kData,
+         .schema_id = "bytes.v1",
+         .type_id = "bytes",
+         .internal_node_id = "return",
+         .internal_pin_id = "result",
+         .field_path = ""},
+    };
+    compiler::LanguageProgram program;
+    program.root_asset_id = "root";
+    program.digest = "composite-program";
+    program.callables.push_back(std::move(callable));
+    runtime::NodeExecutorRegistry executors;
+    runtime::LanguageStateStore state;
+    runtime::RunContext context("composite-language", "language");
+    runtime::BlueprintLanguageRuntime language(program, executors, nullptr, state);
+    const auto result = language.invoke(
+        "composite-identity", "root/composite", {{"external_input", {7, 8, 9}}},
+        context);
+    REQUIRE(result.ok());
+    REQUIRE(result.value().outputs.contains("external_output"));
+    CHECK(result.value().outputs.at("external_output") ==
+          runtime::RunContext::DataPayload{7, 8, 9});
+    CHECK_FALSE(result.value().outputs.contains("result"));
+}
+
+TEST_CASE("composite callable preserves hybrid token control flow inside its call frame",
+          "[language][runtime][composite][hybrid]") {
+    compiler::CompiledCallable callable;
+    callable.asset_id = "hybrid-composite";
+    callable.asset_digest = "hybrid-digest";
+    callable.signature.kind = blueprint::CallableKind::kProcedure;
+    callable.signature.signature_id = "hybrid-composite";
+    callable.execution_model = blueprint::GraphExecutionModel::kHybridToken;
+
+    compiler::PlanNode entry;
+    entry.node_id = "entry";
+    entry.manifest_node_id = "Flow.Entry";
+    entry.control.kind = blueprint::ControlNodeKind::kEntry;
+    auto entry_exec = pin("out");
+    entry_exec.kind = blueprint::PinKind::kExec;
+    entry_exec.schema_id.clear();
+    entry_exec.type_id.clear();
+    entry.outputs = {entry_exec, pin("value")};
+
+    compiler::PlanNode action;
+    action.node_id = "action";
+    action.manifest_node_id = "test.hybrid.copy";
+    auto action_in = entry_exec;
+    action_in.pin_id = "in";
+    action.inputs = {action_in, pin("value")};
+    action.outputs = {entry_exec, pin("result")};
+
+    compiler::PlanNode ret;
+    ret.node_id = "return";
+    ret.manifest_node_id = "Flow.Return";
+    ret.control.kind = blueprint::ControlNodeKind::kReturn;
+    ret.inputs = {action_in, pin("result")};
+
+    auto input_edge = edge("entry-value", "entry", "value", "action", "value");
+    auto output_edge = edge("action-result", "action", "result", "return", "result");
+    callable.nodes = {entry, action, ret};
+    callable.edges = {input_edge, output_edge};
+    callable.topological_order = {"entry", "action", "return"};
+    callable.control_flow.entry_node_id = "entry";
+    callable.control_flow.successors = {
+        {.edge_id = "entry-action", .source_node_id = "entry",
+         .source_pin_id = "out", .target_node_id = "action",
+         .target_pin_id = "in"},
+        {.edge_id = "action-return", .source_node_id = "action",
+         .source_pin_id = "out", .target_node_id = "return",
+         .target_pin_id = "in"},
+    };
+    callable.public_bindings = {
+        {.public_pin_id = "input", .direction = blueprint::PinDirection::kInput,
+         .kind = blueprint::PinKind::kData, .schema_id = "bytes.v1",
+         .type_id = "bytes", .internal_node_id = "entry",
+         .internal_pin_id = "value", .field_path = ""},
+        {.public_pin_id = "output", .direction = blueprint::PinDirection::kOutput,
+         .kind = blueprint::PinKind::kData, .schema_id = "bytes.v1",
+         .type_id = "bytes", .internal_node_id = "return",
+         .internal_pin_id = "result", .field_path = ""},
+    };
+
+    compiler::LanguageProgram program;
+    program.root_asset_id = "root";
+    program.digest = "hybrid-program";
+    program.callables.push_back(std::move(callable));
+    runtime::NodeExecutorRegistry executors;
+    REQUIRE(executors.register_executor(
+        "test.hybrid.copy", [](const compiler::PlanNode& node,
+                               runtime::RunContext& context) {
+            const auto value = context.get_data(node.node_id, "value", "bytes.v1", "bytes");
+            context.put_data(node.node_id, "result", "bytes.v1", "bytes", value);
+        }));
+    runtime::LanguageStateStore state;
+    runtime::RunContext context("hybrid-composite", "language");
+    runtime::BlueprintLanguageRuntime language(program, executors, nullptr, state);
+    auto result = language.invoke("hybrid-composite", "root/hybrid",
+                                  {{"input", {4, 5, 6}}}, context);
+    REQUIRE(result.ok());
+    REQUIRE(result.value().outputs.at("output") ==
+            runtime::RunContext::DataPayload{4, 5, 6});
+}
+
 TEST_CASE("language state transaction rolls back when callable execution fails",
           "[language][runtime][state][defensive]") {
     auto callable = identity_callable("stateful");

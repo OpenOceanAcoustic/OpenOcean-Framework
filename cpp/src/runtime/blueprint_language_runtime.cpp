@@ -4,6 +4,7 @@
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/debug/watch_capture.hpp"
+#include "openocean/runtime/hybrid_token_executor.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -33,6 +34,192 @@ const blueprint::StateCellSpec* find_state_cell(
 RunContext::DataPayload encode_state_default(const nlohmann::json& value) {
     const auto encoded = value.dump();
     return RunContext::DataPayload(encoded.begin(), encoded.end());
+}
+
+Result<std::vector<std::string>> split_field_path(std::string_view path) {
+    std::vector<std::string> segments;
+    if (path.empty()) return Result<std::vector<std::string>>::Ok(std::move(segments));
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        const auto end = path.find('.', start);
+        const auto length = end == std::string_view::npos ? path.size() - start
+                                                          : end - start;
+        if (length == 0U || segments.size() >= 64U) {
+            return Result<std::vector<std::string>>::Error(language_error(
+                ErrorCode::kInvalidArgument,
+                "composite public binding field path is empty or too deep"));
+        }
+        auto segment = std::string(path.substr(start, length));
+        if (segment.find('\0') != std::string::npos) {
+            return Result<std::vector<std::string>>::Error(language_error(
+                ErrorCode::kInvalidArgument,
+                "composite public binding field path contains NUL"));
+        }
+        segments.push_back(std::move(segment));
+        if (end == std::string_view::npos) break;
+        start = end + 1U;
+    }
+    return Result<std::vector<std::string>>::Ok(std::move(segments));
+}
+
+Result<RunContext::DataPayload> extract_bound_field(
+    const RunContext::DataPayload& payload, std::string_view field_path) {
+    if (field_path.empty()) return Result<RunContext::DataPayload>::Ok(payload);
+    auto segments = split_field_path(field_path);
+    if (segments.is_error()) {
+        return Result<RunContext::DataPayload>::Error(segments.status());
+    }
+    try {
+        const nlohmann::json root = nlohmann::json::parse(
+            std::string(payload.begin(), payload.end()));
+        const nlohmann::json* current = &root;
+        for (const auto& segment : segments.value()) {
+            if (!current->is_object() || !current->contains(segment)) {
+                return Result<RunContext::DataPayload>::Error(language_error(
+                    ErrorCode::kFieldMissing,
+                    "composite output binding field is missing"));
+            }
+            current = &current->at(segment);
+        }
+        const auto encoded = current->dump();
+        return Result<RunContext::DataPayload>::Ok(
+            RunContext::DataPayload(encoded.begin(), encoded.end()));
+    } catch (const nlohmann::json::exception&) {
+        return Result<RunContext::DataPayload>::Error(language_error(
+            ErrorCode::kJsonSyntax,
+            "composite output binding requires valid JSON payload"));
+    }
+}
+
+Result<RunContext::DataPayload> materialize_bound_input(
+    const compiler::CompiledCallable& callable,
+    std::string_view internal_node_id,
+    std::string_view internal_pin_id,
+    const std::map<std::string, RunContext::DataPayload>& inputs) {
+    std::vector<const compiler::CompiledCallablePortBinding*> bindings;
+    for (const auto& binding : callable.public_bindings) {
+        if (binding.direction == blueprint::PinDirection::kInput &&
+            binding.kind == blueprint::PinKind::kData &&
+            binding.internal_node_id == internal_node_id &&
+            binding.internal_pin_id == internal_pin_id) {
+            bindings.push_back(&binding);
+        }
+    }
+    if (bindings.empty()) {
+        const auto direct = inputs.find(std::string(internal_pin_id));
+        return direct == inputs.end()
+            ? Result<RunContext::DataPayload>::Error(language_error(
+                  ErrorCode::kFieldMissing,
+                  "callable input was not provided"))
+            : Result<RunContext::DataPayload>::Ok(direct->second);
+    }
+    if (bindings.size() == 1U && bindings.front()->field_path.empty()) {
+        const auto value = inputs.find(bindings.front()->public_pin_id);
+        return value == inputs.end()
+            ? Result<RunContext::DataPayload>::Error(language_error(
+                  ErrorCode::kFieldMissing,
+                  "composite public input was not provided"))
+            : Result<RunContext::DataPayload>::Ok(value->second);
+    }
+
+    nlohmann::json materialized = nlohmann::json::object();
+    for (const auto* binding : bindings) {
+        const auto value = inputs.find(binding->public_pin_id);
+        if (value == inputs.end()) {
+            return Result<RunContext::DataPayload>::Error(language_error(
+                ErrorCode::kFieldMissing,
+                "composite public input field was not provided"));
+        }
+        auto segments = split_field_path(binding->field_path);
+        if (segments.is_error() || segments.value().empty()) {
+            return Result<RunContext::DataPayload>::Error(
+                segments.is_error()
+                    ? segments.status()
+                    : language_error(ErrorCode::kInvalidArgument,
+                                     "multiple composite bindings require field paths"));
+        }
+        nlohmann::json field_value;
+        try {
+            field_value = nlohmann::json::parse(
+                std::string(value->second.begin(), value->second.end()));
+        } catch (const nlohmann::json::exception&) {
+            return Result<RunContext::DataPayload>::Error(language_error(
+                ErrorCode::kJsonSyntax,
+                "composite public input field must contain valid JSON"));
+        }
+        nlohmann::json* current = &materialized;
+        for (std::size_t index = 0; index + 1U < segments.value().size(); ++index) {
+            auto& next = (*current)[segments.value()[index]];
+            if (next.is_null()) next = nlohmann::json::object();
+            if (!next.is_object()) {
+                return Result<RunContext::DataPayload>::Error(language_error(
+                    ErrorCode::kTypeMismatch,
+                    "composite input binding crosses a non-object JSON value"));
+            }
+            current = &next;
+        }
+        (*current)[segments.value().back()] = std::move(field_value);
+    }
+    const auto encoded = materialized.dump();
+    return Result<RunContext::DataPayload>::Ok(
+        RunContext::DataPayload(encoded.begin(), encoded.end()));
+}
+
+const compiler::PlanPinContract* find_callable_pin(
+    const compiler::ExecutionPlan& plan, std::string_view node_id,
+    std::string_view pin_id) {
+    const auto node = std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                                   [&](const auto& value) {
+                                       return value.node_id == node_id;
+                                   });
+    if (node == plan.nodes.end()) return nullptr;
+    const auto find_in = [&](const auto& pins) {
+        const auto found = std::find_if(pins.begin(), pins.end(), [&](const auto& pin) {
+            return pin.pin_id == pin_id && pin.kind == blueprint::PinKind::kData;
+        });
+        return found == pins.end() ? nullptr : &*found;
+    };
+    if (const auto* input = find_in(node->inputs); input != nullptr) return input;
+    return find_in(node->outputs);
+}
+
+Result<RunContext::DataPayload> find_scoped_payload(
+    const RunContext& context, const compiler::ExecutionPlan& plan,
+    std::string_view node_id, std::string_view pin_id) {
+    const auto* pin = find_callable_pin(plan, node_id, pin_id);
+    if (pin == nullptr) {
+        return Result<RunContext::DataPayload>::Error(language_error(
+            ErrorCode::kFieldMissing,
+            "composite output binding targets a missing data pin"));
+    }
+    if (context.has_data(std::string(node_id), std::string(pin_id),
+                         pin->schema_id, pin->type_id)) {
+        return Result<RunContext::DataPayload>::Ok(context.get_data(
+            std::string(node_id), std::string(pin_id), pin->schema_id, pin->type_id));
+    }
+
+    const std::string suffix = std::string(1, '\x1f') + std::string(node_id) +
+                               '\x1f' + std::string(pin_id) + '\x1f' +
+                               pin->schema_id + '\x1f' + pin->type_id;
+    std::optional<RunContext::DataPayload> value;
+    for (const auto& [key, payload] : context.checkpoint_data()) {
+        if (key.size() < suffix.size() ||
+            key.compare(key.size() - suffix.size(), suffix.size(), suffix) != 0) {
+            continue;
+        }
+        if (value.has_value()) {
+            return Result<RunContext::DataPayload>::Error(language_error(
+                ErrorCode::kSchemaViolation,
+                "composite output binding resolves to multiple execution contexts"));
+        }
+        value = payload;
+    }
+    if (!value.has_value()) {
+        return Result<RunContext::DataPayload>::Error(language_error(
+            ErrorCode::kFieldMissing,
+            "composite output binding was not produced"));
+    }
+    return Result<RunContext::DataPayload>::Ok(std::move(*value));
 }
 
 class DebugFrameGuard {
@@ -289,6 +476,11 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
     const auto* callable = find_callable(program_, callable_asset_id);
     if (callable == nullptr) return Result<LanguageInvocationResult>::Error(
         language_error(ErrorCode::kMissingDependency, "compiled callable is missing"));
+    if (callable->max_call_depth == 0U || depth >= callable->max_call_depth) {
+        return Result<LanguageInvocationResult>::Error(language_error(
+            ErrorCode::kResourceExhausted,
+            "composite call depth exceeds the package limit"));
+    }
     const auto invocation = invocation_counters_[call_site_path]++;
     const auto frame_id = call_site_path + "#" + std::to_string(invocation);
     auto debug_controller = context.debug_controller();
@@ -307,19 +499,92 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
     compiler::ExecutionPlan local;
     local.id = "language." + callable->asset_id;
     local.graph_id = callable->asset_id;
-    local.version = 3;
+    local.version = callable->execution_model == blueprint::GraphExecutionModel::kHybridToken
+        ? 4U : 3U;
+    local.context_schema_version =
+        callable->execution_model == blueprint::GraphExecutionModel::kHybridToken ? 1U : 0U;
+    local.execution_model = callable->execution_model;
     local.nodes = callable->nodes;
     local.edges = callable->edges;
     local.topological_order = callable->topological_order;
+    local.control_flow = callable->control_flow;
     for (auto& node : local.nodes) node.node_id = frame_id + "::" + node.node_id;
     for (auto& edge : local.edges) {
         edge.from_node_id = frame_id + "::" + edge.from_node_id;
         edge.to_node_id = frame_id + "::" + edge.to_node_id;
     }
     for (auto& id : local.topological_order) id = frame_id + "::" + id;
+    if (!local.control_flow.entry_node_id.empty()) {
+        local.control_flow.entry_node_id = frame_id + "::" +
+                                           local.control_flow.entry_node_id;
+    }
+    for (auto& successor : local.control_flow.successors) {
+        successor.source_node_id = frame_id + "::" + successor.source_node_id;
+        successor.target_node_id = frame_id + "::" + successor.target_node_id;
+    }
+    for (auto& loop : local.control_flow.loops) {
+        loop.node_id = frame_id + "::" + loop.node_id;
+    }
 
     LanguageInvocationResult output;
     output.frame_id = frame_id;
+    if (callable->execution_model == blueprint::GraphExecutionModel::kHybridToken) {
+        std::map<std::pair<std::string, std::string>, const compiler::PlanPinContract*>
+            public_inputs;
+        for (const auto& binding : callable->public_bindings) {
+            if (binding.direction != blueprint::PinDirection::kInput ||
+                binding.kind != blueprint::PinKind::kData) {
+                continue;
+            }
+            const auto node_id = frame_id + "::" + binding.internal_node_id;
+            const auto* pin = find_callable_pin(local, node_id, binding.internal_pin_id);
+            if (pin == nullptr) {
+                return Result<LanguageInvocationResult>::Error(language_error(
+                    ErrorCode::kFieldMissing,
+                    "composite public input targets a missing data pin"));
+            }
+            public_inputs.emplace(
+                std::make_pair(binding.internal_node_id, binding.internal_pin_id), pin);
+        }
+        for (const auto& [target, pin] : public_inputs) {
+            auto value = materialize_bound_input(
+                *callable, target.first, target.second, inputs);
+            if (value.is_error()) {
+                return Result<LanguageInvocationResult>::Error(value.status());
+            }
+            context.put_data(frame_id + "::" + target.first, target.second,
+                             pin->schema_id, pin->type_id,
+                             std::move(value).value());
+        }
+
+        HybridTokenExecutor executor(&executors_, adapters_, this);
+        const auto execution = executor.execute(local, context);
+        if (execution.failed != 0U || execution.cancelled != 0U ||
+            execution.paused != 0U) {
+            return Result<LanguageInvocationResult>::Error(language_error(
+                execution.paused != 0U ? ErrorCode::kCancelled : ErrorCode::kTaskFailed,
+                "composite hybrid call frame did not complete"));
+        }
+        for (const auto& binding : callable->public_bindings) {
+            if (binding.direction != blueprint::PinDirection::kOutput ||
+                binding.kind != blueprint::PinKind::kData) {
+                continue;
+            }
+            auto value = find_scoped_payload(
+                context, local, frame_id + "::" + binding.internal_node_id,
+                binding.internal_pin_id);
+            if (value.is_error()) {
+                return Result<LanguageInvocationResult>::Error(value.status());
+            }
+            auto extracted = extract_bound_field(value.value(), binding.field_path);
+            if (extracted.is_error()) {
+                return Result<LanguageInvocationResult>::Error(extracted.status());
+            }
+            output.outputs[binding.public_pin_id] = std::move(extracted).value();
+        }
+        return Result<LanguageInvocationResult>::Ok(std::move(output));
+    }
+
     for (const auto& node_id : local.topological_order) {
         const auto found = std::find_if(local.nodes.begin(), local.nodes.end(),
                                         [&](const auto& node) { return node.node_id == node_id; });
@@ -351,9 +616,15 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             if (node.language.kind == blueprint::LanguageNodeKind::kEntry ||
                 node.language.kind == blueprint::LanguageNodeKind::kEventEntry) {
                 for (const auto& pin : node.outputs) {
-                    const auto value = inputs.find(pin.pin_id);
-                    if (value != inputs.end()) context.put_data(node.node_id, pin.pin_id,
-                        pin.schema_id, pin.type_id, value->second);
+                    auto value = materialize_bound_input(
+                        *callable, original_node_id, pin.pin_id, inputs);
+                    if (value.ok()) {
+                        context.put_data(node.node_id, pin.pin_id,
+                                         pin.schema_id, pin.type_id,
+                                         std::move(value).value());
+                    } else if (!callable->public_bindings.empty()) {
+                        return Result<LanguageInvocationResult>::Error(value.status());
+                    }
                 }
                 continue;
             }
@@ -362,8 +633,28 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             if (node.language.kind == blueprint::LanguageNodeKind::kReturn) {
                 for (const auto& pin : node.inputs) if (context.has_data(
                     node.node_id, pin.pin_id, pin.schema_id, pin.type_id)) {
-                    output.outputs[pin.pin_id] = context.get_data(
+                    const auto payload = context.get_data(
                         node.node_id, pin.pin_id, pin.schema_id, pin.type_id);
+                    bool mapped = false;
+                    for (const auto& binding : callable->public_bindings) {
+                        if (binding.direction != blueprint::PinDirection::kOutput ||
+                            binding.kind != blueprint::PinKind::kData ||
+                            binding.internal_node_id != original_node_id ||
+                            binding.internal_pin_id != pin.pin_id) {
+                            continue;
+                        }
+                        auto extracted = extract_bound_field(payload, binding.field_path);
+                        if (extracted.is_error()) {
+                            return Result<LanguageInvocationResult>::Error(
+                                extracted.status());
+                        }
+                        output.outputs[binding.public_pin_id] =
+                            std::move(extracted).value();
+                        mapped = true;
+                    }
+                    if (!mapped && callable->public_bindings.empty()) {
+                        output.outputs[pin.pin_id] = payload;
+                    }
                 }
                 continue;
             }

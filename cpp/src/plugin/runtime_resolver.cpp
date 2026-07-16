@@ -176,6 +176,33 @@ constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
         "package-spec.json", "Rebuild the package with the official builder."));
 }
 
+[[nodiscard]] const GeneratedFile* package_file(const ApkgPackage& package,
+                                                std::string_view relative_path) {
+    const auto found = std::find_if(
+        package.files.begin(), package.files.end(),
+        [&](const GeneratedFile& file) {
+            return file.relative_path.generic_string() == relative_path;
+        });
+    return found == package.files.end() ? nullptr : &(*found);
+}
+
+[[nodiscard]] bool package_has_interface_hash(const ApkgPackage& package,
+                                               std::string_view expected_hash) {
+    const auto* metadata_file = package_file(package, "package.json");
+    if (metadata_file == nullptr) return false;
+    const auto metadata = Json::parse(metadata_file->content, nullptr, false);
+    if (!metadata.is_object() || !metadata.contains("interfaces") ||
+        !metadata["interfaces"].is_array()) {
+        return false;
+    }
+    return std::any_of(metadata["interfaces"].begin(),
+                       metadata["interfaces"].end(),
+                       [&](const Json& entry) {
+                           return entry.is_object() &&
+                               entry.value("interface_hash", "") == expected_hash;
+                       });
+}
+
 [[nodiscard]] std::string digest_for_runtime_executable(const ApkgPackage& package,
                                                         const fs::path& executable) {
     const auto filename = executable.filename();
@@ -487,6 +514,289 @@ Result<PackageExecutionKind> resolve_package_execution_kind(
     auto spec = package_spec_from_package(package.value());
     if (spec.is_error()) return Result<PackageExecutionKind>::Error(spec.status());
     return Result<PackageExecutionKind>::Ok(spec.value().execution.kind);
+}
+
+Result<ResolvedCompositePackage> resolve_composite_package(
+    const RuntimeResolveOptions& options) {
+    auto entry = find_installed_plugin(options.plugin_store_root, options.plugin_id,
+                                       options.plugin_version);
+    if (entry.is_error()) {
+        return Result<ResolvedCompositePackage>::Error(entry.status());
+    }
+    auto package = inspect_apkg_package(entry.value().install_root);
+    if (package.is_error()) {
+        return Result<ResolvedCompositePackage>::Error(package.status());
+    }
+    if (package.value().manifest.plugin_id != entry.value().plugin_id ||
+        package.value().manifest.version != entry.value().plugin_version ||
+        package.value().manifest.abi_version != entry.value().abi_version ||
+        package.value().package_digest != entry.value().package_digest) {
+        return Result<ResolvedCompositePackage>::Error(resolver_status(
+            ErrorCode::kPluginVersionMismatch,
+            "registry facts do not match installed composite package",
+            "registry.json.packages",
+            "Reinstall the immutable composite package into a clean store."));
+    }
+
+    auto package_spec = package_spec_from_package(package.value());
+    if (package_spec.is_error()) {
+        return Result<ResolvedCompositePackage>::Error(package_spec.status());
+    }
+    if (package_spec.value().execution.kind !=
+            PackageExecutionKind::kBlueprintProgram ||
+        !package_spec.value().execution.composite.has_value()) {
+        return Result<ResolvedCompositePackage>::Error(resolver_status(
+            ErrorCode::kInvalidArgument,
+            "installed package is not a composite blueprint program",
+            "execution.kind",
+            "Resolve process and CLI packages through their dedicated runtime paths."));
+    }
+    const auto& composite = *package_spec.value().execution.composite;
+    const auto* asset_file = package_file(package.value(), composite.root_asset_path);
+    if (asset_file == nullptr ||
+        asset_file->kind != GeneratedFileKind::kBlueprintAsset) {
+        return Result<ResolvedCompositePackage>::Error(resolver_status(
+            ErrorCode::kFieldMissing,
+            "composite root Blueprint asset is missing from the installed package",
+            "execution.composite.root_asset_path",
+            "Rebuild the package from the canonical Blueprint asset."));
+    }
+    auto root_asset = project::BlueprintAsset::from_json(asset_file->content);
+    if (root_asset.is_error()) {
+        return Result<ResolvedCompositePackage>::Error(root_asset.status());
+    }
+    auto execution_digest = root_asset.value().document.compute_execution_digest();
+    if (execution_digest.is_error()) {
+        return Result<ResolvedCompositePackage>::Error(execution_digest.status());
+    }
+    if (root_asset.value().asset_id.value() != composite.root_asset_id ||
+        root_asset.value().document.content_digest != composite.content_digest ||
+        execution_digest.value() != composite.execution_digest) {
+        return Result<ResolvedCompositePackage>::Error(resolver_status(
+            ErrorCode::kCacheCorrupt,
+            "composite root asset facts do not match PackageSpec",
+            "execution.composite",
+            "Reject the package and rebuild it from the current asset revision."));
+    }
+
+    const auto* lock_file = package_file(package.value(), "dependencies.lock.json");
+    if (lock_file == nullptr || lock_file->kind != GeneratedFileKind::kDependencyLock) {
+        return Result<ResolvedCompositePackage>::Error(resolver_status(
+            ErrorCode::kFieldMissing,
+            "composite package is missing its dependency lock",
+            "dependencies.lock.json",
+            "Rebuild the package with the official composite builder."));
+    }
+    const auto lock = Json::parse(lock_file->content, nullptr, false);
+    if (!lock.is_object() ||
+        lock.value("format", "") != "openocean.plugin_dependency_lock.v1" ||
+        !lock.contains("dependencies") || !lock["dependencies"].is_array() ||
+        lock["dependencies"].size() != composite.dependencies.size()) {
+        return Result<ResolvedCompositePackage>::Error(resolver_status(
+            ErrorCode::kCacheCorrupt, "composite dependency lock is malformed",
+            "dependencies.lock.json",
+            "Reject the package and rebuild its dependency lock."));
+    }
+
+    std::vector<PluginStoreEntry> dependencies;
+    dependencies.reserve(composite.dependencies.size());
+    for (std::size_t index = 0; index < composite.dependencies.size(); ++index) {
+        const auto& dependency = composite.dependencies[index];
+        const auto& locked = lock["dependencies"][index];
+        if (!locked.is_object() || locked.value("plugin_id", "") != dependency.plugin_id ||
+            locked.value("version", "") != dependency.version ||
+            locked.value("package_digest", "") != dependency.package_digest ||
+            locked.value("interface_hash", "") != dependency.interface_hash) {
+            return Result<ResolvedCompositePackage>::Error(resolver_status(
+                ErrorCode::kCacheCorrupt,
+                "dependency lock and PackageSpec have drifted",
+                "dependencies.lock.json.dependencies[" + std::to_string(index) + "]",
+                "Rebuild the package from one canonical dependency lock."));
+        }
+        auto dependency_entry = find_installed_plugin(
+            options.plugin_store_root, dependency.plugin_id, dependency.version);
+        if (dependency_entry.is_error()) {
+            return Result<ResolvedCompositePackage>::Error(dependency_entry.status());
+        }
+        auto dependency_package = inspect_apkg_package(
+            dependency_entry.value().install_root);
+        if (dependency_package.is_error()) {
+            return Result<ResolvedCompositePackage>::Error(dependency_package.status());
+        }
+        if (dependency_entry.value().package_digest != dependency.package_digest ||
+            dependency_package.value().package_digest != dependency.package_digest ||
+            !package_has_interface_hash(dependency_package.value(),
+                                        dependency.interface_hash)) {
+            return Result<ResolvedCompositePackage>::Error(resolver_status(
+                ErrorCode::kPluginVersionMismatch,
+                "installed dependency does not match the composite lock",
+                dependency.plugin_id,
+                "Install the exact dependency package and interface hash."));
+        }
+        dependencies.push_back(std::move(dependency_entry).value());
+    }
+
+    ResolvedCompositePackage resolved;
+    resolved.entry = std::move(entry).value();
+    resolved.package = std::move(package).value();
+    resolved.package_spec = std::move(package_spec).value();
+    resolved.root_asset = std::move(root_asset).value();
+    resolved.dependencies = std::move(dependencies);
+    return Result<ResolvedCompositePackage>::Ok(std::move(resolved));
+}
+
+Result<compiler::CompiledCallable> compile_composite_callable(
+    const ResolvedCompositePackage& resolved,
+    types::TypeRegistry type_registry,
+    const compiler::CompileOptions& options) {
+    if (resolved.package_spec.execution.kind !=
+            PackageExecutionKind::kBlueprintProgram ||
+        !resolved.package_spec.execution.composite.has_value()) {
+        return Result<compiler::CompiledCallable>::Error(resolver_status(
+            ErrorCode::kInvalidArgument,
+            "resolved package is not a composite blueprint program",
+            "execution.kind", "Resolve a PackageSpec v2 blueprint_program package."));
+    }
+    project::AssetRegistry registry;
+    project::AssetRegistryEntry registry_entry;
+    registry_entry.asset_id = resolved.root_asset.asset_id;
+    registry_entry.relative_path =
+        resolved.package_spec.execution.composite->root_asset_path;
+    registry_entry.asset_type = resolved.root_asset.asset_type;
+    registry_entry.document_digest = resolved.root_asset.document.content_digest;
+    registry_entry.revision = resolved.root_asset.document.revision;
+    for (const auto& dependency : resolved.root_asset.dependencies) {
+        registry_entry.dependencies.push_back(dependency.asset_id);
+    }
+    auto inserted = registry.insert(std::move(registry_entry));
+    if (!inserted.ok()) {
+        return Result<compiler::CompiledCallable>::Error(std::move(inserted));
+    }
+
+    auto effective_options = options;
+    const auto append_payload_schemas = [&](const PluginPackageSpec& package_spec) {
+        for (const auto& payload : package_spec.plugin.export_result.payloads) {
+            const auto duplicate = std::any_of(
+                effective_options.payload_schemas.begin(),
+                effective_options.payload_schemas.end(),
+                [&](const contracts::PayloadSchema& schema) {
+                    return schema.schema_id == payload.schema.schema_id &&
+                        schema.schema_version == payload.schema.schema_version;
+                });
+            if (!duplicate) effective_options.payload_schemas.push_back(payload.schema);
+        }
+    };
+    append_payload_schemas(resolved.package_spec);
+    for (const auto& dependency : resolved.dependencies) {
+        auto dependency_package = inspect_apkg_package(dependency.install_root);
+        if (dependency_package.is_error()) {
+            return Result<compiler::CompiledCallable>::Error(
+                dependency_package.status());
+        }
+        auto dependency_spec = package_spec_from_package(dependency_package.value());
+        if (dependency_spec.ok()) append_payload_schemas(dependency_spec.value());
+    }
+    if (!effective_options.payload_schemas.empty()) {
+        effective_options.enforce_payload_contracts = true;
+    }
+
+    compiler::BlueprintProgramCompiler compiler(std::move(type_registry));
+    const auto root_id = resolved.root_asset.asset_id;
+    auto compiled = compiler.compile(
+        resolved.root_asset, registry,
+        [&](const project::AssetId& asset_id) -> Result<project::BlueprintAsset> {
+            if (asset_id == root_id) {
+                return Result<project::BlueprintAsset>::Ok(resolved.root_asset);
+            }
+            return Result<project::BlueprintAsset>::Error(resolver_status(
+                ErrorCode::kPluginNotFound,
+                "composite package references an unpackaged Blueprint asset",
+                asset_id.value(),
+                "Include every callable Blueprint asset in the composite package."));
+        },
+        effective_options);
+    if (!compiled.ok() || !compiled.plan.has_value()) {
+        const auto message = compiled.diagnostics.empty()
+            ? std::string("composite Blueprint compilation failed")
+            : compiled.diagnostics.front().message;
+        return Result<compiler::CompiledCallable>::Error(resolver_status(
+            ErrorCode::kSchemaViolation, message, "blueprint_program",
+            "Fix the composite Blueprint before packaging it."));
+    }
+
+    compiler::CompiledCallable callable;
+    callable.asset_id = resolved.root_asset.asset_id.value();
+    callable.asset_digest = resolved.root_asset.document.content_digest;
+    callable.signature = resolved.root_asset.language.callable;
+    callable.nodes = compiled.plan->nodes;
+    callable.edges = compiled.plan->edges;
+    callable.topological_order = compiled.plan->topological_order;
+    callable.state_cells = resolved.root_asset.language.state_cells;
+    callable.execution_model = compiled.plan->execution_model;
+    callable.control_flow = compiled.plan->control_flow;
+
+    const auto& composite = *resolved.package_spec.execution.composite;
+    callable.max_call_depth = composite.max_call_depth;
+    for (const auto& binding : composite.public_bindings) {
+        if (binding.internal_asset_id != callable.asset_id) {
+            return Result<compiler::CompiledCallable>::Error(resolver_status(
+                ErrorCode::kMissingDependency,
+                "public binding targets an asset not packaged with the composite",
+                binding.public_pin_id,
+                "Bind v1 composite public ports to the packaged root asset."));
+        }
+        const auto node = std::find_if(
+            callable.nodes.begin(), callable.nodes.end(),
+            [&](const compiler::PlanNode& item) {
+                return item.node_id == binding.internal_node_id;
+            });
+        if (node == callable.nodes.end()) {
+            return Result<compiler::CompiledCallable>::Error(resolver_status(
+                ErrorCode::kFieldMissing,
+                "public binding targets a missing internal node",
+                binding.public_pin_id,
+                "Re-export public bindings from the current Blueprint graph."));
+        }
+        const auto expected_direction =
+            binding.direction == CompositePortDirection::kInput
+                ? blueprint::PinDirection::kOutput
+                : blueprint::PinDirection::kInput;
+        const auto& pins = expected_direction == blueprint::PinDirection::kInput
+            ? node->inputs
+            : node->outputs;
+        const auto pin = std::find_if(
+            pins.begin(), pins.end(), [&](const compiler::PlanPinContract& item) {
+                return item.pin_id == binding.internal_pin_id;
+            });
+        const auto expected_kind = binding.kind == CompositePortKind::kExec
+            ? blueprint::PinKind::kExec
+            : (binding.kind == CompositePortKind::kEvent
+                   ? blueprint::PinKind::kEvent
+                   : blueprint::PinKind::kData);
+        if (pin == pins.end() || pin->kind != expected_kind ||
+            (expected_kind == blueprint::PinKind::kData &&
+             (pin->schema_id != binding.schema_id ||
+              pin->type_id != binding.type_id))) {
+            return Result<compiler::CompiledCallable>::Error(resolver_status(
+                ErrorCode::kTypeMismatch,
+                "public binding does not match the internal pin contract",
+                binding.public_pin_id,
+                "Regenerate public ports from the compiled internal pin."));
+        }
+        callable.public_bindings.push_back(compiler::CompiledCallablePortBinding{
+            .public_pin_id = binding.public_pin_id,
+            .direction = binding.direction == CompositePortDirection::kInput
+                ? blueprint::PinDirection::kInput
+                : blueprint::PinDirection::kOutput,
+            .kind = expected_kind,
+            .schema_id = binding.schema_id,
+            .type_id = binding.type_id,
+            .internal_node_id = binding.internal_node_id,
+            .internal_pin_id = binding.internal_pin_id,
+            .field_path = binding.field_path,
+        });
+    }
+    return Result<compiler::CompiledCallable>::Ok(std::move(callable));
 }
 
 Result<ResolvedCommandRuntime> resolve_command_runtime(

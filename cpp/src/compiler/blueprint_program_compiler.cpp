@@ -235,11 +235,17 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                 node.language.target_asset_id = binding->implementation_asset_id;
             }
         }
-        plan.language.callables.push_back({asset_id, callable_asset.document.content_digest,
-                                           callable_asset.language.callable,
-                                           compiled.plan->nodes, compiled.plan->edges,
-                                           compiled.plan->topological_order,
-                                           callable_asset.language.state_cells});
+        CompiledCallable callable;
+        callable.asset_id = asset_id;
+        callable.asset_digest = callable_asset.document.content_digest;
+        callable.signature = callable_asset.language.callable;
+        callable.nodes = compiled.plan->nodes;
+        callable.edges = compiled.plan->edges;
+        callable.topological_order = compiled.plan->topological_order;
+        callable.state_cells = callable_asset.language.state_cells;
+        callable.execution_model = compiled.plan->execution_model;
+        callable.control_flow = compiled.plan->control_flow;
+        plan.language.callables.push_back(std::move(callable));
     }
     for (const auto& binding : root.language.interface_bindings) {
         const auto found = loaded.find(binding.implementation_asset_id);
