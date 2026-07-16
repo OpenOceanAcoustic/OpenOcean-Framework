@@ -1,5 +1,15 @@
 # Post-M20 Development Changelog
 
+## 2026-07-16 - PBE-08 Studio Blueprint Authoring Closure v1
+
+- 将真实 OOB 混合控制流验收中的五条 exec 边全部改为 Studio 可见鼠标拖线，不再由测试直接调用图变更 HTTP API。
+- 插件卡片在同一顶部控制条展示 exec 输入/输出；连线支持键盘与右键删除。
+- 连线失败后重载后端 BlueprintDocument，revision 冲突不再遗留前端幽灵边。
+- 修复 Windows file-backed session/run 原子写入期间的无锁读取竞态。
+- Studio 流程目录测试完整覆盖 Entry/Branch/Sequence/ForEach/While/Continue/Break/Phi/Return。
+- 功能证据：CTest 97/97、Python 31 passed/1 skipped、Vitest 47/47、生产构建、普通 Playwright 4/4、真实服务 Chromium 4/4；新增全 Flow 目录与 Sequence 可视化运行门禁，OOB true 分支生成 4,092,088-byte SHD，false 分支跳过插件链。
+- 状态：Functional Gate Verified；PBE-08 仍为 Implementing，覆盖率、sanitizer、恢复 UX 和大型 Trace 等生产门禁未关闭。
+
 ## 2026-07-16 - PBE-04/05 OOB Hybrid Studio Acceptance
 
 - 使用真实 OOB Compute 与 OOB SHD Writer `.apkg` 验收前端混合控制流。
