@@ -7,6 +7,7 @@
 #include <cctype>
 #include <functional>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <system_error>
 #include <utility>
@@ -157,6 +158,58 @@ private:
     status = writer.write(contents.data(), contents.size());
     if (!status.ok()) return status;
     return writer.commit();
+}
+
+[[nodiscard]] const plugin::GeneratedFile* package_file(
+    const plugin::ApkgPackage& package, std::string_view relative_path) {
+    const auto found = std::find_if(
+        package.files.begin(), package.files.end(), [&](const auto& file) {
+            return file.relative_path.generic_string() == relative_path;
+        });
+    return found == package.files.end() ? nullptr : &*found;
+}
+
+[[nodiscard]] Result<plugin::PluginPackageSpec> package_spec(
+    const plugin::ApkgPackage& package) {
+    const auto* file = package_file(package, "package-spec.json");
+    if (file == nullptr) {
+        return Result<plugin::PluginPackageSpec>::Error(service_status(
+            ErrorCode::kFieldMissing, "installed dependency has no PackageSpec",
+            "package-spec.json", "Rebuild the dependency with the Official Builder."));
+    }
+    return plugin::plugin_package_spec_from_json(file->content);
+}
+
+[[nodiscard]] Result<std::string> first_interface_hash(
+    const plugin::ApkgPackage& package) {
+    const auto* file = package_file(package, "package.json");
+    if (file == nullptr) {
+        return Result<std::string>::Error(service_status(
+            ErrorCode::kFieldMissing, "installed dependency has no package metadata",
+            "package.json", "Rebuild the dependency with the Official Builder."));
+    }
+    const auto metadata = nlohmann::json::parse(file->content, nullptr, false);
+    if (!metadata.is_object() || !metadata.contains("interfaces") ||
+        !metadata["interfaces"].is_array() || metadata["interfaces"].empty() ||
+        !metadata["interfaces"].front().is_object()) {
+        return Result<std::string>::Error(service_status(
+            ErrorCode::kSchemaViolation, "installed dependency has no stable interface hash",
+            "package.json.interfaces", "Publish at least one Stable ABI interface."));
+    }
+    const auto hash = metadata["interfaces"].front().value("interface_hash", "");
+    if (hash.empty()) {
+        return Result<std::string>::Error(service_status(
+            ErrorCode::kSchemaViolation, "installed dependency interface hash is empty",
+            "package.json.interfaces[0].interface_hash",
+            "Rebuild the dependency from its canonical schema."));
+    }
+    return Result<std::string>::Ok(hash);
+}
+
+[[nodiscard]] bool is_framework_node(const blueprint::Node& node) {
+    return node.plugin_id.empty() || node.plugin_id == "openocean.builtin" ||
+        node.plugin_id == "openocean.flow" || node.plugin_id == "openocean.language" ||
+        node.manifest_node_id == "Builtin.Language";
 }
 
 }  // namespace
@@ -402,16 +455,159 @@ Result<CompositeBuildResult> CompositePackageService::build(
             ErrorCode::kInvalidArgument, "composite output package already exists",
             "output_path", "Choose a new version or remove the old export explicitly."));
     }
-    auto source = plugin::resolve_composite_package(resolve_options(
-        config_, request.source_plugin_id, request.source_plugin_version));
-    if (source.is_error()) return Result<CompositeBuildResult>::Error(source.status());
-
-    auto package_spec = source.value().package_spec;
     const auto working_assets = workspace.list_working_assets(true);
-    auto& composite = *package_spec.execution.composite;
+    std::map<std::string, project::WorkingAssetSummary> summaries;
+    for (const auto& summary : working_assets) {
+        summaries.emplace(summary.asset_id.value(), summary);
+    }
+
+    plugin::PluginPackageSpec canonical_spec;
+    std::vector<project::BlueprintAsset> packaged_assets;
+    project::AssetId root_asset_id;
+    if (!request.source_plugin_id.empty()) {
+        auto source = plugin::resolve_composite_package(resolve_options(
+            config_, request.source_plugin_id, request.source_plugin_version));
+        if (source.is_error()) return Result<CompositeBuildResult>::Error(source.status());
+        canonical_spec = source.value().package_spec;
+        packaged_assets = source.value().assets;
+        root_asset_id = source.value().root_asset.asset_id;
+    } else {
+        if (request.project_root_asset_id.empty()) {
+            return Result<CompositeBuildResult>::Error(service_status(
+                ErrorCode::kFieldMissing,
+                "project-root publishing requires a root Blueprint AssetId",
+                "project_root_asset_id",
+                "Select the workflow or function asset to publish."));
+        }
+        root_asset_id = request.project_root_asset_id;
+        std::vector<project::AssetId> pending{root_asset_id};
+        std::set<std::string> visited;
+        for (std::size_t index = 0; index < pending.size(); ++index) {
+            const auto asset_id = pending[index];
+            if (!visited.insert(asset_id.value()).second) continue;
+            const auto summary = summaries.find(asset_id.value());
+            if (summary == summaries.end() || summary->second.deleted) {
+                return Result<CompositeBuildResult>::Error(service_status(
+                    ErrorCode::kMissingDependency,
+                    "project Blueprint asset closure contains a missing or deleted asset",
+                    asset_id.value(), "Restore every referenced Blueprint asset before publishing."));
+            }
+            auto asset = workspace.load_working_asset(asset_id);
+            if (asset.is_error()) return Result<CompositeBuildResult>::Error(asset.status());
+            for (const auto& dependency : asset.value().dependencies) {
+                pending.push_back(dependency.asset_id);
+            }
+            packaged_assets.push_back(std::move(asset).value());
+        }
+
+        std::map<std::string, plugin::PluginDependencySpec> dependency_locks;
+        std::map<std::string, plugin::EditorPayloadSpec> payloads_by_schema;
+        for (const auto& asset : packaged_assets) {
+            for (const auto& node : asset.document.graph.nodes) {
+                if (is_framework_node(node)) continue;
+                if (node.plugin_version.empty()) {
+                    return Result<CompositeBuildResult>::Error(service_status(
+                        ErrorCode::kPluginVersionMismatch,
+                        "project Blueprint plugin node is not pinned to a version",
+                        node.id, "Select one exact installed plugin version before publishing."));
+                }
+                const auto identity = node.plugin_id + "@" + node.plugin_version;
+                if (dependency_locks.contains(identity)) continue;
+                auto entry = plugin::find_installed_plugin(
+                    config_.plugin_store_root, node.plugin_id, node.plugin_version);
+                if (entry.is_error()) return Result<CompositeBuildResult>::Error(entry.status());
+                auto dependency_package = plugin::inspect_apkg_package(entry.value().install_root);
+                if (dependency_package.is_error()) {
+                    return Result<CompositeBuildResult>::Error(dependency_package.status());
+                }
+                auto dependency_spec = package_spec(dependency_package.value());
+                if (dependency_spec.is_error()) {
+                    return Result<CompositeBuildResult>::Error(dependency_spec.status());
+                }
+                auto interface_hash = first_interface_hash(dependency_package.value());
+                if (interface_hash.is_error()) {
+                    return Result<CompositeBuildResult>::Error(interface_hash.status());
+                }
+                dependency_locks.emplace(identity, plugin::PluginDependencySpec{
+                    .plugin_id = entry.value().plugin_id,
+                    .version = entry.value().plugin_version,
+                    .package_digest = entry.value().package_digest,
+                    .interface_hash = interface_hash.value(),
+                });
+                for (const auto& payload : dependency_spec.value().plugin.spec.payloads) {
+                    payloads_by_schema.try_emplace(payload.schema_id, payload);
+                }
+            }
+        }
+
+        plugin::EditorPluginSpec editor_spec;
+        editor_spec.plugin_id = request.plugin_id;
+        editor_spec.version = request.plugin_version;
+        editor_spec.name = request.display_name;
+        editor_spec.abi_version = "m20-sdk";
+        plugin::EditorNodeSpec public_node;
+        public_node.id = "Composite.Run";
+        public_node.display_name = request.display_name;
+        const auto append_unique = [](std::vector<std::string>& values,
+                                      const std::string& value) {
+            if (std::find(values.begin(), values.end(), value) == values.end()) {
+                values.push_back(value);
+            }
+        };
+        std::set<std::string> public_schema_ids;
+        for (const auto& binding : request.public_bindings) {
+            if (binding.kind != plugin::CompositePortKind::kData) continue;
+            if (binding.schema_id.empty()) {
+                return Result<CompositeBuildResult>::Error(service_status(
+                    ErrorCode::kFieldMissing,
+                    "public data binding requires a schema id", binding.public_pin_id,
+                    "Bind the public port to a typed internal data pin."));
+            }
+            const auto payload = payloads_by_schema.find(binding.schema_id);
+            if (payload == payloads_by_schema.end()) {
+                return Result<CompositeBuildResult>::Error(service_status(
+                    ErrorCode::kMissingDependency,
+                    "public binding schema is not exported by a locked dependency",
+                    binding.schema_id,
+                    "Install the owning plugin and bind an exact schema."));
+            }
+            if (public_schema_ids.insert(binding.schema_id).second) {
+                editor_spec.payloads.push_back(payload->second);
+            }
+            auto& schema_ids = binding.direction == plugin::CompositePortDirection::kInput
+                ? public_node.input_schema_ids : public_node.output_schema_ids;
+            append_unique(schema_ids, binding.schema_id);
+        }
+        if (editor_spec.payloads.empty()) {
+            editor_spec.payloads.push_back(plugin::opaque_json_payload(
+                request.plugin_id + ".internal.v1", "1", "payload",
+                "Internal composite package identity schema; not exposed as a public port."));
+        }
+        editor_spec.nodes.push_back(std::move(public_node));
+        auto sdk_package = plugin::build_sdk_package_from_spec(
+            editor_spec, plugin::SdkExecutorKind::kBlueprintProgram, {}, false, {});
+        sdk_package.license_text = "UNLICENSED";
+        canonical_spec.format = std::string(plugin::kPluginPackageSpecV2Format);
+        canonical_spec.plugin = std::move(sdk_package);
+        canonical_spec.nodes.push_back(plugin::PackageNodeContract{
+            "Composite.Run", plugin::PluginNodeRole::kAlgorithm, std::nullopt,
+            plugin::PluginNodeActivationMode::kExecAction});
+        canonical_spec.execution.kind = plugin::PackageExecutionKind::kBlueprintProgram;
+        plugin::CompositeProgramSpec composite;
+        composite.root_asset_id = root_asset_id.value();
+        composite.max_call_depth = 64;
+        composite.public_bindings = request.public_bindings;
+        for (const auto& [identity, dependency] : dependency_locks) {
+            (void)identity;
+            composite.dependencies.push_back(dependency);
+        }
+        canonical_spec.execution.composite = std::move(composite);
+    }
+
+    auto& composite = *canonical_spec.execution.composite;
     composite.assets.clear();
     std::vector<std::pair<fs::path, std::string>> staged_assets;
-    for (const auto& source_asset : source.value().assets) {
+    for (const auto& source_asset : packaged_assets) {
         auto asset = workspace.load_working_asset(source_asset.asset_id);
         if (asset.is_error()) {
             return Result<CompositeBuildResult>::Error(service_status(
@@ -420,11 +616,8 @@ Result<CompositeBuildResult> CompositePackageService::build(
                 source_asset.asset_id.value(),
                 "Derive the composite package before rebuilding it."));
         }
-        const auto summary = std::find_if(
-            working_assets.begin(), working_assets.end(), [&](const auto& value) {
-                return value.asset_id == source_asset.asset_id;
-            });
-        if (summary == working_assets.end() || summary->deleted) {
+        const auto summary = summaries.find(source_asset.asset_id.value());
+        if (summary == summaries.end() || summary->second.deleted) {
             return Result<CompositeBuildResult>::Error(service_status(
                 ErrorCode::kMissingDependency,
                 "derived Blueprint asset is not active in the project registry",
@@ -435,30 +628,30 @@ Result<CompositeBuildResult> CompositePackageService::build(
             return Result<CompositeBuildResult>::Error(execution_digest.status());
         }
         composite.assets.push_back(plugin::CompositeAssetSpec{
-            summary->relative_path, asset.value().asset_id.value(), asset.value().asset_type,
+            summary->second.relative_path, asset.value().asset_id.value(), asset.value().asset_type,
             asset.value().document.content_digest, execution_digest.value()});
-        staged_assets.emplace_back(summary->relative_path, asset.value().to_json());
-        if (asset.value().asset_id == source.value().root_asset.asset_id) {
-            composite.root_asset_path = summary->relative_path;
+        staged_assets.emplace_back(summary->second.relative_path, asset.value().to_json());
+        if (asset.value().asset_id == root_asset_id) {
+            composite.root_asset_path = summary->second.relative_path;
             composite.root_asset_id = asset.value().asset_id.value();
             composite.content_digest = asset.value().document.content_digest;
             composite.execution_digest = execution_digest.value();
         }
     }
-    if (!request.public_bindings.empty()) {
+    if (!request.public_bindings.empty() && !request.source_plugin_id.empty()) {
         composite.public_bindings = std::move(request.public_bindings);
     }
-    auto editor_spec = package_spec.plugin.spec;
+    auto editor_spec = canonical_spec.plugin.spec;
     editor_spec.plugin_id = std::move(request.plugin_id);
     editor_spec.version = std::move(request.plugin_version);
     editor_spec.name = std::move(request.display_name);
     auto rebuilt_plugin = plugin::build_sdk_package_from_spec(
         editor_spec, plugin::SdkExecutorKind::kBlueprintProgram, {}, false,
-        package_spec.plugin.sdk_log);
-    rebuilt_plugin.license_text = package_spec.plugin.license_text;
+        canonical_spec.plugin.sdk_log);
+    rebuilt_plugin.license_text = canonical_spec.plugin.license_text;
     rebuilt_plugin.certification_fault_fixture =
-        package_spec.plugin.certification_fault_fixture;
-    package_spec.plugin = std::move(rebuilt_plugin);
+        canonical_spec.plugin.certification_fault_fixture;
+    canonical_spec.plugin = std::move(rebuilt_plugin);
 
     // Keep this internal path short: packaged project-relative asset paths may
     // already be deep, and the atomic writer adds its own temporary suffix.
@@ -483,7 +676,7 @@ Result<CompositeBuildResult> CompositePackageService::build(
     build_options.dependency_store_root = config_.plugin_store_root;
     build_options.bundle_dependencies = request.bundle_dependencies;
     auto built = plugin::build_composite_apkg_archive(
-        package_spec, output.value(), build_options);
+        canonical_spec, output.value(), build_options);
     if (built.is_error()) return Result<CompositeBuildResult>::Error(built.status());
     auto validation = validate(built.value().package_root,
                                plugin::ApkgValidationProfile::kStatic);

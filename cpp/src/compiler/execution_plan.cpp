@@ -364,7 +364,8 @@ void to_json(nlohmann::json& j, const CompiledCallable& v) {
          {"signature", v.signature}, {"nodes", v.nodes}, {"edges", v.edges},
          {"topological_order", v.topological_order}, {"state_cells", v.state_cells},
          {"execution_model", std::string(blueprint::to_string(v.execution_model))},
-         {"control_flow", v.control_flow}, {"public_bindings", v.public_bindings},
+         {"control_flow", v.control_flow}, {"node_payloads", v.node_payloads},
+         {"public_bindings", v.public_bindings},
          {"max_call_depth", v.max_call_depth}};
 }
 void from_json(const nlohmann::json& j, CompiledCallable& v) {
@@ -378,6 +379,8 @@ void from_json(const nlohmann::json& j, CompiledCallable& v) {
     v.execution_model = blueprint::graph_execution_model_from_string(
         j.value("execution_model", "dataflow"));
     v.control_flow = j.value("control_flow", CompiledControlFlow{});
+    v.node_payloads = j.value(
+        "node_payloads", std::map<std::string, nlohmann::json>{});
     v.public_bindings = j.value(
         "public_bindings", std::vector<CompiledCallablePortBinding>{});
     v.max_call_depth = j.value("max_call_depth", 64U);
@@ -392,11 +395,24 @@ void from_json(const nlohmann::json& j, PlanCallSite& v) {
     v.interface_asset_id = j.value("interface_asset_id", "");
     v.method_id = j.value("method_id", "");
 }
+void to_json(nlohmann::json& j, const CompiledPackageDependency& v) {
+    j = {{"plugin_id", v.plugin_id},
+         {"plugin_version", v.plugin_version},
+         {"package_digest", v.package_digest},
+         {"interface_hash", v.interface_hash}};
+}
+void from_json(const nlohmann::json& j, CompiledPackageDependency& v) {
+    v.plugin_id = j.value("plugin_id", "");
+    v.plugin_version = j.value("plugin_version", "");
+    v.package_digest = j.value("package_digest", "");
+    v.interface_hash = j.value("interface_hash", "");
+}
 void to_json(nlohmann::json& j, const CompositeCallSite& v) {
     j = {{"node_id", v.node_id}, {"plugin_id", v.plugin_id},
          {"plugin_version", v.plugin_version}, {"package_digest", v.package_digest},
          {"root_asset_id", v.root_asset_id},
          {"dependency_lock_digest", v.dependency_lock_digest},
+         {"dependencies", v.dependencies},
          {"max_call_depth", v.max_call_depth}};
 }
 void from_json(const nlohmann::json& j, CompositeCallSite& v) {
@@ -406,6 +422,8 @@ void from_json(const nlohmann::json& j, CompositeCallSite& v) {
     v.package_digest = j.value("package_digest", "");
     v.root_asset_id = j.value("root_asset_id", "");
     v.dependency_lock_digest = j.value("dependency_lock_digest", "");
+    v.dependencies = j.value(
+        "dependencies", std::vector<CompiledPackageDependency>{});
     v.max_call_depth = j.value("max_call_depth", 64U);
 }
 void to_json(nlohmann::json& j, const CompiledInterfaceBinding& v) {

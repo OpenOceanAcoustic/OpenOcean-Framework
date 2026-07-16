@@ -66,7 +66,7 @@ def derive_composite(
 @router.post(
     "/projects/{project_id}/composites/build",
     response_model=CompositeBuildResponse,
-    summary="Build a project-derived composite through the Official Builder",
+    summary="Build a derived composite or publish a project Blueprint through the Official Builder",
 )
 def build_composite(
     project_id: str,

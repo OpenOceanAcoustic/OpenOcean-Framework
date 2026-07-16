@@ -525,6 +525,11 @@ void emit_command_diagnostic(runtime::RunContext& context,
                                                        const compiler::PlanNode& node) {
     const auto by_node = options.specs_by_node_id.find(node.node_id);
     if (by_node != options.specs_by_node_id.end()) return by_node->second;
+    const auto by_executor = options.specs_by_executor_key.find(
+        runtime::node_executor_key(node));
+    if (by_executor != options.specs_by_executor_key.end()) {
+        return by_executor->second;
+    }
     const auto by_manifest = options.specs_by_manifest_node_id.find(node.manifest_node_id);
     if (by_manifest != options.specs_by_manifest_node_id.end()) return by_manifest->second;
     return std::nullopt;
@@ -532,7 +537,13 @@ void emit_command_diagnostic(runtime::RunContext& context,
 
 [[nodiscard]] std::vector<std::string> command_manifest_ids(const CommandRuntimeOptions& options) {
     std::vector<std::string> ids;
-    ids.push_back(options.default_manifest_node_id);
+    if (options.specs_by_executor_key.empty() &&
+        options.specs_by_manifest_node_id.empty()) {
+        ids.push_back(options.default_manifest_node_id);
+    }
+    for (const auto& [executor_key, _] : options.specs_by_executor_key) {
+        ids.push_back(executor_key);
+    }
     for (const auto& [manifest_id, _] : options.specs_by_manifest_node_id) {
         ids.push_back(manifest_id);
     }

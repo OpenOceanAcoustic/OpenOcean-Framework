@@ -23,6 +23,7 @@
 #include <optional>
 #include <set>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -750,10 +751,12 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
                              std::vector<BlueprintNodeTemplate>& out) {
     const auto fields_by_schema = payload_fields_by_schema(package);
     std::unordered_map<std::string, plugin::PackageNodeContract> package_nodes;
+    std::string package_execution_kind = "unknown";
     for (const auto& file : package.files) {
         if (file.relative_path.generic_string() != "package-spec.json") continue;
         auto spec = plugin::plugin_package_spec_from_json(file.content);
         if (spec.is_error()) continue;
+        package_execution_kind = std::string(plugin::to_string(spec.value().execution.kind));
         for (const auto& contract : spec.value().nodes) {
             package_nodes.emplace(contract.node_id, contract);
         }
@@ -772,6 +775,7 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
         node.plugin_id = package.manifest.plugin_id;
         node.plugin_version = package.manifest.version;
         node.abi_version = package.manifest.abi_version;
+        node.package_execution_kind = package_execution_kind;
         if (const auto contract = package_nodes.find(manifest_node.id);
             contract != package_nodes.end()) {
             node.node_role = std::string(plugin::to_string(contract->second.role));
@@ -1762,12 +1766,23 @@ struct OpenOceanEngine::Impl {
             const auto& spec = *prepared.package.package_spec.execution.composite;
             hashing::HashBuilder lock_digest;
             lock_digest.update("openocean.plugin_dependency_lock.v1");
+            std::vector<compiler::CompiledPackageDependency> dependencies;
             for (const auto& dependency : spec.dependencies) {
                 lock_digest.update(dependency.plugin_id);
                 lock_digest.update(dependency.version);
                 lock_digest.update(dependency.package_digest);
                 lock_digest.update(dependency.interface_hash);
+                dependencies.push_back({dependency.plugin_id, dependency.version,
+                                        dependency.package_digest,
+                                        dependency.interface_hash});
             }
+            std::sort(dependencies.begin(), dependencies.end(),
+                      [](const auto& lhs, const auto& rhs) {
+                          return std::tie(lhs.plugin_id, lhs.plugin_version,
+                                          lhs.package_digest, lhs.interface_hash) <
+                                 std::tie(rhs.plugin_id, rhs.plugin_version,
+                                          rhs.package_digest, rhs.interface_hash);
+                      });
             const auto lock_hex = lock_digest.finalize().to_hex();
             plan.language.call_sites.push_back({
                 prepared.node_id, spec.root_asset_id, {}, {}});
@@ -1778,6 +1793,7 @@ struct OpenOceanEngine::Impl {
                 prepared.package.entry.package_digest,
                 spec.root_asset_id,
                 lock_hex,
+                std::move(dependencies),
                 spec.max_call_depth});
             digest.update(prepared.node_id);
             digest.update(prepared.package.entry.plugin_id);
@@ -1966,6 +1982,109 @@ struct OpenOceanEngine::Impl {
         }
 
         (void)resolved_plugins;
+        return Status::Ok();
+    }
+
+    [[nodiscard]] Status prepare_composite_runtime(
+        const std::string& run_id,
+        compiler::ExecutionPlan& plan,
+        artifact::SharedArtifactStore& artifact_store,
+        process::ProcessPoolManager& pool,
+        runtime::NodeExecutorRegistry& executors,
+        simulation::StatefulExecutorFactoryRegistry& stateful_executors) const {
+        process::ProtocolWorkerRuntimeOptions process_options;
+        process_options.pool_manager = &pool;
+        process_options.require_cache_identity = true;
+        command::CommandRuntimeOptions command_options;
+        command_options.require_cache_identity = true;
+        std::set<std::string> stateful_executor_keys;
+
+        for (auto& callable : plan.language.callables) {
+            for (auto& node : callable.nodes) {
+                if (node.plugin_id.empty() ||
+                    node.plugin_id == "openocean.builtin" ||
+                    node.plugin_id == "openocean.flow" ||
+                    node.plugin_id == "openocean.language" ||
+                    node.language.kind == blueprint::LanguageNodeKind::kCall ||
+                    node.language.kind == blueprint::LanguageNodeKind::kInterfaceCall) {
+                    continue;
+                }
+
+                plugin::RuntimeResolveOptions options;
+                options.plugin_store_root = config.plugin_store_root;
+                options.plugin_id = node.plugin_id;
+                options.plugin_version = node.plugin_version;
+                options.process_root = config.process_pool_root / run_id;
+                options.shared_artifacts = &artifact_store;
+                if (!config.export_root.empty()) {
+                    options.environment["OPENOCEAN_EXPORT_ROOT"] =
+                        config.export_root.string();
+                }
+
+                auto execution_kind = plugin::resolve_package_execution_kind(options);
+                if (execution_kind.is_error()) return execution_kind.status();
+                if (execution_kind.value() ==
+                    plugin::PackageExecutionKind::kBlueprintProgram) {
+                    return app_status(
+                        ErrorCode::kCacheCorrupt,
+                        "nested composite node was not compiled into a CallFrame",
+                        "language.callables[].nodes",
+                        "Rebuild the composite package against its exact dependency lock.");
+                }
+
+                if (execution_kind.value() ==
+                    plugin::PackageExecutionKind::kGenericCli) {
+                    auto resolved = plugin::resolve_command_runtime(
+                        options, node.manifest_node_id);
+                    if (resolved.is_error()) return resolved.status();
+                    auto patched = plugin::patch_plan_node_for_command_runtime(
+                        node, resolved.value().package.manifest, resolved.value());
+                    if (!patched.ok()) return patched;
+                    const auto key = runtime::node_executor_key(node);
+                    command_options.default_manifest_node_id = node.manifest_node_id;
+                    command_options.specs_by_executor_key.emplace(
+                        key, resolved.value().spec);
+                    continue;
+                }
+
+                auto resolved = plugin::resolve_process_worker_runtime(
+                    options, node.manifest_node_id);
+                if (resolved.is_error()) return resolved.status();
+                auto patched = plugin::patch_plan_node_for_runtime(
+                    node, resolved.value().package.manifest, resolved.value().spec);
+                if (!patched.ok()) return patched;
+                const auto key = runtime::node_executor_key(node);
+                process_options.default_manifest_node_id = node.manifest_node_id;
+                process_options.specs_by_executor_key.emplace(
+                    key, resolved.value().spec);
+                if (node.execution.mode != simulation::NodeExecutionMode::kBatch) {
+                    if (resolved.value().spec.worker.protocol_version !=
+                        process::kProcessWorkerProtocolV4) {
+                        return app_status(
+                            ErrorCode::kPluginVersionMismatch,
+                            "scheduled composite process node requires worker v4",
+                            "language.callables[].nodes[].execution.mode",
+                            "Publish a v4 stateful worker or use batch execution.");
+                    }
+                    if (stateful_executor_keys.insert(key).second) {
+                        auto status = process::install_protocol_worker_stateful_executor(
+                            stateful_executors, resolved.value().spec, pool, run_id);
+                        if (!status.ok()) return status;
+                    }
+                }
+            }
+        }
+
+        if (!process_options.specs_by_executor_key.empty()) {
+            auto status = process::install_protocol_worker_node_executor(
+                executors, std::move(process_options));
+            if (!status.ok()) return status;
+        }
+        if (!command_options.specs_by_executor_key.empty()) {
+            auto status = command::install_command_node_executor(
+                executors, std::move(command_options));
+            if (!status.ok()) return status;
+        }
         return Status::Ok();
     }
 
@@ -2186,6 +2305,20 @@ struct OpenOceanEngine::Impl {
                                         result.status = api::RunnerStatus::kCompileFailed;
                                         language_compile_ok = false;
                                     }
+                                }
+                            }
+                            if (language_compile_ok &&
+                                request.precompiled_plan.has_value()) {
+                                auto composite_runtime = prepare_composite_runtime(
+                                    run_id, *request.precompiled_plan,
+                                    artifact_store, pool, executors,
+                                    stateful_executors);
+                                if (!composite_runtime.ok()) {
+                                    result.diagnostics.push_back(
+                                        diagnostics::Diagnostic::from_status(
+                                            composite_runtime));
+                                    result.status = api::RunnerStatus::kInvalidRequest;
+                                    language_compile_ok = false;
                                 }
                             }
                             if (language_compile_ok) {
@@ -2462,6 +2595,7 @@ std::vector<SessionSummary> OpenOceanEngine::list_sessions() const {
 [[nodiscard]] bool socket_contracts_compatible(
     const BlueprintSocketDescriptor& source,
     const BlueprintSocketDescriptor& target) {
+    if (source.socket_kind != "data" || target.socket_kind != "data") return false;
     const bool type_compatible = source.schema_id == target.schema_id ||
                                  source.value_type == target.value_type;
     if (!type_compatible) return false;

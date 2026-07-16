@@ -126,6 +126,7 @@ struct BlueprintNodeTemplate {
     std::string plugin_id;
     std::string plugin_version;
     std::string abi_version;
+    std::string package_execution_kind = "unknown";
     std::string category = "algorithm";
     std::string node_role = "algorithm";
     std::string activation_mode = "exec_action";
@@ -374,6 +375,7 @@ struct BuildCompositeRequest {
     std::string project_id;
     std::string source_plugin_id;
     std::string source_plugin_version;
+    project::AssetId project_root_asset_id;
     std::string plugin_id;
     std::string plugin_version;
     std::string display_name;

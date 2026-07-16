@@ -61,10 +61,14 @@ struct ExecutionResult {
 using NodeExecutor = std::function<void(const compiler::PlanNode&, RunContext&)>;
 using ContractAdapterExecutor = std::function<Status(const compiler::PlanEdge&, RunContext&)>;
 
+[[nodiscard]] std::string node_executor_key(const compiler::PlanNode& node);
+
 class NodeExecutorRegistry {
 public:
     [[nodiscard]] bool register_executor(std::string manifest_node_id, NodeExecutor executor);
     [[nodiscard]] const NodeExecutor* find_executor(std::string_view manifest_node_id) const noexcept;
+    [[nodiscard]] const NodeExecutor* find_executor(
+        const compiler::PlanNode& node) const noexcept;
     void clear() noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return executors_.size(); }
 

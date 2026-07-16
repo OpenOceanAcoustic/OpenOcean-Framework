@@ -68,7 +68,9 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
         code = str(exc.status.get("code", ""))
         field_path = str(exc.status.get("field_path", ""))
         message = str(exc.status.get("message", "")).lower()
-        if code == "PluginVersionMismatch":
+        if code == "FileNotFound" and field_path == "OPENOCEAN_APP_HOST":
+            http_status = 502
+        elif code == "PluginVersionMismatch":
             http_status = 409
         elif code in {"PluginNotFound", "FileNotFound", "MissingDependency"}:
             http_status = 404

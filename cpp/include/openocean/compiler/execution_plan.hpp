@@ -8,9 +8,10 @@
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/simulation/contracts.hpp"
 
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -160,6 +161,7 @@ struct CompiledCallable {
     blueprint::GraphExecutionModel execution_model =
         blueprint::GraphExecutionModel::kDataflow;
     CompiledControlFlow control_flow;
+    std::map<std::string, nlohmann::json> node_payloads;
     std::vector<CompiledCallablePortBinding> public_bindings;
     std::uint32_t max_call_depth = 64;
     [[nodiscard]] bool operator==(const CompiledCallable&) const = default;
@@ -173,6 +175,15 @@ struct PlanCallSite {
     [[nodiscard]] bool operator==(const PlanCallSite&) const = default;
 };
 
+struct CompiledPackageDependency {
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string package_digest;
+    std::string interface_hash;
+
+    [[nodiscard]] bool operator==(const CompiledPackageDependency&) const = default;
+};
+
 struct CompositeCallSite {
     std::string node_id;
     std::string plugin_id;
@@ -180,6 +191,7 @@ struct CompositeCallSite {
     std::string package_digest;
     std::string root_asset_id;
     std::string dependency_lock_digest;
+    std::vector<CompiledPackageDependency> dependencies;
     std::uint32_t max_call_depth = 64;
 
     [[nodiscard]] bool operator==(const CompositeCallSite&) const = default;
@@ -248,6 +260,8 @@ void to_json(nlohmann::json& j, const CompiledCallablePortBinding& value);
 void from_json(const nlohmann::json& j, CompiledCallablePortBinding& value);
 void to_json(nlohmann::json& j, const PlanCallSite& value);
 void from_json(const nlohmann::json& j, PlanCallSite& value);
+void to_json(nlohmann::json& j, const CompiledPackageDependency& value);
+void from_json(const nlohmann::json& j, CompiledPackageDependency& value);
 void to_json(nlohmann::json& j, const CompositeCallSite& value);
 void from_json(const nlohmann::json& j, CompositeCallSite& value);
 void to_json(nlohmann::json& j, const CompiledInterfaceBinding& value);

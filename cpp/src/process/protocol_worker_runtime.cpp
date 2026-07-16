@@ -81,6 +81,12 @@ using Json = nlohmann::json;
     const auto by_node = options.specs_by_node_id.find(node.node_id);
     if (by_node != options.specs_by_node_id.end()) return by_node->second;
 
+    const auto by_executor = options.specs_by_executor_key.find(
+        runtime::node_executor_key(node));
+    if (by_executor != options.specs_by_executor_key.end()) {
+        return by_executor->second;
+    }
+
     const auto by_manifest = options.specs_by_manifest_node_id.find(node.manifest_node_id);
     if (by_manifest != options.specs_by_manifest_node_id.end()) return by_manifest->second;
 
@@ -302,7 +308,11 @@ void emit_worker_console_diagnostics(runtime::RunContext& context,
 [[nodiscard]] std::vector<std::string> manifest_ids(
     const ProtocolWorkerRuntimeOptions& options) {
     std::vector<std::string> ids;
-    ids.reserve(options.specs_by_manifest_node_id.size() + 1U);
+    ids.reserve(options.specs_by_executor_key.size() +
+                options.specs_by_manifest_node_id.size() + 1U);
+    for (const auto& [id, _] : options.specs_by_executor_key) {
+        if (!id.empty()) ids.push_back(id);
+    }
     for (const auto& [id, _] : options.specs_by_manifest_node_id) {
         if (!id.empty()) ids.push_back(id);
     }

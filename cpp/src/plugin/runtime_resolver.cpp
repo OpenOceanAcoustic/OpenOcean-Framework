@@ -6,8 +6,10 @@
 #include <chrono>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <system_error>
+#include <tuple>
 #include <utility>
 
 namespace openocean::plugin {
@@ -17,6 +19,23 @@ using Json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
 
 constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
+
+[[nodiscard]] std::vector<compiler::CompiledPackageDependency>
+compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies) {
+    std::vector<compiler::CompiledPackageDependency> facts;
+    facts.reserve(dependencies.size());
+    for (const auto& dependency : dependencies) {
+        facts.push_back({dependency.plugin_id, dependency.version,
+                         dependency.package_digest, dependency.interface_hash});
+    }
+    std::sort(facts.begin(), facts.end(), [](const auto& lhs, const auto& rhs) {
+        return std::tie(lhs.plugin_id, lhs.plugin_version,
+                        lhs.package_digest, lhs.interface_hash) <
+               std::tie(rhs.plugin_id, rhs.plugin_version,
+                        rhs.package_digest, rhs.interface_hash);
+    });
+    return facts;
+}
 
 [[nodiscard]] Status resolver_status(ErrorCode code,
                                      std::string message,
@@ -663,6 +682,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     }
 
     ResolvedCompositePackage resolved;
+    resolved.plugin_store_root = options.plugin_store_root;
     resolved.entry = std::move(entry).value();
     resolved.package = std::move(package).value();
     resolved.package_spec = std::move(package_spec).value();
@@ -672,10 +692,12 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     return Result<ResolvedCompositePackage>::Ok(std::move(resolved));
 }
 
-Result<compiler::LanguageProgram> compile_composite_program(
+[[nodiscard]] Result<compiler::LanguageProgram> compile_composite_program_impl(
     const ResolvedCompositePackage& resolved,
-    types::TypeRegistry type_registry,
-    const compiler::CompileOptions& options) {
+    const types::TypeRegistry& type_registry,
+    const compiler::CompileOptions& options,
+    std::set<std::string> ancestry,
+    std::size_t dependency_depth) {
     if (resolved.package_spec.execution.kind !=
             PackageExecutionKind::kBlueprintProgram ||
         !resolved.package_spec.execution.composite.has_value()) {
@@ -684,11 +706,140 @@ Result<compiler::LanguageProgram> compile_composite_program(
             "resolved package is not a composite blueprint program",
             "execution.kind", "Resolve a PackageSpec v2 blueprint_program package."));
     }
+    if (dependency_depth >= 16U) {
+        return Result<compiler::LanguageProgram>::Error(resolver_status(
+            ErrorCode::kResourceExhausted,
+            "composite package dependency depth exceeds 16",
+            "execution.composite.dependencies",
+            "Flatten or split the recursive composite dependency graph."));
+    }
+    const auto package_key = resolved.entry.plugin_id + "@" +
+                             resolved.entry.plugin_version;
+    if (!ancestry.insert(package_key).second) {
+        return Result<compiler::LanguageProgram>::Error(resolver_status(
+            ErrorCode::kSchemaViolation,
+            "composite package dependency cycle reaches " + package_key,
+            "execution.composite.dependencies",
+            "Remove recursive composite package references."));
+    }
+
+    struct NestedComposite {
+        compiler::LanguageProgram program;
+        compiler::CompositeCallSite call_site;
+    };
+    std::vector<NestedComposite> nested_composites;
+    std::set<std::string> external_call_targets;
+    auto working_assets = resolved.assets;
+    std::map<std::string, std::string> authored_asset_digests;
+    for (const auto& asset : resolved.assets) {
+        authored_asset_digests.emplace(asset.asset_id.value(),
+                                       asset.document.content_digest);
+    }
+    for (auto& asset : working_assets) {
+        bool derived_for_compilation = false;
+        for (auto& node : asset.document.graph.nodes) {
+            if (node.plugin_id.empty() ||
+                node.plugin_id == "openocean.builtin" ||
+                node.plugin_id == "openocean.flow" ||
+                node.plugin_id == "openocean.language") {
+                continue;
+            }
+            const auto dependency = std::find_if(
+                resolved.dependencies.begin(), resolved.dependencies.end(),
+                [&](const PluginStoreEntry& entry) {
+                    return entry.plugin_id == node.plugin_id &&
+                           entry.plugin_version == node.plugin_version;
+                });
+            if (dependency == resolved.dependencies.end()) continue;
+
+            auto dependency_package = inspect_apkg_package(dependency->install_root);
+            if (dependency_package.is_error()) {
+                return Result<compiler::LanguageProgram>::Error(
+                    dependency_package.status());
+            }
+            auto dependency_spec = package_spec_from_package(
+                dependency_package.value());
+            if (dependency_spec.is_error()) {
+                return Result<compiler::LanguageProgram>::Error(
+                    dependency_spec.status());
+            }
+            if (dependency_spec.value().execution.kind !=
+                PackageExecutionKind::kBlueprintProgram) {
+                continue;
+            }
+
+            RuntimeResolveOptions nested_options;
+            nested_options.plugin_store_root = resolved.plugin_store_root;
+            nested_options.plugin_id = dependency->plugin_id;
+            nested_options.plugin_version = dependency->plugin_version;
+            auto nested_package = resolve_composite_package(nested_options);
+            if (nested_package.is_error()) {
+                return Result<compiler::LanguageProgram>::Error(
+                    nested_package.status());
+            }
+            auto nested_program = compile_composite_program_impl(
+                nested_package.value(), type_registry, options, ancestry,
+                dependency_depth + 1U);
+            if (nested_program.is_error()) {
+                return Result<compiler::LanguageProgram>::Error(
+                    nested_program.status());
+            }
+
+            node.language.kind = blueprint::LanguageNodeKind::kCall;
+            node.language.target_asset_id =
+                nested_package.value().root_asset.asset_id.value();
+            external_call_targets.insert(node.language.target_asset_id);
+            derived_for_compilation = true;
+
+            hashing::HashBuilder lock_digest;
+            lock_digest.update("openocean.plugin_dependency_lock.v1");
+            const auto& nested_spec =
+                *nested_package.value().package_spec.execution.composite;
+            for (const auto& locked : nested_spec.dependencies) {
+                lock_digest.update(locked.plugin_id);
+                lock_digest.update(locked.version);
+                lock_digest.update(locked.package_digest);
+                lock_digest.update(locked.interface_hash);
+            }
+            nested_composites.push_back(NestedComposite{
+                .program = std::move(nested_program).value(),
+                .call_site = compiler::CompositeCallSite{
+                    .node_id = asset.asset_id.value() + "::" + node.id,
+                    .plugin_id = dependency->plugin_id,
+                    .plugin_version = dependency->plugin_version,
+                    .package_digest = dependency->package_digest,
+                    .root_asset_id = node.language.target_asset_id,
+                    .dependency_lock_digest = lock_digest.finalize().to_hex(),
+                    .dependencies = compiled_dependency_facts(
+                        nested_spec.dependencies),
+                    .max_call_depth = nested_spec.max_call_depth,
+                },
+            });
+        }
+        if (derived_for_compilation) {
+            const auto refreshed = asset.document.refresh_content_digest();
+            if (!refreshed.ok()) {
+                return Result<compiler::LanguageProgram>::Error(refreshed);
+            }
+        }
+    }
+
+    const auto working_root = std::find_if(
+        working_assets.begin(), working_assets.end(), [&](const auto& asset) {
+            return asset.asset_id == resolved.root_asset.asset_id;
+        });
+    if (working_root == working_assets.end()) {
+        return Result<compiler::LanguageProgram>::Error(resolver_status(
+            ErrorCode::kCacheCorrupt,
+            "composite working asset closure lost its root asset",
+            "execution.composite.root_asset_id",
+            "Reject the package and rebuild its asset closure."));
+    }
     project::AssetRegistry registry;
     std::map<project::AssetId, project::BlueprintAsset> packaged_assets;
     const auto& composite = *resolved.package_spec.execution.composite;
     const auto& declared_assets = composite.assets;
-    for (const auto& asset : resolved.assets) {
+    for (const auto& asset : working_assets) {
         const auto declared = std::find_if(
             declared_assets.begin(), declared_assets.end(), [&](const auto& value) {
                 return value.asset_id == asset.asset_id.value();
@@ -737,9 +888,9 @@ Result<compiler::LanguageProgram> compile_composite_program(
         effective_options.enforce_payload_contracts = true;
     }
 
-    compiler::BlueprintProgramCompiler compiler(std::move(type_registry));
+    compiler::BlueprintProgramCompiler compiler(type_registry);
     auto compiled = compiler.compile(
-        resolved.root_asset, registry,
+        *working_root, registry,
         [&](const project::AssetId& asset_id) -> Result<project::BlueprintAsset> {
             const auto found = packaged_assets.find(asset_id);
             if (found != packaged_assets.end()) {
@@ -751,7 +902,7 @@ Result<compiler::LanguageProgram> compile_composite_program(
                 asset_id.value(),
                 "Include every callable Blueprint asset in the composite package."));
         },
-        effective_options);
+        effective_options, external_call_targets);
     if (!compiled.ok() || !compiled.plan.has_value()) {
         const auto message = compiled.diagnostics.empty()
             ? std::string("composite Blueprint compilation failed")
@@ -762,15 +913,16 @@ Result<compiler::LanguageProgram> compile_composite_program(
     }
 
     compiler::CompiledCallable callable;
-    callable.asset_id = resolved.root_asset.asset_id.value();
-    callable.asset_digest = resolved.root_asset.document.content_digest;
-    callable.signature = resolved.root_asset.language.callable;
+    callable.asset_id = working_root->asset_id.value();
+    callable.asset_digest = authored_asset_digests.at(callable.asset_id);
+    callable.signature = working_root->language.callable;
     callable.nodes = compiled.plan->nodes;
     callable.edges = compiled.plan->edges;
     callable.topological_order = compiled.plan->topological_order;
-    callable.state_cells = resolved.root_asset.language.state_cells;
+    callable.state_cells = working_root->language.state_cells;
     callable.execution_model = compiled.plan->execution_model;
     callable.control_flow = compiled.plan->control_flow;
+    callable.node_payloads = working_root->document.node_payloads;
 
     callable.max_call_depth = composite.max_call_depth;
     for (const auto& binding : composite.public_bindings) {
@@ -833,12 +985,88 @@ Result<compiler::LanguageProgram> compile_composite_program(
         });
     }
     auto program = std::move(compiled.plan->language);
+    for (auto& compiled_callable : program.callables) {
+        const auto authored = authored_asset_digests.find(compiled_callable.asset_id);
+        if (authored != authored_asset_digests.end()) {
+            compiled_callable.asset_digest = authored->second;
+        }
+    }
     program.callables.push_back(std::move(callable));
+    for (auto& nested : nested_composites) {
+        for (auto& nested_callable : nested.program.callables) {
+            const auto duplicate = std::find_if(
+                program.callables.begin(), program.callables.end(),
+                [&](const auto& existing) {
+                    return existing.asset_id == nested_callable.asset_id;
+                });
+            if (duplicate != program.callables.end()) {
+                if (duplicate->asset_digest != nested_callable.asset_digest ||
+                    duplicate->public_bindings != nested_callable.public_bindings) {
+                    return Result<compiler::LanguageProgram>::Error(resolver_status(
+                        ErrorCode::kPluginVersionMismatch,
+                        "recursive composite AssetId resolves to conflicting facts",
+                        nested_callable.asset_id,
+                        "Assign immutable unique AssetIds to composite Blueprint assets."));
+                }
+            } else {
+                program.callables.push_back(std::move(nested_callable));
+            }
+        }
+        program.call_sites.insert(
+            program.call_sites.end(),
+            std::make_move_iterator(nested.program.call_sites.begin()),
+            std::make_move_iterator(nested.program.call_sites.end()));
+        program.composite_call_sites.insert(
+            program.composite_call_sites.end(),
+            std::make_move_iterator(nested.program.composite_call_sites.begin()),
+            std::make_move_iterator(nested.program.composite_call_sites.end()));
+        program.composite_call_sites.push_back(std::move(nested.call_site));
+        for (auto& binding : nested.program.interface_bindings) {
+            if (std::find(program.interface_bindings.begin(),
+                          program.interface_bindings.end(), binding) ==
+                program.interface_bindings.end()) {
+                program.interface_bindings.push_back(std::move(binding));
+            }
+        }
+    }
     std::sort(program.callables.begin(), program.callables.end(),
               [](const auto& lhs, const auto& rhs) {
                   return lhs.asset_id < rhs.asset_id;
               });
+    std::sort(program.composite_call_sites.begin(),
+              program.composite_call_sites.end(),
+              [](const auto& lhs, const auto& rhs) {
+                  return lhs.node_id < rhs.node_id;
+              });
+    hashing::HashBuilder program_digest;
+    program_digest.update("openocean.language.composite.v2");
+    program_digest.update(resolved.entry.package_digest);
+    for (const auto& compiled_callable : program.callables) {
+        program_digest.update(compiled_callable.asset_id);
+        program_digest.update(compiled_callable.asset_digest);
+    }
+    for (const auto& site : program.composite_call_sites) {
+        program_digest.update(site.node_id);
+        program_digest.update(site.package_digest);
+        program_digest.update(site.root_asset_id);
+        program_digest.update(site.dependency_lock_digest);
+        for (const auto& dependency : site.dependencies) {
+            program_digest.update(dependency.plugin_id);
+            program_digest.update(dependency.plugin_version);
+            program_digest.update(dependency.package_digest);
+            program_digest.update(dependency.interface_hash);
+        }
+    }
+    program.digest = program_digest.finalize().to_hex();
     return Result<compiler::LanguageProgram>::Ok(std::move(program));
+}
+
+Result<compiler::LanguageProgram> compile_composite_program(
+    const ResolvedCompositePackage& resolved,
+    types::TypeRegistry type_registry,
+    const compiler::CompileOptions& options) {
+    return compile_composite_program_impl(
+        resolved, type_registry, options, {}, 0U);
 }
 
 Result<compiler::CompiledCallable> compile_composite_callable(
@@ -1105,6 +1333,63 @@ Status patch_graph_node_for_command_runtime(
                                "graph has no node for installed command plugin",
                                "graph.nodes", "Add a matching node template before running.");
     }
+    return Status::Ok();
+}
+
+Status patch_plan_node_for_runtime(
+    compiler::PlanNode& node,
+    const PluginManifest& manifest,
+    const process::ProtocolWorkerRuntimeSpec& spec) {
+    if (manifest.find_node(spec.pool_key.manifest_node_id) == nullptr) {
+        return resolver_status(
+            ErrorCode::kPluginError,
+            "process runtime node is absent from the installed manifest",
+            "manifest.nodes",
+            "Rebuild the package so its process stub and manifest agree.");
+    }
+    if (node.plugin_id != spec.pool_key.plugin_id ||
+        node.plugin_version != spec.pool_key.plugin_version ||
+        node.manifest_node_id != spec.pool_key.manifest_node_id) {
+        return resolver_status(
+            ErrorCode::kPluginVersionMismatch,
+            "compiled process node does not match the exact installed package",
+            "language.callables[].nodes",
+            "Rebuild the composite package against its exact dependency lock.");
+    }
+    node.abi_version = spec.pool_key.abi_version;
+    node.contract_version = 1;
+    node.adapter_id = process::protocol_worker_effective_cache_identity(
+        spec.pool_key);
+    node.adapter_version = spec.pool_key.protocol_version;
+    if (node.input_mode.empty()) node.input_mode = "memory";
+    if (node.streaming_mode.empty()) node.streaming_mode = "none";
+    return Status::Ok();
+}
+
+Status patch_plan_node_for_command_runtime(
+    compiler::PlanNode& node,
+    const PluginManifest& manifest,
+    const ResolvedCommandRuntime& resolved) {
+    if (manifest.find_node(resolved.manifest_node_id) == nullptr) {
+        return resolver_status(
+            ErrorCode::kPluginError,
+            "command runtime node is absent from the installed manifest",
+            "manifest.nodes",
+            "Rebuild the package so its command stub and manifest agree.");
+    }
+    if (node.plugin_id != resolved.entry.plugin_id ||
+        node.plugin_version != resolved.entry.plugin_version ||
+        node.manifest_node_id != resolved.manifest_node_id) {
+        return resolver_status(
+            ErrorCode::kPluginVersionMismatch,
+            "compiled command node does not match the exact installed package",
+            "language.callables[].nodes",
+            "Rebuild the composite package against its exact dependency lock.");
+    }
+    node.abi_version = resolved.entry.abi_version;
+    node.contract_version = 1;
+    node.adapter_id = resolved.spec.cache_identity;
+    node.adapter_version = "openocean.command_runtime.v1";
     return Status::Ok();
 }
 

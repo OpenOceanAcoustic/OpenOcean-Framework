@@ -82,6 +82,7 @@ private:
 
 struct ProtocolWorkerRuntimeOptions {
     std::unordered_map<std::string, ProtocolWorkerRuntimeSpec> specs_by_node_id;
+    std::unordered_map<std::string, ProtocolWorkerRuntimeSpec> specs_by_executor_key;
     std::unordered_map<std::string, ProtocolWorkerRuntimeSpec> specs_by_manifest_node_id;
     std::unordered_map<std::string, ProtocolWorkerPayload> default_inputs_by_node_id;
     ProtocolWorkerPayload default_input_payload =

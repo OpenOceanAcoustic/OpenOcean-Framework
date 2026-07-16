@@ -341,6 +341,7 @@ TEST_CASE("openocean_app_host exposes composite package authoring commands",
                        {"plugin_id", "openocean.test.host.composite"}},
         nlohmann::json{{"command", "create_project"},
                        {"project_root", project_root.string()}, {"name", "composite"}},
+        nlohmann::json{{"command", "list_blueprint_node_templates"}},
     })}}.dump());
     REQUIRE(invoke_app_host({"scenario", prepare_scenario.string(),
                              "--workspace", workspace.string(),
@@ -354,6 +355,11 @@ TEST_CASE("openocean_app_host exposes composite package authoring commands",
     REQUIRE(prepared.at("commands").at(2).at("dependency_graph").at("nodes").size() == 1);
     const auto project_id = prepared.at("commands").at(3).at("project")
         .at("project_id").get<std::string>();
+    const auto& templates = prepared.at("commands").at(4).at("templates");
+    REQUIRE(std::any_of(templates.begin(), templates.end(), [](const auto& item) {
+        return item.value("plugin_id", "") == "openocean.test.host.composite" &&
+            item.value("package_execution_kind", "") == "blueprint_program";
+    }));
 
     const auto output_path = workspace / "exports/composites/derived.apkg";
     const auto author_scenario = temp.path / "composite_author.json";
@@ -374,6 +380,13 @@ TEST_CASE("openocean_app_host exposes composite package authoring commands",
         nlohmann::json{{"command", "validate_composite_package"},
                        {"package_path", output_path.string()},
                        {"profile", "static"}},
+        nlohmann::json{{"command", "build_composite_package"},
+                       {"project_id", project_id},
+                       {"project_root_asset_id", "33333333-3333-4333-8333-333333333333"},
+                       {"plugin_id", "openocean.test.host.composite.fresh"},
+                       {"plugin_version", "1.0.0"},
+                       {"display_name", "Fresh Host Composite"},
+                       {"output_path", "composites/fresh.apkg"}},
     })}}.dump());
     REQUIRE(invoke_app_host({"scenario", author_scenario.string(),
                              "--workspace", workspace.string(),
@@ -387,6 +400,8 @@ TEST_CASE("openocean_app_host exposes composite package authoring commands",
     REQUIRE(authored.at("commands").at(2).at("build").at("package_path") ==
             output_path.generic_string());
     REQUIRE(authored.at("commands").at(3).at("validation").at("ok").get<bool>());
+    REQUIRE(authored.at("commands").at(4).at("build").at("package_digest")
+                .get<std::string>().size() > 32U);
 }
 
 TEST_CASE("openocean_app_host scenario drives durable project asset transactions",

@@ -122,6 +122,7 @@ public:
 
 struct CommandRuntimeOptions {
     std::unordered_map<std::string, CommandSpec> specs_by_node_id;
+    std::unordered_map<std::string, CommandSpec> specs_by_executor_key;
     std::unordered_map<std::string, CommandSpec> specs_by_manifest_node_id;
     std::unordered_map<std::string, DataPayload> default_inputs_by_node_id;
     DataPayload default_input_payload = DataPayload{'{', '}'};

@@ -124,6 +124,25 @@ bool has_diagnostic_code(const std::vector<diagnostics::Diagnostic>& diagnostics
 
 }  // namespace
 
+TEST_CASE("NodeExecutorRegistry isolates identical manifest ids by plugin version",
+          "[runtime][executor_registry][plugin]") {
+    NodeExecutorRegistry registry;
+    compiler::PlanNode first;
+    first.plugin_id = "openocean.test.first";
+    first.plugin_version = "1.0.0";
+    first.manifest_node_id = "Shared.Node";
+    compiler::PlanNode second = first;
+    second.plugin_id = "openocean.test.second";
+
+    REQUIRE(registry.register_executor(
+        node_executor_key(first), [](const compiler::PlanNode&, RunContext&) {}));
+    REQUIRE(registry.register_executor(
+        node_executor_key(second), [](const compiler::PlanNode&, RunContext&) {}));
+    CHECK(registry.find_executor(first) != nullptr);
+    CHECK(registry.find_executor(second) != nullptr);
+    CHECK(node_executor_key(first) != node_executor_key(second));
+}
+
 TEST_CASE("DAGExecutor: 空计划执行成功", "[runtime]") {
     DAGExecutor executor;
     RunContext ctx("run-empty", "empty");

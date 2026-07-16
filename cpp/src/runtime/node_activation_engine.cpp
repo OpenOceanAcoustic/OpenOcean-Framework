@@ -338,7 +338,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
             return activation_error(node, "Blueprint language runtime is not configured");
         }
     } else if (node_executors_ != nullptr) {
-        executor = node_executors_->find_executor(node.manifest_node_id);
+        executor = node_executors_->find_executor(node);
     }
     if (activation_id.empty()) {
         return activation_error(node, "Activation id must not be empty");

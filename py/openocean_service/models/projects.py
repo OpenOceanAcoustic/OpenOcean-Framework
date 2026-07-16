@@ -107,8 +107,9 @@ class CompositeDerivationResponse(BaseModel):
 
 
 class BuildCompositeRequest(BaseModel):
-    source_plugin_id: str = Field(min_length=1)
+    source_plugin_id: str = ""
     source_plugin_version: str = ""
+    project_root_asset_id: str = ""
     plugin_id: str = Field(min_length=1)
     plugin_version: str = Field(min_length=1)
     display_name: str = Field(min_length=1)

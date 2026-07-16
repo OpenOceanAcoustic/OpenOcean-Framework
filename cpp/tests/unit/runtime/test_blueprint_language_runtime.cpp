@@ -190,6 +190,54 @@ TEST_CASE("composite callable preserves hybrid token control flow inside its cal
             runtime::RunContext::DataPayload{4, 5, 6});
 }
 
+TEST_CASE("compiled callable seeds fixed Blueprint payloads inside its isolated frame",
+          "[language][runtime][composite][payload]") {
+    compiler::CompiledCallable callable;
+    callable.asset_id = "fixed-payload-composite";
+    callable.asset_digest = "fixed-payload-digest";
+    callable.signature.kind = blueprint::CallableKind::kProcedure;
+    callable.signature.signature_id = "fixed-payload-composite";
+
+    compiler::PlanNode fixed;
+    fixed.node_id = "fixed";
+    fixed.manifest_node_id = "test.fixed.copy";
+    fixed.inputs = {pin("input")};
+    fixed.outputs = {pin("output")};
+    compiler::PlanNode ret;
+    ret.node_id = "return";
+    ret.manifest_node_id = "Builtin.Language";
+    ret.language.kind = blueprint::LanguageNodeKind::kReturn;
+    ret.inputs = {pin("result")};
+    callable.nodes = {fixed, ret};
+    callable.edges = {edge("fixed-result", "fixed", "output", "return", "result")};
+    callable.topological_order = {"fixed", "return"};
+    callable.node_payloads.emplace("fixed", nlohmann::json{{"value", 13}});
+
+    compiler::LanguageProgram program;
+    program.root_asset_id = callable.asset_id;
+    program.digest = "fixed-payload-program";
+    const auto callable_asset_id = callable.asset_id;
+    program.callables.push_back(std::move(callable));
+    runtime::NodeExecutorRegistry executors;
+    REQUIRE(executors.register_executor(
+        "test.fixed.copy", [](const compiler::PlanNode& node,
+                               runtime::RunContext& context) {
+            context.put_data(
+                node.node_id, "output", "bytes.v1", "bytes",
+                context.get_data(node.node_id, "input", "bytes.v1", "bytes"));
+        }));
+    runtime::LanguageStateStore state;
+    runtime::RunContext context("fixed-payload-run", "language");
+    runtime::BlueprintLanguageRuntime language(program, executors, nullptr, state);
+
+    const auto result = language.invoke(callable_asset_id, "root/fixed", {}, context);
+    INFO((result.is_error() ? result.status().message() : std::string{}));
+    REQUIRE(result.ok());
+    const std::string payload(result.value().outputs.at("result").begin(),
+                              result.value().outputs.at("result").end());
+    CHECK(nlohmann::json::parse(payload) == nlohmann::json{{"value", 13}});
+}
+
 TEST_CASE("language state transaction rolls back when callable execution fails",
           "[language][runtime][state][defensive]") {
     auto callable = identity_callable("stateful");

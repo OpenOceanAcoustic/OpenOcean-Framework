@@ -51,6 +51,7 @@ struct ResolvedCommandRuntime {
 };
 
 struct ResolvedCompositePackage {
+    std::filesystem::path plugin_store_root;
     PluginStoreEntry entry;
     ApkgPackage package;
     PluginPackageSpec package_spec;
@@ -112,6 +113,16 @@ struct ResolvedCompositePackage {
     const PluginManifest& manifest,
     const ResolvedCommandRuntime& resolved,
     const std::string& fallback_node_id = "sample_node");
+
+[[nodiscard]] Status patch_plan_node_for_runtime(
+    compiler::PlanNode& node,
+    const PluginManifest& manifest,
+    const process::ProtocolWorkerRuntimeSpec& spec);
+
+[[nodiscard]] Status patch_plan_node_for_command_runtime(
+    compiler::PlanNode& node,
+    const PluginManifest& manifest,
+    const ResolvedCommandRuntime& resolved);
 
 [[nodiscard]] compiler::CompileOptions relaxed_runtime_compile_options(
     std::string plan_id_prefix = "runtime");

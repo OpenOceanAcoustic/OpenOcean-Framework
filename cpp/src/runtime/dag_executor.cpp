@@ -509,6 +509,21 @@ public:
                 snapshot.attributes[prefix + "root_asset_id"] = site.root_asset_id;
                 snapshot.attributes[prefix + "dependency_lock_digest"] =
                     site.dependency_lock_digest;
+                snapshot.attributes[prefix + "dependency.count"] =
+                    std::to_string(site.dependencies.size());
+                for (std::size_t index = 0; index < site.dependencies.size(); ++index) {
+                    const auto dependency_prefix = prefix + "dependency." +
+                                                   std::to_string(index) + ".";
+                    const auto& dependency = site.dependencies[index];
+                    snapshot.attributes[dependency_prefix + "plugin_id"] =
+                        dependency.plugin_id;
+                    snapshot.attributes[dependency_prefix + "plugin_version"] =
+                        dependency.plugin_version;
+                    snapshot.attributes[dependency_prefix + "package_digest"] =
+                        dependency.package_digest;
+                    snapshot.attributes[dependency_prefix + "interface_hash"] =
+                        dependency.interface_hash;
+                }
                 snapshot.attributes[prefix + "max_call_depth"] =
                     std::to_string(site.max_call_depth);
             }
@@ -1751,6 +1766,14 @@ Status materialize_plan_node_inputs(
         AdapterMaterializationMode::kExecuteAdapters);
 }
 
+std::string node_executor_key(const compiler::PlanNode& node) {
+    if (node.plugin_id.empty() || node.plugin_version.empty()) {
+        return node.manifest_node_id;
+    }
+    return node.plugin_id + "@" + node.plugin_version + "::" +
+           node.manifest_node_id;
+}
+
 bool NodeExecutorRegistry::register_executor(std::string manifest_node_id, NodeExecutor executor) {
     if (manifest_node_id.empty() || !executor) return false;
     auto inserted = executors_.emplace(std::move(manifest_node_id), std::move(executor));
@@ -1761,6 +1784,17 @@ const NodeExecutor* NodeExecutorRegistry::find_executor(std::string_view manifes
     const auto it = executors_.find(std::string(manifest_node_id));
     if (it == executors_.end()) return nullptr;
     return &it->second;
+}
+
+const NodeExecutor* NodeExecutorRegistry::find_executor(
+    const compiler::PlanNode& node) const noexcept {
+    const auto qualified = node_executor_key(node);
+    if (qualified != node.manifest_node_id) {
+        if (const auto* executor = find_executor(qualified); executor != nullptr) {
+            return executor;
+        }
+    }
+    return find_executor(node.manifest_node_id);
 }
 
 void NodeExecutorRegistry::clear() noexcept {
@@ -2410,7 +2444,7 @@ ExecutionResult DAGExecutor::execute(
             node->language.kind == blueprint::LanguageNodeKind::kInterfaceCall;
         const NodeExecutor* node_executor = nullptr;
         if (!language_call_node && node_executor_registry_ != nullptr) {
-            node_executor = node_executor_registry_->find_executor(node->manifest_node_id);
+            node_executor = node_executor_registry_->find_executor(*node);
         }
         if (language_call_node && blueprint_language_runtime_ == nullptr) {
             failed.fetch_add(1, std::memory_order_relaxed);

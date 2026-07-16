@@ -151,6 +151,18 @@ void install_mock_process_package(app::OpenOceanEngine& engine,
 
     auto package = plugin::build_core_chain_process_worker_package(worker.string());
     REQUIRE(package.ok());
+    plugin::PluginPackageSpec package_spec;
+    package_spec.plugin = package;
+    package_spec.nodes.push_back(plugin::PackageNodeContract{
+        std::string(plugin::kCoreChainNodeId),
+        plugin::PluginNodeRole::kAlgorithm,
+        std::nullopt,
+        plugin::PluginNodeActivationMode::kExecAction});
+    package_spec.execution.kind = plugin::PackageExecutionKind::kNativeWorker;
+    package_spec.execution.entrypoint = worker.filename().string();
+    package_spec.execution.source_executable = worker;
+    package.package_spec_json =
+        plugin::plugin_package_spec_to_json(package_spec).dump(2);
     auto built = plugin::build_apkg_package(package, apkg_path);
     REQUIRE(built.ok());
     auto installed = engine.install_plugin(apkg_path);
@@ -266,6 +278,7 @@ TEST_CASE("OpenOceanEngine runs an installed composite Blueprint package through
             return item.plugin_id == "openocean.test.composite.identity";
         });
     REQUIRE(templ != templates.value().end());
+    REQUIRE(templ->package_execution_kind == "blueprint_program");
     app::CreateNodeFromTemplateRequest create;
     create.session_id = "composite.engine";
     create.template_id = templ->node_template_id;
@@ -365,6 +378,58 @@ TEST_CASE("OpenOceanEngine compiles composite calls from project-bound Blueprint
     auto result = engine.run_blocking("composite.project", run);
     REQUIRE(result.ok());
     REQUIRE(result.value().ok());
+
+    app::BuildCompositeRequest publish;
+    publish.project_id = project_summary.project_id;
+    publish.project_root_asset_id = asset.asset_id;
+    publish.plugin_id = "openocean.test.project.pipeline";
+    publish.plugin_version = "1.0.0";
+    publish.display_name = "Project Pipeline";
+    publish.output_path = "composites/project-pipeline.apkg";
+    auto published = engine.build_composite_package(publish);
+    INFO((published.is_error() ? published.status().message() : std::string{}));
+    REQUIRE(published.ok());
+    REQUIRE(published.value().validation.ok());
+    auto published_package = plugin::inspect_apkg_package(published.value().package_path);
+    REQUIRE(published_package.ok());
+    const auto package_spec_file = std::find_if(
+        published_package.value().files.begin(), published_package.value().files.end(),
+        [](const auto& file) { return file.relative_path == "package-spec.json"; });
+    REQUIRE(package_spec_file != published_package.value().files.end());
+    auto package_spec = plugin::plugin_package_spec_from_json(package_spec_file->content);
+    REQUIRE(package_spec.ok());
+    REQUIRE(package_spec.value().execution.composite.has_value());
+    REQUIRE(package_spec.value().execution.composite->root_asset_id == asset.asset_id.value());
+    REQUIRE(package_spec.value().execution.composite->dependencies.size() == 1);
+    CHECK(package_spec.value().execution.composite->dependencies.front().plugin_id ==
+          "openocean.test.composite.identity");
+
+    REQUIRE(engine.install_plugin(published.value().package_path).ok());
+    REQUIRE(engine.create_session("composite.republished").ok());
+    templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto published_template = std::find_if(
+        templates.value().begin(), templates.value().end(),
+        [&](const auto& item) { return item.plugin_id == publish.plugin_id; });
+    REQUIRE(published_template != templates.value().end());
+    app::CreateNodeFromTemplateRequest create_published;
+    create_published.session_id = "composite.republished";
+    create_published.template_id = published_template->node_template_id;
+    REQUIRE(engine.create_node_from_template(create_published).ok());
+    auto republished_validation = engine.validate_graph(create_published.session_id);
+    INFO((republished_validation.diagnostics.empty() ? std::string{} :
+          republished_validation.diagnostics.front().message));
+    REQUIRE(republished_validation.ok());
+    app::RunOptions republished_run;
+    republished_run.run_id = "composite-republished-run";
+    republished_run.snapshot_path = temp.path / "composite-republished.snapshot.json";
+    auto republished_result = engine.run_blocking(
+        create_published.session_id, republished_run);
+    INFO((republished_result.is_error() ? republished_result.status().message() :
+          (republished_result.value().diagnostics.empty() ? std::string{} :
+           republished_result.value().diagnostics.front().message)));
+    REQUIRE(republished_result.ok());
+    REQUIRE(republished_result.value().ok());
 }
 
 TEST_CASE("OpenOceanEngine derives inspects and rebuilds immutable composite packages",
@@ -424,6 +489,99 @@ TEST_CASE("OpenOceanEngine derives inspects and rebuilds immutable composite pac
     build.plugin_version = "1.2.0";
     build.output_path = temp.path / "outside.apkg";
     REQUIRE(engine.build_composite_package(build).is_error());
+}
+
+TEST_CASE("published composite executes its locked process plugin inside a CallFrame",
+          "[unit][app][project][plugin][composite][process]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    install_mock_process_package(engine, temp.path / "core-chain.apkg");
+    auto graph = plugin::load_installed_sample_graph(
+        temp.path / "plugin_store", "openocean.example.core_chain");
+    auto payload = plugin::load_installed_sample_payload(
+        temp.path / "plugin_store", "openocean.example.core_chain");
+    REQUIRE(graph.ok());
+    REQUIRE(payload.ok());
+    auto document = blueprint::BlueprintDocument::from_graph(
+        std::move(graph).value());
+    REQUIRE(document.ok());
+    document.value().node_payloads["sample_node"] = nlohmann::json::parse(
+        std::string(payload.value().begin(), payload.value().end()));
+    REQUIRE(document.value().refresh_content_digest().ok());
+
+    const auto project_summary = engine.create_project(
+        temp.path / "process-project", "process-project").value();
+    project::BlueprintAsset asset;
+    asset.asset_id = project::AssetId::parse(
+        "67676767-6767-4676-8676-676767676767").value();
+    asset.asset_type = "workflow_blueprint";
+    asset.display_name = "Process Composite Workflow";
+    asset.document = std::move(document).value();
+    REQUIRE(engine.create_blueprint_asset(
+        project_summary.project_id, asset,
+        "Assets/Blueprints/process.oobp.json", "test", 0).ok());
+
+    app::BuildCompositeRequest publish;
+    publish.project_id = project_summary.project_id;
+    publish.project_root_asset_id = asset.asset_id;
+    publish.plugin_id = "openocean.test.process.pipeline";
+    publish.plugin_version = "1.0.0";
+    publish.display_name = "Process Pipeline";
+    publish.output_path = "composites/process-pipeline.apkg";
+    auto published = engine.build_composite_package(publish);
+    INFO((published.is_error() ? published.status().message() : std::string{}));
+    REQUIRE(published.ok());
+    REQUIRE(published.value().validation.ok());
+    REQUIRE(engine.install_plugin(published.value().package_path).ok());
+
+    REQUIRE(engine.create_session("process.composite").ok());
+    auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto composite_template = std::find_if(
+        templates.value().begin(), templates.value().end(), [&](const auto& item) {
+            return item.plugin_id == publish.plugin_id;
+        });
+    REQUIRE(composite_template != templates.value().end());
+    app::CreateNodeFromTemplateRequest create;
+    create.session_id = "process.composite";
+    create.template_id = composite_template->node_template_id;
+    const auto created_node = engine.create_node_from_template(create);
+    REQUIRE(created_node.ok());
+    const auto validation = engine.validate_graph(create.session_id);
+    REQUIRE(validation.ok());
+    REQUIRE(validation.plan.has_value());
+    REQUIRE(validation.plan->language.composite_call_sites.size() == 1U);
+    const auto& dependency_facts =
+        validation.plan->language.composite_call_sites.front().dependencies;
+    REQUIRE(dependency_facts.size() == 1U);
+    CHECK(dependency_facts.front().plugin_id == plugin::kCoreChainPluginId);
+    CHECK(dependency_facts.front().plugin_version == plugin::kCoreChainPluginVersion);
+    CHECK(compiler::ExecutionPlan::from_json(validation.plan->to_json()) ==
+          *validation.plan);
+
+    app::RunOptions run;
+    run.run_id = "process-composite-run";
+    run.snapshot_path = temp.path / "process-composite.snapshot.json";
+    auto result = engine.run_blocking(create.session_id, run);
+    INFO((result.is_error() ? result.status().message() :
+          (result.value().diagnostics.empty() ? std::string{} :
+           result.value().diagnostics.front().message)));
+    REQUIRE(result.ok());
+    REQUIRE(result.value().ok());
+
+    provenance::ProvenanceWriter writer;
+    auto snapshot = writer.read_json(run.snapshot_path);
+    REQUIRE(snapshot.ok());
+    const auto& attributes = snapshot.value().attributes;
+    const auto prefix = std::string("language.composite.") +
+                        created_node.value().created_node_id + ".";
+    REQUIRE(attributes.at(prefix + "dependency.count") == "1");
+    REQUIRE(attributes.at(prefix + "dependency.0.plugin_id") ==
+            plugin::kCoreChainPluginId);
+    REQUIRE(attributes.at(prefix + "dependency.0.plugin_version") ==
+            plugin::kCoreChainPluginVersion);
+    REQUIRE(attributes.at(prefix + "dependency.0.package_digest").size() > 32U);
+    REQUIRE(attributes.at(prefix + "dependency.0.interface_hash").size() > 32U);
 }
 
 TEST_CASE("OpenOceanEngine manages sessions and graph patches",
@@ -1333,6 +1491,45 @@ TEST_CASE("OpenOceanEngine mutates plugin nodes through high level socket contra
     REQUIRE(connected.ok());
     REQUIRE(engine.remove_blueprint_connection(
                 "socket-plugin", connected.value().created_edge_id).ok());
+}
+
+TEST_CASE("OpenOceanEngine compatible field linking ignores exec sockets",
+          "[unit][app][socket][plugin][control]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    install_mock_process_package(engine, temp.path / "compatible-fields.apkg");
+    REQUIRE(engine.create_session("compatible-fields").ok());
+
+    const auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto process_template = std::find_if(
+        templates.value().begin(), templates.value().end(), [](const auto& item) {
+            return item.plugin_id == plugin::kCoreChainPluginId;
+        });
+    REQUIRE(process_template != templates.value().end());
+
+    app::CreateNodeFromTemplateRequest create;
+    create.session_id = "compatible-fields";
+    create.template_id = process_template->node_template_id;
+    const auto source = engine.create_node_from_template(create);
+    const auto target = engine.create_node_from_template(create);
+    REQUIRE(source.ok());
+    REQUIRE(target.ok());
+
+    app::ConnectCompatibleFieldsRequest connect;
+    connect.session_id = "compatible-fields";
+    connect.source_node_id = source.value().created_node_id;
+    connect.target_node_id = target.value().created_node_id;
+    const auto result = engine.connect_compatible_fields(connect);
+
+    INFO((result.ok() ? "ok" : result.status().message()));
+    REQUIRE(result.ok());
+    CHECK(result.value().affected_binding_count == 1U);
+    const auto graph = nlohmann::json::parse(result.value().graph_json);
+    REQUIRE(graph["edges"].size() == 1U);
+    CHECK(graph["edges"][0]["kind"] == "data");
+    REQUIRE(graph["edges"][0]["field_bindings"].size() == 1U);
+    CHECK(graph["edges"][0]["field_bindings"][0]["target_field"] == "mode");
 }
 
 TEST_CASE("OpenOceanEngine classifies and recommends adapters from canonical package facts",

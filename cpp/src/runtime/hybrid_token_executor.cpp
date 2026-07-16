@@ -140,6 +140,21 @@ public:
                 snapshot.attributes[prefix + "root_asset_id"] = site.root_asset_id;
                 snapshot.attributes[prefix + "dependency_lock_digest"] =
                     site.dependency_lock_digest;
+                snapshot.attributes[prefix + "dependency.count"] =
+                    std::to_string(site.dependencies.size());
+                for (std::size_t index = 0; index < site.dependencies.size(); ++index) {
+                    const auto dependency_prefix = prefix + "dependency." +
+                                                   std::to_string(index) + ".";
+                    const auto& dependency = site.dependencies[index];
+                    snapshot.attributes[dependency_prefix + "plugin_id"] =
+                        dependency.plugin_id;
+                    snapshot.attributes[dependency_prefix + "plugin_version"] =
+                        dependency.plugin_version;
+                    snapshot.attributes[dependency_prefix + "package_digest"] =
+                        dependency.package_digest;
+                    snapshot.attributes[dependency_prefix + "interface_hash"] =
+                        dependency.interface_hash;
+                }
                 snapshot.attributes[prefix + "max_call_depth"] =
                     std::to_string(site.max_call_depth);
             }

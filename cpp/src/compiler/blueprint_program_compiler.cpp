@@ -259,6 +259,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
         callable.state_cells = callable_asset.language.state_cells;
         callable.execution_model = compiled.plan->execution_model;
         callable.control_flow = compiled.plan->control_flow;
+        callable.node_payloads = callable_asset.document.node_payloads;
         plan.language.callables.push_back(std::move(callable));
     }
     for (const auto& binding : root.language.interface_bindings) {

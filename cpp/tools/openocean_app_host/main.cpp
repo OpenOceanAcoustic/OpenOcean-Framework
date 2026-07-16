@@ -720,6 +720,7 @@ bool parse_interactive_args(int argc,
         {"plugin_id", templ.plugin_id},
         {"plugin_version", templ.plugin_version},
         {"abi_version", templ.abi_version},
+        {"package_execution_kind", templ.package_execution_kind},
         {"category", templ.category},
         {"node_role", templ.node_role},
         {"activation_mode", templ.activation_mode},
@@ -1246,6 +1247,13 @@ parse_blueprint_transaction(const Json& command) {
         request.project_id = command.value("project_id", std::string{});
         request.source_plugin_id = command.value("source_plugin_id", std::string{});
         request.source_plugin_version = command.value("source_plugin_version", std::string{});
+        const auto project_root_asset_id =
+            command.value("project_root_asset_id", std::string{});
+        if (!project_root_asset_id.empty()) {
+            auto parsed = openocean::project::AssetId::parse(project_root_asset_id);
+            if (parsed.is_error()) return command_failure(name, parsed.status());
+            request.project_root_asset_id = std::move(parsed).value();
+        }
         request.plugin_id = command.value("plugin_id", std::string{});
         request.plugin_version = command.value("plugin_version", std::string{});
         request.display_name = command.value("display_name", std::string{});
@@ -1257,8 +1265,9 @@ parse_blueprint_transaction(const Json& command) {
         if (request.project_id.empty()) {
             return command_failure(name, command_field_missing(name, "project_id"));
         }
-        if (request.source_plugin_id.empty()) {
-            return command_failure(name, command_field_missing(name, "source_plugin_id"));
+        if (request.source_plugin_id.empty() && request.project_root_asset_id.empty()) {
+            return command_failure(name, command_field_missing(
+                name, "source_plugin_id or project_root_asset_id"));
         }
         if (request.plugin_id.empty() || request.plugin_version.empty() ||
             request.display_name.empty() || request.output_path.empty()) {

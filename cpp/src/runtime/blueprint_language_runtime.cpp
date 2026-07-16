@@ -526,6 +526,41 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         loop.node_id = frame_id + "::" + loop.node_id;
     }
 
+    for (const auto& [node_id, payload] : callable->node_payloads) {
+        const auto local_node_id = frame_id + "::" + node_id;
+        const auto node = std::find_if(
+            local.nodes.begin(), local.nodes.end(), [&](const auto& item) {
+                return item.node_id == local_node_id;
+            });
+        if (node == local.nodes.end()) {
+            return Result<LanguageInvocationResult>::Error(language_error(
+                ErrorCode::kCacheCorrupt,
+                "compiled callable payload references a missing node"));
+        }
+        std::string text;
+        try {
+            text = payload.dump();
+        } catch (const nlohmann::json::exception&) {
+            return Result<LanguageInvocationResult>::Error(language_error(
+                ErrorCode::kJsonSyntax,
+                "compiled callable fixed payload cannot be serialized"));
+        }
+        const RunContext::DataPayload bytes(text.begin(), text.end());
+        std::size_t seeded = 0;
+        for (const auto& pin : node->inputs) {
+            if (pin.kind != blueprint::PinKind::kData) continue;
+            context.put_data(node->node_id, pin.pin_id, pin.schema_id, pin.type_id,
+                             bytes);
+            ++seeded;
+        }
+        if (seeded != 0U) {
+            context.merge_node_provenance_attributes(node->node_id, {
+                {"blueprint.fixed_input.seeded", "true"},
+                {"blueprint.fixed_input.pin_count", std::to_string(seeded)},
+            });
+        }
+    }
+
     LanguageInvocationResult output;
     output.frame_id = frame_id;
     if (callable->execution_model == blueprint::GraphExecutionModel::kHybridToken) {
@@ -709,7 +744,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 }
                 continue;
             }
-            const auto* executor = executors_.find_executor(node.manifest_node_id);
+            const auto* executor = executors_.find_executor(node);
             if (executor == nullptr) return Result<LanguageInvocationResult>::Error(
                 language_error(ErrorCode::kCapabilityMissing, "callable node executor is missing"));
             (*executor)(node, context);
