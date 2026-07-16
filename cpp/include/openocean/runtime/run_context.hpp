@@ -144,6 +144,7 @@ public:
     [[nodiscard]] Status record_trace_event(trace::TraceEvent event) const noexcept;
 
     void set_trace_recorder(std::shared_ptr<trace::TraceRecorder> recorder) noexcept;
+    [[nodiscard]] std::shared_ptr<trace::TraceRecorder> shared_trace_recorder() const noexcept;
     [[nodiscard]] bool trace_enabled() const noexcept;
     [[nodiscard]] Status finalize_trace() noexcept;
     [[nodiscard]] std::optional<trace::TraceSummary> trace_summary() const;

@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BlueprintNodeTemplate, PluginEntry } from '../../api/client';
@@ -58,8 +59,10 @@ const flowTemplate: BlueprintNodeTemplate = {
 };
 
 describe('ScratchNodeLibrary', () => {
-  it('renders package and node names supplied by APKG templates for every declared role', () => {
+  it('renders package facts and exposes an explicit Blueprint refresh action', async () => {
+    const user = userEvent.setup();
     const noop = vi.fn();
+    const onReload = vi.fn();
     render(<ScratchNodeLibrary
       apkgPath=""
       sessionId="scratch"
@@ -79,6 +82,7 @@ describe('ScratchNodeLibrary', () => {
       onTemplateAdd={noop}
       onValidate={noop}
       onRunAll={noop}
+      onReload={onReload}
       onExecutionModelChange={noop}
     />);
 
@@ -88,5 +92,7 @@ describe('ScratchNodeLibrary', () => {
     expect(screen.queryByText('Entry')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '流程' })).toBeInTheDocument();
     expect(screen.getByText('入口')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '刷新蓝图' }));
+    expect(onReload).toHaveBeenCalledTimes(1);
   });
 });

@@ -18,6 +18,7 @@ export function ScratchNodeLibrary({
   onInstall,
   onCreateSession,
   onLoadSample,
+  onReload,
   onTemplateAdd,
   onValidate,
   onRunAll,
@@ -38,6 +39,7 @@ export function ScratchNodeLibrary({
   onInstall: () => void;
   onCreateSession: () => void;
   onLoadSample: () => void;
+  onReload: () => void;
   onTemplateAdd: (templateId: string) => void;
   onValidate: () => void;
   onRunAll: () => void;
@@ -84,6 +86,7 @@ export function ScratchNodeLibrary({
           <button type="button" onClick={onInstall} disabled={busy}>安装</button>
           <button type="button" onClick={onCreateSession} disabled={busy}>创建会话</button>
           <button type="button" onClick={onLoadSample} disabled={busy}>加载示例</button>
+          <button type="button" onClick={onReload} disabled={busy}>刷新蓝图</button>
           <button type="button" onClick={onValidate} disabled={busy}>校验</button>
         </div>
         <button className="primary-wide" type="button" onClick={onRunAll} disabled={busy}>安装并运行选中插件</button>

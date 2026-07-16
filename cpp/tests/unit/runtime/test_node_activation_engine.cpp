@@ -4,12 +4,15 @@
 #include "openocean/runtime/execution_context.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/debug/debug_controller.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <stdexcept>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <string>
 #include <thread>
 
@@ -76,6 +79,27 @@ ExecutionPlan plan_with_action() {
     return plan;
 }
 
+ExecutionPlan plan_with_mapped_action() {
+    auto plan = plan_with_action();
+    plan.nodes[0].outputs[0].schema_id = "vendor.source.v1";
+    plan.nodes[0].outputs[0].type_id = "vendor.source";
+    plan.nodes[1].inputs[0].schema_id = "vendor.target.v1";
+    plan.nodes[1].inputs[0].type_id = "vendor.target";
+
+    auto& edge = plan.edges[0];
+    edge.schema_id = "vendor.target.v1";
+    edge.from_type_id = "vendor.source";
+    edge.to_type_id = "vendor.target";
+    edge.connection.resolution = PlanConnectionResolution::kDeclarativeMapping;
+    edge.connection.upstream_schema_id = "vendor.source.v1";
+    edge.connection.downstream_schema_id = "vendor.target.v1";
+    contracts::FieldBinding binding;
+    binding.target_field = "selected";
+    binding.source = contracts::BindingSource::upstream_field("source", "value");
+    edge.connection.field_bindings = {std::move(binding)};
+    return plan;
+}
+
 }  // namespace
 
 TEST_CASE("NodeActivationEngine commits declared outputs into the activation scope",
@@ -122,6 +146,77 @@ TEST_CASE("NodeActivationEngine rolls back legacy executor output on failure",
     REQUIRE_FALSE(status.ok());
     REQUIRE_FALSE(run.has_data(context.value(), "action", "out",
                                "test.schema.v1", "json"));
+}
+
+TEST_CASE("NodeActivationEngine materializes mapped inputs across distinct schemas",
+          "[runtime][activation][mapping]") {
+    auto plan = plan_with_mapped_action();
+    const auto context = ContextAddress::root().child(ContextSegmentKind::kBranch, "then");
+    REQUIRE(context.ok());
+
+    RunContext run("activation-mapping", "workflow");
+    const auto source_json = nlohmann::json{{"value", 7}}.dump();
+    run.put_data(context.value(), "source", "out", "vendor.source.v1", "vendor.source",
+                 payload(source_json));
+
+    bool saw_mapped_value = false;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("Action", [&](const PlanNode& node, RunContext& child) {
+        const auto input = child.get_data(
+            node.node_id, "in", "vendor.target.v1", "vendor.target");
+        const auto decoded = nlohmann::json::parse(text(input));
+        saw_mapped_value = decoded.at("selected") == 7;
+        child.put_data(node.node_id, "out", "test.schema.v1", "json", payload("ok"));
+    }));
+
+    NodeActivationEngine engine(&registry, nullptr);
+    const auto status = engine.execute(
+        plan, plan.nodes[1], run, context.value(), "activation-mapping-1");
+    REQUIRE(status.ok());
+    REQUIRE(saw_mapped_value);
+}
+
+TEST_CASE("NodeActivationEngine preserves child executor trace events",
+          "[runtime][activation][trace]") {
+    auto plan = plan_with_action();
+    const auto context = ContextAddress::root().child(ContextSegmentKind::kBranch, "trace");
+    REQUIRE(context.ok());
+
+    const auto trace_path = std::filesystem::temp_directory_path() /
+        ("openocean-hybrid-activation-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".ootrace");
+    trace::TraceSessionConfig trace_config;
+    trace_config.output_path = trace_path;
+
+    RunContext run("activation-trace", "workflow");
+    run.set_trace_recorder(std::make_shared<trace::TraceRecorder>(trace_config));
+    run.put_data(context.value(), "source", "out", "test.schema.v1", "json",
+                 payload("input"));
+
+    bool trace_recorded = false;
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("Action", [&](const PlanNode& node, RunContext& child) {
+        trace::TraceEvent event;
+        event.channel = trace::TraceChannel::kProcess;
+        event.importance = trace::TraceImportance::kAuditCritical;
+        event.name = "process.worker.requested";
+        event.node_id = node.node_id;
+        trace_recorded = child.record_trace_event(std::move(event)).ok();
+        child.put_data(node.node_id, "out", "test.schema.v1", "json", payload("output"));
+    }));
+
+    NodeActivationEngine engine(&registry, nullptr);
+    REQUIRE(engine.execute(
+        plan, plan.nodes[1], run, context.value(), "activation-trace-1").ok());
+    REQUIRE(trace_recorded);
+    REQUIRE(run.finalize_trace().ok());
+    const auto artifact = trace::read_trace_artifact(trace_path);
+    REQUIRE(artifact.ok());
+    REQUIRE(artifact.value().events.size() == 1);
+    CHECK(artifact.value().events[0].channel == trace::TraceChannel::kProcess);
+    CHECK(artifact.value().events[0].name == "process.worker.requested");
+    CHECK(artifact.value().events[0].node_id == "action");
+    std::filesystem::remove(trace_path);
 }
 
 TEST_CASE("NodeActivationEngine reports hybrid node boundaries to the debugger",

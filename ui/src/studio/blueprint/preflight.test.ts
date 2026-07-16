@@ -2,6 +2,7 @@ import type { Edge, Node } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 
 import type { PluginNodeData } from '../../components/PluginNode';
+import type { FlowNodeData } from '../../components/FlowNode';
 import { preflightBlueprint } from './preflight';
 
 function pluginNode(payload: Record<string, unknown> = {}): Node {
@@ -79,4 +80,57 @@ describe('blueprint preflight', () => {
       'duplicate_target_connection', 'unknown_source_node',
     ]));
   });
+
+  it('recognizes flow exec sockets and validates fixed Branch inputs', () => {
+    const entry = flowNode('entry', 'entry', [flowSocket('out', 'output', 'exec')], {});
+    const branch = flowNode('branch', 'if', [
+      flowSocket('in', 'input', 'exec'),
+      flowSocket('condition', 'input', 'bool', 'value', true),
+      flowSocket('then', 'output', 'exec'),
+      flowSocket('else', 'output', 'exec'),
+    ], { value: false });
+    const thenReturn = flowNode('then-return', 'return', [flowSocket('in', 'input', 'exec')], {});
+    const elseReturn = flowNode('else-return', 'return', [flowSocket('in', 'input', 'exec')], {});
+    const edges: Edge[] = [
+      { id: 'entry-branch', source: 'entry', sourceHandle: 'out', target: 'branch', targetHandle: 'in' },
+      { id: 'then', source: 'branch', sourceHandle: 'then', target: 'then-return', targetHandle: 'in' },
+      { id: 'else', source: 'branch', sourceHandle: 'else', target: 'else-return', targetHandle: 'in' },
+    ];
+    expect(preflightBlueprint([entry, branch, thenReturn, elseReturn], edges)).toEqual([]);
+
+    const missing = flowNode('branch', 'if', [
+      flowSocket('condition', 'input', 'bool', 'value', true),
+    ], {});
+    expect(preflightBlueprint([missing], [])).toEqual([
+      expect.objectContaining({ code: 'required_input_missing', nodeId: 'branch', pinId: 'condition', fieldPath: 'value' }),
+    ]);
+  });
 });
+
+function flowNode(
+  id: string,
+  flowNodeKind: string,
+  sockets: FlowNodeData['sockets'],
+  payload: Record<string, unknown>,
+): Node {
+  const data: FlowNodeData = { label: id, nodeId: id, flowNodeKind, sockets, payload };
+  return { id, type: 'flowNode', position: { x: 0, y: 0 }, data: data as unknown as Record<string, unknown> };
+}
+
+function flowSocket(
+  pinId: string,
+  direction: 'input' | 'output',
+  valueType: string,
+  fieldPath = 'exec',
+  required = direction === 'input',
+): FlowNodeData['sockets'][number] {
+  return {
+    socket_id: `${pinId}::${fieldPath}`, node_template_id: 'flow', pin_id: pinId,
+    field_path: fieldPath, direction, socket_kind: valueType === 'exec' ? 'exec' : 'data',
+    schema_id: valueType === 'exec' ? '' : `openocean.flow.${valueType}.v1`,
+    type_id: valueType, value_type: valueType, unit: '', shape: [], semantic_tags: [],
+    required, widget: valueType === 'bool' ? 'checkbox' : 'none', enum_values: [],
+    default_value: '', connectable: true, group: 'Flow', importance: 'primary',
+    display_name: pinId, description: '',
+  };
+}

@@ -174,6 +174,11 @@ void RunContext::set_trace_recorder(std::shared_ptr<trace::TraceRecorder> record
     last_trace_status_ = Status::Ok();
 }
 
+std::shared_ptr<trace::TraceRecorder> RunContext::shared_trace_recorder() const noexcept {
+    std::lock_guard<std::mutex> lock(event_mutex_);
+    return trace_recorder_;
+}
+
 bool RunContext::trace_enabled() const noexcept {
     std::lock_guard<std::mutex> lock(event_mutex_);
     return trace_recorder_ && trace_recorder_->enabled();

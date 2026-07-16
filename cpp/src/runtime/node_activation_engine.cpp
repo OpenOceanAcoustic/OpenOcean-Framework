@@ -256,8 +256,11 @@ void copy_activation_inputs(const compiler::ExecutionPlan& plan,
         if (edge.kind != blueprint::EdgeKind::kData || edge.to_node_id != node.node_id) {
             continue;
         }
+        const auto& upstream_schema = edge.connection.upstream_schema_id.empty()
+            ? edge.schema_id
+            : edge.connection.upstream_schema_id;
         copy_if_present(parent, address, child, edge.from_node_id, edge.from_pin_id,
-                        edge.schema_id, edge.from_type_id);
+                        upstream_schema, edge.from_type_id);
     }
 }
 
@@ -353,6 +356,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
     child.set_thread_pool(run_context.thread_pool());
     child.set_resource_manager(&run_context.resource_manager());
     child.set_cache_store(run_context.cache_store());
+    child.set_trace_recorder(run_context.shared_trace_recorder());
     child.set_debug_controller(run_context.debug_controller());
     child.set_event_sink([&run_context](const ExecutionEvent& event) {
         run_context.emit_event(event);
@@ -541,6 +545,7 @@ Status NodeActivationEngine::materialize_inputs(const compiler::ExecutionPlan& p
     child.set_thread_pool(run_context.thread_pool());
     child.set_resource_manager(&run_context.resource_manager());
     child.set_cache_store(run_context.cache_store());
+    child.set_trace_recorder(run_context.shared_trace_recorder());
     child.set_debug_controller(run_context.debug_controller());
     child.set_event_sink([&run_context](const ExecutionEvent& event) {
         run_context.emit_event(event);
