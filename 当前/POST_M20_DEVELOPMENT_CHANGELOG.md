@@ -1,5 +1,12 @@
 # Post-M20 Development Changelog
 
+## 2026-07-16 - PBE-05 Composite Blueprint APKG v1
+
+- 建立 Workflow/Function Blueprint 到可安装 `.apkg` 的正式生产路径。
+- 采用 CallFrame 执行、精确依赖锁、引用优先且可选递归内嵌的包模型。
+- 已安装包不可原地修改；Studio 编辑时自动派生项目工作副本。
+- 状态：Implementing。设计已拍定，PackageSpec v2 与递归安装实现中。
+
 ## 2026-07-15 - PBE-1 Hybrid Control Context
 
 - 保留现有 Dataflow DAG，新增显式 `hybrid_token` 控制平面。
