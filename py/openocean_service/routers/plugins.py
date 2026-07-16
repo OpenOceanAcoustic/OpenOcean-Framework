@@ -10,6 +10,10 @@ from openocean_service.models.plugins import (
     BuildPluginRequest,
     BuildPluginResponse,
     PluginInspectResponse,
+    CompositeDependencyGraphResponse,
+    CompositeInspectionResponse,
+    CompositeValidationResponse,
+    ValidateCompositeRequest,
     PluginInstallResponse,
     PluginRemovalResponse,
     PluginListResponse,
@@ -129,3 +133,46 @@ def inspect_plugin(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.inspect_plugin(plugin_id, plugin_version)
+
+
+@router.get(
+    "/{plugin_id}/{plugin_version}/composite",
+    response_model=CompositeInspectionResponse,
+    summary="Inspect an installed immutable composite Blueprint package",
+)
+def inspect_composite_package(
+    plugin_id: str,
+    plugin_version: str,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.project_command({"command": "inspect_composite_package",
+                                    "plugin_id": plugin_id,
+                                    "plugin_version": plugin_version})
+
+
+@router.get(
+    "/{plugin_id}/{plugin_version}/composite/dependencies",
+    response_model=CompositeDependencyGraphResponse,
+    summary="Resolve an installed composite package dependency lock",
+)
+def composite_dependency_graph(
+    plugin_id: str,
+    plugin_version: str,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.project_command({"command": "resolve_package_dependency_graph",
+                                    "plugin_id": plugin_id,
+                                    "plugin_version": plugin_version})
+
+
+@router.post(
+    "/composites/validate",
+    response_model=CompositeValidationResponse,
+    summary="Validate a composite package through the C++ APKG validator",
+)
+def validate_composite_package(
+    request: ValidateCompositeRequest,
+    service: EngineService = Depends(engine_service),
+) -> dict:
+    return service.project_command({"command": "validate_composite_package",
+                                    **request.model_dump()})

@@ -39,6 +39,12 @@ const std::vector<AppControlCommandDescriptor>& application_control_commands() {
         {"empty_project_trash", "project", {"project_id"}, "Permanently remove deleted project assets; this cannot be undone.", true, true, false, false, true, true},
         {"diff_blueprint_assets", "asset", {"project_id", "before_asset_id", "after_asset_id"}, "Compute stable semantic Blueprint diff."},
 
+        {"inspect_composite_package", "composite", {"plugin_id"}, "Inspect immutable composite Blueprint package facts."},
+        {"resolve_package_dependency_graph", "composite", {"plugin_id"}, "Resolve the exact recursive composite package dependency lock."},
+        {"derive_composite_to_project", "composite", {"project_id", "plugin_id"}, "Derive immutable packaged Blueprint assets into a transactional project working copy.", true, true, false, false, true, true},
+        {"build_composite_package", "composite", {"project_id", "source_plugin_id", "plugin_id", "plugin_version", "display_name", "output_path"}, "Build a derived project working copy through the Official Builder.", true, true, false, false, true, true},
+        {"validate_composite_package", "composite", {"package_path"}, "Validate a composite package without interpreting its Blueprint in the host adapter."},
+
         {"install_plugin", "plugin", {"apkg"}, "Install a directory .apkg package into the plugin store."},
 
         {"load_installed_sample", "graph", {"session_id", "plugin_id"}, "Load an installed plugin sample graph and payload.", true, true, true},

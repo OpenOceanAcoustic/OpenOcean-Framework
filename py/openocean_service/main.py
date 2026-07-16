@@ -70,7 +70,7 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
         message = str(exc.status.get("message", "")).lower()
         if code == "PluginVersionMismatch":
             http_status = 409
-        elif code == "PluginNotFound":
+        elif code in {"PluginNotFound", "FileNotFound", "MissingDependency"}:
             http_status = 404
         elif code == "InvalidArgument" and (
             "revision" in field_path or "sequence" in field_path or "conflict" in message

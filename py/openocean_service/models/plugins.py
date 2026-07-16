@@ -79,3 +79,27 @@ class PluginInspectResponse(BaseModel):
         description="Installed package sample/test payload used to seed UI controls.",
     )
     sample_payload_path: str = Field(default="", description="Sample payload path relative to install root.")
+
+
+class CompositeInspectionResponse(BaseModel):
+    ok: bool = True
+    inspection: dict[str, Any] = Field(
+        description="Immutable composite root asset, public port, dependency, and digest facts from C++."
+    )
+
+
+class CompositeDependencyGraphResponse(BaseModel):
+    ok: bool = True
+    dependency_graph: dict[str, Any] = Field(
+        description="Exact recursively resolved package dependency graph from the Engine."
+    )
+
+
+class ValidateCompositeRequest(BaseModel):
+    package_path: str = Field(min_length=1, description="Composite .apkg path accepted by AppHost.")
+    profile: Literal["static", "install", "health", "smoke", "fault", "resource", "full"] = "static"
+
+
+class CompositeValidationResponse(BaseModel):
+    ok: bool = True
+    validation: dict[str, Any] = Field(description="Versioned APKG validation report from C++.")

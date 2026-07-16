@@ -110,6 +110,103 @@ std::filesystem::path build_mock_process_apkg(const TempRoot& temp) {
     return apkg;
 }
 
+std::filesystem::path build_identity_composite_apkg(const TempRoot& temp) {
+    const auto asset_id = project::AssetId::parse(
+        "33333333-3333-4333-8333-333333333333");
+    REQUIRE(asset_id.ok());
+    blueprint::Pin input;
+    input.id = "internal_input";
+    input.display_name = "Input";
+    input.direction = blueprint::PinDirection::kOutput;
+    input.kind = blueprint::PinKind::kData;
+    input.schema_id = std::string(plugin::kArithmeticRequestSchemaId);
+    input.type_id = std::string(plugin::kArithmeticRequestTypeId);
+    blueprint::Node entry;
+    entry.id = "entry";
+    entry.manifest_node_id = "Builtin.Language";
+    entry.language.kind = blueprint::LanguageNodeKind::kEntry;
+    entry.outputs.push_back(input);
+
+    auto output = input;
+    output.id = "internal_output";
+    output.direction = blueprint::PinDirection::kInput;
+    blueprint::Node ret;
+    ret.id = "return";
+    ret.manifest_node_id = "Builtin.Language";
+    ret.language.kind = blueprint::LanguageNodeKind::kReturn;
+    ret.inputs.push_back(output);
+
+    blueprint::Graph graph;
+    graph.id = "host.composite.identity";
+    REQUIRE(graph.add_node(entry));
+    REQUIRE(graph.add_node(ret));
+    blueprint::Edge edge;
+    edge.id = "identity";
+    edge.from_node_id = "entry";
+    edge.from_pin_id = "internal_input";
+    edge.to_node_id = "return";
+    edge.to_pin_id = "internal_output";
+    REQUIRE(graph.add_edge(edge));
+    auto document = blueprint::BlueprintDocument::from_graph(std::move(graph));
+    REQUIRE(document.ok());
+
+    project::BlueprintAsset asset;
+    asset.asset_id = asset_id.value();
+    asset.asset_type = "function_blueprint";
+    asset.display_name = "Host Identity Composite";
+    asset.document = document.value();
+    asset.language.callable.kind = blueprint::CallableKind::kProcedure;
+    asset.language.callable.signature_id = "host.composite.identity";
+    REQUIRE(asset.validate().ok());
+    write_text(temp.path / "authoring/assets/identity.oobp.json", asset.to_json());
+    auto execution_digest = asset.document.compute_execution_digest();
+    REQUIRE(execution_digest.ok());
+
+    plugin::PluginPackageSpec spec;
+    spec.format = std::string(plugin::kPluginPackageSpecV2Format);
+    spec.plugin = plugin::build_arithmetic_example_plugin_package();
+    spec.plugin.spec.plugin_id = "openocean.test.host.composite";
+    spec.plugin.spec.name = "Host Identity Composite";
+    spec.nodes.push_back(plugin::PackageNodeContract{
+        std::string(plugin::kArithmeticExampleNodeId),
+        plugin::PluginNodeRole::kAlgorithm, std::nullopt,
+        plugin::PluginNodeActivationMode::kExecAction});
+    spec.execution.kind = plugin::PackageExecutionKind::kBlueprintProgram;
+    spec.execution.composite = plugin::CompositeProgramSpec{
+        .root_asset_path = "assets/identity.oobp.json",
+        .root_asset_id = asset.asset_id.value(),
+        .content_digest = asset.document.content_digest,
+        .execution_digest = execution_digest.value(),
+        .max_call_depth = 8,
+        .assets = {},
+        .public_bindings = {
+            {.public_pin_id = "input",
+             .direction = plugin::CompositePortDirection::kInput,
+             .kind = plugin::CompositePortKind::kData,
+             .schema_id = std::string(plugin::kArithmeticRequestSchemaId),
+             .type_id = std::string(plugin::kArithmeticRequestTypeId),
+             .internal_asset_id = asset.asset_id.value(),
+             .internal_node_id = "entry",
+             .internal_pin_id = "internal_input",
+             .field_path = ""},
+            {.public_pin_id = "output",
+             .direction = plugin::CompositePortDirection::kOutput,
+             .kind = plugin::CompositePortKind::kData,
+             .schema_id = std::string(plugin::kArithmeticRequestSchemaId),
+             .type_id = std::string(plugin::kArithmeticRequestTypeId),
+             .internal_asset_id = asset.asset_id.value(),
+             .internal_node_id = "return",
+             .internal_pin_id = "internal_output",
+             .field_path = ""}},
+        .dependencies = {}};
+    plugin::CompositeApkgBuildOptions options;
+    options.authoring_root = temp.path / "authoring";
+    auto built = plugin::build_composite_apkg_archive(
+        spec, temp.path / "host-composite.apkg", options);
+    REQUIRE(built.ok());
+    return built.value().package_root;
+}
+
 nlohmann::json parse_json_file(const std::filesystem::path& path) {
     auto json = nlohmann::json::parse(read_text(path), nullptr, false);
     REQUIRE_FALSE(json.is_discarded());
@@ -224,6 +321,72 @@ TEST_CASE("openocean_app_host owns plugin replace and uninstall commands",
                             temp.path / "empty.stderr") == 0);
     const auto probe = nlohmann::json::parse(read_text(temp.path / "empty.stdout"));
     REQUIRE(probe.at("package_count") == 0);
+}
+
+TEST_CASE("openocean_app_host exposes composite package authoring commands",
+          "[unit][app][host][plugin][composite][project]") {
+    TempRoot temp;
+    const auto workspace = temp.path / "workspace";
+    const auto store = temp.path / "store";
+    const auto apkg = build_identity_composite_apkg(temp);
+    const auto project_root = workspace / "projects/composite";
+
+    const auto prepare_scenario = temp.path / "composite_prepare.json";
+    const auto prepare_result = temp.path / "composite_prepare_result.json";
+    write_text(prepare_scenario, nlohmann::json{{"commands", nlohmann::json::array({
+        nlohmann::json{{"command", "install_plugin"}, {"apkg", apkg.string()}},
+        nlohmann::json{{"command", "inspect_composite_package"},
+                       {"plugin_id", "openocean.test.host.composite"}},
+        nlohmann::json{{"command", "resolve_package_dependency_graph"},
+                       {"plugin_id", "openocean.test.host.composite"}},
+        nlohmann::json{{"command", "create_project"},
+                       {"project_root", project_root.string()}, {"name", "composite"}},
+    })}}.dump());
+    REQUIRE(invoke_app_host({"scenario", prepare_scenario.string(),
+                             "--workspace", workspace.string(),
+                             "--plugin-store", store.string(),
+                             "--out", prepare_result.string()},
+                            temp.path / "composite_prepare.stdout",
+                            temp.path / "composite_prepare.stderr") == 0);
+    const auto prepared = parse_json_file(prepare_result);
+    REQUIRE(prepared.at("ok").get<bool>());
+    REQUIRE(prepared.at("commands").at(1).at("inspection").at("assets").size() == 1);
+    REQUIRE(prepared.at("commands").at(2).at("dependency_graph").at("nodes").size() == 1);
+    const auto project_id = prepared.at("commands").at(3).at("project")
+        .at("project_id").get<std::string>();
+
+    const auto output_path = workspace / "exports/composites/derived.apkg";
+    const auto author_scenario = temp.path / "composite_author.json";
+    const auto author_result = temp.path / "composite_author_result.json";
+    write_text(author_scenario, nlohmann::json{{"commands", nlohmann::json::array({
+        nlohmann::json{{"command", "open_project"},
+                       {"project_root", project_root.string()}},
+        nlohmann::json{{"command", "derive_composite_to_project"},
+                       {"project_id", project_id},
+                       {"plugin_id", "openocean.test.host.composite"}},
+        nlohmann::json{{"command", "build_composite_package"},
+                       {"project_id", project_id},
+                       {"source_plugin_id", "openocean.test.host.composite"},
+                       {"plugin_id", "openocean.test.host.composite.derived"},
+                       {"plugin_version", "1.1.0"},
+                       {"display_name", "Derived Host Composite"},
+                       {"output_path", "composites/derived.apkg"}},
+        nlohmann::json{{"command", "validate_composite_package"},
+                       {"package_path", output_path.string()},
+                       {"profile", "static"}},
+    })}}.dump());
+    REQUIRE(invoke_app_host({"scenario", author_scenario.string(),
+                             "--workspace", workspace.string(),
+                             "--plugin-store", store.string(),
+                             "--out", author_result.string()},
+                            temp.path / "composite_author.stdout",
+                            temp.path / "composite_author.stderr") == 0);
+    const auto authored = parse_json_file(author_result);
+    REQUIRE(authored.at("ok").get<bool>());
+    REQUIRE(authored.at("commands").at(1).at("derivation").at("asset_ids").size() == 1);
+    REQUIRE(authored.at("commands").at(2).at("build").at("package_path") ==
+            output_path.generic_string());
+    REQUIRE(authored.at("commands").at(3).at("validation").at("ok").get<bool>());
 }
 
 TEST_CASE("openocean_app_host scenario drives durable project asset transactions",
@@ -601,7 +764,7 @@ TEST_CASE("openocean_app_host exposes the application control command contract",
     const auto result = parse_json_file(result_path);
     REQUIRE(result.at("ok").get<bool>());
     const auto command = result.at("commands").at(0);
-    REQUIRE(command.at("contract_version") == "pbe1-application-control-v2");
+    REQUIRE(command.at("contract_version") == "pbe1-application-control-v3");
     REQUIRE(command.at("command_count").get<std::size_t>() >= 20U);
 
     const auto commands_text = command.at("commands").dump();

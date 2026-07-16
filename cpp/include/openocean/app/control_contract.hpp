@@ -7,7 +7,7 @@
 namespace openocean::app {
 
 inline constexpr std::string_view kApplicationControlContractVersion =
-    "pbe1-application-control-v2";
+    "pbe1-application-control-v3";
 
 struct AppControlCommandDescriptor {
     std::string name;

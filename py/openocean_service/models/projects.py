@@ -90,3 +90,35 @@ class AssetDiffRequest(BaseModel):
 class AssetDiffResponse(BaseModel):
     ok: bool = True
     entries: list[dict[str, Any]]
+
+
+class DeriveCompositeRequest(BaseModel):
+    plugin_id: str = Field(min_length=1)
+    plugin_version: str = ""
+    relative_asset_root: str = ""
+    author: str = "fastapi"
+
+
+class CompositeDerivationResponse(BaseModel):
+    ok: bool = True
+    derivation: dict[str, Any] = Field(
+        description="Project transaction and immutable source provenance returned by the Engine."
+    )
+
+
+class BuildCompositeRequest(BaseModel):
+    source_plugin_id: str = Field(min_length=1)
+    source_plugin_version: str = ""
+    plugin_id: str = Field(min_length=1)
+    plugin_version: str = Field(min_length=1)
+    display_name: str = Field(min_length=1)
+    output_path: str = Field(min_length=1)
+    bundle_dependencies: bool = False
+    public_bindings: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CompositeBuildResponse(BaseModel):
+    ok: bool = True
+    build: dict[str, Any] = Field(
+        description="Official Builder output and static APKG certification report."
+    )

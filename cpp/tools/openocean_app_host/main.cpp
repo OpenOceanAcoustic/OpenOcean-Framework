@@ -906,6 +906,110 @@ int probe(const ProbeOptions& options) {
                 {"affected_assets", std::move(affected)}};
 }
 
+[[nodiscard]] Json composite_asset_json(
+    const openocean::plugin::CompositeAssetSpec& asset) {
+    return Json{{"asset_path", asset.asset_path},
+                {"asset_id", asset.asset_id},
+                {"asset_type", asset.asset_type},
+                {"content_digest", asset.content_digest},
+                {"execution_digest", asset.execution_digest}};
+}
+
+[[nodiscard]] Json composite_binding_json(
+    const openocean::plugin::CompositePublicPortBinding& binding) {
+    return Json{{"public_pin_id", binding.public_pin_id},
+                {"direction", std::string(openocean::plugin::to_string(binding.direction))},
+                {"kind", std::string(openocean::plugin::to_string(binding.kind))},
+                {"schema_id", binding.schema_id},
+                {"type_id", binding.type_id},
+                {"internal_asset_id", binding.internal_asset_id},
+                {"internal_node_id", binding.internal_node_id},
+                {"internal_pin_id", binding.internal_pin_id},
+                {"field_path", binding.field_path}};
+}
+
+[[nodiscard]] Json dependency_json(
+    const openocean::plugin::PluginDependencySpec& dependency) {
+    return Json{{"plugin_id", dependency.plugin_id},
+                {"version", dependency.version},
+                {"package_digest", dependency.package_digest},
+                {"interface_hash", dependency.interface_hash}};
+}
+
+[[nodiscard]] Json composite_inspection_json(
+    const openocean::app::CompositePackageInspection& inspection) {
+    Json assets = Json::array();
+    for (const auto& asset : inspection.assets) assets.push_back(composite_asset_json(asset));
+    Json bindings = Json::array();
+    for (const auto& binding : inspection.public_bindings) {
+        bindings.push_back(composite_binding_json(binding));
+    }
+    Json dependencies = Json::array();
+    for (const auto& dependency : inspection.dependencies) {
+        dependencies.push_back(dependency_json(dependency));
+    }
+    return Json{{"plugin_id", inspection.plugin_id},
+                {"plugin_version", inspection.plugin_version},
+                {"package_digest", inspection.package_digest},
+                {"root_asset_id", inspection.root_asset_id},
+                {"root_content_digest", inspection.root_content_digest},
+                {"root_execution_digest", inspection.root_execution_digest},
+                {"max_call_depth", inspection.max_call_depth},
+                {"assets", std::move(assets)},
+                {"public_bindings", std::move(bindings)},
+                {"dependencies", std::move(dependencies)}};
+}
+
+[[nodiscard]] Json dependency_graph_json(
+    const openocean::app::CompositeDependencyGraph& graph) {
+    Json nodes = Json::array();
+    for (const auto& node : graph.nodes) {
+        nodes.push_back(Json{{"plugin_id", node.plugin_id},
+                             {"plugin_version", node.plugin_version},
+                             {"package_digest", node.package_digest},
+                             {"interface_hash", node.interface_hash},
+                             {"composite", node.composite},
+                             {"dependencies", node.dependencies}});
+    }
+    return Json{{"root", graph.root}, {"nodes", std::move(nodes)}};
+}
+
+[[nodiscard]] openocean::Result<std::vector<openocean::plugin::CompositePublicPortBinding>>
+parse_composite_bindings(const Json& command) {
+    std::vector<openocean::plugin::CompositePublicPortBinding> bindings;
+    if (!command.contains("public_bindings")) {
+        return openocean::Result<decltype(bindings)>::Ok(std::move(bindings));
+    }
+    if (!command.at("public_bindings").is_array()) {
+        return openocean::Result<decltype(bindings)>::Error(host_status(
+            openocean::ErrorCode::kTypeMismatch,
+            "public_bindings must be an array", "public_bindings",
+            "Provide explicit composite public port binding objects."));
+    }
+    for (const auto& value : command.at("public_bindings")) {
+        if (!value.is_object()) {
+            return openocean::Result<decltype(bindings)>::Error(host_status(
+                openocean::ErrorCode::kTypeMismatch,
+                "composite public binding must be an object", "public_bindings[]",
+                "Provide one typed public port binding per item."));
+        }
+        openocean::plugin::CompositePublicPortBinding binding;
+        binding.public_pin_id = value.value("public_pin_id", std::string{});
+        binding.direction = openocean::plugin::composite_port_direction_from_string(
+            value.value("direction", std::string{}));
+        binding.kind = openocean::plugin::composite_port_kind_from_string(
+            value.value("kind", std::string{}));
+        binding.schema_id = value.value("schema_id", std::string{});
+        binding.type_id = value.value("type_id", std::string{});
+        binding.internal_asset_id = value.value("internal_asset_id", std::string{});
+        binding.internal_node_id = value.value("internal_node_id", std::string{});
+        binding.internal_pin_id = value.value("internal_pin_id", std::string{});
+        binding.field_path = value.value("field_path", std::string{});
+        bindings.push_back(std::move(binding));
+    }
+    return openocean::Result<decltype(bindings)>::Ok(std::move(bindings));
+}
+
 [[nodiscard]] openocean::Result<openocean::project::BlueprintTransaction>
 parse_blueprint_transaction(const Json& command) {
     if (!command.contains("transaction") || !command["transaction"].is_object()) {
@@ -1083,6 +1187,108 @@ parse_blueprint_transaction(const Json& command) {
         if (status.is_error()) return command_failure(name, status.status());
         auto out = command_success(name);
         out["project"] = project_summary_json(status.value());
+        return out;
+    }
+
+    if (name == "inspect_composite_package" ||
+        name == "resolve_package_dependency_graph") {
+        const auto plugin_id = command.value("plugin_id", std::string{});
+        const auto plugin_version = command.value("plugin_version", std::string{});
+        if (plugin_id.empty()) {
+            return command_failure(name, command_field_missing(name, "plugin_id"));
+        }
+        if (name == "inspect_composite_package") {
+            auto inspection = engine.inspect_composite_package(plugin_id, plugin_version);
+            if (inspection.is_error()) return command_failure(name, inspection.status());
+            auto out = command_success(name);
+            out["inspection"] = composite_inspection_json(inspection.value());
+            return out;
+        }
+        auto graph = engine.resolve_package_dependency_graph(plugin_id, plugin_version);
+        if (graph.is_error()) return command_failure(name, graph.status());
+        auto out = command_success(name);
+        out["dependency_graph"] = dependency_graph_json(graph.value());
+        return out;
+    }
+
+    if (name == "derive_composite_to_project") {
+        openocean::app::DeriveCompositeRequest request;
+        request.project_id = command.value("project_id", std::string{});
+        request.plugin_id = command.value("plugin_id", std::string{});
+        request.plugin_version = command.value("plugin_version", std::string{});
+        request.relative_asset_root = command.value("relative_asset_root", std::string{});
+        request.author = command.value("author", std::string{"app_host"});
+        if (request.project_id.empty()) {
+            return command_failure(name, command_field_missing(name, "project_id"));
+        }
+        if (request.plugin_id.empty()) {
+            return command_failure(name, command_field_missing(name, "plugin_id"));
+        }
+        auto result = engine.derive_composite_to_project(std::move(request));
+        if (result.is_error()) return command_failure(name, result.status());
+        Json asset_ids = Json::array();
+        for (const auto& asset_id : result.value().asset_ids) {
+            asset_ids.push_back(asset_id.value());
+        }
+        auto out = command_success(name);
+        out["derivation"] = Json{
+            {"source_plugin_id", result.value().source_plugin_id},
+            {"source_plugin_version", result.value().source_plugin_version},
+            {"source_package_digest", result.value().source_package_digest},
+            {"root_asset_id", result.value().root_asset_id.value()},
+            {"asset_ids", std::move(asset_ids)},
+            {"transaction", transaction_result_json(result.value().transaction)}};
+        return out;
+    }
+
+    if (name == "build_composite_package") {
+        openocean::app::BuildCompositeRequest request;
+        request.project_id = command.value("project_id", std::string{});
+        request.source_plugin_id = command.value("source_plugin_id", std::string{});
+        request.source_plugin_version = command.value("source_plugin_version", std::string{});
+        request.plugin_id = command.value("plugin_id", std::string{});
+        request.plugin_version = command.value("plugin_version", std::string{});
+        request.display_name = command.value("display_name", std::string{});
+        request.output_path = command.value("output_path", std::string{});
+        request.bundle_dependencies = command.value("bundle_dependencies", false);
+        auto bindings = parse_composite_bindings(command);
+        if (bindings.is_error()) return command_failure(name, bindings.status());
+        request.public_bindings = std::move(bindings).value();
+        if (request.project_id.empty()) {
+            return command_failure(name, command_field_missing(name, "project_id"));
+        }
+        if (request.source_plugin_id.empty()) {
+            return command_failure(name, command_field_missing(name, "source_plugin_id"));
+        }
+        if (request.plugin_id.empty() || request.plugin_version.empty() ||
+            request.display_name.empty() || request.output_path.empty()) {
+            return command_failure(name, command_field_missing(
+                name, "plugin_id/plugin_version/display_name/output_path"));
+        }
+        auto result = engine.build_composite_package(std::move(request));
+        if (result.is_error()) return command_failure(name, result.status());
+        auto out = command_success(name);
+        out["build"] = Json{{"package_path", result.value().package_path.generic_string()},
+                            {"package_digest", result.value().package_digest},
+                            {"validation", openocean::plugin::apkg_validation_report_to_json(
+                                result.value().validation)}};
+        return out;
+    }
+
+    if (name == "validate_composite_package") {
+        const auto package_path = resolve_path(workspace_root, command, "package_path");
+        if (package_path.empty()) {
+            return command_failure(name, command_field_missing(name, "package_path"));
+        }
+        auto profile = openocean::plugin::parse_apkg_validation_profile(
+            command.value("profile", std::string{"static"}));
+        if (profile.is_error()) return command_failure(name, profile.status());
+        auto report = engine.validate_composite_package(package_path, profile.value());
+        auto out = command_success(name);
+        out["validation"] = openocean::plugin::apkg_validation_report_to_json(report);
+        if (!report.ok()) {
+            return command_failure(name, report.status);
+        }
         return out;
     }
 
