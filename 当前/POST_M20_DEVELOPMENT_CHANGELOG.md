@@ -1,5 +1,16 @@
 # Post-M20 Development Changelog
 
+## 2026-07-16 - PBE-04/05 OOB Hybrid Studio Acceptance
+
+- 使用真实 OOB Compute 与 OOB SHD Writer `.apkg` 验收前端混合控制流。
+- 验收图覆盖 `Flow.Entry -> Branch -> OOB -> Writer -> Return` 及未选分支跳过。
+- true 分支必须生成真实 SHD；false 分支必须不启动插件链并在 Snapshot 标记 `skipped_by_control`。
+- FlowNode 条件编辑、流程 Inspector、蓝图刷新和前端预检已完成；修复 Hybrid activation 跨 schema mapping 使用错误 schema 的 Core 缺陷。
+- 真实 OOB true 分支生成 4,092,088-byte SHD；false 分支在 Snapshot/Trace 中审计为 `skipped_by_control` 且不产生文件。
+- 修复：Hybrid activation 子上下文共享父 run TraceRecorder，进程 worker requested/completed 事件进入 `.ootrace`；socket 连接状态按节点隔离，字段刷新与 E2E 持久化等待消除竞态。
+- 验证：CTest 97/97、Python 30 passed/1 skipped、UI 45/45、普通 Playwright 4/4、真实 OOB/Composite Playwright 3/3。
+- 状态：Functional Gate Passed; Production Certification Pending。LCOV、sanitizer 与长期 soak 仍未认证。
+
 ## 2026-07-16 - PBE-05 Composite Blueprint APKG v1
 
 - 建立 Workflow/Function Blueprint 到可安装 `.apkg` 的正式生产路径。
