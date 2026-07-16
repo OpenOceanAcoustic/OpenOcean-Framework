@@ -30,3 +30,43 @@
 - Core 不理解 OOB、SHD 或其他水声物理字段。
 - Runtime 不直接执行嵌套 ZIP；Installer 先验证并规范化安装。
 - 前端只能调用 Engine/FastAPI 高层契约，不自行生成 package 或 dependency lock。
+
+## 本轮完成事实
+
+- 已实现 PackageSpec v2、公共接口映射、精确依赖锁与递归 bundle。
+- 已实现递归安装验证、installed composite resolver、CallFrame 编译与运行。
+- 已实现对锁定 native worker / generic CLI 依赖的精确运行时装配。
+- 已实现 Engine、AppHost、FastAPI 的 inspect、dependency graph、derive、build、validate 契约。
+- 已实现 Studio 复合包检查、派生、项目资产发布与 Official Builder 调用。
+- 已实现根包及递归依赖逐项 Snapshot 审计事实；不再只保存不可解释的 dependency lock digest。
+- 已新增真实浏览器 OOB Pipeline E2E，并保留原 OOB 双插件 E2E 作为兼容门禁。
+
+## 验证记录
+
+```text
+C++ build: passed
+C++ CTest: 97/97 passed
+Python: 30 passed, 1 skipped
+UI unit: 14 files / 40 tests passed
+UI production build: passed
+Playwright: 4/4 passed
+Real OOB Playwright: 2/2 passed
+```
+
+真实复合链路：
+
+```text
+OOB Compute + OOB SHD Writer project workflow
+-> Official Builder
+-> openocean.project.oob.pipeline@1.0.0 .apkg
+-> install
+-> one Composite.Run node
+-> child CallFrame
+-> locked OOB process plugins
+-> real SHD
+-> RunSnapshot dependency facts + Trace
+```
+
+## 剩余门禁
+
+本轮未执行 LCOV、branch coverage、clang-cl ASAN 和 WSL UBSAN。因此功能链已经闭环，但生产认证仍未完成，状态继续为 `Implementing`。

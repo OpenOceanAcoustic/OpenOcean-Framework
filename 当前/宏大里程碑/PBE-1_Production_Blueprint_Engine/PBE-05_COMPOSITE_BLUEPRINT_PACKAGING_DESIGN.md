@@ -78,3 +78,43 @@ RunSnapshot、Trace、Report 和 cache identity 必须记录根包及完整依�
 最终产品门禁使用 OOB Compute、SHD Writer 和 Branch 组成 `OOB Pipeline.apkg`，在空 plugin store 中完成 bundle 安装、拖入单节点、运行、导出 SHD、展开 Trace 的真实浏览器闭环。
 
 覆盖率和 sanitizer 未完成前，本切片不得标记为 Production Certified。
+
+## 8. 2026-07-16 实现事实
+
+当前代码已经完成以下能力：
+
+- PackageSpec v2 可表达 `blueprint_program`、资产闭包、公共端口绑定、精确依赖锁和可选依赖 bundle。
+- Official Builder 可从项目根资产生成不可变复合 `.apkg`，并复用 APKG Validator；Studio 和 FastAPI 不自行写 ZIP。
+- Installer 可递归验证 bundled dependency，并在提交前拒绝依赖环、版本摘要冲突和 interface hash 漂移。
+- installed composite resolver 可递归编译 A -> B -> C 复合调用链；内部 Blueprint 保持 CallFrame 边界，不静态摊平成外层图。
+- Engine 在运行复合节点前按 `plugin_id + version + package_digest + interface_hash` 装配锁定的进程/CLI executor。
+- CallFrame 保存节点固定 payload；内部进程插件继续只接收 Stable ABI PayloadEnvelope 和 ArtifactDescriptor。
+- Engine、AppHost、FastAPI 已提供 inspect、dependency graph、derive、build 和 validate 高层契约。
+- Studio 已提供复合包检查、依赖事实查看、派生到项目、从当前项目资产发布新包、安装与双击检查入口。
+- RunSnapshot 同时记录根复合包事实、dependency lock digest 和确定性排序的逐项依赖 `plugin_id/version/package_digest/interface_hash`；DAG 与 Hybrid 两条 Snapshot 路径一致。
+
+## 9. 功能门禁证据
+
+2026-07-16 验证结果：
+
+- `cmake --build --preset gcc-debug`：通过。
+- `ctest --preset gcc-debug --output-on-failure`：97/97 通过。
+- `python -m pytest py/tests -q`：30 passed，1 skipped。
+- `npm --prefix ui run test`：14 files、40 tests 通过。
+- `npm --prefix ui run build`：通过；保留前端 chunk 大于 500 kB 的非阻塞告警。
+- `npm --prefix ui run test:e2e`：4/4 通过。
+- `npm --prefix ui run test:e2e:real`：2/2 通过。
+
+真实浏览器证据包含两条独立链路：
+
+1. 原始 OOB Compute -> SHD Writer 双插件数据流仍能导出真实 SHD，证明兼容性未回退。
+2. Studio 将同一 OOB 工作流发布为 `openocean.project.oob.pipeline@1.0.0`，安装后以单个 `Composite.Run` 节点经 CallFrame 执行，导出真实 SHD，并在 Snapshot 中审计根包与两个内部插件依赖，在 Trace 中产生运行事件。
+
+## 10. 未完成认证项
+
+- 尚未执行本切片新增代码 line coverage >= 95% 与 branch coverage >= 90% 的 LCOV 认证。
+- 尚未执行 clang-cl ASAN 与 WSL UBSAN 认证。
+- 尚未完成大规模递归依赖图、长时间运行和发行环境兼容矩阵认证。
+- Studio 已支持只读检查和派生编辑入口，但递归面包屑、复合内部图完整可视化调试仍属于后续产品体验增强。
+
+因此本切片状态保持 `Implementing / Functional gates passed; certification pending`，不得标记为 `Verified` 或 `Production Certified`。

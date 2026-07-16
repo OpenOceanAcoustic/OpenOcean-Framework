@@ -5,7 +5,8 @@
 - 建立 Workflow/Function Blueprint 到可安装 `.apkg` 的正式生产路径。
 - 采用 CallFrame 执行、精确依赖锁、引用优先且可选递归内嵌的包模型。
 - 已安装包不可原地修改；Studio 编辑时自动派生项目工作副本。
-- 状态：Implementing。设计已拍定，PackageSpec v2 与递归安装实现中。
+- Studio 已能从项目资产调用 Official Builder 发布复合包，并以单个复合节点执行真实 OOB -> SHD 链路。
+- 状态：Implementing / Functional gates passed; certification pending。C++ 97/97、Python 30 passed/1 skipped、UI 40/40、Playwright 4/4、真实 OOB Playwright 2/2；LCOV 与 sanitizer 待认证。
 
 ## 2026-07-15 - PBE-1 Hybrid Control Context
 
