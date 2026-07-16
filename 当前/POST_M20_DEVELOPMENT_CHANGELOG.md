@@ -1,5 +1,12 @@
 # Post-M20 Development Changelog
 
+## 2026-07-15 - PBE-1 Hybrid Control Context
+
+- 保留现有 Dataflow DAG，新增显式 `hybrid_token` 控制平面。
+- 引入层级 ContextAddress、事务 ActivationContext、ExecutionPlan v4 与 Framework-owned Flow 节点。
+- 插件只输出类型化条件数据，不取得 token 或 Graph 跳转权限。
+- 状态：Functional gates passed; certification pending。C++ 97/97、Python 29 passed/1 skipped、UI 36/36、Playwright 4/4；LCOV/sanitizer/100-run/真实 OOB Hybrid 认证待后续门禁。
+
 ## 2026-07-13 - APKG Driven Node Cards v1
 
 - 固化 `.apkg -> NodeTemplate Catalog -> Studio Generic NodeCard` 展示链路。
