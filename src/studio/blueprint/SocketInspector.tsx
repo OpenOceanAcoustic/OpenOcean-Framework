@@ -9,6 +9,7 @@ import {
 import type { PluginNodeData, PortFieldView } from '../../components/PluginNode';
 import type { SinkNodeData } from '../../components/SinkNode';
 import type { ValueControlNodeData } from '../../components/ValueControlNode';
+import type { FlowNodeData } from '../../components/FlowNode';
 
 export function SocketInspector({
   node,
@@ -51,6 +52,15 @@ export function SocketInspector({
           <FieldInput field={pathField} value={payload.path} disabled={disabled} onChange={(value) => onChange(pathField, value)} />
         </label>
         <button type="button" onClick={onApply} disabled={disabled}>应用输出参数</button>
+      </div>
+    );
+  }
+  if (node.type === 'flowNode') {
+    const data = node.data as unknown as FlowNodeData;
+    return (
+      <div className="socket-inspector">
+        <SelectedNodeTitle label={data.label} detail="Framework 流程节点" />
+        <span className="small-muted">条件和循环参数在节点卡片内编辑；执行端点通过控制流连线驱动。</span>
       </div>
     );
   }

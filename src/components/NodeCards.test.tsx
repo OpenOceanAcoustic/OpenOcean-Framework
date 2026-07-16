@@ -4,6 +4,7 @@ import { ReactFlowProvider, type NodeProps } from '@xyflow/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { PluginNode, type PluginNodeData } from './PluginNode';
+import { FlowNode, type FlowNodeData } from './FlowNode';
 import { SinkNode, type SinkNodeData } from './SinkNode';
 import { ValueControlNode, type ValueControlNodeData } from './ValueControlNode';
 
@@ -88,15 +89,84 @@ describe('blueprint node cards', () => {
     const advanced = screen.getByText('高级环境').closest('details');
     expect(advanced).not.toHaveAttribute('open');
   });
+
+  it('edits an unconnected Branch condition from the flow card', async () => {
+    const user = userEvent.setup();
+    const onFieldValueChange = vi.fn();
+    renderNode(FlowNode, {
+      label: '分支', nodeId: 'branch', flowNodeKind: 'if', payload: { value: false },
+      connectedHandles: [], onFieldValueChange,
+      sockets: [
+        flowSocket('in', 'exec', 'input', 'In'),
+        flowSocket('condition', 'value', 'input', 'Condition', 'bool', 'checkbox'),
+        flowSocket('then', 'exec', 'output', 'Then'),
+        flowSocket('else', 'exec', 'output', 'Else'),
+      ],
+    } satisfies FlowNodeData);
+
+    const condition = screen.getByRole('checkbox', { name: 'Condition' });
+    expect(condition).not.toBeChecked();
+    await user.click(condition);
+    expect(onFieldValueChange).toHaveBeenCalledWith(
+      'branch', 'condition', expect.objectContaining({ id: 'value', type: 'bool' }), true,
+    );
+  });
+
+  it('refreshes an existing flow field editor when the document payload changes', () => {
+    const sockets = [
+      flowSocket('in', 'exec', 'input', 'In'),
+      flowSocket('limit', 'value', 'input', 'Limit', 'int64', 'number'),
+      flowSocket('out', 'exec', 'output', 'Out'),
+    ];
+    const first = {
+      label: 'Loop', nodeId: 'loop', flowNodeKind: 'while', payload: { value: 4 },
+      connectedHandles: [], sockets,
+    } satisfies FlowNodeData;
+    const rendered = renderNode(FlowNode, first);
+    expect(screen.getByRole('spinbutton', { name: 'Limit' })).toHaveValue(4);
+
+    const refreshed = { ...first, payload: { value: 9 } } satisfies FlowNodeData;
+    rendered.rerender(
+      <ReactFlowProvider>
+        <FlowNode {...({ id: refreshed.nodeId, data: refreshed, selected: false } as unknown as NodeProps)} />
+      </ReactFlowProvider>,
+    );
+
+    expect(screen.getByRole('spinbutton', { name: 'Limit' })).toHaveValue(9);
+  });
 });
 
 function renderNode(
   Component: (props: NodeProps) => React.ReactNode,
-  data: PluginNodeData | SinkNodeData | ValueControlNodeData,
+  data: PluginNodeData | FlowNodeData | SinkNodeData | ValueControlNodeData,
 ) {
   return render(
     <ReactFlowProvider>
       <Component {...({ id: data.nodeId, data, selected: false } as unknown as NodeProps)} />
     </ReactFlowProvider>,
   );
+}
+
+function flowSocket(
+  pinId: string,
+  fieldPath: string,
+  direction: 'input' | 'output',
+  displayName: string,
+  valueType = 'exec',
+  widget = 'none',
+): FlowNodeData['sockets'][number] {
+  return {
+    socket_id: `${pinId}::${fieldPath}`,
+    node_template_id: 'openocean.flow@1:Flow.Branch',
+    pin_id: pinId,
+    field_path: fieldPath,
+    direction,
+    socket_kind: valueType === 'exec' ? 'exec' : 'data',
+    schema_id: valueType === 'exec' ? '' : 'openocean.flow.bool.v1',
+    type_id: valueType,
+    value_type: valueType,
+    unit: '', shape: [], semantic_tags: [], required: direction === 'input',
+    widget, enum_values: [], default_value: '', connectable: true,
+    group: 'Flow', importance: 'primary', display_name: displayName, description: '',
+  };
 }

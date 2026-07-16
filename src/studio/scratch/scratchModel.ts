@@ -5,6 +5,7 @@ import { sanitizeId } from '../../blueprint/schemaInterpreter';
 import type { PluginNodeData, PortFieldView } from '../../components/PluginNode';
 import type { SinkNodeData } from '../../components/SinkNode';
 import type { ValueControlNodeData } from '../../components/ValueControlNode';
+import type { FlowNodeData } from '../../components/FlowNode';
 import type { NodeRuntimeStateMap } from '../runtimeStatus';
 import type { StudioTraceEvent } from '../studioState';
 
@@ -122,16 +123,39 @@ export function enrichNodeData(
       data: { ...data, path: typeof payload.path === 'string' ? payload.path : data.path, runtimeStatus, deleteDisabled: disabled, onDelete } as unknown as Record<string, unknown>,
     };
   }
+  if (node.type === 'flowNode') {
+    const data = node.data as unknown as FlowNodeData;
+    return {
+      ...node,
+      className,
+      data: {
+        ...data,
+        payload,
+        connectedHandles: [...connectedHandles],
+        disabled,
+        deleteDisabled: disabled,
+        runtimeStatus,
+        onFieldValueChange,
+        onDelete,
+      } as unknown as Record<string, unknown>,
+    };
+  }
   return { ...node, className };
 }
 
-export function handlesFromEdges(edges: Edge[]): Set<string> {
-  const handles = new Set<string>();
+export function handlesFromEdges(edges: Edge[]): Map<string, Set<string>> {
+  const handlesByNode = new Map<string, Set<string>>();
+  const add = (nodeId: string, handleId: string | null | undefined) => {
+    if (!handleId) return;
+    const handles = handlesByNode.get(nodeId) ?? new Set<string>();
+    handles.add(String(handleId));
+    handlesByNode.set(nodeId, handles);
+  };
   edges.forEach((edge) => {
-    if (edge.sourceHandle) handles.add(String(edge.sourceHandle));
-    if (edge.targetHandle) handles.add(String(edge.targetHandle));
+    add(edge.source, edge.sourceHandle);
+    add(edge.target, edge.targetHandle);
   });
-  return handles;
+  return handlesByNode;
 }
 
 export function artifactPreview(

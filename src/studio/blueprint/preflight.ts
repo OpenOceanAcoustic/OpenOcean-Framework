@@ -1,6 +1,7 @@
 import type { Edge, Node } from '@xyflow/react';
 
 import type { PluginNodeData, PortFieldView, PortView } from '../../components/PluginNode';
+import type { FlowNodeData } from '../../components/FlowNode';
 
 export interface BlueprintPreflightProblem {
   code: 'empty_graph' | 'required_input_missing' | 'invalid_enum_value'
@@ -50,6 +51,32 @@ export function preflightBlueprint(nodes: Node[], edges: Edge[]): BlueprintPrefl
   }
 
   for (const node of nodes) {
+    if (node.type === 'flowNode') {
+      const data = node.data as unknown as Partial<FlowNodeData>;
+      const payload = isRecord(data.payload) ? data.payload : {};
+      for (const socket of data.sockets ?? []) {
+        if (socket.direction !== 'input' || (socket.socket_kind ?? 'data') === 'exec') continue;
+        const handleId = socket.field_path ? `${socket.pin_id}::${socket.field_path}` : socket.pin_id;
+        const connected = targetCounts.has(`${node.id}::${handleId}`);
+        const value = valueAtPath(payload, socket.field_path);
+        if (socket.required && !connected && !hasValue(value) && !socket.default_value) {
+          problems.push({
+            code: 'required_input_missing', nodeId: node.id, pinId: socket.pin_id,
+            fieldPath: socket.field_path,
+            message: `${data.label ?? node.id} 的必填输入 ${socket.display_name || socket.field_path} 未连接且没有固定值或默认值。`,
+          });
+        }
+        if (!connected && hasValue(value) && socket.enum_values.length > 0 &&
+            !socket.enum_values.includes(String(value))) {
+          problems.push({
+            code: 'invalid_enum_value', nodeId: node.id, pinId: socket.pin_id,
+            fieldPath: socket.field_path,
+            message: `${data.label ?? node.id} 的 ${socket.display_name || socket.field_path} 不属于声明的枚举值。`,
+          });
+        }
+      }
+      continue;
+    }
     const data = node.data as unknown as Partial<PluginNodeData>;
     if (!Array.isArray(data.inputs)) continue;
     const payload = isRecord(data.payload) ? data.payload : {};
@@ -83,7 +110,14 @@ export function preflightBlueprint(nodes: Node[], edges: Edge[]): BlueprintPrefl
 }
 
 function socketIds(node: Node, direction: 'input' | 'output'): Set<string> {
-  const data = node.data as unknown as Partial<PluginNodeData>;
+  const data = node.data as unknown as Partial<PluginNodeData & FlowNodeData>;
+  if (Array.isArray(data.sockets)) {
+    return new Set(data.sockets
+      .filter((socket) => socket.direction === direction)
+      .map((socket) => (socket.socket_kind ?? 'data') === 'exec' || !socket.field_path
+        ? socket.pin_id
+        : `${socket.pin_id}::${socket.field_path}`));
+  }
   const ports = (direction === 'input' ? data.inputs : data.outputs) as PortView[] | undefined;
   const ids = new Set<string>();
   for (const port of ports ?? []) {

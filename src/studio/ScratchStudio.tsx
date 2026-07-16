@@ -329,12 +329,15 @@ export function ScratchStudio() {
     return ids.map((id) => ({ id, label: nodes.find((node) => node.id === id)?.data.label as string || id }));
   }, [edges, nodes, selectedNodeId]);
   const graphEditDisabled = run?.lifecycle === 'running' || run?.lifecycle === 'paused';
-  const connectedHandles = useMemo(() => handlesFromEdges(edges), [edges]);
+  const connectedHandlesByNode = useMemo(() => handlesFromEdges(edges), [edges]);
+  const selectedConnectedHandles = selectedNodeId
+    ? connectedHandlesByNode.get(selectedNodeId) ?? new Set<string>()
+    : new Set<string>();
   const runtimeStates = useMemo(() => mapRuntimeEventsToNodeStates(events), [events]);
   const flowNodes = nodes.map((node) => enrichNodeData(
     node,
     nodePayloadDrafts[node.id] ?? {},
-    connectedHandles,
+    connectedHandlesByNode.get(node.id) ?? new Set<string>(),
     graphEditDisabled,
     runtimeStates,
     updateInlineField,
@@ -1029,17 +1032,18 @@ export function ScratchStudio() {
 
   async function updateInlineField(nodeId: string, pinId: string, field: PortFieldView, value: unknown) {
     if (graphEditDisabled) return appendLog('field edit blocked: active run');
+    setNodePayloadDrafts((current) => {
+      const payload = structuredClone(current[nodeId] ?? {});
+      setPathValue(payload, field.id, value);
+      return { ...current, [nodeId]: payload };
+    });
     try {
       const mutation = await updateNodeFieldValue(sessionId, nodeId, pinId, field.id, value);
       recordGraphRevision(mutation.graph_revision);
-      setNodePayloadDrafts((current) => {
-        const payload = structuredClone(current[nodeId] ?? {});
-        setPathValue(payload, field.id, value);
-        return { ...current, [nodeId]: payload };
-      });
       appendLog(`field updated ${nodeId}.${field.id}`);
     } catch (error) {
       appendError(error);
+      await reloadCurrentDocument();
     }
   }
 
@@ -1250,6 +1254,7 @@ export function ScratchStudio() {
           onInstall={() => installMutation.mutate()}
           onCreateSession={() => sessionMutation.mutate()}
           onLoadSample={() => loadSampleMutation.mutate()}
+          onReload={() => void reloadCurrentDocument()}
           onTemplateAdd={(templateId) => createTemplateNodeMutation.mutate({ templateId, x: 160, y: 140 })}
           onValidate={() => validateMutation.mutate()}
           onRunAll={runAll}
@@ -1295,7 +1300,7 @@ export function ScratchStudio() {
           contractError={Boolean(contractQuery.error)}
           selectedNode={selectedNode}
           payload={selectedPayloadDraft}
-          connectedHandles={connectedHandles}
+          connectedHandles={selectedConnectedHandles}
           graphEditDisabled={graphEditDisabled}
           compatibleSources={compatibleSources}
           activeRunId={activeRunId}

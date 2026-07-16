@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { runConsoleMessages } from './scratchModel';
+import { handlesFromEdges, runConsoleMessages } from './scratchModel';
 
 describe('runConsoleMessages', () => {
   it('extracts bounded worker diagnostics from the nested run status', () => {
@@ -70,5 +70,21 @@ describe('runConsoleMessages', () => {
     expect(messages).toEqual([
       '[error] [OOB.ShdWriter] [input] [sockets.input::plot_type] required input socket is not connected and has no payload/default',
     ]);
+  });
+});
+
+describe('handlesFromEdges', () => {
+  it('scopes identical handle ids to their owning nodes', () => {
+    const connected = handlesFromEdges([{
+      id: 'branch-a-condition',
+      source: 'value-source',
+      sourceHandle: 'output::value',
+      target: 'branch-a',
+      targetHandle: 'condition::value',
+    }]);
+
+    expect(connected.get('branch-a')).toEqual(new Set(['condition::value']));
+    expect(connected.get('branch-b')).toBeUndefined();
+    expect(connected.get('value-source')).toEqual(new Set(['output::value']));
   });
 });

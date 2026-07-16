@@ -138,4 +138,33 @@ describe('Studio panels', () => {
     expect(onInstanceAliasChange).toHaveBeenCalledWith('compute-1', '50Hz 测试实例');
     expect(screen.getByText(/类型名称由已安装 \.apkg 决定/)).toBeInTheDocument();
   });
+
+  it('inspects a Framework flow node without treating it as a plugin node', () => {
+    const selectedNode: Node = {
+      id: 'branch', type: 'flowNode', position: { x: 0, y: 0 },
+      data: {
+        nodeId: 'branch', label: 'Branch', flowNodeKind: 'if', sockets: [],
+      },
+    };
+    render(<StudioProvider><ScratchInspectorPanel
+      contractLoading={false}
+      contractError={false}
+      selectedNode={selectedNode}
+      payload={{ value: true }}
+      connectedHandles={new Set<string>()}
+      graphEditDisabled={false}
+      compatibleSources={[]}
+      activeRunId=""
+      resultSummary={null}
+      onPayloadChange={vi.fn()}
+      onPayloadApply={vi.fn()}
+      onConnectCompatible={vi.fn()}
+      onInstanceAliasChange={vi.fn()}
+      onLoadSnapshot={vi.fn()}
+      onLoadReport={vi.fn()}
+    /></StudioProvider>);
+
+    expect(screen.getByText('Branch')).toBeInTheDocument();
+    expect(screen.getByText('Framework 流程节点')).toBeInTheDocument();
+  });
 });
