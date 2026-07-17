@@ -1,0 +1,3 @@
+contracts/openapi.json text eol=lf
+contracts/openapi.lock.json text eol=lf
+src/api/generated.ts text eol=lf
