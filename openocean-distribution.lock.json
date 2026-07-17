@@ -25,13 +25,13 @@
     },
     "studio": {
       "repository": "OpenOceanAcoustic/OpenOcean-Studio",
-      "commit": "bfefab02f7ced2dca7af3ecb01b63a074d9fe220",
+      "commit": "077f6cb5f850f0c909f01175fb3efa613839f02a",
       "component_version": "0.0.1-alpha.1",
       "contracts": {
         "rest": "openocean.service.rest.v1",
         "runtime_config": "openocean.studio.runtime_config.v1"
       },
-      "source_archive_sha256": "5f81d5e3548326dbe103e0385651a6d68baabed286d66c261d6af89ae550c48f"
+      "source_archive_sha256": "3a55e89c7653b87d7c981616ea17427845fb3129add923a3d98da057687549aa"
     },
     "oob_reference_plugin": {
       "repository": "OpenOceanAcoustic/OpenOcean-OOB-Plugin",
