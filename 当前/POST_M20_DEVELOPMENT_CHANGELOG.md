@@ -5,7 +5,7 @@
 - 仓库身份统一为 `OpenOcean-Framework-Core/Service/Studio/Distribution/Docs`；`OpenOcean-OOB-Plugin` 继续作为外部 Reference Domain Plugin。
 - Core、Service、Studio、Distribution、Docs 与 OOB 的当前导航、默认 sibling 路径和 Distribution lock 已完成硬切换，不保留旧名兼容别名。
 - Service 通过固定 OpenAPI 检查与 43 项 pytest；Studio 通过 OpenAPI lock、55 项 Vitest 和生产构建；Distribution lock 精确验证 4 个组件 commit、源码归档摘要和 OpenAPI 摘要。
-- Core 全量 97 项中 96 项首次通过，APKG certification 仅在 Windows 临时目录清理发生瞬时句柄竞争，定向复跑通过；最终全量门禁将在本地 Core/Docs 目录移动后重跑。
+- Core 两次全量 97 项均为 96 项通过；APKG certification 的功能、故障矩阵和资源归零全部通过，但 Windows isolation root 清理稳定触发句柄竞争，定向复跑 1/1 通过。该既存质量阻塞需独立修复，不能记为全量通过。
 - 本地 Service、Studio、Distribution 已移动到新目录；Core 与 Docs 主检出受当前 VS Code 目录句柄占用，等待关闭相关窗口后完成移动和 `git worktree repair`。
 - GitHub 新仓创建、远端重绑和推送等待 `gh auth login`，不自动创建旧名兼容仓库。
 - 事实源：[执行记录](后M20开发日志/2026-07-18_OpenOcean_Framework_Family_Rename_Execution.md)、[改名设计](后M20开发日志/2026-07-18_OpenOcean_Framework_Family_Rename_Design.md)。

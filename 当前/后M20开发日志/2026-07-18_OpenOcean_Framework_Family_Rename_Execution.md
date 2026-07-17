@@ -44,7 +44,7 @@ Component keys 保持 `framework/service/studio/oob_reference_plugin`，因为�
 
 ## 验证证据
 
-- Core：Debug 构建通过。全量 CTest 首次为 96/97；失败项所有功能检查及资源归零均通过，仅 Windows 删除 isolation root 时遇到临时句柄占用；`test_apkg_certification` 定向复跑 1/1 通过。
+- Core：Debug 构建通过。两次全量 CTest 均为 96/97；失败项所有功能检查及资源归零均通过，但 Windows 删除 isolation root 时均遇到句柄占用；`test_apkg_certification` 定向复跑 1/1 通过。当前证据表明这是 full-suite 清理竞态，不得按一次性偶发忽略。
 - Service：固定 OpenAPI 检查通过，pytest 43/43 通过。
 - Studio：OpenAPI lock 检查通过，Vitest 55/55 通过，TypeScript 与 Vite production build 通过。
 - Distribution：`Test-DistributionLock.ps1` 验证 4/4 组件及 OpenAPI 摘要通过；独立 test wrapper 通过。
@@ -76,7 +76,7 @@ OpenOcean-Framework-docs -> OpenOcean-Framework-Docs
 ## 收口条件
 
 1. 关闭占用 Core/Docs 的 VS Code 窗口，完成本地目录移动和 worktree repair。
-2. 在新标准路径重新运行 Core 97 项 CTest、Service 43 项 pytest、Studio 55 项 Vitest/build 和 Distribution lock gate。
+2. 修复 APKG certification full-suite 清理竞态，并在新标准路径取得 Core 97/97；Service 43 项 pytest、Studio 55 项 Vitest/build 和 Distribution lock gate 已在改名后的独立仓路径通过。
 3. GitHub 登录后创建五个新仓，重绑 remote/upstream 并推送。
 4. 从新远端 fresh clone，执行 Distribution 跨仓发行门禁。
 
