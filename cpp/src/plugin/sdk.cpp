@@ -3962,10 +3962,12 @@ Result<InstalledPluginPackage> install_single_apkg_package(
     }
 
     OrderedJson retained_packages = OrderedJson::array();
+    bool registry_match_found = false;
     for (const auto& entry : registry["packages"]) {
         const bool matches = entry.is_object() &&
             entry.value("plugin_id", "") == package.manifest.plugin_id &&
             entry.value("plugin_version", "") == package.manifest.version;
+        registry_match_found = registry_match_found || matches;
         if (matches && options.mode == PluginInstallMode::kRejectExisting) {
             return Result<InstalledPluginPackage>::Error(sdk_status(
                 ErrorCode::kPluginVersionMismatch,
@@ -3973,7 +3975,34 @@ Result<InstalledPluginPackage> install_single_apkg_package(
                 "registry.json.packages",
                 "Install a different plugin version or use a clean plugin store."));
         }
+        if (matches && options.mode == PluginInstallMode::kEnsureExisting) {
+            std::filesystem::remove_all(staging_root, ec);
+            if (!replacing ||
+                entry.value("package_digest", "") != package.package_digest) {
+                return Result<InstalledPluginPackage>::Error(sdk_status(
+                    ErrorCode::kPluginVersionMismatch,
+                    "installed plugin identity does not match the immutable package digest",
+                    "registry.json.packages",
+                    "Use a new plugin version or repair the plugin store explicitly."));
+            }
+            InstalledPluginPackage installed;
+            installed.install_root = install_root;
+            installed.manifest = package.manifest;
+            installed.package_digest = package.package_digest;
+            installed.generation = entry.value("generation", std::uint64_t{0});
+            installed.already_installed = true;
+            return Result<InstalledPluginPackage>::Ok(std::move(installed));
+        }
         if (!matches) retained_packages.push_back(entry);
+    }
+    if (options.mode == PluginInstallMode::kEnsureExisting && replacing &&
+        !registry_match_found) {
+        std::filesystem::remove_all(staging_root, ec);
+        return Result<InstalledPluginPackage>::Error(sdk_status(
+            ErrorCode::kCacheCorrupt,
+            "plugin install directory exists without a matching registry entry",
+            install_root.string(),
+            "Repair the plugin store before ensuring bundled packages."));
     }
     registry["packages"] = std::move(retained_packages);
     const auto previous_generation = registry.value("generation", std::uint64_t{0});
@@ -4434,6 +4463,19 @@ Result<InstalledPluginPackage> install_apkg_package(
                     key, "Install the composite into a clean store or use a new version."));
             }
             if (candidate.is_root) {
+                if (options.mode == PluginInstallMode::kEnsureExisting) {
+                    InstalledPluginPackage ensured;
+                    ensured.install_root = existing->value(
+                        "install_root", std::string{});
+                    ensured.manifest = candidate.package.manifest;
+                    ensured.package_digest = candidate.package.package_digest;
+                    ensured.generation = existing->value(
+                        "generation", std::uint64_t{0});
+                    ensured.already_installed = true;
+                    cleanup();
+                    return Result<InstalledPluginPackage>::Ok(
+                        std::move(ensured));
+                }
                 cleanup();
                 return Result<InstalledPluginPackage>::Error(sdk_status(
                     ErrorCode::kPluginVersionMismatch,

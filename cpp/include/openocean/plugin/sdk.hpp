@@ -381,6 +381,7 @@ struct ApkgPackage {
 
 enum class PluginInstallMode {
     kRejectExisting = 0,
+    kEnsureExisting,
     kReplaceExisting,
 };
 
@@ -395,6 +396,7 @@ struct InstalledPluginPackage {
     PluginManifest manifest;
     std::string package_digest;
     std::uint64_t generation = 0;
+    bool already_installed = false;
 };
 
 struct RemovedPluginPackage {

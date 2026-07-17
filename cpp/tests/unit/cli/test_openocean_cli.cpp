@@ -842,6 +842,40 @@ TEST_CASE("openocean_plugin_builder builds compressed APKG from canonical spec",
                         }));
 }
 
+TEST_CASE("openocean_plugin_installer ensure is idempotent and immutable",
+          "[unit][cli][plugin-installer][release][ensure]") {
+    TempRoot temp;
+    auto package = plugin::build_arithmetic_example_plugin_package();
+    const auto package_root = temp.path / "ensure.apkg";
+    REQUIRE(plugin::build_apkg_package(package, package_root).ok());
+    const auto store = temp.path / "store";
+
+    REQUIRE(invoke_tool(OO_PLUGIN_INSTALLER_PATH,
+                        {"ensure", package_root.string(), "--store", store.string()},
+                        temp.path / "ensure-first.stdout",
+                        temp.path / "ensure-first.stderr") == 0);
+    const auto registry_before = nlohmann::json::parse(
+        read_text(store / "registry.json"));
+
+    REQUIRE(invoke_tool(OO_PLUGIN_INSTALLER_PATH,
+                        {"ensure", package_root.string(), "--store", store.string()},
+                        temp.path / "ensure-second.stdout",
+                        temp.path / "ensure-second.stderr") == 0);
+    REQUIRE(read_text(temp.path / "ensure-second.stdout").find("already installed") !=
+            std::string::npos);
+    const auto registry_after = nlohmann::json::parse(
+        read_text(store / "registry.json"));
+    REQUIRE(registry_after == registry_before);
+
+    package.license_text += "different package bytes\n";
+    const auto conflict_root = temp.path / "ensure-conflict.apkg";
+    REQUIRE(plugin::build_apkg_package(package, conflict_root).ok());
+    REQUIRE(invoke_tool(OO_PLUGIN_INSTALLER_PATH,
+                        {"ensure", conflict_root.string(), "--store", store.string()},
+                        temp.path / "ensure-conflict.stdout",
+                        temp.path / "ensure-conflict.stderr") != 0);
+}
+
 TEST_CASE("openocean_plugin_builder packages a declarative generic CLI executable",
           "[unit][cli][plugin-builder][generic-cli]") {
     TempRoot temp;

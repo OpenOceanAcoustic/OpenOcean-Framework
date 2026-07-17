@@ -9,7 +9,8 @@ namespace {
 
 void print_usage(std::ostream& out) {
     out << "Usage:\n"
-        << "  openocean_plugin_installer install <package.apkg> --store <plugin-store>\n";
+        << "  openocean_plugin_installer install <package.apkg> --store <plugin-store>\n"
+        << "  openocean_plugin_installer ensure <package.apkg> --store <plugin-store>\n";
 }
 
 struct InstallOptions {
@@ -50,10 +51,11 @@ bool parse_install_args(int argc,
     return true;
 }
 
-int install_package(const InstallOptions& parsed) {
+int install_package(const InstallOptions& parsed,
+                    openocean::plugin::PluginInstallMode mode) {
     openocean::plugin::PluginInstallOptions options;
     options.plugin_store_root = parsed.store_root;
-    options.mode = openocean::plugin::PluginInstallMode::kRejectExisting;
+    options.mode = mode;
 
     auto installed =
         openocean::plugin::install_apkg_package(parsed.package_root, options);
@@ -71,7 +73,8 @@ int install_package(const InstallOptions& parsed) {
     }
 
     const auto& value = installed.value();
-    std::cout << "installed " << value.manifest.plugin_id << "@"
+    std::cout << (value.already_installed ? "already installed " : "installed ")
+              << value.manifest.plugin_id << "@"
               << value.manifest.version << "\n"
               << "root=" << value.install_root.string() << "\n"
               << "digest=" << value.package_digest << "\n";
@@ -98,7 +101,7 @@ int main(int argc, const char* const* argv) {
         print_usage(std::cout);
         return 0;
     }
-    if (command != "install") {
+    if (command != "install" && command != "ensure") {
         std::cerr << "unknown command: " << command << "\n";
         print_usage(std::cerr);
         return 1;
@@ -111,5 +114,9 @@ int main(int argc, const char* const* argv) {
         print_usage(std::cerr);
         return 1;
     }
-    return install_package(options);
+    return install_package(
+        options,
+        command == "ensure"
+            ? openocean::plugin::PluginInstallMode::kEnsureExisting
+            : openocean::plugin::PluginInstallMode::kRejectExisting);
 }

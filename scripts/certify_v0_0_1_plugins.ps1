@@ -4,7 +4,7 @@ param(
     [string]$OobPluginRoot = 'E:\phD_sysu\Framework\OpenOcean-OOB-Plugin',
     [string]$OobWorker = 'E:\phD_sysu\Framework\OpenOcean-Bellhop\bin\OpenOceanBellhopWorker.exe',
     [string]$CertificationRoot = '',
-    [string]$Preset = 'gcc-debug'
+    [string]$Preset = 'gcc-release'
 )
 
 $ErrorActionPreference = 'Stop'

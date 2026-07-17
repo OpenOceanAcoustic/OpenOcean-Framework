@@ -892,6 +892,23 @@ TEST_CASE("SDK Toolchain: installer validates store options and replacement poli
     auto first = install_apkg_package(temp.path / "replace.apkg", options);
     REQUIRE(first.ok());
 
+    options.mode = PluginInstallMode::kEnsureExisting;
+    auto ensured = install_apkg_package(temp.path / "replace.apkg", options);
+    REQUIRE(ensured.ok());
+    REQUIRE(ensured.value().already_installed);
+    REQUIRE(ensured.value().generation == first.value().generation);
+    REQUIRE(ensured.value().package_digest == first.value().package_digest);
+
+    auto conflicting_package = package;
+    conflicting_package.license_text += "different immutable package\n";
+    auto conflicting = build_apkg_package(
+        conflicting_package, temp.path / "replace-conflict.apkg");
+    REQUIRE(conflicting.ok());
+    auto conflict = install_apkg_package(
+        temp.path / "replace-conflict.apkg", options);
+    REQUIRE(conflict.is_error());
+    REQUIRE(conflict.status().code() == ErrorCode::kPluginVersionMismatch);
+
     options.mode = PluginInstallMode::kReplaceExisting;
     auto replacement = install_apkg_package(temp.path / "replace.apkg", options);
     REQUIRE(replacement.ok());

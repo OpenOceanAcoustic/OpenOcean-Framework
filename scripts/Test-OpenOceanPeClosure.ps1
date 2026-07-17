@@ -35,7 +35,7 @@ function Test-SystemDll([string]$Name) {
 }
 
 $peFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File |
-    Where-Object { $_.Extension -in @('.exe', '.dll') } |
+    Where-Object { $_.Extension -in @('.exe', '.dll', '.pyd') } |
     Sort-Object FullName)
 $missing = [System.Collections.Generic.List[object]]::new()
 $checkedImports = 0
