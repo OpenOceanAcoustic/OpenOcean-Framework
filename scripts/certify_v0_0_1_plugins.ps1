@@ -2,7 +2,7 @@
 param(
     [string]$FrameworkRoot = '',
     [string]$DistributionRoot = '',
-    [string]$OobPluginRoot = '',
+    [string]$BellhopPluginRoot = '',
     [Parameter(Mandatory = $true)][string]$OobWorker,
     [string]$CertificationRoot = '',
     [string]$Preset = 'gcc-release'
@@ -19,8 +19,8 @@ $seriesRoot = Split-Path -Parent $DistributionRoot
 if ([string]::IsNullOrWhiteSpace($FrameworkRoot)) {
     $FrameworkRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Core'
 }
-if ([string]::IsNullOrWhiteSpace($OobPluginRoot)) {
-    $OobPluginRoot = Join-Path $seriesRoot 'OpenOcean-OOB-Plugin'
+if ([string]::IsNullOrWhiteSpace($BellhopPluginRoot)) {
+    $BellhopPluginRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Plugin-Bellhop'
 }
 
 function Invoke-Native([string]$Program, [string[]]$Arguments, [string]$WorkingDirectory) {
@@ -49,7 +49,7 @@ function Reset-OwnedDirectory([string]$Path, [string]$OwnerRoot) {
 }
 
 $FrameworkRoot = [System.IO.Path]::GetFullPath($FrameworkRoot)
-$OobPluginRoot = [System.IO.Path]::GetFullPath($OobPluginRoot)
+$BellhopPluginRoot = [System.IO.Path]::GetFullPath($BellhopPluginRoot)
 $OobWorker = [System.IO.Path]::GetFullPath($OobWorker)
 if (-not (Test-Path -LiteralPath $OobWorker -PathType Leaf)) {
     throw "OOB process worker is missing: $OobWorker"
@@ -76,7 +76,7 @@ $reportRoot = Join-Path $CertificationRoot 'reports'
 [void](New-Item -ItemType Directory -Path $distRoot,$reportRoot -Force)
 
 $configure = @(
-    '-S', $OobPluginRoot,
+    '-S', $BellhopPluginRoot,
     '-B', $buildRoot,
     '-G', 'Ninja',
     '-DCMAKE_BUILD_TYPE=Release',

@@ -38,7 +38,7 @@ Studio -> Service -> AppHost -> Engine -> Process Plugin
 - [OpenOcean-Framework-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Studio)
 - [OpenOcean-Framework-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Distribution)
 - [OpenOcean-Framework-Docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Docs)
-- [OpenOcean-OOB-Plugin](https://github.com/OpenOceanAcoustic/OpenOcean-OOB-Plugin)：Reference Domain Plugin。
+- [OpenOcean-Framework-Plugin-Bellhop](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Plugin-Bellhop)：Bellhop Reference Domain Plugin。
 
 ## 兼容矩阵
 
@@ -65,7 +65,7 @@ powershell -NoProfile -ExecutionPolicy Bypass `
   -FrameworkRoot <framework-clone> `
   -ServiceRoot <service-clone> `
   -StudioRoot <studio-clone> `
-  -OobPluginRoot <oob-clone>
+  -BellhopPluginRoot <bellhop-plugin-clone>
 ```
 
 发行脚本只接受四个独立 checkout，不依赖固定的开发机路径。组装结果、ZIP、SHA256、

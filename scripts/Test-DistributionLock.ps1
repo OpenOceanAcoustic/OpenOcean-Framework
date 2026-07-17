@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory = $true)][string]$FrameworkRoot,
     [Parameter(Mandatory = $true)][string]$ServiceRoot,
     [Parameter(Mandatory = $true)][string]$StudioRoot,
-    [Parameter(Mandatory = $true)][string]$OobPluginRoot
+    [Parameter(Mandatory = $true)][string]$BellhopPluginRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,7 +23,7 @@ $roots = [ordered]@{
     framework = [System.IO.Path]::GetFullPath($FrameworkRoot)
     service = [System.IO.Path]::GetFullPath($ServiceRoot)
     studio = [System.IO.Path]::GetFullPath($StudioRoot)
-    oob_reference_plugin = [System.IO.Path]::GetFullPath($OobPluginRoot)
+    bellhop_reference_plugin = [System.IO.Path]::GetFullPath($BellhopPluginRoot)
 }
 $results = [System.Collections.Generic.List[object]]::new()
 foreach ($name in $roots.Keys) {
@@ -36,7 +36,7 @@ foreach ($name in $roots.Keys) {
     if ($LASTEXITCODE -ne 0 -or $commit -ne [string]$expected.commit) {
         throw "Component commit mismatch for $name`: expected $($expected.commit), got $commit"
     }
-    if ($name -ne 'oob_reference_plugin') {
+    if ($name -ne 'bellhop_reference_plugin') {
         $versionPath = Join-Path $root 'VERSION'
         if (-not (Test-Path -LiteralPath $versionPath -PathType Leaf)) {
             throw "Component VERSION is missing: $name"

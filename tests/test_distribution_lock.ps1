@@ -12,14 +12,14 @@ $serviceRoot = if ([string]::IsNullOrWhiteSpace($env:OPENOCEAN_SERVICE_ROOT)) {
 $studioRoot = if ([string]::IsNullOrWhiteSpace($env:OPENOCEAN_STUDIO_ROOT)) {
     Join-Path $seriesRoot 'OpenOcean-Framework-Studio'
 } else { $env:OPENOCEAN_STUDIO_ROOT }
-$oobRoot = if ([string]::IsNullOrWhiteSpace($env:OPENOCEAN_OOB_PLUGIN_ROOT)) {
-    Join-Path $seriesRoot 'OpenOcean-OOB-Plugin'
-} else { $env:OPENOCEAN_OOB_PLUGIN_ROOT }
+$bellhopPluginRoot = if ([string]::IsNullOrWhiteSpace($env:OPENOCEAN_BELLHOP_PLUGIN_ROOT)) {
+    Join-Path $seriesRoot 'OpenOcean-Framework-Plugin-Bellhop'
+} else { $env:OPENOCEAN_BELLHOP_PLUGIN_ROOT }
 $result = & (Join-Path $root 'scripts\Test-DistributionLock.ps1') `
     -FrameworkRoot $frameworkRoot `
     -ServiceRoot $serviceRoot `
     -StudioRoot $studioRoot `
-    -OobPluginRoot $oobRoot |
+    -BellhopPluginRoot $bellhopPluginRoot |
     ConvertFrom-Json
 
 if (-not $result.ok -or $result.component_count -ne 4) {

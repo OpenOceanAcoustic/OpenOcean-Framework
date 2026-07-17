@@ -4,7 +4,7 @@ param(
     [string]$FrameworkRoot = '',
     [string]$ServiceRoot = '',
     [string]$StudioRoot = '',
-    [string]$OobPluginRoot = '',
+    [string]$BellhopPluginRoot = '',
     [string]$CertificationRoot = '',
     [string]$StageRoot = '',
     [string]$ReleaseOutputRoot = '',
@@ -23,11 +23,11 @@ $seriesRoot = Split-Path -Parent $DistributionRoot
 if ([string]::IsNullOrWhiteSpace($FrameworkRoot)) { $FrameworkRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Core' }
 if ([string]::IsNullOrWhiteSpace($ServiceRoot)) { $ServiceRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Service' }
 if ([string]::IsNullOrWhiteSpace($StudioRoot)) { $StudioRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Studio' }
-if ([string]::IsNullOrWhiteSpace($OobPluginRoot)) { $OobPluginRoot = Join-Path $seriesRoot 'OpenOcean-OOB-Plugin' }
+if ([string]::IsNullOrWhiteSpace($BellhopPluginRoot)) { $BellhopPluginRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Plugin-Bellhop' }
 $FrameworkRoot = [System.IO.Path]::GetFullPath($FrameworkRoot)
 $ServiceRoot = [System.IO.Path]::GetFullPath($ServiceRoot)
 $StudioRoot = [System.IO.Path]::GetFullPath($StudioRoot)
-$OobPluginRoot = [System.IO.Path]::GetFullPath($OobPluginRoot)
+$BellhopPluginRoot = [System.IO.Path]::GetFullPath($BellhopPluginRoot)
 if ($Preset -ne 'gcc-release') {
     throw 'Portable alpha staging only accepts the gcc-release preset.'
 }
@@ -58,7 +58,7 @@ function Invoke-Native([string]$Program, [string[]]$Arguments, [string]$WorkingD
     }
 }
 
-foreach ($repo in @($FrameworkRoot, $ServiceRoot, $StudioRoot, $OobPluginRoot)) {
+foreach ($repo in @($FrameworkRoot, $ServiceRoot, $StudioRoot, $BellhopPluginRoot)) {
     $trackedChanges = @(& git -C $repo status --porcelain=v1 --untracked-files=no)
     if ($LASTEXITCODE -ne 0 -or $trackedChanges.Count -ne 0) {
         throw "Component worktree must be clean before staging: $repo`n$($trackedChanges -join "`n")"
@@ -70,7 +70,7 @@ Invoke-Native 'powershell' @(
     '-FrameworkRoot', $FrameworkRoot,
     '-ServiceRoot', $ServiceRoot,
     '-StudioRoot', $StudioRoot,
-    '-OobPluginRoot', $OobPluginRoot
+    '-BellhopPluginRoot', $BellhopPluginRoot
 ) $DistributionRoot
 $lock = Get-Content -LiteralPath (Join-Path $DistributionRoot 'openocean-distribution.lock.json') -Raw | ConvertFrom-Json
 $sourceCommit = [string]$lock.components.framework.commit
@@ -138,7 +138,7 @@ if ($forbidden.Count -ne 0) {
 }
 
 $textExtensions = @('.json', '.md', '.ps1', '.html', '.js', '.css', '.cmake', '.txt')
-$developmentRoots = @($DistributionRoot, $FrameworkRoot, $ServiceRoot, $StudioRoot, $OobPluginRoot)
+$developmentRoots = @($DistributionRoot, $FrameworkRoot, $ServiceRoot, $StudioRoot, $BellhopPluginRoot)
 foreach ($file in Get-ChildItem -LiteralPath $StageRoot -Recurse -File |
     Where-Object { $_.Extension -in $textExtensions }) {
     $text = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
@@ -192,7 +192,7 @@ $manifest = [ordered]@{
         framework = $lock.components.framework
         service = $lock.components.service
         studio = $lock.components.studio
-        oob_reference_plugin = $lock.components.oob_reference_plugin
+        bellhop_reference_plugin = $lock.components.bellhop_reference_plugin
     }
     compiler = $compiler
     build_type = 'Release'

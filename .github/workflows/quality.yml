@@ -21,7 +21,7 @@ jobs:
           GH_TOKEN: ${{ secrets.OPENOCEAN_SERIES_READ_TOKEN }}
         run: |
           $lock = Get-Content openocean-distribution.lock.json -Raw | ConvertFrom-Json
-          foreach ($name in @('framework','service','studio','oob_reference_plugin')) {
+          foreach ($name in @('framework','service','studio','bellhop_reference_plugin')) {
             $component = $lock.components.$name
             gh repo clone $component.repository "components/$name"
             git -C "components/$name" checkout --detach $component.commit
@@ -33,4 +33,4 @@ jobs:
             -FrameworkRoot components/framework `
             -ServiceRoot components/service `
             -StudioRoot components/studio `
-            -OobPluginRoot components/oob_reference_plugin
+            -BellhopPluginRoot components/bellhop_reference_plugin
