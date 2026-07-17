@@ -20,9 +20,9 @@ if ([string]::IsNullOrWhiteSpace($DistributionRoot)) {
 }
 $DistributionRoot = [System.IO.Path]::GetFullPath($DistributionRoot)
 $seriesRoot = Split-Path -Parent $DistributionRoot
-if ([string]::IsNullOrWhiteSpace($FrameworkRoot)) { $FrameworkRoot = Join-Path $seriesRoot 'OpenOcean-Framework' }
-if ([string]::IsNullOrWhiteSpace($ServiceRoot)) { $ServiceRoot = Join-Path $seriesRoot 'OpenOcean-Service' }
-if ([string]::IsNullOrWhiteSpace($StudioRoot)) { $StudioRoot = Join-Path $seriesRoot 'OpenOcean-Studio' }
+if ([string]::IsNullOrWhiteSpace($FrameworkRoot)) { $FrameworkRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Core' }
+if ([string]::IsNullOrWhiteSpace($ServiceRoot)) { $ServiceRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Service' }
+if ([string]::IsNullOrWhiteSpace($StudioRoot)) { $StudioRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Studio' }
 if ([string]::IsNullOrWhiteSpace($OobPluginRoot)) { $OobPluginRoot = Join-Path $seriesRoot 'OpenOcean-OOB-Plugin' }
 $FrameworkRoot = [System.IO.Path]::GetFullPath($FrameworkRoot)
 $ServiceRoot = [System.IO.Path]::GetFullPath($ServiceRoot)

@@ -33,11 +33,11 @@ Studio -> Service -> AppHost -> Engine -> Process Plugin
 
 系列仓库：
 
-- [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework)
-- [OpenOcean-Service](https://github.com/OpenOceanAcoustic/OpenOcean-Service)
-- [OpenOcean-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Studio)
-- [OpenOcean-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Distribution)
-- [OpenOcean-Framework-docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-docs)
+- [OpenOcean-Framework-Core](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Core)
+- [OpenOcean-Framework-Service](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Service)
+- [OpenOcean-Framework-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Studio)
+- [OpenOcean-Framework-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Distribution)
+- [OpenOcean-Framework-Docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Docs)
 - [OpenOcean-OOB-Plugin](https://github.com/OpenOceanAcoustic/OpenOcean-OOB-Plugin)：Reference Domain Plugin。
 
 ## 兼容矩阵

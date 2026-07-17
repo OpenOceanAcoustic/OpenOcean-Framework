@@ -17,7 +17,7 @@ if ([string]::IsNullOrWhiteSpace($DistributionRoot)) {
 $DistributionRoot = [System.IO.Path]::GetFullPath($DistributionRoot)
 $seriesRoot = Split-Path -Parent $DistributionRoot
 if ([string]::IsNullOrWhiteSpace($FrameworkRoot)) {
-    $FrameworkRoot = Join-Path $seriesRoot 'OpenOcean-Framework'
+    $FrameworkRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Core'
 }
 if ([string]::IsNullOrWhiteSpace($OobPluginRoot)) {
     $OobPluginRoot = Join-Path $seriesRoot 'OpenOcean-OOB-Plugin'
