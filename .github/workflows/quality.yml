@@ -36,7 +36,7 @@ jobs:
           BUNDLE_URL: ${{ vars.OPENOCEAN_FRAMEWORK_BUNDLE_URL }}
           GH_TOKEN: ${{ secrets.OPENOCEAN_SERIES_READ_TOKEN }}
         run: |
-          gh release download --repo OpenOceanAcoustic/OpenOcean-Framework --pattern "openocean-framework-test-bundle.zip" --dir .bundle
+          gh release download --repo OpenOceanAcoustic/OpenOcean-Framework-Core --pattern "openocean-framework-test-bundle.zip" --dir .bundle
           Expand-Archive .bundle/openocean-framework-test-bundle.zip .bundle/framework
           "OPENOCEAN_APP_HOST=$PWD/.bundle/framework/openocean_app_host.exe" >> $env:GITHUB_ENV
           "OPENOCEAN_PLUGIN_BUILDER=$PWD/.bundle/framework/openocean_plugin_builder.exe" >> $env:GITHUB_ENV
