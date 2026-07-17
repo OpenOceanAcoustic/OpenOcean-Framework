@@ -346,3 +346,13 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
   public licensing and final Production Closure.
 - Evidence: [PBE-09A report](宏大里程碑/PBE-1_Production_Blueprint_Engine/PBE-09A_PORTABLE_RELEASE_HARDENING.md)
   and [development log](后M20开发日志/2026-07-17_PBE1_PBE09A_Portable_Release.md).
+
+# 2026-07-18 - Macro-Free Source-Linked Bellhop SDK Demo
+
+- `OpenOcean-Framework-Core` now generates typed process workers and spec exporters from an ordinary C++ factory; SDK/public/generated plugin code no longer requires declaration macros.
+- `OpenOcean-Bellhop` exports `OpenOceanBellhop::Model` and accepts model input directly from memory JSON.
+- `OpenOcean-Framework-Plugin-Bellhop` directly compiles the pinned model submodule and uses the Official Builder to produce `bellhop_compute.apkg` and `bellhop_shd_writer.apkg`.
+- The compute plugin publishes Framework-owned complex-field artifacts; the independent Writer validates the complete artifact contract and atomically publishes SHD output.
+- Verification: Core CTest 97/97, plugin CTest 2/2, both APKG static checks, real compute smoke, and real Compute -> SHD E2E passed with quiescent final resources.
+- Status: Source-model plugin slice Verified. Studio/Distribution identity migration and PBE-09B certification remain pending.
+- Evidence: [development and audit log](后M20开发日志/2026-07-18_Macro_Free_Source_Model_Plugin_Architecture.md).

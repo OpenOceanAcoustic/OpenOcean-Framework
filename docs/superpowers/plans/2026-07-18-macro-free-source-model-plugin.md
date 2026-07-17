@@ -2,7 +2,7 @@
 
 > Date: 2026-07-18
 >
-> Status: Approved for implementation
+> Status: Core/model/plugin source-link slice verified; product migration pending
 
 ## Goal
 

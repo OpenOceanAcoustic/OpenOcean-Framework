@@ -2,7 +2,7 @@
 
 日期：2026-07-18
 
-状态：设计已批准，等待实施计划与代码迁移。
+状态：源码模型插件切片已验证；Studio/Distribution 产品迁移待后续独立收口。
 
 ## 1. 目标
 
@@ -308,3 +308,69 @@ OpenOcean-Framework-Plugin-Bellhop/
 7. 执行 clean SDK build、APKG certification 和真实浏览器 E2E。
 
 代码提交必须按以上边界拆分，不能把 SDK、算法模型、插件重构和产品锁压成一个巨型提交。
+
+## 13. 实施结果
+
+本轮已经完成前三个仓库的职责切分：
+
+| 仓库 | 提交 | 结果 |
+| --- | --- | --- |
+| `OpenOcean-Framework-Core` | `5663444`、`70419c7`、`e018912`、`822674f` | 普通 C++ factory、SDK 生成 typed worker/spec exporter、受校验共享 Artifact 读取，以及 run/request identity 分离 |
+| `OpenOcean-Bellhop` | `d60d38a`、`7e2b8a0` | `OpenOceanBellhop::Model` 与内存 JSON 输入 API |
+| `OpenOcean-Framework-Plugin-Bellhop` | `b187738` | 源码 submodule 直连、两个正式 `.apkg`、真实 Compute -> SHD E2E |
+
+实际 Demo 采用一个根级固定 submodule：
+
+```text
+model/openocean_bellhop/
+packages/bellhop_compute/
+packages/bellhop_shd_writer/
+```
+
+这比每个 package 重复保存模型目录更清晰：Compute 链接模型 target，Writer 只链接自己的 SHD 格式库，二者仍各自生成独立 worker 和 `.apkg`。
+
+已移除当前插件仓中的旧 `plugins/oob_*`、自定义 worker、旧 package identity 和外部 `OpenOceanBellhopWorker.exe` 路径。SDK、公有包装层和生成入口没有插件声明宏；Bellhop 模型内部历史宏不属于 SDK 管辖范围。
+
+## 14. 防御性收口
+
+- `Bellhop.Compute` 只公开会产生复数场的 `Coherent/Incoherent/SemiCoherent` 模式。
+- 计算前限制线程、射线、轴长度和总场字节预算，避免模型先于共享内存预算耗尽进程。
+- Writer 同时验证 schema、media type、dtype、layout、complex encoding、shape 和 field kind。
+- SHD 使用唯一排他临时文件，并在摘要完成后原子发布；覆盖模式不再先删除旧文件。
+- Windows 路径拒绝设备名、UNC、父目录穿越、symlink/junction/reparse point 和受保护系统目录。
+- E2E workspace 使用所有权 marker，拒绝清空磁盘根、仓库根、仓库祖先和 reparse point。
+- E2E AppHost 命令带超时，stderr 不再形成未消费管道。
+- 两个 APKG 均嵌入完整 GPL-3.0 文本。
+
+## 15. 验收证据
+
+```text
+Core CTest:                    97/97 passed
+Bellhop plugin CTest:          2/2 passed
+Compute APKG static validator: passed
+Writer APKG static validator:  passed
+Compute APKG smoke:            passed, resources quiescent
+Compute -> SHD E2E:            passed
+```
+
+最终制品事实：
+
+```text
+bellhop_compute.apkg
+  xxh256:b20ac081e2a79ab25d2c6cc93070c12a7a12b8139bff2e1c8de7f15720579c61
+
+bellhop_shd_writer.apkg
+  xxh256:ab08f03665eee2467003c032e86218f6e2f41031306e6bac63587cf85fd4b150
+
+bellhop-pressure.shd
+  bytes: 4092088
+  sha256: 002822d903d0da97439c369e6760828c46f6d0d63de87154fe20c9618c46a175
+```
+
+RunSnapshot 与 SHD 文件摘要一致，终态资源为 quiescent。`OpenOcean-Bellhop/src/plugin/bellhop_process_worker.cpp` 的既有用户未提交修改未被本轮覆盖或提交。
+
+## 16. 未完成边界
+
+- Studio 与 Distribution 尚未切换到新的 Bellhop package/node ID。
+- 本轮未执行 LCOV、sanitizer、MSVC 和长时 soak，不得据此标记 PBE-09B 完成。
+- 绝对输出路径由本地同权限用户明确选择；Writer 已防御常见路径逃逸与 reparse point，但不把本地同权限恶意进程视为安全隔离边界。
