@@ -37,6 +37,14 @@ function Test-SystemDll([string]$Name) {
 $peFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File |
     Where-Object { $_.Extension -in @('.exe', '.dll', '.pyd') } |
     Sort-Object FullName)
+$componentFilesByName = @{}
+foreach ($componentFile in $peFiles) {
+    $key = $componentFile.Name.ToLowerInvariant()
+    if (-not $componentFilesByName.ContainsKey($key)) {
+        $componentFilesByName[$key] = [System.Collections.Generic.List[string]]::new()
+    }
+    $componentFilesByName[$key].Add($componentFile.FullName)
+}
 $missing = [System.Collections.Generic.List[object]]::new()
 $checkedImports = 0
 foreach ($file in $peFiles) {
@@ -53,12 +61,28 @@ foreach ($file in $peFiles) {
             continue
         }
         $local = Join-Path $file.DirectoryName $import
-        if (-not (Test-Path -LiteralPath $local -PathType Leaf)) {
-            $missing.Add([ordered]@{
-                binary = $file.FullName.Substring($Root.Length).TrimStart('\').Replace('\', '/')
-                dependency = $import
-            })
+        if (Test-Path -LiteralPath $local -PathType Leaf) {
+            continue
         }
+        $key = $import.ToLowerInvariant()
+        $componentCandidates = @(if ($componentFilesByName.ContainsKey($key)) {
+            $componentFilesByName[$key]
+        })
+        if ($componentCandidates.Count -eq 1) {
+            continue
+        }
+        $missing.Add([ordered]@{
+            binary = $file.FullName.Substring($Root.Length).TrimStart('\').Replace('\', '/')
+            dependency = $import
+            reason = if ($componentCandidates.Count -eq 0) {
+                'not_found_in_component'
+            } else {
+                'ambiguous_component_dependency'
+            }
+            candidates = @($componentCandidates | ForEach-Object {
+                $_.Substring($Root.Length).TrimStart('\').Replace('\', '/')
+            })
+        })
     }
 }
 
