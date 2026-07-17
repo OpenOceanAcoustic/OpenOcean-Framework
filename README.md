@@ -34,7 +34,7 @@
 | [OpenOcean-Framework-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Distribution) | 产品锁、便携发行与跨仓库 OOB E2E |
 | [OpenOcean-Framework-Docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Docs) | 系列架构、里程碑与审计文档 |
 
-参考领域插件：[OpenOcean-OOB-Plugin](https://github.com/OpenOceanAcoustic/OpenOcean-OOB-Plugin)。它只消费导出的 SDK，不向 Framework Core 反向引入水声物理契约。
+参考领域插件：[OpenOcean-Framework-Plugin-Bellhop](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Plugin-Bellhop)。它只消费导出的 SDK，不向 Framework Core 反向引入水声物理契约。
 
 ## 架构链
 
