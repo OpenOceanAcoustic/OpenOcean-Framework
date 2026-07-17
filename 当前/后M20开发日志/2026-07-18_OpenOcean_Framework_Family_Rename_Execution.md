@@ -2,7 +2,7 @@
 
 日期：2026-07-18
 
-状态：代码与契约已提交；本地 Core/Docs 目录移动和 GitHub 远端迁移受外部状态阻塞。
+状态：代码、契约与本地标准目录迁移已完成；GitHub 远端迁移受认证状态阻塞，Core full-suite 清理竞态仍待修复。
 
 ## 目标身份
 
@@ -52,22 +52,36 @@ Component keys 保持 `framework/service/studio/oob_reference_plugin`，因为�
 
 ## 本地目录状态
 
-已移动：
+标准仓库目录已经完成硬切换：
 
 ```text
+OpenOcean-Framework-Core
 OpenOcean-Framework-Service
 OpenOcean-Framework-Studio
 OpenOcean-Framework-Distribution
+OpenOcean-Framework-Docs
+OpenOcean-OOB-Plugin
 ```
 
-待移动：
+Core 与 Docs 的 linked worktree 已通过 Git 官方 `worktree repair` 修复，当前拓扑为：
 
 ```text
-OpenOcean-Framework      -> OpenOcean-Framework-Core
-OpenOcean-Framework-docs -> OpenOcean-Framework-Docs
+OpenOcean-Framework-Core
+  -> .codex-worktrees/OpenOcean-Framework-Core-pbe1
+
+OpenOcean-Framework-Docs
+  -> .codex-worktrees/OpenOcean-Framework-Docs-pbe1
 ```
 
-两个待移动目录都包含 linked worktree。Windows 报目录被另一进程使用；当前 VS Code 进程仍在运行。执行器没有强杀用户编辑器，也没有复制出第二套会漂移的 checkout。关闭相关 VS Code 窗口后应执行目录移动，再由 Git 运行 `git worktree repair`，禁止手工编辑 `.git/worktrees`。
+旧顶层 `OpenOcean-Framework` 不再包含 `.git`，其未跟踪构建、日志和 workspace 生成物已完整移动到：
+
+```text
+.codex-tmp/legacy-OpenOcean-Framework-generated
+```
+
+旧 `.codex-worktrees/OpenOcean-Framework-pbe1` 同样不再包含 `.git`，只剩覆盖率、构建和运行生成物。现有进程仍持有其中的目录句柄，因此暂未移动。该目录不是 Git 仓库，不得作为源码或构建事实源；句柄释放后可整体迁入 `.codex-tmp`，无需提交或删除其内容。
+
+改名后的 Distribution lock 已从 `OpenOcean-Framework-Core-pbe1`、Service、Studio 和 OOB 新路径重新计算并通过，4 个组件的 commit 与源码归档 SHA256 与锁文件完全一致。
 
 ## 远端状态
 
@@ -75,9 +89,9 @@ OpenOcean-Framework-docs -> OpenOcean-Framework-Docs
 
 ## 收口条件
 
-1. 关闭占用 Core/Docs 的 VS Code 窗口，完成本地目录移动和 worktree repair。
-2. 修复 APKG certification full-suite 清理竞态，并在新标准路径取得 Core 97/97；Service 43 项 pytest、Studio 55 项 Vitest/build 和 Distribution lock gate 已在改名后的独立仓路径通过。
-3. GitHub 登录后创建五个新仓，重绑 remote/upstream 并推送。
-4. 从新远端 fresh clone，执行 Distribution 跨仓发行门禁。
+1. 修复 APKG certification full-suite 清理竞态，并在新标准路径取得 Core 97/97；Service 43 项 pytest、Studio 55 项 Vitest/build 和 Distribution lock gate 已在改名后的独立仓路径通过。
+2. GitHub 登录后创建五个新仓，重绑 remote/upstream 并推送。
+3. 从新远端 fresh clone，执行 Distribution 跨仓发行门禁。
+4. 非阻塞清理项：相关进程释放目录句柄后，将旧 PBE worktree 的生成物外壳整体移入 `.codex-tmp`。
 
 以上条件全部满足前，本切片不得标记为 Remote Verified。
