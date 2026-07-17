@@ -1,7 +1,7 @@
 {
   "format": "openocean.studio.openapi_lock.v1",
   "service_repository": "OpenOceanAcoustic/OpenOcean-Service",
-  "service_commit": "37ca889",
+  "service_commit": "ef6e2e6568b4ebff0027c8d1725c44449bff6d15",
   "rest_contract": "openocean.service.rest.v1",
   "openapi_sha256": "db13b93cb533d1aac8eb6d9f22b11e6db6d2af72146d0812754ad6352179235f"
 }
