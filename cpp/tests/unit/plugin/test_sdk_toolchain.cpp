@@ -1,5 +1,6 @@
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/plugin/sdk_authoring.hpp"
+#include "openocean/plugin/runtime_resolver.hpp"
 
 #include "openocean/blueprint/document.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -1005,6 +1006,54 @@ TEST_CASE("SDK Toolchain: installer canonicalizes relative plugin store paths",
     std::filesystem::remove_all(relative_store, ec);
     REQUIRE_FALSE(ec);
 }
+
+#ifdef _WIN32
+TEST_CASE("SDK Toolchain: compressed packages install under Unicode Windows paths",
+          "[unit][plugin][sdk][toolchain][installer][paths][unicode]") {
+    TempRoot temp;
+    const auto unicode_root =
+        temp.path / std::filesystem::path(L"\u4fbf\u643a \u9a8c\u6536");
+    std::filesystem::create_directories(unicode_root);
+
+    auto package = build_arithmetic_example_plugin_package();
+    const auto directory_package = temp.path / "unicode-source.apkg";
+    auto built = build_apkg_package(package, directory_package);
+    REQUIRE(built.ok());
+
+    const auto archive_path = unicode_root / "unicode-package.apkg";
+    auto packed = pack_apkg_archive(directory_package, archive_path);
+    INFO((packed.is_error() ? packed.status().message() : std::string{}));
+    REQUIRE(packed.ok());
+
+    PluginInstallOptions options;
+    options.plugin_store_root =
+        unicode_root / std::filesystem::path(L"\u63d2\u4ef6 store");
+    auto installed = install_apkg_package(archive_path, options);
+    INFO((installed.is_error() ? installed.status().message() : std::string{}));
+    REQUIRE(installed.ok());
+    REQUIRE(std::filesystem::is_directory(installed.value().install_root));
+
+    std::ifstream registry_file(options.plugin_store_root / "registry.json");
+    REQUIRE(registry_file.is_open());
+    const auto registry = nlohmann::json::parse(registry_file);
+    REQUIRE(registry["packages"].size() == 1);
+    const auto persisted_text =
+        registry["packages"][0]["install_root"].get<std::string>();
+    std::u8string persisted_utf8;
+    persisted_utf8.reserve(persisted_text.size());
+    for (const auto byte : persisted_text) {
+        persisted_utf8.push_back(static_cast<char8_t>(byte));
+    }
+    const auto persisted_root = std::filesystem::path(persisted_utf8);
+    REQUIRE(persisted_root == installed.value().install_root);
+
+    auto entries = list_installed_plugins(options.plugin_store_root);
+    INFO((entries.is_error() ? entries.status().message() : std::string{}));
+    REQUIRE(entries.ok());
+    REQUIRE(entries.value().size() == 1);
+    REQUIRE(entries.value().front().install_root == installed.value().install_root);
+}
+#endif
 
 TEST_CASE("canonical plugin package spec preserves node roles and adapter contracts",
           "[unit][plugin][sdk][package-spec]") {

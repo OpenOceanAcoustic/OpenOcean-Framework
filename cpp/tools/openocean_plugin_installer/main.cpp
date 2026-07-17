@@ -1,3 +1,4 @@
+#include "openocean/io/path_encoding.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/version.hpp"
 
@@ -18,8 +19,30 @@ struct InstallOptions {
     std::filesystem::path store_root;
 };
 
+template <typename Char>
+[[nodiscard]] bool ascii_equals(std::basic_string_view<Char> value,
+                                std::string_view expected) {
+    if (value.size() != expected.size()) return false;
+    for (std::size_t index = 0; index < value.size(); ++index) {
+        if (value[index] != static_cast<Char>(expected[index])) return false;
+    }
+    return true;
+}
+
+template <typename Char>
+[[nodiscard]] std::string ascii_argument(std::basic_string_view<Char> value) {
+    std::string result;
+    result.reserve(value.size());
+    for (const auto ch : value) {
+        if (ch < 0 || static_cast<unsigned long long>(ch) > 0x7fULL) return {};
+        result.push_back(static_cast<char>(ch));
+    }
+    return result;
+}
+
+template <typename Char>
 bool parse_install_args(int argc,
-                        const char* const* argv,
+                        Char* const* argv,
                         InstallOptions& options,
                         std::string& error) {
     if (argc < 5) {
@@ -28,8 +51,8 @@ bool parse_install_args(int argc,
     }
     options.package_root = argv[2];
     for (int i = 3; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--store") {
+        const std::basic_string_view<Char> arg = argv[i];
+        if (ascii_equals(arg, "--store")) {
             if (i + 1 >= argc) {
                 error = "--store requires a value";
                 return false;
@@ -37,7 +60,9 @@ bool parse_install_args(int argc,
             options.store_root = argv[++i];
             continue;
         }
-        error = "unknown argument: " + arg;
+        const auto printable = ascii_argument(arg);
+        error = printable.empty() ? "unknown non-ASCII argument"
+                                  : "unknown argument: " + printable;
         return false;
     }
     if (options.package_root.empty()) {
@@ -76,7 +101,7 @@ int install_package(const InstallOptions& parsed,
     std::cout << (value.already_installed ? "already installed " : "installed ")
               << value.manifest.plugin_id << "@"
               << value.manifest.version << "\n"
-              << "root=" << value.install_root.string() << "\n"
+              << "root=" << openocean::io::path_to_utf8(value.install_root) << "\n"
               << "digest=" << value.package_digest << "\n";
     if (value.generation != 0) {
         std::cout << "generation=" << value.generation << "\n";
@@ -84,15 +109,19 @@ int install_package(const InstallOptions& parsed,
     return 0;
 }
 
-}  // namespace
-
-int main(int argc, const char* const* argv) {
+template <typename Char>
+int run_installer(int argc, Char* const* argv) {
     if (argc < 2) {
         print_usage(std::cerr);
         return 1;
     }
 
-    const std::string command = argv[1];
+    const auto command = ascii_argument(std::basic_string_view<Char>(argv[1]));
+    if (command.empty()) {
+        std::cerr << "command must be ASCII\n";
+        print_usage(std::cerr);
+        return 1;
+    }
     if (command == "--version") {
         std::cout << openocean::product_version_banner("openocean_plugin_installer") << '\n';
         return 0;
@@ -120,3 +149,15 @@ int main(int argc, const char* const* argv) {
             ? openocean::plugin::PluginInstallMode::kEnsureExisting
             : openocean::plugin::PluginInstallMode::kRejectExisting);
 }
+
+}  // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t* argv[]) {
+    return run_installer(argc, argv);
+}
+#else
+int main(int argc, char* argv[]) {
+    return run_installer(argc, argv);
+}
+#endif

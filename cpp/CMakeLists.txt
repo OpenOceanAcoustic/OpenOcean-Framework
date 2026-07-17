@@ -254,6 +254,9 @@ add_executable(openocean_plugin_installer
 target_link_libraries(openocean_plugin_installer PRIVATE openocean_core)
 target_compile_features(openocean_plugin_installer PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_plugin_installer)
+if(MINGW)
+    target_link_options(openocean_plugin_installer PRIVATE -municode)
+endif()
 oo_set_runtime_output(openocean_plugin_installer "${OO_INSTALLER_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_plugin_installer)
 

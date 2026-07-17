@@ -1,6 +1,7 @@
 #include "openocean/plugin/sdk.hpp"
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/path_encoding.hpp"
 #include "openocean/io/yaml.hpp"
 #include "openocean/project/models.hpp"
 #include "openocean/wire/stable_abi.hpp"
@@ -117,7 +118,7 @@ void add_error(contracts::ContractValidationResult& result,
 }
 
 [[nodiscard]] std::string rel_string(const std::filesystem::path& path) {
-    return path.generic_string();
+    return io::path_to_utf8(path);
 }
 
 [[nodiscard]] bool unsafe_relative_path(const std::filesystem::path& path) {
@@ -149,7 +150,7 @@ void add_error(contracts::ContractValidationResult& result,
 [[nodiscard]] bool path_is_under_logs(const std::filesystem::path& path) {
     auto it = path.begin();
     if (it == path.end()) return false;
-    return it->generic_string() == "logs";
+    return rel_string(*it) == "logs";
 }
 
 [[nodiscard]] std::string digest_text(std::string_view content) {
@@ -281,17 +282,17 @@ void add_error(contracts::ContractValidationResult& result,
     if (ec) {
         return sdk_status(ErrorCode::kIoError,
                           "failed to create SDK output directory",
-                          path.parent_path().string(),
+                          io::path_to_utf8(path.parent_path()),
                           "Choose a writable package directory.");
     }
-    const auto temp = path.parent_path() /
-                      std::filesystem::path(path.filename().string() + ".tmp");
+    auto temp = path;
+    temp += ".tmp";
     {
         std::ofstream file(temp, std::ios::binary | std::ios::trunc);
         if (!file.is_open()) {
             return sdk_status(ErrorCode::kIoError,
                               "failed to open SDK output file",
-                              path.string(),
+                              io::path_to_utf8(path),
                               "Choose a writable package directory.");
         }
         file.write(content.data(),
@@ -299,7 +300,7 @@ void add_error(contracts::ContractValidationResult& result,
         if (!file.good()) {
             return sdk_status(ErrorCode::kIoError,
                               "failed to write SDK output file",
-                              path.string(),
+                              io::path_to_utf8(path),
                               "Check available disk space and permissions.");
         }
     }
@@ -318,7 +319,7 @@ void add_error(contracts::ContractValidationResult& result,
         std::filesystem::remove(temp, ec);
         return sdk_status(ErrorCode::kIoError,
                           "failed to commit SDK output file",
-                          path.string(),
+                          io::path_to_utf8(path),
                           "Check package directory permissions.");
     }
     return Status::Ok();
@@ -1409,11 +1410,11 @@ InterfaceBindBuilder& InterfaceBindBuilder::native_worker(
     package_execution_.kind = PackageExecutionKind::kNativeWorker;
     package_execution_.source_executable = std::move(source_executable);
     if (package_entrypoint.empty()) {
-        package_entrypoint = (std::filesystem::path("runtime") /
-            package_execution_.source_executable.filename()).generic_string();
+        package_entrypoint = rel_string(std::filesystem::path("runtime") /
+                                        package_execution_.source_executable.filename());
     }
     package_execution_.entrypoint = std::move(package_entrypoint);
-    command_entrypoint_ = package_execution_.source_executable.string();
+    command_entrypoint_ = io::path_to_utf8(package_execution_.source_executable);
     return *this;
 }
 
@@ -1427,11 +1428,11 @@ InterfaceBindBuilder& InterfaceBindBuilder::generic_cli(
     package_execution_.source_executable = std::move(source_executable);
     package_execution_.cli = std::move(mapping);
     if (package_entrypoint.empty()) {
-        package_entrypoint = (std::filesystem::path("runtime") /
-            package_execution_.source_executable.filename()).generic_string();
+        package_entrypoint = rel_string(std::filesystem::path("runtime") /
+                                        package_execution_.source_executable.filename());
     }
     package_execution_.entrypoint = std::move(package_entrypoint);
-    command_entrypoint_ = package_execution_.source_executable.string();
+    command_entrypoint_ = io::path_to_utf8(package_execution_.source_executable);
     return *this;
 }
 
@@ -2132,7 +2133,7 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
                      {"nodes", OrderedJson::array()},
                      {"execution", OrderedJson{{"kind", owned(to_string(spec.execution.kind))},
                                                 {"entrypoint", spec.execution.entrypoint},
-                                                {"source_executable", spec.execution.source_executable.generic_string()},
+                                                {"source_executable", io::path_to_utf8(spec.execution.source_executable)},
                                                 {"timeout_ms", spec.execution.timeout_ms},
                                                 {"max_stdout_bytes", spec.execution.max_stdout_bytes},
                                                 {"max_stderr_bytes", spec.execution.max_stderr_bytes},
@@ -2185,7 +2186,8 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
         const auto execution = json.at("execution");
         spec.execution.kind = package_execution_kind_from_string(execution.value("kind", ""));
         spec.execution.entrypoint = execution.value("entrypoint", "");
-        spec.execution.source_executable = execution.value("source_executable", "");
+        spec.execution.source_executable = io::path_from_utf8(
+            execution.value("source_executable", std::string{}));
         spec.execution.timeout_ms = execution.value("timeout_ms", std::uint64_t{30000});
         spec.execution.max_stdout_bytes = execution.value("max_stdout_bytes", std::size_t{1024U * 1024U});
         spec.execution.max_stderr_bytes = execution.value("max_stderr_bytes", std::size_t{256U * 1024U});
@@ -2902,7 +2904,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                           std::filesystem::path("stubs") /
                                               "command" / (name + ".json"),
                                           descriptor.body_json});
-            const auto executable = std::filesystem::path(descriptor.entrypoint);
+            const auto executable = io::path_from_utf8(descriptor.entrypoint);
             std::error_code ec;
             if (!executable.empty() && std::filesystem::is_regular_file(executable, ec) &&
                 !ec && !unsafe_relative_path(executable.filename())) {
@@ -2928,7 +2930,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                           std::filesystem::path("stubs") /
                                               "process" / (name + ".json"),
                                           descriptor.body_json});
-            const auto executable = std::filesystem::path(descriptor.entrypoint);
+            const auto executable = io::path_from_utf8(descriptor.entrypoint);
             std::error_code ec;
             if (!executable.empty() &&
                 std::filesystem::is_regular_file(executable, ec) &&
@@ -3195,7 +3197,14 @@ Result<ApkgPackage> pack_apkg_archive(
     }
     archive_write_set_format_zip(writer);
     archive_write_set_options(writer, "zip:compression=deflate");
-    if (archive_write_open_filename(writer, archive_path.string().c_str()) != ARCHIVE_OK) {
+#ifdef _WIN32
+    const auto archive_open_result =
+        archive_write_open_filename_w(writer, archive_path.c_str());
+#else
+    const auto archive_open_result =
+        archive_write_open_filename(writer, archive_path.c_str());
+#endif
+    if (archive_open_result != ARCHIVE_OK) {
         auto status = archive_status("failed to open compressed APKG output", writer);
         archive_write_free(writer);
         return Result<ApkgPackage>::Error(std::move(status));
@@ -3458,7 +3467,7 @@ Result<ApkgPackage> build_composite_apkg_archive(
                     dependency.plugin_id,
                     "Rebuild the composite against the installed dependency interface."));
             }
-            const auto install_root = std::filesystem::path(
+            const auto install_root = io::path_from_utf8(
                 match->value("install_root", std::string{}));
             if (!std::filesystem::is_directory(install_root, ec) || ec ||
                 !path_is_within(install_root, store_root)) {
@@ -3601,7 +3610,14 @@ Result<ApkgPackage> build_composite_apkg_archive(
     archive* reader = archive_read_new();
     archive_read_support_format_zip(reader);
     archive_read_support_filter_all(reader);
-    if (archive_read_open_filename(reader, archive_path.string().c_str(), 10240) != ARCHIVE_OK) {
+#ifdef _WIN32
+    const auto archive_open_result =
+        archive_read_open_filename_w(reader, archive_path.c_str(), 10240);
+#else
+    const auto archive_open_result =
+        archive_read_open_filename(reader, archive_path.c_str(), 10240);
+#endif
+    if (archive_open_result != ARCHIVE_OK) {
         auto status = archive_status("failed to open compressed APKG", reader);
         archive_read_free(reader);
         std::filesystem::remove_all(staging, ec);
@@ -3614,7 +3630,8 @@ Result<ApkgPackage> build_composite_apkg_archive(
     archive_entry* entry = nullptr;
     while (archive_read_next_header(reader, &entry) == ARCHIVE_OK) {
         const char* raw = archive_entry_pathname_utf8(entry);
-        const std::filesystem::path relative = raw == nullptr ? std::filesystem::path{} : raw;
+        const std::filesystem::path relative =
+            raw == nullptr ? std::filesystem::path{} : io::path_from_utf8(raw);
         const auto key = rel_string(relative.lexically_normal());
         const auto type = archive_entry_filetype(entry);
         const auto declared_size = archive_entry_size(entry);
@@ -3941,7 +3958,7 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         return Result<InstalledPluginPackage>::Error(sdk_status(
             ErrorCode::kIoError,
             "failed to create isolated plugin staging root",
-            staging_root.string(),
+            io::path_to_utf8(staging_root),
             "Choose a writable plugin store root."));
     }
 
@@ -4025,7 +4042,7 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         return Result<InstalledPluginPackage>::Error(sdk_status(
             ErrorCode::kCacheCorrupt,
             "plugin install directory exists without a matching registry entry",
-            install_root.string(),
+            io::path_to_utf8(install_root),
             "Repair the plugin store before ensuring bundled packages."));
     }
     registry["packages"] = std::move(retained_packages);
@@ -4051,7 +4068,8 @@ Result<InstalledPluginPackage> install_single_apkg_package(
             std::filesystem::remove_all(staging_root, ec);
             return Result<InstalledPluginPackage>::Error(sdk_status(
                 ErrorCode::kIoError, "failed to stage existing plugin replacement",
-                install_root.string(), "Close plugin files and retry installation."));
+                io::path_to_utf8(install_root),
+                "Close plugin files and retry installation."));
         }
     }
     std::filesystem::rename(staging_root, install_root, ec);
@@ -4063,7 +4081,8 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         std::filesystem::remove_all(staging_root, ec);
         return Result<InstalledPluginPackage>::Error(sdk_status(
             ErrorCode::kIoError, "failed to atomically publish plugin package",
-            install_root.string(), "Verify plugin store permissions and retry."));
+            io::path_to_utf8(install_root),
+            "Verify plugin store permissions and retry."));
     }
     const auto rollback_install = [&] {
         std::error_code rollback_ec;
@@ -4087,7 +4106,7 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         {"plugin_id", package.manifest.plugin_id},
         {"plugin_version", package.manifest.version},
         {"abi_version", package.manifest.abi_version},
-        {"install_root", install_root.string()},
+        {"install_root", io::path_to_utf8(install_root)},
         {"package_digest", package.package_digest},
         {"generation", store_generation},
     };
@@ -4118,7 +4137,8 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         std::vector<PluginManifest> manifests;
         for (const auto& entry : registry["packages"]) {
             if (!entry.is_object()) continue;
-            const auto root = std::filesystem::path(entry.value("install_root", ""));
+            const auto root = io::path_from_utf8(
+                entry.value("install_root", std::string{}));
             auto text = read_text_file(root / "manifest.json",
                                        "registry.json.packages.manifest");
             if (text.is_error()) continue;
@@ -4489,8 +4509,8 @@ Result<InstalledPluginPackage> install_apkg_package(
             if (candidate.is_root) {
                 if (options.mode == PluginInstallMode::kEnsureExisting) {
                     InstalledPluginPackage ensured;
-                    ensured.install_root = existing->value(
-                        "install_root", std::string{});
+                    ensured.install_root = io::path_from_utf8(existing->value(
+                        "install_root", std::string{}));
                     ensured.manifest = candidate.package.manifest;
                     ensured.package_digest = candidate.package.package_digest;
                     ensured.generation = existing->value(
@@ -4614,7 +4634,7 @@ Result<RemovedPluginPackage> uninstall_apkg_package(
             "Refresh the plugin list before uninstalling."));
     }
 
-    const auto install_root = std::filesystem::path(
+    const auto install_root = io::path_from_utf8(
         removed_entry->value("install_root", std::string{}));
     if (install_root.empty() || !std::filesystem::is_directory(install_root, ec) || ec ||
         !path_is_within(install_root, plugin_store_root)) {
@@ -4646,7 +4666,7 @@ Result<RemovedPluginPackage> uninstall_apkg_package(
         return Result<RemovedPluginPackage>::Error(sdk_status(
             ErrorCode::kIoError,
             "failed to create uninstall staging directory",
-            staging_parent.string(),
+            io::path_to_utf8(staging_parent),
             "Close plugin files and verify plugin store permissions."));
     }
     std::filesystem::rename(install_root, staged_removal, ec);
@@ -4655,7 +4675,7 @@ Result<RemovedPluginPackage> uninstall_apkg_package(
         return Result<RemovedPluginPackage>::Error(sdk_status(
             ErrorCode::kIoError,
             "failed to stage plugin removal",
-            install_root.string(),
+            io::path_to_utf8(install_root),
             "Stop active runs using this plugin and retry."));
     }
 
@@ -4675,7 +4695,7 @@ Result<RemovedPluginPackage> uninstall_apkg_package(
         for (const auto& entry : registry["packages"]) {
             if (!entry.is_object()) continue;
             auto text = read_text_file(
-                std::filesystem::path(entry.value("install_root", std::string{})) /
+                io::path_from_utf8(entry.value("install_root", std::string{})) /
                     "manifest.json",
                 "registry.json.packages.manifest");
             if (text.is_error()) continue;
@@ -4804,7 +4824,7 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
         owned(kCoreChainNodeId), PluginNodeRole::kAlgorithm, std::nullopt,
         PluginNodeActivationMode::kExecAction});
     package_spec.execution.kind = PackageExecutionKind::kNativeWorker;
-    package_spec.execution.entrypoint = packaged_worker.generic_string();
+    package_spec.execution.entrypoint = rel_string(packaged_worker);
     package.package_spec_json = plugin_package_spec_to_json(package_spec).dump();
     return package;
 }

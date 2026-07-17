@@ -1,5 +1,7 @@
 #include "openocean/plugin/runtime_resolver.hpp"
 
+#include "openocean/io/path_encoding.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -57,14 +59,14 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
     if (!fs::exists(path, ec) || ec) {
         return Result<std::string>::Error(resolver_status(
             ErrorCode::kFileNotFound,
-            "file does not exist: " + path.string(),
+            "file does not exist: " + io::path_to_utf8(path),
             std::move(field_path),
             "Pass an existing file path."));
     }
     if (!fs::is_regular_file(path, ec) || ec) {
         return Result<std::string>::Error(resolver_status(
             ErrorCode::kInvalidArgument,
-            "path is not a regular file: " + path.string(),
+            "path is not a regular file: " + io::path_to_utf8(path),
             std::move(field_path),
             "Pass a regular file path."));
     }
@@ -72,7 +74,7 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
     if (ec || size > max_bytes) {
         return Result<std::string>::Error(resolver_status(
             ErrorCode::kResourceExhausted,
-            "file is too large to read: " + path.string(),
+            "file is too large to read: " + io::path_to_utf8(path),
             std::move(field_path),
             "Keep resolver JSON artifacts under the supported size limit."));
     }
@@ -81,7 +83,7 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
     if (!file.is_open()) {
         return Result<std::string>::Error(resolver_status(
             ErrorCode::kIoError,
-            "failed to open file: " + path.string(),
+            "failed to open file: " + io::path_to_utf8(path),
             std::move(field_path),
             "Check file permissions."));
     }
@@ -117,7 +119,8 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
     out.plugin_version = entry.value("plugin_version", std::string{});
     out.abi_version = entry.value("abi_version", std::string{});
     out.package_digest = entry.value("package_digest", std::string{});
-    out.install_root = entry.value("install_root", std::string{});
+    out.install_root = io::path_from_utf8(
+        entry.value("install_root", std::string{}));
     if (out.install_root.is_relative()) out.install_root = store_root / out.install_root;
     out.generation = entry.value("generation", std::uint64_t{1});
     if (out.generation == 0) out.generation = 1;
@@ -144,7 +147,7 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
 [[nodiscard]] Result<Json> find_process_stub_json(const ApkgPackage& package,
                                                   std::string_view manifest_node_id) {
     for (const auto& file : package.files) {
-        const auto rel = file.relative_path.generic_string();
+        const auto rel = io::path_to_utf8(file.relative_path);
         if (!rel.starts_with("stubs/process/") || file.relative_path.extension() != ".json") {
             continue;
         }
@@ -166,7 +169,7 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
 [[nodiscard]] Result<Json> find_command_stub_json(const ApkgPackage& package,
                                                   std::string_view manifest_node_id) {
     for (const auto& file : package.files) {
-        const auto rel = file.relative_path.generic_string();
+        const auto rel = io::path_to_utf8(file.relative_path);
         if (!rel.starts_with("stubs/command/") || file.relative_path.extension() != ".json") {
             continue;
         }
@@ -186,7 +189,7 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
 [[nodiscard]] Result<PluginPackageSpec> package_spec_from_package(
     const ApkgPackage& package) {
     for (const auto& file : package.files) {
-        if (file.relative_path.generic_string() == "package-spec.json") {
+        if (io::path_to_utf8(file.relative_path) == "package-spec.json") {
             return plugin_package_spec_from_json(file.content);
         }
     }
@@ -200,7 +203,7 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
     const auto found = std::find_if(
         package.files.begin(), package.files.end(),
         [&](const GeneratedFile& file) {
-            return file.relative_path.generic_string() == relative_path;
+            return io::path_to_utf8(file.relative_path) == relative_path;
         });
     return found == package.files.end() ? nullptr : &(*found);
 }
@@ -226,9 +229,9 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
                                                         const fs::path& executable) {
     const auto filename = executable.filename();
     for (const auto& [rel, digest] : package.file_digests) {
-        const fs::path rel_path = rel;
+        const fs::path rel_path = io::path_from_utf8(rel);
         if (rel_path.filename() == filename &&
-            rel_path.generic_string().starts_with("runtime/")) {
+            io::path_to_utf8(rel_path).starts_with("runtime/")) {
             return digest;
         }
     }
@@ -237,7 +240,8 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
 
 [[nodiscard]] Result<fs::path> resolve_installed_executable(const fs::path& install_root,
                                                             const Json& stub) {
-    const fs::path declared = stub.value("executable", std::string{});
+    const fs::path declared = io::path_from_utf8(
+        stub.value("executable", std::string{}));
     if (declared.empty()) {
         return Result<fs::path>::Error(resolver_status(
             ErrorCode::kFieldMissing,
@@ -423,7 +427,8 @@ struct PackageRuntimeFacts {
     spec.output_pin_id = "output";
     spec.use_pool = true;
     spec.snapshot_attributes = package_runtime_facts(package, entry).snapshot_attributes;
-    spec.snapshot_attributes["package.install_root"] = entry.install_root.string();
+    spec.snapshot_attributes["package.install_root"] =
+        io::path_to_utf8(entry.install_root);
 
     auto status = process::validate_protocol_worker_runtime_spec(spec);
     if (!status.ok()) {
