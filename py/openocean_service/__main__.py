@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from pathlib import Path
+from threading import Event, Thread
 
 import uvicorn
 
@@ -19,8 +21,20 @@ def _parser() -> argparse.ArgumentParser:
         choices=("critical", "error", "warning", "info", "debug", "trace"),
         default="info",
     )
+    parser.add_argument(
+        "--shutdown-file",
+        type=Path,
+        help="Exit cleanly when this local marker file appears.",
+    )
     parser.add_argument("--version", action="store_true")
     return parser
+
+
+def _watch_shutdown_file(path: Path, server: uvicorn.Server, stop: Event) -> None:
+    while not stop.wait(0.1):
+        if path.is_file():
+            server.should_exit = True
+            return
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -33,12 +47,37 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from openocean_service.main import app
 
-    uvicorn.run(
+    if options.shutdown_file is None:
+        uvicorn.run(
+            app,
+            host="127.0.0.1",
+            port=options.port,
+            log_level=options.log_level,
+        )
+        return 0
+
+    shutdown_file = options.shutdown_file.expanduser().resolve()
+    if shutdown_file.exists() and not shutdown_file.is_file():
+        _parser().error("--shutdown-file must be a file path")
+    server = uvicorn.Server(uvicorn.Config(
         app,
         host="127.0.0.1",
         port=options.port,
         log_level=options.log_level,
+    ))
+    stop = Event()
+    watcher = Thread(
+        target=_watch_shutdown_file,
+        args=(shutdown_file, server, stop),
+        name="openocean-service-shutdown-file",
+        daemon=True,
     )
+    watcher.start()
+    try:
+        server.run()
+    finally:
+        stop.set()
+        watcher.join(timeout=1.0)
     return 0
 
 

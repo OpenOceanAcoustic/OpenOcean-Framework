@@ -117,7 +117,15 @@ foreach ($file in Get-ChildItem -LiteralPath $StageRoot -Recurse -File |
 }
 
 $peAudit = Join-Path $FrameworkRoot 'scripts\Test-OpenOceanPeClosure.ps1'
-foreach ($relativeRoot in @('core', 'runtime', 'builder', 'installer', 'sdk\runtime', 'sdk\tools')) {
+foreach ($relativeRoot in @(
+    'core',
+    'runtime',
+    'builder',
+    'installer',
+    'service\openocean_service',
+    'sdk\runtime',
+    'sdk\tools'
+)) {
     Invoke-Native 'powershell' @(
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $peAudit,
         '-Root', (Join-Path $StageRoot $relativeRoot),

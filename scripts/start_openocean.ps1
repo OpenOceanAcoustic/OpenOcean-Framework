@@ -2,6 +2,7 @@
 param(
     [int]$Port = 8765,
     [string]$Workspace = '',
+    [string]$ShutdownFile = '',
     [switch]$OpenBrowser,
     [switch]$NoSeedBundledPlugins
 )
@@ -23,6 +24,20 @@ if ([string]::IsNullOrWhiteSpace($Workspace)) {
 }
 $Workspace = [System.IO.Path]::GetFullPath($Workspace)
 New-Item -ItemType Directory -Force -Path $Workspace | Out-Null
+
+$serviceArguments = @('--port', [string]$Port)
+if (-not [string]::IsNullOrWhiteSpace($ShutdownFile)) {
+    $ShutdownFile = [System.IO.Path]::GetFullPath($ShutdownFile)
+    if (Test-Path -LiteralPath $ShutdownFile) {
+        throw "Shutdown marker must not already exist: $ShutdownFile"
+    }
+    $shutdownParent = Split-Path -Parent $ShutdownFile
+    if ([string]::IsNullOrWhiteSpace($shutdownParent)) {
+        throw 'Shutdown marker must have a parent directory.'
+    }
+    New-Item -ItemType Directory -Force -Path $shutdownParent | Out-Null
+    $serviceArguments += @('--shutdown-file', $ShutdownFile)
+}
 
 $pluginStore = Join-Path $Workspace 'plugin_store'
 $installer = Join-Path $root 'installer\openocean_plugin_installer.exe'
@@ -70,5 +85,5 @@ if ($OpenBrowser) {
 }
 
 $service = Join-Path $root 'service\openocean_service\openocean_service.exe'
-& $service --port $Port
+& $service @serviceArguments
 exit $LASTEXITCODE
