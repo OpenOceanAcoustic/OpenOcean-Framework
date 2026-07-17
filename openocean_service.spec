@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
 
-project_root = Path(SPECPATH).parent
+project_root = Path(SPECPATH).resolve()
 python_root = project_root
 hidden_imports = collect_submodules("openocean_service") + [
     "uvicorn.logging",
