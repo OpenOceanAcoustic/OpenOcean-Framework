@@ -50,6 +50,10 @@ class OpsService:
             "service": "openocean_fastapi_service",
             "python_version": sys.version.split()[0],
             "fastapi_version": fastapi.__version__,
+            "product_version": self.config.product_version,
+            "source_commit": self.config.source_commit,
+            "build_type": self.config.build_type,
+            "target_arch": self.config.target_arch,
             "checks": checks,
         }
 

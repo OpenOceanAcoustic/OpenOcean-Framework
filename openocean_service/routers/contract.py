@@ -7,13 +7,14 @@ from openocean_service.models.contract import (
     ContractEndpoint,
     ContractResponse,
 )
+from openocean_service.config import ServiceConfig
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 
 router = APIRouter(tags=["contract"])
 
 
-def _contract_payload(app_control: dict) -> ContractResponse:
+def _contract_payload(app_control: dict, config: ServiceConfig) -> ContractResponse:
     endpoints = [
         ContractEndpoint(method="GET", path="/health", purpose="Basic service health."),
         ContractEndpoint(method="GET", path="/ops/health", purpose="Operational health and interactive host state."),
@@ -58,6 +59,10 @@ def _contract_payload(app_control: dict) -> ContractResponse:
     return ContractResponse(
         ok=True,
         contract_version=CONTRACT_VERSION,
+        product_version=config.product_version,
+        source_commit=config.source_commit,
+        build_type=config.build_type,
+        target_arch=config.target_arch,
         service_name="OpenOcean FastAPI UI Control Plane",
         endpoints=endpoints,
         lifecycle_states=[
@@ -109,9 +114,9 @@ def _contract_payload(app_control: dict) -> ContractResponse:
 
 @router.get("/contract", response_model=ContractResponse, summary="Read the UI control plane contract")
 def contract(service: EngineService = Depends(engine_service)) -> ContractResponse:
-    return _contract_payload(service.app_control_contract())
+    return _contract_payload(service.app_control_contract(), service.config)
 
 
 @router.get("/api/contract", response_model=ContractResponse, summary="Read the UI control plane contract")
 def api_contract(service: EngineService = Depends(engine_service)) -> ContractResponse:
-    return _contract_payload(service.app_control_contract())
+    return _contract_payload(service.app_control_contract(), service.config)

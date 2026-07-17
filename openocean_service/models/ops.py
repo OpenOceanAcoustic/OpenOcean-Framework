@@ -17,6 +17,10 @@ class OpsHealthResponse(BaseModel):
     service: str
     python_version: str
     fastapi_version: str
+    product_version: str
+    source_commit: str
+    build_type: str
+    target_arch: str
     checks: list[OpsCheck]
 
 
