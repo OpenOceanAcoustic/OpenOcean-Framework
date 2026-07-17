@@ -32,11 +32,11 @@ Studio -> Service -> AppHost -> Engine -> Process Plugin
 
 系列仓库：
 
-- [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework)：C++ Engine、AppHost、SDK、Builder、Installer。
-- [OpenOcean-Service](https://github.com/OpenOceanAcoustic/OpenOcean-Service)：FastAPI 与本地 AppHost 生命周期。
-- [OpenOcean-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Studio)：本仓库。
-- [OpenOcean-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Distribution)：产品锁、便携发行和真实 OOB E2E。
-- [OpenOcean-Framework-docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-docs)：系列架构、里程碑与审计材料。
+- [OpenOcean-Framework-Core](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Core)：C++ Engine、AppHost、SDK、Builder、Installer。
+- [OpenOcean-Framework-Service](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Service)：FastAPI 与本地 AppHost 生命周期。
+- [OpenOcean-Framework-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Studio)：本仓库。
+- [OpenOcean-Framework-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Distribution)：产品锁、便携发行和真实 OOB E2E。
+- [OpenOcean-Framework-Docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Docs)：系列架构、里程碑与审计材料。
 
 ## 兼容矩阵
 
