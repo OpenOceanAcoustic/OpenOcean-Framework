@@ -24,7 +24,7 @@ Framework 不定义 `Bellhop2D` 产品节点。OOB 在 Studio 中以第三方插
 
 ## Interface Bind 事实
 
-`OpenOcean-OOB-Plugin/plugins/oob_demo/binding.cpp` 在 descriptor export 阶段读取固定的
+`OpenOcean-Framework-Plugin-Bellhop/plugins/oob_demo/binding.cpp` 在 descriptor export 阶段读取固定的
 `samples/MunkB_Coh.json`，该文件复制自 `E:/phD_sysu/Framework/test_payload/MunkB_Coh.json`。
 binding 声明以下 16 个独立输入字段：
 

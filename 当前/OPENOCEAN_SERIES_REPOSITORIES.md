@@ -23,7 +23,7 @@ Studio -> Service -> AppHost -> Engine -> Plugin
 | OpenOcean-Framework-Studio | 蓝图编辑、运行/调试可视化、OpenAPI 客户端 | 手写第二套后端 DTO、直接调用 AppHost 或 Runtime |
 | OpenOcean-Framework-Distribution | 产品版本、组件锁、staging、便携认证、跨仓 OOB E2E | 成为新的业务运行时或复制各组件源码 |
 | OpenOcean-Framework-Docs | 设计、里程碑、审计与验收事实 | 承载可执行实现或以历史归档覆盖当前代码事实 |
-| OpenOcean-OOB-Plugin | Reference Domain Plugin、OOB/SHD 语义 | 将领域类型和字段反向固化进 Framework Core |
+| OpenOcean-Framework-Plugin-Bellhop | Bellhop Reference Domain Plugin、OOB/SHD 语义 | 将领域类型和字段反向固化进 Framework Core |
 
 ## 3. 稳定契约
 
@@ -45,7 +45,7 @@ FastAPI 仍通过常驻 `openocean_app_host interactive` 的 stdin/stdout NDJSON
 | Service | `8ae71b5` | 独立 FastAPI、确定性 LF OpenAPI、PyInstaller onedir |
 | Studio | `7074a07` | 独立 React 项目、OpenAPI lock、生成 DTO 与运行期配置 |
 | Distribution | `5b17863` | 锁定最终组件摘要，并显式安装本仓独立浏览器验收依赖 |
-| OOB Reference Plugin | `76d1888` | SDK-only 领域插件边界 README |
+| Bellhop Reference Plugin | `3fb89a2` | SDK-only 领域插件边界与标准仓库身份 README |
 
 远端 Private 仓库创建与推送必须在 `gh auth login` 成功后执行；认证失败时不得伪装成已发布，也不得自动改写远端历史。
 

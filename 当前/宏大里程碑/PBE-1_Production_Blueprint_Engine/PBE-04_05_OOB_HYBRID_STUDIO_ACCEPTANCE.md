@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 验收必须使用 `OpenOcean-OOB-Plugin/dist/oob_compute.apkg` 与 `oob_shd_writer.apkg`，不能用 mock 替代最终判定。
+- 验收必须使用 `OpenOcean-Framework-Plugin-Bellhop/dist/oob_compute.apkg` 与 `oob_shd_writer.apkg`，不能用 mock 替代最终判定。
 - Core 不定义 OOB/SHD 物理字段；字段契约只来自 `.apkg`。
 - exec token 不进入 Stable ABI；插件只收 PayloadEnvelope 与 ArtifactDescriptor。
 - `condition=true` 必须产生真实 SHD；`condition=false` 必须跳过 OOB 与 Writer，且不得产生目标文件。

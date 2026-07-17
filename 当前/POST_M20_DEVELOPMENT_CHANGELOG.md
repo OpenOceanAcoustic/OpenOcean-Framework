@@ -2,12 +2,13 @@
 
 ## 2026-07-18 - OpenOcean Framework Family Repository Rename
 
-- 仓库身份统一为 `OpenOcean-Framework-Core/Service/Studio/Distribution/Docs`；`OpenOcean-OOB-Plugin` 继续作为外部 Reference Domain Plugin。
+- 仓库身份统一为 `OpenOcean-Framework-Core/Service/Studio/Distribution/Docs`；Bellhop 参考插件使用 `OpenOcean-Framework-Plugin-Bellhop`，仍是 Core 之外的 SDK 消费者。
 - Core、Service、Studio、Distribution、Docs 与 OOB 的当前导航、默认 sibling 路径和 Distribution lock 已完成硬切换，不保留旧名兼容别名。
 - Service 通过固定 OpenAPI 检查与 43 项 pytest；Studio 通过 OpenAPI lock、55 项 Vitest 和生产构建；Distribution lock 精确验证 4 个组件 commit、源码归档摘要和 OpenAPI 摘要。
 - Core 两次全量 97 项均为 96 项通过；APKG certification 的功能、故障矩阵和资源归零全部通过，但 Windows isolation root 清理稳定触发句柄竞争，定向复跑 1/1 通过。该既存质量阻塞需独立修复，不能记为全量通过。
 - 本地 Core、Service、Studio、Distribution、Docs 已全部移动到标准目录；Core/Docs 主检出与 PBE linked worktree 已完成 `git worktree repair`，新路径均可正常识别 Git 根和分支。
 - 旧顶层 `OpenOcean-Framework` 已不再是仓库，其生成物已原样移入 `.codex-tmp/legacy-OpenOcean-Framework-generated`；旧 `.codex-worktrees/OpenOcean-Framework-pbe1` 也已无 `.git`，仅因现有进程占用构建产物而暂留为生成物外壳，不得作为仓库使用。
+- `OpenOcean-OOB-Plugin` 已硬切换为 `OpenOcean-Framework-Plugin-Bellhop`；Distribution BOM 角色同步改为 `bellhop_reference_plugin`，运行期插件/schema/ABI ID 不变。
 - GitHub 新仓创建、远端重绑和推送等待 `gh auth login`，不自动创建旧名兼容仓库。
 - 事实源：[执行记录](后M20开发日志/2026-07-18_OpenOcean_Framework_Family_Rename_Execution.md)、[改名设计](后M20开发日志/2026-07-18_OpenOcean_Framework_Family_Rename_Design.md)。
 

@@ -2,7 +2,7 @@
 
 Date: 2026-07-18
 
-Status: Approved Design; Implementation Pending
+Status: Locally Implemented; amended by the Bellhop plugin repository rename on 2026-07-18
 
 ## 1. Objective
 
@@ -16,7 +16,7 @@ OpenOcean-Framework-Distribution
 OpenOcean-Framework-Docs
 ```
 
-`OpenOcean-OOB-Plugin` remains an external Reference Domain Plugin. It consumes the exported SDK and must not be presented as part of the infrastructure family.
+The external reference plugin is named `OpenOcean-Framework-Plugin-Bellhop`. It consumes the exported SDK; the shared `OpenOcean-Framework-` prefix identifies the product family but does not move Bellhop or SHD semantics into Core.
 
 ## 2. Canonical Rename Map
 
@@ -27,7 +27,7 @@ OpenOcean-Framework-Docs
 | `OpenOcean-Studio` | `OpenOcean-Framework-Studio` |
 | `OpenOcean-Distribution` | `OpenOcean-Framework-Distribution` |
 | `OpenOcean-Framework-docs` | `OpenOcean-Framework-Docs` |
-| `OpenOcean-OOB-Plugin` | unchanged |
+| `OpenOcean-OOB-Plugin` | `OpenOcean-Framework-Plugin-Bellhop` |
 
 The same mapping applies to current local checkout directory names and GitHub repository URLs.
 
@@ -39,7 +39,7 @@ The rename changes repository identity, navigation and default checkout paths. I
 - C++ namespace remains `openocean`.
 - CMake targets and executable names remain unchanged.
 - `openocean.app_host.control.v1`, `openocean.service.rest.v1`, Stable ABI, worker protocol and PackageSpec identifiers remain unchanged.
-- Distribution lock component keys remain `framework`, `service`, `studio` and `oob_reference_plugin`; only repository coordinates change.
+- Distribution lock component keys are `framework`, `service`, `studio` and `bellhop_reference_plugin`.
 - Plugin IDs, schema IDs, interface hashes and APKG digests are not changed merely because repositories are renamed.
 - Framework Git history is not rewritten.
 
@@ -86,7 +86,7 @@ Archived historical documents may retain old names as historical evidence. When 
 
 - README navigation.
 - OpenAPI lock `service_repository` coordinate.
-- No change to OOB external plugin paths except where a family repository was referenced.
+- Bellhop reference plugin paths use the canonical `OpenOcean-Framework-Plugin-Bellhop` sibling directory.
 
 ### Distribution
 
@@ -97,11 +97,11 @@ Archived historical documents may retain old names as historical evidence. When 
 
 Repository renaming alone does not change source archive SHA256 values because Git archive contents remain unchanged. Any content update made for this migration creates a new commit and therefore requires recomputing the affected component commit and source archive digest in the Distribution lock.
 
-### Docs And OOB
+### Docs And Bellhop Plugin
 
 - Current series navigation and current-fact documents use canonical names.
 - Current audit HTML links target the new sibling directories.
-- OOB README points to the renamed family repositories while retaining its external-plugin identity.
+- Bellhop plugin README points to the renamed family repositories while retaining its external SDK-consumer identity.
 
 ## 7. Verification Gates
 
@@ -112,7 +112,7 @@ Core:         Debug build and 97 CTest tests
 Service:      pytest and deterministic OpenAPI export
 Studio:       OpenAPI lock check, Vitest and production build
 Distribution: lock verification and package dependency install
-OOB:          README/link audit; plugin source identity unchanged
+Bellhop plugin: README/link audit; runtime plugin and schema identities unchanged
 Docs:         current-fact name scan and git diff check
 ```
 
@@ -137,7 +137,7 @@ Local migration and validation may complete without GitHub authentication. Remot
 - `OpenOceanAcoustic/OpenOcean-Framework-Docs` exists;
 - local remotes point to those exact repositories.
 
-The OOB repository remains `OpenOceanAcoustic/OpenOcean-OOB-Plugin`.
+The Bellhop reference plugin repository is `OpenOceanAcoustic/OpenOcean-Framework-Plugin-Bellhop`.
 
 ## 9. Exit Criteria
 

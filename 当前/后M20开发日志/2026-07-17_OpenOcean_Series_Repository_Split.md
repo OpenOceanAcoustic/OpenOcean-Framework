@@ -10,7 +10,7 @@ Status: Local Implementation Verified; Remote Publication Pending
 - Framework 发布 `openocean.app_host.control.v1`；Service 发布 `openocean.service.rest.v1`；Studio 锁定 OpenAPI；Distribution 发布 `openocean.distribution.lock.v1`。
 - Framework 最终提交 `5b69fbe` 不再维护 FastAPI、Studio 与产品发行脚本，并将 SDK stub 路径限制为短可审计名称。
 - Service `8ae71b5` 将 OpenAPI 固化为跨平台确定性 LF 字节；Studio `7074a07` 锁定该制品并验证生成 DTO 后工作区无差异。
-- OOB 提交 `76d1888` 明确为 SDK-only Reference Domain Plugin。
+- Bellhop 插件仓库后续以 `OpenOcean-Framework-Plugin-Bellhop` 固化 SDK-only Reference Domain Plugin 边界；当前身份提交为 `3fb89a2`。
 
 ## Design Boundary
 

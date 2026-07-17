@@ -16,7 +16,7 @@
 | [OpenOcean-Framework-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Distribution) | 产品版本、组件锁、便携发行和跨仓库 OOB E2E |
 | [OpenOcean-Framework-Docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Docs) | 系列架构、里程碑和审计文档 |
 
-参考领域插件：[OpenOcean-OOB-Plugin](https://github.com/OpenOceanAcoustic/OpenOcean-OOB-Plugin)。它是 SDK 外部消费者，不定义 Framework Core 语义。
+参考领域插件：[OpenOcean-Framework-Plugin-Bellhop](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Plugin-Bellhop)。它是 SDK 外部消费者，不定义 Framework Core 语义。
 
 ## 架构链
 

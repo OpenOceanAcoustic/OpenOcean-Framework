@@ -10,7 +10,7 @@ An external plugin workspace consumes only the copyable SDK bundle produced in
 Framework private source files.
 
 ```text
-OpenOcean-OOB-Plugin/
+OpenOcean-Framework-Plugin-Bellhop/
   sdk/
   oob/
   plugins/oob_demo/
