@@ -1,0 +1,83 @@
+# OpenOcean Framework Family Repository Rename Execution Record
+
+日期：2026-07-18
+
+状态：代码与契约已提交；本地 Core/Docs 目录移动和 GitHub 远端迁移受外部状态阻塞。
+
+## 目标身份
+
+| 组件 | 标准仓库名 | 角色 |
+| --- | --- | --- |
+| Core | `OpenOcean-Framework-Core` | C++ Engine、AppHost、SDK、Builder、Installer、Stable ABI |
+| Service | `OpenOcean-Framework-Service` | FastAPI、AppHost 生命周期、REST/OpenAPI |
+| Studio | `OpenOcean-Framework-Studio` | React Flow 蓝图工作台 |
+| Distribution | `OpenOcean-Framework-Distribution` | 产品锁、便携发行、跨仓 E2E |
+| Docs | `OpenOcean-Framework-Docs` | 架构、里程碑与审计事实 |
+| OOB | `OpenOcean-OOB-Plugin` | 外部 Reference Domain Plugin，不纳入 Framework 子仓命名 |
+
+产品名 `OpenOcean`、C++ namespace、原生 target、AppHost/REST contract、Stable ABI、worker protocol、PackageSpec、plugin/schema ID 均未改名。
+
+## 提交事实
+
+| 仓库 | 提交 | 内容 |
+| --- | --- | --- |
+| Core | `b2d9407` | 系列导航、Issue tracker、docs 路径与 Python worker 模板切换 |
+| Service | `66332b4` | 系列导航、Core release 源与 Docs sibling 路径切换 |
+| Studio | `7d50293` | 系列导航与 Service OpenAPI lock 仓库坐标切换 |
+| Distribution | `a60e010` | 仓库坐标、默认 sibling 路径及组件 lock 切换 |
+| Distribution | `aba27c9` | OOB 身份提交后的 lock 摘要刷新 |
+| OOB | `3afaaae` | 系列导航与 SDK 示例路径切换 |
+| Docs | `67ca176` | 当前事实源、PBE-09 文档与审计 HTML 链接切换 |
+
+Docs 设计和计划提交为 `b12d0ec`、`6f744b7`。
+
+## Distribution Lock
+
+| 组件 | Commit | Source archive SHA256 |
+| --- | --- | --- |
+| Framework | `b2d940738d5bd0fd8c2e0e90019af601e7dd4228` | `5d3079105d99f29497b97f84fb30f36a3e726cdae63633e77221420e9c890f10` |
+| Service | `66332b48f45478e9433e845296f779491bdf550e` | `6c778de639d294a2b77e82221d78b39bcead4e44ce2dfe2abcbf7fe2b5a056dd` |
+| Studio | `7d50293ab7012edc7b4d0cdaeb75b9ec7d8b6c8a` | `7cfdd794c07a90ae9e5aa7742d1bc03645ec20977788e776fd12e46cf7f0b66e` |
+| OOB | `3afaaaec359c73e2e174a423097a5fbdd24a7b19` | `a9572154ef28e8d5d69fe6be94dc4addbd305e1e8e36b2ea5229cc68d2f24f47` |
+
+Component keys 保持 `framework/service/studio/oob_reference_plugin`，因为它们是产品 BOM 角色，不是仓库名称。
+
+## 验证证据
+
+- Core：Debug 构建通过。全量 CTest 首次为 96/97；失败项所有功能检查及资源归零均通过，仅 Windows 删除 isolation root 时遇到临时句柄占用；`test_apkg_certification` 定向复跑 1/1 通过。
+- Service：固定 OpenAPI 检查通过，pytest 43/43 通过。
+- Studio：OpenAPI lock 检查通过，Vitest 55/55 通过，TypeScript 与 Vite production build 通过。
+- Distribution：`Test-DistributionLock.ps1` 验证 4/4 组件及 OpenAPI 摘要通过；独立 test wrapper 通过。
+- 当前源文件扫描未发现旧仓库名；迁移设计和计划中保留的旧名称只用于描述 `old -> new`。
+
+## 本地目录状态
+
+已移动：
+
+```text
+OpenOcean-Framework-Service
+OpenOcean-Framework-Studio
+OpenOcean-Framework-Distribution
+```
+
+待移动：
+
+```text
+OpenOcean-Framework      -> OpenOcean-Framework-Core
+OpenOcean-Framework-docs -> OpenOcean-Framework-Docs
+```
+
+两个待移动目录都包含 linked worktree。Windows 报目录被另一进程使用；当前 VS Code 进程仍在运行。执行器没有强杀用户编辑器，也没有复制出第二套会漂移的 checkout。关闭相关 VS Code 窗口后应执行目录移动，再由 Git 运行 `git worktree repair`，禁止手工编辑 `.git/worktrees`。
+
+## 远端状态
+
+`gh auth status` 显示当前未登录 GitHub。新远端仓库尚未创建，现有 Core/Docs remote 仍指向旧仓；Service、Studio、Distribution 尚未绑定远端。后续必须先执行 `gh auth login`，然后创建 Private 新仓、更新 remote/upstream 并逐仓推送。不得创建旧名兼容仓库或静默保留双写远端。
+
+## 收口条件
+
+1. 关闭占用 Core/Docs 的 VS Code 窗口，完成本地目录移动和 worktree repair。
+2. 在新标准路径重新运行 Core 97 项 CTest、Service 43 项 pytest、Studio 55 项 Vitest/build 和 Distribution lock gate。
+3. GitHub 登录后创建五个新仓，重绑 remote/upstream 并推送。
+4. 从新远端 fresh clone，执行 Distribution 跨仓发行门禁。
+
+以上条件全部满足前，本切片不得标记为 Remote Verified。
