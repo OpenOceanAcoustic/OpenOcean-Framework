@@ -32,7 +32,7 @@
         "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
         "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
         "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
-        "OPENOCEAN_PRODUCT_BIN_ROOT": "${sourceDir}/bin",
+        "OPENOCEAN_PRODUCT_BIN_ROOT": "${sourceDir}/bin/gcc-release",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_WERROR": "ON"
       }

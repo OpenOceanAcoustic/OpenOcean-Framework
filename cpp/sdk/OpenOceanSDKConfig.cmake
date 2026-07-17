@@ -1,12 +1,30 @@
 include_guard(GLOBAL)
 
 get_filename_component(_OO_SDK_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
-find_package(yaml-cpp CONFIG REQUIRED)
 
-get_filename_component(_OO_TOOLCHAIN_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
-get_filename_component(_OO_TOOLCHAIN_PREFIX "${_OO_TOOLCHAIN_BIN}" DIRECTORY)
-find_library(_OO_ARCHIVE_LIBRARY NAMES archive libarchive
-    HINTS "${_OO_TOOLCHAIN_PREFIX}/lib" REQUIRED)
+foreach(_required IN ITEMS
+        "lib/libopenocean_core.a"
+        "lib/libyaml-cpp.dll.a"
+        "lib/libarchive.dll.a"
+        "runtime/libyaml-cpp.dll"
+        "runtime/libarchive-13.dll")
+    if(NOT EXISTS "${_OO_SDK_ROOT}/${_required}")
+        message(FATAL_ERROR "OpenOcean SDK is incomplete: ${_required}")
+    endif()
+endforeach()
+file(GLOB _OO_MIMALLOC_LIBRARIES "${_OO_SDK_ROOT}/lib/libmimalloc*.a")
+list(LENGTH _OO_MIMALLOC_LIBRARIES _OO_MIMALLOC_COUNT)
+if(NOT _OO_MIMALLOC_COUNT EQUAL 1)
+    message(FATAL_ERROR "OpenOcean SDK must contain exactly one mimalloc library")
+endif()
+list(GET _OO_MIMALLOC_LIBRARIES 0 _OO_MIMALLOC_LIBRARY)
+
+add_library(OpenOceanSDK::YamlCpp UNKNOWN IMPORTED)
+set_target_properties(OpenOceanSDK::YamlCpp PROPERTIES
+    IMPORTED_LOCATION "${_OO_SDK_ROOT}/lib/libyaml-cpp.dll.a")
+add_library(OpenOceanSDK::LibArchive UNKNOWN IMPORTED)
+set_target_properties(OpenOceanSDK::LibArchive PROPERTIES
+    IMPORTED_LOCATION "${_OO_SDK_ROOT}/lib/libarchive.dll.a")
 
 add_library(OpenOceanSDK::Core STATIC IMPORTED)
 set_target_properties(OpenOceanSDK::Core PROPERTIES
@@ -15,7 +33,7 @@ set_target_properties(OpenOceanSDK::Core PROPERTIES
         "${_OO_SDK_ROOT}/include;${_OO_SDK_ROOT}/third-party/include"
     INTERFACE_COMPILE_FEATURES cxx_std_20
     INTERFACE_LINK_LIBRARIES
-        "yaml-cpp::yaml-cpp;${_OO_ARCHIVE_LIBRARY};${_OO_SDK_ROOT}/lib/libmimalloc-debug.a;psapi;shell32;user32;advapi32;bcrypt")
+        "OpenOceanSDK::YamlCpp;OpenOceanSDK::LibArchive;${_OO_MIMALLOC_LIBRARY};psapi;shell32;user32;advapi32;bcrypt")
 
 set(OpenOceanSDK_FOUND TRUE)
 set(OpenOceanSDK_ROOT "${_OO_SDK_ROOT}")
@@ -42,6 +60,14 @@ function(openocean_add_plugin)
     add_executable(${OO_PLUGIN_TARGET}_spec_exporter
         "${OO_PLUGIN_BINDING}" "${_exporter_source}")
     target_link_libraries(${OO_PLUGIN_TARGET}_spec_exporter PRIVATE OpenOceanSDK::Core)
+    file(GLOB _oo_sdk_runtime_dlls "${_OO_SDK_ROOT}/runtime/*.dll")
+    foreach(_runtime_dll IN LISTS _oo_sdk_runtime_dlls)
+        add_custom_command(TARGET ${OO_PLUGIN_TARGET}_spec_exporter POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${_runtime_dll}"
+                    "$<TARGET_FILE_DIR:${OO_PLUGIN_TARGET}_spec_exporter>"
+            VERBATIM)
+    endforeach()
 
     get_filename_component(_output "${OO_PLUGIN_OUTPUT}" ABSOLUTE
                            BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")

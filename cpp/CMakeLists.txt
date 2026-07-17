@@ -48,7 +48,17 @@ function(oo_copy_mingw_runtime_dlls target)
                 libgcc_s_seh-1.dll
                 libstdc++-6.dll
                 libwinpthread-1.dll
-                libyaml-cpp.dll)
+                libyaml-cpp.dll
+                libarchive-13.dll
+                libb2-1.dll
+                libbz2-1.dll
+                libcrypto-3-x64.dll
+                libexpat-1.dll
+                libiconv-2.dll
+                liblz4.dll
+                liblzma-5.dll
+                libzstd.dll
+                zlib1.dll)
             if(EXISTS "${_oo_compiler_bin_dir}/${_oo_dll}")
                 add_custom_command(TARGET ${target} POST_BUILD
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -299,6 +309,7 @@ add_custom_target(openocean_sdk_bundle ALL
             "${OO_SDK_BUNDLE_DIR}/third-party/include"
             "${OO_SDK_BUNDLE_DIR}/lib"
             "${OO_SDK_BUNDLE_DIR}/cmake"
+            "${OO_SDK_BUNDLE_DIR}/runtime"
             "${OO_SDK_BUNDLE_DIR}/tools"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${OO_ROOT}/include/openocean"
@@ -312,6 +323,10 @@ add_custom_target(openocean_sdk_bundle ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:mimalloc-static>"
             "${OO_SDK_BUNDLE_DIR}/lib/$<TARGET_FILE_NAME:mimalloc-static>"
+    COMMAND ${CMAKE_COMMAND}
+            "-DTOOLCHAIN_PREFIX=${OO_TOOLCHAIN_PREFIX}"
+            "-DSDK_ROOT=${OO_SDK_BUNDLE_DIR}"
+            -P "${CMAKE_SOURCE_DIR}/cmake/OpenOceanStageSdkDependencies.cmake"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${OO_ROOT}/sdk/OpenOceanSDKConfig.cmake"
             "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanSDKConfig.cmake"
