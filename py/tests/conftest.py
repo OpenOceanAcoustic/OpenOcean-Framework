@@ -28,6 +28,7 @@ def service_config(tmp_path: Path, repo_root: Path) -> ServiceConfig:
         workspace_root=tmp_path / "workspace",
         plugin_store_root=tmp_path / "store",
         app_host_path=repo_root / "bin" / "gcc-debug" / "core" / "openocean_app_host.exe",
+        studio_version="0.0.1-alpha.1",
         plugin_builder_path=repo_root / "bin" / "gcc-debug" / "builder" / "openocean_plugin_builder.exe",
         command_timeout_seconds=30.0,
     )

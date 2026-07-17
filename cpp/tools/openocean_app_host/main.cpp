@@ -47,6 +47,7 @@ struct InteractiveOptions {
 void print_usage(std::ostream& out) {
     out << "Usage:\n"
         << "  openocean_app_host --help\n"
+        << "  openocean_app_host contract --json\n"
         << "  openocean_app_host probe --workspace <dir> --plugin-store <dir>\n"
         << "  openocean_app_host scenario <scenario.json> --workspace <dir> "
            "[--plugin-store <dir>] --out <result.json>\n"
@@ -717,6 +718,29 @@ bool parse_interactive_args(int argc,
         {"outcome_class", socket.outcome_class},
         {"terminal_allowed", socket.terminal_allowed},
         {"default_route", socket.default_route},
+    };
+}
+
+[[nodiscard]] Json control_contract_json() {
+    Json commands = Json::array();
+    for (const auto& descriptor : openocean::app::application_control_commands()) {
+        commands.push_back(control_command_json(descriptor));
+    }
+    const auto build = openocean::product_build_facts();
+    return Json{
+        {"format", "openocean.app_host.control_contract"},
+        {"format_version", 1},
+        {"contract_version",
+         std::string(openocean::app::kApplicationControlContractVersion)},
+        {"framework_version", build.product_version},
+        {"source_commit", build.source_commit},
+        {"build_type", build.build_type},
+        {"target_arch", build.target_arch},
+        {"transport", "ndjson_stdio"},
+        {"framing", "one_utf8_json_object_per_line"},
+        {"request_id_required", true},
+        {"command_count", commands.size()},
+        {"commands", std::move(commands)},
     };
 }
 
@@ -2426,6 +2450,16 @@ int main(int argc, const char* const* argv) {
     }
     if (command == "--help" || command == "-h") {
         print_usage(std::cout);
+        return 0;
+    }
+
+    if (command == "contract") {
+        if (argc != 3 || std::string_view(argv[2]) != "--json") {
+            std::cerr << "contract requires --json\n";
+            print_usage(std::cerr);
+            return 1;
+        }
+        std::cout << control_contract_json().dump(2) << '\n';
         return 0;
     }
 

@@ -5,8 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from openocean_service.models.common import ErrorResponse
 
 
-CONTRACT_VERSION = "post-m20-ui-control-plane-v1"
-APP_CONTROL_CONTRACT_VERSION = "post-m20-application-control-v1"
+CONTRACT_VERSION = "openocean.service.rest.v1"
+APP_CONTROL_CONTRACT_VERSION = "openocean.app_host.control.v1"
 
 
 class ContractEndpoint(BaseModel):
@@ -50,6 +50,10 @@ class ContractResponse(BaseModel):
     ok: bool = Field(default=True, description="True when the contract was returned.")
     contract_version: str = Field(description="Stable UI control plane contract version.")
     product_version: str = Field(description="OpenOcean product release version.")
+    framework_version: str = Field(description="OpenOcean Framework component version.")
+    service_version: str = Field(description="OpenOcean Service component version.")
+    studio_version: str = Field(description="OpenOcean Studio component version.")
+    contract_versions: dict[str, str] = Field(description="Independent protocol contract versions.")
     source_commit: str = Field(description="Framework source commit used for this build.")
     build_type: str = Field(description="C++ product build type.")
     target_arch: str = Field(description="Target processor architecture.")

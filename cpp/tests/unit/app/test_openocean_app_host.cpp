@@ -786,7 +786,7 @@ TEST_CASE("openocean_app_host exposes the application control command contract",
     const auto result = parse_json_file(result_path);
     REQUIRE(result.at("ok").get<bool>());
     const auto command = result.at("commands").at(0);
-    REQUIRE(command.at("contract_version") == "pbe1-application-control-v3");
+    REQUIRE(command.at("contract_version") == "openocean.app_host.control.v1");
     REQUIRE(command.at("command_count").get<std::size_t>() >= 20U);
 
     const auto commands_text = command.at("commands").dump();
@@ -801,6 +801,29 @@ TEST_CASE("openocean_app_host exposes the application control command contract",
     const auto resources = result.at("commands").at(1);
     REQUIRE(resources.at("quiescent").get<bool>());
     REQUIRE(resources.at("current").at("active_runs") == 0);
+}
+
+TEST_CASE("openocean_app_host exports a standalone versioned control contract",
+          "[unit][app][host][contract][series-split]") {
+    TempRoot temp;
+    const auto stdout_path = temp.path / "standalone_contract.stdout";
+    const auto stderr_path = temp.path / "standalone_contract.stderr";
+
+    REQUIRE(invoke_app_host({"contract", "--json"}, stdout_path, stderr_path) == 0);
+    REQUIRE(read_text(stderr_path).empty());
+
+    const auto contract = parse_json_file(stdout_path);
+    REQUIRE(contract.at("format") == "openocean.app_host.control_contract");
+    REQUIRE(contract.at("format_version") == 1);
+    REQUIRE(contract.at("contract_version") == "openocean.app_host.control.v1");
+    REQUIRE(contract.at("framework_version") == "0.0.1-alpha.1");
+    REQUIRE_FALSE(contract.at("source_commit").get<std::string>().empty());
+    REQUIRE_FALSE(contract.at("build_type").get<std::string>().empty());
+    REQUIRE_FALSE(contract.at("target_arch").get<std::string>().empty());
+    REQUIRE(contract.at("transport") == "ndjson_stdio");
+    REQUIRE(contract.at("commands").is_array());
+    REQUIRE(contract.at("command_count") == contract.at("commands").size());
+    REQUIRE(contract.at("commands").size() >= 20U);
 }
 
 TEST_CASE("openocean_app_host exposes backend socket commands in scenario mode",

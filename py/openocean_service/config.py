@@ -11,7 +11,7 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _source_product_version() -> str:
+def _source_component_version() -> str:
     candidates = [_repo_root() / "VERSION"]
     if getattr(sys, "frozen", False):
         executable_root = Path(sys.executable).resolve().parent
@@ -32,7 +32,9 @@ class ServiceConfig:
     workspace_root: Path
     plugin_store_root: Path
     app_host_path: Path
-    product_version: str = field(default_factory=_source_product_version)
+    service_version: str = field(default_factory=_source_component_version)
+    product_version: str = field(default_factory=_source_component_version)
+    studio_version: str = "unknown"
     source_commit: str = "development"
     build_type: str = "Development"
     target_arch: str = platform.machine() or "unknown"
@@ -112,13 +114,20 @@ def load_config() -> ServiceConfig:
     if not product_version and version_path.is_file():
         product_version = version_path.read_text(encoding="utf-8").strip()
     if not product_version:
-        product_version = _source_product_version()
+        product_version = _source_component_version()
     return ServiceConfig(
         repo_root=repo_root,
         workspace_root=workspace_root,
         plugin_store_root=plugin_store_root,
         app_host_path=app_host_path,
         product_version=product_version,
+        service_version=(
+            os.getenv("OPENOCEAN_SERVICE_VERSION", "").strip()
+            or _source_component_version()
+        ),
+        studio_version=(
+            os.getenv("OPENOCEAN_STUDIO_VERSION", "").strip() or "unknown"
+        ),
         source_commit=os.getenv("OPENOCEAN_SOURCE_COMMIT", "development").strip() or "development",
         build_type=os.getenv("OPENOCEAN_BUILD_TYPE", "Development").strip() or "Development",
         target_arch=os.getenv("OPENOCEAN_TARGET_ARCH", platform.machine() or "unknown").strip() or "unknown",

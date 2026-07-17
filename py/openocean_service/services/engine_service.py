@@ -88,9 +88,12 @@ class EngineService:
 
     def app_control_contract(self) -> dict:
         command = self._host_command({"command": "list_control_commands"})
+        standalone = getattr(self.adapter, "app_host_contract", {})
         return {
             "app_control_contract_version": str(command.get("contract_version", "")),
             "app_host_commands": command.get("commands", []),
+            "framework_version": str(standalone.get("framework_version", "unknown")),
+            "framework_source_commit": str(standalone.get("source_commit", "unknown")),
         }
 
     def project_command(self, payload: dict) -> dict:
