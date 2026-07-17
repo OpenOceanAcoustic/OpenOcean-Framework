@@ -24,12 +24,6 @@
 
 namespace openocean::plugin {
 
-#define OPENOCEAN_DETAIL_JOIN_IMPL(lhs, rhs) lhs##rhs
-#define OPENOCEAN_DETAIL_JOIN(lhs, rhs) OPENOCEAN_DETAIL_JOIN_IMPL(lhs, rhs)
-#define OPENOCEAN_PLUGIN_BINDING(name)                                             \
-    ::openocean::plugin::PluginPackageSpec                                         \
-        OPENOCEAN_DETAIL_JOIN(openocean_plugin_binding_, name)()
-
 inline constexpr std::string_view kArithmeticExamplePluginId =
     "openocean.example.arithmetic";
 inline constexpr std::string_view kArithmeticExamplePluginVersion = "0.14.5";

@@ -1,17 +1,15 @@
-#include "openocean/plugin/sdk.hpp"
+#include "@OO_BINDING_HEADER_INCLUDE@"
 
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-
-::openocean::plugin::PluginPackageSpec openocean_plugin_binding_@OO_BINDING_TARGET@();
 
 int main(int argc, const char* const* argv) {
     if (argc != 3) {
         std::cerr << "usage: spec-exporter <worker> <output.json>\n";
         return 2;
     }
-    auto spec = openocean_plugin_binding_@OO_BINDING_TARGET@();
+    auto spec = @OO_FACTORY_FUNCTION@();
     spec.execution.source_executable = std::filesystem::path(argv[1]);
     const auto validation = openocean::plugin::validate_plugin_package_spec(spec);
     if (!validation.ok()) {

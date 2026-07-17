@@ -15,9 +15,10 @@ repository.
   `openocean_plugin_installer`.
 - `cmake/OpenOceanSDKConfig.cmake`: copyable CMake package entrypoint. Use
   `find_package(OpenOceanSDK CONFIG REQUIRED)` and link `OpenOceanSDK::Core`.
-- `openocean_add_plugin(TARGET ... BINDING ... WORKER ... OUTPUT ...)` compiles
-  the binding descriptor exporter and invokes the official builder. Plugin
-  projects must not implement their own ZIP/package builder.
+- `openocean_add_plugin(TARGET ... BINDING_HEADER ... BINDING_SOURCE ...
+  FACTORY_FUNCTION ... WORKER ... OUTPUT ...)` compiles a macro-free ordinary
+  C++ factory into the descriptor exporter and invokes the official builder.
+  Plugin projects must not implement their own ZIP/package builder.
 - `openocean.plugin_package_spec.v1` is the canonical SDK/Builder fact source;
   adapters are ordinary `.apkg` nodes with `node_role=adapter`.
 - Product process plugins use `openocean.process_worker.v3`. Older worker
@@ -26,8 +27,10 @@ repository.
 
 ## Boundaries
 
-- Use `interface_bind` to declare plugin id, version, ABI, schemas, payload
-  fields, node metadata, executor kind, and shared artifact capability.
+- Use `interface_bind` from an ordinary C++ factory function to declare plugin
+  id, version, ABI, schemas, payload fields, node metadata, executor kind, and
+  shared artifact capability. OpenOcean SDK public and generated code does not
+  require plugin registration macros.
 - Let `openocean_add_plugin()` invoke the official Builder to publish compressed
   APKG v2 archives. Plugin projects must not create ZIP files or package
   digests themselves.

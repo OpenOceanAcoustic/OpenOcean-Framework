@@ -22,6 +22,19 @@ if(sdk_config MATCHES "find_package\\(yaml-cpp" OR
    sdk_config MATCHES "_OO_TOOLCHAIN_PREFIX")
     message(FATAL_ERROR "SDK config must resolve dependencies from the SDK root")
 endif()
+file(GLOB_RECURSE first_party_sdk_sources
+    "${SDK_DIR}/include/openocean/*"
+    "${SDK_DIR}/cmake/*")
+foreach(first_party_sdk_source IN LISTS first_party_sdk_sources)
+    if(IS_DIRECTORY "${first_party_sdk_source}")
+        continue()
+    endif()
+    file(READ "${first_party_sdk_source}" first_party_sdk_content)
+    if(first_party_sdk_content MATCHES "(^|\\n)[ \\t]*#[ \\t]*define([ \\t]|$)")
+        message(FATAL_ERROR
+            "OpenOcean first-party SDK source defines a macro: ${first_party_sdk_source}")
+    endif()
+endforeach()
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${BINARY_DIR}"
             -G Ninja
@@ -39,4 +52,37 @@ if(NOT build_result EQUAL 0)
 endif()
 if(NOT EXISTS "${BINARY_DIR}/smoke_plugin.apkg")
     message(FATAL_ERROR "SDK CMake helper did not generate compressed APKG")
+endif()
+
+set(invalid_factory_binary_dir "${BINARY_DIR}-invalid-factory")
+file(REMOVE_RECURSE "${invalid_factory_binary_dir}")
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${invalid_factory_binary_dir}"
+            -G Ninja
+            "-DOpenOceanSDK_DIR=${SDK_DIR}/cmake"
+            "-DCMAKE_CXX_COMPILER=${CXX_COMPILER}"
+            "-DSMOKE_FACTORY_FUNCTION=not-qualified"
+    RESULT_VARIABLE invalid_factory_result
+    OUTPUT_QUIET
+    ERROR_QUIET)
+if(invalid_factory_result EQUAL 0)
+    message(FATAL_ERROR "SDK CMake helper accepted an invalid factory identifier")
+endif()
+
+set(escaped_output_binary_dir "${BINARY_DIR}-escaped-output")
+file(REMOVE_RECURSE "${escaped_output_binary_dir}")
+get_filename_component(escaped_output
+    "${escaped_output_binary_dir}/../escaped.apkg" ABSOLUTE)
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${escaped_output_binary_dir}"
+            -G Ninja
+            "-DOpenOceanSDK_DIR=${SDK_DIR}/cmake"
+            "-DCMAKE_CXX_COMPILER=${CXX_COMPILER}"
+            "-DOPENOCEAN_PLUGIN_OUTPUT_ROOT=${escaped_output_binary_dir}"
+            "-DSMOKE_PLUGIN_OUTPUT=${escaped_output}"
+    RESULT_VARIABLE escaped_output_result
+    OUTPUT_QUIET
+    ERROR_QUIET)
+if(escaped_output_result EQUAL 0)
+    message(FATAL_ERROR "SDK CMake helper accepted an APKG output path escape")
 endif()

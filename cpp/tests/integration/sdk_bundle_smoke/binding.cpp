@@ -1,6 +1,8 @@
-#include "openocean/plugin/sdk.hpp"
+#include "binding.h"
 
-OPENOCEAN_PLUGIN_BINDING(smoke_plugin) {
+namespace openocean::sdk_smoke {
+
+plugin::PluginPackageSpec build_smoke_plugin() {
     using namespace openocean::plugin;
     auto input = opaque_json_payload("smoke.input.v1", "1", "value");
     auto output = opaque_json_payload("smoke.output.v1", "1", "value");
@@ -18,3 +20,5 @@ OPENOCEAN_PLUGIN_BINDING(smoke_plugin) {
         .native_worker({}, "runtime/smoke_worker.exe")
         .build_package_spec();
 }
+
+}  // namespace openocean::sdk_smoke
