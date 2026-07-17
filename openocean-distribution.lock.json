@@ -5,13 +5,13 @@
   "components": {
     "framework": {
       "repository": "OpenOceanAcoustic/OpenOcean-Framework",
-      "commit": "a9c1ee6719626e243b33cac0687458f46bf0a532",
+      "commit": "651b976e19f39a7f1a88410491e58ffa815a008c",
       "component_version": "0.0.1-alpha.1",
       "contracts": {
         "app_host": "openocean.app_host.control.v1",
         "stable_abi": "openocean.stable_payload.v1"
       },
-      "source_archive_sha256": "724bd093becb333dd5e0ed271e286c940f314ba3490d578730606701ad155177"
+      "source_archive_sha256": "8572583702ccf0d36ff8314ffe6064f0e61b258dcc072a5c1f8134cd30eaee07"
     },
     "service": {
       "repository": "OpenOceanAcoustic/OpenOcean-Service",
@@ -35,9 +35,9 @@
     },
     "oob_reference_plugin": {
       "repository": "OpenOceanAcoustic/OpenOcean-OOB-Plugin",
-      "commit": "3b5845ee1663a99cf4430d7667d69311e9a6779b",
+      "commit": "76d1888fa1104033ff53059f7751fcd2aed3f249",
       "component_version": "1.0.0",
-      "source_archive_sha256": "26958311c9122db13ac513f73ed560fc0918a82fed5f5d714b3a7f5dbd6ff0bf"
+      "source_archive_sha256": "b385fb26c88353524b47947e1e1d845b95cf0b0e67574b61e8a69a1189cb0951"
     }
   }
 }
