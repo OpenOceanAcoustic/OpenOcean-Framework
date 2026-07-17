@@ -12,6 +12,14 @@
 - GitHub 新仓创建、远端重绑和推送等待 `gh auth login`，不自动创建旧名兼容仓库。
 - 事实源：[执行记录](后M20开发日志/2026-07-18_OpenOcean_Framework_Family_Rename_Execution.md)、[改名设计](后M20开发日志/2026-07-18_OpenOcean_Framework_Family_Rename_Design.md)。
 
+## 2026-07-18 - Macro-Free Source Model Plugin Architecture
+
+- Bellhop 官方 Demo 改为直接编译 `OpenOcean-Bellhop` 模型源码 target，不再依赖预构建 Worker EXE。
+- OpenOcean SDK 第一方接口与生成源码禁止 `#define`，删除 `OPENOCEAN_PLUGIN_BINDING`，改用普通 C++ plugin factory。
+- 每个 `.apkg` 使用独立 package 目录，模型、contract、executor、plugin spec、sample 和 tests 按职责分离。
+- 对外身份硬切换为 `openocean.bellhop.compute`、`openocean.bellhop.shd_writer`、`Bellhop.Compute`、`Bellhop.ShdWriter`。
+- 状态：设计已批准，代码尚未实施。事实源：[设计文档](后M20开发日志/2026-07-18_Macro_Free_Source_Model_Plugin_Architecture.md)。
+
 ## 2026-07-17 - OpenOcean Series Repository Split Gate v1
 
 - 从 `d777250` 建立不重写 Framework 公开历史的拆分基线。
