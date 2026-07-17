@@ -45,10 +45,8 @@ def main() -> int:
             return 1
         return 0
     options.output.parent.mkdir(parents=True, exist_ok=True)
-    options.output.write_text(
-        json.dumps(schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    artifact = json.dumps(schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    options.output.write_bytes(artifact.encode("utf-8"))
     return 0
 
 
