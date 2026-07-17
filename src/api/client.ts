@@ -1,19 +1,12 @@
-export interface ContractEndpoint {
-  method: string;
-  path: string;
-  purpose: string;
-}
+import { apiFetch } from './runtime';
+import type { components } from './generated';
 
-export interface ServiceContract {
-  service_name: string;
-  contract_version: string;
-  endpoints: ContractEndpoint[];
-  lifecycle_states: string[];
-  run_controls: string[];
-}
+export type ContractEndpoint = components['schemas']['ContractEndpoint'];
+
+export type ServiceContract = components['schemas']['ContractResponse'];
 
 export async function fetchContract(signal?: AbortSignal): Promise<ServiceContract> {
-  const response = await fetch('/api/contract', { signal });
+  const response = await apiFetch('/api/contract', { signal });
   await ensureOk(response, 'contract request failed');
   return response.json() as Promise<ServiceContract>;
 }
@@ -481,13 +474,13 @@ export interface GraphMutationResponse {
 }
 
 export async function listPlugins(signal?: AbortSignal): Promise<PluginListResponse> {
-  const response = await fetch('/api/plugins', { signal });
+  const response = await apiFetch('/api/plugins', { signal });
   await ensureOk(response, 'plugin list failed');
   return response.json() as Promise<PluginListResponse>;
 }
 
 export async function installPlugin(apkgPath: string): Promise<PluginInstallResponse> {
-  const response = await fetch('/api/plugins/install', {
+  const response = await apiFetch('/api/plugins/install', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ apkg_path: apkgPath }),
@@ -502,7 +495,7 @@ export async function uploadPlugin(files: FileList): Promise<PluginInstallRespon
     const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
     form.append('files', file, relativePath);
   });
-  const response = await fetch('/api/plugins/install-upload', {
+  const response = await apiFetch('/api/plugins/install-upload', {
     method: 'POST',
     body: form,
   });
@@ -515,7 +508,7 @@ export async function inspectPlugin(
   pluginVersion: string,
   signal?: AbortSignal,
 ): Promise<PluginInspectResponse> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(pluginVersion)}/inspect`,
     { signal },
   );
@@ -524,7 +517,7 @@ export async function inspectPlugin(
 }
 
 export async function createSession(sessionId: string): Promise<SessionResponse> {
-  const response = await fetch('/api/sessions', {
+  const response = await apiFetch('/api/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ session_id: sessionId }),
@@ -538,7 +531,7 @@ export async function loadInstalledSample(
   pluginId: string,
   pluginVersion: string,
 ): Promise<SessionResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/load-installed-sample`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/load-installed-sample`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -552,13 +545,13 @@ export async function loadInstalledSample(
 }
 
 export async function getGraph(sessionId: string): Promise<GraphResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph`);
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph`);
   await ensureOk(response, 'graph export failed');
   return response.json() as Promise<GraphResponse>;
 }
 
 export async function getBlueprintDocument(sessionId: string): Promise<BlueprintDocumentResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/blueprint`);
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/blueprint`);
   await ensureOk(response, 'Blueprint document export failed');
   return response.json() as Promise<BlueprintDocumentResponse>;
 }
@@ -568,7 +561,7 @@ export async function applyGraphPatch(
   operations: Array<Record<string, unknown>>,
   expectedRevision?: number,
 ): Promise<SessionResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ operations, ...(expectedRevision === undefined ? {} : { expected_revision: expectedRevision }) }),
@@ -587,7 +580,7 @@ export async function createSocketControl(
     value?: unknown;
   },
 ): Promise<GraphMutationResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/socket-control`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/socket-control`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
@@ -606,7 +599,7 @@ export async function createSocketSink(
     path?: string;
   },
 ): Promise<GraphMutationResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/socket-sink`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/socket-sink`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
@@ -616,7 +609,7 @@ export async function createSocketSink(
 }
 
 export async function validateGraph(sessionId: string): Promise<ValidateGraphResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/validate`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/validate`, {
     method: 'POST',
   });
   await ensureOk(response, 'graph validate failed');
@@ -628,7 +621,7 @@ export async function startRun(
   runId: string,
   workflowName: string,
 ): Promise<RunResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/runs`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/runs`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -643,7 +636,7 @@ export async function startRun(
 }
 
 export async function getRun(runId: string, signal?: AbortSignal): Promise<RunResponse> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}`, { signal });
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}`, { signal });
   await ensureOk(response, 'run status failed');
   return response.json() as Promise<RunResponse>;
 }
@@ -653,7 +646,7 @@ export async function getEvents(
   sequence = 0,
   signal?: AbortSignal,
 ): Promise<EventsResponse> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/events?sequence=${sequence}`, {
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/events?sequence=${sequence}`, {
     signal,
   });
   await ensureOk(response, 'run events failed');
@@ -661,13 +654,13 @@ export async function getEvents(
 }
 
 export async function getSnapshot(runId: string): Promise<FileContentResponse> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/snapshot`);
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/snapshot`);
   await ensureOk(response, 'snapshot read failed');
   return response.json() as Promise<FileContentResponse>;
 }
 
 export async function getReport(runId: string): Promise<FileContentResponse> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/report`);
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/report`);
   await ensureOk(response, 'report read failed');
   return response.json() as Promise<FileContentResponse>;
 }
@@ -677,7 +670,7 @@ export async function inspectCompositePackage(
   pluginVersion: string,
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; inspection: CompositePackageInspection }> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(pluginVersion)}/composite`,
     { signal },
   );
@@ -690,7 +683,7 @@ export async function getCompositeDependencyGraph(
   pluginVersion: string,
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; dependency_graph: CompositeDependencyGraph }> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(pluginVersion)}/composite/dependencies`,
     { signal },
   );
@@ -701,7 +694,7 @@ export async function getCompositeDependencyGraph(
 export async function buildPluginPackage(
   packageName: string, packageSpec: Record<string, unknown>,
 ): Promise<{ ok: boolean; package_path: string; builder_stdout: string }> {
-  const response = await fetch('/api/plugins/build', {
+  const response = await apiFetch('/api/plugins/build', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ package_name: packageName, package_spec: packageSpec }),
   });
@@ -710,7 +703,7 @@ export async function buildPluginPackage(
 }
 
 export async function listNodeTemplates(signal?: AbortSignal): Promise<NodeTemplateResponse> {
-  const response = await fetch('/api/blueprint/node-templates', { signal });
+  const response = await apiFetch('/api/blueprint/node-templates', { signal });
   await ensureOk(response, 'node template list failed');
   return response.json() as Promise<NodeTemplateResponse>;
 }
@@ -719,7 +712,7 @@ export async function recommendAdapters(
   sourceSchemaId: string, targetSchemaId: string,
 ): Promise<{ ok: boolean; recommendation_count: number; recommendations: AdapterRecommendation[] }> {
   const query = new URLSearchParams({ source_schema_id: sourceSchemaId, target_schema_id: targetSchemaId });
-  const response = await fetch(`/api/blueprint/adapter-recommendations?${query.toString()}`);
+  const response = await apiFetch(`/api/blueprint/adapter-recommendations?${query.toString()}`);
   await ensureOk(response, 'adapter recommendation failed');
   return response.json() as Promise<{ ok: boolean; recommendation_count: number; recommendations: AdapterRecommendation[] }>;
 }
@@ -727,7 +720,7 @@ export async function recommendAdapters(
 export async function createNodeFromTemplate(
   sessionId: string, templateId: string, positionX: number, positionY: number,
 ): Promise<GraphMutationResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ template_id: templateId, position_x: positionX, position_y: positionY }),
   });
@@ -740,7 +733,7 @@ export async function setGraphExecutionModel(
   executionModel: 'dataflow' | 'hybrid_token',
   expectedRevision?: number,
 ): Promise<BlueprintDocumentResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/execution-model`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/execution-model`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       execution_model: executionModel,
@@ -754,7 +747,7 @@ export async function setGraphExecutionModel(
 export async function createFlowNode(
   sessionId: string, kind: string, positionX: number, positionY: number,
 ): Promise<GraphMutationResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/flow-nodes`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/flow-nodes`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind, position_x: positionX, position_y: positionY }),
   });
@@ -766,7 +759,7 @@ export async function connectExecSockets(
   sessionId: string,
   request: { source_node_id: string; source_pin_id: string; target_node_id: string; target_pin_id: string },
 ): Promise<GraphMutationResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/exec-connections`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/exec-connections`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
@@ -777,7 +770,7 @@ export async function connectExecSockets(
 export async function connectBlueprintSockets(
   sessionId: string, request: Record<string, string>,
 ): Promise<GraphMutationResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });
   await ensureOk(response, 'socket connection failed');
@@ -787,7 +780,7 @@ export async function connectBlueprintSockets(
 export async function connectCompatibleFields(
   sessionId: string, sourceNodeId: string, targetNodeId: string,
 ): Promise<GraphMutationResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections/compatible`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections/compatible`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ source_node_id: sourceNodeId, target_node_id: targetNodeId }),
   });
@@ -798,7 +791,7 @@ export async function connectCompatibleFields(
 export async function removeBlueprintConnection(
   sessionId: string, edgeId: string,
 ): Promise<GraphMutationResponse> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/sessions/${encodeURIComponent(sessionId)}/graph/connections/${encodeURIComponent(edgeId)}`,
     { method: 'DELETE' },
   );
@@ -809,7 +802,7 @@ export async function removeBlueprintConnection(
 export async function updateNodeFieldValue(
   sessionId: string, nodeId: string, pinId: string, fieldPath: string, value: unknown,
 ): Promise<GraphMutationResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes/${encodeURIComponent(nodeId)}/fields`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes/${encodeURIComponent(nodeId)}/fields`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pin_id: pinId, field_path: fieldPath, value }),
   });
@@ -818,7 +811,7 @@ export async function updateNodeFieldValue(
 }
 
 export async function pauseRun(runId: string, reason = ''): Promise<RunResponse> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/pause`, {
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pause`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason }),
@@ -828,13 +821,13 @@ export async function pauseRun(runId: string, reason = ''): Promise<RunResponse>
 }
 
 export async function cancelRun(runId: string): Promise<RunResponse> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' });
   await ensureOk(response, 'run cancel failed');
   return response.json() as Promise<RunResponse>;
 }
 
 export async function resumeRun(runId: string, nextRunId?: string): Promise<RunResponse> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/resume`, {
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/resume`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ run_id: nextRunId, workflow_name: 'OpenOcean Studio resumed run', write_report: true }),
@@ -844,13 +837,13 @@ export async function resumeRun(runId: string, nextRunId?: string): Promise<RunR
 }
 
 export async function getSimulationStatus(runId: string, signal?: AbortSignal): Promise<SimulationStatusResponse> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/simulation`, { signal });
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/simulation`, { signal });
   await ensureOk(response, 'simulation status failed');
   return response.json() as Promise<SimulationStatusResponse>;
 }
 
 export async function submitSimulationEvent(runId: string, event: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/simulation/events`, {
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/simulation/events`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(event),
@@ -860,13 +853,13 @@ export async function submitSimulationEvent(runId: string, event: Record<string,
 }
 
 export async function closeSimulationInput(runId: string): Promise<Record<string, unknown>> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/simulation/close`, { method: 'POST' });
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/simulation/close`, { method: 'POST' });
   await ensureOk(response, 'simulation input close failed');
   return response.json() as Promise<Record<string, unknown>>;
 }
 
 export async function getTraceSummary(runId: string, signal?: AbortSignal): Promise<TraceSummaryResponse> {
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/trace/summary`, { signal });
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/trace/summary`, { signal });
   await ensureOk(response, 'trace summary failed');
   return response.json() as Promise<TraceSummaryResponse>;
 }
@@ -878,13 +871,13 @@ export async function getTraceEvents(
   signal?: AbortSignal,
 ): Promise<TraceEventPage> {
   const params = new URLSearchParams({ after_sequence: String(afterSequence), limit: String(Math.min(1000, Math.max(1, limit))) });
-  const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/trace?${params}`, { signal });
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/trace?${params}`, { signal });
   await ensureOk(response, 'trace query failed');
   return response.json() as Promise<TraceEventPage>;
 }
 
 export async function createProject(projectRoot: string, name: string): Promise<ProjectResponse> {
-  const response = await fetch('/api/projects', {
+  const response = await apiFetch('/api/projects', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ project_root: projectRoot, name }),
   });
@@ -893,7 +886,7 @@ export async function createProject(projectRoot: string, name: string): Promise<
 }
 
 export async function openProject(projectRoot: string): Promise<ProjectResponse> {
-  const response = await fetch('/api/projects/open', {
+  const response = await apiFetch('/api/projects/open', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ project_root: projectRoot, mode: 'read_write' }),
   });
@@ -905,7 +898,7 @@ export async function createProjectAsset(
   projectId: string,
   request: { asset_type: ProjectAssetEntry['asset_type']; display_name: string; relative_path?: string; language?: Record<string, unknown> },
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets`, {
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/assets`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });
   await ensureOk(response, 'project asset create failed');
@@ -917,7 +910,7 @@ export async function deriveCompositePackage(
   pluginId: string,
   pluginVersion: string,
 ): Promise<{ ok: boolean; derivation: Record<string, unknown> }> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/composites/derive`, {
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/composites/derive`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ plugin_id: pluginId, plugin_version: pluginVersion, author: 'OpenOcean Studio' }),
   });
@@ -939,7 +932,7 @@ export async function buildCompositePackage(
     public_bindings?: CompositePublicPortBinding[];
   },
 ): Promise<{ ok: boolean; build: Record<string, unknown> }> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/composites/build`, {
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/composites/build`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });
   await ensureOk(response, 'composite package build failed');
@@ -947,13 +940,13 @@ export async function buildCompositePackage(
 }
 
 export async function getProjectAsset(projectId: string, assetId: string): Promise<ProjectAssetResponse> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`);
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`);
   await ensureOk(response, 'project asset read failed');
   return response.json() as Promise<ProjectAssetResponse>;
 }
 
 export async function bindSessionToAsset(sessionId: string, projectId: string, assetId: string): Promise<Record<string, unknown>> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/asset-binding`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/asset-binding`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ project_id: projectId, asset_id: assetId }),
   });
@@ -962,7 +955,7 @@ export async function bindSessionToAsset(sessionId: string, projectId: string, a
 }
 
 export async function listProjectNodeTemplates(projectId: string): Promise<NodeTemplateResponse> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/node-templates`);
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/node-templates`);
   await ensureOk(response, 'project node templates failed');
   return response.json() as Promise<NodeTemplateResponse>;
 }
@@ -971,7 +964,7 @@ export async function debugAction(
   debugSessionId: string,
   action: 'continue' | 'step-into' | 'step-over' | 'step-event',
 ): Promise<DebugStatusResponse> {
-  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/${action}`, { method: 'POST' });
+  const response = await apiFetch(`/api/debug/${encodeURIComponent(debugSessionId)}/${action}`, { method: 'POST' });
   await ensureOk(response, `debug ${action} failed`);
   return response.json() as Promise<DebugStatusResponse>;
 }
@@ -983,7 +976,7 @@ export async function startDebugRun(
   breakpoints: DebugBreakpointRequest[],
   watches: DebugWatchRequest[],
 ): Promise<DebugStatusResponse> {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/debug-runs`, {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/debug-runs`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       run_id: runId,
@@ -999,13 +992,13 @@ export async function startDebugRun(
 }
 
 export async function getDebugStatus(debugSessionId: string, signal?: AbortSignal): Promise<DebugStatusResponse> {
-  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}`, { signal });
+  const response = await apiFetch(`/api/debug/${encodeURIComponent(debugSessionId)}`, { signal });
   await ensureOk(response, 'debug status failed');
   return response.json() as Promise<DebugStatusResponse>;
 }
 
 export async function setDebugBreakpoints(debugSessionId: string, breakpoints: DebugBreakpointRequest[]): Promise<DebugStatusResponse> {
-  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/breakpoints`, {
+  const response = await apiFetch(`/api/debug/${encodeURIComponent(debugSessionId)}/breakpoints`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ breakpoints }),
   });
   await ensureOk(response, 'debug breakpoint update failed');
@@ -1013,7 +1006,7 @@ export async function setDebugBreakpoints(debugSessionId: string, breakpoints: D
 }
 
 export async function setDebugWatches(debugSessionId: string, watches: DebugWatchRequest[]): Promise<DebugStatusResponse> {
-  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/watches`, {
+  const response = await apiFetch(`/api/debug/${encodeURIComponent(debugSessionId)}/watches`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ watches }),
   });
   await ensureOk(response, 'debug watch update failed');
@@ -1021,31 +1014,31 @@ export async function setDebugWatches(debugSessionId: string, watches: DebugWatc
 }
 
 export async function getDebugCallStack(debugSessionId: string): Promise<DebugStatusResponse> {
-  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/call-stack`);
+  const response = await apiFetch(`/api/debug/${encodeURIComponent(debugSessionId)}/call-stack`);
   await ensureOk(response, 'debug call stack failed');
   return response.json() as Promise<DebugStatusResponse>;
 }
 
 export async function getDebugWatchValues(debugSessionId: string): Promise<DebugStatusResponse> {
-  const response = await fetch(`/api/debug/${encodeURIComponent(debugSessionId)}/watch-values`);
+  const response = await apiFetch(`/api/debug/${encodeURIComponent(debugSessionId)}/watch-values`);
   await ensureOk(response, 'debug watches failed');
   return response.json() as Promise<DebugStatusResponse>;
 }
 
 export async function getProject(projectId: string): Promise<ProjectResponse> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}`);
   await ensureOk(response, 'project status failed');
   return response.json() as Promise<ProjectResponse>;
 }
 
 export async function listProjectAssets(projectId: string, includeDeleted = false): Promise<ProjectAssetListResponse> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/assets?include_deleted=${includeDeleted}`);
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/assets?include_deleted=${includeDeleted}`);
   await ensureOk(response, 'project asset list failed');
   return response.json() as Promise<ProjectAssetListResponse>;
 }
 
 export async function undoProject(projectId: string, author = 'OpenOcean Studio'): Promise<Record<string, unknown>> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/transactions/undo`, {
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/transactions/undo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ author }),
   });
   await ensureOk(response, 'project undo failed');
@@ -1053,7 +1046,7 @@ export async function undoProject(projectId: string, author = 'OpenOcean Studio'
 }
 
 export async function redoProject(projectId: string, author = 'OpenOcean Studio'): Promise<Record<string, unknown>> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/transactions/redo`, {
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/transactions/redo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ author }),
   });
   await ensureOk(response, 'project redo failed');
@@ -1061,7 +1054,7 @@ export async function redoProject(projectId: string, author = 'OpenOcean Studio'
 }
 
 export async function getProjectHistory(projectId: string): Promise<ProjectHistoryResponse> {
-  const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/transactions`);
+  const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/transactions`);
   await ensureOk(response, 'project history failed');
   return response.json() as Promise<ProjectHistoryResponse>;
 }

@@ -4,12 +4,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const apiTarget = process.env.OPENOCEAN_API_TARGET ?? 'http://127.0.0.1:8765';
-const productVersion = readFileSync(resolve(__dirname, '..', 'VERSION'), 'utf8').trim();
+const studioVersion = readFileSync(resolve(__dirname, 'VERSION'), 'utf8').trim();
 
 export default defineConfig({
   plugins: [react()],
   define: {
-    __OPENOCEAN_PRODUCT_VERSION__: JSON.stringify(productVersion),
+    __OPENOCEAN_STUDIO_VERSION__: JSON.stringify(studioVersion),
   },
   server: {
     host: '127.0.0.1',

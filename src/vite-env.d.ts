@@ -1,3 +1,3 @@
 /// <reference types="vite/client" />
 
-declare const __OPENOCEAN_PRODUCT_VERSION__: string;
+declare const __OPENOCEAN_STUDIO_VERSION__: string;

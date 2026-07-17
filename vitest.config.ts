@@ -3,12 +3,12 @@ import { defineConfig } from 'vitest/config';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const productVersion = readFileSync(resolve(__dirname, '..', 'VERSION'), 'utf8').trim();
+const studioVersion = readFileSync(resolve(__dirname, 'VERSION'), 'utf8').trim();
 
 export default defineConfig({
   plugins: [react()],
   define: {
-    __OPENOCEAN_PRODUCT_VERSION__: JSON.stringify(productVersion),
+    __OPENOCEAN_STUDIO_VERSION__: JSON.stringify(studioVersion),
   },
   test: {
     environment: 'jsdom',
