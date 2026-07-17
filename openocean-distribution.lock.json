@@ -15,23 +15,23 @@
     },
     "service": {
       "repository": "OpenOceanAcoustic/OpenOcean-Service",
-      "commit": "ef6e2e6568b4ebff0027c8d1725c44449bff6d15",
+      "commit": "8ae71b518f41f89beaad661c3273fe4f864fed4d",
       "component_version": "0.0.1-alpha.1",
       "contracts": {
         "rest": "openocean.service.rest.v1"
       },
-      "source_archive_sha256": "bc90f23134335095dc9d9709a220696df4700e870e2995b489386eb7b9aba498",
-      "openapi_sha256": "db13b93cb533d1aac8eb6d9f22b11e6db6d2af72146d0812754ad6352179235f"
+      "source_archive_sha256": "391062748c8f365a35f6a25ac71411f6492df322cc5345d12c3641ea702bdd0d",
+      "openapi_sha256": "7d8237f568d4b4d2b62430172e65b7fa59a9ef1bc47540138a3a6351c2565932"
     },
     "studio": {
       "repository": "OpenOceanAcoustic/OpenOcean-Studio",
-      "commit": "077f6cb5f850f0c909f01175fb3efa613839f02a",
+      "commit": "7074a076b53ccc1d505ee69d07ebea2939dd4a95",
       "component_version": "0.0.1-alpha.1",
       "contracts": {
         "rest": "openocean.service.rest.v1",
         "runtime_config": "openocean.studio.runtime_config.v1"
       },
-      "source_archive_sha256": "3a55e89c7653b87d7c981616ea17427845fb3129add923a3d98da057687549aa"
+      "source_archive_sha256": "b0b9b4fecb7d53b23c4bf58df203f186688c5d6dd36f174322b7ddc55b478797"
     },
     "oob_reference_plugin": {
       "repository": "OpenOceanAcoustic/OpenOcean-OOB-Plugin",
