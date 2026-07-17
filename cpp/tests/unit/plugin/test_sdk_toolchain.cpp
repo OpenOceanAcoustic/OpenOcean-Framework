@@ -474,6 +474,49 @@ TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope"
     REQUIRE_FALSE(sample_json.contains("environment.model"));
 }
 
+TEST_CASE("SDK Toolchain: worker context reads verified shared artifacts",
+          "[unit][plugin][sdk][toolchain][artifact]") {
+    artifact::SharedArtifactStore store({1024, 1024, 1024}, 9);
+    artifact::SharedArtifactAllocationRequest request;
+    request.run_id = "sdk.read";
+    request.node_id = "consumer";
+    request.artifact_id = "field";
+    request.schema_id = "example.field.v1";
+    request.media_type = "application/octet-stream";
+    request.bytes = 4;
+    request.dtype = "u8";
+    request.shape = {4};
+
+    auto allocation = store.allocate(request);
+    if (allocation.is_error() &&
+        allocation.status().code() == ErrorCode::kNotImplemented) {
+        SUCCEED("shared memory is not implemented on this platform");
+        return;
+    }
+    REQUIRE(allocation.ok());
+    auto mapping = store.map_for_write(allocation.value().lease_id);
+    REQUIRE(mapping.ok());
+    const std::vector<std::uint8_t> expected{1, 2, 3, 4};
+    std::copy(expected.begin(), expected.end(), mapping.value().data());
+    hashing::HashBuilder hash;
+    hash.update(expected.data(), expected.size());
+    const auto digest = "openocean-hash256:" + hash.finalize().to_hex();
+    REQUIRE(store.commit({allocation.value().lease_id, digest, expected.size()}).ok());
+    auto descriptor = store.descriptor_for_lease(allocation.value().lease_id);
+    REQUIRE(descriptor.ok());
+
+    WorkerInvocationContext context;
+    auto read = context.read_artifact(descriptor.value(), 4);
+    REQUIRE(read.ok());
+    REQUIRE(read.value() == expected);
+
+    auto tampered = descriptor.value();
+    tampered.artifact.digest =
+        "openocean-hash256:" + std::string(hashing::Digest::kSize * 2U, '0');
+    REQUIRE(context.read_artifact(tampered, 4).is_error());
+    REQUIRE(context.read_artifact(descriptor.value(), 3).is_error());
+}
+
 TEST_CASE("SDK Toolchain: opaque JSON and artifact payload modes keep complex objects simple",
           "[unit][plugin][sdk][toolchain][opaque]") {
     auto opaque = opaque_json_payload("example.sdk.opaque_payload.v1",

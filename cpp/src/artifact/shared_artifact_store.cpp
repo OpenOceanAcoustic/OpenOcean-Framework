@@ -127,6 +127,11 @@ struct StoreState {
     std::size_t peak_bytes = 0;
 };
 
+enum class MappingAccess : std::uint8_t {
+    kRead,
+    kWrite,
+};
+
 [[nodiscard]] std::shared_ptr<StoreState> state_from(const std::shared_ptr<void>& ptr) {
     return std::static_pointer_cast<StoreState>(ptr);
 }
@@ -254,7 +259,8 @@ struct StoreState {
 
 [[nodiscard]] Result<SharedArtifactMapping> map_handle(
     const std::shared_ptr<SharedHandle>& handle,
-    std::size_t bytes) {
+    std::size_t bytes,
+    MappingAccess access = MappingAccess::kWrite) {
     if (handle == nullptr || bytes == 0U) {
         return Result<SharedArtifactMapping>::Error(shared_error(
             ErrorCode::kInvalidArgument,
@@ -263,8 +269,11 @@ struct StoreState {
             "Allocate a live shared artifact before mapping."));
     }
 #ifdef _WIN32
+    const DWORD desired_access = access == MappingAccess::kRead
+        ? FILE_MAP_READ
+        : FILE_MAP_ALL_ACCESS;
     auto* view = static_cast<std::uint8_t*>(
-        MapViewOfFile(handle->get(), FILE_MAP_ALL_ACCESS, 0, 0, bytes));
+        MapViewOfFile(handle->get(), desired_access, 0, 0, bytes));
     if (view == nullptr) {
         return Result<SharedArtifactMapping>::Error(shared_error(
             ErrorCode::kIoError,
@@ -481,7 +490,9 @@ Result<SharedArtifactMapping> SharedArtifactStore::map_for_read(
             "transport.attributes.name",
             "Commit the artifact before exposing it to downstream nodes."));
     }
-    return map_handle(record_it->second.handle, record_it->second.bytes);
+    return map_handle(record_it->second.handle,
+                      record_it->second.bytes,
+                      MappingAccess::kRead);
 }
 
 Status SharedArtifactStore::commit(const SharedArtifactCommitRequest& request) {
@@ -527,7 +538,9 @@ Status SharedArtifactStore::commit(const SharedArtifactCommitRequest& request) {
                                 "digest",
                                 "Provide openocean-hash256 followed by exactly 64 hex characters.");
         }
-        auto mapping = map_handle(it->second.handle, it->second.bytes);
+        auto mapping = map_handle(it->second.handle,
+                                  it->second.bytes,
+                                  MappingAccess::kRead);
         if (mapping.is_error()) return mapping.status();
         hashing::HashBuilder hash;
         hash.update(mapping.value().data(), mapping.value().size());
@@ -713,13 +726,49 @@ Result<SharedArtifactMapping> map_named_shared_artifact_for_write(
             "Keep the allocation lease alive until the worker commits it."));
     }
     auto handle = std::make_shared<SharedHandle>(raw_handle);
-    return map_handle(handle, bytes);
+    return map_handle(handle, bytes, MappingAccess::kWrite);
 #else
     (void)shared_name;
     (void)bytes;
     return Result<SharedArtifactMapping>::Error(shared_error(
         ErrorCode::kNotImplemented,
         "external shared artifact mapping is not implemented on this platform",
+        "platform",
+        "Use the Windows worker lane or add POSIX shm_open/mmap support."));
+#endif
+}
+
+Result<SharedArtifactMapping> map_named_shared_artifact_for_read(
+    std::string_view shared_name,
+    std::size_t bytes) {
+    constexpr std::string_view kExpectedPrefix = "Local\\OpenOcean_";
+    if (!shared_name.starts_with(kExpectedPrefix) || contains_nul(shared_name) ||
+        bytes == 0U) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kInvalidArgument,
+            "external shared artifact mapping identity is invalid",
+            "shared_name",
+            "Use the descriptor returned by the Framework shared artifact store."));
+    }
+#ifdef _WIN32
+    const auto raw_handle = OpenFileMappingA(FILE_MAP_READ,
+                                             FALSE,
+                                             std::string(shared_name).c_str());
+    if (raw_handle == nullptr) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kIoError,
+            "failed to open Framework shared artifact mapping for read",
+            "shared_name",
+            "Keep the producer artifact lease alive until downstream consumers finish."));
+    }
+    auto handle = std::make_shared<SharedHandle>(raw_handle);
+    return map_handle(handle, bytes, MappingAccess::kRead);
+#else
+    (void)shared_name;
+    (void)bytes;
+    return Result<SharedArtifactMapping>::Error(shared_error(
+        ErrorCode::kNotImplemented,
+        "external shared artifact read mapping is not implemented on this platform",
         "platform",
         "Use the Windows worker lane or add POSIX shm_open/mmap support."));
 #endif

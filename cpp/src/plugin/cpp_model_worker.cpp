@@ -10,6 +10,7 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -295,6 +296,52 @@ Result<artifact::ArtifactDescriptor> WorkerInvocationContext::publish_artifact(
         .value("payload", Json::object())
         .value("descriptor", Json::object());
     return artifact::artifact_descriptor_from_json(descriptor_json.dump());
+}
+
+Result<std::vector<std::uint8_t>> WorkerInvocationContext::read_artifact(
+    const artifact::ArtifactDescriptor& descriptor,
+    std::size_t max_bytes) const {
+    constexpr std::string_view kVerifiedDigestPrefix = "openocean-hash256:";
+    if (!artifact::is_shared_memory_descriptor(descriptor)) {
+        return Result<std::vector<std::uint8_t>>::Error(
+            ErrorCode::kInvalidArgument,
+            "C++ model workers can only read shared_memory artifacts directly");
+    }
+    const auto declared_bytes = descriptor.artifact.size_bytes;
+    if (declared_bytes == 0U || declared_bytes > max_bytes ||
+        declared_bytes > std::numeric_limits<std::size_t>::max()) {
+        return Result<std::vector<std::uint8_t>>::Error(
+            ErrorCode::kResourceExhausted,
+            "shared artifact exceeds the worker read budget");
+    }
+    const auto name = descriptor.transport.attributes.find("name");
+    if (name == descriptor.transport.attributes.end()) {
+        return Result<std::vector<std::uint8_t>>::Error(
+            ErrorCode::kFieldMissing,
+            "shared artifact descriptor is missing its mapping name");
+    }
+    auto mapping = artifact::map_named_shared_artifact_for_read(
+        name->second,
+        static_cast<std::size_t>(declared_bytes));
+    if (mapping.is_error()) {
+        return Result<std::vector<std::uint8_t>>::Error(mapping.status());
+    }
+    std::vector<std::uint8_t> bytes(mapping.value().data(),
+                                    mapping.value().data() + mapping.value().size());
+    if (!descriptor.artifact.digest.starts_with(kVerifiedDigestPrefix)) {
+        return Result<std::vector<std::uint8_t>>::Error(
+            ErrorCode::kInvalidArgument,
+            "shared artifact descriptor does not carry a verified OpenOcean digest");
+    }
+    hashing::HashBuilder digest;
+    digest.update(bytes.data(), bytes.size());
+    if (digest.finalize().to_hex() !=
+        descriptor.artifact.digest.substr(kVerifiedDigestPrefix.size())) {
+        return Result<std::vector<std::uint8_t>>::Error(
+            ErrorCode::kInvalidArgument,
+            "shared artifact bytes do not match the descriptor digest");
+    }
+    return Result<std::vector<std::uint8_t>>::Ok(std::move(bytes));
 }
 
 void WorkerInvocationContext::add_diagnostic(SdkLogLevel level,

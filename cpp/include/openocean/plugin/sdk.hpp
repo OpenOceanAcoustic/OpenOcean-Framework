@@ -1116,6 +1116,9 @@ public:
     [[nodiscard]] Result<artifact::ArtifactDescriptor> publish_artifact(
         const WorkerArtifactSpec& spec,
         const std::vector<std::uint8_t>& bytes);
+    [[nodiscard]] Result<std::vector<std::uint8_t>> read_artifact(
+        const artifact::ArtifactDescriptor& descriptor,
+        std::size_t max_bytes = 512U * 1024U * 1024U) const;
     void add_diagnostic(SdkLogLevel level,
                         std::string message,
                         std::string code = {});

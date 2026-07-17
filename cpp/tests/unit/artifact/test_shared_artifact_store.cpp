@@ -130,8 +130,17 @@ TEST_CASE("SharedArtifactStore exposes only Framework-owned named mappings to wo
     REQUIRE(std::string(reinterpret_cast<const char*>(mapped.value().data()), 8U) ==
             value);
 
+    auto external_read = map_named_shared_artifact_for_read(
+        allocated.value().shared_name, allocated.value().bytes);
+    REQUIRE(external_read.ok());
+    REQUIRE(std::string(
+                reinterpret_cast<const char*>(external_read.value().data()), 8U) ==
+            value);
+
     REQUIRE_FALSE(map_named_shared_artifact_for_write("Local\\OtherProduct", 8).ok());
     REQUIRE_FALSE(map_named_shared_artifact_for_write("Local\\OpenOcean_invalid", 0).ok());
+    REQUIRE_FALSE(map_named_shared_artifact_for_read("Local\\OtherProduct", 8).ok());
+    REQUIRE_FALSE(map_named_shared_artifact_for_read("Local\\OpenOcean_invalid", 0).ok());
 }
 
 TEST_CASE("SharedArtifactStore validates every allocation identity field",

@@ -137,6 +137,10 @@ private:
     std::string_view shared_name,
     std::size_t bytes);
 
+[[nodiscard]] Result<SharedArtifactMapping> map_named_shared_artifact_for_read(
+    std::string_view shared_name,
+    std::size_t bytes);
+
 [[nodiscard]] std::map<std::string, std::string> shared_artifact_snapshot_attributes(
     const ArtifactDescriptor& descriptor,
     std::string_view prefix = "artifact");
