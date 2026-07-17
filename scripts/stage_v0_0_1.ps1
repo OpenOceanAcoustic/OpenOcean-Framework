@@ -180,6 +180,7 @@ Invoke-Native 'powershell' @(
 New-Item -ItemType Directory -Force -Path $ReleaseOutputRoot | Out-Null
 $zipPath = Join-Path $ReleaseOutputRoot "$releaseName.zip"
 Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::Open(
     $zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
