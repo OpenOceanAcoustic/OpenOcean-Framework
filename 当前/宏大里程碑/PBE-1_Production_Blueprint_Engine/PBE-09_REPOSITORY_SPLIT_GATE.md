@@ -20,11 +20,11 @@ Status: Implementing; Local Product Closure Verified
 ## Product Boundary
 
 ```text
-OpenOcean-Studio
+OpenOcean-Framework-Studio
 -> openocean.service.rest.v1
--> OpenOcean-Service
+-> OpenOcean-Framework-Service
 -> openocean.app_host.control.v1 / NDJSON stdio
--> OpenOcean-Framework AppHost
+-> OpenOcean-Framework-Core AppHost
 -> OpenOceanEngine / Runner
 -> .apkg Process Plugin
 ```

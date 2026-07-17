@@ -18,11 +18,11 @@ Studio -> Service -> AppHost -> Engine -> Plugin
 
 | 仓库 | 应承担 | 禁止承担 |
 | --- | --- | --- |
-| OpenOcean-Framework | C++ Core、AppHost、SDK、Builder、Installer、Stable ABI | FastAPI、React UI、产品发行组装、领域物理契约 |
-| OpenOcean-Service | FastAPI、AppHost 生命周期、REST/OpenAPI | 直接调用 Runner/Pool/Worker、解释蓝图运行语义 |
-| OpenOcean-Studio | 蓝图编辑、运行/调试可视化、OpenAPI 客户端 | 手写第二套后端 DTO、直接调用 AppHost 或 Runtime |
-| OpenOcean-Distribution | 产品版本、组件锁、staging、便携认证、跨仓 OOB E2E | 成为新的业务运行时或复制各组件源码 |
-| OpenOcean-Framework-docs | 设计、里程碑、审计与验收事实 | 承载可执行实现或以历史归档覆盖当前代码事实 |
+| OpenOcean-Framework-Core | C++ Core、AppHost、SDK、Builder、Installer、Stable ABI | FastAPI、React UI、产品发行组装、领域物理契约 |
+| OpenOcean-Framework-Service | FastAPI、AppHost 生命周期、REST/OpenAPI | 直接调用 Runner/Pool/Worker、解释蓝图运行语义 |
+| OpenOcean-Framework-Studio | 蓝图编辑、运行/调试可视化、OpenAPI 客户端 | 手写第二套后端 DTO、直接调用 AppHost 或 Runtime |
+| OpenOcean-Framework-Distribution | 产品版本、组件锁、staging、便携认证、跨仓 OOB E2E | 成为新的业务运行时或复制各组件源码 |
+| OpenOcean-Framework-Docs | 设计、里程碑、审计与验收事实 | 承载可执行实现或以历史归档覆盖当前代码事实 |
 | OpenOcean-OOB-Plugin | Reference Domain Plugin、OOB/SHD 语义 | 将领域类型和字段反向固化进 Framework Core |
 
 ## 3. 稳定契约

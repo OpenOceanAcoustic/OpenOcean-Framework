@@ -10,11 +10,11 @@
 
 | 仓库 | 职责 |
 | --- | --- |
-| [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework) | C++ Core、AppHost、SDK、Builder、Installer、Stable ABI |
-| [OpenOcean-Service](https://github.com/OpenOceanAcoustic/OpenOcean-Service) | FastAPI、本地 AppHost 进程管理、REST/OpenAPI |
-| [OpenOcean-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Studio) | React Flow 蓝图工作台 |
-| [OpenOcean-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Distribution) | 产品版本、组件锁、便携发行和跨仓库 OOB E2E |
-| [OpenOcean-Framework-docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-docs) | 系列架构、里程碑和审计文档 |
+| [OpenOcean-Framework-Core](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Core) | C++ Core、AppHost、SDK、Builder、Installer、Stable ABI |
+| [OpenOcean-Framework-Service](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Service) | FastAPI、本地 AppHost 进程管理、REST/OpenAPI |
+| [OpenOcean-Framework-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Studio) | React Flow 蓝图工作台 |
+| [OpenOcean-Framework-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Distribution) | 产品版本、组件锁、便携发行和跨仓库 OOB E2E |
+| [OpenOcean-Framework-Docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Docs) | 系列架构、里程碑和审计文档 |
 
 参考领域插件：[OpenOcean-OOB-Plugin](https://github.com/OpenOceanAcoustic/OpenOcean-OOB-Plugin)。它是 SDK 外部消费者，不定义 Framework Core 语义。
 

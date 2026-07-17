@@ -6,9 +6,9 @@ Date: 2026-06-27
 
 ## Repository Baseline
 
-代码仓库：`E:\phD_sysu\Framework\OpenOcean-Framework`
+代码仓库：`E:\phD_sysu\Framework\OpenOcean-Framework-Core`
 
-文档仓库：`E:\phD_sysu\Framework\OpenOcean-Framework-docs`
+文档仓库：`E:\phD_sysu\Framework\OpenOcean-Framework-Docs`
 
 当前 C++ 主工程位于 `cpp/`，核心目标：
 

@@ -3,7 +3,7 @@
 ## 2026-07-17 - OpenOcean Series Repository Split Gate v1
 
 - 从 `d777250` 建立不重写 Framework 公开历史的拆分基线。
-- 独立建立 OpenOcean-Service、OpenOcean-Studio 与 OpenOcean-Distribution；Framework 只保留 C++ Core、AppHost、SDK、Builder、Installer 和 Stable ABI。
+- 独立建立 OpenOcean-Framework-Service、OpenOcean-Framework-Studio 与 OpenOcean-Framework-Distribution；OpenOcean-Framework-Core 只保留 C++ Core、AppHost、SDK、Builder、Installer 和 Stable ABI。
 - 固化 `openocean.app_host.control.v1`、`openocean.service.rest.v1`、固定 OpenAPI 和 `openocean.distribution.lock.v1`。
 - fresh-clone 验证：Framework 97/97、Service 42 passed/1 intentional skip、Studio 55/55 + build + Playwright 4/4、OOB 3/3；OpenAPI 生成后工作区无漂移。
 - 状态：Local Implementation Verified；Private GitHub 仓库创建与最终 fresh-clone certification 待完成；PBE-09 仍为 Implementing。

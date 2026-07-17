@@ -415,15 +415,15 @@
             <table>
               <thead><tr><th>步骤</th><th>存在意义</th><th>事实对象 / 代码</th><th>当前证据</th><th>主要不足</th></tr></thead>
               <tbody>
-                <tr><td>1. 作者态</td><td>把图、固定 payload、参数和并发编辑版本放在同一个事实源中。</td><td><a href="../../OpenOcean-Framework/cpp/include/openocean/blueprint/document.hpp"><code>blueprint::BlueprintDocument</code></a></td><td><span class="evidence grade-a">A</span> round-trip、digest、revision、原子 patch 测试；代码 <code>e5acf33</code>。</td><td>Graph 兼容 API 仍需设退场周期。</td></tr>
-                <tr><td>2. 静态编译</td><td>在 worker 启动前拒绝坏图、坏 schema、坏 socket、缺 adapter。</td><td><a href="../../OpenOcean-Framework/cpp/include/openocean/compiler/graph_compiler.hpp"><code>GraphCompiler</code></a></td><td><span class="evidence grade-a">A</span> strict product catalog、connection diagnostics。</td><td>复杂语义转换仍需 adapter；graph/runtime param 执行尚不支持。</td></tr>
-                <tr><td>3. 执行契约</td><td>隔离作者态与运行态，冻结拓扑、版本、mapping 和配置摘要。</td><td><a href="../../OpenOcean-Framework/cpp/include/openocean/compiler/execution_plan.hpp"><code>ExecutionPlan</code></a></td><td><span class="evidence grade-a">A</span> validator、JSON round-trip、plan fingerprint。</td><td>版本演进兼容矩阵仍需要长期 golden 测试。</td></tr>
-                <tr><td>4. 产品 API</td><td>防止 CLI/UI/AppHost 自己拼第二条执行链。</td><td><a href="../../OpenOcean-Framework/cpp/include/openocean/api/runner.hpp"><code>api::Runner</code></a></td><td><span class="evidence grade-a">A</span> compile/run/resume，runtime_host 已回归 Engine。</td><td>API 仍是本地 C++ 语义；跨进程稳定控制契约由 AppHost 间接提供。</td></tr>
-                <tr><td>5. Runtime/Context</td><td>调度 DAG、传播 payload、事件、取消、暂停、缓存和诊断。</td><td><a href="../../OpenOcean-Framework/cpp/include/openocean/runtime/dag_executor.hpp"><code>DAGExecutor</code></a> / <a href="../../OpenOcean-Framework/cpp/include/openocean/runtime/run_context.hpp"><code>RunContext</code></a></td><td><span class="evidence grade-a">A</span> success/fail/cache/pause/resume/cancel 测试。</td><td>协作式暂停不是任意算法强暂停；Optimizer 节点明确未实现。</td></tr>
-                <tr><td>6. 插件执行</td><td>把第三方算法放到进程边界，避免 C++ ABI 和内存破坏污染 Core。</td><td><a href="../../OpenOcean-Framework/cpp/include/openocean/process/protocol_worker_runtime.hpp"><code>ProtocolWorkerRuntime</code></a></td><td><span class="evidence grade-a">A</span> CoreChain 确定性 .apkg E2E、协议负例；Bellhop 为环境依赖 OOB 证据。</td><td>OS 沙箱、恶意代码防护、服务型插件治理尚未完成。</td></tr>
-                <tr><td>7. 数据面</td><td>小数据稳定字节流，大数据共享内存/artifact，不把巨型 JSON 塞进控制面。</td><td><a href="../../OpenOcean-Framework/cpp/include/openocean/wire/stable_abi.hpp"><code>PayloadEnvelope</code></a> / SharedArtifactStore</td><td><span class="evidence grade-b">B</span> codec、digest、Windows mapping、协议 v2/v3 测试。</td><td>POSIX shared memory 未实现；runtime 当前限制单 input pin 的协议 worker。</td></tr>
-                <tr><td>8. Cache</td><td>复用相同语义计算，并确保配置、版本和上游数据变化后失效。</td><td><a href="../../OpenOcean-Framework/cpp/include/openocean/cache/cache_store.hpp"><code>CacheStore</code></a> / fingerprint</td><td><span class="evidence grade-a">A</span> <code>1+1 → 9+1</code> P0 回归已通过并提交。</td><td>跨机器 cache portability 与清理策略未系统验证。</td></tr>
-                <tr><td>9. 事实与报告</td><td>让审计、恢复和报告读取持久事实，而不是临时日志。</td><td><a href="../../OpenOcean-Framework/cpp/include/openocean/provenance/run_snapshot.hpp"><code>RunSnapshot</code></a> / HtmlReportBuilder</td><td><span class="evidence grade-a">A</span> snapshot/report escaping/comparator/E2E。</td><td>长期 schema migration、artifact 可用性复核和报告大规模性能未验证。</td></tr>
+<tr><td>1. 作者态</td><td>把图、固定 payload、参数和并发编辑版本放在同一个事实源中。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/blueprint/document.hpp"><code>blueprint::BlueprintDocument</code></a></td><td><span class="evidence grade-a">A</span> round-trip、digest、revision、原子 patch 测试；代码 <code>e5acf33</code>。</td><td>Graph 兼容 API 仍需设退场周期。</td></tr>
+<tr><td>2. 静态编译</td><td>在 worker 启动前拒绝坏图、坏 schema、坏 socket、缺 adapter。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/compiler/graph_compiler.hpp"><code>GraphCompiler</code></a></td><td><span class="evidence grade-a">A</span> strict product catalog、connection diagnostics。</td><td>复杂语义转换仍需 adapter；graph/runtime param 执行尚不支持。</td></tr>
+<tr><td>3. 执行契约</td><td>隔离作者态与运行态，冻结拓扑、版本、mapping 和配置摘要。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/compiler/execution_plan.hpp"><code>ExecutionPlan</code></a></td><td><span class="evidence grade-a">A</span> validator、JSON round-trip、plan fingerprint。</td><td>版本演进兼容矩阵仍需要长期 golden 测试。</td></tr>
+<tr><td>4. 产品 API</td><td>防止 CLI/UI/AppHost 自己拼第二条执行链。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/api/runner.hpp"><code>api::Runner</code></a></td><td><span class="evidence grade-a">A</span> compile/run/resume，runtime_host 已回归 Engine。</td><td>API 仍是本地 C++ 语义；跨进程稳定控制契约由 AppHost 间接提供。</td></tr>
+<tr><td>5. Runtime/Context</td><td>调度 DAG、传播 payload、事件、取消、暂停、缓存和诊断。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/runtime/dag_executor.hpp"><code>DAGExecutor</code></a> / <a href="../../OpenOcean-Framework-Core/cpp/include/openocean/runtime/run_context.hpp"><code>RunContext</code></a></td><td><span class="evidence grade-a">A</span> success/fail/cache/pause/resume/cancel 测试。</td><td>协作式暂停不是任意算法强暂停；Optimizer 节点明确未实现。</td></tr>
+<tr><td>6. 插件执行</td><td>把第三方算法放到进程边界，避免 C++ ABI 和内存破坏污染 Core。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/process/protocol_worker_runtime.hpp"><code>ProtocolWorkerRuntime</code></a></td><td><span class="evidence grade-a">A</span> CoreChain 确定性 .apkg E2E、协议负例；Bellhop 为环境依赖 OOB 证据。</td><td>OS 沙箱、恶意代码防护、服务型插件治理尚未完成。</td></tr>
+<tr><td>7. 数据面</td><td>小数据稳定字节流，大数据共享内存/artifact，不把巨型 JSON 塞进控制面。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/wire/stable_abi.hpp"><code>PayloadEnvelope</code></a> / SharedArtifactStore</td><td><span class="evidence grade-b">B</span> codec、digest、Windows mapping、协议 v2/v3 测试。</td><td>POSIX shared memory 未实现；runtime 当前限制单 input pin 的协议 worker。</td></tr>
+<tr><td>8. Cache</td><td>复用相同语义计算，并确保配置、版本和上游数据变化后失效。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/cache/cache_store.hpp"><code>CacheStore</code></a> / fingerprint</td><td><span class="evidence grade-a">A</span> <code>1+1 → 9+1</code> P0 回归已通过并提交。</td><td>跨机器 cache portability 与清理策略未系统验证。</td></tr>
+<tr><td>9. 事实与报告</td><td>让审计、恢复和报告读取持久事实，而不是临时日志。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/provenance/run_snapshot.hpp"><code>RunSnapshot</code></a> / HtmlReportBuilder</td><td><span class="evidence grade-a">A</span> snapshot/report escaping/comparator/E2E。</td><td>长期 schema migration、artifact 可用性复核和报告大规模性能未验证。</td></tr>
               </tbody>
             </table>
           </div>
@@ -640,26 +640,26 @@
           </ul>
           <h3>关键代码事实源</h3>
           <ul class="source-list">
-            <li><a href="../../OpenOcean-Framework/AGENTS.md"><code>OpenOcean-Framework/AGENTS.md</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/blueprint/document.hpp"><code>blueprint/document.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/compiler/graph_compiler.hpp"><code>compiler/graph_compiler.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/compiler/execution_plan.hpp"><code>compiler/execution_plan.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/api/runner.hpp"><code>api/runner.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/runtime/dag_executor.hpp"><code>runtime/dag_executor.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/runtime/run_context.hpp"><code>runtime/run_context.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/cache/fingerprint.hpp"><code>cache/fingerprint.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/provenance/run_snapshot.hpp"><code>provenance/run_snapshot.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/plugin/sdk.hpp"><code>plugin/sdk.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/tools/openocean_apkg_validator/main.cpp"><code>openocean_apkg_validator/main.cpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/process/process_pool.hpp"><code>process/process_pool.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/process/protocol_worker_runtime.hpp"><code>process/protocol_worker_runtime.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/wire/stable_abi.hpp"><code>wire/stable_abi.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/artifact/shared_artifact_store.hpp"><code>artifact/shared_artifact_store.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/cpp/include/openocean/app/openocean_engine.hpp"><code>app/openocean_engine.hpp</code></a></li>
-            <li><a href="../../OpenOcean-Framework/py/openocean_service/services/engine_service.py"><code>engine_service.py</code></a></li>
-            <li><a href="../../OpenOcean-Framework/ui/src/blueprint/schemaInterpreter.ts"><code>schemaInterpreter.ts</code></a></li>
-            <li><a href="../../OpenOcean-Framework/ui/src/App.tsx"><code>ui/src/App.tsx</code></a></li>
-            <li><a href="../../OpenOcean-Framework/py/tests/test_core_chain_full_e2e_report.py"><code>test_core_chain_full_e2e_report.py</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/AGENTS.md"><code>OpenOcean-Framework-Core/AGENTS.md</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/blueprint/document.hpp"><code>blueprint/document.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/compiler/graph_compiler.hpp"><code>compiler/graph_compiler.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/compiler/execution_plan.hpp"><code>compiler/execution_plan.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/api/runner.hpp"><code>api/runner.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/runtime/dag_executor.hpp"><code>runtime/dag_executor.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/runtime/run_context.hpp"><code>runtime/run_context.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/cache/fingerprint.hpp"><code>cache/fingerprint.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/provenance/run_snapshot.hpp"><code>provenance/run_snapshot.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/plugin/sdk.hpp"><code>plugin/sdk.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/tools/openocean_apkg_validator/main.cpp"><code>openocean_apkg_validator/main.cpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/process/process_pool.hpp"><code>process/process_pool.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/process/protocol_worker_runtime.hpp"><code>process/protocol_worker_runtime.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/wire/stable_abi.hpp"><code>wire/stable_abi.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/artifact/shared_artifact_store.hpp"><code>artifact/shared_artifact_store.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/app/openocean_engine.hpp"><code>app/openocean_engine.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Service/openocean_service/services/engine_service.py"><code>engine_service.py</code></a></li>
+<li><a href="../../OpenOcean-Framework-Studio/src/blueprint/schemaInterpreter.ts"><code>schemaInterpreter.ts</code></a></li>
+<li><a href="../../OpenOcean-Framework-Studio/src/App.tsx"><code>src/App.tsx</code></a></li>
+<li><a href="../../OpenOcean-Framework-Service/tests/test_core_chain_full_e2e_report.py"><code>test_core_chain_full_e2e_report.py</code></a></li>
           </ul>
           <h3>当前文档事实源</h3>
           <ul class="source-list">
