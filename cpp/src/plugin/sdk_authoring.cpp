@@ -251,23 +251,6 @@ void read_stub_facts(SdkAuthoringArtifact& artifact,
            (safe_token(schema_id) + ".json");
 }
 
-[[nodiscard]] std::filesystem::path stub_path(const PluginStubDescriptor& descriptor) {
-    const auto name = safe_token(descriptor.name);
-    switch (descriptor.target) {
-    case PluginStubTarget::kCppSdk:
-        return std::filesystem::path("stubs") / "cpp" / (name + ".hpp");
-    case PluginStubTarget::kPythonPydantic:
-        return std::filesystem::path("stubs") / "python" / (name + ".py");
-    case PluginStubTarget::kCommandExecutable:
-        return std::filesystem::path("stubs") / "command" / (name + ".json");
-    case PluginStubTarget::kProcessWorker:
-        return std::filesystem::path("stubs") / "process" / (name + ".json");
-    case PluginStubTarget::kUnknown:
-        break;
-    }
-    return {};
-}
-
 void require_path(const std::set<std::string>& paths,
                   contracts::ContractValidationResult& validation,
                   const std::filesystem::path& path,
@@ -298,7 +281,7 @@ void validate_required_paths(const PluginSdkPackage& package,
     for (const auto& descriptor : package.stubs.descriptors) {
         require_path(paths,
                      validation,
-                     stub_path(descriptor),
+                     generated_stub_relative_path(descriptor),
                      "stubs." + descriptor.name);
     }
 

@@ -937,6 +937,8 @@ struct PluginPackageSpec {
     const EditorNodeSpec& node,
     std::string executable_token,
     bool shared_artifacts);
+[[nodiscard]] std::filesystem::path generated_stub_relative_path(
+    const PluginStubDescriptor& descriptor);
 
 [[nodiscard]] InterfaceBindBuilder interface_bind(std::string plugin_id,
                                                   std::string name,

@@ -96,6 +96,14 @@ const GeneratedFile* find_file(const std::vector<GeneratedFile>& files,
     return it == files.end() ? nullptr : &(*it);
 }
 
+const GeneratedFile* find_file(const std::vector<GeneratedFile>& files,
+                               GeneratedFileKind kind) {
+    const auto it = std::find_if(files.begin(), files.end(), [&](const auto& file) {
+        return file.kind == kind;
+    });
+    return it == files.end() ? nullptr : &(*it);
+}
+
 void write_text(const std::filesystem::path& path, std::string_view content) {
     std::filesystem::create_directories(path.parent_path());
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -274,9 +282,11 @@ TEST_CASE("SDK Toolchain: authoring index summarizes generated package facts",
     REQUIRE(interface_artifact->interface_hash.find("xxh256:") == 0);
     REQUIRE(interface_artifact->digest.find("xxh256:") == 0);
 
-    const auto* worker_stub =
-        find_authoring_artifact(index,
-                                "stubs/process/openocean_example_sdk_authoring_Example_Sdk_Sum_process_worker.json");
+    const auto* generated_worker =
+        find_file(files, GeneratedFileKind::kProcessWorkerStub);
+    REQUIRE(generated_worker != nullptr);
+    const auto* worker_stub = find_authoring_artifact(
+        index, generated_worker->relative_path.generic_string());
     REQUIRE(worker_stub != nullptr);
     REQUIRE(worker_stub->role == "process_worker_stub");
     REQUIRE(worker_stub->protocol == "openocean.process_worker.v3");
@@ -525,9 +535,7 @@ TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact ca
 
     const auto files = generate_sdk_files(package);
     REQUIRE(validate_generated_files(files).ok());
-    const auto expected_path =
-        "stubs/process/openocean_example_shared_worker_Example_Sdk_Sum_process_worker.json";
-    REQUIRE(find_file(files, expected_path) != nullptr);
+    REQUIRE(find_file(files, GeneratedFileKind::kProcessWorkerStub) != nullptr);
 
     TempRoot temp;
     auto built = build_apkg_package(package, temp.path / "shared-worker.apkg");
@@ -541,6 +549,31 @@ TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact ca
     REQUIRE(metadata.at("interfaces").size() == 1);
     REQUIRE(metadata.at("interfaces").at(0).at("schema_id") ==
             "example.sdk.sum_request.v1");
+}
+
+TEST_CASE("SDK Toolchain: generated process stub paths stay bounded",
+          "[unit][plugin][sdk][toolchain][process][windows_path]") {
+    auto node = toolchain_node();
+    node.id = "OOB.ShdWriter";
+
+    auto package = interface_bind("openocean.demo.oob_shd_writer",
+                                  "OOB SHD Writer",
+                                  "1.0.0")
+        .payload(toolchain_payload())
+        .node(std::move(node))
+        .executor_kind(SdkExecutorKind::kProcessWorker)
+        .command_entrypoint("${OOB_SHD_WRITER}")
+        .build_package();
+    REQUIRE(package.ok());
+
+    const auto files = generate_sdk_files(package);
+    const auto* process_stub = find_file(files, GeneratedFileKind::kProcessWorkerStub);
+    REQUIRE(process_stub != nullptr);
+    REQUIRE(process_stub->relative_path.generic_string().size() <= 64U);
+
+    const auto descriptor = nlohmann::json::parse(process_stub->content);
+    REQUIRE(descriptor.at("plugin_id") == "openocean.demo.oob_shd_writer");
+    REQUIRE(descriptor.at("manifest_node_id") == "OOB.ShdWriter");
 }
 
 TEST_CASE("SDK Toolchain: CoreChain package declares a digested certification fault fixture",

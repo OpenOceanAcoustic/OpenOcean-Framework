@@ -107,6 +107,34 @@ void add_error(contracts::ContractValidationResult& result,
     return token;
 }
 
+[[nodiscard]] std::string bounded_stub_token(
+    const PluginStubDescriptor& descriptor) {
+    constexpr std::size_t kReadablePrefixBytes = 20U;
+    constexpr std::size_t kDigestCharacters = 20U;
+
+    const auto identity = !descriptor.manifest_node_id.empty()
+                              ? std::string_view(descriptor.manifest_node_id)
+                          : !descriptor.schema_id.empty()
+                              ? std::string_view(descriptor.schema_id)
+                              : std::string_view(descriptor.name);
+    auto prefix = safe_token(identity);
+    if (prefix.size() > kReadablePrefixBytes) {
+        prefix.resize(kReadablePrefixBytes);
+    }
+
+    hashing::HashBuilder builder;
+    builder.update("openocean.sdk.stub_path.v1");
+    builder.update(descriptor.plugin_id);
+    builder.update("\0");
+    builder.update(descriptor.plugin_version);
+    builder.update("\0");
+    builder.update(descriptor.name);
+    builder.update("\0");
+    builder.update(std::to_string(static_cast<int>(descriptor.target)));
+    const auto digest = builder.finalize().to_hex().substr(0U, kDigestCharacters);
+    return prefix + "_" + digest;
+}
+
 [[nodiscard]] bool contains_nul(std::string_view value) noexcept {
     return value.find('\0') != std::string_view::npos;
 }
@@ -725,6 +753,24 @@ PluginStubTarget plugin_stub_target_from_string(std::string_view text) noexcept 
     if (text == "command_executable") return PluginStubTarget::kCommandExecutable;
     if (text == "process_worker") return PluginStubTarget::kProcessWorker;
     return PluginStubTarget::kUnknown;
+}
+
+std::filesystem::path generated_stub_relative_path(
+    const PluginStubDescriptor& descriptor) {
+    const auto name = bounded_stub_token(descriptor);
+    switch (descriptor.target) {
+    case PluginStubTarget::kCppSdk:
+        return std::filesystem::path("stubs") / "cpp" / (name + ".hpp");
+    case PluginStubTarget::kPythonPydantic:
+        return std::filesystem::path("stubs") / "python" / (name + ".py");
+    case PluginStubTarget::kCommandExecutable:
+        return std::filesystem::path("stubs") / "command" / (name + ".json");
+    case PluginStubTarget::kProcessWorker:
+        return std::filesystem::path("stubs") / "process" / (name + ".json");
+    case PluginStubTarget::kUnknown:
+        break;
+    }
+    return {};
 }
 
 std::string_view to_string(SdkExecutorKind kind) noexcept {
@@ -2555,6 +2601,9 @@ PluginStubDescriptor build_command_executable_stub_descriptor(
     std::string executable_token) {
     OrderedJson body;
     body["target"] = owned(to_string(PluginStubTarget::kCommandExecutable));
+    body["plugin_id"] = plugin.plugin_id;
+    body["plugin_version"] = plugin.version;
+    body["manifest_node_id"] = node.id;
     body["protocol"] = "openocean.command_runtime.v1";
     body["executable"] = executable_token;
     body["arguments"] = OrderedJson::array({"--input", "{input}", "--output", "{output}"});
@@ -2587,6 +2636,9 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     constexpr auto protocol = "openocean.process_worker.v3";
     OrderedJson body;
     body["target"] = owned(to_string(PluginStubTarget::kProcessWorker));
+    body["plugin_id"] = plugin.plugin_id;
+    body["plugin_version"] = plugin.version;
+    body["manifest_node_id"] = node.id;
     body["protocol"] = protocol;
     body["executable"] = executable_token;
     body["arguments"] = OrderedJson::array();
@@ -2869,7 +2921,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
     }
 
     for (const auto& descriptor : package.stubs.descriptors) {
-        const auto name = safe_token(descriptor.name);
+        const auto relative_path = generated_stub_relative_path(descriptor);
         if (descriptor.target == PluginStubTarget::kCppSdk) {
             std::string source;
             source += "#pragma once\n";
@@ -2881,8 +2933,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                       descriptor.plugin_version + "\";\n";
             source += "}  // namespace openocean::generated_plugin\n";
             files.push_back(GeneratedFile{GeneratedFileKind::kCppStub,
-                                          std::filesystem::path("stubs") /
-                                              "cpp" / (name + ".hpp"),
+                                          relative_path,
                                           std::move(source)});
         } else if (descriptor.target == PluginStubTarget::kPythonPydantic) {
             const auto body = OrderedJson::parse(descriptor.body_json,
@@ -2896,13 +2947,11 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                 source = "# invalid pydantic descriptor\n";
             }
             files.push_back(GeneratedFile{GeneratedFileKind::kPythonStub,
-                                          std::filesystem::path("stubs") /
-                                              "python" / (name + ".py"),
+                                          relative_path,
                                           std::move(source)});
         } else if (descriptor.target == PluginStubTarget::kCommandExecutable) {
             files.push_back(GeneratedFile{GeneratedFileKind::kCommandStub,
-                                          std::filesystem::path("stubs") /
-                                              "command" / (name + ".json"),
+                                          relative_path,
                                           descriptor.body_json});
             const auto executable = io::path_from_utf8(descriptor.entrypoint);
             std::error_code ec;
@@ -2927,8 +2976,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
             }
         } else if (descriptor.target == PluginStubTarget::kProcessWorker) {
             files.push_back(GeneratedFile{GeneratedFileKind::kProcessWorkerStub,
-                                          std::filesystem::path("stubs") /
-                                              "process" / (name + ".json"),
+                                          relative_path,
                                           descriptor.body_json});
             const auto executable = io::path_from_utf8(descriptor.entrypoint);
             std::error_code ec;
