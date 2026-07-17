@@ -35,9 +35,9 @@
     },
     "oob_reference_plugin": {
       "repository": "OpenOceanAcoustic/OpenOcean-OOB-Plugin",
-      "commit": "76d1888fa1104033ff53059f7751fcd2aed3f249",
+      "commit": "3afaaaec359c73e2e174a423097a5fbdd24a7b19",
       "component_version": "1.0.0",
-      "source_archive_sha256": "b385fb26c88353524b47947e1e1d845b95cf0b0e67574b61e8a69a1189cb0951"
+      "source_archive_sha256": "a9572154ef28e8d5d69fe6be94dc4addbd305e1e8e36b2ea5229cc68d2f24f47"
     }
   }
 }
