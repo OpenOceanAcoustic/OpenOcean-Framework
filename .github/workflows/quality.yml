@@ -9,6 +9,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install Distribution test dependencies
+        run: npm ci
       - name: Checkout locked private components
         shell: pwsh
         env:

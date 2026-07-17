@@ -52,6 +52,13 @@ Studio -> Service -> AppHost -> Engine -> Process Plugin
 
 ## 锁校验与发行
 
+fresh clone 先安装本仓库锁定的浏览器验收依赖：
+
+```powershell
+npm ci
+npm exec playwright install chromium
+```
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass `
   -File scripts/Test-DistributionLock.ps1 `
