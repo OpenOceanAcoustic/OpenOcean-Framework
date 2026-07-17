@@ -3,7 +3,7 @@ param(
     [string]$FrameworkRoot = '',
     [string]$ReleaseOutputRoot = '',
     [string]$CertificationRoot = '',
-    [string]$NodeCommand = 'C:\Program Files\nodejs\npx.cmd'
+    [string]$NodeCommand = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +27,15 @@ $zipPath = Join-Path $ReleaseOutputRoot "$releaseName.zip"
 $zipHashPath = "$zipPath.sha256"
 $reportPath = Join-Path $ReleaseOutputRoot "$releaseName-portable-e2e.json"
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if ([string]::IsNullOrWhiteSpace($NodeCommand)) {
+    $npx = Get-Command npx.cmd -ErrorAction SilentlyContinue
+    if ($null -eq $npx) {
+        $npx = Get-Command npx -ErrorAction SilentlyContinue
+    }
+    if ($null -ne $npx) {
+        $NodeCommand = $npx.Path
+    }
+}
 
 function Assert-UnderRoot([string]$Path, [string]$Root) {
     $fullPath = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
@@ -113,6 +122,9 @@ function Start-PortableService(
             -RedirectStandardError $stderrPath `
             -WindowStyle Hidden `
             -PassThru
+        # Materialize the OS handle while the process is alive. Windows
+        # PowerShell otherwise loses ExitCode after a short-lived process exits.
+        $null = $process.Handle
     } finally {
         $env:Path = $savedPath
         foreach ($name in $environmentNames) {
@@ -153,8 +165,13 @@ function Stop-PortableService($Service, [int]$TimeoutSeconds = 30) {
     while ([DateTime]::UtcNow -lt $deadline) {
         $Service.process.Refresh()
         if ($Service.process.HasExited) {
-            if ($Service.process.ExitCode -ne 0) {
-                throw "Portable service exited with code $($Service.process.ExitCode)."
+            $Service.process.WaitForExit()
+            $exitCode = $Service.process.ExitCode
+            if ($null -eq $exitCode) {
+                throw 'Portable service exited without an observable exit code.'
+            }
+            if ([int]$exitCode -ne 0) {
+                throw "Portable service exited with code $exitCode."
             }
             return
         }
