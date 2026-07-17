@@ -434,6 +434,13 @@ TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope"
     const auto editor_json = nlohmann::json::parse(editor->content);
     REQUIRE(editor_json.at("groups").at(0).at("path") == "environment");
     REQUIRE(editor_json.at("groups").at(0).at("editor").at("expansion") == "expanded");
+    const auto* sample_file = find_file(files, "samples/input.json");
+    REQUIRE(sample_file != nullptr);
+    const auto sample_json = nlohmann::json::parse(sample_file->content);
+    REQUIRE(sample_json.at("environment").is_object());
+    REQUIRE(sample_json.at("environment").contains("model"));
+    REQUIRE(sample_json.at("environment").contains("depths"));
+    REQUIRE_FALSE(sample_json.contains("environment.model"));
 }
 
 TEST_CASE("SDK Toolchain: opaque JSON and artifact payload modes keep complex objects simple",

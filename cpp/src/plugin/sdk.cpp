@@ -2682,43 +2682,67 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     return graph;
 }
 
+void set_sample_field(OrderedJson& root,
+                      std::string_view field_path,
+                      OrderedJson value) {
+    auto* current = &root;
+    std::size_t offset = 0;
+    while (offset < field_path.size()) {
+        const auto separator = field_path.find('.', offset);
+        const auto terminal = separator == std::string_view::npos;
+        const auto segment = field_path.substr(
+            offset,
+            terminal ? field_path.size() - offset : separator - offset);
+        if (terminal) {
+            (*current)[std::string(segment)] = std::move(value);
+            return;
+        }
+        auto& child = (*current)[std::string(segment)];
+        if (!child.is_object()) child = OrderedJson::object();
+        current = &child;
+        offset = separator + 1U;
+    }
+}
+
 [[nodiscard]] OrderedJson sample_payload_for(const EditorPayloadSpec& payload) {
     OrderedJson sample = OrderedJson::object();
     for (const auto& field : stable_fields(payload)) {
+        OrderedJson value;
         if (!field.default_value.empty()) {
             const auto parsed = OrderedJson::parse(field.default_value,
                                                    nullptr,
                                                    false);
             if (parsed.is_discarded()) {
-                sample[field.id] = field.default_value;
+                value = field.default_value;
             } else {
-                sample[field.id] = parsed;
+                value = parsed;
             }
-            continue;
+        } else {
+            switch (field.type) {
+            case contracts::PayloadValueType::kString:
+            case contracts::PayloadValueType::kArtifactRef:
+                value = "";
+                break;
+            case contracts::PayloadValueType::kFloat64:
+            case contracts::PayloadValueType::kInt64:
+                value = 0;
+                break;
+            case contracts::PayloadValueType::kBool:
+                value = false;
+                break;
+            case contracts::PayloadValueType::kJson:
+                value = OrderedJson::object();
+                break;
+            case contracts::PayloadValueType::kArrayFloat64:
+            case contracts::PayloadValueType::kTensorFloat64:
+                value = OrderedJson::array();
+                break;
+            case contracts::PayloadValueType::kUnknown:
+                value = nullptr;
+                break;
+            }
         }
-        switch (field.type) {
-        case contracts::PayloadValueType::kString:
-        case contracts::PayloadValueType::kArtifactRef:
-            sample[field.id] = "";
-            break;
-        case contracts::PayloadValueType::kFloat64:
-        case contracts::PayloadValueType::kInt64:
-            sample[field.id] = 0;
-            break;
-        case contracts::PayloadValueType::kBool:
-            sample[field.id] = false;
-            break;
-        case contracts::PayloadValueType::kJson:
-            sample[field.id] = OrderedJson::object();
-            break;
-        case contracts::PayloadValueType::kArrayFloat64:
-        case contracts::PayloadValueType::kTensorFloat64:
-            sample[field.id] = OrderedJson::array();
-            break;
-        case contracts::PayloadValueType::kUnknown:
-            sample[field.id] = nullptr;
-            break;
-        }
+        set_sample_field(sample, field.id, std::move(value));
     }
     return sample;
 }
