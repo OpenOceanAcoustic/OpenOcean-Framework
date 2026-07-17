@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import platform
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -11,10 +12,18 @@ def _repo_root() -> Path:
 
 
 def _source_product_version() -> str:
-    version_path = _repo_root() / "VERSION"
-    if not version_path.is_file():
-        return "unknown"
-    return version_path.read_text(encoding="utf-8").strip() or "unknown"
+    candidates = [_repo_root() / "VERSION"]
+    if getattr(sys, "frozen", False):
+        executable_root = Path(sys.executable).resolve().parent
+        candidates.insert(0, executable_root / "_internal" / "VERSION")
+        candidates.insert(0, executable_root / "VERSION")
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    if frozen_root:
+        candidates.insert(0, Path(frozen_root) / "VERSION")
+    for version_path in candidates:
+        if version_path.is_file():
+            return version_path.read_text(encoding="utf-8").strip() or "unknown"
+    return "unknown"
 
 
 @dataclass(frozen=True)
@@ -103,7 +112,7 @@ def load_config() -> ServiceConfig:
     if not product_version and version_path.is_file():
         product_version = version_path.read_text(encoding="utf-8").strip()
     if not product_version:
-        product_version = "unknown"
+        product_version = _source_product_version()
     return ServiceConfig(
         repo_root=repo_root,
         workspace_root=workspace_root,
