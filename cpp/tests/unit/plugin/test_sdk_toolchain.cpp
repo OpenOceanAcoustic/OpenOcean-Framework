@@ -412,6 +412,26 @@ TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope"
     const auto payload_json = typed_payload_to_json(value);
     REQUIRE(payload_json.at("environment").at("model") == "range-dependent");
     REQUIRE(payload_json.at("sample_positions").size() == 2);
+    auto typed_round_trip = typed_payload_from_json<NestedSimulationInput>(
+        payload_json.dump());
+    REQUIRE(typed_round_trip.ok());
+    REQUIRE(typed_round_trip.value().run_type == "TL");
+    REQUIRE_FALSE(typed_round_trip.value().frequency_hz.has_value());
+    REQUIRE(typed_round_trip.value().environment.model == "range-dependent");
+    REQUIRE(typed_round_trip.value().environment.depths ==
+            std::vector<double>{10.0, 30.0});
+
+    auto missing_required = typed_payload_from_json<NestedSimulationInput>(
+        R"({"run_type":"TL","environment":{"model":"m"},"sample_positions":[]})");
+    REQUIRE(missing_required.is_error());
+    REQUIRE(missing_required.status().code() == ErrorCode::kFieldMissing);
+    REQUIRE(missing_required.status().field_path() == "environment.depths");
+
+    auto wrong_type = typed_payload_from_json<NestedSimulationInput>(
+        R"({"run_type":7,"environment":{"model":"m","depths":[]},"sample_positions":[]})");
+    REQUIRE(wrong_type.is_error());
+    REQUIRE(wrong_type.status().code() == ErrorCode::kTypeMismatch);
+    REQUIRE(wrong_type.status().field_path() == "run_type");
 
     const auto schema = export_editor_payload_schema(payload_spec);
     auto envelope = make_typed_payload_envelope(schema, "NestedSimulationInput", value);

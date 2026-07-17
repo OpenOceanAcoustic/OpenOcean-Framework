@@ -1,0 +1,29 @@
+#include "@OO_CPP_MODEL_PLUGIN_HEADER_INCLUDE@"
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+
+int main(int argc, const char* const* argv) {
+    if (argc != 3) {
+        std::cerr << "usage: spec-exporter <worker> <output.json>\n";
+        return 2;
+    }
+    const auto definition = @OO_CPP_MODEL_FACTORY_FUNCTION@();
+    auto spec = definition.package_spec();
+    spec.execution.source_executable = std::filesystem::path(argv[1]);
+    const auto validation = openocean::plugin::validate_plugin_package_spec(spec);
+    if (!validation.ok()) {
+        for (const auto& diagnostic : validation.diagnostics) {
+            std::cerr << diagnostic.code << ": " << diagnostic.message << '\n';
+        }
+        return 1;
+    }
+    std::ofstream output(argv[2], std::ios::binary | std::ios::trunc);
+    if (!output) {
+        std::cerr << "cannot create canonical package spec\n";
+        return 1;
+    }
+    output << openocean::plugin::plugin_package_spec_to_json(spec).dump();
+    return output.good() ? 0 : 1;
+}

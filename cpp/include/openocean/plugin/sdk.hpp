@@ -14,8 +14,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <filesystem>
+#include <functional>
+#include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -680,6 +684,174 @@ private:
     nlohmann::ordered_json json_ = nlohmann::ordered_json::object();
 };
 
+class SdkJsonReadArchive {
+public:
+    explicit SdkJsonReadArchive(const nlohmann::ordered_json& json,
+                                std::string prefix = {})
+        : json_(json), prefix_(std::move(prefix)) {
+        if (!json_.is_object()) {
+            status_ = read_error(ErrorCode::kTypeMismatch,
+                                 "typed payload value must be a JSON object",
+                                 prefix_.empty() ? "payload" : prefix_);
+        }
+    }
+
+    template <class T>
+    void field(std::string id, T& value, SdkCodecFieldOptions options = {}) {
+        if (!status_.ok()) return;
+        const auto path = qualified_path(id);
+        const auto it = json_.find(id);
+        if (it == json_.end() || it->is_null()) {
+            if constexpr (kIsOptional<T>) {
+                value.reset();
+                return;
+            }
+            if (!options.required) return;
+            status_ = read_error(ErrorCode::kFieldMissing,
+                                 "typed payload field is missing",
+                                 path);
+            return;
+        }
+        assign_json_value(*it, value, path);
+    }
+
+    [[nodiscard]] const Status& status() const noexcept { return status_; }
+
+private:
+    [[nodiscard]] static Status read_error(ErrorCode code,
+                                           std::string message,
+                                           std::string path) {
+        return Status::Error(code,
+                             std::move(message),
+                             "plugin.sdk.typed_payload",
+                             {},
+                             {},
+                             std::move(path),
+                             "Pass a JSON value matching the generated plugin schema.");
+    }
+
+    [[nodiscard]] std::string qualified_path(std::string_view id) const {
+        return prefix_.empty() ? std::string(id) : prefix_ + "." + std::string(id);
+    }
+
+    template <class T>
+    void assign_json_value(const nlohmann::ordered_json& json,
+                           T& value,
+                           const std::string& path) {
+        using U = std::decay_t<T>;
+        if constexpr (kIsOptional<U>) {
+            typename IsOptional<U>::value_type decoded{};
+            assign_json_value(json, decoded, path);
+            if (status_.ok()) value = std::move(decoded);
+        } else if constexpr (std::is_same_v<U, std::string>) {
+            if (!json.is_string()) return set_type_error(path, "string");
+            value = json.template get<std::string>();
+        } else if constexpr (IsStringLike<U>::value) {
+            static_assert(std::is_same_v<U, std::string>,
+                          "typed payload string fields must own their storage; use std::string");
+        } else if constexpr (std::is_same_v<U, bool>) {
+            if (!json.is_boolean()) return set_type_error(path, "boolean");
+            value = json.template get<bool>();
+        } else if constexpr (std::is_integral_v<U> && !std::is_same_v<U, bool>) {
+            if (!json.is_number_integer() && !json.is_number_unsigned()) {
+                return set_type_error(path, "integer");
+            }
+            if constexpr (std::is_signed_v<U>) {
+                if (json.is_number_unsigned()) {
+                    const auto decoded = json.template get<std::uint64_t>();
+                    if (decoded > static_cast<std::uint64_t>(std::numeric_limits<U>::max())) {
+                        status_ = read_error(ErrorCode::kInvalidArgument,
+                                             "typed payload integer is out of range",
+                                             path);
+                        return;
+                    }
+                    value = static_cast<U>(decoded);
+                    return;
+                }
+                const auto decoded = json.template get<std::int64_t>();
+                if (decoded < static_cast<std::int64_t>(std::numeric_limits<U>::min()) ||
+                    decoded > static_cast<std::int64_t>(std::numeric_limits<U>::max())) {
+                    status_ = read_error(ErrorCode::kInvalidArgument,
+                                         "typed payload integer is out of range",
+                                         path);
+                    return;
+                }
+                value = static_cast<U>(decoded);
+            } else {
+                if (!json.is_number_unsigned() && json.template get<std::int64_t>() < 0) {
+                    status_ = read_error(ErrorCode::kInvalidArgument,
+                                         "typed payload unsigned integer is negative",
+                                         path);
+                    return;
+                }
+                const auto decoded = json.is_number_unsigned()
+                    ? json.template get<std::uint64_t>()
+                    : static_cast<std::uint64_t>(json.template get<std::int64_t>());
+                if (decoded > static_cast<std::uint64_t>(std::numeric_limits<U>::max())) {
+                    status_ = read_error(ErrorCode::kInvalidArgument,
+                                         "typed payload integer is out of range",
+                                         path);
+                    return;
+                }
+                value = static_cast<U>(decoded);
+            }
+        } else if constexpr (std::is_floating_point_v<U>) {
+            if (!json.is_number()) return set_type_error(path, "number");
+            const auto decoded = json.template get<double>();
+            if (!std::isfinite(decoded)) {
+                status_ = read_error(ErrorCode::kInvalidArgument,
+                                     "typed payload number must be finite",
+                                     path);
+                return;
+            }
+            value = static_cast<U>(decoded);
+        } else if constexpr (kIsVector<U>) {
+            if (!json.is_array()) return set_type_error(path, "array");
+            value.clear();
+            value.reserve(json.size());
+            std::size_t index = 0;
+            for (const auto& item : json) {
+                VectorValueT<U> decoded{};
+                assign_json_value(item,
+                                  decoded,
+                                  path + "[" + std::to_string(index) + "]");
+                if (!status_.ok()) return;
+                value.push_back(std::move(decoded));
+                ++index;
+            }
+        } else if constexpr (IsJsonLike<U>::value) {
+            value = json;
+        } else if constexpr (IsArtifactDescriptor<U>::value) {
+            auto decoded = artifact::artifact_descriptor_from_json(json.dump());
+            if (decoded.is_error()) {
+                status_ = decoded.status();
+                return;
+            }
+            value = std::move(decoded).value();
+        } else if constexpr (requires(SdkJsonReadArchive& archive, U& nested) {
+                                 openocean_codec(archive, nested);
+                             }) {
+            if (!json.is_object()) return set_type_error(path, "object");
+            SdkJsonReadArchive nested(json, path);
+            openocean_codec(nested, value);
+            if (!nested.status().ok()) status_ = nested.status();
+        } else {
+            static_assert(sizeof(U) == 0,
+                          "typed payload field type has no OpenOcean ADL codec");
+        }
+    }
+
+    void set_type_error(const std::string& path, std::string_view expected) {
+        status_ = read_error(ErrorCode::kTypeMismatch,
+                             "typed payload field must be " + std::string(expected),
+                             path);
+    }
+
+    const nlohmann::ordered_json& json_;
+    std::string prefix_;
+    Status status_ = Status::Ok();
+};
+
 }  // namespace detail
 
 template <class T>
@@ -716,6 +888,26 @@ template <class T>
     archive.field("payload", value);
     auto root = archive.json();
     return root.at("payload");
+}
+
+template <class T>
+[[nodiscard]] Result<T> typed_payload_from_json(std::string_view json_text) {
+    auto json = nlohmann::ordered_json::parse(json_text, nullptr, false);
+    if (json.is_discarded() || !json.is_object()) {
+        return Result<T>::Error(Status::Error(
+            ErrorCode::kJsonSyntax,
+            "typed payload JSON must be a valid object",
+            "plugin.sdk.typed_payload",
+            {},
+            {},
+            "payload",
+            "Pass a JSON object matching the generated plugin schema."));
+    }
+    T value{};
+    detail::SdkJsonReadArchive archive(json);
+    openocean_codec(archive, value);
+    if (!archive.status().ok()) return Result<T>::Error(archive.status());
+    return Result<T>::Ok(std::move(value));
 }
 
 template <class T>
@@ -903,6 +1095,123 @@ struct PluginPackageSpec {
     std::vector<PackageNodeContract> nodes;
     PackageExecutionSpec execution;
 };
+
+struct WorkerArtifactSpec {
+    std::string artifact_id;
+    std::string schema_id;
+    std::string schema_version = "1";
+    std::string media_type = "application/octet-stream";
+    std::string dtype;
+    std::vector<std::uint64_t> shape;
+    std::string layout = "row_major";
+    bool ephemeral = true;
+};
+
+class WorkerInvocationContext {
+public:
+    WorkerInvocationContext() = default;
+
+    [[nodiscard]] const std::string& run_id() const noexcept;
+    [[nodiscard]] const std::string& node_id() const noexcept;
+    [[nodiscard]] Result<artifact::ArtifactDescriptor> publish_artifact(
+        const WorkerArtifactSpec& spec,
+        const std::vector<std::uint8_t>& bytes);
+    void add_diagnostic(SdkLogLevel level,
+                        std::string message,
+                        std::string code = {});
+
+private:
+    friend int run_cpp_model_worker(
+        const PluginPackageSpec&,
+        std::string_view,
+        std::string_view,
+        const std::function<Result<nlohmann::ordered_json>(
+            const nlohmann::ordered_json&, WorkerInvocationContext&)>&,
+        int,
+        const char* const*);
+
+    explicit WorkerInvocationContext(std::shared_ptr<void> state)
+        : state_(std::move(state)) {}
+
+    std::shared_ptr<void> state_;
+};
+
+using JsonModelExecutor = std::function<Result<nlohmann::ordered_json>(
+    const nlohmann::ordered_json&, WorkerInvocationContext&)>;
+
+[[nodiscard]] int run_cpp_model_worker(
+    const PluginPackageSpec& package_spec,
+    std::string_view input_schema_id,
+    std::string_view output_schema_id,
+    const JsonModelExecutor& executor,
+    int argc,
+    const char* const* argv);
+
+template <class Request, class Response>
+class CppModelPluginDefinition {
+public:
+    using Executor = Result<Response> (*)(const Request&, WorkerInvocationContext&);
+
+    CppModelPluginDefinition(PluginPackageSpec package_spec,
+                             std::string input_schema_id,
+                             std::string output_schema_id,
+                             Executor executor)
+        : package_spec_(std::move(package_spec)),
+          input_schema_id_(std::move(input_schema_id)),
+          output_schema_id_(std::move(output_schema_id)),
+          executor_(executor) {}
+
+    [[nodiscard]] const PluginPackageSpec& package_spec() const noexcept {
+        return package_spec_;
+    }
+
+    [[nodiscard]] int run_worker(int argc, const char* const* argv) const {
+        JsonModelExecutor adapter = [this](const nlohmann::ordered_json& json,
+                                           WorkerInvocationContext& context)
+            -> Result<nlohmann::ordered_json> {
+            if (executor_ == nullptr) {
+                return Result<nlohmann::ordered_json>::Error(
+                    ErrorCode::kInvalidArgument,
+                    "C++ model plugin executor is not configured");
+            }
+            auto request = typed_payload_from_json<Request>(json.dump());
+            if (request.is_error()) {
+                return Result<nlohmann::ordered_json>::Error(request.status());
+            }
+            auto response = executor_(request.value(), context);
+            if (response.is_error()) {
+                return Result<nlohmann::ordered_json>::Error(response.status());
+            }
+            return Result<nlohmann::ordered_json>::Ok(
+                typed_payload_to_json(response.value()));
+        };
+        return run_cpp_model_worker(package_spec_,
+                                    input_schema_id_,
+                                    output_schema_id_,
+                                    adapter,
+                                    argc,
+                                    argv);
+    }
+
+private:
+    PluginPackageSpec package_spec_;
+    std::string input_schema_id_;
+    std::string output_schema_id_;
+    Executor executor_ = nullptr;
+};
+
+template <class Request, class Response>
+[[nodiscard]] CppModelPluginDefinition<Request, Response> make_cpp_model_plugin(
+    PluginPackageSpec package_spec,
+    std::string input_schema_id,
+    std::string output_schema_id,
+    typename CppModelPluginDefinition<Request, Response>::Executor executor) {
+    return CppModelPluginDefinition<Request, Response>(
+        std::move(package_spec),
+        std::move(input_schema_id),
+        std::move(output_schema_id),
+        executor);
+}
 
 [[nodiscard]] contracts::ContractValidationResult validate_plugin_package_spec(
     const PluginPackageSpec& spec);

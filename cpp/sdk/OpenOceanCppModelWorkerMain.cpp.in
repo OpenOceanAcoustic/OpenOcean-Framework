@@ -1,0 +1,6 @@
+#include "@OO_CPP_MODEL_PLUGIN_HEADER_INCLUDE@"
+
+int main(int argc, const char* const* argv) {
+    const auto definition = @OO_CPP_MODEL_FACTORY_FUNCTION@();
+    return definition.run_worker(argc, argv);
+}

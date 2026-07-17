@@ -523,7 +523,8 @@ public:
                                      std::ref(stderr_cv_));
 #endif
         alive_ = true;
-        auto init = transact("init", worker_id_ + ":init", Json::object(), spec_.init_timeout);
+        auto init = transact("init", worker_id_ + ":init", worker_id_,
+                             Json::object(), spec_.init_timeout);
         if (!init.ok()) {
             kill();
             return init.status;
@@ -580,7 +581,8 @@ public:
                                           "Use run for v1-v3 or a sim_* command with process_worker.v4.");
             return result;
         }
-        auto response = transact(request.command, request.request_id, payload, timeout);
+        auto response = transact(request.command, request.request_id,
+                                 request.node_id, payload, timeout);
         result.stderr_text = stderr_snapshot();
         result.request_index = request_count_;
         if (!response.ok()) {
@@ -606,7 +608,8 @@ public:
     }
 
     [[nodiscard]] bool reset(std::chrono::milliseconds timeout) {
-        auto response = transact("reset", worker_id_ + ":reset", Json::object(), timeout);
+        auto response = transact("reset", worker_id_ + ":reset", worker_id_,
+                                 Json::object(), timeout);
         if (!response.ok()) {
             kill();
             return false;
@@ -615,7 +618,8 @@ public:
     }
 
     [[nodiscard]] bool health(std::chrono::milliseconds timeout) {
-        auto response = transact("health", worker_id_ + ":health", Json::object(), timeout);
+        auto response = transact("health", worker_id_ + ":health", worker_id_,
+                                 Json::object(), timeout);
         if (!response.ok()) {
             kill();
             return false;
@@ -625,7 +629,8 @@ public:
 
     void shutdown() noexcept {
         if (alive_) {
-            (void)transact("shutdown", worker_id_ + ":shutdown", Json::object(), spec_.control_timeout);
+            (void)transact("shutdown", worker_id_ + ":shutdown", worker_id_,
+                           Json::object(), spec_.control_timeout);
         }
         kill();
     }
@@ -795,6 +800,7 @@ private:
 
     [[nodiscard]] TransactionResult transact(std::string kind,
                                              std::string request_id,
+                                             std::string node_id,
                                              const Json& payload,
                                              std::chrono::milliseconds timeout) {
         struct PendingCleanup {
@@ -815,6 +821,7 @@ private:
         request["kind"] = std::move(kind);
         request["request_id"] = request_id;
         request["worker_id"] = worker_id_;
+        request["node_id"] = std::move(node_id);
         request["payload"] = payload;
         auto status = write_line(request.dump() + "\n");
         if (!status.ok()) {

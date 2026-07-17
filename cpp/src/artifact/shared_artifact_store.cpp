@@ -689,6 +689,42 @@ bool is_shared_memory_descriptor(const ArtifactDescriptor& descriptor) noexcept 
     return descriptor.transport.kind == ArtifactTransportKind::kSharedMemory;
 }
 
+Result<SharedArtifactMapping> map_named_shared_artifact_for_write(
+    std::string_view shared_name,
+    std::size_t bytes) {
+    constexpr std::string_view kExpectedPrefix = "Local\\OpenOcean_";
+    if (!shared_name.starts_with(kExpectedPrefix) || contains_nul(shared_name) ||
+        bytes == 0U) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kInvalidArgument,
+            "external shared artifact mapping identity is invalid",
+            "shared_name",
+            "Use the bounded shared_name and byte count returned by the Framework allocator."));
+    }
+#ifdef _WIN32
+    const auto raw_handle = OpenFileMappingA(FILE_MAP_ALL_ACCESS,
+                                             FALSE,
+                                             std::string(shared_name).c_str());
+    if (raw_handle == nullptr) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kIoError,
+            "failed to open Framework shared artifact mapping",
+            "shared_name",
+            "Keep the allocation lease alive until the worker commits it."));
+    }
+    auto handle = std::make_shared<SharedHandle>(raw_handle);
+    return map_handle(handle, bytes);
+#else
+    (void)shared_name;
+    (void)bytes;
+    return Result<SharedArtifactMapping>::Error(shared_error(
+        ErrorCode::kNotImplemented,
+        "external shared artifact mapping is not implemented on this platform",
+        "platform",
+        "Use the Windows worker lane or add POSIX shm_open/mmap support."));
+#endif
+}
+
 std::map<std::string, std::string> shared_artifact_snapshot_attributes(
     const ArtifactDescriptor& descriptor,
     std::string_view prefix) {

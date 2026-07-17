@@ -138,3 +138,122 @@ function(openocean_add_plugin)
         VERBATIM)
     add_custom_target(${OO_PLUGIN_TARGET}_apkg ALL DEPENDS "${_output}")
 endfunction()
+
+function(openocean_add_cpp_model_plugin)
+    set(_options)
+    set(_one_value TARGET MODEL_TARGET PLUGIN_HEADER FACTORY_FUNCTION OUTPUT)
+    set(_multi_value PLUGIN_SOURCES)
+    cmake_parse_arguments(OO_MODEL "${_options}" "${_one_value}"
+                          "${_multi_value}" ${ARGN})
+    foreach(_required IN ITEMS
+            TARGET MODEL_TARGET PLUGIN_HEADER FACTORY_FUNCTION OUTPUT)
+        if(NOT OO_MODEL_${_required})
+            message(FATAL_ERROR
+                "openocean_add_cpp_model_plugin requires ${_required}")
+        endif()
+    endforeach()
+    if(NOT OO_MODEL_PLUGIN_SOURCES)
+        message(FATAL_ERROR
+            "openocean_add_cpp_model_plugin requires PLUGIN_SOURCES")
+    endif()
+    if(NOT TARGET ${OO_MODEL_MODEL_TARGET})
+        message(FATAL_ERROR
+            "openocean_add_cpp_model_plugin MODEL_TARGET must name an existing CMake target")
+    endif()
+    if(NOT OO_MODEL_FACTORY_FUNCTION MATCHES
+       "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$")
+        message(FATAL_ERROR
+            "openocean_add_cpp_model_plugin FACTORY_FUNCTION must be a qualified C++ identifier")
+    endif()
+
+    get_filename_component(_plugin_header "${OO_MODEL_PLUGIN_HEADER}" ABSOLUTE
+                           BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(_plugin_sources)
+    foreach(_source IN LISTS OO_MODEL_PLUGIN_SOURCES)
+        get_filename_component(_source_absolute "${_source}" ABSOLUTE
+                               BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        if(NOT EXISTS "${_source_absolute}")
+            message(FATAL_ERROR
+                "openocean_add_cpp_model_plugin source is missing: ${_source_absolute}")
+        endif()
+        _openocean_require_path_within(
+            "${CMAKE_CURRENT_SOURCE_DIR}" "${_source_absolute}" "Plugin source")
+        list(APPEND _plugin_sources "${_source_absolute}")
+    endforeach()
+    if(NOT EXISTS "${_plugin_header}")
+        message(FATAL_ERROR
+            "openocean_add_cpp_model_plugin header is missing: ${_plugin_header}")
+    endif()
+    _openocean_require_path_within(
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${_plugin_header}" "Plugin header")
+    file(RELATIVE_PATH OO_CPP_MODEL_PLUGIN_HEADER_INCLUDE
+         "${CMAKE_CURRENT_SOURCE_DIR}" "${_plugin_header}")
+    string(REPLACE "\\" "/" OO_CPP_MODEL_PLUGIN_HEADER_INCLUDE
+           "${OO_CPP_MODEL_PLUGIN_HEADER_INCLUDE}")
+    set(OO_CPP_MODEL_FACTORY_FUNCTION "${OO_MODEL_FACTORY_FUNCTION}")
+
+    set(_exporter_source
+        "${CMAKE_CURRENT_BINARY_DIR}/${OO_MODEL_TARGET}_model_spec_exporter.cpp")
+    set(_worker_source
+        "${CMAKE_CURRENT_BINARY_DIR}/${OO_MODEL_TARGET}_model_worker_main.cpp")
+    configure_file(
+        "${_OO_SDK_ROOT}/cmake/OpenOceanCppModelSpecExporter.cpp.in"
+        "${_exporter_source}" @ONLY)
+    configure_file(
+        "${_OO_SDK_ROOT}/cmake/OpenOceanCppModelWorkerMain.cpp.in"
+        "${_worker_source}" @ONLY)
+
+    add_executable(${OO_MODEL_TARGET}_spec_exporter
+        ${_plugin_sources} "${_exporter_source}")
+    add_executable(${OO_MODEL_TARGET}_worker
+        ${_plugin_sources} "${_worker_source}")
+    foreach(_target IN ITEMS
+            ${OO_MODEL_TARGET}_spec_exporter ${OO_MODEL_TARGET}_worker)
+        target_include_directories(${_target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}")
+        target_link_libraries(${_target} PRIVATE
+            OpenOceanSDK::Core ${OO_MODEL_MODEL_TARGET})
+        file(GLOB _oo_sdk_runtime_dlls "${_OO_SDK_ROOT}/runtime/*.dll")
+        foreach(_runtime_dll IN LISTS _oo_sdk_runtime_dlls)
+            add_custom_command(TARGET ${_target} POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                        "${_runtime_dll}" "$<TARGET_FILE_DIR:${_target}>"
+                VERBATIM)
+        endforeach()
+    endforeach()
+
+    get_filename_component(_output "${OO_MODEL_OUTPUT}" ABSOLUTE
+                           BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    get_filename_component(_output_root "${OPENOCEAN_PLUGIN_OUTPUT_ROOT}" ABSOLUTE
+                           BASE_DIR "${CMAKE_BINARY_DIR}")
+    _openocean_require_path_within(
+        "${_output_root}" "${_output}" "OpenOcean plugin output")
+    get_filename_component(_output_extension "${_output}" LAST_EXT)
+    if(NOT _output_extension STREQUAL ".apkg")
+        message(FATAL_ERROR
+            "openocean_add_cpp_model_plugin OUTPUT must end with .apkg")
+    endif()
+    get_filename_component(_output_dir "${_output}" DIRECTORY)
+    set(_spec "${CMAKE_CURRENT_BINARY_DIR}/${OO_MODEL_TARGET}.package-spec.json")
+    set(_builder
+        "${_OO_SDK_ROOT}/tools/openocean_plugin_builder${CMAKE_EXECUTABLE_SUFFIX}")
+    if(NOT EXISTS "${_builder}")
+        message(FATAL_ERROR "OpenOcean SDK builder is missing: ${_builder}")
+    endif()
+
+    add_custom_command(
+        OUTPUT "${_spec}"
+        COMMAND ${OO_MODEL_TARGET}_spec_exporter
+                "$<TARGET_FILE:${OO_MODEL_TARGET}_worker>" "${_spec}"
+        DEPENDS ${OO_MODEL_TARGET}_spec_exporter ${OO_MODEL_TARGET}_worker
+                "${_plugin_header}" ${_plugin_sources}
+        VERBATIM)
+    add_custom_command(
+        OUTPUT "${_output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_output_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -f "${_output}"
+        COMMAND "${_builder}" build --spec "${_spec}" --output "${_output}"
+        DEPENDS "${_spec}" ${OO_MODEL_TARGET}_worker
+        VERBATIM)
+    add_custom_target(${OO_MODEL_TARGET}_apkg ALL DEPENDS "${_output}")
+endfunction()

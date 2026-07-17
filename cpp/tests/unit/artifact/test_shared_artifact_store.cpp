@@ -107,6 +107,33 @@ TEST_CASE("SharedArtifactStore enforces budgets and defensive request validation
     REQUIRE(validation.field_path() == "node_id");
 }
 
+TEST_CASE("SharedArtifactStore exposes only Framework-owned named mappings to workers",
+          "[unit][artifact][shared][worker]") {
+    SharedArtifactStore store(SharedArtifactBudget{64, 64, 64}, 17);
+    auto allocated = store.allocate(request(8));
+    if (allocated.is_error() && allocated.status().code() == ErrorCode::kNotImplemented) {
+        SUCCEED("shared memory is not implemented on this platform");
+        return;
+    }
+    REQUIRE(allocated.ok());
+
+    auto external = map_named_shared_artifact_for_write(
+        allocated.value().shared_name, allocated.value().bytes);
+    REQUIRE(external.ok());
+    const std::string value = "worker42";
+    std::memcpy(external.value().data(), value.data(), value.size());
+    REQUIRE(store.commit({allocated.value().lease_id, "sha256:worker", 8}).ok());
+
+    auto mapped = store.map_for_read(
+        store.descriptor_for_lease(allocated.value().lease_id).value());
+    REQUIRE(mapped.ok());
+    REQUIRE(std::string(reinterpret_cast<const char*>(mapped.value().data()), 8U) ==
+            value);
+
+    REQUIRE_FALSE(map_named_shared_artifact_for_write("Local\\OtherProduct", 8).ok());
+    REQUIRE_FALSE(map_named_shared_artifact_for_write("Local\\OpenOcean_invalid", 0).ok());
+}
+
 TEST_CASE("SharedArtifactStore validates every allocation identity field",
           "[unit][artifact][shared][defensive]") {
     SharedArtifactBudget budget;

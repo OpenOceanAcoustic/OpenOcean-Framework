@@ -8,11 +8,13 @@ set(SMOKE_FACTORY_FUNCTION "openocean::sdk_smoke::build_smoke_plugin"
 set(SMOKE_PLUGIN_OUTPUT "${CMAKE_BINARY_DIR}/smoke_plugin.apkg"
     CACHE FILEPATH "APKG output used to exercise SDK CMake validation")
 
-add_executable(smoke_worker worker.cpp)
-openocean_add_plugin(
+add_library(smoke_model STATIC model.cpp)
+target_include_directories(smoke_model PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+
+openocean_add_cpp_model_plugin(
     TARGET smoke_plugin
-    BINDING_HEADER binding.h
-    BINDING_SOURCE binding.cpp
+    MODEL_TARGET smoke_model
+    PLUGIN_HEADER binding.h
+    PLUGIN_SOURCES binding.cpp
     FACTORY_FUNCTION "${SMOKE_FACTORY_FUNCTION}"
-    WORKER smoke_worker
     OUTPUT "${SMOKE_PLUGIN_OUTPUT}")

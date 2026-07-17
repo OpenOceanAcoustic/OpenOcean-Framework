@@ -53,6 +53,50 @@ endif()
 if(NOT EXISTS "${BINARY_DIR}/smoke_plugin.apkg")
     message(FATAL_ERROR "SDK CMake helper did not generate compressed APKG")
 endif()
+set(worker_suffix "")
+if(WIN32)
+    set(worker_suffix ".exe")
+endif()
+set(smoke_worker "${BINARY_DIR}/smoke_plugin_worker${worker_suffix}")
+if(NOT EXISTS "${smoke_worker}")
+    message(FATAL_ERROR "SDK CMake helper did not generate the model worker")
+endif()
+set(worker_input "${BINARY_DIR}/worker-input.ndjson")
+file(WRITE "${worker_input}"
+    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"health\",\"request_id\":\"sdk-health\",\"worker_id\":\"worker-1\",\"payload\":{}}\n"
+    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"reset\",\"request_id\":\"sdk-reset\",\"worker_id\":\"worker-1\",\"payload\":{}}\n"
+    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"run\",\"request_id\":\"sdk-smoke\",\"worker_id\":\"worker-1\",\"node_id\":\"sum\",\"payload\":{\"lhs\":20,\"rhs\":22}}\n"
+    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"shutdown\",\"request_id\":\"sdk-stop\",\"worker_id\":\"worker-1\",\"payload\":{}}\n")
+execute_process(
+    COMMAND "${smoke_worker}"
+    INPUT_FILE "${worker_input}"
+    OUTPUT_VARIABLE worker_output
+    ERROR_VARIABLE worker_error
+    RESULT_VARIABLE worker_result)
+if(NOT worker_result EQUAL 0 OR
+   NOT worker_output MATCHES "\\\"kind\\\":\\\"health\\\"" OR
+   NOT worker_output MATCHES "\\\"kind\\\":\\\"reset\\\"" OR
+   NOT worker_output MATCHES "\\\"result\\\":42" OR
+   NOT worker_output MATCHES "openocean.payload_envelope")
+    message(FATAL_ERROR
+        "SDK generated model worker failed: ${worker_error}\n${worker_output}")
+endif()
+set(invalid_worker_input "${BINARY_DIR}/worker-invalid-input.ndjson")
+file(WRITE "${invalid_worker_input}"
+    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"run\",\"request_id\":\"sdk-invalid\",\"worker_id\":\"worker-2\",\"node_id\":\"sum\",\"payload\":{\"lhs\":20}}\n"
+    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"shutdown\",\"request_id\":\"sdk-invalid-stop\",\"worker_id\":\"worker-2\",\"payload\":{}}\n")
+execute_process(
+    COMMAND "${smoke_worker}"
+    INPUT_FILE "${invalid_worker_input}"
+    OUTPUT_VARIABLE invalid_worker_output
+    ERROR_VARIABLE invalid_worker_error
+    RESULT_VARIABLE invalid_worker_result)
+if(NOT invalid_worker_result EQUAL 0 OR
+   NOT invalid_worker_output MATCHES "\\\"ok\\\":false" OR
+   NOT invalid_worker_output MATCHES "rhs")
+    message(FATAL_ERROR
+        "SDK generated model worker accepted an invalid payload: ${invalid_worker_error}\n${invalid_worker_output}")
+endif()
 
 set(invalid_factory_binary_dir "${BINARY_DIR}-invalid-factory")
 file(REMOVE_RECURSE "${invalid_factory_binary_dir}")

@@ -19,6 +19,10 @@ repository.
   FACTORY_FUNCTION ... WORKER ... OUTPUT ...)` compiles a macro-free ordinary
   C++ factory into the descriptor exporter and invokes the official builder.
   Plugin projects must not implement their own ZIP/package builder.
+- `openocean_add_cpp_model_plugin(TARGET ... MODEL_TARGET ... PLUGIN_HEADER ...
+  PLUGIN_SOURCES ... FACTORY_FUNCTION ... OUTPUT ...)` additionally generates
+  the process worker v3 host. Model authors provide only a normal CMake model
+  library, typed ADL contracts, an executor, and an ordinary factory.
 - `openocean.plugin_package_spec.v1` is the canonical SDK/Builder fact source;
   adapters are ordinary `.apkg` nodes with `node_role=adapter`.
 - Product process plugins use `openocean.process_worker.v3`. Older worker

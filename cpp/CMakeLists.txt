@@ -336,6 +336,12 @@ add_custom_target(openocean_sdk_bundle ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${OO_ROOT}/sdk/OpenOceanPluginSpecExporter.cpp.in"
             "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanPluginSpecExporter.cpp.in"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${OO_ROOT}/sdk/OpenOceanCppModelSpecExporter.cpp.in"
+            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanCppModelSpecExporter.cpp.in"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${OO_ROOT}/sdk/OpenOceanCppModelWorkerMain.cpp.in"
+            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanCppModelWorkerMain.cpp.in"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "$<TARGET_FILE_DIR:openocean_plugin_builder>"
             "${OO_SDK_BUNDLE_DIR}/tools"
