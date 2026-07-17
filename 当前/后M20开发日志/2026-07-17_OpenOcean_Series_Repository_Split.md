@@ -9,6 +9,7 @@ Status: Local Implementation Verified; Remote Publication Pending
 - Service、Studio 与 Distribution 已建立独立 Git 仓库和独立 `VERSION`。
 - Framework 发布 `openocean.app_host.control.v1`；Service 发布 `openocean.service.rest.v1`；Studio 锁定 OpenAPI；Distribution 发布 `openocean.distribution.lock.v1`。
 - Framework 清理提交 `651b976` 不再维护 FastAPI、Studio 与产品发行脚本。
+- Service `8ae71b5` 将 OpenAPI 固化为跨平台确定性 LF 字节；Studio `7074a07` 锁定该制品并验证生成 DTO 后工作区无差异。
 - OOB 提交 `76d1888` 明确为 SDK-only Reference Domain Plugin。
 
 ## Design Boundary
@@ -22,10 +23,10 @@ Status: Local Implementation Verified; Remote Publication Pending
 ## Acceptance Evidence
 
 - Framework：CTest 97/97。
-- Service：pytest 42/42；PyInstaller onedir smoke 通过。
+- Service：fresh clone pytest 42 passed、1 intentional skip；PyInstaller onedir smoke 通过。
 - Studio：Vitest 55/55；production build 通过。
 - OOB：外部 SDK 构建、APKG certification 与测试 3/3。
-- Distribution：四组件 source-archive lock 通过；PBE-09A 便携 OOB -> SHD 浏览器链路已通过。
+- Distribution：最终 lock 提交 `af1d6e3` 通过四组件 source-archive 与 OpenAPI SHA 校验；PBE-09A 便携 OOB -> SHD 浏览器链路已通过。
 
 ## Follow-ups
 

@@ -41,8 +41,8 @@ OpenOcean-Studio
 
 - Framework 原生构建成功，CTest `97/97`。
 - AppHost contract 可执行探针返回 `openocean.app_host.control.v1` 与 80 条命令。
-- Service 独立 pytest `42/42`，PyInstaller onedir 可启动。
-- Studio 独立 Vitest `55/55`，production build 通过，OpenAPI lock 无漂移。
+- Service fresh clone pytest `42 passed, 1 intentional skip`，OpenAPI 为确定性 LF 字节；PyInstaller onedir 可启动。
+- Studio fresh clone Vitest `55/55`、Playwright `4/4`、production build 通过，OpenAPI 生成后工作区无漂移。
 - OOB 外部 SDK 构建与插件测试 `3/3`。
 - Distribution lock 校验通过。
 - 便携认证已在中文和空格路径完成 OOB -> SHD 浏览器 E2E、目录移动后重启和资源归零；最终 lock 更新后需再执行一次发行认证。

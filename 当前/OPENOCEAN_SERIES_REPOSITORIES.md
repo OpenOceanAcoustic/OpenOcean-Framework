@@ -42,9 +42,9 @@ FastAPI 仍通过常驻 `openocean_app_host interactive` 的 stdin/stdout NDJSON
 | 组件 | 提交 | 事实 |
 | --- | --- | --- |
 | Framework | `651b976` | 删除当前 `py/`、`ui/`、发行组装副本，保留 C++ 与原生工具 |
-| Service | `ef6e2e6` | 独立 FastAPI、固定 OpenAPI、PyInstaller onedir |
-| Studio | `bfefab0` | 独立 React 项目、OpenAPI lock 与运行期配置 |
-| Distribution | `2cf3127` | 精确组件锁、发行脚本和真实 OOB 便携 E2E |
+| Service | `8ae71b5` | 独立 FastAPI、确定性 LF OpenAPI、PyInstaller onedir |
+| Studio | `7074a07` | 独立 React 项目、OpenAPI lock、生成 DTO 与运行期配置 |
+| Distribution | `af1d6e3` | 精确组件锁、发行脚本和真实 OOB 便携 E2E |
 | OOB Reference Plugin | `76d1888` | SDK-only 领域插件边界 README |
 
 远端 Private 仓库创建与推送必须在 `gh auth login` 成功后执行；认证失败时不得伪装成已发布，也不得自动改写远端历史。
@@ -69,5 +69,5 @@ FastAPI 仍通过常驻 `openocean_app_host interactive` 的 stdin/stdout NDJSON
 ## 7. 未完成项
 
 - GitHub Private 仓库创建、remote 配置与首次推送。
-- 使用最终 lock 的 fresh-clone 全套认证与发行重打包。
+- 使用最终 lock 的 fresh-clone staging 与 portable certification。
 - PBE-09B 的覆盖率、sanitizer、MSVC、1 h/8 h soak 和许可证决策。

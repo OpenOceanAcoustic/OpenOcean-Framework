@@ -5,7 +5,7 @@
 - 从 `d777250` 建立不重写 Framework 公开历史的拆分基线。
 - 独立建立 OpenOcean-Service、OpenOcean-Studio 与 OpenOcean-Distribution；Framework 只保留 C++ Core、AppHost、SDK、Builder、Installer 和 Stable ABI。
 - 固化 `openocean.app_host.control.v1`、`openocean.service.rest.v1`、固定 OpenAPI 和 `openocean.distribution.lock.v1`。
-- 本地验证：Framework 97/97、Service 42/42、Studio 55/55 + build、OOB 3/3、Distribution lock 和便携 OOB -> SHD E2E。
+- fresh-clone 验证：Framework 97/97、Service 42 passed/1 intentional skip、Studio 55/55 + build + Playwright 4/4、OOB 3/3；OpenAPI 生成后工作区无漂移。
 - 状态：Local Implementation Verified；Private GitHub 仓库创建与最终 fresh-clone certification 待完成；PBE-09 仍为 Implementing。
 - 事实源：[系列仓库导航](OPENOCEAN_SERIES_REPOSITORIES.md)、[PBE-09 拆仓门禁](宏大里程碑/PBE-1_Production_Blueprint_Engine/PBE-09_REPOSITORY_SPLIT_GATE.md)、[开发日志](后M20开发日志/2026-07-17_OpenOcean_Series_Repository_Split.md)。
 
