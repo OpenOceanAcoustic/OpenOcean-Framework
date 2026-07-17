@@ -490,6 +490,7 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
     const ProtocolWorkerRuntimeSpec& spec,
     const ProtocolWorkerPayload& input_payload,
     std::string request_id,
+    std::string run_id,
     std::string node_id,
     ProcessPoolManager* pool_manager) const {
     ProtocolWorkerRuntimeResult result;
@@ -514,6 +515,13 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
                                        "Use a non-empty node id without embedded NUL bytes.");
         return result;
     }
+    if (run_id.empty() || contains_nul(run_id)) {
+        result.status = protocol_error(ErrorCode::kInvalidArgument,
+                                       "protocol worker run_id is invalid",
+                                       "run_id",
+                                       "Use a non-empty stable run id without embedded NUL bytes.");
+        return result;
+    }
 
     auto normalized = normalize_payload_json(input_payload);
     if (normalized.is_error()) {
@@ -523,6 +531,7 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
 
     ProcessRunRequest request;
     request.request_id = std::move(request_id);
+    request.run_id = std::move(run_id);
     request.node_id = std::move(node_id);
     request.payload_json = std::move(normalized).value();
     request.timeout = spec.worker.run_timeout;
@@ -599,6 +608,7 @@ ProcessRunResult ProtocolWorkerSimulationSession::command(std::string command_na
     ProcessRunRequest request;
     request.request_id = run_id_ + "." + node_id_ + "." +
                          std::to_string(++sequence_);
+    request.run_id = run_id_;
     request.node_id = node_id_;
     request.command = std::move(command_name);
     request.payload_json = std::move(payload_json);
@@ -844,6 +854,7 @@ Status install_protocol_worker_node_executor(
         auto result = runtime.run(*spec,
                                   input.value(),
                                   context.run_id() + ":" + node.node_id,
+                                  context.run_id(),
                                   node.node_id,
                                   executor_options->pool_manager);
         record_process_trace(context,

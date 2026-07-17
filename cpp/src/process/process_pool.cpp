@@ -523,7 +523,7 @@ public:
                                      std::ref(stderr_cv_));
 #endif
         alive_ = true;
-        auto init = transact("init", worker_id_ + ":init", worker_id_,
+        auto init = transact("init", worker_id_ + ":init", worker_id_, worker_id_,
                              Json::object(), spec_.init_timeout);
         if (!init.ok()) {
             kill();
@@ -581,8 +581,22 @@ public:
                                           "Use run for v1-v3 or a sim_* command with process_worker.v4.");
             return result;
         }
+        if (request.run_id.empty() || contains_nul(request.run_id)) {
+            result.status = process_error(ErrorCode::kInvalidArgument,
+                                          "process worker run_id is invalid",
+                                          "run_id",
+                                          "Use a non-empty stable run id without NUL bytes.");
+            return result;
+        }
+        if (request.node_id.empty() || contains_nul(request.node_id)) {
+            result.status = process_error(ErrorCode::kInvalidArgument,
+                                          "process worker node_id is invalid",
+                                          "node_id",
+                                          "Use a non-empty node id without NUL bytes.");
+            return result;
+        }
         auto response = transact(request.command, request.request_id,
-                                 request.node_id, payload, timeout);
+                                 request.run_id, request.node_id, payload, timeout);
         result.stderr_text = stderr_snapshot();
         result.request_index = request_count_;
         if (!response.ok()) {
@@ -608,7 +622,7 @@ public:
     }
 
     [[nodiscard]] bool reset(std::chrono::milliseconds timeout) {
-        auto response = transact("reset", worker_id_ + ":reset", worker_id_,
+        auto response = transact("reset", worker_id_ + ":reset", worker_id_, worker_id_,
                                  Json::object(), timeout);
         if (!response.ok()) {
             kill();
@@ -618,7 +632,7 @@ public:
     }
 
     [[nodiscard]] bool health(std::chrono::milliseconds timeout) {
-        auto response = transact("health", worker_id_ + ":health", worker_id_,
+        auto response = transact("health", worker_id_ + ":health", worker_id_, worker_id_,
                                  Json::object(), timeout);
         if (!response.ok()) {
             kill();
@@ -629,7 +643,7 @@ public:
 
     void shutdown() noexcept {
         if (alive_) {
-            (void)transact("shutdown", worker_id_ + ":shutdown", worker_id_,
+            (void)transact("shutdown", worker_id_ + ":shutdown", worker_id_, worker_id_,
                            Json::object(), spec_.control_timeout);
         }
         kill();
@@ -800,6 +814,7 @@ private:
 
     [[nodiscard]] TransactionResult transact(std::string kind,
                                              std::string request_id,
+                                             std::string run_id,
                                              std::string node_id,
                                              const Json& payload,
                                              std::chrono::milliseconds timeout) {
@@ -820,6 +835,7 @@ private:
         request["protocol"] = spec_.protocol_version;
         request["kind"] = std::move(kind);
         request["request_id"] = request_id;
+        request["run_id"] = std::move(run_id);
         request["worker_id"] = worker_id_;
         request["node_id"] = std::move(node_id);
         request["payload"] = payload;

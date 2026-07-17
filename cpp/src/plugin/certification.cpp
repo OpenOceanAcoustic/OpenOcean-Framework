@@ -329,6 +329,7 @@ bool run_fault_matrix(ApkgValidationReport& report,
                 } else {
                     process::ProcessRunRequest request;
                     request.request_id = "certification-fault-" + fault.id;
+                    request.run_id = "certification-fault-" + fault.id;
                     request.node_id = "apkg-certification";
                     request.payload_json = fault.payload_json;
                     request.timeout = std::chrono::milliseconds(fault.timeout_ms);
@@ -373,6 +374,7 @@ bool run_fault_matrix(ApkgValidationReport& report,
                 if (lease.ok()) {
                     process::ProcessRunRequest request;
                     request.request_id = "certification-recovery-" + fault.id;
+                    request.run_id = "certification-recovery-" + fault.id;
                     request.node_id = "apkg-certification";
                     request.payload_json = fixture.healthy_payload_json;
                     request.timeout = options.health_timeout;

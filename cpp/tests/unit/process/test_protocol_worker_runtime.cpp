@@ -340,19 +340,19 @@ TEST_CASE("Protocol worker runtime rejects unsafe requests before process launch
     ProtocolWorkerRuntime runtime;
     ProcessPoolManager pool(test_policy());
 
-    auto result = runtime.run(spec, payload({{"lhs", 1}}), "", "worker", &pool);
+    auto result = runtime.run(spec, payload({{"lhs", 1}}), "", "run", "worker", &pool);
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.status.field_path() == "request_id");
 
-    result = runtime.run(spec, payload({{"lhs", 1}}), "request", "", &pool);
+    result = runtime.run(spec, payload({{"lhs", 1}}), "request", "run", "", &pool);
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.status.field_path() == "node_id");
 
-    result = runtime.run(spec, ProtocolWorkerPayload{'{'}, "request", "worker", &pool);
+    result = runtime.run(spec, ProtocolWorkerPayload{'{'}, "request", "run", "worker", &pool);
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.status.code() == ErrorCode::kJsonSyntax);
 
-    result = runtime.run(spec, payload({{"lhs", 1}}), "request", "worker", nullptr);
+    result = runtime.run(spec, payload({{"lhs", 1}}), "request", "run", "worker", nullptr);
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.status.field_path() == "pool_manager");
 }
@@ -368,6 +368,7 @@ TEST_CASE("Protocol worker runtime supports pooled and one-shot execution",
     auto first = runtime.run(spec,
                              payload({{"lhs", 1}, {"rhs", 1}}),
                              "r1",
+                             "run-pooled",
                              "worker",
                              &pool);
     REQUIRE(first.ok());
@@ -377,6 +378,7 @@ TEST_CASE("Protocol worker runtime supports pooled and one-shot execution",
     auto second = runtime.run(spec,
                               payload({{"lhs", 2}, {"rhs", 3}}),
                               "r2",
+                              "run-pooled",
                               "worker",
                               &pool);
     REQUIRE(second.ok());
@@ -394,6 +396,7 @@ TEST_CASE("Protocol worker runtime supports pooled and one-shot execution",
     auto one_shot = runtime.run(one_shot_spec,
                                 payload({{"lhs", 4}, {"rhs", 6}}),
                                 "one-shot",
+                                "run-one-shot",
                                 "worker",
                                 nullptr);
     REQUIRE(one_shot.ok());

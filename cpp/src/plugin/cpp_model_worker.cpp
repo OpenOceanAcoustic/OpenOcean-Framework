@@ -441,9 +441,16 @@ int run_cpp_model_worker(const PluginPackageSpec& package_spec,
         state->output = &protocol_output;
         state->protocol = request.value("protocol", std::string{});
         state->request_id = request.value("request_id", std::string{});
-        state->run_id = state->request_id;
+        state->run_id = request.value("run_id", std::string{});
         state->worker_id = request.value("worker_id", std::string{});
         state->node_id = request.value("node_id", state->worker_id);
+        if (state->run_id.empty() || contains_nul(state->run_id)) {
+            write_error(protocol_output,
+                        request,
+                        Status::Error(ErrorCode::kInvalidArgument,
+                                      "C++ model worker requires a valid run_id"));
+            continue;
+        }
         state->plugin_id = package_spec.plugin.spec.plugin_id;
         state->plugin_version = package_spec.plugin.spec.version;
         WorkerInvocationContext context(state);

@@ -106,6 +106,7 @@ openocean::process::ProcessWorkerSpec worker_spec(const Options& options,
 openocean::process::ProcessRunRequest request(std::string id, Json payload) {
     openocean::process::ProcessRunRequest request;
     request.request_id = std::move(id);
+    request.run_id = "reliability-run";
     request.node_id = "Reliability.Mock";
     request.payload_json = payload.dump();
     request.timeout = 2s;

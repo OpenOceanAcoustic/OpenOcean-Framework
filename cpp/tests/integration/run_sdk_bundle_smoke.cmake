@@ -65,7 +65,7 @@ set(worker_input "${BINARY_DIR}/worker-input.ndjson")
 file(WRITE "${worker_input}"
     "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"health\",\"request_id\":\"sdk-health\",\"worker_id\":\"worker-1\",\"payload\":{}}\n"
     "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"reset\",\"request_id\":\"sdk-reset\",\"worker_id\":\"worker-1\",\"payload\":{}}\n"
-    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"run\",\"request_id\":\"sdk-smoke\",\"worker_id\":\"worker-1\",\"node_id\":\"sum\",\"payload\":{\"lhs\":20,\"rhs\":22}}\n"
+    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"run\",\"request_id\":\"sdk-smoke:sum\",\"run_id\":\"sdk-smoke\",\"worker_id\":\"worker-1\",\"node_id\":\"sum\",\"payload\":{\"lhs\":20,\"rhs\":22}}\n"
     "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"shutdown\",\"request_id\":\"sdk-stop\",\"worker_id\":\"worker-1\",\"payload\":{}}\n")
 execute_process(
     COMMAND "${smoke_worker}"
@@ -83,7 +83,7 @@ if(NOT worker_result EQUAL 0 OR
 endif()
 set(invalid_worker_input "${BINARY_DIR}/worker-invalid-input.ndjson")
 file(WRITE "${invalid_worker_input}"
-    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"run\",\"request_id\":\"sdk-invalid\",\"worker_id\":\"worker-2\",\"node_id\":\"sum\",\"payload\":{\"lhs\":20}}\n"
+    "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"run\",\"request_id\":\"sdk-invalid:sum\",\"run_id\":\"sdk-invalid\",\"worker_id\":\"worker-2\",\"node_id\":\"sum\",\"payload\":{\"lhs\":20}}\n"
     "{\"protocol\":\"openocean.process_worker.v3\",\"kind\":\"shutdown\",\"request_id\":\"sdk-invalid-stop\",\"worker_id\":\"worker-2\",\"payload\":{}}\n")
 execute_process(
     COMMAND "${smoke_worker}"

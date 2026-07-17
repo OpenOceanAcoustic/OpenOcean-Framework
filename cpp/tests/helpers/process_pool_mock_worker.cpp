@@ -255,6 +255,16 @@ void handle_run(const Json& request) {
         write_response(std::move(response));
         return;
     }
+    if (mode == "request_identity") {
+        auto response = base_response(request);
+        response["payload"] = Json{
+            {"request_id", request.value("request_id", "")},
+            {"run_id", request.value("run_id", "")},
+            {"node_id", request.value("node_id", "")},
+        };
+        write_response(std::move(response));
+        return;
+    }
     if (mode == "console_diagnostics") {
         auto response = base_response(request);
         response["payload"] = Json{

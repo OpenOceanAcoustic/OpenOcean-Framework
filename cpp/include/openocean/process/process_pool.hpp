@@ -82,6 +82,7 @@ struct ProcessPoolStats {
 
 struct ProcessRunRequest {
     std::string request_id;
+    std::string run_id;
     std::string node_id;
     std::string command = "run";
     std::string payload_json = "{}";

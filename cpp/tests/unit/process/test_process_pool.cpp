@@ -120,6 +120,7 @@ contracts::PayloadSchema stable_sum_schema() {
 ProcessRunRequest run_request(std::string id, nlohmann::json payload) {
     ProcessRunRequest request;
     request.request_id = std::move(id);
+    request.run_id = "test-run";
     request.node_id = "sum_node";
     request.payload_json = payload.dump();
     request.timeout = 1000ms;
@@ -412,6 +413,30 @@ TEST_CASE("Process pool returns structured lease timeout at worker limit", "[uni
     }
     REQUIRE(pool.stats().active_leases == 0);
     REQUIRE(pool.stats().peak_active_leases == 1);
+}
+
+TEST_CASE("Process worker keeps request run and node identities distinct",
+          "[unit][process][identity]") {
+    require_worker_available();
+    TempRoot root;
+    ProcessPoolPolicy policy;
+    policy.max_workers = 1;
+    policy.reset_after_run = false;
+    ProcessPoolManager pool(policy);
+    auto lease = pool.acquire(make_key(), make_spec(root.path));
+    REQUIRE(lease.ok());
+
+    auto request = run_request("run-stable:node-activation:42",
+                               {{"mode", "request_identity"}});
+    request.run_id = "run-stable";
+    request.node_id = "node-activation";
+    const auto result = lease.value().run(request);
+
+    REQUIRE(result.ok());
+    const auto identity = nlohmann::json::parse(result.payload_json);
+    CHECK(identity.at("request_id") == "run-stable:node-activation:42");
+    CHECK(identity.at("run_id") == "run-stable");
+    CHECK(identity.at("node_id") == "node-activation");
 }
 
 TEST_CASE("Process pool uses a bounded worker directory identity for long keys",

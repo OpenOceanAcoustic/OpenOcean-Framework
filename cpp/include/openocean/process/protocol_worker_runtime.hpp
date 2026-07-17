@@ -49,6 +49,7 @@ public:
         const ProtocolWorkerRuntimeSpec& spec,
         const ProtocolWorkerPayload& input_payload,
         std::string request_id,
+        std::string run_id,
         std::string node_id,
         ProcessPoolManager* pool_manager) const;
 };
