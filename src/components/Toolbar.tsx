@@ -1,4 +1,5 @@
 import { Bug, CirclePause, CirclePlay, FileCheck2, Redo2, RotateCcw, SkipForward, Square, StepForward, Undo2 } from 'lucide-react';
+import { PRODUCT_VERSION } from '../productVersion';
 
 interface ToolbarProps {
   onValidate: () => void;
@@ -55,6 +56,7 @@ export function Toolbar({
         <span className="brand-mark">OO</span>
         <span>OpenOcean 蓝图工作台</span>
         <span className="workspace-label">{workspaceLabel}</span>
+        <span className="product-version">v{PRODUCT_VERSION}</span>
       </div>
       <div className="toolbar-actions">
         <button type="button" title="撤销" aria-label="撤销" onClick={onUndo} disabled={undoDisabled}><Undo2 size={16} /></button>
