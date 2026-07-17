@@ -45,7 +45,9 @@ OpenOcean-Studio
 - Studio fresh clone Vitest `55/55`、Playwright `4/4`、production build 通过，OpenAPI 生成后工作区无漂移。
 - OOB 外部 SDK 构建与插件测试 `3/3`。
 - Distribution lock 校验通过。
-- 便携认证已在中文和空格路径完成 OOB -> SHD 浏览器 E2E、目录移动后重启和资源归零；最终 lock 更新后需再执行一次发行认证。
+- 最终 lock `60f03bf` 已在四个 fresh clone 上通过 commit、版本、source archive 与 OpenAPI 摘要校验。
+- 便携认证已在中文和空格路径完成 OOB -> SHD 浏览器 E2E、目录移动后重启、优雅关闭和资源归零。
+- 认证 ZIP 为 83,229,326 bytes；真实 SHD 为 4,092,088 bytes，Snapshot 与 HTML Report 均已生成。
 
 ## Failure Policy
 
