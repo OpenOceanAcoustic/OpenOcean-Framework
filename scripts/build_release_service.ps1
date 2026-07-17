@@ -40,12 +40,12 @@ try {
     Pop-Location
 }
 
-$serviceRoot = Join-Path $distRoot 'openocean_service'
-$serviceExe = Join-Path $serviceRoot 'openocean_service.exe'
+$serviceBundleRoot = Join-Path $distRoot 'openocean_service'
+$serviceExe = Join-Path $serviceBundleRoot 'openocean_service.exe'
 if (-not (Test-Path -LiteralPath $serviceExe -PathType Leaf)) {
     throw "PyInstaller output is missing: $serviceExe"
 }
-if (Get-ChildItem -LiteralPath $serviceRoot -Recurse -File |
+if (Get-ChildItem -LiteralPath $serviceBundleRoot -Recurse -File |
     Where-Object { $_.Extension -in @('.py', '.pyc') }) {
     throw 'Self-contained service must not expose Python source or cache files.'
 }
@@ -61,7 +61,7 @@ if (($version -join "`n").Trim() -ne $expectedBanner) {
 }
 [ordered]@{
     ok = $true
-    service_root = $serviceRoot.Replace('\', '/')
+    service_root = $serviceBundleRoot.Replace('\', '/')
     service_executable = $serviceExe.Replace('\', '/')
     version = ($version -join "`n").Trim()
 } | ConvertTo-Json -Depth 4
