@@ -300,3 +300,20 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
 - 验收：CTest 97/97、Python 31 passed/1 skipped、Studio 51/51、基础 Playwright 4/4、真实浏览器 4/4。
 - 真实 OOB Hybrid 同时覆盖正常、跳过、默认 Graph Failed 与显式恢复；原始失败事实保留在 Snapshot/Trace/Report。
 - LCOV、sanitizer、MSVC 与长时 soak 仍由 PBE-09 发行认证门禁处理。
+
+# 2026-07-17 - PBE-09A Portable Alpha Release
+
+- Status: Verified for `v0.0.1-alpha.1`; overall PBE-09 remains Implementing.
+- Produced a self-contained Windows x86_64 ZIP with frozen FastAPI service,
+  built Studio, copyable SDK and two bundled OOB APKG candidates.
+- Verified official Installer `ensure`, recursive PE dependency closure,
+  Unicode/space paths, real browser OOB Compute -> SHD Writer, RunSnapshot,
+  Report, resource quiescence, graceful shutdown and relocated restart.
+- Final ZIP: 83,211,248 bytes; SHA256
+  `d14e43f601bad52f17d35a63ca9e6dc4179c42ab547ae2cefb19c3e8c5f62fe4`.
+- Verification: CTest 97/97, Python 34 passed/1 skipped, Studio 52/52,
+  external OOB 3/3 and portable browser E2E 1/1.
+- PBE-09B still owns coverage/branch, sanitizer, MSVC, 1 h/8 h soak,
+  public licensing and final Production Closure.
+- Evidence: [PBE-09A report](宏大里程碑/PBE-1_Production_Blueprint_Engine/PBE-09A_PORTABLE_RELEASE_HARDENING.md)
+  and [development log](后M20开发日志/2026-07-17_PBE1_PBE09A_Portable_Release.md).

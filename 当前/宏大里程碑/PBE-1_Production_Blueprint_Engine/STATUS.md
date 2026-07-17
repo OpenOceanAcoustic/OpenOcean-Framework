@@ -1,6 +1,6 @@
 # PBE-1 Status
 
-Date: 2026-07-16
+Date: 2026-07-17
 
 ## Status Vocabulary
 
@@ -22,7 +22,7 @@ Date: 2026-07-16
 | PBE-06 Debugger | Implementing | Frame-safe stepping, child-frame Step Into, event Watch identity, Snapshot call-stack facts and Engine/AppHost/FastAPI contracts implemented; Debug regression is part of the 100/100 CTest baseline | Real browser debug E2E, deterministic replay, coverage and sanitizer certification |
 | PBE-07 Plugin Certification | Implementing | Reusable validator and static/install/health/smoke/resource/fault/full profiles committed; certification tests are part of the 100/100 CTest baseline | Coverage and sanitizer certification; release evidence remains PBE-09 owned |
 | PBE-08 Studio Integration | Implementing | Existing project/debug/trace gate plus [Studio Blueprint Authoring Closure](PBE-08_STUDIO_BLUEPRINT_AUTHORING_CLOSURE.md): complete Core flow palette, visible exec/data drag wiring, backend edge deletion, authoritative revision recovery and real OOB true/false SHD browser acceptance | Per-asset viewport persistence, language-contract editor, recovery UX, Trace virtualization, coverage and sanitizer certification |
-| PBE-09 Release Certification | Pending | None | PBE-00 through PBE-08 |
+| PBE-09 Release Certification | Implementing; PBE-09A Portable Alpha Verified | [PBE-09A report](PBE-09A_PORTABLE_RELEASE_HARDENING.md): self-contained Windows ZIP, 366-file manifest, recursive dependency closure, external SDK/OOB certification, Chinese-path browser E2E, relocation and graceful resource-clean shutdown | PBE-09B: coverage/branch gates, clang-cl ASAN, WSL UBSAN, MSVC matrix, 1 h/8 h soak, license decision and final production audit |
 
 ## M00-M20 Dual Status
 

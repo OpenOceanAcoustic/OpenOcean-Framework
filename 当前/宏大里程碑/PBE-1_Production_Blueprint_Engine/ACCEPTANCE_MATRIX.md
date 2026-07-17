@@ -1,6 +1,6 @@
 # PBE-1 Acceptance Matrix
 
-Date: 2026-07-12
+Date: 2026-07-17
 
 ## Per-Slice Gate
 
@@ -32,7 +32,7 @@ ctest --preset gcc-ubsan --output-on-failure
 | PBE-06 | breakpoint, node/event stepping, continue, field watch, call stack, process-boundary behavior | Implementing: frame-safe stepping and event Watch repairs are regression-tested; browser E2E, replay, coverage and sanitizer evidence remain open |
 | PBE-07 | extend existing static validator with install/health/smoke/fault/resource profiles in an isolated temporary store | Implementing: all functional profiles including candidate-declared fault/full are committed and regression-tested; certification coverage and sanitizer evidence remain open |
 | PBE-08 | Studio asset browser, journal actions, live execution state, trace timeline, watch panel | Implementing: real service browser E2E and 500-node/1000-edge functional gate passed; remaining UX, coverage and sanitizer gates remain open |
-| PBE-09 | full builds, tests, coverage, sanitizers, soak, product bundle and final audit | Pending |
+| PBE-09 | full builds, tests, coverage, sanitizers, soak, product bundle and final audit | Implementing: [PBE-09A Portable Alpha](PBE-09A_PORTABLE_RELEASE_HARDENING.md) Verified; PBE-09B coverage, sanitizer, MSVC, 1 h/8 h soak, license and final audit Pending |
 
 ## Quantitative Budgets
 
