@@ -7,6 +7,7 @@
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
+#include "openocean/version.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -620,6 +621,11 @@ int run_report(const CliOptions& options, const CliStreams& streams) {
 }  // namespace
 
 int run(int argc, const char* const* argv, CliStreams streams) {
+    if (argc == 2 && argv != nullptr && argv[1] != nullptr &&
+        std::string_view(argv[1]) == "--version") {
+        out_stream(streams) << product_version_banner("openocean_cli") << '\n';
+        return kExitOk;
+    }
     const auto parsed = parse_args(argc, argv);
     if (parsed.show_help) {
         out_stream(streams) << usage();

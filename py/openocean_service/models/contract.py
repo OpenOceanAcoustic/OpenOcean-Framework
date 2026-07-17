@@ -49,6 +49,10 @@ class ContractResponse(BaseModel):
 
     ok: bool = Field(default=True, description="True when the contract was returned.")
     contract_version: str = Field(description="Stable UI control plane contract version.")
+    product_version: str = Field(description="OpenOcean product release version.")
+    source_commit: str = Field(description="Framework source commit used for this build.")
+    build_type: str = Field(description="C++ product build type.")
+    target_arch: str = Field(description="Target processor architecture.")
     service_name: str = Field(description="Human-readable service name.")
     endpoints: list[ContractEndpoint] = Field(description="Stable REST endpoints.")
     lifecycle_states: list[str] = Field(description="Run/session lifecycle states exposed to UI.")

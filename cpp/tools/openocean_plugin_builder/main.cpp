@@ -1,4 +1,5 @@
 #include "openocean/plugin/sdk.hpp"
+#include "openocean/version.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -47,6 +48,10 @@ int main(int argc, const char* const* argv) {
     }
 
     const std::string command = argv[1];
+    if (command == "--version") {
+        std::cout << product_version_banner("openocean_plugin_builder") << '\n';
+        return 0;
+    }
     if (command == "build") {
         const auto spec_path = value_after(argc, argv, "--spec");
         const auto output = value_after(argc, argv, "--output");

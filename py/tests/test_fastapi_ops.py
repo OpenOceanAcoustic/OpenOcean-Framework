@@ -20,6 +20,10 @@ def test_ops_health_config_state_and_logs(client: TestClient) -> None:
     assert health.status_code == 200
     assert health.json()["ok"] is True
     assert health.json()["status"] == "ok"
+    assert health.json()["product_version"] == "0.0.1-alpha.1"
+    assert health.json()["source_commit"]
+    assert health.json()["build_type"]
+    assert health.json()["target_arch"]
 
     config = client.get("/ops/config")
     assert config.status_code == 200

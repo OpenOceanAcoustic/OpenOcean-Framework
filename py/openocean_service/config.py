@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import platform
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
+
+
+def _source_product_version() -> str:
+    version_path = _repo_root() / "VERSION"
+    if not version_path.is_file():
+        return "unknown"
+    return version_path.read_text(encoding="utf-8").strip() or "unknown"
 
 
 @dataclass(frozen=True)
@@ -15,6 +23,10 @@ class ServiceConfig:
     workspace_root: Path
     plugin_store_root: Path
     app_host_path: Path
+    product_version: str = field(default_factory=_source_product_version)
+    source_commit: str = "development"
+    build_type: str = "Development"
+    target_arch: str = platform.machine() or "unknown"
     plugin_builder_path: Path | None = None
     ui_dist_root: Path | None = None
     command_timeout_seconds: float = 120.0
@@ -86,11 +98,21 @@ def load_config() -> ServiceConfig:
     ).resolve()
     ui_dist_value = os.getenv("OPENOCEAN_UI_DIST")
     ui_dist_root = Path(ui_dist_value).resolve() if ui_dist_value else None
+    version_path = repo_root / "VERSION"
+    product_version = os.getenv("OPENOCEAN_PRODUCT_VERSION", "").strip()
+    if not product_version and version_path.is_file():
+        product_version = version_path.read_text(encoding="utf-8").strip()
+    if not product_version:
+        product_version = "unknown"
     return ServiceConfig(
         repo_root=repo_root,
         workspace_root=workspace_root,
         plugin_store_root=plugin_store_root,
         app_host_path=app_host_path,
+        product_version=product_version,
+        source_commit=os.getenv("OPENOCEAN_SOURCE_COMMIT", "development").strip() or "development",
+        build_type=os.getenv("OPENOCEAN_BUILD_TYPE", "Development").strip() or "Development",
+        target_arch=os.getenv("OPENOCEAN_TARGET_ARCH", platform.machine() or "unknown").strip() or "unknown",
         plugin_builder_path=plugin_builder_path,
         ui_dist_root=ui_dist_root,
     )

@@ -10,7 +10,6 @@
 #   - Catch2 保留 FetchContent（仅测试链接，不污染核心库）
 # =============================================================================
 cmake_minimum_required(VERSION 3.24)
-project(openocean VERSION 0.1.0 LANGUAGES CXX)
 
 # -----------------------------------------------------------------------------
 # 路径常量
@@ -167,6 +166,8 @@ oo_set_archive_output(openocean_core "${OO_CORE_BIN_DIR}/lib")
 target_include_directories(openocean_core
     PUBLIC
         "${OO_ROOT}/include"
+    PRIVATE
+        "${CMAKE_BINARY_DIR}/generated"
 )
 
 target_include_directories(openocean_core
@@ -410,14 +411,18 @@ if(OPENOCEAN_BUILD_TESTS)
     if(TARGET test_openocean_cli)
         get_filename_component(OO_WORKSPACE_ROOT "${CMAKE_SOURCE_DIR}/.." ABSOLUTE)
         add_dependencies(test_openocean_cli
+            openocean_app_host
             openocean_runtime_host
+            openocean_reliability_runner
             openocean_plugin_builder
             openocean_plugin_installer
             openocean_apkg_validator
             oo_command_mock_tool
             oo_process_pool_mock_worker)
         target_compile_definitions(test_openocean_cli PRIVATE
+            "OO_APP_HOST_PATH=\"$<TARGET_FILE:openocean_app_host>\""
             "OO_RUNTIME_HOST_PATH=\"$<TARGET_FILE:openocean_runtime_host>\""
+            "OO_RELIABILITY_RUNNER_PATH=\"$<TARGET_FILE:openocean_reliability_runner>\""
             "OO_PLUGIN_BUILDER_PATH=\"$<TARGET_FILE:openocean_plugin_builder>\""
             "OO_PLUGIN_INSTALLER_PATH=\"$<TARGET_FILE:openocean_plugin_installer>\""
             "OO_APKG_VALIDATOR_PATH=\"$<TARGET_FILE:openocean_apkg_validator>\""

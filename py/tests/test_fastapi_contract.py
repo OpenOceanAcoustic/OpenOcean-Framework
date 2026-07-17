@@ -26,6 +26,10 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     assert contract.status_code == 200, contract.text
     body = contract.json()
     assert body["contract_version"] == CONTRACT_VERSION
+    assert body["product_version"] == "0.0.1-alpha.1"
+    assert body["source_commit"]
+    assert body["build_type"]
+    assert body["target_arch"]
     assert "running" in body["lifecycle_states"]
     assert "pause" in body["run_controls"]
     assert "completed_with_recovery" in body["run_outcomes"]

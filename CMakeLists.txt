@@ -9,7 +9,41 @@
 # =============================================================================
 cmake_minimum_required(VERSION 3.24)
 
-project(OpenOceanFramework LANGUAGES CXX)
+file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" OPENOCEAN_PRODUCT_VERSION
+     LIMIT_COUNT 1 ENCODING UTF-8)
+string(STRIP "${OPENOCEAN_PRODUCT_VERSION}" OPENOCEAN_PRODUCT_VERSION)
+if(NOT OPENOCEAN_PRODUCT_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$")
+    message(FATAL_ERROR "VERSION must contain one semantic product version")
+endif()
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+"
+       OPENOCEAN_PRODUCT_BASE_VERSION "${OPENOCEAN_PRODUCT_VERSION}")
+
+project(OpenOceanFramework VERSION ${OPENOCEAN_PRODUCT_BASE_VERSION} LANGUAGES CXX)
+
+execute_process(
+    COMMAND git rev-parse HEAD
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    OUTPUT_VARIABLE OPENOCEAN_SOURCE_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+if(NOT OPENOCEAN_SOURCE_COMMIT)
+    set(OPENOCEAN_SOURCE_COMMIT "unknown")
+endif()
+
+if(CMAKE_BUILD_TYPE)
+    set(OPENOCEAN_CONFIGURED_BUILD_TYPE "${CMAKE_BUILD_TYPE}")
+else()
+    set(OPENOCEAN_CONFIGURED_BUILD_TYPE "multi-config")
+endif()
+if(CMAKE_SYSTEM_PROCESSOR)
+    set(OPENOCEAN_TARGET_ARCH "${CMAKE_SYSTEM_PROCESSOR}")
+else()
+    set(OPENOCEAN_TARGET_ARCH "unknown")
+endif()
+configure_file(
+    "${CMAKE_SOURCE_DIR}/cpp/cmake/OpenOceanProductBuild.hpp.in"
+    "${CMAKE_BINARY_DIR}/generated/openocean/product_build.hpp"
+    @ONLY)
 
 enable_testing()
 

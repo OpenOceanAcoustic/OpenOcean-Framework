@@ -5,6 +5,7 @@
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/resource/resource_ledger.hpp"
 #include "openocean/trace/trace_recorder.hpp"
+#include "openocean/version.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -176,6 +177,11 @@ bool write_json_atomic(const fs::path& path, const Json& value) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && argv != nullptr && argv[1] != nullptr &&
+        std::string_view(argv[1]) == "--version") {
+        std::cout << openocean::product_version_banner("openocean_reliability_runner") << '\n';
+        return 0;
+    }
     Options options;
     try {
         if (!parse_options(argc, argv, options) || !fs::is_regular_file(options.worker)) {

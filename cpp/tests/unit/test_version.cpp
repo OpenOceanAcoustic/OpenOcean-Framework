@@ -38,8 +38,15 @@ TEST_CASE("Version ordering follows major minor patch", "[version]") {
 
 TEST_CASE("library_version returns the current baseline", "[version]") {
     Version v = library_version();
-    REQUIRE(v.major == 0);
-    REQUIRE(v.minor >= 1);
+    REQUIRE(v == Version{0, 0, 1});
+}
+
+TEST_CASE("product build facts expose the canonical alpha release identity", "[version][release]") {
+    const auto facts = product_build_facts();
+    REQUIRE(facts.product_version == "0.0.1-alpha.1");
+    REQUIRE_FALSE(facts.source_commit.empty());
+    REQUIRE_FALSE(facts.build_type.empty());
+    REQUIRE_FALSE(facts.target_arch.empty());
 }
 
 TEST_CASE("BuildInfo exposes non-empty build metadata", "[version]") {

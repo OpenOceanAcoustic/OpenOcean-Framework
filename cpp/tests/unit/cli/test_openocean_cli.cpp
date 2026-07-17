@@ -778,6 +778,36 @@ TEST_CASE("openocean_apkg_validator: validates CoreChain SDK package facts",
     REQUIRE_FALSE(failure.at("ok").get<bool>());
     REQUIRE(failure.at("status").at("code") == "FileNotFound");
 }
+
+TEST_CASE("OpenOcean release tools report the canonical product version",
+          "[unit][cli][release][version]") {
+    TempRoot temp;
+    std::string out;
+    std::string err;
+    REQUIRE(invoke_cli({"openocean_cli", "--version"}, out, err) == 0);
+    REQUIRE(out == "openocean_cli 0.0.1-alpha.1\n");
+    REQUIRE(err.empty());
+
+    const std::vector<std::pair<std::filesystem::path, std::string>> tools = {
+        {OO_APP_HOST_PATH, "openocean_app_host"},
+        {OO_RUNTIME_HOST_PATH, "openocean_runtime_host"},
+        {OO_RELIABILITY_RUNNER_PATH, "openocean_reliability_runner"},
+        {OO_PLUGIN_BUILDER_PATH, "openocean_plugin_builder"},
+        {OO_PLUGIN_INSTALLER_PATH, "openocean_plugin_installer"},
+        {OO_APKG_VALIDATOR_PATH, "openocean_apkg_validator"},
+    };
+    for (const auto& [tool, name] : tools) {
+        const auto stdout_path = temp.path / (name + ".version.stdout");
+        const auto stderr_path = temp.path / (name + ".version.stderr");
+        REQUIRE(invoke_tool(tool, {"--version"}, stdout_path, stderr_path) == 0);
+        auto version_output = read_text(stdout_path);
+        version_output.erase(
+            std::remove(version_output.begin(), version_output.end(), '\r'),
+            version_output.end());
+        REQUIRE(version_output == name + " 0.0.1-alpha.1\n");
+        REQUIRE(read_text(stderr_path).empty());
+    }
+}
 TEST_CASE("openocean_plugin_builder builds compressed APKG from canonical spec",
           "[unit][cli][plugin-builder][package-spec]") {
     TempRoot temp;

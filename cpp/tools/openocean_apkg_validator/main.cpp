@@ -1,4 +1,5 @@
 #include "openocean/plugin/certification.hpp"
+#include "openocean/version.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -137,6 +138,10 @@ int main(int argc, const char* const* argv) {
         return 2;
     }
     const std::string command = argv[1];
+    if (command == "--version") {
+        std::cout << openocean::product_version_banner("openocean_apkg_validator") << '\n';
+        return 0;
+    }
     if (command == "--help" || command == "-h") {
         usage(std::cout);
         return 0;

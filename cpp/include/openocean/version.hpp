@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace openocean {
 
@@ -48,7 +49,16 @@ struct BuildInfo {
     [[nodiscard]] std::string to_string() const;
 };
 
+struct ProductBuildFacts {
+    std::string product_version;
+    std::string source_commit;
+    std::string build_type;
+    std::string target_arch;
+};
+
 [[nodiscard]] Version library_version() noexcept;
 [[nodiscard]] BuildInfo build_info() noexcept;
+[[nodiscard]] ProductBuildFacts product_build_facts();
+[[nodiscard]] std::string product_version_banner(std::string_view component);
 
 }  // namespace openocean

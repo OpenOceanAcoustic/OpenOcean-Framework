@@ -1,4 +1,5 @@
 #include "openocean/plugin/sdk.hpp"
+#include "openocean/version.hpp"
 
 #include <filesystem>
 #include <iostream>
@@ -89,6 +90,10 @@ int main(int argc, const char* const* argv) {
     }
 
     const std::string command = argv[1];
+    if (command == "--version") {
+        std::cout << openocean::product_version_banner("openocean_plugin_installer") << '\n';
+        return 0;
+    }
     if (command == "--help" || command == "-h") {
         print_usage(std::cout);
         return 0;
