@@ -961,8 +961,7 @@ TEST_CASE("SDK Toolchain: installer canonicalizes relative plugin store paths",
     auto built = build_apkg_package(package, temp.path / "relative-store.apkg");
     REQUIRE(built.ok());
 
-    const auto relative_store = std::filesystem::path("build/gcc-debug") /
-                                temp.path.filename();
+    const auto relative_store = std::filesystem::path("relative-plugin-store");
     REQUIRE(relative_store.is_relative());
     REQUIRE_FALSE(relative_store.empty());
     std::error_code ec;
@@ -972,7 +971,9 @@ TEST_CASE("SDK Toolchain: installer canonicalizes relative plugin store paths",
     PluginInstallOptions options;
     options.plugin_store_root = relative_store;
     auto installed = install_apkg_package(temp.path / "relative-store.apkg", options);
-    INFO((installed.is_error() ? installed.status().message() : std::string{}));
+    INFO("message=" << (installed.is_error() ? installed.status().message() : ""));
+    INFO("field_path=" << (installed.is_error() ? installed.status().field_path() : ""));
+    INFO("suggestion=" << (installed.is_error() ? installed.status().suggestion() : ""));
     REQUIRE(installed.ok());
     REQUIRE(installed.value().install_root.is_absolute());
 
