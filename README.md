@@ -1,52 +1,58 @@
 # OpenOcean Framework Docs
 
-本仓库是 OpenOcean Framework 的当前文档事实源。2026-06-27 已完成一次文档重建：旧评审、旧执行计划、旧网页和旧 M00-M20 草案已经进入历史归档；当前开发以代码事实、`AGENTS.md`、`当前/` 和当前 HTML 为准。
+## OpenOcean Blueprint Simulation Platform
+
+本仓库是 OpenOcean 蓝图式仿真平台系列的一个组成部分，负责系列架构、里程碑、设计边界、验收矩阵和审计证据。
+
+它不是代码仓库，也不承担 Framework、FastAPI、Studio 或便携发行实现。历史归档只用于追溯；当前开发必须优先读取代码事实、`AGENTS.md` 和 `当前/` 下的事实源。
+
+## 系列仓库
+
+| 仓库 | 职责 |
+| --- | --- |
+| [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework) | C++ Core、AppHost、SDK、Builder、Installer、Stable ABI |
+| [OpenOcean-Service](https://github.com/OpenOceanAcoustic/OpenOcean-Service) | FastAPI、本地 AppHost 进程管理、REST/OpenAPI |
+| [OpenOcean-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Studio) | React Flow 蓝图工作台 |
+| [OpenOcean-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Distribution) | 产品版本、组件锁、便携发行和跨仓库 OOB E2E |
+| [OpenOcean-Framework-docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-docs) | 系列架构、里程碑和审计文档 |
+
+参考领域插件：[OpenOcean-OOB-Plugin](https://github.com/OpenOceanAcoustic/OpenOcean-OOB-Plugin)。它是 SDK 外部消费者，不定义 Framework Core 语义。
+
+## 架构链
+
+```text
+OpenOcean Studio
+-> OpenOcean Service
+-> openocean_app_host interactive
+-> OpenOceanEngine / Runner
+-> Process Plugin (.apkg)
+```
+
+运行事实以 RunSnapshot 为准。Service 通过版本化 NDJSON AppHost contract 调用 Framework；Studio 通过固定 OpenAPI 契约调用 Service；Distribution 用组件锁组装产品。
 
 ## 当前阅读顺序
 
-1. [AGENTS.md](AGENTS.md)：长期思想钢印、事实源优先级、禁止偏移项。
-2. [当前/CODE_FACT_BASELINE.md](当前/CODE_FACT_BASELINE.md)：当前代码事实基线。
-3. [当前/FRAMEWORK_CANONICAL_DESIGN.md](当前/FRAMEWORK_CANONICAL_DESIGN.md)：通用蓝图式仿真框架设计。
-4. [当前/ACCEPTANCE_STANDARDS.md](当前/ACCEPTANCE_STANDARDS.md)：构建、测试、覆盖率、E2E、文档和安全验收标准。
-5. [当前/HISTORICAL_MILESTONE_LEDGER.md](当前/HISTORICAL_MILESTONE_LEDGER.md)：M00-M20 历史里程碑账本。
-6. [当前/CURRENT_M00_M20_ROADMAP.md](当前/CURRENT_M00_M20_ROADMAP.md)：M00-M20 当前状态和边界。
-7. [当前/POST_M20_DEVELOPMENT_CHANGELOG.md](当前/POST_M20_DEVELOPMENT_CHANGELOG.md)：M20 后 SDK、ProcessPool、Pause/Resume 等基础设施开发日志入口。
-8. [当前/SDK_AND_PLUGIN_INFRASTRUCTURE.md](当前/SDK_AND_PLUGIN_INFRASTRUCTURE.md)：SDK、interface_bind、plugin builder、apkg、installer。
-9. [当前/PROCESS_PLUGIN_RUNTIME.md](当前/PROCESS_PLUGIN_RUNTIME.md)：Command/Python/ProcessPool 进程级插件边界。
-10. [当前/M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md](当前/M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md)：水声核心算法后开发 backlog。
-11. [网页/openocean_software_architecture_demo.html](网页/openocean_software_architecture_demo.html)：架构总编 HTML。
+1. [AGENTS.md](AGENTS.md)：长期思想钢印、事实优先级和禁止偏移项。
+2. [系列仓库导航](当前/OPENOCEAN_SERIES_REPOSITORIES.md)：拆仓后职责、契约和维护边界。
+3. [代码事实基线](当前/CODE_FACT_BASELINE.md)：当前实现事实。
+4. [总体设计](当前/FRAMEWORK_CANONICAL_DESIGN.md)：通用蓝图式仿真引擎边界。
+5. [验收标准](当前/ACCEPTANCE_STANDARDS.md)：构建、测试、覆盖率、E2E 和安全门禁。
+6. [PBE-1 总里程碑](当前/宏大里程碑/PBE-1_Production_Blueprint_Engine/README.md)：生产收口路线。
+7. [PBE-1 状态](当前/宏大里程碑/PBE-1_Production_Blueprint_Engine/STATUS.md)：阶段证据与阻塞项。
+8. [Post-M20 开发日志](当前/POST_M20_DEVELOPMENT_CHANGELOG.md)：按日期追加的实现记录。
 
-## 当前主线
+## 职责边界
 
-OpenOcean 当前是通用 UE5 Blueprint-like 仿真框架：
+- Core 不定义统一水声物理 payload；OOB、SHD 和其他领域语义属于插件。
+- `.apkg`、Stable ABI、Process Worker、AppHost control 和 REST contract 独立版本化。
+- FastAPI 生产控制链继续使用常驻 AppHost NDJSON 管道，本轮拆仓不引入 pybind。
+- Distribution 是唯一产品组装者；Framework 不再承载 Service、Studio 或便携发行脚本。
+- SDK、进程池和横向基础设施不是新的 M21；PBE-1 是 M00-M20 后的生产收口。
 
-```text
-Blueprint Graph
-  -> GraphCompiler
-  -> ExecutionPlan
-  -> Runner
-  -> DAG Runtime
-  -> Cache
-  -> RunSnapshot
-  -> CLI / HTML Report / M20 E2E Gate
-```
+## 当前状态
 
-水声 SL/TL/NL/Receiver/Signal Processing 等核心算法不再作为 M00-M20 阻塞项。它们进入 M20+N，通过插件、payload schema、adapter、capability descriptor、SDK 和进程级运行时接入。
-
-## 目录职责
-
-| 路径 | 作用 |
-| --- | --- |
-| `当前/` | 当前有效 Markdown 事实源。 |
-| `当前/后M20开发日志/` | M20 后基础设施切片的日期开发更改日志。 |
-| `当前/智能体工作包/C++模块/` | M00-M20 当前 C++ 工作包。 |
-| `网页/` | 当前人类预览 HTML。 |
-| `归档/2026-06-27_历史文档压缩归档/` | 旧文档压缩包和 manifest。 |
-| `预归档/2026-06-27_M20后原始文档预归档/` | M20 后新日志制度启用前的原始散落文档，暂不压缩。 |
-| `执行计划/` | 旧式散落计划入口已停用；M20 后改读开发日志。 |
+组件当前处于 `0.0.1-alpha.1` 内部评估阶段。PBE-09A 便携 Alpha 已验证；系列拆仓正在 PBE-09A 与 PBE-09B 之间收口。许可证、覆盖率、sanitizer、MSVC 和长时 soak 尚未全部关闭，因此不得标记 `Production Closed`。
 
 ## 归档规则
 
-归档和预归档中的文件只作为历史证据。除非用户明确要求追溯历史，否则 agent 不能把归档文件当成当前需求、当前路线图或当前验收标准。
-
-若归档内容与 `当前/`、`AGENTS.md` 或代码事实冲突，以代码事实和当前事实源为准。
+`归档/` 与 `预归档/` 仅为只读历史证据。若归档内容与代码或 `当前/` 冲突，以当前代码和当前事实源为准。除非用户明确要求追溯历史，不得把归档方案当作新的实现要求。

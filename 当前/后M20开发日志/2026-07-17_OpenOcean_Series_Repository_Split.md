@@ -1,0 +1,34 @@
+# 2026-07-17 OpenOcean Series Repository Split
+
+Status: Local Implementation Verified; Remote Publication Pending
+
+## Code Facts
+
+- Framework 在 `d777250` 建立不重写历史的拆分基线。
+- `py/` 与 `ui/` 使用 `git subtree split` 提取历史。
+- Service、Studio 与 Distribution 已建立独立 Git 仓库和独立 `VERSION`。
+- Framework 发布 `openocean.app_host.control.v1`；Service 发布 `openocean.service.rest.v1`；Studio 锁定 OpenAPI；Distribution 发布 `openocean.distribution.lock.v1`。
+- Framework 清理提交 `651b976` 不再维护 FastAPI、Studio 与产品发行脚本。
+- OOB 提交 `76d1888` 明确为 SDK-only Reference Domain Plugin。
+
+## Design Boundary
+
+- 生产控制链仍为 AppHost NDJSON，不引入 pybind。
+- Distribution 是唯一产品组装者。
+- 拆仓不改变 Runner、RunSnapshot、Stable ABI 或进程插件安全边界。
+- OOB/SHD 领域语义不进入 Framework Core。
+- 现有 Framework 公开历史不重写；新仓初期设为 Private。
+
+## Acceptance Evidence
+
+- Framework：CTest 97/97。
+- Service：pytest 42/42；PyInstaller onedir smoke 通过。
+- Studio：Vitest 55/55；production build 通过。
+- OOB：外部 SDK 构建、APKG certification 与测试 3/3。
+- Distribution：四组件 source-archive lock 通过；PBE-09A 便携 OOB -> SHD 浏览器链路已通过。
+
+## Follow-ups
+
+- 用户完成 `gh auth login` 后创建并推送三个 Private 仓库。
+- 使用最终提交重新 fresh clone 并执行锁、staging 与 portable certification。
+- PBE-09B 继续负责覆盖率、sanitizer、MSVC、长时 soak 和许可证。

@@ -1,5 +1,14 @@
 # Post-M20 Development Changelog
 
+## 2026-07-17 - OpenOcean Series Repository Split Gate v1
+
+- 从 `d777250` 建立不重写 Framework 公开历史的拆分基线。
+- 独立建立 OpenOcean-Service、OpenOcean-Studio 与 OpenOcean-Distribution；Framework 只保留 C++ Core、AppHost、SDK、Builder、Installer 和 Stable ABI。
+- 固化 `openocean.app_host.control.v1`、`openocean.service.rest.v1`、固定 OpenAPI 和 `openocean.distribution.lock.v1`。
+- 本地验证：Framework 97/97、Service 42/42、Studio 55/55 + build、OOB 3/3、Distribution lock 和便携 OOB -> SHD E2E。
+- 状态：Local Implementation Verified；Private GitHub 仓库创建与最终 fresh-clone certification 待完成；PBE-09 仍为 Implementing。
+- 事实源：[系列仓库导航](OPENOCEAN_SERIES_REPOSITORIES.md)、[PBE-09 拆仓门禁](宏大里程碑/PBE-1_Production_Blueprint_Engine/PBE-09_REPOSITORY_SPLIT_GATE.md)、[开发日志](后M20开发日志/2026-07-17_OpenOcean_Series_Repository_Split.md)。
+
 ## 2026-07-16 - PBE-08 Studio Blueprint Authoring Closure v1
 
 - 将真实 OOB 混合控制流验收中的五条 exec 边全部改为 Studio 可见鼠标拖线，不再由测试直接调用图变更 HTTP API。
