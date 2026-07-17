@@ -29,14 +29,14 @@ def test_current_fact_lint_detects_mojibake_and_stale_phrases() -> None:
 
 
 def test_current_fact_lint_accepts_current_service_readme() -> None:
-    repo_root = Path(__file__).resolve().parents[2]
-    issues = lint_current_fact_paths([repo_root / "py" / "README.md"])
+    repo_root = Path(__file__).resolve().parents[1]
+    issues = lint_current_fact_paths([repo_root / "README.md"])
 
     assert issues == []
 
 
 def test_current_fact_lint_accepts_authoritative_docs_repo_files() -> None:
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = Path(__file__).resolve().parents[1]
     docs_root = repo_root.parent / "OpenOcean-Framework-docs"
     if not docs_root.exists():
         pytest.skip("docs repository is not checked out next to the code repository")

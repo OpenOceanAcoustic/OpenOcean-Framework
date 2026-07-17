@@ -40,7 +40,7 @@ def _watch_shutdown_file(path: Path, server: uvicorn.Server, stop: Event) -> Non
 def main(argv: Sequence[str] | None = None) -> int:
     options = _parser().parse_args(argv)
     if options.version:
-        print(f"openocean_service {load_config().product_version}")
+        print(f"openocean_service {load_config().service_version}")
         return 0
     if not 1 <= options.port <= 65535:
         _parser().error("--port must be between 1 and 65535")

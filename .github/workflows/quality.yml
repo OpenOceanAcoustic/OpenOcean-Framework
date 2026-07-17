@@ -1,0 +1,45 @@
+name: quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[test]"
+      - run: python scripts/export_openapi.py --check
+      - run: python -m pytest tests/test_repository_boundary.py -q
+      - run: python -m PyInstaller openocean_service.spec --noconfirm
+        if: github.event_name == 'pull_request'
+
+  integration:
+    if: ${{ vars.OPENOCEAN_FRAMEWORK_BUNDLE_URL != '' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[test]"
+      - name: Download pinned Framework test bundle
+        shell: pwsh
+        env:
+          BUNDLE_URL: ${{ vars.OPENOCEAN_FRAMEWORK_BUNDLE_URL }}
+          GH_TOKEN: ${{ secrets.OPENOCEAN_SERIES_READ_TOKEN }}
+        run: |
+          gh release download --repo OpenOceanAcoustic/OpenOcean-Framework --pattern "openocean-framework-test-bundle.zip" --dir .bundle
+          Expand-Archive .bundle/openocean-framework-test-bundle.zip .bundle/framework
+          "OPENOCEAN_APP_HOST=$PWD/.bundle/framework/openocean_app_host.exe" >> $env:GITHUB_ENV
+          "OPENOCEAN_PLUGIN_BUILDER=$PWD/.bundle/framework/openocean_plugin_builder.exe" >> $env:GITHUB_ENV
+          "OPENOCEAN_MOCK_WORKER=$PWD/.bundle/framework/oo_process_pool_mock_worker.exe" >> $env:GITHUB_ENV
+          "OPENOCEAN_COMMAND_MOCK_TOOL=$PWD/.bundle/framework/oo_command_mock_tool.exe" >> $env:GITHUB_ENV
+      - run: python -m pytest tests -q

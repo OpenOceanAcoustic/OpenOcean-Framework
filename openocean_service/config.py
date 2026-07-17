@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]
+    return Path(__file__).resolve().parents[1]
 
 
 def _source_component_version() -> str:
@@ -94,13 +94,10 @@ def load_config() -> ServiceConfig:
     app_host_path = Path(
         os.getenv(
             "OPENOCEAN_APP_HOST",
-            str(repo_root / "bin" / "core" / "openocean_app_host.exe"),
+            str(repo_root / "runtime" / "openocean_app_host.exe"),
         )
     ).resolve()
-    default_builder = repo_root / "bin" / "builder" / "openocean_plugin_builder.exe"
-    debug_builder = repo_root / "bin" / "gcc-debug" / "builder" / "openocean_plugin_builder.exe"
-    if debug_builder.is_file():
-        default_builder = debug_builder
+    default_builder = repo_root / "runtime" / "openocean_plugin_builder.exe"
     plugin_builder_path = Path(
         os.getenv(
             "OPENOCEAN_PLUGIN_BUILDER",
