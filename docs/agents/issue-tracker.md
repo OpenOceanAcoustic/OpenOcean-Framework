@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and PRDs for this repository live in GitHub Issues for `OpenOceanAcoustic/OpenOcean-Framework`.
+Issues and PRDs for this repository live in GitHub Issues for `OpenOceanAcoustic/OpenOcean-Framework-Core`.
 
 Use the `gh` CLI from inside the implementation repository when a skill says to publish, fetch, label, comment on, or close an issue. Infer the repository from `git remote -v`.
 
@@ -13,4 +13,4 @@ Use the `gh` CLI from inside the implementation repository when a skill says to 
 - Label: `gh issue edit <number> --add-label "..."`
 - Close: `gh issue close <number> --comment "..."`
 
-When an implementation issue depends on planning details, link the relevant file in `E:\phD_sysu\Framework\OpenOcean-Framework-docs`.
+When an implementation issue depends on planning details, link the relevant file in `E:\phD_sysu\Framework\OpenOcean-Framework-Docs`.

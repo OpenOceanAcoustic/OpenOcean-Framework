@@ -25,7 +25,7 @@ copied into this file unless they are meant to become long-lived project rules.
 
 The current companion documentation repository is:
 
-`E:\phD_sysu\Framework\OpenOcean-Framework-docs`
+`E:\phD_sysu\Framework\OpenOcean-Framework-Docs`
 
 Before changing implementation code, inspect the relevant execution plan,
 module work package, design note, or acceptance criteria in that repository.
@@ -33,8 +33,8 @@ module work package, design note, or acceptance criteria in that repository.
 Useful lookup commands:
 
 ```powershell
-rg --files E:\phD_sysu\Framework\OpenOcean-Framework-docs
-rg "CMake|Quality Gate|acceptance|M00|M01|M02|M03|M04|M05|C\+\+" E:\phD_sysu\Framework\OpenOcean-Framework-docs
+rg --files E:\phD_sysu\Framework\OpenOcean-Framework-Docs
+rg "CMake|Quality Gate|acceptance|M00|M01|M02|M03|M04|M05|C\+\+" E:\phD_sysu\Framework\OpenOcean-Framework-Docs
 ```
 
 If documentation and implementation disagree, do not silently choose one. State
@@ -122,7 +122,7 @@ Cache, and RunSnapshot architecture, but treat them as adapters around
 interpretable node contracts, not as substitutes for those contracts. The
 current domain design source is:
 
-`E:\phD_sysu\Framework\OpenOcean-Framework-docs\当前\M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md`
+`E:\phD_sysu\Framework\OpenOcean-Framework-Docs\当前\M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md`
 
 The default domain chain is:
 

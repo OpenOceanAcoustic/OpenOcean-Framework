@@ -1,10 +1,10 @@
 {
   "python_executable": "D:/Python/python.exe",
-  "worker_script": "E:/phD_sysu/Framework/OpenOcean-Framework/examples/python_worker/worker.py",
+  "worker_script": "${OPENOCEAN_FRAMEWORK_CORE_ROOT}/examples/python_worker/worker.py",
   "arguments": [],
-  "staging_root": "E:/phD_sysu/Framework/OpenOcean-Framework/build/python-worker-staging",
+  "staging_root": "${OPENOCEAN_FRAMEWORK_CORE_ROOT}/build/python-worker-staging",
   "allowed_artifact_roots": [
-    "E:/phD_sysu/Framework/OpenOcean-Framework/build/python-worker-staging"
+    "${OPENOCEAN_FRAMEWORK_CORE_ROOT}/build/python-worker-staging"
   ],
   "environment": {},
   "pipe_contract": {

@@ -4,7 +4,7 @@
 
 本仓库是 OpenOcean 蓝图式仿真平台系列的一个组成部分。
 
-`OpenOcean-Framework` 提供平台的原生 C++ 引擎与插件基础设施：蓝图文档、编译器、执行计划、Runner、DAG/混合控制流运行时、上下文、缓存、RunSnapshot、Trace、进程插件、Stable ABI、共享 Artifact、SDK、Official Builder、Installer、APKG Validator 与 AppHost。
+`OpenOcean-Framework-Core` 提供平台的原生 C++ 引擎与插件基础设施：蓝图文档、编译器、执行计划、Runner、DAG/混合控制流运行时、上下文、缓存、RunSnapshot、Trace、进程插件、Stable ABI、共享 Artifact、SDK、Official Builder、Installer、APKG Validator 与 AppHost。
 
 ## 职责边界
 
@@ -28,11 +28,11 @@
 
 | 仓库 | 职责 |
 | --- | --- |
-| [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework) | C++ Core、AppHost、SDK、Builder、Installer、Stable ABI |
-| [OpenOcean-Service](https://github.com/OpenOceanAcoustic/OpenOcean-Service) | FastAPI、本地 AppHost 进程管理、REST/OpenAPI |
-| [OpenOcean-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Studio) | React Flow 蓝图工作台 |
-| [OpenOcean-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Distribution) | 产品锁、便携发行与跨仓库 OOB E2E |
-| [OpenOcean-Framework-docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-docs) | 系列架构、里程碑与审计文档 |
+| [OpenOcean-Framework-Core](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Core) | C++ Core、AppHost、SDK、Builder、Installer、Stable ABI |
+| [OpenOcean-Framework-Service](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Service) | FastAPI、本地 AppHost 进程管理、REST/OpenAPI |
+| [OpenOcean-Framework-Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Studio) | React Flow 蓝图工作台 |
+| [OpenOcean-Framework-Distribution](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Distribution) | 产品锁、便携发行与跨仓库 OOB E2E |
+| [OpenOcean-Framework-Docs](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Docs) | 系列架构、里程碑与审计文档 |
 
 参考领域插件：[OpenOcean-OOB-Plugin](https://github.com/OpenOceanAcoustic/OpenOcean-OOB-Plugin)。它只消费导出的 SDK，不向 Framework Core 反向引入水声物理契约。
 
@@ -59,7 +59,7 @@ Studio 不直接调用 Runner；Service 通过版本化 NDJSON 控制契约管�
 | Process Worker | 独立版本化 | Framework |
 | Plugin PackageSpec | 独立版本化 | Framework |
 
-产品级组合必须由 `OpenOcean-Distribution` 的 `openocean.distribution.lock.v1` 锁定组件 commit、版本、契约和制品摘要。
+产品级组合必须由 `OpenOcean-Framework-Distribution` 的 `openocean.distribution.lock.v1` 锁定组件 commit、版本、契约和制品摘要。
 
 ## 构建与测试
 

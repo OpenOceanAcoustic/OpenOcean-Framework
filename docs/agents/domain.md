@@ -6,7 +6,7 @@ How engineering skills should consume OpenOcean domain documentation while worki
 
 This repository uses a single-context implementation layout, but the primary domain and planning source lives in the companion documentation repository:
 
-`E:\phD_sysu\Framework\OpenOcean-Framework-docs`
+`E:\phD_sysu\Framework\OpenOcean-Framework-Docs`
 
 Before implementation work, read the latest relevant files under:
 
