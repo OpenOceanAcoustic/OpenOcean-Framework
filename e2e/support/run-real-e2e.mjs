@@ -13,7 +13,7 @@ const python = process.env.OPENOCEAN_E2E_PYTHON
   ?? 'C:/Users/ly/AppData/Local/Programs/Python/Python312/python.exe';
 const outputLimit = 256 * 1024;
 const oobPluginDist = process.env.OPENOCEAN_OOB_PLUGIN_DIST
-  ?? 'E:/phD_sysu/Framework/OpenOcean-OOB-Plugin/dist';
+  ?? 'E:/phD_sysu/Framework/OpenOcean-Framework-Plugin-Bellhop/dist';
 
 assertTestWorkspace(workspace);
 await rm(workspace, { recursive: true, force: true });
