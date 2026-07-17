@@ -1,0 +1,30 @@
+name: distribution-lock
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+jobs:
+  lock:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout locked private components
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.OPENOCEAN_SERIES_READ_TOKEN }}
+        run: |
+          $lock = Get-Content openocean-distribution.lock.json -Raw | ConvertFrom-Json
+          foreach ($name in @('framework','service','studio','oob_reference_plugin')) {
+            $component = $lock.components.$name
+            gh repo clone $component.repository "components/$name"
+            git -C "components/$name" checkout --detach $component.commit
+          }
+      - name: Verify component lock
+        shell: pwsh
+        run: |
+          ./scripts/Test-DistributionLock.ps1 `
+            -FrameworkRoot components/framework `
+            -ServiceRoot components/service `
+            -StudioRoot components/studio `
+            -OobPluginRoot components/oob_reference_plugin
