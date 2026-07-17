@@ -5,13 +5,13 @@
   "components": {
     "framework": {
       "repository": "OpenOceanAcoustic/OpenOcean-Framework",
-      "commit": "651b976e19f39a7f1a88410491e58ffa815a008c",
+      "commit": "5b69fbe3137c19e571dddec41d7a608fb9c08655",
       "component_version": "0.0.1-alpha.1",
       "contracts": {
         "app_host": "openocean.app_host.control.v1",
         "stable_abi": "openocean.stable_payload.v1"
       },
-      "source_archive_sha256": "8572583702ccf0d36ff8314ffe6064f0e61b258dcc072a5c1f8134cd30eaee07"
+      "source_archive_sha256": "5bfac25829f011cee652f85f08dea5672e7a01bc2bfcdde853ea677b695afc48"
     },
     "service": {
       "repository": "OpenOceanAcoustic/OpenOcean-Service",
