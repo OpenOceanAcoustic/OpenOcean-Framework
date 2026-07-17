@@ -22,11 +22,19 @@ def wait_for_run(client: TestClient, run_id: str, timeout: float = 20.0) -> dict
 
 
 def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
+    assert CONTRACT_VERSION == "openocean.service.rest.v1"
     contract = client.get("/contract")
     assert contract.status_code == 200, contract.text
     body = contract.json()
     assert body["contract_version"] == CONTRACT_VERSION
     assert body["product_version"] == "0.0.1-alpha.1"
+    assert body["framework_version"] == "0.0.1-alpha.1"
+    assert body["service_version"] == "0.0.1-alpha.1"
+    assert body["studio_version"] == "0.0.1-alpha.1"
+    assert body["contract_versions"] == {
+        "app_host": "openocean.app_host.control.v1",
+        "rest": "openocean.service.rest.v1",
+    }
     assert body["source_commit"]
     assert body["build_type"]
     assert body["target_arch"]
@@ -37,7 +45,7 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     assert body["control_policy"]["default_route_is_edge"] is False
     assert body["error_envelope"]["status"]["field_path"]
     assert "GET /runs/{run_id}/events" in body["event_polling"]
-    assert body["app_control_contract_version"] == "pbe1-application-control-v3"
+    assert body["app_control_contract_version"] == "openocean.app_host.control.v1"
     command_names = {item["name"] for item in body["app_host_commands"]}
     assert "create_session" in command_names
     assert "create_value_control_for_socket" in command_names

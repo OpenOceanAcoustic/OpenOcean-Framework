@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from openocean_service.adapters.app_host import AppHostError, ScenarioResult
+from openocean_service.adapters.process import ProcessExecutionError, run_process
 from openocean_service.config import ServiceConfig
+from openocean_service.models.contract import APP_CONTROL_CONTRACT_VERSION
+
+
+APP_HOST_CONTRACT_FORMAT = "openocean.app_host.control_contract"
+APP_HOST_CONTRACT_FORMAT_VERSION = 1
 
 
 class InteractiveAppHostAdapter:
@@ -23,6 +29,7 @@ class InteractiveAppHostAdapter:
         self._stdout: queue.Queue[str | None] = queue.Queue()
         self._stderr_tail = ""
         self._stderr_lock = threading.Lock()
+        self.app_host_contract: dict[str, Any] = {}
 
     def probe(self) -> dict:
         return self.command({"command": "probe"})
@@ -162,6 +169,7 @@ class InteractiveAppHostAdapter:
                 self._process.returncode,
             )
             self._process = None
+        self.app_host_contract = self._load_contract_locked()
         args = [
             str(self.config.app_host_path),
             "interactive",
@@ -191,6 +199,53 @@ class InteractiveAppHostAdapter:
         threading.Thread(target=self._read_stderr, args=(self._process,), daemon=True).start()
         self.logger.info("interactive app_host started pid=%s", self._process.pid)
         return self._process
+
+    def _load_contract_locked(self) -> dict[str, Any]:
+        try:
+            result = run_process(
+                [str(self.config.app_host_path), "contract", "--json"],
+                timeout_seconds=self.config.command_timeout_seconds,
+                max_stdout_bytes=self.config.max_stdout_bytes,
+                max_stderr_bytes=self.config.max_stderr_bytes,
+            )
+        except ProcessExecutionError as exc:
+            raise AppHostError(
+                "openocean_app_host contract probe failed",
+                status={
+                    "code": "ProcessFailed",
+                    "message": str(exc),
+                    "field_path": "app_host.contract",
+                    "suggestion": "Install a compatible OpenOcean Framework bundle.",
+                },
+            ) from exc
+
+        if result.returncode != 0 or result.stdout_truncated or result.stderr_truncated:
+            raise AppHostError(
+                "openocean_app_host contract probe failed",
+                status={
+                    "code": "FailedPrecondition",
+                    "message": (
+                        f"contract probe returned {result.returncode}; "
+                        f"stdout_truncated={result.stdout_truncated}; "
+                        f"stderr_truncated={result.stderr_truncated}"
+                    ),
+                    "field_path": "app_host.contract",
+                    "suggestion": "Install a compatible OpenOcean Framework bundle.",
+                },
+            )
+        try:
+            contract = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise AppHostError(
+                "openocean_app_host contract is not JSON",
+                status={
+                    "code": "JsonSyntax",
+                    "message": str(exc),
+                    "field_path": "app_host.contract",
+                    "suggestion": "Install a compatible OpenOcean Framework bundle.",
+                },
+            ) from exc
+        return validate_app_host_contract(contract)
 
     def _read_response_locked(self, request_id: str, command: str) -> str:
         try:
@@ -323,3 +378,45 @@ class InteractiveAppHostAdapter:
             except subprocess.TimeoutExpired:
                 pass
         self._process = None
+
+
+def validate_app_host_contract(contract: Any) -> dict[str, Any]:
+    if not isinstance(contract, dict):
+        raise _contract_error("contract document must be a JSON object", "app_host.contract")
+    expected = {
+        "format": APP_HOST_CONTRACT_FORMAT,
+        "format_version": APP_HOST_CONTRACT_FORMAT_VERSION,
+        "contract_version": APP_CONTROL_CONTRACT_VERSION,
+        "transport": "ndjson_stdio",
+    }
+    for field, value in expected.items():
+        if contract.get(field) != value:
+            raise _contract_error(
+                f"expected {field}={value!r}, got {contract.get(field)!r}",
+                f"app_host.contract.{field}",
+            )
+    commands = contract.get("commands")
+    if not isinstance(commands, list) or not commands:
+        raise _contract_error(
+            "contract commands must be a non-empty array",
+            "app_host.contract.commands",
+        )
+    framework_version = contract.get("framework_version")
+    if not isinstance(framework_version, str) or not framework_version:
+        raise _contract_error(
+            "framework_version must be a non-empty string",
+            "app_host.contract.framework_version",
+        )
+    return dict(contract)
+
+
+def _contract_error(message: str, field_path: str) -> AppHostError:
+    return AppHostError(
+        "incompatible openocean_app_host control contract",
+        status={
+            "code": "FailedPrecondition",
+            "message": message,
+            "field_path": field_path,
+            "suggestion": "Install a Framework bundle that provides openocean.app_host.control.v1.",
+        },
+    )

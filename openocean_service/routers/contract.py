@@ -60,6 +60,13 @@ def _contract_payload(app_control: dict, config: ServiceConfig) -> ContractRespo
         ok=True,
         contract_version=CONTRACT_VERSION,
         product_version=config.product_version,
+        framework_version=app_control.get("framework_version", "unknown"),
+        service_version=config.service_version,
+        studio_version=config.studio_version,
+        contract_versions={
+            "app_host": app_control.get("app_control_contract_version", ""),
+            "rest": CONTRACT_VERSION,
+        },
         source_commit=config.source_commit,
         build_type=config.build_type,
         target_arch=config.target_arch,
