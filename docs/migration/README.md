@@ -70,4 +70,13 @@ python service/scripts/export_openapi.py --check
 
 ## 发布状态
 
-新仓已创建。最终推送、fresh clone 和旧仓归档结果将在完成后更新本节。
+新仓主线与五个 archive 分支已经推送。已从 GitHub 独立 fresh clone，验证源历史、
+产品锁、外部插件来源解析、5 项产品契约测试、Studio schema 一致性和根 CMake 配置。
+所有原始文件都有当前位置或明确的合并映射。
+
+原架构边界检查也保留为独立 CI：已知 resource→hashing 的 1 项规则冲突仍会报告失败；
+没有为了合仓而删除或放宽此规则。原扩展格式、静态分析、ASAN/UBSAN/coverage 门禁
+保留在 `analysis.yml` 的 PR/手动流程。生产认证没有因此关闭。
+
+GitHub Projects API 因令牌缺少 read:project 权限未能核验。组织看板及旧 Actions 历史
+不在源码迁移范围内，旧仓保留供追溯；未删除其记录。旧仓归档结果完成后更新本节。

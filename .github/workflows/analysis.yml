@@ -1,0 +1,42 @@
+name: Extended native diagnostics
+on:
+  pull_request:
+    paths: ['cpp/**', 'cmake/**', 'CMakeLists.txt', 'CMakePresets.json', '.github/workflows/analysis.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  formatting:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang-format
+      - run: python3 scripts/quality_gates/run_format_check.py --cpp-dir cpp
+  instrumented:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [gcc-asan, gcc-ubsan, gcc-coverage]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libyaml-cpp-dev libarchive-dev lcov
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }} -j 4
+      - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --timeout 180
+      - if: always() && matrix.preset == 'gcc-coverage'
+        run: cmake --build --preset gcc-coverage --target coverage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnostics-${{ matrix.preset }}
+          path: |
+            build/${{ matrix.preset }}/Testing/Temporary/
+            build/${{ matrix.preset }}/coverage_report/
+  static-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libyaml-cpp-dev libarchive-dev clang-tidy cppcheck
+      - run: cmake --preset gcc-ci
+      - run: python3 scripts/quality_gates/run_static_analysis.py --cpp-dir cpp --build-dir build/gcc-ci

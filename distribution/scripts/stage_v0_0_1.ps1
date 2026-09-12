@@ -28,6 +28,15 @@ $FrameworkRoot = [System.IO.Path]::GetFullPath($FrameworkRoot)
 $ServiceRoot = [System.IO.Path]::GetFullPath($ServiceRoot)
 $StudioRoot = [System.IO.Path]::GetFullPath($StudioRoot)
 $BellhopPluginRoot = [System.IO.Path]::GetFullPath($BellhopPluginRoot)
+foreach ($entry in @(
+    @($FrameworkRoot, $seriesRoot),
+    @($ServiceRoot, (Join-Path $seriesRoot 'service')),
+    @($StudioRoot, (Join-Path $seriesRoot 'studio'))
+)) {
+    if ([System.IO.Path]::GetFullPath($entry[0]) -ne [System.IO.Path]::GetFullPath($entry[1])) {
+        throw 'Release components must come from this monorepo checkout.'
+    }
+}
 if ($Preset -ne 'gcc-release') {
     throw 'Portable alpha staging only accepts the gcc-release preset.'
 }
@@ -64,7 +73,6 @@ foreach ($repo in @($FrameworkRoot, $ServiceRoot, $StudioRoot, $BellhopPluginRoo
         throw "Component worktree must be clean before staging: $repo`n$($trackedChanges -join "`n")"
     }
 }
-$lockGate = Join-Path $DistributionRoot 'scripts\Test-DistributionLock.ps1'
 $lockJson = & $Python (Join-Path $FrameworkRoot 'scripts/distribution_lock.py') `
     --plugin-root $BellhopPluginRoot --require-external --resolve
 if ($LASTEXITCODE -ne 0) { throw 'Distribution source verification failed.' }

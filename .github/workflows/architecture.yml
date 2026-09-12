@@ -1,0 +1,20 @@
+name: Architecture boundary
+on:
+  push:
+    branches: [main]
+    paths: ['cpp/**', 'scripts/quality_gates/**', '.github/workflows/architecture.yml']
+  pull_request:
+    paths: ['cpp/**', 'scripts/quality_gates/**', '.github/workflows/architecture.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Existing dependency and naming rules
+        run: python scripts/quality_gates/run_boundary_check.py --cpp-dir cpp
