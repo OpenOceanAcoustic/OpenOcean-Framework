@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openocean-service"
+version = "0.0.1a1"
+description = "Local REST control plane for the OpenOcean Blueprint Simulation Platform"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.139.0",
+  "uvicorn==0.49.0",
+  "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0", "httpx>=0.25.0"]
+build = ["PyInstaller==6.21.0"]
+
+[project.scripts]
+openocean-service = "openocean_service.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["openocean_service*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
