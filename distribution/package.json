@@ -1,0 +1,13 @@
+{
+  "name": "openocean-distribution",
+  "private": true,
+  "version": "0.0.1-alpha.1",
+  "type": "module",
+  "scripts": {
+    "test:lock": "powershell -NoProfile -ExecutionPolicy Bypass -File tests/test_distribution_lock.ps1",
+    "test:e2e": "playwright test --config playwright.real.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.1"
+  }
+}

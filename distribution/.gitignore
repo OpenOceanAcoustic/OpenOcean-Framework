@@ -1,0 +1,9 @@
+artifacts/
+node_modules/
+playwright-report/
+test-results/
+playwright-report-real/
+test-results-real/
+*.tar
+*.zip
+*.sha256
