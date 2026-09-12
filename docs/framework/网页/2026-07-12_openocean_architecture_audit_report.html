@@ -1,0 +1,702 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenOcean Framework 架构完备性审计报告 | 2026-07-12</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f6f7;
+      --paper: #ffffff;
+      --ink: #172026;
+      --muted: #5c6970;
+      --line: #d8dfe2;
+      --line-strong: #aebbc1;
+      --nav: #162328;
+      --nav-2: #203238;
+      --accent: #007f86;
+      --accent-soft: #e6f3f3;
+      --good: #16784a;
+      --good-soft: #e8f5ed;
+      --warn: #a96500;
+      --warn-soft: #fff2d9;
+      --bad: #b3261e;
+      --bad-soft: #fdebea;
+      --info: #285f9e;
+      --info-soft: #eaf2fb;
+      --deferred: #6b5d7b;
+      --deferred-soft: #f0ecf4;
+      --mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      --sans: Inter, "Segoe UI", "Microsoft YaHei", Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.62;
+      letter-spacing: 0;
+    }
+    a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    code, pre { font-family: var(--mono); }
+    code { font-size: .92em; }
+    button { font: inherit; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 282px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+    aside {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--nav);
+      color: #edf4f5;
+      border-right: 1px solid #0e171a;
+      padding: 24px 18px;
+    }
+    .brand {
+      padding: 0 8px 18px;
+      border-bottom: 1px solid #365057;
+      margin-bottom: 16px;
+    }
+    .brand strong { display: block; font-size: 19px; }
+    .brand span { display: block; margin-top: 6px; color: #a9bdc2; font-size: 12px; }
+    nav a {
+      display: block;
+      padding: 8px 10px;
+      margin: 2px 0;
+      border-left: 3px solid transparent;
+      color: #c8d6d9;
+      text-decoration: none;
+      font-size: 13px;
+    }
+    nav a:hover, nav a:focus { background: var(--nav-2); color: #fff; border-left-color: #45bfc3; }
+    .side-note {
+      margin-top: 20px;
+      padding: 12px;
+      border: 1px solid #38535a;
+      background: #1b2b30;
+      color: #b9cbcf;
+      font-size: 12px;
+    }
+
+    main { min-width: 0; }
+    .report-header {
+      background: var(--paper);
+      border-bottom: 1px solid var(--line);
+      padding: 42px clamp(24px, 5vw, 74px) 34px;
+    }
+    .eyebrow { color: var(--accent); font-size: 12px; font-weight: 700; text-transform: uppercase; }
+    h1 { margin: 8px 0 12px; font-size: clamp(30px, 4vw, 48px); line-height: 1.12; letter-spacing: 0; }
+    .lead { max-width: 980px; margin: 0; color: var(--muted); font-size: 17px; }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 1px;
+      margin-top: 28px;
+      border: 1px solid var(--line);
+      background: var(--line);
+    }
+    .meta-item { background: var(--paper); padding: 13px 15px; }
+    .meta-item span { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    .meta-item strong { display: block; margin-top: 4px; font-size: 14px; overflow-wrap: anywhere; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .toolbar button {
+      border: 1px solid var(--line-strong);
+      background: var(--paper);
+      color: var(--ink);
+      padding: 7px 11px;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    .toolbar button:hover { border-color: var(--accent); color: var(--accent); }
+
+    .content { padding: 0 clamp(24px, 5vw, 74px) 80px; }
+    section { scroll-margin-top: 18px; padding-top: 42px; }
+    section > h2 {
+      margin: 0 0 10px;
+      font-size: 25px;
+      border-bottom: 2px solid var(--ink);
+      padding-bottom: 9px;
+    }
+    section > p.section-intro { margin: 0 0 20px; max-width: 1040px; color: var(--muted); }
+    h3 { margin: 26px 0 10px; font-size: 18px; }
+
+    .callout {
+      border-left: 4px solid var(--accent);
+      background: var(--accent-soft);
+      padding: 15px 18px;
+      margin: 18px 0;
+    }
+    .callout.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+    .callout.bad { border-left-color: var(--bad); background: var(--bad-soft); }
+    .callout strong { display: block; margin-bottom: 3px; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      margin: 18px 0 24px;
+    }
+    .metric {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 15px;
+      min-height: 104px;
+    }
+    .metric .value { display: block; font-size: 26px; font-weight: 750; line-height: 1.1; }
+    .metric .label { display: block; margin-top: 7px; color: var(--muted); font-size: 12px; }
+    .metric .detail { display: block; margin-top: 5px; font-size: 11px; color: var(--muted); }
+
+    .status, .risk, .evidence {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .verified { color: var(--good); background: var(--good-soft); border-color: #9fd2b6; }
+    .partial { color: var(--warn); background: var(--warn-soft); border-color: #e4be76; }
+    .prototype { color: var(--info); background: var(--info-soft); border-color: #a9c7e7; }
+    .deferred { color: var(--deferred); background: var(--deferred-soft); border-color: #c4b7cf; }
+    .p0, .p1 { color: var(--bad); background: var(--bad-soft); border-color: #e6aaa6; }
+    .p2 { color: var(--warn); background: var(--warn-soft); border-color: #e4be76; }
+    .p3 { color: var(--info); background: var(--info-soft); border-color: #a9c7e7; }
+    .grade-a { color: var(--good); background: var(--good-soft); }
+    .grade-b { color: var(--info); background: var(--info-soft); }
+    .grade-c { color: var(--warn); background: var(--warn-soft); }
+
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(130px, 1fr));
+      gap: 8px;
+      margin: 20px 0;
+      overflow-x: auto;
+      padding-bottom: 6px;
+    }
+    .pipe-step {
+      position: relative;
+      min-width: 130px;
+      background: var(--paper);
+      border: 1px solid var(--line-strong);
+      padding: 13px;
+      min-height: 94px;
+    }
+    .pipe-step:not(:last-child)::after {
+      content: "→";
+      position: absolute;
+      right: -9px;
+      top: 34px;
+      z-index: 2;
+      color: var(--accent);
+      background: var(--bg);
+      font-weight: 800;
+    }
+    .pipe-step strong { display: block; font-size: 13px; }
+    .pipe-step span { display: block; margin-top: 7px; color: var(--muted); font-size: 11px; }
+
+    .audit-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 18px 0;
+    }
+    .audit-card {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--accent);
+      border-radius: 6px;
+      padding: 18px;
+    }
+    .audit-card h3 { margin: 0 0 6px; font-size: 18px; }
+    .audit-card .purpose { color: var(--muted); font-size: 13px; min-height: 42px; }
+    .audit-card dl { display: grid; grid-template-columns: 104px 1fr; margin: 14px 0 0; font-size: 12px; }
+    .audit-card dt { color: var(--muted); padding: 6px 8px 6px 0; border-top: 1px solid var(--line); }
+    .audit-card dd { margin: 0; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); background: var(--paper); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 10px 11px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+    th { background: #e9edef; color: #344249; position: sticky; top: 0; z-index: 1; }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover td { background: #fafcfc; }
+    td code { overflow-wrap: anywhere; }
+
+    .fact-list { margin: 8px 0 0; padding-left: 18px; }
+    .fact-list li { margin: 4px 0; }
+    .decision {
+      display: grid;
+      grid-template-columns: 180px 1fr;
+      gap: 0;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      margin: 10px 0;
+    }
+    .decision strong { padding: 12px; background: #e9edef; }
+    .decision div { padding: 12px; }
+
+    .risk-controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+    .risk-controls button {
+      border: 1px solid var(--line-strong);
+      background: var(--paper);
+      padding: 6px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .risk-controls button.active { background: var(--nav); color: white; border-color: var(--nav); }
+    .hidden-row { display: none; }
+
+    .source-list {
+      columns: 2;
+      column-gap: 28px;
+      padding-left: 20px;
+      font-size: 12px;
+    }
+    .source-list li { break-inside: avoid; margin: 5px 0; }
+    .footnote { color: var(--muted); font-size: 11px; }
+
+    @media (max-width: 1120px) {
+      .layout { grid-template-columns: 230px minmax(0, 1fr); }
+      .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .pipeline { grid-template-columns: repeat(3, minmax(145px, 1fr)); }
+      .pipe-step::after { display: none; }
+    }
+    @media (max-width: 820px) {
+      .layout { display: block; }
+      aside { position: relative; height: auto; }
+      nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .meta-grid, .metrics, .audit-grid { grid-template-columns: 1fr; }
+      .pipeline { grid-template-columns: 1fr; }
+      .decision { grid-template-columns: 1fr; }
+      .source-list { columns: 1; }
+    }
+    @media print {
+      body { background: #fff; }
+      .layout { display: block; }
+      aside, .toolbar, .risk-controls { display: none; }
+      .content, .report-header { padding-left: 0; padding-right: 0; }
+      section { break-before: page; }
+      section:first-child { break-before: auto; }
+      .audit-card, .metric, .table-wrap { break-inside: avoid; }
+      a { color: inherit; text-decoration: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside>
+      <div class="brand">
+        <strong>OpenOcean Framework</strong>
+        <span>内部架构完备性审计 · 2026-07-12</span>
+      </div>
+      <nav aria-label="报告目录">
+        <a href="#executive">01 审计结论</a>
+        <a href="#method">02 口径与证据</a>
+        <a href="#goal">03 终极目标映射</a>
+        <a href="#chain">04 整机链路取证</a>
+        <a href="#streams">05 五条主线审计</a>
+        <a href="#components">06 组成部分审计</a>
+        <a href="#milestones">07 M00-M20 台账</a>
+        <a href="#objects">08 核心对象关系</a>
+        <a href="#capabilities">09 能力边界矩阵</a>
+        <a href="#risks">10 风险登记册</a>
+        <a href="#priorities">11 收口优先级</a>
+        <a href="#evidence">12 证据附录</a>
+      </nav>
+      <div class="side-note">
+        本报告区分“代码存在”“测试覆盖”“进入产品路径”“达到生产级”四种状态。历史文档不作为实现事实。
+      </div>
+    </aside>
+
+    <main>
+      <header class="report-header">
+        <div class="eyebrow">Architecture Completeness Audit</div>
+        <h1>OpenOcean Framework<br>架构完备性审计报告</h1>
+        <p class="lead">面向项目内部架构与开发人员，审计当前工程距离“通用 UE5 Blueprint-like 仿真引擎 + 安全插件体系 + 可审计运行链 + 水声域插件生态”这一终极目标已经具备什么、为什么需要这些组成部分、哪些能力只是基础设施，以及下一阶段必须补齐什么。</p>
+        <div class="meta-grid">
+          <div class="meta-item"><span>代码基线</span><strong><code>e5acf33</code> · BlueprintDocument Gate</strong></div>
+          <div class="meta-item"><span>文档基线</span><strong>Current facts + 本审计报告</strong></div>
+          <div class="meta-item"><span>最近全量验收</span><strong>CTest 73/73 · Pytest 20/20</strong></div>
+          <div class="meta-item"><span>报告性质</span><strong>内部架构审计，不是发布声明</strong></div>
+        </div>
+        <div class="toolbar">
+          <button type="button" onclick="window.print()">打印 / 导出 PDF</button>
+          <button type="button" onclick="document.querySelector('#risks').scrollIntoView()">跳到风险</button>
+          <button type="button" onclick="document.querySelector('#priorities').scrollIntoView()">跳到下一步</button>
+        </div>
+      </header>
+
+      <div class="content">
+        <section id="executive">
+          <h2>01. 审计结论</h2>
+          <p class="section-intro">结论先于细节。以下成熟度是架构审计判断，不是代码覆盖率，也不应被用于对外宣传。</p>
+
+          <div class="callout">
+            <strong>总判断：框架骨架已经成立，插件到报告的开发者级闭环已经可运行；产品级整机可靠性、完整 Studio 体验和水声域算法体系尚未完成。</strong>
+            当前最有价值的成果不是某个 Bellhop 包装器，而是已经形成可保存、可编译、可执行、可缓存、可暂停/恢复、可审计、可报告、可由进程插件扩展的通用图执行引擎。
+          </div>
+
+          <div class="metrics">
+            <div class="metric"><span class="value">73/73</span><span class="label">C++ CTest 可执行测试</span><span class="detail">2026-07-11 最新工作区全量通过</span></div>
+            <div class="metric"><span class="value">20/20</span><span class="label">Python/FastAPI 测试</span><span class="detail">含控制面与整机 CoreChain</span></div>
+            <div class="metric"><span class="value">720</span><span class="label">C++ TEST_CASE</span><span class="detail">分布在 73 个 CTest 目标内</span></div>
+            <div class="metric"><span class="value">88.0%</span><span class="label">最近一次 C++ Core LCOV</span><span class="detail">2026-07-03，已陈旧，不代表当前工作区/Python/UI</span></div>
+            <div class="metric"><span class="value">2</span><span class="label">保留的无关工作区改动</span><span class="detail"><code>.gitignore</code> 与 <code>AGENTS.md</code> 未纳入功能提交</span></div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>终极目标子能力</th><th>审计状态</th><th>当前可以宣称</th><th>不能宣称</th></tr></thead>
+              <tbody>
+                <tr><td>通用蓝图执行引擎</td><td><span class="status verified">已形成闭环</span></td><td>版本化 BlueprintDocument 可严格编译为 ExecutionPlan，并由 Runner/DAG Runtime 执行。</td><td>尚不是 UE5 级完整可视调试器，也没有完整断点/单步/事件图体验。</td></tr>
+                <tr><td>SDK 插件开发与分发</td><td><span class="status partial">功能可用</span></td><td><code>interface_bind -> .apkg -> validator -> installer -> resolver -> Runner</code> 可走通。</td><td>没有签名信任链、插件市场、完整卸载/修复治理，也不是单文件压缩包。</td></tr>
+                <tr><td>进程级安全运行</td><td><span class="status partial">基础设施较强</span></td><td>one-shot/ProcessPool、NDJSON v1-v3、Stable ABI、共享 artifact、超时与协议防御已实现。</td><td>进程隔离不等于 OS 沙箱；没有受限令牌、Job Object 资源治理或恶意插件安全认证。</td></tr>
+                <tr><td>可复现与可审计</td><td><span class="status verified">核心成立</span></td><td>Cache、VersionLock、RunSnapshot、HTML Report、配置摘要与 resume mismatch 拒绝已存在。</td><td>尚未完成跨版本长期兼容演练、长时间烤机和灾难恢复演练。</td></tr>
+                <tr><td>本地应用控制面</td><td><span class="status partial">开发者可用</span></td><td>OpenOceanEngine、AppHost interactive、FastAPI REST、状态/事件/pause/cancel/resume 可用。</td><td>没有多用户、鉴权、TLS、WebSocket、远程部署与高可用语义。</td></tr>
+                <tr><td>Studio 蓝图编辑器</td><td><span class="status prototype">可交互原型</span></td><td>React Flow 节点、字段 socket、Value Control、Sink、schema interpreter 已存在。</td><td>测试薄弱，缺项目管理、撤销重做、复制粘贴、图调试、性能优化和完善 UX。</td></tr>
+                <tr><td>水声完整算法产品</td><td><span class="status deferred">M20+N 早期</span></td><td>Bellhop OOB 插件可作为进程插件样例，Core 保留部分 acoustics/signal 基础类型。</td><td>SL/TL/NL/Receiver/Synthesis/Processing 全链、物理适配器和科学验证尚未完成。</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout warn">
+            <strong>当前最高优先级工程风险</strong>
+            BlueprintDocument/缓存一致性修复已在 <code>e5acf33</code> 固化。下一风险已经转为“整机长期可信度”：尚缺系统化故障注入、资源趋势监控和分层 soak 烤机，当前全量通过不能等价为长期稳定性证明。
+          </div>
+        </section>
+
+        <section id="method">
+          <h2>02. 审计口径与证据等级</h2>
+          <p class="section-intro">本报告以代码为事实源，当前文档用于解释设计意图，自动测试用于证明可重复行为。历史归档只提供演进背景。</p>
+          <div class="decision"><strong>证据 A</strong><div><span class="evidence grade-a">A · 强证据</span> 当前产品路径代码 + 自动测试 + 最近全量验收均存在。</div></div>
+          <div class="decision"><strong>证据 B</strong><div><span class="evidence grade-b">B · 中证据</span> 公共 API 与定向测试存在，但整机、负载或跨平台证据不完整。</div></div>
+          <div class="decision"><strong>证据 C</strong><div><span class="evidence grade-c">C · 弱证据</span> 代码骨架、文档或原型存在，尚不足以证明生产能力。</div></div>
+          <div class="decision"><strong>不计入完成</strong><div>仅在历史计划、注释或 backlog 中存在；仅有 DTO 而无执行语义；测试 helper 可运行但产品 resolver 未接入。</div></div>
+          <h3>风险等级</h3>
+          <ul class="fact-list">
+            <li><strong>P0：</strong>会导致事实错误、数据污染、不可恢复或明显生产安全事故。</li>
+            <li><strong>P1：</strong>阻碍发布或整机可信度，必须在领域规模化前解决。</li>
+            <li><strong>P2：</strong>不阻塞当前开发者闭环，但会造成维护、平台或体验债务。</li>
+            <li><strong>P3：</strong>优化与长期演进项。</li>
+          </ul>
+        </section>
+
+        <section id="goal">
+          <h2>03. 终极目标与当前落点</h2>
+          <p class="section-intro">OpenOcean 的终极目标应被表述为“通用蓝图式仿真引擎，水声是首个领域插件生态”，而不是“Bellhop 图形界面”或“统一所有水声物理字段”。</p>
+          <div class="pipeline">
+            <div class="pipe-step"><strong>插件作者</strong><span>SDK/interface_bind 声明 schema、节点、runtime 和 editor metadata。</span></div>
+            <div class="pipe-step"><strong>插件分发</strong><span>Builder 生成 .apkg，validator 检查，installer 注册多版本。</span></div>
+            <div class="pipe-step"><strong>蓝图作者</strong><span>Studio/FastAPI 构建 BlueprintDocument、字段 socket 和 adapter/mapping。</span></div>
+            <div class="pipe-step"><strong>引擎执行</strong><span>Strict Compiler → ExecutionPlan → Runner → DAG Runtime。</span></div>
+            <div class="pipe-step"><strong>安全数据面</strong><span>Process worker、Stable ABI、SharedArtifact、Cache。</span></div>
+            <div class="pipe-step"><strong>审计复现</strong><span>RunSnapshot、VersionLock、Report、resume。</span></div>
+          </div>
+          <div class="callout warn">
+            <strong>当前产品定位建议</strong>
+            可定位为“开发者预览版的本地、进程插件型、可审计蓝图仿真引擎”。暂不宜定位为“生产级多用户仿真平台”或“完整水声仿真软件”。
+          </div>
+        </section>
+
+        <section id="chain">
+          <h2>04. 整机执行链取证</h2>
+          <p class="section-intro">每一跳都回答“为什么存在”和“谁拥有事实”。这条链如果出现第二套实现，缓存、版本、诊断和报告就会漂移。</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>步骤</th><th>存在意义</th><th>事实对象 / 代码</th><th>当前证据</th><th>主要不足</th></tr></thead>
+              <tbody>
+<tr><td>1. 作者态</td><td>把图、固定 payload、参数和并发编辑版本放在同一个事实源中。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/blueprint/document.hpp"><code>blueprint::BlueprintDocument</code></a></td><td><span class="evidence grade-a">A</span> round-trip、digest、revision、原子 patch 测试；代码 <code>e5acf33</code>。</td><td>Graph 兼容 API 仍需设退场周期。</td></tr>
+<tr><td>2. 静态编译</td><td>在 worker 启动前拒绝坏图、坏 schema、坏 socket、缺 adapter。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/compiler/graph_compiler.hpp"><code>GraphCompiler</code></a></td><td><span class="evidence grade-a">A</span> strict product catalog、connection diagnostics。</td><td>复杂语义转换仍需 adapter；graph/runtime param 执行尚不支持。</td></tr>
+<tr><td>3. 执行契约</td><td>隔离作者态与运行态，冻结拓扑、版本、mapping 和配置摘要。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/compiler/execution_plan.hpp"><code>ExecutionPlan</code></a></td><td><span class="evidence grade-a">A</span> validator、JSON round-trip、plan fingerprint。</td><td>版本演进兼容矩阵仍需要长期 golden 测试。</td></tr>
+<tr><td>4. 产品 API</td><td>防止 CLI/UI/AppHost 自己拼第二条执行链。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/api/runner.hpp"><code>api::Runner</code></a></td><td><span class="evidence grade-a">A</span> compile/run/resume，runtime_host 已回归 Engine。</td><td>API 仍是本地 C++ 语义；跨进程稳定控制契约由 AppHost 间接提供。</td></tr>
+<tr><td>5. Runtime/Context</td><td>调度 DAG、传播 payload、事件、取消、暂停、缓存和诊断。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/runtime/dag_executor.hpp"><code>DAGExecutor</code></a> / <a href="../../OpenOcean-Framework-Core/cpp/include/openocean/runtime/run_context.hpp"><code>RunContext</code></a></td><td><span class="evidence grade-a">A</span> success/fail/cache/pause/resume/cancel 测试。</td><td>协作式暂停不是任意算法强暂停；Optimizer 节点明确未实现。</td></tr>
+<tr><td>6. 插件执行</td><td>把第三方算法放到进程边界，避免 C++ ABI 和内存破坏污染 Core。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/process/protocol_worker_runtime.hpp"><code>ProtocolWorkerRuntime</code></a></td><td><span class="evidence grade-a">A</span> CoreChain 确定性 .apkg E2E、协议负例；Bellhop 为环境依赖 OOB 证据。</td><td>OS 沙箱、恶意代码防护、服务型插件治理尚未完成。</td></tr>
+<tr><td>7. 数据面</td><td>小数据稳定字节流，大数据共享内存/artifact，不把巨型 JSON 塞进控制面。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/wire/stable_abi.hpp"><code>PayloadEnvelope</code></a> / SharedArtifactStore</td><td><span class="evidence grade-b">B</span> codec、digest、Windows mapping、协议 v2/v3 测试。</td><td>POSIX shared memory 未实现；runtime 当前限制单 input pin 的协议 worker。</td></tr>
+<tr><td>8. Cache</td><td>复用相同语义计算，并确保配置、版本和上游数据变化后失效。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/cache/cache_store.hpp"><code>CacheStore</code></a> / fingerprint</td><td><span class="evidence grade-a">A</span> <code>1+1 → 9+1</code> P0 回归已通过并提交。</td><td>跨机器 cache portability 与清理策略未系统验证。</td></tr>
+<tr><td>9. 事实与报告</td><td>让审计、恢复和报告读取持久事实，而不是临时日志。</td><td><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/provenance/run_snapshot.hpp"><code>RunSnapshot</code></a> / HtmlReportBuilder</td><td><span class="evidence grade-a">A</span> snapshot/report escaping/comparator/E2E。</td><td>长期 schema migration、artifact 可用性复核和报告大规模性能未验证。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="streams">
+          <h2>05. 五条主线审计</h2>
+          <p class="section-intro">五条主线来自仓库 <code>AGENTS.md</code>。Studio/UI 是 Application Control 的下游产品层，在报告中单独展示。</p>
+          <div class="audit-grid">
+            <article class="audit-card">
+              <h3>1. Core Engine</h3><span class="status verified">开发者闭环成立</span>
+              <p class="purpose">存在意义：提供与具体算法无关的图表达、静态编译、运行调度、缓存和审计事实。</p>
+              <dl><dt>已实现</dt><dd>BlueprintDocument、GraphCompiler、ExecutionPlan、Runner、DAG Runtime、Cache、RunSnapshot、Report。</dd><dt>证据</dt><dd>CTest 73/73；M20 E2E；缓存一致性回归。</dd><dt>不足</dt><dd>Optimizer 未实现；断点/单步/事件蓝图不足；大文件职责集中。</dd><dt>成熟度</dt><dd><span class="evidence grade-a">A</span> 本地开发者级，不等于生产长期运行级。</dd></dl>
+            </article>
+            <article class="audit-card">
+              <h3>2. Plugin Infrastructure</h3><span class="status partial">功能可用</span>
+              <p class="purpose">存在意义：让算法作者独立定义 payload、生成编辑器元数据、打包、安装和版本化，而 Core 不感知私有物理字段。</p>
+              <dl><dt>已实现</dt><dd>interface_bind、ADL/显式 codec、builder、目录 .apkg、validator、installer、resolver、generation/version lock。</dd><dt>证据</dt><dd>CoreChain/Bellhop package-install-run；SDK 与 resolver 测试。</dd><dt>不足</dt><dd>validator 只做静态包检查；无签名/信任链、卸载/修复、市场治理；<code>sdk.cpp</code> 约 2588 行。</dd><dt>成熟度</dt><dd><span class="evidence grade-b">B</span> 适合受控开发，不适合公开不可信插件市场。</dd></dl>
+            </article>
+            <article class="audit-card">
+              <h3>3. Process Runtime / Data Plane</h3><span class="status partial">防御基础较强</span>
+              <p class="purpose">存在意义：用进程隔离代替脆弱 DLL ABI，并为小数据/大数据提供不同传输路径。</p>
+              <dl><dt>已实现</dt><dd>Command、Python worker、ProcessPool、协议 v1-v3、Stable ABI、SharedArtifactStore、PluginDataPlaneFacts。</dd><dt>证据</dt><dd>超时、坏 JSON、request id、输出超限、reset/health、digest 等负例。</dd><dt>不足</dt><dd>非 Windows shared memory 缺失；无 OS sandbox；服务插件与长期资源复用策略未定型。</dd><dt>成熟度</dt><dd><span class="evidence grade-b">B</span> 可信/半可信插件运行基础，不是恶意代码沙箱。</dd></dl>
+            </article>
+            <article class="audit-card">
+              <h3>4. Application Control</h3><span class="status partial">本地控制可用</span>
+              <p class="purpose">存在意义：给 CLI、FastAPI 和未来桌面 UI 一个稳定门面，禁止它们直接操作 Runtime 内部对象。</p>
+              <dl><dt>已实现</dt><dd>OpenOceanEngine、typed GraphPatch、AppHost scenario/interactive、session、run control、events、FastAPI/ops。</dd><dt>证据</dt><dd>AppHost/Engine/FastAPI E2E，active-run edit lock，BlueprintDocument 重建。</dd><dt>不足</dt><dd>AppHost 崩溃后 active run 只能 reconcile；无鉴权/TLS/WS/多用户；EngineService 约 765 行。</dd><dt>成熟度</dt><dd><span class="evidence grade-b">B</span> 单机本地开发控制面。</dd></dl>
+            </article>
+            <article class="audit-card">
+              <h3>5. Domain Plugin</h3><span class="status deferred">早期验证</span>
+              <p class="purpose">存在意义：承载 Bellhop、水声 SL/TL/NL/Receiver/Processing 等专业语义，避免污染通用 Core。</p>
+              <dl><dt>已实现</dt><dd>Bellhop OOB worker/.apkg 试通；部分 acoustics/signal 基础类型。</dd><dt>证据</dt><dd>Bellhop health、package/install/run/snapshot/report E2E。</dd><dt>不足</dt><dd>完整被动声纳链、capability descriptor、科学验证、领域 adapter、可视化节点均未收口。</dd><dt>成熟度</dt><dd><span class="evidence grade-c">C</span> 可证明框架能接算法，不证明水声产品完成。</dd></dl>
+            </article>
+            <article class="audit-card">
+              <h3>Studio / UI 产品层</h3><span class="status prototype">原型</span>
+              <p class="purpose">存在意义：把插件 schema 解释成字段 socket、控件和 sink，让用户以蓝图方式构建仿真。</p>
+              <dl><dt>已实现</dt><dd>React Flow、NodeLibrary、Plugin/Control/Sink 节点、Inspector、schema/YAML interpreter。</dd><dt>证据</dt><dd>TypeScript build、schema interpreter 测试、FastAPI-only UI contract E2E。</dd><dt>不足</dt><dd>仅 1 个 UI 专用测试文件；<code>App.tsx</code> 约 1054 行；无 Playwright、撤销重做、断点调试和大型图性能门。</dd><dt>成熟度</dt><dd><span class="evidence grade-c">C</span> 架构验证 UI，不是完整编辑器。</dd></dl>
+            </article>
+          </div>
+        </section>
+
+        <section id="components">
+          <h2>06. 组成部分审计台账</h2>
+          <p class="section-intro">这里按可独立维护的架构组成部分审计。状态“已验证”表示声明范围内闭环成立，不代表所有未来功能已经完成。</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>组成部分</th><th>存在意义</th><th>主要对象 / 目标</th><th>当前状态</th><th>不足与审计意见</th></tr></thead>
+              <tbody>
+                <tr><td>Build / Base / Diagnostics</td><td>保证统一构建、错误传播和防御式失败。</td><td>CMake presets、Status、Result、Diagnostic</td><td><span class="status verified">已验证</span></td><td>缺近期 ASAN/UBSAN 全量证据；Windows GCC 主路径较强，其他工具链证据较弱。</td></tr>
+                <tr><td>BlueprintDocument / Graph</td><td>保存作者态语义和并发修订事实。</td><td>Document、Graph、Node、Pin、Edge、FieldBinding</td><td><span class="status verified">已验证并提交</span></td><td>兼容 Graph API 需要明确弃用周期；大型文档增量存储尚未设计。</td></tr>
+                <tr><td>Type / Schema / Contract</td><td>防止任意 JSON 连接和运行时猜测。</td><td>PinType、PayloadSchema、AdapterManifest、MigrationRegistry</td><td><span class="status partial">核心可用</span></td><td>领域 capability/requirement 解释器尚未充分产品化；复杂物理语义依赖 adapter。</td></tr>
+                <tr><td>GraphCompiler / Plan Validator</td><td>在执行前给出结构化拒绝和冻结计划。</td><td>GraphCompiler、ExecutionPlan、validator</td><td><span class="status verified">已验证</span></td><td>需要更多跨版本 golden plan；大图编译性能预算缺失。</td></tr>
+                <tr><td>DAG Runtime / Scheduler</td><td>并发执行节点并保持状态矩阵一致。</td><td>DAGExecutor、Scheduler、Task、RunContext</td><td><span class="status verified">已验证</span></td><td><code>dag_executor.cpp</code> 约 2917 行；Optimizer 未实现；调度压力测试不足。</td></tr>
+                <tr><td>Control / Pause / Resume</td><td>支持 UE5-like 控制语义和长流程恢复。</td><td>ControlSpec、RunControl、PauseToken、ResumeCheckpoint</td><td><span class="status partial">协作式可用</span></td><td>只能在安全边界协作暂停；不能透明冻结任意外部进程内部状态。</td></tr>
+                <tr><td>Cache / Fingerprint</td><td>减少重复计算且避免语义缓存污染。</td><td>CacheStore、FingerprintBuilder、configuration_digest</td><td><span class="status verified">P0 已修并提交</span></td><td>跨平台 cache、GC、配额和并发清理尚需整机测试。</td></tr>
+                <tr><td>RunSnapshot / Report</td><td>作为审计和恢复唯一持久事实源。</td><td>RunSnapshot、ProvenanceWriter、Comparator、HtmlReportBuilder</td><td><span class="status verified">已验证</span></td><td>大规模 artifact 可达性和长期 schema migration 演练不足。</td></tr>
+                <tr><td>Builtin Nodes / Mapping</td><td>提供通用控件、sink 和低风险字段整理。</td><td>Builtin.Value.*, Builtin.Sink.*, rename/select/default/scale/offset</td><td><span class="status partial">按设计受限</span></td><td>unit_convert/slice/reshape/merge/split 被有意拒绝；数组元素级 socket 未实现。</td></tr>
+                <tr><td>SDK / Interface Bind</td><td>降低插件作者声明 schema、codec 和 UI 元数据的成本。</td><td>InterfaceBindBuilder、SdkPayloadBuilder、SdkAuthoringIndex</td><td><span class="status partial">开发可用</span></td><td>复杂 C++ 对象仍需显式绑定/ADL；Python 主要是 stub，不是完整 runtime SDK。</td></tr>
+                <tr><td>Builder / APKG</td><td>生成可审计、可安装、版本明确的插件交付物。</td><td>openocean_plugin_builder、ApkgPackage</td><td><span class="status partial">目录包可用</span></td><td>不是 zip/签名容器；缺 reproducible build、SBOM、license policy 和签名。</td></tr>
+                <tr><td>APKG Validator</td><td>在安装前检查包结构、ABI、schema 和样例事实。</td><td>openocean_apkg_validator</td><td><span class="status partial">静态检查</span></td><td>尚未内建临时安装、runtime resolve、self-test 和报告门；目标与实现仍有差距。</td></tr>
+                <tr><td>Installer / Registry / Reload</td><td>管理多版本安装和 generation 事实。</td><td>installer、registry.json、HotReloadManager</td><td><span class="status partial">安装可用</span></td><td>卸载、禁用、修复、回滚、签名信任和并发事务治理不足。</td></tr>
+                <tr><td>Command / Python Runtime</td><td>兼容现有 exe 与 Python 算法，保留 one-shot 安全兜底。</td><td>CommandRuntime、PythonWorker</td><td><span class="status partial">基础可用</span></td><td>与 Stable ABI/ProcessPool 的统一开发体验仍不完全；Python 包依赖隔离未系统化。</td></tr>
+                <tr><td>ProcessPool</td><td>降低高频进程启动成本，同时保持进程边界。</td><td>ProcessPoolManager、WorkerLease</td><td><span class="status verified">定向验证</span></td><td>没有整机长时 worker 泄漏/碎片/代际压力数据；进程池不是默认所有插件路径。</td></tr>
+                <tr><td>Stable ABI / Data Plane</td><td>消除 SDK 编译器 ABI 差异并审计 payload/artifact。</td><td>PayloadEnvelope、BinaryReader/Writer、PluginDataPlaneFacts</td><td><span class="status partial">v1 可用</span></td><td>类型集有限；跨语言生成器、schema 演进和大规模性能基准不足。</td></tr>
+                <tr><td>SharedArtifactStore</td><td>让跨进程大数据由框架限额、追踪和清理。</td><td>SharedArtifactStore、ArtifactDescriptor</td><td><span class="status partial">Windows 可用</span></td><td>POSIX 分配/映射明确未实现；异常恢复和系统重启后的孤儿清扫需烤机验证。</td></tr>
+                <tr><td>OpenOceanEngine / AppHost</td><td>给所有上层一个稳定控制门面。</td><td>OpenOceanEngine、AppControlCommandDescriptor、app_host</td><td><span class="status verified">本地可用</span></td><td>Engine 源文件约 2071 行；命令 catalog 尚未自动生成所有 adapter DTO。</td></tr>
+                <tr><td>FastAPI / Ops</td><td>为本地 UI 提供语言无关 REST 胶水和运维观察。</td><td>sessions、blueprint、runs、plugins、ops、reports</td><td><span class="status partial">本地可用</span></td><td>HTTP polling；无 auth/TLS/WS/多租户；active host 崩溃后需 reconcile。</td></tr>
+                <tr><td>Studio UI</td><td>把 schema、socket、control、sink 转成蓝图交互。</td><td>React Flow、schemaInterpreter、PluginNode</td><td><span class="status prototype">原型</span></td><td>仅 1 个 UI 专用测试文件；bundle 约 543 kB；缺完整编辑器工作流与视觉回归。</td></tr>
+                <tr><td>Acoustic Domain</td><td>实现最终水声业务价值，同时保持插件边界。</td><td>Bellhop OOB、acoustics/signal types、M20+N backlog</td><td><span class="status deferred">早期</span></td><td>缺完整物理契约集、领域 adapter、科学基准、数据集和端到端声纳方程工作流。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="milestones">
+          <h2>07. M00-M20 历史里程碑审计台账</h2>
+          <p class="section-intro">“Closed”只表示该里程碑重新定义后的框架职责已收口，不代表未来产品需求全部完成。</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>模块</th><th>存在意义</th><th>代码事实</th><th>审计状态</th><th>剩余不足</th></tr></thead>
+              <tbody>
+                <tr><td>M00</td><td>可重复构建与质量门</td><td>CMake presets、Werror、tests</td><td><span class="status verified">Closed</span></td><td>需刷新 ASAN/UBSAN/多编译器证据。</td></tr>
+                <tr><td>M01</td><td>通用数据和资源基础</td><td>Value/Unit/Tensor/Parameter/Memory</td><td><span class="status verified">Closed</span></td><td>部分 acoustics 类型属于域预留，不应冒充通用 payload。</td></tr>
+                <tr><td>M02</td><td>Schema 与插件身份</td><td>Schema、Manifest、YAML、version facts</td><td><span class="status verified">Closed</span></td><td>签名信任、SBOM 和治理策略不在原收口范围。</td></tr>
+                <tr><td>M03</td><td>蓝图图模型</td><td>Graph/Node/Pin/Edge/SubGraph/BlueprintDocument</td><td><span class="status verified">Closed+</span></td><td>BlueprintDocument v1 已在 <code>e5acf33</code> 固化；Graph 兼容入口待退场。</td></tr>
+                <tr><td>M04</td><td>类型化连接</td><td>PinType/TypeRegistry/relations</td><td><span class="status verified">Closed</span></td><td>领域 capability 解释仍需 M20+N。</td></tr>
+                <tr><td>M05</td><td>图到计划编译</td><td>GraphCompiler/ExecutionPlan</td><td><span class="status verified">Closed+</span></td><td>strict product catalog 已补；性能/golden 仍不足。</td></tr>
+                <tr><td>M06</td><td>DAG 执行核心</td><td>DAGExecutor/RunContext/Scheduler</td><td><span class="status verified">Closed</span></td><td>大规模压力与可视调试不足。</td></tr>
+                <tr><td>M07</td><td>最小节点联通</td><td>Builtin nodes/smoke</td><td><span class="status verified">Closed</span></td><td>不是领域算法节点全集。</td></tr>
+                <tr><td>M08</td><td>外部 exe 适配</td><td>CommandRuntime</td><td><span class="status partial">Closed in scope</span></td><td>统一 Stable ABI/池化体验仍可深化。</td></tr>
+                <tr><td>M09</td><td>Python 进程桥</td><td>PythonWorker/pipe contracts</td><td><span class="status partial">Closed in scope</span></td><td>完整 Python SDK/package/env 治理未完成。</td></tr>
+                <tr><td>M10</td><td>语义缓存</td><td>Fingerprint/CacheStore</td><td><span class="status verified">P0 fixed · e5acf33</span></td><td>烤机和 GC/配额不足。</td></tr>
+                <tr><td>M11</td><td>运行事实与复现</td><td>RunSnapshot/Provenance/Report</td><td><span class="status verified">Closed</span></td><td>长期兼容和 artifact 可达性演练不足。</td></tr>
+                <tr><td>M12</td><td>控制流</td><td>If/ForEach/While/SubWorkflow/Pause</td><td><span class="status partial">Mostly closed</span></td><td>Optimizer 明确未实现；UE5 级事件/断点不足。</td></tr>
+                <tr><td>M13</td><td>插件私有 payload 与 adapter</td><td>PayloadSchema/FieldBinding/Adapter</td><td><span class="status partial">Boundary closed</span></td><td>领域 descriptor/adapter 生态尚未建立。</td></tr>
+                <tr><td>M14</td><td>域插件边界</td><td>Core 不硬编码 Bellhop</td><td><span class="status deferred">Boundary decision</span></td><td>真正领域实现转入 M20+N。</td></tr>
+                <tr><td>M15</td><td>编辑器/SDK 元数据</td><td>EditorExporter/SDK spec</td><td><span class="status verified">Closed</span></td><td>Studio 使用体验和复杂字段编辑仍不足。</td></tr>
+                <tr><td>M16</td><td>低风险声明式 mapping</td><td>rename/select/default/scale/offset</td><td><span class="status partial">Closed by design</span></td><td>高风险转换必须由 adapter；数组元素级未做。</td></tr>
+                <tr><td>M17</td><td>唯一产品 API</td><td>Runner compile/run/resume</td><td><span class="status verified">Closed</span></td><td>需持续防止工具入口旁路。</td></tr>
+                <tr><td>M18</td><td>CLI 和离线报告</td><td>validate/run/report/HtmlReport</td><td><span class="status verified">Closed</span></td><td>不是完整运维 CLI；报告规模性能待测。</td></tr>
+                <tr><td>M19</td><td>版本治理与安全 reload</td><td>VersionLock/Migration/Generation</td><td><span class="status partial">Closed in scope</span></td><td>不做危险 DLL unload；真实生态迁移演练不足。</td></tr>
+                <tr><td>M20</td><td>框架 E2E 回归门</td><td>M20 E2E/CoreChain/Bellhop gates</td><td><span class="status verified">Closed</span></td><td>整机故障注入与长时 soak 是下一门禁。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="objects">
+          <h2>08. 核心对象关系与责任边界</h2>
+          <p class="section-intro">这些对象不能互相替代。UI 不拥有 Runtime 状态，日志不拥有审计事实，ProcessPool 不拥有工作流语义。</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>对象</th><th>拥有的事实</th><th>依赖</th><th>不得承担</th></tr></thead>
+              <tbody>
+                <tr><td><code>BlueprintDocument</code></td><td>作者态 graph、node payload、parameters、revision、content digest</td><td>Graph、canonical fingerprint</td><td>不得持有大数组和运行时临时状态。</td></tr>
+                <tr><td><code>GraphCompiler</code></td><td>静态诊断、连接解析、plan 生成</td><td>TypeRegistry、PayloadSchema、Adapter catalog</td><td>不得启动 worker 或偷偷修正物理语义。</td></tr>
+                <tr><td><code>ExecutionPlan</code></td><td>冻结执行拓扑、版本、mapping、configuration digest</td><td>BlueprintDocument 编译结果</td><td>不得复制作者态大 payload。</td></tr>
+                <tr><td><code>Runner</code></td><td>产品 compile/run/resume 事务结果</td><td>Compiler、DAG Runtime、Snapshot</td><td>不得被 CLI/UI 绕过。</td></tr>
+                <tr><td><code>RunContext</code></td><td>单次运行 payload、event、diagnostic、cache、control 状态</td><td>ExecutionPlan、executors</td><td>不得成为跨重启持久事实源。</td></tr>
+                <tr><td><code>ProcessPoolManager</code></td><td>worker lease、reuse、health、pool stats</td><td>ProcessWorkerSpec/Key</td><td>不得决定图连接、版本迁移或报告。</td></tr>
+                <tr><td><code>SharedArtifactStore</code></td><td>共享内存预算、descriptor、lease、commit/cleanup</td><td>OS mapping API</td><td>不得解释 Bellhop/TL 等物理语义。</td></tr>
+                <tr><td><code>PayloadEnvelope</code></td><td>Stable ABI、schema/hash/digest、transport</td><td>Binary codec、ArtifactDescriptor</td><td>不得成为万能领域对象。</td></tr>
+                <tr><td><code>RunSnapshot</code></td><td>运行完成后的持久审计事实</td><td>Runner/RunContext/cache/version facts</td><td>不得读取临时日志补事实。</td></tr>
+                <tr><td><code>OpenOceanEngine</code></td><td>session、document、plugin resolution、run control</td><td>Runner、plugin store、report</td><td>不得让 UI 直接持有底层池和 executor。</td></tr>
+                <tr><td><code>FastAPI Service</code></td><td>HTTP DTO、file-backed session/run 摘要、本地 ops</td><td>Interactive AppHost</td><td>不得重新实现 Compiler/GraphPatch/Runtime。</td></tr>
+                <tr><td><code>Studio UI</code></td><td>可视布局、编辑意图、用户交互</td><td>FastAPI contract、plugin editor schema</td><td>不得私自拼运行 payload 或认定运行成功。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="capabilities">
+          <h2>09. 当前可执行能力与明确边界</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>用户/开发者动作</th><th>当前支持</th><th>实现路径</th><th>边界</th></tr></thead>
+              <tbody>
+                <tr><td>定义 C++ 插件 payload 与节点</td><td>是</td><td>SDK/interface_bind、显式字段/ADL codec</td><td>复杂类型仍需开发者声明，非自动反射万能化。</td></tr>
+                <tr><td>生成并检查 .apkg</td><td>是</td><td>plugin_builder + apkg_validator</td><td>目录包；validator 以静态检查为主。</td></tr>
+                <tr><td>安装多版本插件</td><td>是</td><td>installer + registry + generation</td><td>缺完整卸载、禁用、修复和签名信任。</td></tr>
+                <tr><td>从插件 schema 生成字段 socket</td><td>是</td><td>Editor metadata → FastAPI templates → Studio</td><td>数组整体 socket；复杂嵌套体验仍有限。</td></tr>
+                <tr><td>固定值或上游连线驱动字段</td><td>是</td><td>Builtin.Value.* + edge.field_bindings</td><td>高风险转换交给 adapter。</td></tr>
+                <tr><td>严格 validate 后运行图</td><td>是</td><td>OpenOceanEngine → Runner → strict compiler</td><td>graph/runtime param source 尚明确拒绝。</td></tr>
+                <tr><td>运行进程插件并传输大数据</td><td>是，Windows 主路径</td><td>Protocol worker + Stable ABI + SharedArtifact</td><td>POSIX shared memory 未实现；无恶意代码 sandbox。</td></tr>
+                <tr><td>缓存相同语义节点</td><td>是</td><td>configuration/blueprint/version/upstream digest</td><td>P0 修复已提交；清理与长期压力待测。</td></tr>
+                <tr><td>暂停、取消、恢复</td><td>部分</td><td>RunControl + cooperative boundary + snapshot resume</td><td>不保证强制冻结插件内部私有内存。</td></tr>
+                <tr><td>查询实时状态和事件</td><td>是，本地轮询</td><td>FastAPI → interactive AppHost → Engine events</td><td>事件不是审计事实；无 WebSocket。</td></tr>
+                <tr><td>生成离线 HTML 报告</td><td>是</td><td>RunSnapshot → HtmlReportBuilder</td><td>不展开大型二进制 payload。</td></tr>
+                <tr><td>完整水声声纳方程工作流</td><td>否</td><td>M20+N domain plugins</td><td>当前只有基础类型和 Bellhop 链路样例。</td></tr>
+                <tr><td>远程多用户生产服务</td><td>否</td><td>未来 service/security slice</td><td>当前 FastAPI 是 127.0.0.1 本地胶水。</td></tr>
+                <tr><td>公开插件市场</td><td>否</td><td>未来 trust/store governance</td><td>无签名、审核、权限和供应链治理。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="risks">
+          <h2>10. 风险登记册</h2>
+          <p class="section-intro">默认显示全部风险。筛选只影响本表，不改变审计结论。</p>
+          <div class="risk-controls" role="group" aria-label="风险筛选">
+            <button type="button" class="active" data-filter="all">全部</button>
+            <button type="button" data-filter="p1">P1</button>
+            <button type="button" data-filter="p2">P2</button>
+            <button type="button" data-filter="p3">P3</button>
+          </div>
+          <div class="table-wrap">
+            <table id="risk-table">
+              <thead><tr><th>级别</th><th>风险</th><th>事实依据</th><th>影响</th><th>建议动作</th></tr></thead>
+              <tbody>
+                <tr data-risk="p1"><td><span class="risk p1">P1</span></td><td>缺整机故障注入与 soak</td><td>当前有 E2E，但没有长时、多轮、资源泄漏、worker crash 风暴报告。</td><td>无法证明长期稳定性和清理正确性。</td><td>建立 1h/8h 分层 soak、故障矩阵、资源趋势和 artifact/cache 检查器。</td></tr>
+                <tr data-risk="p1"><td><span class="risk p1">P1</span></td><td>进程隔离被误认为沙箱</td><td>未发现 restricted token、Job Object 权限、签名或 capability sandbox。</td><td>恶意插件仍可访问用户权限范围内资源。</td><td>明确威胁模型；增加签名、权限声明、OS 资源/网络策略和可信等级。</td></tr>
+                <tr data-risk="p1"><td><span class="risk p1">P1</span></td><td>水声业务闭环尚未成立</td><td>M20+N backlog 明确 SL/TL/NL/Receiver/Synthesis/Processing 延后。</td><td>框架可用不等于最终科研/工程产品可用。</td><td>以 Bellhop 为首个 provider，建立 capability descriptor + 一个真实下游算法纵切。</td></tr>
+                <tr data-risk="p2"><td><span class="risk p2">P2</span></td><td>APKG validator 目标未完全实现</td><td>当前 executable 只做 inspect/结构/ABI/schema/sample 静态检查。</td><td>“包合法”不能证明“安装后可运行”。</td><td>新增临时 store install/resolve/self-test/report 模式。</td></tr>
+                <tr data-risk="p2"><td><span class="risk p2">P2</span></td><td>跨平台共享内存缺口</td><td>SharedArtifactStore 对非 Windows 明确返回 not implemented。</td><td>Linux/CI/服务器数据面不能等价运行。</td><td>实现 shm_open/mmap 或明确 Windows-only 产品约束。</td></tr>
+                <tr data-risk="p2"><td><span class="risk p2">P2</span></td><td>UI 自动化证据过薄</td><td>UI 只有 1 个专用测试文件；无 Playwright/视觉回归。</td><td>socket、布局和交互易回归而 API 测试无法发现。</td><td>补 React component tests + Playwright 蓝图纵切 + 移动/桌面截图门。</td></tr>
+                <tr data-risk="p2"><td><span class="risk p2">P2</span></td><td>核心实现文件过大</td><td>DAGExecutor 约 2917 行、SDK 2588、Engine 2071、App.tsx 1054。</td><td>审计困难、变更冲突和隐式耦合上升。</td><td>按已存在公共边界做内部模块拆分，不改外部契约。</td></tr>
+                <tr data-risk="p2"><td><span class="risk p2">P2</span></td><td>覆盖率证据陈旧</td><td>coverage HTML 日期 2026-07-03：lines 88.0%、functions 91.9%；之后有大量改动。</td><td>不能据此宣称当前覆盖率。</td><td>提交后重新生成 LCOV，并单列 Core、Plugin、Process、App 模块覆盖。</td></tr>
+                <tr data-risk="p2"><td><span class="risk p2">P2</span></td><td>FastAPI 仅本地单用户</td><td>文档启动绑定 127.0.0.1；无 auth/TLS/WS。</td><td>不能安全暴露到局域网/公网，也不支持多人协作。</td><td>在 UI 稳定前暂不扩网；未来单独设计 service security boundary。</td></tr>
+                <tr data-risk="p2"><td><span class="risk p2">P2</span></td><td>协作式暂停语义有限</td><td>暂停在节点/控制边界生效，不能保存任意 worker 私有内存。</td><td>长单节点算法暂停延迟大，恢复依赖重算/cache/artifact。</td><td>SDK 增加可选 checkpoint capability；UI 明示 pausing 与 paused 差异。</td></tr>
+                <tr data-risk="p2"><td><span class="risk p2">P2</span></td><td>文档基线部分陈旧</td><td>CODE_FACT_BASELINE 仍以 Graph JSON 作为链路开头，未全面升级 BlueprintDocument。</td><td>后续 agent 可能复活兼容路径。</td><td>提交当前切片时同步重写 current facts，不改历史归档。</td></tr>
+                <tr data-risk="p3"><td><span class="risk p3">P3</span></td><td>Studio bundle 较大</td><td>Vite 主 chunk 约 542.92 kB minified。</td><td>本地首屏和开发体验可优化。</td><td>路由/报告/编辑器模块动态加载，配置 manualChunks。</td></tr>
+                <tr data-risk="p3"><td><span class="risk p3">P3</span></td><td>目录 .apkg 不是最终分发容器</td><td>v1 package 是目录，便于审计。</td><td>分发、签名和原子安装体验有限。</td><td>先稳定 package root 语义，再替换成 zip 容器，不改内部清单。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="priorities">
+          <h2>11. 下一阶段收口优先级</h2>
+          <p class="section-intro">优先级遵循“不偏离主线”：先保护已经成立的闭环，再证明长期稳定，最后进入领域纵切和 Studio 深化。</p>
+          <div class="audit-grid">
+            <article class="audit-card"><h3>阶段 0 · 基线已固化</h3><span class="status verified">完成</span><p class="purpose">2026-07-11 BlueprintDocument 与缓存修复已形成可追溯提交 <code>e5acf33</code>。</p><dl><dt>验收</dt><dd>CTest 73/73、Pytest 20/20、UI build 通过。</dd><dt>范围</dt><dd>无关 <code>.gitignore</code>/<code>AGENTS.md</code> 现场未纳入功能提交。</dd></dl></article>
+            <article class="audit-card"><h3>阶段 1 · 整机通线与烤机</h3><span class="risk p1">P1</span><p class="purpose">证明连线真的传数据，故障后能清理，长时运行不泄漏。</p><dl><dt>场景</dt><dd>SDK → APKG → install → controls → plugin → sink → cache → snapshot/report。</dd><dt>注入</dt><dd>worker crash、timeout、bad digest、host restart、cache corruption、disk full。</dd></dl></article>
+            <article class="audit-card"><h3>阶段 2 · 插件认证门</h3><span class="risk p2">P2</span><p class="purpose">把 validator 从静态检查升级为可复用整包认证。</p><dl><dt>产物</dt><dd>JSON + HTML：inspect/install/resolve/self-test/cache/snapshot/report。</dd><dt>边界</dt><dd>仍不把 validator 当安全沙箱或科学正确性证明。</dd></dl></article>
+            <article class="audit-card"><h3>阶段 3 · 首个真实领域纵切</h3><span class="risk p1">P1</span><p class="purpose">用 Bellhop 输出接一个真实下游消费节点，验证框架支持物理数据而非只跑 smoke。</p><dl><dt>建议</dt><dd>Bellhop PropagationProduct descriptor → 通用 artifact inspector/plot adapter → 保存/report。</dd><dt>禁止</dt><dd>不要先统一全部水声字段；按 capability 和 adapter 逐个拍定。</dd></dl></article>
+            <article class="audit-card"><h3>阶段 4 · Studio 工程化</h3><span class="risk p2">P2</span><p class="purpose">让 UI 从演示原型变成可重复使用的蓝图编辑器。</p><dl><dt>补齐</dt><dd>项目保存、undo/redo、复制粘贴、连接诊断、运行高亮、Playwright。</dd><dt>前提</dt><dd>后端 socket/document contract 稳定后再扩 UI。</dd></dl></article>
+            <article class="audit-card"><h3>阶段 5 · 生产安全与跨平台</h3><span class="risk p2">P2</span><p class="purpose">在确需远程或公开插件生态时增加安全和平台治理。</p><dl><dt>内容</dt><dd>签名、信任、权限、Job Object/容器策略、POSIX shared memory、auth/TLS。</dd><dt>时机</dt><dd>不应先于整机 soak 和首个领域纵切。</dd></dl></article>
+          </div>
+        </section>
+
+        <section id="evidence">
+          <h2>12. 证据附录</h2>
+          <h3>最近验证事实</h3>
+          <ul class="fact-list">
+            <li><code>cmake --build --preset gcc-debug</code>：通过。</li>
+            <li><code>ctest --preset gcc-debug --output-on-failure</code>：73/73 通过。</li>
+            <li><code>python -m pytest py/tests -q</code>：20/20 通过。</li>
+            <li><code>npm --prefix ui run test:schema</code>：通过。</li>
+            <li><code>npm --prefix ui run build</code>：通过，存在 500 kB chunk 警告。</li>
+            <li>CoreChain <code>.apkg</code> 整机报告：<code>build/test_reports/core_chain_full_e2e_report.html</code>，2026-07-11。</li>
+            <li>功能实现提交：<code>e5acf33 PostM20 fix: enforce blueprint cache consistency</code>。</li>
+            <li>最近 LCOV 报告：2026-07-03，lines 17408/19781（88.0%），functions 2122/2308（91.9%）；之后代码已变化。</li>
+          </ul>
+          <h3>关键代码事实源</h3>
+          <ul class="source-list">
+<li><a href="../../OpenOcean-Framework-Core/AGENTS.md"><code>OpenOcean-Framework-Core/AGENTS.md</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/blueprint/document.hpp"><code>blueprint/document.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/compiler/graph_compiler.hpp"><code>compiler/graph_compiler.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/compiler/execution_plan.hpp"><code>compiler/execution_plan.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/api/runner.hpp"><code>api/runner.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/runtime/dag_executor.hpp"><code>runtime/dag_executor.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/runtime/run_context.hpp"><code>runtime/run_context.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/cache/fingerprint.hpp"><code>cache/fingerprint.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/provenance/run_snapshot.hpp"><code>provenance/run_snapshot.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/plugin/sdk.hpp"><code>plugin/sdk.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/tools/openocean_apkg_validator/main.cpp"><code>openocean_apkg_validator/main.cpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/process/process_pool.hpp"><code>process/process_pool.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/process/protocol_worker_runtime.hpp"><code>process/protocol_worker_runtime.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/wire/stable_abi.hpp"><code>wire/stable_abi.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/artifact/shared_artifact_store.hpp"><code>artifact/shared_artifact_store.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Core/cpp/include/openocean/app/openocean_engine.hpp"><code>app/openocean_engine.hpp</code></a></li>
+<li><a href="../../OpenOcean-Framework-Service/openocean_service/services/engine_service.py"><code>engine_service.py</code></a></li>
+<li><a href="../../OpenOcean-Framework-Studio/src/blueprint/schemaInterpreter.ts"><code>schemaInterpreter.ts</code></a></li>
+<li><a href="../../OpenOcean-Framework-Studio/src/App.tsx"><code>src/App.tsx</code></a></li>
+<li><a href="../../OpenOcean-Framework-Service/tests/test_core_chain_full_e2e_report.py"><code>test_core_chain_full_e2e_report.py</code></a></li>
+          </ul>
+          <h3>当前文档事实源</h3>
+          <ul class="source-list">
+            <li><a href="../当前/FRAMEWORK_CANONICAL_DESIGN.md"><code>FRAMEWORK_CANONICAL_DESIGN.md</code></a></li>
+            <li><a href="../当前/CURRENT_M00_M20_ROADMAP.md"><code>CURRENT_M00_M20_ROADMAP.md</code></a></li>
+            <li><a href="../当前/ACCEPTANCE_STANDARDS.md"><code>ACCEPTANCE_STANDARDS.md</code></a></li>
+            <li><a href="../当前/SDK_AND_PLUGIN_INFRASTRUCTURE.md"><code>SDK_AND_PLUGIN_INFRASTRUCTURE.md</code></a></li>
+            <li><a href="../当前/PROCESS_PLUGIN_RUNTIME.md"><code>PROCESS_PLUGIN_RUNTIME.md</code></a></li>
+            <li><a href="../当前/M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md"><code>M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md</code></a></li>
+            <li><a href="../当前/后M20开发日志/2026-07-11_Blueprint_Document_Cache_Consistency_Gate_v1.md"><code>Blueprint Document Cache Gate</code></a></li>
+          </ul>
+          <div class="callout warn">
+            <strong>可复核性声明</strong>
+            BlueprintDocument 与缓存一致性能力已固化在 <code>e5acf33</code>。复核者可直接 checkout 该提交审计功能代码；仓库中保留的其他无关工作区改动不属于本报告功能基线。报告不把旧历史计划中的未来功能计为已完成。
+          </div>
+          <p class="footnote">生成日期：2026-07-12 · 时区：Asia/Shanghai · 报告为单文件离线 HTML，不加载远程脚本、字体或资源。</p>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const buttons = document.querySelectorAll('[data-filter]');
+      const rows = document.querySelectorAll('#risk-table tbody tr');
+      buttons.forEach((button) => {
+        button.addEventListener('click', () => {
+          buttons.forEach((item) => item.classList.remove('active'));
+          button.classList.add('active');
+          const filter = button.getAttribute('data-filter');
+          rows.forEach((row) => {
+            const visible = filter === 'all' || row.getAttribute('data-risk') === filter;
+            row.classList.toggle('hidden-row', !visible);
+          });
+        });
+      });
+    }());
+  </script>
+</body>
+</html>

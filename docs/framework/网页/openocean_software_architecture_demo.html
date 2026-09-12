@@ -1,0 +1,1259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenOcean Framework Architecture Compendium</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172033;
+      --muted: #667085;
+      --quiet: #8a94a6;
+      --bg: #f4f6f8;
+      --paper: #ffffff;
+      --line: #d9e0ea;
+      --line-strong: #bac6d6;
+      --teal: #087f7a;
+      --blue: #2563a9;
+      --red: #b42318;
+      --amber: #a15c07;
+      --green: #247a46;
+      --nav: #1e293b;
+      --nav-soft: #334155;
+      --code: #eef2f7;
+      --shadow: 0 10px 28px rgba(23, 32, 51, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--bg);
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      line-height: 1.62;
+    }
+    a { color: var(--blue); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    code {
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: var(--code);
+      color: #0f172a;
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 0.94em;
+    }
+    pre {
+      margin: 12px 0 0;
+      padding: 14px;
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    pre code { padding: 0; background: transparent; color: inherit; }
+    h1, h2, h3, h4 { line-height: 1.22; }
+    h1 { margin: 0; font-size: clamp(34px, 4.3vw, 58px); letter-spacing: 0; }
+    h2 { margin: 0 0 16px; font-size: clamp(24px, 2.5vw, 34px); }
+    h3 { margin: 0 0 10px; font-size: 18px; }
+    h4 { margin: 0 0 6px; font-size: 15px; }
+    p { margin: 0 0 10px; }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li { margin: 5px 0; }
+
+    .hero {
+      min-height: 86vh;
+      display: grid;
+      align-items: end;
+      color: #fff;
+      background:
+        linear-gradient(135deg, rgba(13, 34, 57, 0.94), rgba(10, 77, 84, 0.88)),
+        linear-gradient(90deg, #102033, #164e63);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+    }
+    .hero-inner {
+      width: min(1180px, calc(100% - 40px));
+      margin: 0 auto;
+      padding: 56px 0 38px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 18px;
+      padding: 6px 10px;
+      border: 1px solid rgba(255, 255, 255, 0.26);
+      border-radius: 999px;
+      color: rgba(255, 255, 255, 0.88);
+      font-size: 13px;
+      font-weight: 650;
+      letter-spacing: 0;
+    }
+    .hero p.lead {
+      max-width: 940px;
+      margin-top: 18px;
+      color: rgba(255, 255, 255, 0.88);
+      font-size: clamp(17px, 1.7vw, 22px);
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 34px;
+    }
+    .hero-tile {
+      min-height: 108px;
+      padding: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .hero-tile strong { display: block; margin-bottom: 6px; font-size: 16px; }
+    .hero-tile span { color: rgba(255, 255, 255, 0.78); font-size: 13px; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      gap: 28px;
+      width: min(1260px, calc(100% - 40px));
+      margin: 0 auto;
+      padding: 28px 0 70px;
+    }
+    .toc {
+      position: sticky;
+      top: 16px;
+      align-self: start;
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--paper);
+      box-shadow: var(--shadow);
+    }
+    .toc strong { display: block; margin-bottom: 10px; }
+    .toc a {
+      display: block;
+      padding: 7px 8px;
+      border-radius: 6px;
+      color: var(--nav-soft);
+      text-decoration: none;
+      font-size: 14px;
+    }
+    .toc a:hover { background: #edf3f8; color: var(--nav); }
+    .content { min-width: 0; }
+    .section {
+      margin-bottom: 28px;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--paper);
+      box-shadow: 0 1px 2px rgba(23, 32, 51, 0.04);
+    }
+    .section > .section-note {
+      max-width: 980px;
+      color: var(--muted);
+      font-size: 15px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .wide-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.75fr);
+      gap: 14px;
+      margin-top: 14px;
+      align-items: start;
+    }
+    .tile {
+      min-height: 120px;
+      padding: 15px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfcfe;
+    }
+    .tile p:last-child { margin-bottom: 0; }
+    .tile.compact { min-height: auto; }
+    .muted { color: var(--muted); }
+    .small { font-size: 13px; color: var(--muted); }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #e7f7f4;
+      color: var(--teal);
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .badge.blue { background: #eaf2ff; color: var(--blue); }
+    .badge.green { background: #eaf7ef; color: var(--green); }
+    .badge.amber { background: #fff4df; color: var(--amber); }
+    .badge.red { background: #fff1f0; color: var(--red); }
+    .badge.gray { background: #eef2f6; color: var(--nav-soft); }
+
+    .callout {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-left: 4px solid var(--teal);
+      border-radius: 8px;
+      background: #eefaf8;
+    }
+    .callout.amber { border-left-color: var(--amber); background: #fff8eb; }
+    .callout.red { border-left-color: var(--red); background: #fff5f5; }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
+    .flow-step {
+      position: relative;
+      min-height: 116px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfcfe;
+    }
+    .flow-step::after {
+      content: "->";
+      position: absolute;
+      top: 44px;
+      right: -18px;
+      color: var(--quiet);
+      font-weight: 800;
+    }
+    .flow-step:nth-child(4n)::after,
+    .flow-step:last-child::after { content: ""; }
+    .flow-step strong { display: block; margin: 7px 0 5px; }
+    .flow-step span { color: var(--muted); font-size: 13px; }
+
+    .layers {
+      display: grid;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .layer {
+      display: grid;
+      grid-template-columns: 210px minmax(0, 1fr);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #fbfcfe;
+    }
+    .layer-name {
+      padding: 12px;
+      background: #eef3f7;
+      border-right: 1px solid var(--line);
+      font-weight: 700;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      min-height: 30px;
+      padding: 4px 9px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #fff;
+      color: var(--nav-soft);
+      font-size: 13px;
+    }
+
+    table {
+      width: 100%;
+      margin-top: 14px;
+      border-collapse: collapse;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      overflow: hidden;
+    }
+    th, td {
+      padding: 10px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+      font-size: 14px;
+    }
+    th {
+      background: #edf3f8;
+      color: #243044;
+      font-size: 13px;
+      text-transform: none;
+    }
+    tr:last-child td { border-bottom: none; }
+    tbody tr:nth-child(even) td { background: #fbfcfe; }
+
+    .timeline {
+      position: relative;
+      display: grid;
+      gap: 12px;
+      margin-top: 14px;
+      padding-left: 20px;
+    }
+    .timeline::before {
+      content: "";
+      position: absolute;
+      left: 6px;
+      top: 6px;
+      bottom: 6px;
+      width: 2px;
+      background: var(--line-strong);
+    }
+    .event {
+      position: relative;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fbfcfe;
+    }
+    .event::before {
+      content: "";
+      position: absolute;
+      left: -20px;
+      top: 18px;
+      width: 10px;
+      height: 10px;
+      border: 2px solid var(--teal);
+      border-radius: 999px;
+      background: #fff;
+    }
+    .event strong { display: block; margin-bottom: 4px; }
+
+    .swimlane {
+      margin-top: 14px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .swim-row {
+      display: grid;
+      grid-template-columns: 180px minmax(0, 1fr);
+      border-bottom: 1px solid var(--line);
+      background: #fff;
+    }
+    .swim-row:last-child { border-bottom: none; }
+    .swim-head {
+      padding: 12px;
+      border-right: 1px solid var(--line);
+      background: #eef3f7;
+      font-weight: 700;
+    }
+    .swim-body {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px;
+    }
+
+    .source-list {
+      columns: 2;
+      column-gap: 28px;
+      margin-top: 12px;
+    }
+    .source-list li { break-inside: avoid; }
+
+    footer {
+      width: min(1260px, calc(100% - 40px));
+      margin: 0 auto 44px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    @media (max-width: 980px) {
+      .hero { min-height: auto; }
+      .hero-grid, .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .flow-step::after { display: none; }
+      .layout { grid-template-columns: 1fr; }
+      .toc { position: static; }
+      .wide-grid { grid-template-columns: 1fr; }
+      .source-list { columns: 1; }
+    }
+    @media (max-width: 680px) {
+      .hero-inner, .layout, footer { width: min(100% - 28px, 1260px); }
+      .hero-grid, .flow { grid-template-columns: 1fr; }
+      .section { padding: 18px; }
+      .layer, .swim-row { grid-template-columns: 1fr; }
+      .layer-name, .swim-head { border-right: none; border-bottom: 1px solid var(--line); }
+      th, td { font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="eyebrow">OpenOcean Framework · 架构总编版 · 2026-06-27</div>
+      <h1>从水声仿真工作流，演化为通用蓝图式仿真框架</h1>
+      <p class="lead">
+        本页不是单页展示卡片，而是把历史设计文档、产品架构评审、M00-M20 开发事实、SDK 与进程插件基础设施统一成一份当前口径。
+        结论很明确：OpenOcean 的 Core 负责蓝图、契约、编译、运行、缓存、快照、版本治理与插件接入；水声 SL/TL/NL/Receiver/Signal Processing 进入 M20+N 域插件阶段。
+      </p>
+      <div class="hero-grid">
+        <div class="hero-tile">
+          <strong>用户心智</strong>
+          <span>UE5 Blueprint-like：数据流、控制流、事件、子图、插件节点，而不是只能串联 DAG 的窄图。</span>
+        </div>
+        <div class="hero-tile">
+          <strong>执行心智</strong>
+          <span>可执行片段编译成 ExecutionPlan，由 Runner 驱动 DAG Runtime、Cache 与 RunSnapshot。</span>
+        </div>
+        <div class="hero-tile">
+          <strong>插件心智</strong>
+          <span>payload 由插件定义，Core 只审计 schema、版本、adapter、cache identity 与安全边界。</span>
+        </div>
+        <div class="hero-tile">
+          <strong>审计心智</strong>
+          <span>报告事实源只来自 RunSnapshot，历史文档是证据，不再覆盖当前代码事实。</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="toc" aria-label="页面目录">
+      <strong>目录</strong>
+      <a href="#position">1. 当前定位</a>
+      <a href="#history">2. 历史演化线</a>
+      <a href="#principles">3. 设计思想</a>
+      <a href="#flow">4. 端到端流程</a>
+      <a href="#layers">5. 软件分层</a>
+      <a href="#milestones">6. M00-M20 总账</a>
+      <a href="#contracts">7. 关键数据契约</a>
+      <a href="#sdk">8. SDK 与插件</a>
+      <a href="#process">9. 进程运行时</a>
+      <a href="#acoustic">10. M20+N 水声域</a>
+      <a href="#acceptance">11. 验收门禁</a>
+      <a href="#sources">12. 来源索引</a>
+    </nav>
+
+    <main class="content">
+      <section id="position" class="section">
+        <h2>1. 当前定位</h2>
+        <p class="section-note">
+          当前实现不是 Bellhop 外壳，也不是 React Flow UI 原型，更不是一套强行统一所有水声物理字段的数据结构。
+          它是一套 C++ First 的通用蓝图式仿真框架，用插件、payload schema、adapter 和版本治理去承载不同领域算法。
+        </p>
+        <div class="flow">
+          <div class="flow-step">
+            <span class="badge">Authoring</span>
+            <strong>Blueprint Graph</strong>
+            <span>用户可保存、可编辑、可审计的图：Node、Pin、Edge、SubGraph、FieldBinding。</span>
+          </div>
+          <div class="flow-step">
+            <span class="badge">Compile</span>
+            <strong>GraphCompiler</strong>
+            <span>做类型、schema、adapter、mapping、版本、迁移、能力检查。</span>
+          </div>
+          <div class="flow-step">
+            <span class="badge">Plan</span>
+            <strong>ExecutionPlan</strong>
+            <span>Runtime 唯一直接执行对象，封装 PlanNode、PlanEdge 和拓扑顺序。</span>
+          </div>
+          <div class="flow-step">
+            <span class="badge">API</span>
+            <strong>Runner</strong>
+            <span>CLI/UI/SDK 的产品级入口，禁止形成第二条执行路径。</span>
+          </div>
+          <div class="flow-step">
+            <span class="badge">Runtime</span>
+            <strong>DAG Runtime</strong>
+            <span>调度节点、物化输入、调用 executor、记录诊断与事件。</span>
+          </div>
+          <div class="flow-step">
+            <span class="badge">Cache</span>
+            <strong>Semantic Cache</strong>
+            <span>cache key 纳入 payload、schema、adapter、mapping、version、generation。</span>
+          </div>
+          <div class="flow-step">
+            <span class="badge">Audit</span>
+            <strong>RunSnapshot</strong>
+            <span>运行事实源：状态、诊断、cache、版本、payload 摘要、进程事实。</span>
+          </div>
+          <div class="flow-step">
+            <span class="badge">Product</span>
+            <strong>CLI / HTML Report</strong>
+            <span>validate、run、report 闭环；HTML 只读 snapshot，不拼临时日志。</span>
+          </div>
+        </div>
+        <div class="callout">
+          <strong>当前一句话：</strong>
+          OpenOcean Core 提供“可编译、可运行、可缓存、可复现、可安装插件”的蓝图式仿真基础设施；
+          水声业务通过后续域插件和 adapter 接入，而不是倒逼 Core 定义统一物理 payload。
+        </div>
+      </section>
+
+      <section id="history" class="section">
+        <h2>2. 历史演化线</h2>
+        <p class="section-note">
+          历史文档的价值在于解释为什么现在要这样设计。当前口径不是推翻旧文档，而是把开发中的判断、收口和边界重写为事实源。
+        </p>
+        <div class="timeline">
+          <div class="event">
+            <strong>原始目标：海洋声学工作流平台</strong>
+            <p>早期网页与需求文档提出：OpenOcean 不应只是声场模型集合，而应成为可组合、可扩展、可复现、可审计的海洋声学仿真工作流平台。</p>
+          </div>
+          <div class="event">
+            <strong>产品判断：用户层 Blueprint，执行层 DAG</strong>
+            <p>历史 ADR 明确：用户不应直接面对窄 DAG；用户层需要 Blueprint Graph，包含数据流、控制流、事件、子图和插件节点。执行层可以把可执行片段编译成 DAG Task Graph。</p>
+          </div>
+          <div class="event">
+            <strong>架构判断：C++ First 与稳定边界</strong>
+            <p>C++ 负责运行时、缓存、调度、资源管理、版本治理与 ABI 敏感区域；Python、命令行、第三方程序以进程边界接入，避免主进程依赖冲突和崩溃传播。</p>
+          </div>
+          <div class="event">
+            <strong>数据契约转向：Core 标准 + 插件扩展</strong>
+            <p>水声模型参数分歧很大，不能用一个巨型结构统一所有物理字段。当前策略是插件定义 payload schema，Core 审计可序列化、版本、adapter、mapping 和 provenance。</p>
+          </div>
+          <div class="event">
+            <strong>M00-M20 实施：框架闭环先完成</strong>
+            <p>从脚手架、schema、graph、pin、compiler、runtime 到 cache、snapshot、control flow、adapter、mapping、Runner、CLI、version governance、E2E gate，先把通用框架闭环做实。</p>
+          </div>
+          <div class="event">
+            <strong>后开发：SDK、ProcessPool 与 M20+N 域插件</strong>
+            <p>SDK Toolchain 和 ProcessPool 是基础设施收口切片，不是 M21。SL/TL/NL/Receiver/Signal Processing 等水声核心算法进入 M20+N 插件阶段。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="principles" class="section">
+        <h2>3. 设计思想</h2>
+        <div class="grid">
+          <div class="tile">
+            <h3>Blueprint 是产品语言</h3>
+            <p>OpenOcean 的目标不是让用户写一份巨大配置，而是让用户搭建可见的仿真工作流。ComfyUI 式数据流是其中一部分，但长期主线更接近 UE5 Blueprint：数据流、控制流、事件、子图和 typed pins 并存。</p>
+          </div>
+          <div class="tile">
+            <h3>DAG 是执行语言</h3>
+            <p>Runtime 需要并行、缓存、失败恢复和重放，因此执行层把可执行片段收束为 ExecutionPlan。用户看到的是图，运行时看到的是受约束的 plan。</p>
+          </div>
+          <div class="tile">
+            <h3>Core 不抢插件的物理语义</h3>
+            <p>不同声场模型、信号处理、AI 方法和外部程序的入参出参差异很大。Core 只定义可审计边界，不把所有物理字段塞进统一 payload。</p>
+          </div>
+          <div class="tile">
+            <h3>Adapter 是一等模块</h3>
+            <p>插件间字段不匹配时，通过 adapter 或 declarative mapping 连接。官方可以提供官方算法的 adapter，但 adapter 本身必须是可注册、可版本化、可审计的模块。</p>
+          </div>
+          <div class="tile">
+            <h3>Runner 是产品 API</h3>
+            <p>CLI、UI、SDK 和测试入口必须走 Runner 或 Runner 产物。这样诊断、版本锁、cache、snapshot 和报告语义不会分叉。</p>
+          </div>
+          <div class="tile">
+            <h3>RunSnapshot 是事实源</h3>
+            <p>HTML report、调试、复现和审计都从 RunSnapshot 读取。临时日志只能辅助调试，不能成为报告事实。</p>
+          </div>
+          <div class="tile">
+            <h3>进程边界优先安全</h3>
+            <p>第三方算法优先进程级运行。ProcessPool 是显式协议 worker 的优化，不是默认把所有命令或 Python 都池化。</p>
+          </div>
+          <div class="tile">
+            <h3>版本治理防止未来漂移</h3>
+            <p>plugin、schema、adapter、mapping、process generation 都进入 VersionLock、cache key 和 snapshot，保证历史运行可追溯，新旧插件可共存。</p>
+          </div>
+        </div>
+        <div class="callout amber">
+          <strong>历史经验固化：</strong>
+          旧文档反复指出，巨型参数模型、UI 先行、Python 依赖进主进程、cache fingerprint 忘记插件版本、snapshot 只记结果不记输入，都会造成不可维护和不可复现。当前架构正是针对这些风险收口。
+        </div>
+      </section>
+
+      <section id="flow" class="section">
+        <h2>4. 端到端流程</h2>
+        <p class="section-note">
+          这条链路来自旧版 full process、requirements、technology stack 的设计目标，并由当前 M16-M20、SDK、ProcessPool 代码事实补全。
+        </p>
+        <div class="swimlane">
+          <div class="swim-row">
+            <div class="swim-head">安装与注册</div>
+            <div class="swim-body">
+              <span class="chip">SDK interface_bind</span>
+              <span class="chip">manifest/schema/stub</span>
+              <span class="chip">.apkg directory package</span>
+              <span class="chip">installer</span>
+              <span class="chip">registry generation</span>
+            </div>
+          </div>
+          <div class="swim-row">
+            <div class="swim-head">图编辑</div>
+            <div class="swim-body">
+              <span class="chip">node library</span>
+              <span class="chip">typed pins</span>
+              <span class="chip">edge field_bindings</span>
+              <span class="chip">subgraph</span>
+              <span class="chip">control nodes</span>
+            </div>
+          </div>
+          <div class="swim-row">
+            <div class="swim-head">编译检查</div>
+            <div class="swim-body">
+              <span class="chip">Graph::from_json</span>
+              <span class="chip">GraphCompiler</span>
+              <span class="chip">schema validation</span>
+              <span class="chip">adapter resolution</span>
+              <span class="chip">migration diagnostics</span>
+            </div>
+          </div>
+          <div class="swim-row">
+            <div class="swim-head">运行调度</div>
+            <div class="swim-body">
+              <span class="chip">Runner::run</span>
+              <span class="chip">DAGExecutor</span>
+              <span class="chip">RunContext</span>
+              <span class="chip">NodeExecutorRegistry</span>
+              <span class="chip">ResourceManager</span>
+            </div>
+          </div>
+          <div class="swim-row">
+            <div class="swim-head">插件执行</div>
+            <div class="swim-body">
+              <span class="chip">Builtin executor</span>
+              <span class="chip">CommandRuntime</span>
+              <span class="chip">PythonWorker</span>
+              <span class="chip">ProtocolWorkerRuntime</span>
+              <span class="chip">remote/container later</span>
+            </div>
+          </div>
+          <div class="swim-row">
+            <div class="swim-head">复现与报告</div>
+            <div class="swim-body">
+              <span class="chip">CacheStore</span>
+              <span class="chip">VersionLock</span>
+              <span class="chip">RunSnapshot</span>
+              <span class="chip">HtmlReportBuilder</span>
+              <span class="chip">snapshot comparator</span>
+            </div>
+          </div>
+        </div>
+        <pre><code>Plugin package -> Registry -> Blueprint Graph -> Runner::compile
+  -> GraphCompiler -> ExecutionPlan -> Runner::run -> DAGExecutor
+  -> Cache / Process Runtime / Diagnostics -> RunSnapshot -> HTML Report</code></pre>
+      </section>
+
+      <section id="layers" class="section">
+        <h2>5. 软件分层</h2>
+        <p class="section-note">
+          分层的核心约束是：基础设施不依赖声学模型或 UI，Runtime 依赖基础设施，UI 只读 schema/editor metadata，算法不直接依赖 UI。
+        </p>
+        <div class="layers">
+          <div class="layer">
+            <div class="layer-name">产品入口层</div>
+            <div class="chips">
+              <span class="chip">openocean_cli</span>
+              <span class="chip">api::Runner</span>
+              <span class="chip">HtmlReportBuilder</span>
+              <span class="chip">openocean_plugin_builder</span>
+            </div>
+          </div>
+          <div class="layer">
+            <div class="layer-name">图表达层</div>
+            <div class="chips">
+              <span class="chip">blueprint::Graph</span>
+              <span class="chip">Node</span>
+              <span class="chip">Pin</span>
+              <span class="chip">Edge</span>
+              <span class="chip">SubGraph</span>
+              <span class="chip">JSON round-trip</span>
+            </div>
+          </div>
+          <div class="layer">
+            <div class="layer-name">契约层</div>
+            <div class="chips">
+              <span class="chip">PinType</span>
+              <span class="chip">PayloadSchema</span>
+              <span class="chip">AdapterManifest</span>
+              <span class="chip">FieldBinding</span>
+              <span class="chip">ArtifactRef</span>
+            </div>
+          </div>
+          <div class="layer">
+            <div class="layer-name">编译层</div>
+            <div class="chips">
+              <span class="chip">GraphCompiler</span>
+              <span class="chip">ExecutionPlan</span>
+              <span class="chip">PlanNode</span>
+              <span class="chip">PlanEdge</span>
+              <span class="chip">CompileDiagnostics</span>
+            </div>
+          </div>
+          <div class="layer">
+            <div class="layer-name">运行层</div>
+            <div class="chips">
+              <span class="chip">DAGExecutor</span>
+              <span class="chip">RunContext</span>
+              <span class="chip">Scheduler</span>
+              <span class="chip">NodeExecutorRegistry</span>
+              <span class="chip">ControlFlow</span>
+            </div>
+          </div>
+          <div class="layer">
+            <div class="layer-name">复现治理层</div>
+            <div class="chips">
+              <span class="chip">CacheKey</span>
+              <span class="chip">CacheStore</span>
+              <span class="chip">RunSnapshot</span>
+              <span class="chip">VersionLock</span>
+              <span class="chip">MigrationRegistry</span>
+              <span class="chip">HotReload generation</span>
+            </div>
+          </div>
+          <div class="layer">
+            <div class="layer-name">插件接入层</div>
+            <div class="chips">
+              <span class="chip">Manifest</span>
+              <span class="chip">EditorPluginSpec</span>
+              <span class="chip">SDK Toolchain</span>
+              <span class="chip">.apkg installer</span>
+              <span class="chip">ProcessPool</span>
+            </div>
+          </div>
+          <div class="layer">
+            <div class="layer-name">领域插件层</div>
+            <div class="chips">
+              <span class="chip">official algorithms</span>
+              <span class="chip">external command</span>
+              <span class="chip">Python worker</span>
+              <span class="chip">remote service later</span>
+              <span class="chip">M20+N acoustic modules</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="milestones" class="section">
+        <h2>6. M00-M20 总账</h2>
+        <p class="section-note">
+          旧 M00-M20 里程碑在开发过程中发生过口径调整。下表以当前代码事实重写：M14 不再是 Bellhop wrapper 主线，M18 不再是 React Flow，M20 是 E2E Regression Gate。
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>节点</th>
+              <th>当前模块口径</th>
+              <th>状态</th>
+              <th>边界与验收事实</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>M00</td>
+              <td>C++ 项目脚手架与质量门</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>CMake presets、测试入口、基础目录、错误模型和提交门禁形成。</td>
+            </tr>
+            <tr>
+              <td>M01</td>
+              <td>核心数据类型与基础设施</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>Status/Result、diagnostics、resource/memory/concurrency/hash 等基础能力为后续模块提供底座。</td>
+            </tr>
+            <tr>
+              <td>M02</td>
+              <td>Schema 与 Plugin Manifest</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>manifest/schema/version 成为插件契约基础；M19 后多版本和 version lock 口径补齐。</td>
+            </tr>
+            <tr>
+              <td>M03</td>
+              <td>Blueprint Graph</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>Graph/Node/Pin/Edge JSON round-trip；M16 后 edge-level field_bindings 成为 mapping 持久化入口。</td>
+            </tr>
+            <tr>
+              <td>M04</td>
+              <td>Pin Type System</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>类型注册、连接规则和转换边界存在；禁止把物理单位转换伪装成普通 mapping。</td>
+            </tr>
+            <tr>
+              <td>M05</td>
+              <td>GraphCompiler</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>Graph 到 ExecutionPlan；诊断覆盖 schema、adapter、mapping、version/migration 失败。</td>
+            </tr>
+            <tr>
+              <td>M06</td>
+              <td>DAG Runtime</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>执行 plan、节点状态、诊断、cache 和 snapshot 事件；线程池问题已按防御性约束处理过。</td>
+            </tr>
+            <tr>
+              <td>M07</td>
+              <td>Builtin Nodes 与最小联通</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>内置节点用于 smoke/E2E，证明 graph->runtime 的最小可用链路。</td>
+            </tr>
+            <tr>
+              <td>M08</td>
+              <td>Command Runtime</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>一次性外部进程执行，路径/超时/输出限制/诊断防御；ProcessPool 是后续基础设施回填，不替代 one-shot 安全兜底。</td>
+            </tr>
+            <tr>
+              <td>M09</td>
+              <td>Python Worker Bridge</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>进程管道契约、环境解析、artifact 与 snapshot 同步；不是把 Python 嵌入主进程。</td>
+            </tr>
+            <tr>
+              <td>M10</td>
+              <td>Cache 与 Fingerprint</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>cache key 受 payload、schema、adapter、mapping、plugin version、generation 影响，避免旧缓存污染新运行。</td>
+            </tr>
+            <tr>
+              <td>M11</td>
+              <td>RunSnapshot / Provenance</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>记录节点状态、诊断、cache、version lock、payload 摘要和进程事实；报告只读 snapshot。</td>
+            </tr>
+            <tr>
+              <td>M12</td>
+              <td>Control Flow</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>foreach/if/while/subworkflow 的表达和运行选项，服务 UE5-like Blueprint 主线。</td>
+            </tr>
+            <tr>
+              <td>M13</td>
+              <td>Payload / Adapter Contracts</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>payload 插件自定义；adapter 一等模块；Core 审计可序列化和连接边界，不统一水声物理字段。</td>
+            </tr>
+            <tr>
+              <td>M14</td>
+              <td>Domain Plugin Boundary</td>
+              <td><span class="badge gray">边界收口</span></td>
+              <td>旧 Bellhop wrapper 主线下沉为 M20+N 域插件参考，不阻塞框架 M00-M20 验收。</td>
+            </tr>
+            <tr>
+              <td>M15</td>
+              <td>Plugin Editor / SDK Metadata Foundation</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>编辑器元信息、manifest、schema、node/payload 描述为 SDK 与未来 UI 提供事实源。</td>
+            </tr>
+            <tr>
+              <td>M16</td>
+              <td>Declarative Mapping Engine</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>支持 select/default_value/scale/offset；unit_convert/slice/reshape/merge/split 暂缓，禁止高风险物理转换。</td>
+            </tr>
+            <tr>
+              <td>M17</td>
+              <td>Runner API</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>产品 compile/run API；CLI/UI/SDK 必须走 Runner 或 Runner 产物。</td>
+            </tr>
+            <tr>
+              <td>M18</td>
+              <td>CLI + RunSnapshot HTML Report</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>validate/run/report 三命令；HTML 报告 escaping；旧 React Flow 方案降级为未来 UI 参考。</td>
+            </tr>
+            <tr>
+              <td>M19</td>
+              <td>Version Governance + Safe Reload</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>version contract、VersionLock、schema migration、generation-based reload；不做危险 DLL unload。</td>
+            </tr>
+            <tr>
+              <td>M20</td>
+              <td>C++ E2E Regression Gate</td>
+              <td><span class="badge green">已收口</span></td>
+              <td>验证 Blueprint -> Compiler -> Runner -> Runtime -> Cache -> Snapshot -> HTML/CLI 的产品链路。</td>
+            </tr>
+            <tr>
+              <td>post-M20</td>
+              <td>SDK Toolchain v1 / ProcessPool Protocol Runtime</td>
+              <td><span class="badge blue">基础设施切片</span></td>
+              <td>不是 M21；是对 plugin/sdk 与进程型插件运行时的收口增强。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="contracts" class="section">
+        <h2>7. 关键数据契约</h2>
+        <p class="section-note">
+          这些契约是后续开发必须保护的“骨架”。它们不等于水声物理字段全集，而是让插件、图、运行、缓存和审计能稳定协作。
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>类型 / 契约</th>
+              <th>命名空间</th>
+              <th>职责</th>
+              <th>不能偏移的边界</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>blueprint::Graph</code></td>
+              <td>blueprint</td>
+              <td>用户图、节点、pin、edge、subgraph、JSON round-trip。</td>
+              <td>图文件承载 authoring 事实；runtime 不直接执行它。</td>
+            </tr>
+            <tr>
+              <td><code>PinType</code></td>
+              <td>types</td>
+              <td>pin 类型注册、连接校验和转换规则。</td>
+              <td>类型转换不应偷做物理语义转换。</td>
+            </tr>
+            <tr>
+              <td><code>PayloadSchema</code></td>
+              <td>contracts/schema</td>
+              <td>插件 payload 可序列化形态与字段约束。</td>
+              <td>字段由插件定义；Core 不规定水声全集字段。</td>
+            </tr>
+            <tr>
+              <td><code>AdapterManifest</code></td>
+              <td>contracts</td>
+              <td>连接不兼容插件字段的显式适配模块。</td>
+              <td>adapter 必须可注册、可版本化、可审计。</td>
+            </tr>
+            <tr>
+              <td><code>FieldBinding</code></td>
+              <td>contracts</td>
+              <td>声明式字段连接：select/default/scale/offset。</td>
+              <td>不扩大到 unit_convert 等高风险物理转换。</td>
+            </tr>
+            <tr>
+              <td><code>ExecutionPlan</code></td>
+              <td>compiler</td>
+              <td>编译后的运行计划，包含 PlanNode、PlanEdge、拓扑顺序和连接解析。</td>
+              <td>Runtime 唯一直接执行对象；CLI 不绕过它自建执行链。</td>
+            </tr>
+            <tr>
+              <td><code>RunContext</code></td>
+              <td>runtime</td>
+              <td>运行时 payload、cache、diagnostic、event、artifact 汇聚点。</td>
+              <td>必须把 runtime 事实同步进 snapshot 语义。</td>
+            </tr>
+            <tr>
+              <td><code>CacheKey</code></td>
+              <td>cache</td>
+              <td>语义缓存身份。</td>
+              <td>必须纳入版本、schema、adapter、mapping、generation 等变化。</td>
+            </tr>
+            <tr>
+              <td><code>RunSnapshot</code></td>
+              <td>provenance</td>
+              <td>运行审计、报告和复现事实源。</td>
+              <td>报告不能从临时日志拼事实。</td>
+            </tr>
+            <tr>
+              <td><code>VersionLock</code></td>
+              <td>versioning</td>
+              <td>插件、schema、adapter、mapping 版本事实锁定。</td>
+              <td>同一插件不同版本不得互相覆盖。</td>
+            </tr>
+            <tr>
+              <td><code>ProcessPoolKey</code></td>
+              <td>process</td>
+              <td>进程池 worker 身份，含 plugin/version/ABI/digest/env/generation。</td>
+              <td>cache identity 与 pool identity 必须对齐。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="sdk" class="section">
+        <h2>8. SDK 与插件玩法</h2>
+        <div class="wide-grid">
+          <div class="tile">
+            <h3>开发者路径</h3>
+            <pre><code>interface_bind
+  -> EditorPluginSpec / PluginSdkPackage
+  -> manifest + payload schema + node spec
+  -> C++ stub / Python Pydantic stub / command stub
+  -> .apkg directory package
+  -> installer validates and registers
+  -> new registry generation
+  -> Runner executes through official runtime path</code></pre>
+          </div>
+          <div class="tile">
+            <h3>.apkg v1 边界</h3>
+            <p>v1 是目录包，不是 zip 单文件容器。这样便于审计、测试和替换容器格式。installer 依赖 package root 语义，检查 manifest、schema、digest、路径安全和版本冲突。</p>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>插件类型</th>
+              <th>当前/目标角色</th>
+              <th>安全边界</th>
+              <th>UI/编辑器如何使用</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Builtin Node</td>
+              <td>官方 C++ 内置节点，用于核心 smoke、E2E 和基础功能。</td>
+              <td>随 core 编译，测试必须覆盖。</td>
+              <td>通过 node metadata 暴露，不让 UI 直接调用算法。</td>
+            </tr>
+            <tr>
+              <td>Command Plugin</td>
+              <td>封装 exe、Fortran、MATLAB 脚本或外部工具。</td>
+              <td>默认 one-shot 进程；超时、输出限制、路径限制。</td>
+              <td>manifest/schema 生成表单，payload 作为输入。</td>
+            </tr>
+            <tr>
+              <td>Python Worker</td>
+              <td>承载 Python 算法、AI、数据转换和实验方法。</td>
+              <td>进程管道契约，避免 Python 依赖进入主进程。</td>
+              <td>字段由 Pydantic/schema 显示，运行仍走 Runner。</td>
+            </tr>
+            <tr>
+              <td>Protocol Worker</td>
+              <td>显式实现 <code>openocean.process_worker.v1</code> 的持久 worker。</td>
+              <td>ProcessPool opt-in；request id、reset/health、输出大小和 generation 全部受控。</td>
+              <td>可用于高频插件，snapshot 记录 pool/key/worker 事实。</td>
+            </tr>
+            <tr>
+              <td>C++ External / Remote</td>
+              <td>后续扩展，承载高性能或远程服务插件。</td>
+              <td>必须通过 ABI/manifest/version governance，不做危险热卸载。</td>
+              <td>同样通过 schema 和 editor metadata 接入。</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout">
+          <strong>插件市场的现实策略：</strong>
+          官方不可能给所有小众算法写 adapter。正确做法是让插件暴露 payload schema 和 capability，adapter 作为一等可发布模块存在；
+          UI 可以提供字段映射面板和固定值输入，但复杂物理语义仍由插件作者或 adapter 作者承担。
+        </div>
+      </section>
+
+      <section id="process" class="section">
+        <h2>9. 进程运行时与 ProcessPool</h2>
+        <p class="section-note">
+          进程级运行比 DLL 直接装载更安全：崩溃隔离、依赖隔离、超时可 kill、权限和环境可约束。ProcessPool 的目的只是减少频繁启动进程的成本。
+        </p>
+        <div class="grid">
+          <div class="tile">
+            <h3>CommandRuntime</h3>
+            <p>一次性外部命令执行。适合未知或高风险外部工具，安全优先，性能不是最优。</p>
+            <span class="badge gray">one-shot</span>
+          </div>
+          <div class="tile">
+            <h3>PythonWorker</h3>
+            <p>进程管道通信，隔离 Python 依赖冲突。当前不是 pybind 主进程插件形态。</p>
+            <span class="badge gray">pipe contract</span>
+          </div>
+          <div class="tile">
+            <h3>ProcessPoolManager</h3>
+            <p>按 ProcessPoolKey 管理 worker 集合，WorkerLease 用 RAII 保证归还或销毁。</p>
+            <span class="badge blue">pool infrastructure</span>
+          </div>
+          <div class="tile">
+            <h3>ProtocolWorkerRuntime</h3>
+            <p>把显式协议 worker 接入 NodeExecutorRegistry，可进入 DAG Runtime 和 RunSnapshot。</p>
+            <span class="badge green">runtime integrated</span>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>防御点</th>
+              <th>当前要求</th>
+              <th>失败策略</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>路径安全</td>
+              <td>worker 工作目录必须在 pool root 内，拒绝路径穿越。</td>
+              <td>返回结构化错误，不启动进程。</td>
+            </tr>
+            <tr>
+              <td>协议匹配</td>
+              <td>只池化显式 <code>openocean.process_worker.v1</code> worker。</td>
+              <td>协议错误销毁 worker，不回池。</td>
+            </tr>
+            <tr>
+              <td>请求身份</td>
+              <td>request id 必须匹配。</td>
+              <td>mismatch 视为协议破坏，销毁 worker。</td>
+            </tr>
+            <tr>
+              <td>超时与输出</td>
+              <td>init/run/reset/health/shutdown 和 stdout/stderr/message 都有上限。</td>
+              <td>超时 kill，输出超限销毁 worker。</td>
+            </tr>
+            <tr>
+              <td>版本与 generation</td>
+              <td>key 纳入 plugin/schema/executable/env/generation。</td>
+              <td>新 generation 使用新 worker；旧 run 不被替换。</td>
+            </tr>
+            <tr>
+              <td>可审计性</td>
+              <td>snapshot 写入 worker id、pid、reused、digest、fingerprint。</td>
+              <td>报告可以解释一次运行到底用了哪个 worker。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="acoustic" class="section">
+        <h2>10. M20+N 水声域 Backlog</h2>
+        <p class="section-note">
+          旧审计里关于被动声纳方程的思想仍然重要，但它属于域插件设计，不应反向污染 Core 的统一 payload。当前正确位置是 M20+N。
+        </p>
+        <div class="grid">
+          <div class="tile">
+            <h3>SL / Source</h3>
+            <p>发射机或声源：指向性、姿态、位置、运动速度、运动方向、信号类型、舰船噪声或主动脉冲等。</p>
+          </div>
+          <div class="tile">
+            <h3>Environment</h3>
+            <p>动态海面、海流、温盐深、地形、海底地声、边界条件、不确定性和 provenance。数据可来自文件、实时接口或 AI 反演。</p>
+          </div>
+          <div class="tile">
+            <h3>TL / Propagation</h3>
+            <p>声场模型输出差异很大：射线可有到达结构和冲激响应；简正波、波数积分、PE 可主要输出声压、振速、相干/非相干结果。</p>
+          </div>
+          <div class="tile">
+            <h3>NL / Noise / Reverberation</h3>
+            <p>噪声与混响模块对应声纳方程 NL，但需要分清模型假设、频带、统计特性、环境依赖和可复现输入。</p>
+          </div>
+          <div class="tile">
+            <h3>Receiver / Array</h3>
+            <p>接收机位置、姿态、运动、接收指向性、阵列几何和信号合成。旧审计强调 Receiver 不应与 DT 混成一个东西。</p>
+          </div>
+          <div class="tile">
+            <h3>DI / Detection / DT</h3>
+            <p>DI 更接近阵增益或方向性指标；Detection/DT 是判决阈值、检测概率、事件输出，应与物理接收机解耦。</p>
+          </div>
+          <div class="tile">
+            <h3>Signal Processing</h3>
+            <p>DOA、波束形成、匹配场、AI 处理、结果流、文件落盘和可视化。输入输出由插件 schema 和 adapter 表达。</p>
+          </div>
+          <div class="tile">
+            <h3>Data Provider / Adapter</h3>
+            <p>离线文件、TCP/UDP 实时数据、反演环境场和第三方模型都应通过 provider/adapter 接入，不能让插件随意读写全局状态。</p>
+          </div>
+        </div>
+        <div class="callout red">
+          <strong>水声域的硬边界：</strong>
+          不再坚持“所有 TL 都必须从归一化冲激响应开始”的单一路线；不同模型暴露不同参量是事实。
+          Core 只提供契约、版本、adapter 和 workflow 能力，具体物理含义由域插件、adapter 和后续语义审计负责。
+        </div>
+      </section>
+
+      <section id="acceptance" class="section">
+        <h2>11. 验收门禁</h2>
+        <p class="section-note">
+          当前项目的验收标准来自历史工程流评审和后续里程碑收口：不仅要“能编译”，还要防止第二执行路径、版本漂移、缓存污染和报告事实不可信。
+        </p>
+        <div class="grid">
+          <div class="tile compact">
+            <h3>构建</h3>
+            <p><code>cmake --build --preset gcc-debug</code></p>
+            <p class="small">当前最近一次 ProcessPool Runtime 集成后通过。</p>
+          </div>
+          <div class="tile compact">
+            <h3>全量测试</h3>
+            <p><code>ctest --preset gcc-debug --output-on-failure</code></p>
+            <p class="small">当前最近一次结果：57/57 通过。</p>
+          </div>
+          <div class="tile compact">
+            <h3>定向测试</h3>
+            <p><code>ctest --preset gcc-debug -R "protocol_worker|process_pool" --output-on-failure</code></p>
+            <p class="small">覆盖 ProcessPool 与 ProtocolWorkerRuntime。</p>
+          </div>
+          <div class="tile compact">
+            <h3>格式门禁</h3>
+            <p><code>git diff --check</code></p>
+            <p class="small">代码仓库和文档仓库提交前都要跑。</p>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>门禁项</th>
+              <th>必须验证</th>
+              <th>偏移表现</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Runner 唯一路径</td>
+              <td>validate/run/report 通过 Runner 或 Runner 产物。</td>
+              <td>CLI/UI 自己拼 GraphCompiler + Runtime + Report。</td>
+            </tr>
+            <tr>
+              <td>RunSnapshot 事实源</td>
+              <td>报告字段来自 snapshot，所有字符串 escape。</td>
+              <td>读取临时日志或运行时内存直接拼 HTML。</td>
+            </tr>
+            <tr>
+              <td>Cache identity</td>
+              <td>payload、schema、adapter、mapping、version、generation 变化导致 key 变化。</td>
+              <td>升级插件后命中旧缓存。</td>
+            </tr>
+            <tr>
+              <td>Mapping 边界</td>
+              <td>select/default/scale/offset 可用，高风险操作拒绝。</td>
+              <td>框架层偷偷做单位换算、切片、reshape、物理解释。</td>
+            </tr>
+            <tr>
+              <td>ProcessPool 安全</td>
+              <td>只池化显式协议 worker，失败 worker 不回池。</td>
+              <td>普通命令或未审计 Python 默认长驻。</td>
+            </tr>
+            <tr>
+              <td>文档事实源</td>
+              <td>当前开发读取 <code>当前/</code>、<code>AGENTS.md</code>、根 <code>README.md</code> 和本 HTML。</td>
+              <td>从归档旧 M14/M18 文档推断当前任务。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="sources" class="section">
+        <h2>12. 来源索引</h2>
+        <p class="section-note">
+          本页综合了当前文档与压缩归档中的历史材料。归档材料是设计证据，当前执行仍以代码事实和当前事实源为准。
+        </p>
+        <ul class="source-list">
+          <li><a href="../当前/CODE_FACT_BASELINE.md">当前/CODE_FACT_BASELINE.md</a></li>
+          <li><a href="../当前/FRAMEWORK_CANONICAL_DESIGN.md">当前/FRAMEWORK_CANONICAL_DESIGN.md</a></li>
+          <li><a href="../当前/CURRENT_M00_M20_ROADMAP.md">当前/CURRENT_M00_M20_ROADMAP.md</a></li>
+          <li><a href="../当前/SDK_AND_PLUGIN_INFRASTRUCTURE.md">当前/SDK_AND_PLUGIN_INFRASTRUCTURE.md</a></li>
+          <li><a href="../当前/PROCESS_PLUGIN_RUNTIME.md">当前/PROCESS_PLUGIN_RUNTIME.md</a></li>
+          <li><a href="../当前/M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md">当前/M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md</a></li>
+          <li><a href="../归档/2026-06-27_历史文档压缩归档/manifest.md">归档 manifest.md</a></li>
+          <li>legacy_archive_materials.zip：原始 requirements、engineering_principles、full_process、sdk_design、technology_stack。</li>
+          <li>legacy_reviews.zip：产品架构评审、总架构师评审、工程流评审、SDK/插件/Agent 评审、ADR、M00-M04 水声主线审计。</li>
+          <li>legacy_execution_plans.zip：M01-M20 执行计划、M16-M20 收口、SDK Toolchain、ProcessPool v1。</li>
+          <li>legacy_current_docs.zip：旧 M00-M20 工作包和历史里程碑状态。</li>
+          <li>legacy_web.zip：旧人类预览页面与 C++ 模块网页。</li>
+        </ul>
+        <div class="callout">
+          <strong>阅读顺序建议：</strong>
+          先读本页掌握总体口径，再读 <code>CODE_FACT_BASELINE.md</code> 和 <code>CURRENT_M00_M20_ROADMAP.md</code>；
+          要追溯某个判断为什么出现，再去归档 manifest 找对应历史材料。
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    Generated for OpenOcean Framework docs. This is a current-facts compendium, not a replacement for source code or tests.
+  </footer>
+</body>
+</html>
