@@ -270,6 +270,7 @@ oo_set_runtime_output(openocean_apkg_validator "${OO_BUILDER_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_apkg_validator)
 
 if(OPENOCEAN_BUILD_TESTS)
+  if(OPENOCEAN_BUILD_SDK_BUNDLE)
     add_test(NAME test_sdk_cmake_bundle
         COMMAND "${CMAKE_COMMAND}"
             "-DSOURCE_DIR=${OO_ROOT}/tests/integration/sdk_bundle_smoke"
@@ -278,6 +279,7 @@ if(OPENOCEAN_BUILD_TESTS)
             "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
             -P "${OO_ROOT}/tests/integration/run_sdk_bundle_smoke.cmake")
     set_tests_properties(test_sdk_cmake_bundle PROPERTIES LABELS "sdk;integration")
+  endif()
     execute_process(
         COMMAND git rev-parse HEAD
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -305,6 +307,10 @@ configure_file("${OO_ROOT}/sdk/README.md"
                "${CMAKE_BINARY_DIR}/openocean_sdk_README.md"
                COPYONLY)
 
+if(OPENOCEAN_BUILD_SDK_BUNDLE)
+if(NOT MINGW)
+    message(FATAL_ERROR "Copyable SDK bundles currently require MinGW")
+endif()
 add_custom_target(openocean_sdk_bundle ALL
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${OO_SDK_BUNDLE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -358,6 +364,8 @@ add_custom_target(openocean_sdk_bundle ALL
     COMMENT "Generate copyable OpenOcean SDK bundle at ${OO_SDK_BUNDLE_DIR}"
     VERBATIM
 )
+
+endif()
 
 # -----------------------------------------------------------------------------
 # 测试

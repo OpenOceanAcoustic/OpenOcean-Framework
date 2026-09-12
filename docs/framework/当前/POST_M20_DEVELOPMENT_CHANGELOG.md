@@ -1,5 +1,7 @@
 # Post-M20 Development Changelog
 
+- [2026-09-13 Framework 单仓迁移](后M20开发日志/2026-09-13_Framework_Monorepo_Migration.md)：完整历史、同仓契约和发行入口。
+
 ## 2026-07-18 - OpenOcean Framework Family Repository Rename
 
 - 仓库身份统一为 `OpenOcean-Framework-Core/Service/Studio/Distribution/Docs`；Bellhop 参考插件使用 `OpenOcean-Framework-Plugin-Bellhop`，仍是 Core 之外的 SDK 消费者。

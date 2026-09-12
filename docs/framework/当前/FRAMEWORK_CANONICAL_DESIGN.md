@@ -1,5 +1,10 @@
 # Framework Canonical Design
 
+> 2026-09-13 单仓迁移：当前开发入口为
+> [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework)。
+> Core、Service、Studio、Distribution、Docs 已合并；插件和算法仓继续独立。
+> 当前目录与验收边界见 [单仓迁移说明](MONOREPO_MIGRATION.md)。
+
 Date: 2026-06-27
 
 OpenOcean 当前主线是通用 UE5 Blueprint-like 仿真框架。它不是把某一个水声模型硬编码进 Core，而是提供可保存、可编译、可运行、可缓存、可审计、可报告、可扩展插件的图执行系统。

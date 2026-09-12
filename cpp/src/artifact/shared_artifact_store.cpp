@@ -286,6 +286,7 @@ enum class MappingAccess : std::uint8_t {
 #else
     (void)handle;
     (void)bytes;
+    (void)access;
     return Result<SharedArtifactMapping>::Error(shared_error(
         ErrorCode::kNotImplemented,
         "shared artifact memory mapping is not implemented on this platform yet",

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件是 OpenOcean Framework docs 仓库的长期思想钢印。执行任务时，优先读取根 `README.md`、本文件、`当前/` 下的事实源，再读取代码仓库实际实现。
+本文件是 OpenOcean Framework 单仓中架构文档目录的长期思想钢印。执行任务时，优先读取根 `README.md`、本文件、`当前/` 下的事实源，再读取代码仓库实际实现。
 
 ## 事实源优先级
 
@@ -107,3 +107,7 @@ SDK Toolchain 是 post-M20 插件基础设施收口切片，不是 M21。`interf
 - 影响 ABI、Schema、Cache、RunSnapshot、Runner、SDK、Process Runtime 的变更必须有测试或明确的后续验收计划。
 - 声称 95% 功能覆盖必须有 feature matrix；声称 100% 测试通过必须说明执行的测试门禁。
 - 不要把历史压缩包解压回默认阅读路径，除非用户明确要求恢复历史现场。
+
+## 单仓入口
+
+当前布局以 `当前/MONOREPO_MIGRATION.md` 为准。旧拆仓记录与压缩归档保留作历史证据。产品各组件在同一提交内协同修改，插件与算法继续独立。

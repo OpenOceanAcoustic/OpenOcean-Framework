@@ -1,5 +1,10 @@
 # 当前事实源
 
+> 2026-09-13 单仓迁移：当前开发入口为
+> [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework)。
+> Core、Service、Studio、Distribution、Docs 已合并；插件和算法仓继续独立。
+> 当前目录与验收边界见 [单仓迁移说明](MONOREPO_MIGRATION.md)。
+
 这里保存当前有效的 OpenOcean Framework 文档。历史文档已经压缩到 `归档/2026-06-27_历史文档压缩归档/`；M20 后启用日期开发更改日志，旧式散落计划暂放到 `预归档/`。
 
 ## 权威文件

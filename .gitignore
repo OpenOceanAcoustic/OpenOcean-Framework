@@ -61,3 +61,13 @@ Thumbs.db
 
 # --- 其他 ---
 *.gitkeep
+
+# Monorepo component dependencies and local state
+node_modules/
+.venv*/
+venv/
+dist/
+artifacts/
+.openapi-workspace/
+playwright-report*/
+test-results*/

@@ -37,9 +37,8 @@ def test_current_fact_lint_accepts_current_service_readme() -> None:
 
 def test_current_fact_lint_accepts_authoritative_docs_repo_files() -> None:
     repo_root = Path(__file__).resolve().parents[1]
-    docs_root = repo_root.parent / "OpenOcean-Framework-Docs"
-    if not docs_root.exists():
-        pytest.skip("docs repository is not checked out next to the code repository")
+    docs_root = repo_root.parent / "docs" / "framework"
+    assert docs_root.is_dir(), "monorepo architecture documentation is missing"
 
     current = docs_root / "当前"
     files = [

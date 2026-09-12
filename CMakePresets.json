@@ -3,17 +3,11 @@
   "configurePresets": [
     {
       "name": "gcc-debug",
-      "displayName": "UCRT GCC Debug",
+      "displayName": "GCC / MinGW Debug",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-debug",
-      "environment": {
-        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
-      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
-        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_PRODUCT_BIN_ROOT": "${sourceDir}/bin/gcc-debug",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_WERROR": "ON"
@@ -21,17 +15,11 @@
     },
     {
       "name": "gcc-release",
-      "displayName": "UCRT GCC Release",
+      "displayName": "GCC / MinGW Release",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-release",
-      "environment": {
-        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
-      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
-        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_PRODUCT_BIN_ROOT": "${sourceDir}/bin/gcc-release",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_WERROR": "ON"
@@ -39,17 +27,11 @@
     },
     {
       "name": "gcc-ci",
-      "displayName": "UCRT GCC CI (Release + Werror + CompileDB)",
+      "displayName": "GCC / MinGW CI (Release + Werror + CompileDB)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-ci",
-      "environment": {
-        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
-      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
-        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "OPENOCEAN_PRODUCT_BIN_ROOT": "${sourceDir}/bin/gcc-ci",
         "OPENOCEAN_BUILD_TESTS": "ON",
@@ -58,17 +40,11 @@
     },
     {
       "name": "gcc-asan",
-      "displayName": "UCRT GCC Debug + AddressSanitizer",
+      "displayName": "GCC / MinGW Debug + AddressSanitizer",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-asan",
-      "environment": {
-        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
-      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
-        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_PRODUCT_BIN_ROOT": "${sourceDir}/bin/gcc-asan",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_ENABLE_ASAN": "ON",
@@ -77,17 +53,11 @@
     },
     {
       "name": "gcc-ubsan",
-      "displayName": "UCRT GCC Debug + UndefinedBehaviorSanitizer",
+      "displayName": "GCC / MinGW Debug + UndefinedBehaviorSanitizer",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-ubsan",
-      "environment": {
-        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
-      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
-        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_PRODUCT_BIN_ROOT": "${sourceDir}/bin/gcc-ubsan",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_ENABLE_UBSAN": "ON",
@@ -96,17 +66,11 @@
     },
     {
       "name": "gcc-coverage",
-      "displayName": "UCRT GCC Debug + Coverage",
+      "displayName": "GCC / MinGW Debug + Coverage",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/gcc-coverage",
-      "environment": {
-        "PATH": "D:/MSYS2/ucrt64/bin;$penv{PATH}"
-      },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "D:/MSYS2/ucrt64/bin/gcc.exe",
-        "CMAKE_CXX_COMPILER": "D:/MSYS2/ucrt64/bin/g++.exe",
-        "CMAKE_MAKE_PROGRAM": "D:/MSYS2/ucrt64/bin/ninja.exe",
         "OPENOCEAN_PRODUCT_BIN_ROOT": "${sourceDir}/bin/gcc-coverage",
         "OPENOCEAN_BUILD_TESTS": "ON",
         "OPENOCEAN_ENABLE_COVERAGE": "ON",
@@ -127,39 +91,70 @@
     }
   ],
   "buildPresets": [
-    { "name": "gcc-debug",    "configurePreset": "gcc-debug" },
-    { "name": "gcc-release",  "configurePreset": "gcc-release" },
-    { "name": "gcc-ci",       "configurePreset": "gcc-ci" },
-    { "name": "gcc-asan",     "configurePreset": "gcc-asan" },
-    { "name": "gcc-ubsan",    "configurePreset": "gcc-ubsan" },
-    { "name": "gcc-coverage", "configurePreset": "gcc-coverage" },
-    { "name": "msvc-debug",   "configurePreset": "msvc-debug" }
+    {
+      "name": "gcc-debug",
+      "configurePreset": "gcc-debug"
+    },
+    {
+      "name": "gcc-release",
+      "configurePreset": "gcc-release"
+    },
+    {
+      "name": "gcc-ci",
+      "configurePreset": "gcc-ci"
+    },
+    {
+      "name": "gcc-asan",
+      "configurePreset": "gcc-asan"
+    },
+    {
+      "name": "gcc-ubsan",
+      "configurePreset": "gcc-ubsan"
+    },
+    {
+      "name": "gcc-coverage",
+      "configurePreset": "gcc-coverage"
+    },
+    {
+      "name": "msvc-debug",
+      "configurePreset": "msvc-debug"
+    }
   ],
   "testPresets": [
     {
       "name": "gcc-debug",
       "configurePreset": "gcc-debug",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "gcc-ci",
       "configurePreset": "gcc-ci",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "gcc-asan",
       "configurePreset": "gcc-asan",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "gcc-ubsan",
       "configurePreset": "gcc-ubsan",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     },
     {
       "name": "msvc-debug",
       "configurePreset": "msvc-debug",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }

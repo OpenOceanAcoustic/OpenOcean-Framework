@@ -1,5 +1,9 @@
 # OpenOcean Studio
 
+> 当前模块位于 [OpenOcean-Framework/studio](https://github.com/OpenOceanAcoustic/OpenOcean-Framework/tree/main/studio)。
+> 本目录可独立构建；原独立仓说明保留作迁移前参考，当前仓库结构以[根 README](../README.md)为准。
+
+
 **OpenOcean Blueprint Simulation Platform**
 
 本仓库是 OpenOcean 蓝图式仿真平台系列的一个组成部分。

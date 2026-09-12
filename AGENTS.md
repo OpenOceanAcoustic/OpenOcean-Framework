@@ -25,7 +25,7 @@ copied into this file unless they are meant to become long-lived project rules.
 
 The current companion documentation repository is:
 
-`E:\phD_sysu\Framework\OpenOcean-Framework-Docs`
+`docs/framework/`
 
 Before changing implementation code, inspect the relevant execution plan,
 module work package, design note, or acceptance criteria in that repository.
@@ -33,8 +33,8 @@ module work package, design note, or acceptance criteria in that repository.
 Useful lookup commands:
 
 ```powershell
-rg --files E:\phD_sysu\Framework\OpenOcean-Framework-Docs
-rg "CMake|Quality Gate|acceptance|M00|M01|M02|M03|M04|M05|C\+\+" E:\phD_sysu\Framework\OpenOcean-Framework-Docs
+rg --files docs/framework
+rg "CMake|Quality Gate|acceptance|M00|M01|M02|M03|M04|M05|C\+\+" docs/framework
 ```
 
 If documentation and implementation disagree, do not silently choose one. State
@@ -64,7 +64,11 @@ Use a single-context layout; the companion docs repository is the primary domain
 - `cpp/tests`: automated and manual C++ validation.
 - `cpp/cmake`: CMake options, compiler settings, dependencies, and test setup.
 - `cpp/third-party`: vendored dependencies.
-- `examples`, `scripts`, `ui`: supporting or downstream areas.
+- `service/`: FastAPI adapter; no Runtime implementation.
+- `studio/`: independently built frontend, consuming REST/OpenAPI.
+- `distribution/`: product assembly and real E2E orchestration.
+- `docs/framework/`: authoritative architecture, milestone, and acceptance documents.
+- `examples`, `scripts`: native examples and repository tooling.
 
 Public contracts belong under `cpp/include/openocean`. Internal implementation
 details belong under `cpp/src` or an explicitly internal include location.
@@ -122,7 +126,7 @@ Cache, and RunSnapshot architecture, but treat them as adapters around
 interpretable node contracts, not as substitutes for those contracts. The
 current domain design source is:
 
-`E:\phD_sysu\Framework\OpenOcean-Framework-Docs\当前\M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md`
+`docs/framework/当前/M20_PLUS_N_ACOUSTIC_DOMAIN_BACKLOG.md`
 
 The default domain chain is:
 
@@ -374,3 +378,14 @@ When a new durable rule is added, keep it:
 - Short enough for future agents to actually read.
 - Compatible with the existing documentation repository.
 - Focused on behavior, boundaries, and validation rather than personal style.
+
+## Monorepo Development Boundary
+
+Core, Service, Studio, Distribution, and current docs share one repository and
+one product source commit. Preserve REST and AppHost process boundaries; Studio
+must build without compiling C++, and native builds must not require Node.
+Service owns `service/contracts/openapi.json`; use `scripts/sync_openapi.py` to
+update Studio and release consumers together. External plugins and algorithm
+repositories remain separate SDK consumers. Preserve the source history refs
+listed in `docs/migration/sources.json`. Historical split documents record past
+states; `docs/framework/当前/MONOREPO_MIGRATION.md` defines the current layout.

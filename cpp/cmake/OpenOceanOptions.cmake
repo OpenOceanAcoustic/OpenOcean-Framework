@@ -30,3 +30,6 @@ option(OPENOCEAN_ALLOW_NETWORK_DEPS "允许 CMake 配置时联网下载依赖（
 
 # --- 压力测试 ---
 option(OPENOCEAN_BUILD_STRESS_TESTS "构建压力测试（默认关闭，CI 可选开启）" OFF)
+
+# Copyable SDK currently targets MinGW; native Core builds remain independent.
+option(OPENOCEAN_BUILD_SDK_BUNDLE "Build the MinGW SDK bundle" ${MINGW})

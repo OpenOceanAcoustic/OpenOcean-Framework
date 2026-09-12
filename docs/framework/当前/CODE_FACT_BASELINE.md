@@ -1,5 +1,10 @@
 # Code Fact Baseline
 
+> 2026-09-13 单仓迁移：当前开发入口为
+> [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework)。
+> Core、Service、Studio、Distribution、Docs 已合并；插件和算法仓继续独立。
+> 当前目录与验收边界见 [单仓迁移说明](MONOREPO_MIGRATION.md)。
+
 Date: 2026-06-27
 
 本文件把当前代码仓库事实固化为文档基线。后续 agent 不应再从旧执行计划推断当前状态，而应以本文件、当前设计文档和代码实现共同作为判断依据。

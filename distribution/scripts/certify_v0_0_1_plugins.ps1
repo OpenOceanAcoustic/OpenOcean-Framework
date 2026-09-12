@@ -17,10 +17,10 @@ if ([string]::IsNullOrWhiteSpace($DistributionRoot)) {
 $DistributionRoot = [System.IO.Path]::GetFullPath($DistributionRoot)
 $seriesRoot = Split-Path -Parent $DistributionRoot
 if ([string]::IsNullOrWhiteSpace($FrameworkRoot)) {
-    $FrameworkRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Core'
+    $FrameworkRoot = $seriesRoot
 }
 if ([string]::IsNullOrWhiteSpace($BellhopPluginRoot)) {
-    $BellhopPluginRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Plugin-Bellhop'
+    $BellhopPluginRoot = Join-Path (Split-Path -Parent $seriesRoot) 'OpenOcean-Framework-Plugin-Bellhop'
 }
 
 function Invoke-Native([string]$Program, [string[]]$Arguments, [string]$WorkingDirectory) {
@@ -59,6 +59,7 @@ if ([string]::IsNullOrWhiteSpace($CertificationRoot)) {
 }
 $CertificationRoot = Reset-OwnedDirectory $CertificationRoot $DistributionRoot
 
+Invoke-Native 'cmake' @('--preset', $Preset) $FrameworkRoot
 Invoke-Native 'cmake' @('--build', '--preset', $Preset, '--target', 'openocean_sdk_bundle', '-j', '4') $FrameworkRoot
 
 $sdkSource = Join-Path $FrameworkRoot "bin\$Preset\sdk"
@@ -80,8 +81,6 @@ $configure = @(
     '-B', $buildRoot,
     '-G', 'Ninja',
     '-DCMAKE_BUILD_TYPE=Release',
-    '-DCMAKE_CXX_COMPILER=D:/MSYS2/ucrt64/bin/g++.exe',
-    '-DCMAKE_MAKE_PROGRAM=D:/MSYS2/ucrt64/bin/ninja.exe',
     "-DOPENOCEAN_SDK_ROOT=$($sdkRoot.Replace('\','/'))",
     "-DOPENOCEAN_OOB_WORKER=$($OobWorker.Replace('\','/'))",
     "-DOPENOCEAN_APKG_OUTPUT_DIR=$($distRoot.Replace('\','/'))",

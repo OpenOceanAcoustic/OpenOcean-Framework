@@ -1,5 +1,10 @@
 # Acceptance Standards
 
+> 2026-09-13 单仓迁移：当前开发入口为
+> [OpenOcean-Framework](https://github.com/OpenOceanAcoustic/OpenOcean-Framework)。
+> Core、Service、Studio、Distribution、Docs 已合并；插件和算法仓继续独立。
+> 当前目录与验收边界见 [单仓迁移说明](MONOREPO_MIGRATION.md)。
+
 Date: 2026-06-27
 
 本文件定义当前 OpenOcean Framework 的验收标准。所有后续开发、审计和收口报告都应引用这里，而不是引用旧执行计划。

@@ -1,0 +1,172 @@
+name: OpenOcean Quality Gates
+
+# =============================================================================
+# OpenOcean CI 流水线 — 三层门禁自动运行
+#
+# 触发条件:
+#   - push: L1 标准门禁 (编译 + 单元测试)
+#   - pull_request: L2 全量门禁 (含静态分析 + 压力 + Sanitizer)
+#   - workflow_dispatch: 手动触发，可选级别
+# =============================================================================
+
+on:
+  push:
+    branches: [main, develop, "feature/**", "fix/**"]
+    paths:
+      - "cpp/**"
+      - "scripts/**"
+      - ".github/workflows/quality_gate.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "cpp/**"
+      - "scripts/**"
+      - ".github/workflows/quality_gate.yml"
+  workflow_dispatch:
+    inputs:
+      level:
+        description: '门禁层级'
+        required: true
+        default: 'L2'
+        type: choice
+        options:
+          - L0
+          - L1
+          - L2
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+  CTEST_PARALLEL_LEVEL: 4
+
+jobs:
+  # ===========================================================================
+  # Job 1: L1 标准门禁 (Push)
+  # ===========================================================================
+  standard-gates:
+    name: "L1 标准门禁 (GCC 14)"
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 cmake ninja-build lcov 2>/dev/null || true
+
+      - name: 配置 (gcc-ci)
+        working-directory: cpp
+        run: |
+          cmake --preset gcc-ci \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DOPENOCEAN_WERROR=ON \
+            -DOPENOCEAN_BUILD_TESTS=ON
+
+      - name: G4 编译检查
+        working-directory: cpp
+        run: cmake --build build --target openocean_core -j$(nproc)
+
+      - name: G3 架构边界检查
+        run: python3 scripts/quality_gates/run_boundary_check.py --cpp-dir cpp
+
+      - name: G5 单元测试 (排除压力测试)
+        working-directory: cpp
+        run: ctest --test-dir build --output-on-failure -j$(nproc)
+  # ===========================================================================
+  # Job 2: L2 全量门禁 (Pull Request)
+  # ===========================================================================
+  full-gates:
+    name: "L2 全量门禁 (GCC 14 + ASan + UBSan)"
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.event.inputs.level == 'L2')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++-14 cmake ninja-build \
+            clang-format-18 clang-tidy-18 cppcheck lcov 2>/dev/null || true
+
+      # --- G1: 格式化 ---
+      - name: G1 clang-format 检查
+        run: python3 scripts/quality_gates/run_format_check.py --cpp-dir cpp
+
+      # --- G3: 架构边界 ---
+      - name: G3 架构边界检查
+        run: python3 scripts/quality_gates/run_boundary_check.py --cpp-dir cpp
+
+      # --- 配置 + 编译 ---
+      - name: 配置 (gcc-ci)
+        working-directory: cpp
+        run: |
+          cmake --preset gcc-ci \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DOPENOCEAN_WERROR=ON \
+            -DOPENOCEAN_BUILD_TESTS=ON \
+            -DOPENOCEAN_BUILD_STRESS_TESTS=ON
+
+      - name: G4 编译检查
+        working-directory: cpp
+        run: cmake --build build --target openocean_core -j$(nproc)
+
+      # --- G2: 静态分析 ---
+      - name: G2 clang-tidy 静态分析
+        if: always()
+        run: python3 scripts/quality_gates/run_static_analysis.py --cpp-dir cpp --build-dir cpp/build
+
+      # --- G5: 全量测试 ---
+      - name: G5 单元测试 + 压力测试
+        if: always()
+        working-directory: cpp
+        run: ctest --test-dir build --output-on-failure -j$(nproc)
+
+      # --- G6: Sanitizer ---
+      - name: G6 AddressSanitizer
+        if: always()
+        working-directory: cpp
+        run: |
+          cmake --preset gcc-asan -DCMAKE_CXX_COMPILER=g++-14
+          cmake --build build-asan -j$(nproc)
+          ctest --test-dir build-asan --output-on-failure
+      - name: G6 UndefinedBehaviorSanitizer
+        if: always()
+        working-directory: cpp
+        run: |
+          cmake --preset gcc-ubsan -DCMAKE_CXX_COMPILER=g++-14
+          cmake --build build-ubsan -j$(nproc)
+          ctest --test-dir build-ubsan --output-on-failure
+      # --- 覆盖率报告 ---
+      - name: 代码覆盖率
+        if: always()
+        working-directory: cpp
+        run: |
+          cmake --preset gcc-coverage -DCMAKE_CXX_COMPILER=g++-14
+          cmake --build build-coverage -j$(nproc)
+          ctest --test-dir build-coverage -E "(stress)" || true
+          cmake --build build-coverage --target coverage || true
+
+      - name: 上传覆盖率报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: cpp/build-coverage/coverage_report/
+          if-no-files-found: ignore
+
+      # --- 汇总 ---
+      - name: 门禁汇总报告
+        if: always()
+        run: python3 scripts/quality_gates/run_all_gates.py --level L2 --json --output gate_report.json
+
+      - name: 上传门禁报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-gate-report
+          path: gate_report.json

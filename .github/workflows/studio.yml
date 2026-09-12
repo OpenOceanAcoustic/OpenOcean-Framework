@@ -1,0 +1,29 @@
+name: Studio
+on:
+  push:
+    branches: [main]
+    paths: ['studio/**', 'service/contracts/**', '.github/workflows/studio.yml']
+  pull_request:
+    paths: ['studio/**', 'service/contracts/**', '.github/workflows/studio.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  studio:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - run: npm ci
+      - run: npm run check:api
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

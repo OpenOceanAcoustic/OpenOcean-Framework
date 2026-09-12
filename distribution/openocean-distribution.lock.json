@@ -1,43 +1,38 @@
 {
-  "format": "openocean.distribution.lock.v1",
+  "format": "openocean.distribution.lock.v2",
   "product_version": "0.0.1-alpha.1",
   "target": "windows-x86_64",
   "components": {
     "framework": {
-      "repository": "OpenOceanAcoustic/OpenOcean-Framework-Core",
-      "commit": "e4ffa85ccf8aac42e8062bc90b5156a9435706ce",
       "component_version": "0.0.1-alpha.1",
       "contracts": {
         "app_host": "openocean.app_host.control.v1",
         "stable_abi": "openocean.stable_payload.v1"
       },
-      "source_archive_sha256": "01ee215afed1fa35b37e96e4f0ff2d044fc925150681c88d60c4de8b29c0a15f"
+      "path": "."
     },
     "service": {
-      "repository": "OpenOceanAcoustic/OpenOcean-Framework-Service",
-      "commit": "66332b48f45478e9433e845296f779491bdf550e",
       "component_version": "0.0.1-alpha.1",
       "contracts": {
         "rest": "openocean.service.rest.v1"
       },
-      "source_archive_sha256": "6c778de639d294a2b77e82221d78b39bcead4e44ce2dfe2abcbf7fe2b5a056dd",
-      "openapi_sha256": "7d8237f568d4b4d2b62430172e65b7fa59a9ef1bc47540138a3a6351c2565932"
+      "openapi_sha256": "7d8237f568d4b4d2b62430172e65b7fa59a9ef1bc47540138a3a6351c2565932",
+      "path": "service"
     },
     "studio": {
-      "repository": "OpenOceanAcoustic/OpenOcean-Framework-Studio",
-      "commit": "6623b354395d0b6b11ce12c43c5ab7e1364565bb",
       "component_version": "0.0.1-alpha.1",
       "contracts": {
         "rest": "openocean.service.rest.v1",
         "runtime_config": "openocean.studio.runtime_config.v1"
       },
-      "source_archive_sha256": "53a694929291dc11231e8dc3b17b6976a54e1311730e7b663b21af9fce490cf1"
+      "path": "studio"
     },
     "bellhop_reference_plugin": {
       "repository": "OpenOceanAcoustic/OpenOcean-Framework-Plugin-Bellhop",
       "commit": "3fb89a2ae06225d91bebfc0562aa0f74c01b6230",
       "component_version": "1.0.0",
-      "source_archive_sha256": "821e33be48b2cacbbf10c8d12985dadffc5ed78de40979bd72a0ac496c776eae"
+      "source_tree": "f0e8e47776499f95260e34c36b074202327eb085"
     }
-  }
+  },
+  "repository": "OpenOceanAcoustic/OpenOcean-Framework"
 }

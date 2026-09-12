@@ -4,16 +4,16 @@ Set-StrictMode -Version Latest
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $seriesRoot = Split-Path -Parent $root
 $frameworkRoot = if ([string]::IsNullOrWhiteSpace($env:OPENOCEAN_FRAMEWORK_ROOT)) {
-    Join-Path $seriesRoot 'OpenOcean-Framework-Core'
+    $seriesRoot
 } else { $env:OPENOCEAN_FRAMEWORK_ROOT }
 $serviceRoot = if ([string]::IsNullOrWhiteSpace($env:OPENOCEAN_SERVICE_ROOT)) {
-    Join-Path $seriesRoot 'OpenOcean-Framework-Service'
+    Join-Path $seriesRoot 'service'
 } else { $env:OPENOCEAN_SERVICE_ROOT }
 $studioRoot = if ([string]::IsNullOrWhiteSpace($env:OPENOCEAN_STUDIO_ROOT)) {
-    Join-Path $seriesRoot 'OpenOcean-Framework-Studio'
+    Join-Path $seriesRoot 'studio'
 } else { $env:OPENOCEAN_STUDIO_ROOT }
 $bellhopPluginRoot = if ([string]::IsNullOrWhiteSpace($env:OPENOCEAN_BELLHOP_PLUGIN_ROOT)) {
-    Join-Path $seriesRoot 'OpenOcean-Framework-Plugin-Bellhop'
+    Join-Path (Split-Path -Parent $seriesRoot) 'OpenOcean-Framework-Plugin-Bellhop'
 } else { $env:OPENOCEAN_BELLHOP_PLUGIN_ROOT }
 $result = & (Join-Path $root 'scripts\Test-DistributionLock.ps1') `
     -FrameworkRoot $frameworkRoot `

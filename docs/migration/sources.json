@@ -1,0 +1,45 @@
+{
+  "format": "openocean.repository_migration.v1",
+  "sources": [
+    {
+      "component": "core",
+      "repository": "OpenOceanAcoustic/OpenOcean-Framework-Core",
+      "commit": "822674f1d0f1965a802a8e641cfa51b171b09b75",
+      "destination": ".",
+      "source_tree": "862af7a1e0ab106aed774f6c5ce1c97e18d17a5e",
+      "archive_branch": "archive/core/main"
+    },
+    {
+      "component": "service",
+      "repository": "OpenOceanAcoustic/OpenOcean-Framework-Service",
+      "commit": "66332b48f45478e9433e845296f779491bdf550e",
+      "destination": "service",
+      "source_tree": "c9152a1b6f0e1bdc2dea08460ef2dbd5d79fe943",
+      "archive_branch": "archive/service/main"
+    },
+    {
+      "component": "studio",
+      "repository": "OpenOceanAcoustic/OpenOcean-Framework-Studio",
+      "commit": "6623b354395d0b6b11ce12c43c5ab7e1364565bb",
+      "destination": "studio",
+      "source_tree": "3b968b6f00f9d8041e60b4d0bc6f4563cca2ca03",
+      "archive_branch": "archive/studio/main"
+    },
+    {
+      "component": "distribution",
+      "repository": "OpenOceanAcoustic/OpenOcean-Framework-Distribution",
+      "commit": "5a61db2fe1b62e5ebeeb6211bdfd05c2683c9743",
+      "destination": "distribution",
+      "source_tree": "4aab37a470d5fd2fa0fa228c942c0145775f9e9a",
+      "archive_branch": "archive/distribution/main"
+    },
+    {
+      "component": "docs",
+      "repository": "OpenOceanAcoustic/OpenOcean-Framework-Docs",
+      "commit": "06d4cf49264536c3a497291aecd7aa846846e3fd",
+      "destination": "docs/framework",
+      "source_tree": "2ab1621e6294e71d8e24081f903da01e78720438",
+      "archive_branch": "archive/docs/main"
+    }
+  ]
+}

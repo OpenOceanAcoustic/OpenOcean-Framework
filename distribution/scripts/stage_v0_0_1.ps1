@@ -9,7 +9,7 @@ param(
     [string]$StageRoot = '',
     [string]$ReleaseOutputRoot = '',
     [string]$Preset = 'gcc-release',
-    [string]$Python = 'C:\Users\ly\AppData\Local\Programs\Python\Python312\python.exe'
+    [string]$Python = 'python'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,10 +20,10 @@ if ([string]::IsNullOrWhiteSpace($DistributionRoot)) {
 }
 $DistributionRoot = [System.IO.Path]::GetFullPath($DistributionRoot)
 $seriesRoot = Split-Path -Parent $DistributionRoot
-if ([string]::IsNullOrWhiteSpace($FrameworkRoot)) { $FrameworkRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Core' }
-if ([string]::IsNullOrWhiteSpace($ServiceRoot)) { $ServiceRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Service' }
-if ([string]::IsNullOrWhiteSpace($StudioRoot)) { $StudioRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Studio' }
-if ([string]::IsNullOrWhiteSpace($BellhopPluginRoot)) { $BellhopPluginRoot = Join-Path $seriesRoot 'OpenOcean-Framework-Plugin-Bellhop' }
+if ([string]::IsNullOrWhiteSpace($FrameworkRoot)) { $FrameworkRoot = $seriesRoot }
+if ([string]::IsNullOrWhiteSpace($ServiceRoot)) { $ServiceRoot = Join-Path $seriesRoot 'service' }
+if ([string]::IsNullOrWhiteSpace($StudioRoot)) { $StudioRoot = Join-Path $seriesRoot 'studio' }
+if ([string]::IsNullOrWhiteSpace($BellhopPluginRoot)) { $BellhopPluginRoot = Join-Path (Split-Path -Parent $seriesRoot) 'OpenOcean-Framework-Plugin-Bellhop' }
 $FrameworkRoot = [System.IO.Path]::GetFullPath($FrameworkRoot)
 $ServiceRoot = [System.IO.Path]::GetFullPath($ServiceRoot)
 $StudioRoot = [System.IO.Path]::GetFullPath($StudioRoot)
@@ -65,14 +65,10 @@ foreach ($repo in @($FrameworkRoot, $ServiceRoot, $StudioRoot, $BellhopPluginRoo
     }
 }
 $lockGate = Join-Path $DistributionRoot 'scripts\Test-DistributionLock.ps1'
-Invoke-Native 'powershell' @(
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $lockGate,
-    '-FrameworkRoot', $FrameworkRoot,
-    '-ServiceRoot', $ServiceRoot,
-    '-StudioRoot', $StudioRoot,
-    '-BellhopPluginRoot', $BellhopPluginRoot
-) $DistributionRoot
-$lock = Get-Content -LiteralPath (Join-Path $DistributionRoot 'openocean-distribution.lock.json') -Raw | ConvertFrom-Json
+$lockJson = & $Python (Join-Path $FrameworkRoot 'scripts/distribution_lock.py') `
+    --plugin-root $BellhopPluginRoot --require-external --resolve
+if ($LASTEXITCODE -ne 0) { throw 'Distribution source verification failed.' }
+$lock = ($lockJson -join "`n") | ConvertFrom-Json
 $sourceCommit = [string]$lock.components.framework.commit
 
 $certificationSummary = Join-Path $CertificationRoot 'certification-summary.json'
@@ -80,6 +76,7 @@ if (-not (Test-Path -LiteralPath $certificationSummary -PathType Leaf)) {
     throw 'Plugin certification is missing. Run certify_v0_0_1_plugins.ps1 first.'
 }
 
+Invoke-Native 'cmake' @('--preset', $Preset) $FrameworkRoot
 Invoke-Native 'cmake' @('--build', '--preset', $Preset, '-j', '4') $FrameworkRoot
 Invoke-Native 'npm' @('run', 'check:api') $StudioRoot
 Invoke-Native 'npm' @('run', 'build') $StudioRoot
@@ -166,7 +163,7 @@ foreach ($relativeRoot in @(
     Invoke-Native 'powershell' @(
         '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $peAudit,
         '-Root', (Join-Path $StageRoot $relativeRoot),
-        '-Objdump', 'D:\MSYS2\ucrt64\bin\objdump.exe'
+        '-Objdump', 'objdump'
     ) $DistributionRoot
 }
 
@@ -181,7 +178,7 @@ $entries = foreach ($file in $files) {
         sha256 = $hash.Hash.ToLowerInvariant()
     }
 }
-$compiler = (& 'D:\MSYS2\ucrt64\bin\g++.exe' --version | Select-Object -First 1).Trim()
+$compiler = (& 'g++' --version | Select-Object -First 1).Trim()
 $manifest = [ordered]@{
     format = 'openocean.release_manifest'
     format_version = 1

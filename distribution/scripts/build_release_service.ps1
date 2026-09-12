@@ -14,7 +14,7 @@ if ([string]::IsNullOrWhiteSpace($DistributionRoot)) {
 }
 $DistributionRoot = [System.IO.Path]::GetFullPath($DistributionRoot)
 if ([string]::IsNullOrWhiteSpace($ServiceRoot)) {
-    $ServiceRoot = Join-Path (Split-Path -Parent $DistributionRoot) 'OpenOcean-Framework-Service'
+    $ServiceRoot = Join-Path (Split-Path -Parent $DistributionRoot) 'service'
 }
 $ServiceRoot = [System.IO.Path]::GetFullPath($ServiceRoot)
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
