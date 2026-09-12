@@ -79,4 +79,16 @@ python service/scripts/export_openapi.py --check
 保留在 `analysis.yml` 的 PR/手动流程。生产认证没有因此关闭。
 
 GitHub Projects API 因令牌缺少 read:project 权限未能核验。组织看板及旧 Actions 历史
-不在源码迁移范围内，旧仓保留供追溯；未删除其记录。旧仓归档结果完成后更新本节。
+不在源码迁移范围内，旧仓保留供追溯；未删除其记录。5 个源仓已于 2026-09-13 全部归档，仓库主页指向新主仓；新仓保持 Private/可写，Plugin
+保持独立且未归档。每个归档操作的仓库 ID 与结果见 [archive-results.json](archive-results.json)。
+
+远端验证：
+
+- [Studio](https://github.com/OpenOceanAcoustic/OpenOcean-Framework/actions/runs/34717770645)：通过。
+- [产品契约与迁移](https://github.com/OpenOceanAcoustic/OpenOcean-Framework/actions/runs/34717874706)：通过。
+- [架构边界](https://github.com/OpenOceanAcoustic/OpenOcean-Framework/actions/runs/34717874727)：既有规则冲突失败。
+- [Windows 原生和 Service 集成](https://github.com/OpenOceanAcoustic/OpenOcean-Framework/actions/runs/34717770489)：记录时仍在构建，未计入已通过门禁。
+
+发行锁额外验证：autocrlf=true/false/input 均通过；未锁定的新插件 HEAD 被拒绝。
+本地完整克隆、构建日志、Git bundle 和原仓元数据备份位于本次工作区的
+`openocean-migration-2026-09-13/`，未作为产品构建依赖或制品提交。

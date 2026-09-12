@@ -1,6 +1,6 @@
 # Framework Monorepo Migration
 
-状态：本地迁移及范围内验证完成，发布与归档记录见产品根 `docs/migration/README.md`。
+状态：新私有主仓已推送，fresh clone 核验通过，5 个旧仓已归档；详细验证和未完成门禁见产品根 `docs/migration/README.md`。
 
 代码事实：Core、Service、Studio、Distribution、Docs 保留完整 main 历史后合并。
 设计边界：模块职责、AppHost/REST/Stable ABI 协议、Runner/Snapshot 保持，插件与算法继续独立。

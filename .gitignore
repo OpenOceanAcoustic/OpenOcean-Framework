@@ -71,3 +71,6 @@ artifacts/
 .openapi-workspace/
 playwright-report*/
 test-results*/
+
+# Machine-local compiler/toolchain overrides
+CMakeUserPresets.json

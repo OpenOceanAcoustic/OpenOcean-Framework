@@ -1,0 +1,32 @@
+[
+  {
+    "repository": "OpenOceanAcoustic/OpenOcean-Framework-Core",
+    "id": 1304602005,
+    "archived": true,
+    "homepage": "https://github.com/OpenOceanAcoustic/OpenOcean-Framework"
+  },
+  {
+    "repository": "OpenOceanAcoustic/OpenOcean-Framework-Service",
+    "id": 1304602027,
+    "archived": true,
+    "homepage": "https://github.com/OpenOceanAcoustic/OpenOcean-Framework"
+  },
+  {
+    "repository": "OpenOceanAcoustic/OpenOcean-Framework-Studio",
+    "id": 1304602057,
+    "archived": true,
+    "homepage": "https://github.com/OpenOceanAcoustic/OpenOcean-Framework"
+  },
+  {
+    "repository": "OpenOceanAcoustic/OpenOcean-Framework-Distribution",
+    "id": 1304602079,
+    "archived": true,
+    "homepage": "https://github.com/OpenOceanAcoustic/OpenOcean-Framework"
+  },
+  {
+    "repository": "OpenOceanAcoustic/OpenOcean-Framework-Docs",
+    "id": 1304602118,
+    "archived": true,
+    "homepage": "https://github.com/OpenOceanAcoustic/OpenOcean-Framework"
+  }
+]
