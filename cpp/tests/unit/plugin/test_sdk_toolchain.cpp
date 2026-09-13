@@ -597,6 +597,12 @@ TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact ca
     const auto body = nlohmann::json::parse(process_descriptor->body_json);
     REQUIRE(body.at("capabilities").at("shared_artifacts") == true);
     REQUIRE(body.at("capabilities").at("artifact_transports").at(0) == "shared_memory");
+    REQUIRE(body.at("capabilities").at("shared_artifact_layouts") ==
+            nlohmann::json::array({"openocean.shared.v2"}));
+    const auto file_only = build_process_worker_stub_descriptor(
+        package.spec, toolchain_node(), "${WORKER}", false);
+    REQUIRE(nlohmann::json::parse(file_only.body_json)
+                .at("capabilities").at("shared_artifact_layouts").empty());
 
     const auto files = generate_sdk_files(package);
     REQUIRE(validate_generated_files(files).ok());

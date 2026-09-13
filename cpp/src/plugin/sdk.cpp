@@ -2713,6 +2713,9 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
                                {"worker_concurrency", "process_per_request_lane"}};
     body["capabilities"] = OrderedJson{
         {"shared_artifacts", shared_artifacts},
+        {"shared_artifact_layouts", shared_artifacts
+            ? OrderedJson::array({"openocean.shared.v2"})
+            : OrderedJson::array()},
         {"artifact_transports", shared_artifacts
             ? OrderedJson::array({"shared_memory", "file"})
             : OrderedJson::array({"file"})},
