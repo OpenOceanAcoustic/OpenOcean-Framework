@@ -903,11 +903,17 @@ Status validate_shared_artifact_allocation_request(
                             "run_id",
                             "Use a non-empty run id with alnum, dot, dash, or underscore.");
     }
-    if (!valid_identity(request.node_id)) {
+    // Node identities include frame paths. They are opaque accounting keys, never
+    // filesystem or OS mapping names; shared_name is independently generated.
+    const bool valid_node = !request.node_id.empty() && request.node_id.size() <= 65536U &&
+        std::all_of(request.node_id.begin(), request.node_id.end(), [](unsigned char ch) {
+            return ch >= 32U && ch != 127U;
+        });
+    if (!valid_node) {
         return shared_error(ErrorCode::kInvalidArgument,
                             "shared artifact node_id is invalid",
                             "node_id",
-                            "Use a non-empty node id with alnum, dot, dash, or underscore.");
+                            "Use a non-empty frame node identity without control bytes, at most 64 KiB.");
     }
     if (!valid_identity(request.artifact_id)) {
         return shared_error(ErrorCode::kInvalidArgument,

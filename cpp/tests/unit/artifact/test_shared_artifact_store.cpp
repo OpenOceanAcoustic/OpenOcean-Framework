@@ -138,7 +138,7 @@ TEST_CASE("SharedArtifactStore enforces budgets and defensive request validation
     REQUIRE(too_large.status().code() == ErrorCode::kResourceExhausted);
 
     auto invalid = request(4);
-    invalid.node_id = "../bad";
+    invalid.node_id = std::string("node\0bad", 8);
     auto validation = validate_shared_artifact_allocation_request(
         invalid, budget, SharedArtifactStats{});
     REQUIRE_FALSE(validation.ok());
@@ -188,7 +188,7 @@ TEST_CASE("SharedArtifactStore validates every allocation identity field",
     REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
 
     invalid = base;
-    invalid.node_id = "bad/node";
+    invalid.node_id = "bad\nnode";
     REQUIRE_FALSE(validate_shared_artifact_allocation_request(invalid, budget, stats).ok());
 
     invalid = base;
@@ -615,4 +615,24 @@ TEST_CASE("SharedArtifactStore rejects genuine raw v1 OS mappings on both platfo
     REQUIRE(legacy.valid());
     REQUIRE_FALSE(map_named_shared_artifact_for_write(legacy.name, 8).ok());
     REQUIRE_FALSE(map_named_shared_artifact_for_read(legacy.name, 8).ok());
+}
+
+TEST_CASE("SharedArtifactStore accepts nested frame identities without using them as OS names", "[artifact][shared][nested]") {
+    SharedArtifactBudget budget;
+    budget.max_node_bytes = 8;
+    SharedArtifactStore store(budget, 31);
+    auto first = request(8);
+    first.node_id = "root/call.B#0::call.C#0::worker";
+    auto allocation = store.allocate(first);
+    REQUIRE(allocation.ok());
+    REQUIRE(allocation.value().descriptor.artifact.producer_node_id == first.node_id);
+    REQUIRE(allocation.value().shared_name.find("root") == std::string::npos);
+    REQUIRE(store.allocate(first).is_error());
+    auto second = first;
+    second.node_id = "root/call.B#1::call.C#0::worker";
+    REQUIRE(store.allocate(second).ok());
+    second.node_id.assign(65537, 'a');
+    REQUIRE(store.allocate(second).is_error());
+    store.shutdown();
+    REQUIRE(store.stats().active_allocations == 0);
 }
