@@ -508,7 +508,7 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
             boundary.node_id = node->node_id;
             boundary.interface_asset_id = node->language.interface_asset_id;
             boundary.method_id = node->language.method_id;
-            const auto status = controller->on_boundary(std::move(boundary));
+            const auto status = controller->on_boundary(boundary);
             if (!status.ok()) return Result<std::vector<SimulationEvent>>::Error(status);
         }
         activated_nodes.insert(node->node_id);
@@ -669,7 +669,7 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
             boundary.node_id = node->node_id;
             boundary.interface_asset_id = node->language.interface_asset_id;
             boundary.method_id = node->language.method_id;
-            const auto status = controller->on_boundary(std::move(boundary));
+            const auto status = controller->on_boundary(boundary);
             if (!status.ok()) return Result<std::vector<SimulationEvent>>::Error(status);
         }
         completed_nodes.insert(node->node_id);

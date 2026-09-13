@@ -323,7 +323,7 @@ public:
         boundary.kind = debug::DebugBoundaryKind::kCallableReturn;
         boundary.asset_id = asset_id_;
         boundary.call_site_path = call_site_path_;
-        (void)controller_->on_boundary(std::move(boundary));
+        (void)controller_->on_boundary(boundary);
         controller_->pop_call_frame(frame_id_);
     }
 
@@ -347,7 +347,7 @@ public:
         boundary_.kind = debug::DebugBoundaryKind::kAfterNode;
         (void)debug::capture_node_watches(node_, debug::DebugBoundaryKind::kAfterNode, context_,
                                           *controller_);
-        (void)controller_->on_boundary(std::move(boundary_));
+        (void)controller_->on_boundary(boundary_);
     }
 
 private:
@@ -642,7 +642,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
         if (auto controller = context.debug_controller()) {
             debug::DebugBoundary boundary;
             boundary.kind = debug::DebugBoundaryKind::kStateRollback;
-            (void)controller->on_boundary(std::move(boundary));
+            (void)controller->on_boundary(boundary);
         }
         return result;
     }
@@ -659,7 +659,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
     if (auto controller = context.debug_controller()) {
         debug::DebugBoundary boundary;
         boundary.kind = debug::DebugBoundaryKind::kStateCommit;
-        (void)controller->on_boundary(std::move(boundary));
+        (void)controller->on_boundary(boundary);
     }
     result.value().state_digest = state_store_.digest();
     if (key.has_value() && context.cache_store() != nullptr &&
@@ -899,7 +899,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             boundary.kind = debug::DebugBoundaryKind::kCallableEnter;
             boundary.asset_id = callable->asset_id;
             boundary.call_site_path = call_site_path;
-            const auto status = debug_controller->on_boundary(std::move(boundary));
+            const auto status = debug_controller->on_boundary(boundary);
             if (!status.ok()) return Result<std::unique_ptr<Frame>>::Error(status);
         }
 
