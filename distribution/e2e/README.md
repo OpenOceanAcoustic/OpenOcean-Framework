@@ -42,3 +42,13 @@ Playwright report. `OPENOCEAN_E2E_KEEP_WORKSPACE=1` retains the isolated
 `build/pbe08-real-e2e` workspace after success. Every invocation recreates only
 that owned workspace. Linux shutdown first allows the Service to close its
 AppHost, then cleans residual descendants in the test's own process groups.
+
+
+The `raymode` fixture consumes the exactly locked Bellhop 0.2.0 packages through
+`OPENOCEAN_RAYMODE_PLUGIN_DIST`. It installs both packages through Studio, edits
+an explicit small model grid through visible fields, connects nine field bindings,
+runs the real worker, verifies SHD content against the native Snapshot digest,
+checks resource drain, then tests wire/node removal. Use the same orchestration
+command with `OPENOCEAN_E2E_FIXTURE=raymode`. The process-only AppHost model test
+and this true Service/browser flow are separate evidence; neither certifies all
+physical numerical models or Windows production support.

@@ -43,7 +43,7 @@ if ($Preset -ne 'gcc-release') {
 $productVersion = (Get-Content -LiteralPath (Join-Path $DistributionRoot 'VERSION') -Raw).Trim()
 $releaseName = "OpenOcean-$productVersion-windows-x86_64"
 if ([string]::IsNullOrWhiteSpace($CertificationRoot)) {
-    $CertificationRoot = Join-Path $DistributionRoot 'artifacts\v0.0.1-plugin-certification'
+    $CertificationRoot = Join-Path $DistributionRoot 'artifacts\v0.0.2-plugin-certification'
 }
 if ([string]::IsNullOrWhiteSpace($ReleaseOutputRoot)) {
     $ReleaseOutputRoot = Join-Path $DistributionRoot 'artifacts\releases'

@@ -16,20 +16,20 @@ const python = process.env.OPENOCEAN_E2E_PYTHON
   ?? (process.platform === 'win32' ? 'python' : 'python3');
 const outputLimit = 256 * 1024;
 const fixture = process.env.OPENOCEAN_E2E_FIXTURE ?? 'oob';
-if (!['oob', 'core-chain'].includes(fixture)) throw new Error(`unknown real E2E fixture: ${fixture}`);
+if (!['oob', 'raymode', 'core-chain'].includes(fixture)) throw new Error(`unknown real E2E fixture: ${fixture}`);
 const suffix = process.platform === 'win32' ? '.exe' : '';
 const builder = process.env.OPENOCEAN_PLUGIN_BUILDER
   ?? resolve(repoRoot, `bin/gcc-debug/builder/openocean_plugin_builder${suffix}`);
 const mockWorker = process.env.OPENOCEAN_MOCK_WORKER
   ?? resolve(repoRoot, `build/gcc-debug/cpp/oo_process_pool_mock_worker${suffix}`);
 const coreChainApkg = resolve(workspace, 'fixtures/core-chain.apkg');
-const oobPluginDist = process.env.OPENOCEAN_OOB_PLUGIN_DIST
+const oobPluginDist = process.env.OPENOCEAN_RAYMODE_PLUGIN_DIST ?? process.env.OPENOCEAN_OOB_PLUGIN_DIST
   ?? resolve(repoRoot, '../OpenOcean-Framework-Plugin-Bellhop/dist');
 
 // Validate external inputs before resetting an owned test workspace.
 await access(appHost);
 await access(builder);
-if (fixture === 'oob') await access(oobPluginDist);
+if (fixture !== 'core-chain') await access(oobPluginDist);
 else await access(mockWorker);
 assertTestWorkspace(workspace);
 await rm(workspace, { recursive: true, force: true });
@@ -78,7 +78,7 @@ try {
   const playwrightCommand = [process.execPath, [
     resolve(distributionRoot, 'node_modules/@playwright/test/cli.js'), 'test',
     process.env.OPENOCEAN_E2E_SPEC ?? (fixture === 'core-chain'
-      ? 'nested-core-chain.spec.ts' : '(?:oob|flow-palette-authoring).*\\.spec\\.ts'),
+      ? 'nested-core-chain.spec.ts' : fixture === 'raymode' ? 'raymode-visual-closure.spec.ts' : '(?:oob|flow-palette-authoring).*\\.spec\\.ts'),
     ...(process.env.OPENOCEAN_E2E_GREP ? ['--grep', process.env.OPENOCEAN_E2E_GREP] : []),
     '--config', 'playwright.real.config.ts',
   ]];
@@ -90,6 +90,7 @@ try {
         PBE08_E2E_BASE_URL: uiBase,
         PBE08_E2E_WORKSPACE: workspace.replaceAll('\\', '/'),
         OPENOCEAN_OOB_PLUGIN_DIST: oobPluginDist.replaceAll('\\', '/'),
+        OPENOCEAN_RAYMODE_PLUGIN_DIST: oobPluginDist.replaceAll('\\', '/'),
       },
       stdio: 'inherit',
     });

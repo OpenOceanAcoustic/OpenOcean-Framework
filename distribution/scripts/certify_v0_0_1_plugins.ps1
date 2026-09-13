@@ -3,7 +3,7 @@ param(
     [string]$FrameworkRoot = '',
     [string]$DistributionRoot = '',
     [string]$BellhopPluginRoot = '',
-    [Parameter(Mandatory = $true)][string]$OobWorker,
+    [string]$Python = 'python',
     [string]$CertificationRoot = '',
     [string]$Preset = 'gcc-release'
 )
@@ -50,12 +50,13 @@ function Reset-OwnedDirectory([string]$Path, [string]$OwnerRoot) {
 
 $FrameworkRoot = [System.IO.Path]::GetFullPath($FrameworkRoot)
 $BellhopPluginRoot = [System.IO.Path]::GetFullPath($BellhopPluginRoot)
-$OobWorker = [System.IO.Path]::GetFullPath($OobWorker)
-if (-not (Test-Path -LiteralPath $OobWorker -PathType Leaf)) {
-    throw "OOB process worker is missing: $OobWorker"
-}
+# Verify the complete plugin/model source closure before building a package.
+Invoke-Native $Python @(
+    (Join-Path $FrameworkRoot 'scripts/distribution_lock.py'),
+    '--plugin-root', $BellhopPluginRoot, '--require-external'
+) $FrameworkRoot
 if ([string]::IsNullOrWhiteSpace($CertificationRoot)) {
-    $CertificationRoot = Join-Path $DistributionRoot 'artifacts\v0.0.1-plugin-certification'
+    $CertificationRoot = Join-Path $DistributionRoot 'artifacts\v0.0.2-plugin-certification'
 }
 $CertificationRoot = Reset-OwnedDirectory $CertificationRoot $DistributionRoot
 
@@ -71,7 +72,7 @@ if (-not (Test-Path -LiteralPath $sdkSource -PathType Container)) {
 Get-ChildItem -LiteralPath $sdkSource -Force |
     Copy-Item -Destination $sdkRoot -Recurse -Force
 
-$buildRoot = Join-Path $CertificationRoot 'external-oob-build'
+$buildRoot = Join-Path $CertificationRoot 'external-raymode-build'
 $distRoot = Join-Path $CertificationRoot 'dist'
 $reportRoot = Join-Path $CertificationRoot 'reports'
 [void](New-Item -ItemType Directory -Path $distRoot,$reportRoot -Force)
@@ -82,7 +83,6 @@ $configure = @(
     '-G', 'Ninja',
     '-DCMAKE_BUILD_TYPE=Release',
     "-DOPENOCEAN_SDK_ROOT=$($sdkRoot.Replace('\','/'))",
-    "-DOPENOCEAN_OOB_WORKER=$($OobWorker.Replace('\','/'))",
     "-DOPENOCEAN_APKG_OUTPUT_DIR=$($distRoot.Replace('\','/'))",
     '-DBUILD_TESTING=ON'
 )
@@ -91,8 +91,8 @@ Invoke-Native 'cmake' @('--build', $buildRoot, '-j', '4') $FrameworkRoot
 Invoke-Native 'ctest' @('--test-dir', $buildRoot, '--output-on-failure') $FrameworkRoot
 
 $validator = Join-Path $sdkRoot 'tools\openocean_apkg_validator.exe'
-$computePackage = Join-Path $distRoot 'oob_compute.apkg'
-$writerPackage = Join-Path $distRoot 'oob_shd_writer.apkg'
+$computePackage = Join-Path $distRoot 'bellhop_compute.apkg'
+$writerPackage = Join-Path $distRoot 'bellhop_shd_writer.apkg'
 foreach ($required in @($validator, $computePackage, $writerPackage)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Certification artifact is missing: $required"
@@ -103,13 +103,13 @@ Invoke-Native $validator @(
     'validate', $computePackage,
     '--profile', 'full',
     '--isolation-root', (Join-Path $CertificationRoot 'isolation\compute'),
-    '--json', (Join-Path $reportRoot 'oob_compute.full.json')
+    '--json', (Join-Path $reportRoot 'bellhop_compute.full.json')
 ) $FrameworkRoot
 Invoke-Native $validator @(
     'validate', $writerPackage,
     '--profile', 'health',
     '--isolation-root', (Join-Path $CertificationRoot 'isolation\writer'),
-    '--json', (Join-Path $reportRoot 'oob_shd_writer.health.json')
+    '--json', (Join-Path $reportRoot 'bellhop_shd_writer.health.json')
 ) $FrameworkRoot
 
 $packages = foreach ($package in @($computePackage, $writerPackage)) {
@@ -123,15 +123,15 @@ $packages = foreach ($package in @($computePackage, $writerPackage)) {
     }
 }
 $summary = [ordered]@{
-    format = 'openocean.v0_0_1.plugin_certification'
+    format = 'openocean.v0_0_2.plugin_certification'
     format_version = 1
     generated_at_utc = [DateTime]::UtcNow.ToString('o')
     sdk_root = $sdkRoot.Replace('\','/')
     external_build_root = $buildRoot.Replace('\','/')
     packages = $packages
     gates = [ordered]@{
-        oob_compute = 'full'
-        oob_shd_writer = 'health'
+        bellhop_compute = 'full'
+        bellhop_shd_writer = 'health'
         writer_smoke = 'covered by Compute -> SHD Writer release E2E'
     }
 }
