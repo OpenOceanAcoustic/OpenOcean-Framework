@@ -59,6 +59,10 @@ namespace detail {
     }
 
     const auto& input = node.inputs.front();
+    if (context.has_data(node.node_id, input.pin_id, input.schema_id, input.type_id)) {
+        return Result<PythonDataRef>::Ok(make_ref(
+            input, context.get_data(node.node_id, input.pin_id, input.schema_id, input.type_id)));
+    }
     const auto bindings = context.data_input_bindings(node.node_id);
     const auto binding_it =
         std::find_if(bindings.begin(), bindings.end(),
@@ -67,10 +71,6 @@ namespace detail {
         return Result<PythonDataRef>::Error(python_error(
             ErrorCode::kMissingDependency, "Python worker input has no upstream data binding",
             "edges", "Connect the Python input pin or provide a default worker input."));
-    }
-    if (context.has_data(node.node_id, input.pin_id, input.schema_id, input.type_id)) {
-        return Result<PythonDataRef>::Ok(make_ref(
-            input, context.get_data(node.node_id, input.pin_id, input.schema_id, input.type_id)));
     }
     if (!context.has_data(binding_it->source_node_id, binding_it->source_pin_id,
                           binding_it->schema_id, binding_it->source_type_id)) {

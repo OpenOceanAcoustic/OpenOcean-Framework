@@ -31,6 +31,35 @@
 
 using namespace openocean;
 
+TEST_CASE("Python domain requests preserve private parameters and bounded grants",
+          "[python][domain][protocol]") {
+    python::PythonWorkerRequest request;
+    request.request_id = "run:node";
+    request.node_id = "node";
+    request.resources = python::PythonResourceGrant{};
+    request.parameters_json = R"({"numerical_step":2.0})";
+    python::PythonDataRef output;
+    output.schema_id = "domain.result";
+    output.type_id = "domain.result.payload";
+    request.output_contracts.emplace("result", output);
+    auto encoded = python::python_worker_request_to_json(request);
+    REQUIRE(encoded.ok());
+    auto decoded = python::python_worker_request_from_json(encoded.value());
+    REQUIRE(decoded.ok());
+    REQUIRE(decoded.value().resources.has_value());
+    CHECK(decoded.value().resources->threads == 1);
+    CHECK(decoded.value().output_contracts.at("result").schema_id == "domain.result");
+    CHECK(nlohmann::json::parse(decoded.value().parameters_json).at("numerical_step") == 2.0);
+    request.resources->memory_bytes = 0;
+    CHECK_FALSE(python::python_worker_request_to_json(request).ok());
+    auto invalid = nlohmann::json::parse(encoded.value());
+    invalid["resources"]["threads"] = -1;
+    CHECK_FALSE(python::python_worker_request_from_json(invalid.dump()).ok());
+    invalid["resources"]["threads"] = 1;
+    invalid["parameters"] = nlohmann::json::array();
+    CHECK_FALSE(python::python_worker_request_from_json(invalid.dump()).ok());
+}
+
 namespace {
 
 struct TempDir {

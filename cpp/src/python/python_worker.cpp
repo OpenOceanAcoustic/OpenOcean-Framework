@@ -76,15 +76,10 @@ void emit_worker_diagnostics(runtime::RunContext& context, const compiler::PlanN
     }
 }
 
-[[nodiscard]] const compiler::PlanPinContract* find_output_pin(
-    const compiler::PlanNode& node, std::string_view output_pin_id) noexcept {
-    const auto it = std::find_if(node.outputs.begin(), node.outputs.end(),
-                                 [&](const auto& pin) { return pin.pin_id == output_pin_id; });
-    return it == node.outputs.end() ? nullptr : &(*it);
-}
-
 [[nodiscard]] std::optional<PythonWorkerSpec> spec_for_node(const PythonWorkerOptions& options,
-                                                            const compiler::PlanNode& node) {
+                                                           const compiler::PlanNode& node) {
+    if (auto it = options.specs_by_executor_key.find(runtime::node_executor_key(node));
+        it != options.specs_by_executor_key.end()) return it->second;
     const auto by_node = options.specs_by_node_id.find(node.node_id);
     if (by_node != options.specs_by_node_id.end()) return by_node->second;
     const auto by_manifest = options.specs_by_manifest_node_id.find(node.manifest_node_id);
@@ -94,7 +89,9 @@ void emit_worker_diagnostics(runtime::RunContext& context, const compiler::PlanN
 
 [[nodiscard]] std::vector<std::string> python_manifest_ids(const PythonWorkerOptions& options) {
     std::vector<std::string> ids;
-    ids.push_back(options.default_manifest_node_id);
+    if (options.specs_by_executor_key.empty() && options.specs_by_manifest_node_id.empty())
+        ids.push_back(options.default_manifest_node_id);
+    for (const auto& [key, _] : options.specs_by_executor_key) ids.push_back(key);
     for (const auto& [manifest_id, _] : options.specs_by_manifest_node_id) {
         ids.push_back(manifest_id);
     }
@@ -183,7 +180,14 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
 
     const auto execution_deadline = std::chrono::steady_clock::now() + spec.timeout;
     const auto pipe_contract = effective_pipe_contract(spec);
-    auto request_json = python_worker_request_to_json(request);
+    // Caller payloads cannot enlarge this allowance. A Field-Core bridge creates
+    // its subordinate ModelSession from these limits, never machine defaults.
+    auto granted_request = request;
+    granted_request.resources = PythonResourceGrant{};
+    granted_request.resources->max_output_bytes =
+        std::min(spec.max_message_bytes, spec.max_stdout_bytes);
+    granted_request.resources->timeout_millis = static_cast<std::uint64_t>(spec.timeout.count());
+    auto request_json = python_worker_request_to_json(granted_request);
     if (request_json.is_error()) {
         result.status = request_json.status();
         return result;
@@ -323,16 +327,6 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             node.node_id, python_node_provenance_attributes(*spec, resolved_environment.value(),
                                                             effective_cache_identity.value()));
 
-        const auto* output = find_output_pin(node, spec->output_pin_id);
-        if (output == nullptr) {
-            auto status = python_error(
-                ErrorCode::kInvalidArgument,
-                "Python worker output pin is not declared by the plan node", "output_pin_id",
-                "Declare PythonWorkerSpec output_pin_id on the ExecutionPlan node.");
-            emit_python_diagnostic(context, node, status);
-            throw std::runtime_error(status.message());
-        }
-
         const bool cache_identity_matches = node.adapter_id == spec->cache_identity ||
                                             node.adapter_id == effective_cache_identity.value();
         if (executor_options->require_cache_identity &&
@@ -347,20 +341,6 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             throw std::runtime_error(status.message());
         }
 
-        auto input = python_input_for_node(*executor_options, node, context);
-        if (input.is_error()) {
-            auto status = input.status();
-            emit_python_diagnostic(context, node, status);
-            throw std::runtime_error(status.message());
-        }
-
-        auto input_status =
-            validate_python_data_ref(input.value(), *spec, "inputs." + owned(kPythonInputPinId));
-        if (!input_status.ok()) {
-            emit_python_diagnostic(context, node, input_status);
-            throw std::runtime_error(input_status.message());
-        }
-
         PythonWorkerRequest request;
         request.cancellation = context.cancellation_token();
         request.worker_budget = executor_options->worker_budget;
@@ -369,10 +349,36 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
         request.node_id = node.node_id;
         request.manifest_node_id = node.manifest_node_id;
         request.adapter_id = node.adapter_id;
-        const auto input_pin_id =
-            node.inputs.empty() ? owned(kPythonInputPinId) : node.inputs.front().pin_id;
-        auto input_ref = std::move(input).value();
-        request.inputs.emplace(input_pin_id, std::move(input_ref));
+        for (const auto& pin : node.inputs) {
+            auto single_input_node = node;
+            single_input_node.inputs = {pin};
+            auto input = python_input_for_node(*executor_options, single_input_node, context);
+            auto status = input.is_error() ? input.status()
+                : validate_python_data_ref(input.value(), *spec, "inputs." + pin.pin_id);
+            if (!status.ok()) {
+                emit_python_diagnostic(context, node, status);
+                throw std::runtime_error(status.message());
+            }
+            request.inputs.emplace(pin.pin_id, std::move(input).value());
+        }
+        if (node.inputs.empty() && node.plugin_id == kPythonPluginId) {
+            auto input = python_input_for_node(*executor_options, node, context);
+            if (input.is_error()) throw std::runtime_error(input.status().message());
+            request.inputs.emplace(owned(kPythonInputPinId), std::move(input).value());
+        }
+        if (const auto parameters = context.fixed_node_payload(node.node_id)) {
+            request.parameters_json = payload_to_string(*parameters);
+        } else if (const auto found = executor_options->default_inputs_by_node_id.find(node.node_id);
+                   found != executor_options->default_inputs_by_node_id.end()) {
+            request.parameters_json = payload_to_string(found->second);
+        }
+        for (const auto& pin : node.outputs) {
+            PythonDataRef ref;
+            ref.schema_id = pin.schema_id;
+            ref.type_id = pin.type_id;
+            ref.contract_version = pin.contract_version;
+            request.output_contracts.emplace(pin.pin_id, std::move(ref));
+        }
 
         PythonProcess process;
         auto result = process.run(*spec, request);
@@ -391,16 +397,27 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             }
             throw std::runtime_error("Python worker returned ok=false");
         }
-        const auto output_it = result.response.outputs.find(spec->output_pin_id);
+        if (result.response.outputs.size() != node.outputs.size()) {
+            auto status = python_error(ErrorCode::kPinTypeMismatch,
+                "Python worker output set differs from the compiled contract", "outputs",
+                "Emit exactly the declared output pins.");
+            emit_python_diagnostic(context, node, status);
+            throw std::runtime_error(status.message());
+        }
+        std::vector<std::pair<const compiler::PlanPinContract*, DataPayload>> pending;
+        for (const auto& output_pin : node.outputs) {
+        const auto* output = &output_pin;
+        const auto& output_id = output_pin.pin_id;
+        const auto output_it = result.response.outputs.find(output_id);
         if (output_it == result.response.outputs.end()) {
             auto status = python_error(
                 ErrorCode::kInvalidArgument, "Python worker response missing declared output pin",
-                "outputs." + spec->output_pin_id, "Emit a DataRef for the declared output_pin_id.");
+                "outputs." + output_id, "Emit a DataRef for the declared output pin.");
             emit_python_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
         auto output_status =
-            validate_python_data_ref(output_it->second, *spec, "outputs." + spec->output_pin_id);
+            validate_python_data_ref(output_it->second, *spec, "outputs." + output_id);
         if (!output_status.ok()) {
             emit_python_diagnostic(context, node, output_status);
             throw std::runtime_error(output_status.message());
@@ -411,15 +428,15 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             auto status = python_error(
                 ErrorCode::kPinTypeMismatch,
                 "Python worker output contract does not match plan output pin",
-                "outputs." + spec->output_pin_id,
+                "outputs." + output_id,
                 "Emit schema_id, type_id, and contract_version matching the compiled plan.");
             emit_python_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
 
         auto runtime_payload = runtime_payload_for_data_ref(
-            output_it->second, *spec, node, spec->output_pin_id, effective_cache_identity.value(),
-            "outputs." + spec->output_pin_id);
+            output_it->second, *spec, node, output_id, effective_cache_identity.value(),
+            "outputs." + output_id);
         if (runtime_payload.is_error()) {
             auto status = runtime_payload.status();
             emit_python_diagnostic(context, node, status);
@@ -427,10 +444,15 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
         }
         context.merge_node_provenance_attributes(
             node.node_id,
-            python_output_provenance_attributes(spec->output_pin_id, output_it->second));
-
-        context.put_data(node.node_id, output->pin_id, output->schema_id, output->type_id,
-                         std::move(runtime_payload).value());
+            python_output_provenance_attributes(output_id, output_it->second));
+        pending.emplace_back(output, std::move(runtime_payload).value());
+        }
+        // Validate and stage every result before publishing any port. The parent
+        // activation engine owns the final frame commit and cancellation check.
+        for (auto& [pin, payload] : pending) {
+            context.put_data(node.node_id, pin->pin_id, pin->schema_id, pin->type_id,
+                             std::move(payload));
+        }
     };
 
     for (const auto& manifest_id : python_manifest_ids(*executor_options)) {

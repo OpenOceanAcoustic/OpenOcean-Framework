@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -100,6 +102,15 @@ struct PythonWorkerSpec {
     bool allow_path_traversal = false;
 };
 
+// Host-issued cooperative solver allowance, separate from shared Artifact bytes.
+// It bounds compliant domain runtimes; it is not an OS memory sandbox.
+struct PythonResourceGrant {
+    std::uint32_t threads = 1;
+    std::uint64_t memory_bytes = 256U * 1024U * 1024U;
+    std::uint64_t max_output_bytes = 1024U * 1024U;
+    std::uint64_t timeout_millis = 30000;
+};
+
 struct PythonWorkerRequest {
     std::shared_ptr<process::ProcessWorkerBudget> worker_budget;
     const void* budget_owner = nullptr;
@@ -112,6 +123,9 @@ struct PythonWorkerRequest {
     std::string manifest_node_id = std::string(kPythonExternalNodeId);
     std::string adapter_id;
     std::unordered_map<std::string, PythonDataRef> inputs;
+    std::optional<PythonResourceGrant> resources;
+    std::string parameters_json = "{}";
+    std::unordered_map<std::string, PythonDataRef> output_contracts;
 };
 
 struct PythonWorkerResponse {
@@ -155,6 +169,7 @@ struct PythonWorkerOptions {
     const void* budget_owner = nullptr;
     std::unordered_map<std::string, PythonWorkerSpec> specs_by_node_id;
     std::unordered_map<std::string, PythonWorkerSpec> specs_by_manifest_node_id;
+    std::unordered_map<std::string, PythonWorkerSpec> specs_by_executor_key;
     std::unordered_map<std::string, DataPayload> default_inputs_by_node_id;
     DataPayload default_input_payload = DataPayload{'{', '}'};
     std::string default_manifest_node_id = std::string(kPythonExternalNodeId);
