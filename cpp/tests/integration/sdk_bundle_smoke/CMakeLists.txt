@@ -18,3 +18,11 @@ openocean_add_cpp_model_plugin(
     PLUGIN_SOURCES binding.cpp
     FACTORY_FUNCTION "${SMOKE_FACTORY_FUNCTION}"
     OUTPUT "${SMOKE_PLUGIN_OUTPUT}")
+
+foreach(module IN LISTS OO_SDK_MODULES)
+    if(NOT TARGET OpenOceanSDK::${module})
+        message(FATAL_ERROR "SDK did not export module ${module}")
+    endif()
+endforeach()
+add_executable(module_consumer module_consumer.cpp)
+target_link_libraries(module_consumer PRIVATE OpenOceanSDK::foundation)

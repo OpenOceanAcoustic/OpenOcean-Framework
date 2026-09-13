@@ -1,41 +1,76 @@
 cmake_minimum_required(VERSION 3.24)
-
-foreach(required IN ITEMS TOOLCHAIN_PREFIX SDK_ROOT)
-    if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
-        message(FATAL_ERROR "SDK dependency staging requires ${required}")
+if(NOT INPUTS OR NOT MANIFEST)
+    message(FATAL_ERROR "SDK staging requires generated INPUTS and MANIFEST")
+endif()
+include("${INPUTS}")
+# Build into a sibling directory: a failed dependency scan cannot leave a partial SDK.
+set(_destination "${SDK_ROOT}")
+set(SDK_ROOT "${SDK_ROOT}.staging")
+file(REMOVE_RECURSE "${SDK_ROOT}")
+file(MAKE_DIRECTORY "${SDK_ROOT}/include" "${SDK_ROOT}/third-party/include"
+    "${SDK_ROOT}/lib" "${SDK_ROOT}/runtime" "${SDK_ROOT}/tools" "${SDK_ROOT}/cmake/modules")
+file(COPY "${SDK_SOURCE}/include/openocean" DESTINATION "${SDK_ROOT}/include")
+file(COPY "${SDK_GENERATED}/openocean" DESTINATION "${SDK_ROOT}/include")
+foreach(_headers IN ITEMS nlohmann eigen xxhash)
+    file(COPY "${SDK_SOURCE}/third-party/include/${_headers}" DESTINATION "${SDK_ROOT}/third-party/include")
+endforeach()
+foreach(_include IN LISTS SDK_YAML_INCLUDES)
+    if(EXISTS "${_include}/yaml-cpp")
+        file(COPY "${_include}/yaml-cpp" DESTINATION "${SDK_ROOT}/third-party/include")
     endif()
 endforeach()
-
-file(MAKE_DIRECTORY "${SDK_ROOT}/lib" "${SDK_ROOT}/runtime")
-
-foreach(import_library IN ITEMS libyaml-cpp.dll.a libarchive.dll.a)
-    set(source "${TOOLCHAIN_PREFIX}/lib/${import_library}")
-    if(NOT EXISTS "${source}")
-        message(FATAL_ERROR "SDK import library is missing: ${source}")
+foreach(_library IN LISTS SDK_LIBRARIES)
+    if(NOT EXISTS "${_library}")
+        message(FATAL_ERROR "SDK library missing: ${_library}")
     endif()
-    file(COPY_FILE "${source}" "${SDK_ROOT}/lib/${import_library}"
-         ONLY_IF_DIFFERENT)
+    file(COPY "${_library}" DESTINATION "${SDK_ROOT}/lib" FOLLOW_SYMLINK_CHAIN)
 endforeach()
-
-foreach(runtime IN ITEMS
-        libyaml-cpp.dll
-        libarchive-13.dll
-        libb2-1.dll
-        libbz2-1.dll
-        libcrypto-3-x64.dll
-        libexpat-1.dll
-        libgcc_s_seh-1.dll
-        libiconv-2.dll
-        liblz4.dll
-        liblzma-5.dll
-        libstdc++-6.dll
-        libwinpthread-1.dll
-        libzstd.dll
-        zlib1.dll)
-    set(source "${TOOLCHAIN_PREFIX}/bin/${runtime}")
-    if(NOT EXISTS "${source}")
-        message(FATAL_ERROR "SDK runtime dependency is missing: ${source}")
+# Resolve the native executable closure instead of maintaining platform DLL lists.
+# libc and the platform loader remain the host ABI; all other resolved libraries ship.
+if(CMAKE_HOST_WIN32)
+    set(_exclude "[Ww][Ii][Nn][Dd][Oo][Ww][Ss][/\\\\][Ss][Yy][Ss][Tt][Ee][Mm]32[/\\\\]")
+else()
+    set(_exclude "/ld-linux[^/]*\\.so" "/lib(c|m|pthread|dl|rt|resolv)\\.so")
+endif()
+if(NOT CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM)
+    unset(CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM)
+endif()
+if(NOT CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL)
+    unset(CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL)
+endif()
+if(NOT CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND)
+    unset(CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND)
+endif()
+file(GET_RUNTIME_DEPENDENCIES EXECUTABLES ${SDK_TOOLS}
+    DIRECTORIES ${SDK_RUNTIME_SEARCH}
+    RESOLVED_DEPENDENCIES_VAR _resolved UNRESOLVED_DEPENDENCIES_VAR _unresolved
+    PRE_EXCLUDE_REGEXES "api-ms-" "ext-ms-"
+    POST_EXCLUDE_REGEXES ${_exclude})
+if(_unresolved)
+    message(FATAL_ERROR "Unresolved SDK runtime dependencies: ${_unresolved}")
+endif()
+foreach(_runtime IN LISTS _resolved)
+    file(COPY "${_runtime}" DESTINATION "${SDK_ROOT}/runtime" FOLLOW_SYMLINK_CHAIN)
+    if(CMAKE_HOST_WIN32)
+        file(COPY "${_runtime}" DESTINATION "${SDK_ROOT}/tools" FOLLOW_SYMLINK_CHAIN)
     endif()
-    file(COPY_FILE "${source}" "${SDK_ROOT}/runtime/${runtime}"
-         ONLY_IF_DIFFERENT)
 endforeach()
+foreach(_tool IN LISTS SDK_TOOLS)
+    get_filename_component(SDK_TOOL_NAME "${_tool}" NAME)
+    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+        file(COPY_FILE "${_tool}" "${SDK_ROOT}/tools/${SDK_TOOL_NAME}.bin")
+        configure_file("${SDK_SOURCE}/sdk/OpenOceanSdkTool.sh.in"
+            "${SDK_ROOT}/tools/${SDK_TOOL_NAME}" @ONLY)
+        file(CHMOD "${SDK_ROOT}/tools/${SDK_TOOL_NAME}" "${SDK_ROOT}/tools/${SDK_TOOL_NAME}.bin"
+            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    else()
+        file(COPY "${_tool}" DESTINATION "${SDK_ROOT}/tools")
+    endif()
+endforeach()
+file(GLOB _config_files "${SDK_SOURCE}/sdk/*.cpp.in")
+file(COPY ${_config_files} "${SDK_SOURCE}/sdk/OpenOceanSDKConfig.cmake" "${SDK_SOURCE}/sdk/OpenOceanResolveRuntimeFiles.cmake" DESTINATION "${SDK_ROOT}/cmake")
+file(COPY_FILE "${MANIFEST}" "${SDK_ROOT}/cmake/OpenOceanSDKManifest.cmake")
+file(COPY "${SDK_SOURCE}/modules/" DESTINATION "${SDK_ROOT}/cmake/modules" FILES_MATCHING PATTERN "*.json")
+file(COPY "${SDK_SOURCE}/sdk/README.md" DESTINATION "${SDK_ROOT}")
+file(REMOVE_RECURSE "${_destination}")
+file(RENAME "${SDK_ROOT}" "${_destination}")

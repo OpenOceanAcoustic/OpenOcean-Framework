@@ -232,10 +232,18 @@ struct CompositeProgramSpec {
     [[nodiscard]] bool operator==(const CompositeProgramSpec&) const = default;
 };
 
+struct PackageRuntimeFile {
+    std::filesystem::path source_path;
+    std::string relative_path;
+    std::string digest;
+    [[nodiscard]] bool operator==(const PackageRuntimeFile&) const = default;
+};
+
 struct PackageExecutionSpec {
     PackageExecutionKind kind = PackageExecutionKind::kUnknown;
     std::string entrypoint;
     std::filesystem::path source_executable;
+    std::vector<PackageRuntimeFile> runtime_files;
     GenericCliMapping cli;
     std::uint64_t timeout_ms = 30000;
     std::size_t max_stdout_bytes = 1024U * 1024U;
@@ -1255,6 +1263,11 @@ template <class Request, class Response>
     std::string command_entrypoint = "${OPENOCEAN_PLUGIN_EXECUTABLE}",
     bool shared_artifacts = false,
     SdkLogOptions sdk_log = {});
+// Explicit native dependency closure. Digests detect content changes; they are not signatures.
+[[nodiscard]] Result<PackageRuntimeFile> lock_package_runtime_file(
+    const std::filesystem::path& source, std::string relative_path);
+[[nodiscard]] Result<std::vector<GeneratedFile>> read_package_runtime_files(
+    const PackageExecutionSpec& execution);
 [[nodiscard]] std::vector<GeneratedFile> generate_sdk_files(
     const PluginSdkPackage& package,
     const ApkgBuildOptions& options = {});

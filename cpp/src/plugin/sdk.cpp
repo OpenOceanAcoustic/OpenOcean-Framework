@@ -1617,6 +1617,18 @@ namespace {
     });
 }
 
+[[nodiscard]] std::optional<std::string> runtime_path_key(std::string_view value) {
+    const auto path = io::path_from_utf8(value);
+    if (unsafe_relative_path(path) || !value.starts_with("runtime/") ||
+        value.find('\\') != std::string_view::npos ||
+        value.find(':') != std::string_view::npos ||
+        value != rel_string(path.lexically_normal())) return std::nullopt;
+    std::string key(value);
+    std::transform(key.begin(), key.end(), key.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return key;
+}
+
 [[nodiscard]] OrderedJson composite_binding_json(
     const CompositePublicPortBinding& binding) {
     return OrderedJson{{"public_pin_id", binding.public_pin_id},
@@ -1870,6 +1882,59 @@ namespace {
 
 }  // namespace
 
+Result<PackageRuntimeFile> lock_package_runtime_file(
+    const std::filesystem::path& source, std::string relative_path) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(source, ec);
+    if (!runtime_path_key(relative_path) || contains_nul(io::path_to_utf8(source)) ||
+        ec || size > 2ULL * 1024ULL * 1024ULL * 1024ULL) {
+        return Result<PackageRuntimeFile>::Error(sdk_status(
+            ErrorCode::kInvalidArgument, "Runtime file is missing or exceeds the 2 GiB limit",
+            "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
+    }
+    std::ifstream input(source, std::ios::binary);
+    std::string content(static_cast<std::size_t>(size), '\0');
+    if (!input.read(content.data(), static_cast<std::streamsize>(size)) ||
+        input.peek() != std::char_traits<char>::eof()) return Result<PackageRuntimeFile>::Error(sdk_status(
+        ErrorCode::kIoError, "Cannot read stable runtime file", "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
+    const auto digest = digest_text(content);
+    return Result<PackageRuntimeFile>::Ok(PackageRuntimeFile{source, std::move(relative_path), digest});
+}
+
+Result<std::vector<GeneratedFile>> read_package_runtime_files(const PackageExecutionSpec& execution) {
+    std::vector<GeneratedFile> files;
+    std::uint64_t total = 0;
+    std::set<std::string> paths;
+    if (execution.runtime_files.size() > 256U) return Result<std::vector<GeneratedFile>>::Error(sdk_status(
+        ErrorCode::kInvalidArgument, "Runtime closure exceeds 256 files", "execution.runtime_files", "Reduce the explicit closure."));
+    for (const auto& file : execution.runtime_files) {
+        const auto key = runtime_path_key(file.relative_path);
+        if (!key || !paths.insert(*key).second ||
+            !file.digest.starts_with("xxh256:") || !valid_digest(file.digest)) {
+            return Result<std::vector<GeneratedFile>>::Error(sdk_status(ErrorCode::kInvalidArgument,
+                "Invalid explicit runtime file path or digest", "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
+        }
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(file.source_path, ec);
+        constexpr auto limit = 2ULL * 1024ULL * 1024ULL * 1024ULL;
+        if (contains_nul(io::path_to_utf8(file.source_path)) || ec || size > limit - total) return Result<std::vector<GeneratedFile>>::Error(sdk_status(
+            ErrorCode::kInvalidArgument, "Runtime closure is missing a file or exceeds 2 GiB",
+            "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
+        total += size;
+        std::ifstream input(file.source_path, std::ios::binary);
+        std::string content(static_cast<std::size_t>(size), '\0');
+        if (!input.read(content.data(), static_cast<std::streamsize>(size)) ||
+            input.peek() != std::char_traits<char>::eof() || digest_text(content) != file.digest) {
+            return Result<std::vector<GeneratedFile>>::Error(sdk_status(
+                ErrorCode::kInvalidArgument, "Runtime file digest mismatch: " + file.relative_path,
+                "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
+        }
+        files.push_back(GeneratedFile{GeneratedFileKind::kRuntimeBinary,
+            io::path_from_utf8(file.relative_path), std::move(content)});
+    }
+    return Result<std::vector<GeneratedFile>>::Ok(std::move(files));
+}
+
 contracts::ContractValidationResult validate_plugin_package_spec(
     const PluginPackageSpec& spec) {
     contracts::ContractValidationResult result;
@@ -1878,6 +1943,22 @@ contracts::ContractValidationResult validate_plugin_package_spec(
         add_error(result, "package_spec.format", "unsupported package spec format", "format");
     }
     result.merge(validate_editor_plugin_spec(spec.plugin.spec));
+    std::set<std::string> runtime_paths;
+    bool has_entrypoint = spec.execution.runtime_files.empty();
+    if (spec.execution.runtime_files.size() > 256U ||
+        (spec.execution.kind == PackageExecutionKind::kBlueprintProgram && !spec.execution.runtime_files.empty())) {
+        add_error(result, "package_spec.runtime_files", "Runtime closure must contain at most 256 files and belongs to process execution", "execution.runtime_files");
+    }
+    for (const auto& file : spec.execution.runtime_files) {
+        const auto key = runtime_path_key(file.relative_path);
+        if (!key || !runtime_paths.insert(*key).second ||
+            !file.digest.starts_with("xxh256:") || !valid_digest(file.digest)) {
+            add_error(result, "package_spec.runtime_file", "Runtime file requires a unique safe runtime path and canonical content digest", "execution.runtime_files");
+        }
+        has_entrypoint = has_entrypoint || file.relative_path == spec.execution.entrypoint;
+    }
+    if (!has_entrypoint) add_error(result, "package_spec.runtime_entrypoint", "An explicit runtime closure must include the executable entrypoint", "execution.runtime_files");
+
     if (spec.execution.kind == PackageExecutionKind::kUnknown) {
         add_error(result, "package_spec.execution_kind", "execution kind is required",
                   "execution.kind");
@@ -2162,6 +2243,12 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
                                                                     {"stdout_json", spec.execution.cli.stdout_json},
                                                                     {"input_artifact_field", spec.execution.cli.input_artifact_field},
                                                                     {"output_file_field", spec.execution.cli.output_file_field}}}}}};
+    json["execution"]["runtime_files"] = OrderedJson::array();
+    for (const auto& file : spec.execution.runtime_files) {
+        json["execution"]["runtime_files"].push_back(OrderedJson{
+            {"source_path", io::path_to_utf8(file.source_path)},
+            {"relative_path", file.relative_path}, {"digest", file.digest}});
+    }
     for (const auto& node : spec.nodes) {
         OrderedJson item{{"node_id", node.node_id},
                          {"role", owned(to_string(node.role))},
@@ -2208,6 +2295,11 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
         spec.execution.entrypoint = execution.value("entrypoint", "");
         spec.execution.source_executable = io::path_from_utf8(
             execution.value("source_executable", std::string{}));
+        for (const auto& file : execution.value("runtime_files", OrderedJson::array())) {
+            spec.execution.runtime_files.push_back(PackageRuntimeFile{
+                io::path_from_utf8(file.value("source_path", "")),
+                file.at("relative_path").get<std::string>(), file.at("digest").get<std::string>()});
+        }
         spec.execution.timeout_ms = execution.value("timeout_ms", std::uint64_t{30000});
         spec.execution.max_stdout_bytes = execution.value("max_stdout_bytes", std::size_t{1024U * 1024U});
         spec.execution.max_stderr_bytes = execution.value("max_stderr_bytes", std::size_t{256U * 1024U});
@@ -2908,11 +3000,18 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         return std::filesystem::path("runtime") / executable.filename();
     };
 
+    auto explicitly_supplied = [&](const std::filesystem::path& executable) {
+        const auto destination = runtime_destination(executable);
+        return std::any_of(options.additional_files.begin(), options.additional_files.end(),
+            [&](const GeneratedFile& file) { return file.relative_path == destination; });
+    };
+
     auto packaged_stub = [&](const PluginStubDescriptor& descriptor) {
         auto body = OrderedJson::parse(descriptor.body_json, nullptr, false);
         const auto executable = io::path_from_utf8(descriptor.entrypoint);
         std::error_code ec;
-        if (body.is_object() && std::filesystem::is_regular_file(executable, ec) && !ec) {
+        if (body.is_object() && (explicitly_supplied(executable) ||
+            (std::filesystem::is_regular_file(executable, ec) && !ec))) {
             body["executable"] = rel_string(runtime_destination(executable));
         }
         return body.is_object() ? body.dump() : descriptor.body_json;
@@ -2953,24 +3052,12 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                           packaged_stub(descriptor)});
             const auto executable = io::path_from_utf8(descriptor.entrypoint);
             std::error_code ec;
-            if (!executable.empty() && std::filesystem::is_regular_file(executable, ec) &&
+            if (!executable.empty() && !explicitly_supplied(executable) && std::filesystem::is_regular_file(executable, ec) &&
                 !ec && !unsafe_relative_path(executable.filename())) {
                 files.push_back(GeneratedFile{
                     GeneratedFileKind::kRuntimeBinary,
                     runtime_destination(executable),
                     read_binary_file_content(executable)});
-                for (const auto* runtime_name : {
-                         "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll"}) {
-                    const auto runtime = executable.parent_path() / runtime_name;
-                    if (std::filesystem::is_regular_file(runtime, ec) && !ec &&
-                        !unsafe_relative_path(runtime.filename())) {
-                        files.push_back(GeneratedFile{
-                            GeneratedFileKind::kRuntimeBinary,
-                            std::filesystem::path("runtime") / runtime.filename(),
-                            read_binary_file_content(runtime)});
-                    }
-                    ec.clear();
-                }
             }
         } else if (descriptor.target == PluginStubTarget::kProcessWorker) {
             files.push_back(GeneratedFile{GeneratedFileKind::kProcessWorkerStub,
@@ -2978,7 +3065,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                           packaged_stub(descriptor)});
             const auto executable = io::path_from_utf8(descriptor.entrypoint);
             std::error_code ec;
-            if (!executable.empty() &&
+            if (!executable.empty() && !explicitly_supplied(executable) &&
                 std::filesystem::is_regular_file(executable, ec) &&
                 !ec &&
                 !unsafe_relative_path(executable.filename())) {
@@ -2986,19 +3073,6 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                     GeneratedFileKind::kRuntimeBinary,
                     runtime_destination(executable),
                     read_binary_file_content(executable)});
-
-                for (const auto* runtime_name : {
-                         "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll"}) {
-                    const auto runtime = executable.parent_path() / runtime_name;
-                    if (std::filesystem::is_regular_file(runtime, ec) &&
-                        !ec && !unsafe_relative_path(runtime.filename())) {
-                        files.push_back(GeneratedFile{
-                            GeneratedFileKind::kRuntimeBinary,
-                            std::filesystem::path("runtime") / runtime.filename(),
-                            read_binary_file_content(runtime)});
-                    }
-                    ec.clear();
-                }
             }
         }
     }

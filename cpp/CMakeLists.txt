@@ -258,6 +258,7 @@ if(OPENOCEAN_BUILD_TESTS)
             "-DBINARY_DIR=${CMAKE_BINARY_DIR}/sdk_bundle_smoke"
             "-DSDK_DIR=${OO_SDK_BUNDLE_DIR}"
             "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DBUILD_CONFIG=$<CONFIG>"
             -P "${OO_ROOT}/tests/integration/run_sdk_bundle_smoke.cmake")
     set_tests_properties(test_sdk_cmake_bundle PROPERTIES LABELS "sdk;integration")
   endif()
@@ -289,63 +290,7 @@ configure_file("${OO_ROOT}/sdk/README.md"
                COPYONLY)
 
 if(OPENOCEAN_BUILD_SDK_BUNDLE)
-if(NOT MINGW)
-    message(FATAL_ERROR "Copyable SDK bundles currently require MinGW")
-endif()
-add_custom_target(openocean_sdk_bundle ALL
-    COMMAND ${CMAKE_COMMAND} -E remove_directory "${OO_SDK_BUNDLE_DIR}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-            "${OO_SDK_BUNDLE_DIR}/include"
-            "${OO_SDK_BUNDLE_DIR}/third-party/include"
-            "${OO_SDK_BUNDLE_DIR}/lib"
-            "${OO_SDK_BUNDLE_DIR}/cmake"
-            "${OO_SDK_BUNDLE_DIR}/runtime"
-            "${OO_SDK_BUNDLE_DIR}/tools"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${OO_ROOT}/include/openocean"
-            "${OO_SDK_BUNDLE_DIR}/include/openocean"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${OO_3RD_INC}/nlohmann"
-            "${OO_SDK_BUNDLE_DIR}/third-party/include/nlohmann"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:openocean_core>"
-            "${OO_SDK_BUNDLE_DIR}/lib/$<TARGET_FILE_NAME:openocean_core>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:mimalloc-static>"
-            "${OO_SDK_BUNDLE_DIR}/lib/$<TARGET_FILE_NAME:mimalloc-static>"
-    COMMAND ${CMAKE_COMMAND}
-            "-DTOOLCHAIN_PREFIX=${OO_TOOLCHAIN_PREFIX}"
-            "-DSDK_ROOT=${OO_SDK_BUNDLE_DIR}"
-            -P "${CMAKE_SOURCE_DIR}/cmake/OpenOceanStageSdkDependencies.cmake"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${OO_ROOT}/sdk/OpenOceanSDKConfig.cmake"
-            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanSDKConfig.cmake"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${OO_ROOT}/sdk/OpenOceanPluginSpecExporter.cpp.in"
-            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanPluginSpecExporter.cpp.in"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${OO_ROOT}/sdk/OpenOceanCppModelSpecExporter.cpp.in"
-            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanCppModelSpecExporter.cpp.in"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${OO_ROOT}/sdk/OpenOceanCppModelWorkerMain.cpp.in"
-            "${OO_SDK_BUNDLE_DIR}/cmake/OpenOceanCppModelWorkerMain.cpp.in"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "$<TARGET_FILE_DIR:openocean_plugin_builder>"
-            "${OO_SDK_BUNDLE_DIR}/tools"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "$<TARGET_FILE_DIR:openocean_plugin_installer>"
-            "${OO_SDK_BUNDLE_DIR}/tools"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "$<TARGET_FILE_DIR:openocean_apkg_validator>"
-            "${OO_SDK_BUNDLE_DIR}/tools"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_BINARY_DIR}/openocean_sdk_README.md"
-            "${OO_SDK_BUNDLE_DIR}/README.md"
-    DEPENDS openocean_core openocean_plugin_builder openocean_plugin_installer openocean_apkg_validator
-    COMMENT "Generate copyable OpenOcean SDK bundle at ${OO_SDK_BUNDLE_DIR}"
-    VERBATIM
-)
-
+    include("${OO_ROOT}/sdk/OpenOceanCreateSdkBundle.cmake")
 endif()
 
 # -----------------------------------------------------------------------------

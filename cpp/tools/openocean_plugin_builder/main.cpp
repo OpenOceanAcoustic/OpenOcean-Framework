@@ -127,6 +127,14 @@ int main(int argc, const char* const* argv) {
         }
         package.license_text = spec.plugin.license_text;
         package.certification_fault_fixture = spec.plugin.certification_fault_fixture;
+        ApkgBuildOptions build_options;
+        auto runtime_files = read_package_runtime_files(spec.execution);
+        if (runtime_files.is_error()) {
+            print_status(runtime_files.status());
+            return 1;
+        }
+        build_options.additional_files = std::move(runtime_files).value();
+        for (auto& runtime_file : spec.execution.runtime_files) runtime_file.source_path.clear();
         spec.execution.source_executable.clear();
         package.package_spec_json = plugin_package_spec_to_json(spec).dump();
 
@@ -139,7 +147,7 @@ int main(int argc, const char* const* argv) {
             std::cerr << "build output or staging directory already exists\n";
             return 1;
         }
-        auto built = build_apkg_package(package, directory);
+        auto built = build_apkg_package(package, directory, build_options);
         if (built.is_error()) {
             std::filesystem::remove_all(directory, ec);
             print_status(built.status());

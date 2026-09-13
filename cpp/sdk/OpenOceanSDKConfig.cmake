@@ -1,39 +1,82 @@
 include_guard(GLOBAL)
-
 get_filename_component(_OO_SDK_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
-
-foreach(_required IN ITEMS
-        "lib/libopenocean_core.a"
-        "lib/libyaml-cpp.dll.a"
-        "lib/libarchive.dll.a"
-        "runtime/libyaml-cpp.dll"
-        "runtime/libarchive-13.dll")
-    if(NOT EXISTS "${_OO_SDK_ROOT}/${_required}")
-        message(FATAL_ERROR "OpenOcean SDK is incomplete: ${_required}")
-    endif()
-endforeach()
-file(GLOB _OO_MIMALLOC_LIBRARIES "${_OO_SDK_ROOT}/lib/libmimalloc*.a")
-list(LENGTH _OO_MIMALLOC_LIBRARIES _OO_MIMALLOC_COUNT)
-if(NOT _OO_MIMALLOC_COUNT EQUAL 1)
-    message(FATAL_ERROR "OpenOcean SDK must contain exactly one mimalloc library")
+include("${CMAKE_CURRENT_LIST_DIR}/OpenOceanSDKManifest.cmake")
+if(NOT CMAKE_SYSTEM_NAME STREQUAL OO_SDK_SYSTEM OR
+   NOT CMAKE_CXX_COMPILER_ID STREQUAL OO_SDK_COMPILER OR
+   NOT CMAKE_SIZEOF_VOID_P EQUAL OO_SDK_POINTER_SIZE)
+    message(FATAL_ERROR "OpenOcean SDK platform/compiler/architecture does not match this consumer")
 endif()
-list(GET _OO_MIMALLOC_LIBRARIES 0 _OO_MIMALLOC_LIBRARY)
-
-add_library(OpenOceanSDK::YamlCpp UNKNOWN IMPORTED)
-set_target_properties(OpenOceanSDK::YamlCpp PROPERTIES
-    IMPORTED_LOCATION "${_OO_SDK_ROOT}/lib/libyaml-cpp.dll.a")
-add_library(OpenOceanSDK::LibArchive UNKNOWN IMPORTED)
-set_target_properties(OpenOceanSDK::LibArchive PROPERTIES
-    IMPORTED_LOCATION "${_OO_SDK_ROOT}/lib/libarchive.dll.a")
-
-add_library(OpenOceanSDK::Core STATIC IMPORTED)
-set_target_properties(OpenOceanSDK::Core PROPERTIES
-    IMPORTED_LOCATION "${_OO_SDK_ROOT}/lib/libopenocean_core.a"
-    INTERFACE_INCLUDE_DIRECTORIES
-        "${_OO_SDK_ROOT}/include;${_OO_SDK_ROOT}/third-party/include"
+if(MSVC)
+    if(NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL OO_SDK_ARCH)
+        message(FATAL_ERROR "MSVC SDK target architecture does not match the consumer")
+    endif()
+    set(_consumer_configs ${CMAKE_BUILD_TYPE} ${CMAKE_CONFIGURATION_TYPES})
+    foreach(_config IN LISTS _consumer_configs)
+        if(NOT _config STREQUAL OO_SDK_CONFIGURATION)
+            message(FATAL_ERROR "MSVC SDK requires ${OO_SDK_CONFIGURATION}; select matching CMAKE_BUILD_TYPE or CMAKE_CONFIGURATION_TYPES")
+        endif()
+    endforeach()
+    if(CMAKE_MSVC_RUNTIME_LIBRARY AND OO_SDK_MSVC_RUNTIME AND
+       NOT CMAKE_MSVC_RUNTIME_LIBRARY STREQUAL OO_SDK_MSVC_RUNTIME)
+        message(FATAL_ERROR "MSVC SDK and consumer runtime library settings differ")
+    endif()
+endif()
+function(_oo_import name key)
+    set(_file "${_OO_SDK_ROOT}/lib/${OO_SDK_LIBRARY_${key}}")
+    if(NOT OO_SDK_LIBRARY_${key} OR NOT EXISTS "${_file}")
+        message(FATAL_ERROR "OpenOcean SDK is incomplete: library ${key}")
+    endif()
+    add_library(OpenOceanSDK::${name} UNKNOWN IMPORTED GLOBAL)
+    set_target_properties(OpenOceanSDK::${name} PROPERTIES IMPORTED_LOCATION "${_file}")
+endfunction()
+_oo_import(YamlCpp yaml-cpp_yaml-cpp)
+_oo_import(LibArchive OpenOceanLibArchive)
+_oo_import(Mimalloc mimalloc-static)
+add_library(OpenOceanSDK::BuildSettings INTERFACE IMPORTED GLOBAL)
+set_target_properties(OpenOceanSDK::BuildSettings PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${_OO_SDK_ROOT}/include;${_OO_SDK_ROOT}/third-party/include;${_OO_SDK_ROOT}/third-party/include/eigen;${_OO_SDK_ROOT}/third-party/include/xxhash"
     INTERFACE_COMPILE_FEATURES cxx_std_20
-    INTERFACE_LINK_LIBRARIES
-        "OpenOceanSDK::YamlCpp;OpenOceanSDK::LibArchive;${_OO_MIMALLOC_LIBRARY};psapi;shell32;user32;advapi32;bcrypt")
+    INTERFACE_COMPILE_DEFINITIONS OPENOCEAN_USE_MIMALLOC
+    INTERFACE_LINK_LIBRARIES "OpenOceanSDK::YamlCpp;OpenOceanSDK::LibArchive;OpenOceanSDK::Mimalloc")
+if(WIN32)
+    set_property(TARGET OpenOceanSDK::BuildSettings APPEND PROPERTY
+        INTERFACE_LINK_LIBRARIES psapi shell32 user32 advapi32 bcrypt)
+else()
+    find_package(Threads REQUIRED)
+    set_property(TARGET OpenOceanSDK::BuildSettings APPEND PROPERTY INTERFACE_LINK_LIBRARIES Threads::Threads ${CMAKE_DL_LIBS})
+    # All dependencies reside beside each other; use transitive ELF RPATH, including
+    # the worker's own directory so a packaged worker can retain adjacent libraries.
+    set_property(TARGET OpenOceanSDK::BuildSettings APPEND PROPERTY INTERFACE_LINK_OPTIONS
+        "LINKER:--disable-new-dtags" "LINKER:-rpath,${_OO_SDK_ROOT}/runtime" "LINKER:-rpath,$ORIGIN")
+endif()
+foreach(_module IN LISTS OO_SDK_MODULES)
+    _oo_import(${_module} openocean_${_module})
+endforeach()
+foreach(_module IN LISTS OO_SDK_MODULES)
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/modules/${_module}/module.json" _json)
+    string(JSON _count LENGTH "${_json}" dependencies)
+    set(_links OpenOceanSDK::BuildSettings)
+    if(_count GREATER 0)
+        math(EXPR _last "${_count} - 1")
+        foreach(_index RANGE 0 ${_last})
+            string(JSON _dependency GET "${_json}" dependencies ${_index})
+            if(NOT TARGET OpenOceanSDK::${_dependency})
+                message(FATAL_ERROR "SDK module ${_module} has an unknown dependency: ${_dependency}")
+            endif()
+            list(APPEND _links OpenOceanSDK::${_dependency})
+        endforeach()
+    endif()
+    set_property(TARGET OpenOceanSDK::${_module} PROPERTY INTERFACE_LINK_LIBRARIES "${_links}")
+endforeach()
+# Compatibility aggregator links the exported modules, never a second copy of their objects.
+add_library(OpenOceanSDK::Core INTERFACE IMPORTED GLOBAL)
+foreach(_module IN LISTS OO_SDK_MODULES)
+    set_property(TARGET OpenOceanSDK::Core APPEND PROPERTY INTERFACE_LINK_LIBRARIES OpenOceanSDK::${_module})
+endforeach()
+set(_OO_SDK_TOOL_PREFIX "${CMAKE_COMMAND}" -E env)
+if(UNIX)
+    list(APPEND _OO_SDK_TOOL_PREFIX "LD_LIBRARY_PATH=${_OO_SDK_ROOT}/runtime")
+endif()
 
 set(OpenOceanSDK_FOUND TRUE)
 set(OpenOceanSDK_ROOT "${_OO_SDK_ROOT}")
@@ -60,6 +103,11 @@ function(openocean_add_plugin)
     endforeach()
     if(NOT TARGET ${OO_PLUGIN_WORKER})
         message(FATAL_ERROR "openocean_add_plugin WORKER must name an existing CMake target")
+    endif()
+    if(UNIX)
+        # The caller's worker may link an independent model library without Core.
+        # Its installed dependency closure still needs an origin-relative lookup.
+        target_link_options(${OO_PLUGIN_WORKER} PRIVATE "LINKER:-rpath,$ORIGIN")
     endif()
     if(NOT OO_PLUGIN_FACTORY_FUNCTION MATCHES
        "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$")
@@ -96,7 +144,7 @@ function(openocean_add_plugin)
     target_include_directories(${OO_PLUGIN_TARGET}_spec_exporter PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(${OO_PLUGIN_TARGET}_spec_exporter PRIVATE OpenOceanSDK::Core)
-    file(GLOB _oo_sdk_runtime_dlls "${_OO_SDK_ROOT}/runtime/*.dll")
+    file(GLOB _oo_sdk_runtime_dlls "${_OO_SDK_ROOT}/runtime/*.dll" "${_OO_SDK_ROOT}/runtime/*.so*")
     foreach(_runtime_dll IN LISTS _oo_sdk_runtime_dlls)
         add_custom_command(TARGET ${OO_PLUGIN_TARGET}_spec_exporter POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
@@ -124,8 +172,11 @@ function(openocean_add_plugin)
 
     add_custom_command(
         OUTPUT "${_spec}"
+        COMMAND "${CMAKE_COMMAND}" "-DEXECUTABLE=$<TARGET_FILE:${OO_PLUGIN_WORKER}>"
+                "-DOUTPUT=${_spec}.runtime-files.txt" "-DSDK_RUNTIME=${_OO_SDK_ROOT}/runtime"
+                -P "${_OO_SDK_ROOT}/cmake/OpenOceanResolveRuntimeFiles.cmake"
         COMMAND ${OO_PLUGIN_TARGET}_spec_exporter
-                "$<TARGET_FILE:${OO_PLUGIN_WORKER}>" "${_spec}"
+                "$<TARGET_FILE:${OO_PLUGIN_WORKER}>" "${_spec}" "${_spec}.runtime-files.txt"
         DEPENDS ${OO_PLUGIN_TARGET}_spec_exporter ${OO_PLUGIN_WORKER}
                 "${_binding_header}" "${_binding_source}"
         VERBATIM)
@@ -133,7 +184,7 @@ function(openocean_add_plugin)
         OUTPUT "${_output}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_output_dir}"
         COMMAND "${CMAKE_COMMAND}" -E rm -f "${_output}"
-        COMMAND "${_builder}" build --spec "${_spec}" --output "${_output}"
+        COMMAND ${_OO_SDK_TOOL_PREFIX} "${_builder}" build --spec "${_spec}" --output "${_output}"
         DEPENDS "${_spec}" ${OO_PLUGIN_WORKER}
         VERBATIM)
     add_custom_target(${OO_PLUGIN_TARGET}_apkg ALL DEPENDS "${_output}")
@@ -213,7 +264,7 @@ function(openocean_add_cpp_model_plugin)
             "${CMAKE_CURRENT_SOURCE_DIR}")
         target_link_libraries(${_target} PRIVATE
             OpenOceanSDK::Core ${OO_MODEL_MODEL_TARGET})
-        file(GLOB _oo_sdk_runtime_dlls "${_OO_SDK_ROOT}/runtime/*.dll")
+        file(GLOB _oo_sdk_runtime_dlls "${_OO_SDK_ROOT}/runtime/*.dll" "${_OO_SDK_ROOT}/runtime/*.so*")
         foreach(_runtime_dll IN LISTS _oo_sdk_runtime_dlls)
             add_custom_command(TARGET ${_target} POST_BUILD
                 COMMAND "${CMAKE_COMMAND}" -E copy_if_different
@@ -243,8 +294,11 @@ function(openocean_add_cpp_model_plugin)
 
     add_custom_command(
         OUTPUT "${_spec}"
+        COMMAND "${CMAKE_COMMAND}" "-DEXECUTABLE=$<TARGET_FILE:${OO_MODEL_TARGET}_worker>"
+                "-DOUTPUT=${_spec}.runtime-files.txt" "-DSDK_RUNTIME=${_OO_SDK_ROOT}/runtime"
+                -P "${_OO_SDK_ROOT}/cmake/OpenOceanResolveRuntimeFiles.cmake"
         COMMAND ${OO_MODEL_TARGET}_spec_exporter
-                "$<TARGET_FILE:${OO_MODEL_TARGET}_worker>" "${_spec}"
+                "$<TARGET_FILE:${OO_MODEL_TARGET}_worker>" "${_spec}" "${_spec}.runtime-files.txt"
         DEPENDS ${OO_MODEL_TARGET}_spec_exporter ${OO_MODEL_TARGET}_worker
                 "${_plugin_header}" ${_plugin_sources}
         VERBATIM)
@@ -252,7 +306,7 @@ function(openocean_add_cpp_model_plugin)
         OUTPUT "${_output}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_output_dir}"
         COMMAND "${CMAKE_COMMAND}" -E rm -f "${_output}"
-        COMMAND "${_builder}" build --spec "${_spec}" --output "${_output}"
+        COMMAND ${_OO_SDK_TOOL_PREFIX} "${_builder}" build --spec "${_spec}" --output "${_output}"
         DEPENDS "${_spec}" ${OO_MODEL_TARGET}_worker
         VERBATIM)
     add_custom_target(${OO_MODEL_TARGET}_apkg ALL DEPENDS "${_output}")
