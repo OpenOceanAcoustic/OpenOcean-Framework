@@ -261,12 +261,14 @@ SdkNodeBuilder& SdkNodeBuilder::parameter_schema(std::string schema_id) {
 }
 
 SdkNodeBuilder& SdkNodeBuilder::input_schema(std::string schema_id) {
-    spec_.input_schema_ids.push_back(std::move(schema_id));
+    if (std::find(spec_.input_schema_ids.begin(), spec_.input_schema_ids.end(), schema_id) ==
+        spec_.input_schema_ids.end()) spec_.input_schema_ids.push_back(std::move(schema_id));
     return *this;
 }
 
 SdkNodeBuilder& SdkNodeBuilder::output_schema(std::string schema_id) {
-    spec_.output_schema_ids.push_back(std::move(schema_id));
+    if (std::find(spec_.output_schema_ids.begin(), spec_.output_schema_ids.end(), schema_id) ==
+        spec_.output_schema_ids.end()) spec_.output_schema_ids.push_back(std::move(schema_id));
     return *this;
 }
 
@@ -303,7 +305,22 @@ PluginSdkBuilder& PluginSdkBuilder::payload(EditorPayloadSpec payload) {
     return *this;
 }
 
+namespace {
+void merge_contract_payloads(EditorPluginSpec& plugin, const EditorNodeSpec& node) {
+    for (const auto& payload : node.contract_payloads) {
+        auto existing = std::find_if(plugin.payloads.begin(), plugin.payloads.end(),
+            [&](const auto& candidate) { return candidate.schema_id == payload.schema_id; });
+        if (existing == plugin.payloads.end()) {
+            plugin.payloads.push_back(payload);
+        } else if (export_editor_payload_json(*existing) != export_editor_payload_json(payload)) {
+            throw std::invalid_argument("conflicting contract definition: " + payload.schema_id);
+        }
+    }
+}
+}  // namespace
+
 PluginSdkBuilder& PluginSdkBuilder::node(EditorNodeSpec node) {
+    merge_contract_payloads(spec_, node);
     spec_.nodes.push_back(std::move(node));
     return *this;
 }
@@ -352,6 +369,7 @@ InterfaceBindBuilder& InterfaceBindBuilder::artifact_payload(std::string schema_
 }
 
 InterfaceBindBuilder& InterfaceBindBuilder::node(EditorNodeSpec node) {
+    merge_contract_payloads(spec_, node);
     spec_.nodes.push_back(std::move(node));
     return *this;
 }

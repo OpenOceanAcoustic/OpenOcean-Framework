@@ -162,6 +162,8 @@ OrderedJson node_to_editor_json(const NodeManifest& node) {
     j["parameter_schemas"] = node.parameter_schemas;
     j["input_schemas"] = node.input_schemas;
     j["output_schemas"] = node.output_schemas;
+    if (!node.input_ports.empty()) j["input_ports"] = nlohmann::json(node.input_ports);
+    if (!node.output_ports.empty()) j["output_ports"] = nlohmann::json(node.output_ports);
     j["input_modes"] = OrderedJson::array();
     for (auto mode : node.input_modes) {
         j["input_modes"].push_back(std::string(to_string(mode)));
@@ -334,6 +336,24 @@ void validate_node_specs(const EditorPluginSpec& spec,
             }
         };
 
+        auto validate_ports = [&](const std::vector<EditorPortSpec>& ports,
+                                  const std::vector<std::string>& refs) {
+            std::set<std::string> ids;
+            for (const auto& port : ports) {
+                const auto payload = std::find_if(spec.payloads.begin(), spec.payloads.end(),
+                    [&](const auto& candidate) { return candidate.schema_id == port.schema_id; });
+                if (port.id.empty() || !ids.insert(port.id).second ||
+                    payload == spec.payloads.end() || payload->schema_version != port.schema_version ||
+                    std::find(refs.begin(), refs.end(), port.schema_id) == refs.end()) {
+                    add_error(result, "OO-EDITOR-PORT-001", "invalid or ambiguous contract port",
+                              node_path + ".ports." + port.id,
+                              "Declare unique port ids and the exact exported schema version.");
+                }
+            }
+        };
+        validate_ports(node.input_ports, node.input_schema_ids);
+        validate_ports(node.output_ports, node.output_schema_ids);
+
         validate_refs(node.parameter_schema_ids, "parameter_schema_ids", "OO-EDITOR-NODE-006");
         validate_refs(node.input_schema_ids, "input_schema_ids", "OO-EDITOR-NODE-007");
         validate_refs(node.output_schema_ids, "output_schema_ids", "OO-EDITOR-NODE-008");
@@ -347,6 +367,8 @@ NodeManifest to_node_manifest(const EditorNodeSpec& spec) {
     node.parameter_schemas = spec.parameter_schema_ids;
     node.input_schemas = spec.input_schema_ids;
     node.output_schemas = spec.output_schema_ids;
+    node.input_ports = spec.input_ports;
+    node.output_ports = spec.output_ports;
     node.input_modes =
         spec.input_modes.empty() ? std::vector<InputMode>{InputMode::kMemory} : spec.input_modes;
     node.streaming_modes = spec.streaming_modes.empty()

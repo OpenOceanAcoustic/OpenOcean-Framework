@@ -906,6 +906,10 @@ private:
     EditorPayloadSpec spec_;
 };
 
+// A specialization identifies a public contract independently of the host type name.
+template <class T>
+struct ContractTraits;
+
 class SdkNodeBuilder {
 public:
     SdkNodeBuilder(std::string id, std::string display_name);
@@ -915,6 +919,32 @@ public:
     SdkNodeBuilder& output_schema(std::string schema_id);
     SdkNodeBuilder& input_mode(InputMode mode);
     SdkNodeBuilder& streaming_mode(StreamingMode mode);
+
+    template <class T>
+    SdkNodeBuilder& input(std::string id, std::string role = {}) {
+        auto schema = ContractTraits<T>::schema();
+        spec_.input_ports.push_back({std::move(id), schema.schema_id, schema.schema_version,
+                                     std::move(role)});
+        input_schema(schema.schema_id);
+        spec_.contract_payloads.push_back(std::move(schema));
+        return *this;
+    }
+    template <class T>
+    SdkNodeBuilder& output(std::string id, std::string role = {}) {
+        auto schema = ContractTraits<T>::schema();
+        spec_.output_ports.push_back({std::move(id), schema.schema_id, schema.schema_version,
+                                      std::move(role)});
+        output_schema(schema.schema_id);
+        spec_.contract_payloads.push_back(std::move(schema));
+        return *this;
+    }
+    template <class T>
+    SdkNodeBuilder& parameters() {
+        auto schema = ContractTraits<T>::schema();
+        parameter_schema(schema.schema_id);
+        spec_.contract_payloads.push_back(std::move(schema));
+        return *this;
+    }
 
     [[nodiscard]] EditorNodeSpec build() const;
 

@@ -218,6 +218,8 @@ namespace sdk_detail {
         manifest.parameter_schemas = node.parameter_schema_ids;
         manifest.input_schemas = node.input_schema_ids;
         manifest.output_schemas = node.output_schema_ids;
+        manifest.input_ports = node.input_ports;
+        manifest.output_ports = node.output_ports;
         manifest.input_modes = node.input_modes;
         manifest.streaming_modes = node.streaming_modes;
         nlohmann::json node_json = manifest;
@@ -258,6 +260,8 @@ namespace sdk_detail {
         node.parameter_schema_ids = manifest.parameter_schemas;
         node.input_schema_ids = manifest.input_schemas;
         node.output_schema_ids = manifest.output_schemas;
+        node.input_ports = manifest.input_ports;
+        node.output_ports = manifest.output_ports;
         node.input_modes = manifest.input_modes;
         node.streaming_modes = manifest.streaming_modes;
         spec.nodes.push_back(std::move(node));

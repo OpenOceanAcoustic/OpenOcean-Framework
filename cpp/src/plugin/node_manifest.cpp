@@ -54,7 +54,8 @@ bool NodeManifest::operator==(const NodeManifest& rhs) const noexcept {
     return id == rhs.id && display_name == rhs.display_name &&
            parameter_schemas == rhs.parameter_schemas && input_schemas == rhs.input_schemas &&
            output_schemas == rhs.output_schemas && input_modes == rhs.input_modes &&
-           streaming_modes == rhs.streaming_modes;
+           streaming_modes == rhs.streaming_modes && input_ports == rhs.input_ports &&
+           output_ports == rhs.output_ports;
 }
 
 }  // namespace plugin

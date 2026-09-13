@@ -85,6 +85,18 @@ void from_json(const nlohmann::json& j, RuntimeRequirement& requirement) {
     requirement.version_constraint = string_field(j, "version_constraint");
 }
 
+void to_json(nlohmann::json& j, const ManifestPortSpec& port) {
+    j = {{"id", port.id}, {"schema_id", port.schema_id},
+         {"schema_version", port.schema_version}, {"role", port.role}};
+}
+
+void from_json(const nlohmann::json& j, ManifestPortSpec& port) {
+    port.id = j.at("id").get<std::string>();
+    port.schema_id = j.at("schema_id").get<std::string>();
+    port.schema_version = j.at("schema_version").get<std::string>();
+    port.role = j.value("role", std::string{});
+}
+
 void to_json(nlohmann::json& j, const NodeManifest& node) {
     j = nlohmann::json{
         {"id", node.id},
@@ -95,6 +107,8 @@ void to_json(nlohmann::json& j, const NodeManifest& node) {
         {"input_modes", modes_to_json(node.input_modes)},
         {"streaming_modes", streaming_modes_to_json(node.streaming_modes)},
     };
+    if (!node.input_ports.empty()) j["input_ports"] = node.input_ports;
+    if (!node.output_ports.empty()) j["output_ports"] = node.output_ports;
 }
 
 void from_json(const nlohmann::json& j, NodeManifest& node) {
@@ -102,6 +116,8 @@ void from_json(const nlohmann::json& j, NodeManifest& node) {
 
     node.id = string_field(j, "id");
     node.display_name = string_field(j, "display_name");
+    node.input_ports = j.value("input_ports", std::vector<ManifestPortSpec>{});
+    node.output_ports = j.value("output_ports", std::vector<ManifestPortSpec>{});
     node.parameter_schemas.clear();
     node.input_schemas.clear();
     node.output_schemas.clear();

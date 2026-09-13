@@ -30,6 +30,17 @@ enum class StreamingMode : std::uint8_t {
 [[nodiscard]] InputMode input_mode_from_string(std::string_view text) noexcept;
 [[nodiscard]] std::string_view to_string(StreamingMode mode) noexcept;
 [[nodiscard]] StreamingMode streaming_mode_from_string(std::string_view text) noexcept;
+struct ManifestPortSpec {
+    std::string id;
+    std::string schema_id;
+    std::string schema_version;
+    std::string role;
+    [[nodiscard]] bool operator==(const ManifestPortSpec&) const = default;
+};
+
+void to_json(nlohmann::json& j, const ManifestPortSpec& port);
+void from_json(const nlohmann::json& j, ManifestPortSpec& port);
+
 struct NodeManifest {
     std::string id;
     std::string display_name;
@@ -38,6 +49,8 @@ struct NodeManifest {
     std::vector<std::string> output_schemas;
     std::vector<InputMode> input_modes;
     std::vector<StreamingMode> streaming_modes;
+    std::vector<ManifestPortSpec> input_ports;
+    std::vector<ManifestPortSpec> output_ports;
 
     [[nodiscard]] bool operator==(const NodeManifest& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const NodeManifest& rhs) const noexcept {

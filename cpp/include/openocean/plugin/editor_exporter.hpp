@@ -73,6 +73,8 @@ struct EditorPayloadSpec {
     std::vector<EditorFieldGroupSpec> groups;
 };
 
+using EditorPortSpec = ManifestPortSpec;
+
 struct EditorNodeSpec {
     std::string id;
     std::string display_name;
@@ -81,6 +83,10 @@ struct EditorNodeSpec {
     std::vector<std::string> output_schema_ids;
     std::vector<InputMode> input_modes{InputMode::kMemory};
     std::vector<StreamingMode> streaming_modes{StreamingMode::kNone};
+    std::vector<EditorPortSpec> input_ports;
+    std::vector<EditorPortSpec> output_ports;
+    // Authoring-only collection, merged into plugin payloads by the SDK builder.
+    std::vector<EditorPayloadSpec> contract_payloads;
 };
 
 struct EditorPluginSpec {
