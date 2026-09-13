@@ -10,6 +10,14 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
     message(STATUS "Compiler: GCC ${CMAKE_CXX_COMPILER_VERSION}")
 endif()
 
+# Dependencies such as mimalloc enable C after the root C++ project. CMake's
+# fallback can select clang.exe for a clang-cl C++ build while retaining MSVC
+# flags. Keep driver families aligned unless the caller selected C explicitly.
+if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
+   AND NOT CMAKE_C_COMPILER AND "$ENV{CC}" STREQUAL "")
+    set(CMAKE_C_COMPILER "${CMAKE_CXX_COMPILER}" CACHE FILEPATH "C compiler matching the selected MSVC driver")
+endif()
+
 function(oo_apply_compiler_warnings target_name)
     if(MSVC)
         target_compile_options(${target_name} PRIVATE

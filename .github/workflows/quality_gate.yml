@@ -27,7 +27,7 @@ jobs:
       - name: Configure and build all native targets
         shell: msys2 {0}
         run: |
-          cmake --preset gcc-debug
+          cmake --preset gcc-debug -DOPENOCEAN_BUILD_SDK_BUNDLE=ON
           cmake --build --preset gcc-debug -j 4
       - name: Native tests including external SDK consumption
         shell: msys2 {0}
@@ -61,7 +61,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ninja-build libyaml-cpp-dev libarchive-dev
       - name: Configure and build Linux
         run: |
-          cmake --preset gcc-debug
+          cmake --preset gcc-debug -DOPENOCEAN_BUILD_SDK_BUNDLE=ON
           cmake --build --preset gcc-debug -j 4
       - run: ctest --preset gcc-debug --output-on-failure --timeout 180
       - run: python -m pip install -e './service[test]'
@@ -98,6 +98,8 @@ jobs:
           cmake -S . -B build/windows-${{ matrix.compiler }} -G Ninja `
             -DCMAKE_BUILD_TYPE=RelWithDebInfo `
             -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} `
+            -DCMAKE_C_COMPILER=${{ matrix.compiler }} `
+            -DOPENOCEAN_BUILD_SDK_BUNDLE=ON `
             "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
             -DOPENOCEAN_ENABLE_ASAN=$asan -DOPENOCEAN_WERROR=ON
       - run: cmake --build build/windows-${{ matrix.compiler }} -j 4
