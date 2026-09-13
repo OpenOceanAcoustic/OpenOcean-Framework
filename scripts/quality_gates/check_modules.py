@@ -33,8 +33,14 @@ def inspect(root: Path) -> tuple[dict, list[str]]:
                 if path in owners: errors.append(f'duplicate owner: {path}')
                 owners[path] = name
                 if not (root / path).is_file(): errors.append(f'missing file: {path}')
+        for test, dependencies in module.get('test_dependencies', {}).items():
+            if test not in module.get('tests', []): errors.append(f'unowned test dependency: {test}')
+            for dep in dependencies:
+                if dep not in modules: errors.append(f'unknown test dependency: {test} -> {dep}')
         for dep in module['dependencies']:
             if dep not in modules: errors.append(f'unknown dependency: {name} -> {dep}')
+    for test in (root / 'cpp/tests/unit').rglob('test_*.cpp'):
+        if test.stem not in test_owners: errors.append(f'unowned test: {test.stem}')
     for base in ('cpp/src', 'cpp/include/openocean'):
         for path in (root / base).rglob('*'):
             if path.suffix in ('.cpp', '.hpp') and path.relative_to(root).as_posix() not in owners:
@@ -94,8 +100,13 @@ def main() -> int:
                           if impacted.intersection(module['dependencies'])}
             if downstream <= impacted: break
             impacted.update(downstream)
-        print(json.dumps({'modules': sorted(impacted), 'tests': sorted({
-            test for name in impacted for test in modules[name].get('tests', [])})}))
+        affected_tests = {test for name in impacted for test in modules[name].get('tests', [])}
+        for module in modules.values():
+            for test, dependencies in module.get('test_dependencies', {}).items():
+                if impacted.intersection(dependencies): affected_tests.add(test)
+            affected_tests.update(test for test in module.get('tests', [])
+                                  if any(Path(path).stem == test for path in args.changed))
+        print(json.dumps({'modules': sorted(impacted), 'tests': sorted(affected_tests)}))
     return int(bool(errors))
 
 if __name__ == '__main__': sys.exit(main())

@@ -17,8 +17,29 @@
     "cpp/include/openocean/compiler/graph_compiler.hpp"
   ],
   "tests": [
-    "test_graph_compiler",
+    "test_blueprint_program_compiler",
+    "test_builtin_nodes",
     "test_execution_plan_validator",
-    "test_blueprint_program_compiler"
-  ]
+    "test_graph_compiler",
+    "test_hybrid_control_compiler",
+    "test_versioned_execution_plan"
+  ],
+  "test_dependencies": {
+    "test_execution_plan_validator": [
+      "contracts"
+    ],
+    "test_graph_compiler": [
+      "contracts",
+      "foundation",
+      "identity"
+    ],
+    "test_versioned_execution_plan": [
+      "contracts"
+    ],
+    "test_builtin_nodes": [
+      "contracts",
+      "plugin_execution",
+      "runtime"
+    ]
+  }
 }

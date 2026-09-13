@@ -15,6 +15,15 @@
     "cpp/include/openocean/process/process_lifecycle.hpp"
   ],
   "tests": [
+    "test_plugin_data_plane",
     "test_process_pool"
-  ]
+  ],
+  "test_dependencies": {
+    "test_process_pool": [
+      "storage"
+    ],
+    "test_plugin_data_plane": [
+      "storage"
+    ]
+  }
 }

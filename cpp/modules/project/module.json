@@ -17,6 +17,15 @@
     "cpp/include/openocean/project/project_workspace.hpp"
   ],
   "tests": [
-    "test_project_store"
-  ]
+    "test_blueprint_diff",
+    "test_project_asset_lifecycle",
+    "test_project_recovery",
+    "test_project_store",
+    "test_project_transaction"
+  ],
+  "test_dependencies": {
+    "test_project_store": [
+      "foundation"
+    ]
+  }
 }

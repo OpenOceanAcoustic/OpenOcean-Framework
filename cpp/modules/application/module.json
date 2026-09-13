@@ -33,6 +33,42 @@
     "cpp/include/openocean/plugin/certification.hpp"
   ],
   "tests": [
-    "test_openocean_engine"
-  ]
+    "test_apkg_certification",
+    "test_m20_e2e_regression_gate",
+    "test_openocean_cli",
+    "test_openocean_engine",
+    "test_openocean_engine_project",
+    "test_reliability_runner",
+    "test_runner_api",
+    "test_runtime_resolver"
+  ],
+  "test_dependencies": {
+    "test_openocean_cli": [
+      "contracts",
+      "observability",
+      "plugin_execution",
+      "plugin_package"
+    ],
+    "test_openocean_engine": [
+      "observability",
+      "plugin_package"
+    ],
+    "test_runner_api": [
+      "contracts",
+      "foundation",
+      "observability"
+    ],
+    "test_apkg_certification": [
+      "plugin_package"
+    ],
+    "test_runtime_resolver": [
+      "plugin_package",
+      "runtime"
+    ],
+    "test_m20_e2e_regression_gate": [
+      "contracts",
+      "observability",
+      "plugin_package"
+    ]
+  }
 }

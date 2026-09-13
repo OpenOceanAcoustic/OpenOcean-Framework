@@ -17,6 +17,25 @@
     "cpp/include/openocean/plugin/sdk_authoring.hpp"
   ],
   "tests": [
-    "test_sdk_package_boundary"
-  ]
+    "test_hot_reload",
+    "test_openocean_app_host",
+    "test_plugin_sdk",
+    "test_sdk_package_boundary",
+    "test_sdk_toolchain"
+  ],
+  "test_dependencies": {
+    "test_openocean_app_host": [
+      "contracts"
+    ],
+    "test_sdk_toolchain": [
+      "application",
+      "contracts",
+      "foundation",
+      "storage"
+    ],
+    "test_plugin_sdk": [
+      "application",
+      "runtime"
+    ]
+  }
 }

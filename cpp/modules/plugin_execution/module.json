@@ -23,8 +23,12 @@
     "cpp/include/openocean/python/python_worker.hpp"
   ],
   "tests": [
-    "test_command_runtime",
-    "test_python_worker",
     "test_protocol_worker_runtime"
-  ]
+  ],
+  "test_dependencies": {
+    "test_protocol_worker_runtime": [
+      "observability",
+      "storage"
+    ]
+  }
 }

@@ -20,6 +20,15 @@
     "cpp/include/openocean/trace/trace_recorder.hpp"
   ],
   "tests": [
+    "test_debug_controller",
+    "test_html_report",
+    "test_run_snapshot_comparator",
+    "test_trace_query",
     "test_trace_recorder"
-  ]
+  ],
+  "test_dependencies": {
+    "test_trace_recorder": [
+      "foundation"
+    ]
+  }
 }

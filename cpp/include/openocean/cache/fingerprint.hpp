@@ -20,7 +20,6 @@
 
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
-namespace openocean::compiler { struct ExecutionPlan; }
 #include "openocean/hashing/digest.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 
@@ -144,9 +143,6 @@ private:
     void feed_sorted_params(hashing::HashBuilder& builder) const;
 };
 
-/// @brief 为编译后的 ExecutionPlan 生成语义指纹。
-[[nodiscard]] Result<Fingerprint> fingerprint_execution_plan(
-    const compiler::ExecutionPlan& plan);
 
 }  // namespace cache
 }  // namespace openocean

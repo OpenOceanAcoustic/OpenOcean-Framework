@@ -70,6 +70,50 @@
     "cpp/include/openocean/versioning/version_contract.hpp"
   ],
   "tests": [
-    "test_pin_type_system"
-  ]
+    "test_blueprint_document",
+    "test_blueprint_graph",
+    "test_blueprint_language",
+    "test_blueprint_patch",
+    "test_control_flow",
+    "test_editor_exporter",
+    "test_execution_plan_runtime",
+    "test_migration_registry",
+    "test_payload_contracts",
+    "test_pin_type_system",
+    "test_plugin_manifest",
+    "test_project_asset_contracts",
+    "test_project_asset_registry",
+    "test_python_worker",
+    "test_schema_contract",
+    "test_simulation_contracts",
+    "test_task",
+    "test_version_contract"
+  ],
+  "test_dependencies": {
+    "test_version_contract": [
+      "identity"
+    ],
+    "test_python_worker": [
+      "compiler",
+      "observability",
+      "plugin_execution",
+      "runtime",
+      "storage"
+    ],
+    "test_control_flow": [
+      "foundation"
+    ],
+    "test_execution_plan_runtime": [
+      "compiler",
+      "foundation",
+      "observability",
+      "runtime",
+      "storage"
+    ],
+    "test_simulation_contracts": [
+      "compiler",
+      "foundation",
+      "identity"
+    ]
+  }
 }

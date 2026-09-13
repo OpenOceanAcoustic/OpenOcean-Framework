@@ -1,3 +1,4 @@
+#include "openocean/identity/execution_identity.hpp"
 #include "openocean/blueprint/document.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
 #include "openocean/compiler/execution_plan_validator.hpp"

@@ -80,7 +80,43 @@
     "cpp/include/openocean/version.hpp"
   ],
   "tests": [
+    "test_arena",
+    "test_atomic_file_writer",
+    "test_cancellation_token",
+    "test_diagnostic_sink",
+    "test_digest",
+    "test_failure_artifact_materializer",
+    "test_fingerprint",
+    "test_geo_point",
     "test_hash_builder",
-    "test_thread_pool"
-  ]
+    "test_logger",
+    "test_namespace_structure",
+    "test_object_pool",
+    "test_parameter_set",
+    "test_parameter_set_defensive",
+    "test_pause_token",
+    "test_resource_ledger",
+    "test_resource_manager",
+    "test_result",
+    "test_run_snapshot",
+    "test_scoped_temp_dir",
+    "test_status",
+    "test_tensor",
+    "test_thread_pool",
+    "test_unit",
+    "test_unit_defensive",
+    "test_value",
+    "test_version",
+    "test_yaml"
+  ],
+  "test_dependencies": {
+    "test_fingerprint": [
+      "contracts",
+      "identity"
+    ],
+    "test_run_snapshot": [
+      "contracts",
+      "observability"
+    ]
+  }
 }

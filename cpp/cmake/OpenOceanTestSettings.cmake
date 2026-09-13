@@ -72,10 +72,6 @@ macro(oo_add_test name)
             ${_module}
             Catch2WithMain
     )
-    # Integration fixtures may compile graphs without widening the module's dependencies.
-    if("${name}" MATCHES "^test_(command_runtime|python_worker|protocol_worker_runtime|hybrid_token_executor)$")
-        target_link_libraries(${name} PRIVATE openocean_compiler)
-    endif()
     target_include_directories(${name}
         PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include"

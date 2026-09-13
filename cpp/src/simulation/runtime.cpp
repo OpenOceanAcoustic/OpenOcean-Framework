@@ -1,3 +1,4 @@
+#include "openocean/identity/execution_identity.hpp"
 #include "openocean/simulation/runtime.hpp"
 
 #include "openocean/debug/watch_capture.hpp"

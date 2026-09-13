@@ -9,9 +9,9 @@
     "cpp/src/versioning/version_lock.cpp"
   ],
   "headers": [
-    "cpp/include/openocean/versioning/version_lock.hpp"
+    "cpp/include/openocean/versioning/version_lock.hpp",
+    "cpp/include/openocean/identity/execution_identity.hpp"
   ],
-  "tests": [
-    "test_fingerprint"
-  ]
+  "tests": [],
+  "test_dependencies": {}
 }

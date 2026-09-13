@@ -1,3 +1,4 @@
+#include "openocean/identity/execution_identity.hpp"
 /// @file test_fingerprint.cpp
 /// @brief Fingerprint + FingerprintBuilder + CacheKey 完整测试。
 

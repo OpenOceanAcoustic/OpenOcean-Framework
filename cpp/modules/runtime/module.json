@@ -42,8 +42,58 @@
     "cpp/include/openocean/simulation/stateful_executor.hpp"
   ],
   "tests": [
+    "test_blueprint_language_runtime",
+    "test_dag_executor",
+    "test_debug_watch",
+    "test_execution_context",
+    "test_external_event_log",
+    "test_hybrid_token_executor",
     "test_node_activation_engine",
     "test_run_context",
-    "test_dag_executor"
-  ]
+    "test_simulation_checkpoint",
+    "test_simulation_runtime",
+    "test_simulation_scheduler",
+    "test_stateful_executor",
+    "test_trace_runtime_integration"
+  ],
+  "test_dependencies": {
+    "test_trace_runtime_integration": [
+      "observability"
+    ],
+    "test_node_activation_engine": [
+      "observability"
+    ],
+    "test_run_context": [
+      "foundation"
+    ],
+    "test_dag_executor": [
+      "contracts",
+      "observability",
+      "storage"
+    ],
+    "test_blueprint_language_runtime": [
+      "observability",
+      "storage"
+    ],
+    "test_hybrid_token_executor": [
+      "application",
+      "observability",
+      "storage"
+    ],
+    "test_stateful_executor": [
+      "foundation"
+    ],
+    "test_simulation_runtime": [
+      "contracts",
+      "foundation",
+      "observability",
+      "storage"
+    ],
+    "test_external_event_log": [
+      "foundation"
+    ],
+    "test_simulation_checkpoint": [
+      "foundation"
+    ]
+  }
 }
