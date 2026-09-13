@@ -1,16 +1,8 @@
-#include "openocean/trace/trace_recorder.hpp"
-
 #include <algorithm>
-#include <array>
-#include <charconv>
-#include <chrono>
-#include <fstream>
-#include <limits>
-#include <mutex>
 #include <string_view>
-#include <thread>
 #include <utility>
 
+#include "openocean/trace/trace_recorder.hpp"
 
 namespace openocean::trace {
 
@@ -61,4 +53,4 @@ Result<TraceEventPage> query_trace_artifact(const TraceArtifact& artifact,
     }
 }
 
-}
+}  // namespace openocean::trace

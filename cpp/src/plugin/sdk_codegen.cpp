@@ -1,32 +1,22 @@
-#include "sdk_validation.hpp"
-#include "openocean/plugin/sdk.hpp"
-
+#include "sdk_codegen.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cctype>
-#include <chrono>
 #include <filesystem>
-#include <fstream>
-#include <functional>
 #include <iterator>
-#include <limits>
-#include <map>
 #include <nlohmann/json.hpp>
-#include <set>
 #include <sstream>
-#include <stdexcept>
 #include <system_error>
 #include <utility>
 
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/io/path_encoding.hpp"
 #include "openocean/io/yaml.hpp"
+#include "openocean/plugin/sdk.hpp"
 #include "openocean/wire/stable_abi.hpp"
-
 #include "sdk_diagnostics.hpp"
-#include "sdk_codegen.hpp"
 #include "sdk_files.hpp"
+#include "sdk_validation.hpp"
 
 namespace openocean::plugin {
 using OrderedJson = nlohmann::ordered_json;

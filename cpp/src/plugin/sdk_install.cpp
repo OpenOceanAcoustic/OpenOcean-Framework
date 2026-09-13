@@ -1,28 +1,19 @@
-#include "openocean/plugin/sdk.hpp"
-
-
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <chrono>
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
-#include <sstream>
-#include <stdexcept>
 #include <system_error>
 #include <utility>
 
 #include "openocean/io/path_encoding.hpp"
+#include "openocean/plugin/sdk.hpp"
 #include "openocean/wire/stable_abi.hpp"
-
-#include "sdk_diagnostics.hpp"
 #include "sdk_codegen.hpp"
+#include "sdk_diagnostics.hpp"
 #include "sdk_files.hpp"
 
 namespace openocean::plugin {
@@ -35,8 +26,10 @@ namespace sdk_detail {
 
 Status append_rollback_failure(Status primary, const Status& rollback) {
     if (rollback.ok()) return primary;
-    return sdk_status(primary.code(), primary.message() + "; rollback failed: " + rollback.message(),
-                      primary.field_path(), "Preserve the plugin store and repair the reported rollback resource before retrying.");
+    return sdk_status(
+        primary.code(), primary.message() + "; rollback failed: " + rollback.message(),
+        primary.field_path(),
+        "Preserve the plugin store and repair the reported rollback resource before retrying.");
 }
 
 Result<InstalledPluginPackage> install_single_apkg_package(
@@ -198,12 +191,16 @@ Result<InstalledPluginPackage> install_single_apkg_package(
     const auto rollback_install = [&]() -> Status {
         std::error_code rollback_ec;
         std::filesystem::remove_all(install_root, rollback_ec);
-        if (rollback_ec) return sdk_status(ErrorCode::kIoError, rollback_ec.message(),
-                                          io::path_to_utf8(install_root), "Remove only this transaction's published package.");
+        if (rollback_ec)
+            return sdk_status(ErrorCode::kIoError, rollback_ec.message(),
+                              io::path_to_utf8(install_root),
+                              "Remove only this transaction's published package.");
         if (replacing) {
             std::filesystem::rename(backup_root, install_root, rollback_ec);
-            if (rollback_ec) return sdk_status(ErrorCode::kIoError, rollback_ec.message(),
-                                              io::path_to_utf8(backup_root), "Restore the retained package backup.");
+            if (rollback_ec)
+                return sdk_status(ErrorCode::kIoError, rollback_ec.message(),
+                                  io::path_to_utf8(backup_root),
+                                  "Restore the retained package backup.");
         }
         // The shared staging parent can contain another transaction's resources.
         std::filesystem::remove(staging_parent, rollback_ec);
@@ -213,8 +210,10 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         if (registry_text.ok()) return write_text_file(registry_path, registry_text.value());
         std::error_code rollback_ec;
         std::filesystem::remove(registry_path, rollback_ec);
-        if (rollback_ec) return sdk_status(ErrorCode::kIoError, rollback_ec.message(),
-                                          io::path_to_utf8(registry_path), "Restore the original absent registry.");
+        if (rollback_ec)
+            return sdk_status(ErrorCode::kIoError, rollback_ec.message(),
+                              io::path_to_utf8(registry_path),
+                              "Restore the original absent registry.");
         return Status::Ok();
     };
     const auto rollback_transaction = [&](Status failure) {
@@ -264,7 +263,8 @@ Result<InstalledPluginPackage> install_single_apkg_package(
             auto installed_generation =
                 options.hot_reload->install_generation(std::move(manifests));
             if (installed_generation.is_error()) {
-                return Result<InstalledPluginPackage>::Error(rollback_transaction(installed_generation.status()));
+                return Result<InstalledPluginPackage>::Error(
+                    rollback_transaction(installed_generation.status()));
             }
             if (installed_generation.value() != store_generation) {
                 return Result<InstalledPluginPackage>::Error(rollback_transaction(sdk_status(
@@ -318,9 +318,11 @@ struct CompositeInstallCandidate {
     const auto registry_path = store_root / "registry.json";
     std::error_code ec;
     const bool exists = std::filesystem::exists(registry_path, ec);
-    if (ec) return Result<OrderedJson>::Error(sdk_status(
-        ErrorCode::kIoError, "cannot inspect plugin registry: " + ec.message(),
-        io::path_to_utf8(registry_path), "Restore registry access before installing packages."));
+    if (ec)
+        return Result<OrderedJson>::Error(
+            sdk_status(ErrorCode::kIoError, "cannot inspect plugin registry: " + ec.message(),
+                       io::path_to_utf8(registry_path),
+                       "Restore registry access before installing packages."));
     if (!exists) {
         OrderedJson empty{
             {"format", "openocean.plugin_store.v1"},
@@ -606,7 +608,6 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
             }
             continue;
         }
-
     }
 
     std::vector<std::pair<std::string, std::string>> newly_installed;
@@ -614,13 +615,15 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
     for (const auto& key : install_order) {
         const auto& candidate = candidates.at(key);
         if (registry_package(registry, candidate.package.manifest.plugin_id,
-                             candidate.package.manifest.version) != nullptr) continue;
+                             candidate.package.manifest.version) != nullptr)
+            continue;
         auto installed = install_single_apkg_package(candidate.source_path, options);
         if (installed.is_error()) {
             auto failure = installed.status();
             for (auto it = newly_installed.rbegin(); it != newly_installed.rend(); ++it) {
                 auto rollback = uninstall_apkg_package(it->first, it->second, options);
-                if (!rollback.ok()) failure = append_rollback_failure(std::move(failure), rollback.status());
+                if (!rollback.ok())
+                    failure = append_rollback_failure(std::move(failure), rollback.status());
             }
             cleanup();
             return Result<InstalledPluginPackage>::Error(std::move(failure));
@@ -633,7 +636,8 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
             auto failure = refreshed.status();
             for (auto it = newly_installed.rbegin(); it != newly_installed.rend(); ++it) {
                 auto rollback = uninstall_apkg_package(it->first, it->second, options);
-                if (!rollback.ok()) failure = append_rollback_failure(std::move(failure), rollback.status());
+                if (!rollback.ok())
+                    failure = append_rollback_failure(std::move(failure), rollback.status());
             }
             cleanup();
             return Result<InstalledPluginPackage>::Error(std::move(failure));
@@ -755,17 +759,22 @@ Result<RemovedPluginPackage> uninstall_apkg_package(std::string_view plugin_id,
     }
 
     const auto restore_transaction = [&](Status failure) {
-        failure = append_rollback_failure(std::move(failure), write_text_file(registry_path, registry_text.value()));
+        failure = append_rollback_failure(std::move(failure),
+                                          write_text_file(registry_path, registry_text.value()));
         std::error_code rollback_ec;
         std::filesystem::rename(staged_removal, install_root, rollback_ec);
-        if (rollback_ec) failure = append_rollback_failure(std::move(failure),
-            sdk_status(ErrorCode::kIoError, rollback_ec.message(), io::path_to_utf8(staged_removal),
-                       "Restore the retained removed package before retrying."));
+        if (rollback_ec)
+            failure = append_rollback_failure(
+                std::move(failure),
+                sdk_status(ErrorCode::kIoError, rollback_ec.message(),
+                           io::path_to_utf8(staged_removal),
+                           "Restore the retained removed package before retrying."));
         std::filesystem::remove(staging_parent, rollback_ec);
         return failure;
     };
     auto status = write_text_file(registry_path, registry.dump());
-    if (!status.ok()) return Result<RemovedPluginPackage>::Error(restore_transaction(std::move(status)));
+    if (!status.ok())
+        return Result<RemovedPluginPackage>::Error(restore_transaction(std::move(status)));
 
     if (options.hot_reload != nullptr) {
         std::vector<PluginManifest> manifests;

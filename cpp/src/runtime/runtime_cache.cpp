@@ -1,4 +1,5 @@
 #include "openocean/identity/execution_identity.hpp"
+#include "openocean/versioning/version_lock.hpp"
 /// @file dag_executor.cpp
 /// @brief DAGExecutor — 完整 DAG 调度 + 缓存 + 事件链 + 失败传播。
 ///
@@ -11,23 +12,10 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cerrno>
-#include <chrono>
-#include <cmath>
 #include <cstdint>
-#include <cstdlib>
-#include <filesystem>
-#include <functional>
-#include <limits>
 #include <map>
-#include <memory>
-#include <nlohmann/json.hpp>
-#include <optional>
-#include <sstream>
-#include <stdexcept>
 #include <string_view>
-#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -35,20 +23,10 @@
 #include <vector>
 
 #include "openocean/artifact/artifact_transport.hpp"
-#include "openocean/base/status.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/cache/fingerprint.hpp"
-#include "openocean/concurrency/thread_pool.hpp"
-#include "openocean/debug/watch_capture.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/provenance/run_snapshot_comparator.hpp"
-#include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
-#include "openocean/runtime/scheduler.hpp"
-#include "openocean/versioning/version_lock.hpp"
-
 #include "runtime_cache.hpp"
 
 namespace openocean::runtime {
@@ -442,7 +420,6 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
     ctx.merge_node_provenance_attributes(node.node_id, std::move(provenance_attributes));
     return Status::Ok();
 }
-
 
 }  // namespace detail
 

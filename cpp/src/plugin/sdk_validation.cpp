@@ -1,25 +1,9 @@
 #include "sdk_validation.hpp"
-#include "openocean/plugin/sdk.hpp"
 
-
-#include <algorithm>
-#include <array>
-#include <cctype>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <functional>
-#include <iterator>
-#include <limits>
-#include <map>
 #include <nlohmann/json.hpp>
 #include <set>
-#include <sstream>
-#include <stdexcept>
-#include <system_error>
-#include <utility>
 
-
+#include "openocean/plugin/sdk.hpp"
 #include "sdk_diagnostics.hpp"
 #include "sdk_files.hpp"
 

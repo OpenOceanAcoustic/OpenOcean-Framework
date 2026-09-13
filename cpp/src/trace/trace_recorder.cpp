@@ -1,22 +1,17 @@
 #include "openocean/trace/trace_recorder.hpp"
 
 #include <algorithm>
-#include <array>
-#include <charconv>
 #include <chrono>
-#include <fstream>
-#include <limits>
 #include <mutex>
 #include <string_view>
 #include <thread>
 #include <utility>
 
-
 #include "trace_codec.hpp"
 #include "trace_storage.hpp"
 namespace openocean::trace {
-using detail::validate_event;
 using detail::estimated_event_bytes;
+using detail::validate_event;
 struct TraceRecorder::Impl {
     explicit Impl(TraceSessionConfig value) : config(std::move(value)) {}
 
@@ -174,4 +169,4 @@ Result<TraceSummary> TraceRecorder::finish() noexcept {
     }
 }
 
-}
+}  // namespace openocean::trace

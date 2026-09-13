@@ -1,4 +1,3 @@
-#include "openocean/identity/execution_identity.hpp"
 /// @file dag_executor.cpp
 /// @brief DAGExecutor — 完整 DAG 调度 + 缓存 + 事件链 + 失败传播。
 ///
@@ -9,47 +8,17 @@
 ///   4. 失败传播：上游失败 → 递归取消下游。
 ///   5. 取消分支：pending 任务也计入 result.cancelled。
 
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <cerrno>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstdlib>
-#include <filesystem>
-#include <functional>
-#include <limits>
-#include <map>
-#include <memory>
-#include <nlohmann/json.hpp>
-#include <optional>
-#include <sstream>
-#include <stdexcept>
-#include <string_view>
-#include <thread>
-#include <tuple>
-#include <unordered_map>
-#include <unordered_set>
-#include <utility>
-#include <vector>
+#include "runtime_activation_diagnostics.hpp"
 
-#include "openocean/artifact/artifact_transport.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/cache/cache_store.hpp"
-#include "openocean/cache/fingerprint.hpp"
-#include "openocean/concurrency/thread_pool.hpp"
-#include "openocean/debug/watch_capture.hpp"
+#include <algorithm>
+#include <cerrno>
+#include <cstdint>
+#include <string_view>
+#include <utility>
+
 #include "openocean/diagnostics/diagnostic.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/provenance/run_snapshot_comparator.hpp"
-#include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
-#include "openocean/runtime/scheduler.hpp"
-#include "openocean/versioning/version_lock.hpp"
-
-#include "runtime_activation_diagnostics.hpp"
 
 namespace openocean::runtime {
 namespace detail {}
@@ -122,7 +91,6 @@ ExecutionResult reject_plan(RunContext& ctx, const compiler::ExecutionPlan& plan
                             std::move(pin_id), std::move(field_path), std::move(suggestion));
     return result;
 }
-
 
 }  // namespace detail
 

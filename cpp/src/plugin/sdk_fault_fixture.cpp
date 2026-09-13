@@ -1,24 +1,10 @@
-#include "openocean/plugin/sdk.hpp"
-
-
 #include <algorithm>
-#include <array>
 #include <cctype>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <functional>
-#include <iterator>
-#include <limits>
-#include <map>
 #include <nlohmann/json.hpp>
 #include <set>
-#include <sstream>
-#include <stdexcept>
-#include <system_error>
 #include <utility>
 
-
+#include "openocean/plugin/sdk.hpp"
 #include "sdk_diagnostics.hpp"
 #include "sdk_files.hpp"
 
@@ -43,6 +29,17 @@ std::string_view to_string(CertificationFaultKind kind) noexcept {
             return "unknown";
     }
     return "unknown";
+}
+
+CertificationFaultKind certification_fault_kind_from_string(std::string_view text) noexcept {
+    if (text == "worker_crash") return CertificationFaultKind::kWorkerCrash;
+    if (text == "run_timeout") return CertificationFaultKind::kRunTimeout;
+    if (text == "malformed_json") return CertificationFaultKind::kMalformedJson;
+    if (text == "request_id_mismatch") {
+        return CertificationFaultKind::kRequestIdMismatch;
+    }
+    if (text == "output_limit") return CertificationFaultKind::kOutputLimit;
+    return CertificationFaultKind::kUnknown;
 }
 
 contracts::ContractValidationResult validate_certification_fault_fixture(

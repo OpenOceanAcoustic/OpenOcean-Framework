@@ -1,25 +1,9 @@
-#include "openocean/plugin/sdk.hpp"
+#include "sdk_diagnostics.hpp"
 
-
-#include <algorithm>
-#include <array>
-#include <cctype>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <functional>
-#include <iterator>
-#include <limits>
-#include <map>
 #include <nlohmann/json.hpp>
-#include <set>
-#include <sstream>
-#include <stdexcept>
-#include <system_error>
 #include <utility>
 
-
-#include "sdk_diagnostics.hpp"
+#include "openocean/plugin/sdk.hpp"
 
 namespace openocean::plugin {
 using OrderedJson = nlohmann::ordered_json;
@@ -34,8 +18,7 @@ namespace sdk_detail {
                          std::move(suggestion));
 }
 [[nodiscard]] Status validation_status(const contracts::ContractValidationResult& validation,
-                                       std::string message,
-                                       std::string fallback_field) {
+                                       std::string message, std::string fallback_field) {
     std::string field = std::move(fallback_field);
     std::string suggestion = "Inspect SDK validation diagnostics.";
     if (!validation.diagnostics.empty()) {

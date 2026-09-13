@@ -1,7 +1,6 @@
 #pragma once
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
-#include "openocean/cache/cache_store.hpp"
 
 namespace openocean::runtime::detail {
 class RuntimeSnapshotSession {
@@ -11,6 +10,7 @@ public:
     RuntimeSnapshotSession(const RuntimeSnapshotSession&) = delete;
     RuntimeSnapshotSession& operator=(const RuntimeSnapshotSession&) = delete;
     void write(const ExecutionResult& result);
+
 private:
     class Impl;
     std::unique_ptr<Impl> impl_;

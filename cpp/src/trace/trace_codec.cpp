@@ -1,21 +1,16 @@
-#include "openocean/trace/trace_recorder.hpp"
+#include "trace_codec.hpp"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <chrono>
-#include <fstream>
 #include <limits>
-#include <mutex>
 #include <nlohmann/json.hpp>
 #include <string_view>
-#include <thread>
 #include <utility>
 
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
-
-#include "trace_codec.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 namespace openocean::trace::detail {
 constexpr std::array<char, 8> kMagic{'O', 'O', 'T', 'R', 'A', 'C', 'E', '\0'};
 constexpr std::uint32_t kHeaderSize = 136;
@@ -233,140 +228,138 @@ Result<TraceEvent> event_from_json(const nlohmann::json& json, const TraceReadLi
     }
 }
 
-Result<EncodedTrace> encode_trace(std::span<const TraceEvent> events, TraceSummary summary, std::size_t reserve_bytes) {
-        std::string body;
-        body.reserve(reserve_bytes);
-        for (const auto& event : events) {
-            const auto length_position = body.size();
-            append_u32(body, 0);
-            append_event_json(body, event);
-            const auto encoded_size = body.size() - length_position - sizeof(std::uint32_t);
-            if (encoded_size > std::numeric_limits<std::uint32_t>::max()) {
-                return Result<EncodedTrace>::Error(ErrorCode::kResourceExhausted,
-                                                   "Trace event is too large to encode");
-            }
-            for (unsigned byte = 0; byte < sizeof(std::uint32_t); ++byte)
-                body[length_position + byte] =
-                    static_cast<char>((encoded_size >> (byte * 8U)) & 0xffU);
+Result<EncodedTrace> encode_trace(std::span<const TraceEvent> events, TraceSummary summary,
+                                  std::size_t reserve_bytes) {
+    std::string body;
+    body.reserve(reserve_bytes);
+    for (const auto& event : events) {
+        const auto length_position = body.size();
+        append_u32(body, 0);
+        append_event_json(body, event);
+        const auto encoded_size = body.size() - length_position - sizeof(std::uint32_t);
+        if (encoded_size > std::numeric_limits<std::uint32_t>::max()) {
+            return Result<EncodedTrace>::Error(ErrorCode::kResourceExhausted,
+                                               "Trace event is too large to encode");
         }
-        summary.payload_digest = digest_bytes(body);
+        for (unsigned byte = 0; byte < sizeof(std::uint32_t); ++byte)
+            body[length_position + byte] = static_cast<char>((encoded_size >> (byte * 8U)) & 0xffU);
+    }
+    summary.payload_digest = digest_bytes(body);
 
-        std::string file;
-        file.reserve(kHeaderSize + body.size());
-        file.append(kMagic.data(), kMagic.size());
-        append_u32(file, kTraceFormatVersion);
-        append_u32(file, kHeaderSize);
-        append_u64(file, summary.event_count);
-        append_u64(file, summary.critical_event_count);
-        append_u64(file, summary.telemetry_event_count);
-        append_u64(file, summary.dropped_telemetry_events);
-        append_u64(file, summary.filtered_events);
-        append_u64(file, summary.rejected_critical_events);
-        append_u64(file, static_cast<std::uint64_t>(body.size()));
-        file.append(summary.payload_digest);
-        file.append(body);
-        summary.file_size_bytes = static_cast<std::uint64_t>(file.size());
+    std::string file;
+    file.reserve(kHeaderSize + body.size());
+    file.append(kMagic.data(), kMagic.size());
+    append_u32(file, kTraceFormatVersion);
+    append_u32(file, kHeaderSize);
+    append_u64(file, summary.event_count);
+    append_u64(file, summary.critical_event_count);
+    append_u64(file, summary.telemetry_event_count);
+    append_u64(file, summary.dropped_telemetry_events);
+    append_u64(file, summary.filtered_events);
+    append_u64(file, summary.rejected_critical_events);
+    append_u64(file, static_cast<std::uint64_t>(body.size()));
+    file.append(summary.payload_digest);
+    file.append(body);
+    summary.file_size_bytes = static_cast<std::uint64_t>(file.size());
 
     return Result<EncodedTrace>::Ok(EncodedTrace{std::move(file), std::move(summary)});
 }
-Result<TraceArtifact> decode_trace(std::string_view bytes, const std::filesystem::path& path, TraceReadLimits limits) {
-        if (bytes.size() < kHeaderSize) {
-            return Result<TraceArtifact>::Error(corrupt("Trace artifact is truncated"));
-        }
-        if (!std::equal(kMagic.begin(), kMagic.end(), bytes.begin())) {
-            return Result<TraceArtifact>::Error(corrupt("Trace artifact magic mismatch"));
-        }
+Result<TraceArtifact> decode_trace(std::string_view bytes, const std::filesystem::path& path,
+                                   TraceReadLimits limits) {
+    if (bytes.size() < kHeaderSize) {
+        return Result<TraceArtifact>::Error(corrupt("Trace artifact is truncated"));
+    }
+    if (!std::equal(kMagic.begin(), kMagic.end(), bytes.begin())) {
+        return Result<TraceArtifact>::Error(corrupt("Trace artifact magic mismatch"));
+    }
 
-        std::size_t offset = kMagic.size();
-        auto version = read_u32(bytes, offset);
-        if (!version.ok()) return Result<TraceArtifact>::Error(version.status());
-        if (version.value() != kTraceFormatVersion) {
-            return Result<TraceArtifact>::Error(corrupt("Unsupported trace format version"));
-        }
-        auto header_size = read_u32(bytes, offset);
-        if (!header_size.ok()) return Result<TraceArtifact>::Error(header_size.status());
-        if (header_size.value() != kHeaderSize) {
-            return Result<TraceArtifact>::Error(corrupt("Trace header size mismatch"));
-        }
+    std::size_t offset = kMagic.size();
+    auto version = read_u32(bytes, offset);
+    if (!version.ok()) return Result<TraceArtifact>::Error(version.status());
+    if (version.value() != kTraceFormatVersion) {
+        return Result<TraceArtifact>::Error(corrupt("Unsupported trace format version"));
+    }
+    auto header_size = read_u32(bytes, offset);
+    if (!header_size.ok()) return Result<TraceArtifact>::Error(header_size.status());
+    if (header_size.value() != kHeaderSize) {
+        return Result<TraceArtifact>::Error(corrupt("Trace header size mismatch"));
+    }
 
-        auto event_count = read_u64(bytes, offset);
-        auto critical_count = read_u64(bytes, offset);
-        auto telemetry_count = read_u64(bytes, offset);
-        auto dropped = read_u64(bytes, offset);
-        auto filtered = read_u64(bytes, offset);
-        auto rejected = read_u64(bytes, offset);
-        auto body_size = read_u64(bytes, offset);
-        if (!event_count.ok() || !critical_count.ok() || !telemetry_count.ok() || !dropped.ok() ||
-            !filtered.ok() || !rejected.ok() || !body_size.ok()) {
-            return Result<TraceArtifact>::Error(corrupt("Trace header is truncated"));
-        }
-        if (event_count.value() > limits.max_events) {
-            return Result<TraceArtifact>::Error(ErrorCode::kResourceExhausted,
-                                                "Trace artifact exceeds event limit");
-        }
-        if (offset + kDigestHexSize > bytes.size()) {
-            return Result<TraceArtifact>::Error(corrupt("Trace digest is truncated"));
-        }
-        const auto expected_digest = bytes.substr(offset, kDigestHexSize);
-        offset += kDigestHexSize;
-        if (body_size.value() != static_cast<std::uint64_t>(bytes.size() - offset)) {
-            return Result<TraceArtifact>::Error(corrupt("Trace body size mismatch"));
-        }
-        const std::string_view body(bytes.data() + offset,
-                                    static_cast<std::size_t>(body_size.value()));
-        if (digest_bytes(body) != expected_digest) {
-            return Result<TraceArtifact>::Error(corrupt("Trace payload digest mismatch"));
-        }
+    auto event_count = read_u64(bytes, offset);
+    auto critical_count = read_u64(bytes, offset);
+    auto telemetry_count = read_u64(bytes, offset);
+    auto dropped = read_u64(bytes, offset);
+    auto filtered = read_u64(bytes, offset);
+    auto rejected = read_u64(bytes, offset);
+    auto body_size = read_u64(bytes, offset);
+    if (!event_count.ok() || !critical_count.ok() || !telemetry_count.ok() || !dropped.ok() ||
+        !filtered.ok() || !rejected.ok() || !body_size.ok()) {
+        return Result<TraceArtifact>::Error(corrupt("Trace header is truncated"));
+    }
+    if (event_count.value() > limits.max_events) {
+        return Result<TraceArtifact>::Error(ErrorCode::kResourceExhausted,
+                                            "Trace artifact exceeds event limit");
+    }
+    if (offset + kDigestHexSize > bytes.size()) {
+        return Result<TraceArtifact>::Error(corrupt("Trace digest is truncated"));
+    }
+    const auto expected_digest = bytes.substr(offset, kDigestHexSize);
+    offset += kDigestHexSize;
+    if (body_size.value() != static_cast<std::uint64_t>(bytes.size() - offset)) {
+        return Result<TraceArtifact>::Error(corrupt("Trace body size mismatch"));
+    }
+    const std::string_view body(bytes.data() + offset, static_cast<std::size_t>(body_size.value()));
+    if (digest_bytes(body) != expected_digest) {
+        return Result<TraceArtifact>::Error(corrupt("Trace payload digest mismatch"));
+    }
 
-        TraceArtifact artifact;
-        artifact.summary.event_count = event_count.value();
-        artifact.summary.critical_event_count = critical_count.value();
-        artifact.summary.telemetry_event_count = telemetry_count.value();
-        artifact.summary.dropped_telemetry_events = dropped.value();
-        artifact.summary.filtered_events = filtered.value();
-        artifact.summary.rejected_critical_events = rejected.value();
-        artifact.summary.file_size_bytes = bytes.size();
-        artifact.summary.payload_digest = std::string(expected_digest);
-        artifact.summary.output_path = path;
-        artifact.events.reserve(static_cast<std::size_t>(event_count.value()));
+    TraceArtifact artifact;
+    artifact.summary.event_count = event_count.value();
+    artifact.summary.critical_event_count = critical_count.value();
+    artifact.summary.telemetry_event_count = telemetry_count.value();
+    artifact.summary.dropped_telemetry_events = dropped.value();
+    artifact.summary.filtered_events = filtered.value();
+    artifact.summary.rejected_critical_events = rejected.value();
+    artifact.summary.file_size_bytes = bytes.size();
+    artifact.summary.payload_digest = std::string(expected_digest);
+    artifact.summary.output_path = path;
+    artifact.events.reserve(static_cast<std::size_t>(event_count.value()));
 
-        std::size_t body_offset = 0;
-        std::uint64_t last_sequence = 0;
-        std::uint64_t actual_critical = 0;
-        std::uint64_t actual_telemetry = 0;
-        while (body_offset < body.size()) {
-            auto length = read_u32(body, body_offset);
-            if (!length.ok()) return Result<TraceArtifact>::Error(length.status());
-            if (length.value() == 0 || length.value() > limits.max_event_bytes ||
-                static_cast<std::size_t>(length.value()) > body.size() - body_offset) {
-                return Result<TraceArtifact>::Error(corrupt("Trace event length is invalid"));
-            }
-            const auto encoded = body.substr(body_offset, length.value());
-            body_offset += length.value();
-            const auto json = nlohmann::json::parse(encoded, nullptr, false);
-            if (json.is_discarded()) {
-                return Result<TraceArtifact>::Error(corrupt("Trace event JSON is invalid"));
-            }
-            auto decoded = event_from_json(json, limits);
-            if (!decoded.ok()) return Result<TraceArtifact>::Error(decoded.status());
-            if (decoded.value().sequence == 0 || decoded.value().sequence <= last_sequence) {
-                return Result<TraceArtifact>::Error(corrupt("Trace sequence is not increasing"));
-            }
-            last_sequence = decoded.value().sequence;
-            if (decoded.value().importance == TraceImportance::kAuditCritical) {
-                ++actual_critical;
-            } else {
-                ++actual_telemetry;
-            }
-            artifact.events.push_back(std::move(decoded.value()));
+    std::size_t body_offset = 0;
+    std::uint64_t last_sequence = 0;
+    std::uint64_t actual_critical = 0;
+    std::uint64_t actual_telemetry = 0;
+    while (body_offset < body.size()) {
+        auto length = read_u32(body, body_offset);
+        if (!length.ok()) return Result<TraceArtifact>::Error(length.status());
+        if (length.value() == 0 || length.value() > limits.max_event_bytes ||
+            static_cast<std::size_t>(length.value()) > body.size() - body_offset) {
+            return Result<TraceArtifact>::Error(corrupt("Trace event length is invalid"));
         }
-        if (artifact.events.size() != event_count.value() ||
-            actual_critical != critical_count.value() ||
-            actual_telemetry != telemetry_count.value() ||
-            critical_count.value() + telemetry_count.value() != event_count.value()) {
-            return Result<TraceArtifact>::Error(
-                corrupt("Trace summary counts do not match events"));
+        const auto encoded = body.substr(body_offset, length.value());
+        body_offset += length.value();
+        const auto json = nlohmann::json::parse(encoded, nullptr, false);
+        if (json.is_discarded()) {
+            return Result<TraceArtifact>::Error(corrupt("Trace event JSON is invalid"));
         }
-        return Result<TraceArtifact>::Ok(std::move(artifact));
+        auto decoded = event_from_json(json, limits);
+        if (!decoded.ok()) return Result<TraceArtifact>::Error(decoded.status());
+        if (decoded.value().sequence == 0 || decoded.value().sequence <= last_sequence) {
+            return Result<TraceArtifact>::Error(corrupt("Trace sequence is not increasing"));
+        }
+        last_sequence = decoded.value().sequence;
+        if (decoded.value().importance == TraceImportance::kAuditCritical) {
+            ++actual_critical;
+        } else {
+            ++actual_telemetry;
+        }
+        artifact.events.push_back(std::move(decoded.value()));
+    }
+    if (artifact.events.size() != event_count.value() ||
+        actual_critical != critical_count.value() || actual_telemetry != telemetry_count.value() ||
+        critical_count.value() + telemetry_count.value() != event_count.value()) {
+        return Result<TraceArtifact>::Error(corrupt("Trace summary counts do not match events"));
+    }
+    return Result<TraceArtifact>::Ok(std::move(artifact));
 }
-}
+}  // namespace openocean::trace::detail

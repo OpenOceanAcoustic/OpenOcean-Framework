@@ -1,15 +1,15 @@
-#include <sstream>
-#include "../../../src/trace/trace_storage.hpp"
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "../../../src/trace/trace_storage.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/trace/trace_recorder.hpp"
 
