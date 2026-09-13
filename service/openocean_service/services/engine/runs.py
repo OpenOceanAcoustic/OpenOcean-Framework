@@ -287,11 +287,19 @@ class RunsService:
 
 
     def _sync_run_status(self, run: RunRecord) -> RunRecord:
-        if run.lifecycle in {"completed", "failed"}:
+        if run.lifecycle in {"completed", "completed_with_recovery", "failed", "cancelled"}:
             return run
         try:
             data = self.host_documents._host_command({"command": "run_status", "run_id": run.run_id})
-        except AppHostError:
+        except AppHostError as exc:
+            if (exc.status.get("code") == "FileNotFound"
+                    or str(exc.status.get("field_path", "")).startswith("app_host")):
+                run.lifecycle = "failed"
+                run.status = {**exc.status, "reconciliation_required": True}
+                self.store.save_run(run)
+                self.events.push(run.run_id, "service.run.host_unavailable",
+                                 "Host state was lost; external effects require reconciliation. No replay was attempted.")
+                self._sync_session_after_run(run)
             return run
         result = data.get("result", {})
         if not isinstance(result, dict):
@@ -315,7 +323,7 @@ class RunsService:
                 session = self.store.get_session(run.session_id)
             except KeyError:
                 return
-            terminal = {"completed", "failed", "cancelled"}
+            terminal = {"completed", "completed_with_recovery", "failed", "cancelled"}
             if run.lifecycle in terminal and session.active_run_id == run.run_id:
                 session.active_run_id = ""
                 session.lifecycle = "idle" if run.lifecycle == "completed" else run.lifecycle

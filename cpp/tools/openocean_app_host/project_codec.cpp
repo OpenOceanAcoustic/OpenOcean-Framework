@@ -245,4 +245,4 @@ parse_blueprint_transaction(const Json& command) {
     return openocean::Result<openocean::project::BlueprintTransaction>::Ok(std::move(transaction));
 }
 
-}
+}  // namespace openocean::app_host

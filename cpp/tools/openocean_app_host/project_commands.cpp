@@ -2,7 +2,8 @@
 
 namespace openocean::app_host {
 
-std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine, const fs::path& workspace_root, const Json& command) {
+std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
+                                     const fs::path& workspace_root, const Json& command) {
     const auto name = command.value("command", std::string{});
     if (name == "create_project" || name == "open_project") {
         const auto project_root = resolve_path(workspace_root, command, "project_root");
@@ -446,4 +447,4 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine, co
     return std::nullopt;
 }
 
-}
+}  // namespace openocean::app_host

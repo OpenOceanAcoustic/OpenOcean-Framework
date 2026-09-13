@@ -1,16 +1,27 @@
+from contextlib import contextmanager
 from functools import wraps
 from threading import Lock, RLock
 
 
 class SessionTransactions:
-    """Own session serialization, shared by authoring and run coordination."""
+    """Own locks only while a caller holds or waits for a session transaction."""
     def __init__(self):
         self._guard = Lock()
         self._locks = {}
 
+    @contextmanager
     def acquire(self, session_id):
         with self._guard:
-            return self._locks.setdefault(session_id, RLock())
+            entry = self._locks.setdefault(session_id, [RLock(), 0])
+            entry[1] += 1
+        try:
+            with entry[0]:
+                yield
+        finally:
+            with self._guard:
+                entry[1] -= 1
+                if entry[1] == 0:
+                    del self._locks[session_id]
 
 
 def session_transaction(method):

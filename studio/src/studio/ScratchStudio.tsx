@@ -1,20 +1,23 @@
+import { useCompositePackages } from './scratch/useCompositePackages';
+import { RequestScope } from "./scratch/requestScope";
+import { useDebugger } from './scratch/useDebugger';
 import { useOperationLog } from './scratch/useOperationLog';
 import { usePluginLibrary } from './scratch/usePluginLibrary';
 import { useRunObservation } from './scratch/useRunObservation';
 import { useProjectWorkspace } from './scratch/useProjectWorkspace';
 import { useGraphEditing } from './scratch/useGraphEditing';
 import { loadGraphPluginMetadata } from '../blueprint/loadPluginMetadata';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { type Node } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { bindSessionToAsset, buildCompositePackage, createProjectAsset, createSession, deriveCompositePackage, createNodeFromTemplate, updatePluginReference, createFlowNode, fetchContract, getBlueprintDocument, getDebugCallStack, getDebugStatus, getDebugWatchValues, getCompositeDependencyGraph, inspectPlugin, inspectCompositePackage, installPlugin, listPlugins, loadInstalledSample, debugAction, redoProject, setDebugBreakpoints, setDebugWatches, startDebugRun, startRun, undoProject, validateGraph, type CompositeDependencyGraph, type CompositePackageInspection, type PluginInspectResponse, type ProjectAssetEntry } from '../api/client';
+import { bindSessionToAsset, createSession, createNodeFromTemplate, updatePluginReference, createFlowNode, fetchContract, getBlueprintDocument, inspectPlugin, installPlugin, listPlugins, loadInstalledSample, startDebugRun, startRun, validateGraph, type PluginInspectResponse, type ProjectAssetEntry } from '../api/client';
 import { payloadDraftsForNodes } from '../blueprint/schemaInterpreter';
 import { graphToReactFlow, pluginKey } from '../blueprint/toReactFlow';
 import { preflightBlueprint } from './blueprint/preflight';
 import { PluginNode, type PluginNodeData } from '../components/PluginNode';
 import { FlowNode, type FlowNodeData } from '../components/FlowNode';
-import { SinkNode, type SinkNodeData } from '../components/SinkNode';
+import { SinkNode } from '../components/SinkNode';
 import { Toolbar } from '../components/Toolbar';
 import { ValueControlNode } from '../components/ValueControlNode';
 import { BlueprintCanvas } from './blueprint/BlueprintCanvas';
@@ -26,11 +29,10 @@ import { SimulationPanel } from './panels/SimulationPanel';
 import { TracePanel } from './panels/TracePanel';
 import { WatchPanel } from './panels/WatchPanel';
 import { ProjectExplorer } from './project/ProjectExplorer';
-import type { CompositeBuildDraft } from './project/CompositePackagePanel';
 import { CompositeExplorer, type CompositeLocation } from './project/CompositeExplorer';
 import { PluginReferencePanel } from './project/PluginReferencePanel';
 import { diagnosticProblems, frameSourceLocation } from './diagnosticNavigation';
-import { CompositePublishPanel, type CompositePublicPortCandidate, type CompositePublishDraft } from './project/CompositePublishPanel';
+import { CompositePublishPanel, type CompositePublicPortCandidate } from './project/CompositePublishPanel';
 import { mapRuntimeEventsToNodeStates } from './runtimeStatus';
 import { ScratchNodeLibrary } from './scratch/ScratchNodeLibrary';
 import { enrichNodeData, handlesFromEdges, parseSnapshotSummary, toTraceEvents } from './scratch/scratchModel';
@@ -39,31 +41,23 @@ import { StudioShell } from './StudioShell';
 import type { StudioProblem, StudioSimulationStatus } from './studioState';
 export function ScratchStudio() {
     const { state: studioState, dispatch } = useStudio();
+    const navigationRequests = useRef(new RequestScope()).current;
+    const viewIdentity = `${studioState.activeAssetId}`;
+    const lastView = useRef(viewIdentity);
+    if (lastView.current !== viewIdentity) {
+        navigationRequests.invalidate();
+        lastView.current = viewIdentity;
+    }
+    useEffect(() => () => navigationRequests.invalidate(), [navigationRequests]);
     const [pluginMetadata, setPluginMetadata] = useState<Record<string, PluginInspectResponse>>({});
-    const [debugSessionId, setDebugSessionId] = useState('');
-    const [compositeView, setCompositeView] = useState<{
-        inspection: CompositePackageInspection;
-        dependencyGraph: CompositeDependencyGraph;
-    } | null>(null);
-    const [compositeLocation, setCompositeLocation] = useState<CompositeLocation>();
     const [validationProblems, setValidationProblems] = useState<StudioProblem[]>([]);
-    const [compositePublishAsset, setCompositePublishAsset] = useState<ProjectAssetEntry | null>(null);
     const { operationLog, setOperationLog, appendLog, appendError } = useOperationLog({});
     const { apkgPath, setApkgPath, selectedPluginId, setSelectedPluginId, selectedPluginVersion, setSelectedPluginVersion, pluginsQuery, nodeTemplatesQuery, selectedPlugin, installMutation, uploadMutation } = usePluginLibrary({ appendLog, appendError });
     const { activeRunId, setActiveRunId, eventSequence, setEventSequence, events, setEvents, snapshot, setSnapshot, report, setReport, previewMode, setPreviewMode, autoLoadedRunId, setAutoLoadedRunId, consoleLoadedRunId, setConsoleLoadedRunId, runQuery, eventsQuery, simulationQuery, traceQuery, pauseMutation, cancelMutation, resumeMutation, snapshotMutation, reportMutation, beginRun } = useRunObservation({ appendLog, dispatch, appendError });
-    const { projectRoot, setProjectRoot, project, setProject, projectAssetsQuery, projectHistoryQuery, createProjectMutation, openProjectMutation } = useProjectWorkspace({ dispatch, appendLog, appendError });
-    const { nodes, setNodes, onNodesChange, edges, setEdges, onEdgesChange, sessionId, setSessionId, graphRevision, setGraphRevision, executionModel, setExecutionModel, graphRevisionRef, authoringQueueRef, nodePayloadDrafts, setNodePayloadDrafts, recordGraphRevision, changeExecutionModel, applyRevisionedPatch, updateSelectedNodePayload, applySelectedNodePayload, persistNodePosition, connectFields, connectAllCompatibleFields, deleteConnections, reloadCurrentDocument, updateInlineField, deleteNode, updateNodeInstanceAlias } = useGraphEditing({ pluginMetadata, graphEditDisabled: Boolean(compositeView) || runQuery.data?.lifecycle === 'running' || runQuery.data?.lifecycle === 'paused', appendLog, nodeTemplatesQuery, appendError, selectedNodeId: studioState.selectedNodeId, selectNode });
+    const { createAssetMutation, undoMutation, redoMutation, projectRoot, setProjectRoot, project, setProject, projectAssetsQuery, projectHistoryQuery, createProjectMutation, openProjectMutation } = useProjectWorkspace({ refreshProjectAssetDocument, dispatch, appendLog, appendError });
+    const { compositeView, compositeLocation, compositePublishAsset, deriveCompositeMutation, buildCompositeMutation, publishCompositeMutation, inspectCompositeNode, setCompositeView, setCompositeLocation, setCompositePublishAsset } = useCompositePackages({ project, getNodes: () => nodes, nodeTemplates: nodeTemplatesQuery.data?.templates, refetchAssets: () => projectAssetsQuery.refetch(), refreshHistory: () => projectHistoryQuery.refetch(), openProjectAsset, navigationRequests, appendLog, appendError });
+    const { activateDocument, nodes, setNodes, onNodesChange, edges, setEdges, onEdgesChange, sessionId, setSessionId, graphRevision, setGraphRevision, executionModel, setExecutionModel, graphRevisionRef, authoringQueueRef, nodePayloadDrafts, setNodePayloadDrafts, recordGraphRevision, changeExecutionModel, applyRevisionedPatch, updateSelectedNodePayload, applySelectedNodePayload, persistNodePosition, connectFields, connectAllCompatibleFields, deleteConnections, reloadCurrentDocument, updateInlineField, deleteNode, updateNodeInstanceAlias } = useGraphEditing({ pluginMetadata, graphEditDisabled: Boolean(compositeView) || runQuery.data?.lifecycle === 'running' || runQuery.data?.lifecycle === 'paused', appendLog, nodeTemplates: nodeTemplatesQuery.data?.templates, appendError, selectedNodeId: studioState.selectedNodeId, selectNode });
     const contractQuery = useQuery({ queryKey: ['contract'], queryFn: ({ signal }) => fetchContract(signal), retry: 1 });
-    const debugStatusQuery = useQuery({
-        queryKey: ['debug-status', debugSessionId],
-        queryFn: ({ signal }) => getDebugStatus(debugSessionId, signal),
-        enabled: Boolean(debugSessionId),
-        refetchInterval: (query) => {
-            const state = String((query.state.data?.debug as Record<string, unknown> | undefined)?.state ?? '');
-            return state === 'running' ? 500 : false;
-        },
-        retry: false,
-    });
     useEffect(() => {
         if (project)
             return;
@@ -90,12 +84,7 @@ export function ScratchStudio() {
             .then((document) => {
             if (canceled)
                 return;
-            const converted = graphToReactFlow(document.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
-            setSessionId(activeAsset.sessionId);
-            setNodes(converted.nodes);
-            setEdges(converted.edges);
-            recordGraphRevision(document.graph_revision);
-            setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, {}, document.blueprint_document_json.node_payloads));
+            const converted = activateDocument(activeAsset.sessionId, document);
             selectNode(converted.nodes[0]?.id ?? '');
             appendLog(`asset activated ${activeAsset.name}`);
         })
@@ -110,40 +99,6 @@ export function ScratchStudio() {
     useEffect(() => {
         dispatch({ type: 'service/set-health', health: contractQuery.error ? 'degraded' : contractQuery.data ? 'ready' : 'connecting' });
     }, [contractQuery.data, contractQuery.error, dispatch]);
-    useEffect(() => {
-        const debug = debugStatusQuery.data?.debug;
-        if (!debugSessionId || debug?.state !== 'paused')
-            return;
-        void Promise.all([getDebugCallStack(debugSessionId), getDebugWatchValues(debugSessionId)])
-            .then(([stack, watches]) => {
-            const frames = Array.isArray(stack.debug.frames) ? stack.debug.frames : [];
-            dispatch({ type: 'call-stack/set', frames: frames.map((value, index) => {
-                    const frame = value as Record<string, unknown>;
-                    return {
-                        id: String(frame.frame_id ?? index),
-                        assetId: String(frame.asset_id ?? ''),
-                        callableName: String(frame.asset_id ?? 'Blueprint callable'),
-                        nodeId: String(frame.current_node_id ?? ''),
-                        callSite: String(frame.call_site_path ?? ''),
-                    };
-                }) });
-            const values = Array.isArray(watches.debug.values) ? watches.debug.values : [];
-            for (const item of values) {
-                const value = item as Record<string, unknown>;
-                dispatch({ type: 'watch/add', watch: {
-                        id: String(value.watch_id ?? ''),
-                        label: String(value.watch_id ?? 'watch'),
-                        path: String(value.schema_id ?? ''),
-                        status: value.pending ? 'pending' : 'committed',
-                        preview: String(value.preview ?? ''),
-                        digest: String(value.digest ?? ''),
-                        bytes: Number(value.bytes ?? 0),
-                        truncated: Boolean(value.truncated),
-                    } });
-            }
-        })
-            .catch(appendError);
-    }, [debugSessionId, debugStatusQuery.data?.debug, dispatch]);
     const nodeTypes = useMemo(() => ({
         pluginNode: PluginNode,
         flowNode: FlowNode,
@@ -151,10 +106,11 @@ export function ScratchStudio() {
         sinkNode: SinkNode,
     }), []);
     const run = runQuery.data;
-    const debugState = String(debugStatusQuery.data?.debug.state ?? '');
     const resultSummary = useMemo(() => parseSnapshotSummary(snapshot?.content), [snapshot]);
     const selectedNodeId = studioState.selectedNodeId;
     const selectedNode = nodes.find((node) => node.id === selectedNodeId);
+    const { debugSessionId, debugStatusQuery, debugActionMutation, addBreakpoint, removeBreakpoint, addWatch, removeWatch, setDebugSessionId } = useDebugger({ selectedNodeId, selectedNode, activeAssetId: studioState.activeAssetId, breakpoints: studioState.breakpoints, watches: studioState.watches, dispatch, appendLog, appendError });
+    const debugState = String(debugStatusQuery.data?.debug.state ?? '');
     const selectedPayloadDraft = selectedNodeId ? nodePayloadDrafts[selectedNodeId] ?? {} : {};
     const compatibleSources = useMemo(() => {
         if (!selectedNodeId)
@@ -207,6 +163,8 @@ export function ScratchStudio() {
             return { graphResponse, inspected };
         },
         onSuccess: ({ graphResponse, inspected }) => {
+            if (graphResponse.session_id !== sessionId)
+                return;
             const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
             setPluginMetadata(nextMetadata);
             const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
@@ -238,6 +196,8 @@ export function ScratchStudio() {
             return { mutation, inspected, template };
         }),
         onSuccess: ({ mutation, inspected, template }) => {
+            if (mutation.session_id !== sessionId)
+                return;
             const nextMetadata = inspected
                 ? { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected }
                 : pluginMetadata;
@@ -271,6 +231,8 @@ export function ScratchStudio() {
             return { mutation, inspected };
         }),
         onSuccess: ({ mutation, inspected }) => {
+            if (mutation.session_id !== sessionId)
+                return;
             const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
             setPluginMetadata(nextMetadata);
             const converted = graphToReactFlow(mutation.graph_json, {
@@ -334,146 +296,6 @@ export function ScratchStudio() {
         },
         onError: appendError,
     });
-    const debugActionMutation = useMutation({
-        mutationFn: (action: 'continue' | 'step-into' | 'step-over' | 'step-event') => {
-            if (!debugSessionId)
-                throw new Error('no active debug session');
-            return debugAction(debugSessionId, action);
-        },
-        onSuccess: () => void debugStatusQuery.refetch(),
-        onError: appendError,
-    });
-    const createAssetMutation = useMutation({
-        mutationFn: ({ name, type }: {
-            name: string;
-            type: ProjectAssetEntry['asset_type'];
-        }) => {
-            if (!project)
-                throw new Error('open a project before creating assets');
-            const request: {
-                asset_type: ProjectAssetEntry['asset_type'];
-                display_name: string;
-                language?: Record<string, unknown>;
-            } = {
-                asset_type: type,
-                display_name: name,
-            };
-            if (type === 'function_blueprint') {
-                request.language = {
-                    callable: { kind: 'procedure', signature_id: `studio.${name}`, version: 1, parameters: [] },
-                    state_cells: [], interface_methods: [], interface_bindings: [],
-                };
-            }
-            else if (type === 'blueprint_interface') {
-                request.language = {
-                    callable: { kind: 'none', signature_id: '', version: 1, parameters: [] },
-                    state_cells: [], interface_bindings: [],
-                    interface_methods: [{
-                            method_id: 'execute', kind: 'function',
-                            signature: { kind: 'procedure', signature_id: `studio.${name}.execute`, version: 1, parameters: [] },
-                        }],
-                };
-            }
-            return createProjectAsset(project.project_id, request);
-        },
-        onSuccess: async () => {
-            appendLog('project asset created');
-            await Promise.all([projectAssetsQuery.refetch(), projectHistoryQuery.refetch()]);
-        },
-        onError: appendError,
-    });
-    const undoMutation = useMutation({
-        mutationFn: () => {
-            if (!project)
-                throw new Error('open a project before Undo');
-            return undoProject(project.project_id);
-        },
-        onSuccess: async () => {
-            await refreshProjectAssetDocument();
-            await Promise.all([projectAssetsQuery.refetch(), projectHistoryQuery.refetch()]);
-            appendLog('project transaction undone');
-        },
-        onError: appendError,
-    });
-    const redoMutation = useMutation({
-        mutationFn: () => {
-            if (!project)
-                throw new Error('open a project before Redo');
-            return redoProject(project.project_id);
-        },
-        onSuccess: async () => {
-            await refreshProjectAssetDocument();
-            await Promise.all([projectAssetsQuery.refetch(), projectHistoryQuery.refetch()]);
-            appendLog('project transaction redone');
-        },
-        onError: appendError,
-    });
-    const deriveCompositeMutation = useMutation({
-        mutationFn: (inspection: CompositePackageInspection) => {
-            if (!project)
-                throw new Error('请先创建或打开项目');
-            if (!compositeView)
-                throw new Error('没有选中的复合蓝图包');
-            return deriveCompositePackage(project.project_id, inspection.plugin_id, inspection.plugin_version);
-        },
-        onSuccess: async (response) => {
-            const rootAssetId = String(response.derivation.root_asset_id ?? '');
-            const refreshed = await projectAssetsQuery.refetch();
-            await projectHistoryQuery.refetch();
-            const rootAsset = refreshed.data?.assets.find((asset) => asset.asset_id === rootAssetId);
-            if (!rootAsset)
-                throw new Error(`派生已保存，但项目未返回根资产 ${rootAssetId}，请刷新项目资产。`);
-            appendLog(`composite derived ${rootAssetId}`);
-            setCompositeView(null);
-            await openProjectAsset(rootAsset);
-        },
-        onError: appendError,
-    });
-    const buildCompositeMutation = useMutation({
-        mutationFn: ({ inspection, draft }: {
-            inspection: CompositePackageInspection;
-            draft: CompositeBuildDraft;
-        }) => {
-            if (!project)
-                throw new Error('请先创建或打开项目');
-            if (!compositeView)
-                throw new Error('没有选中的复合蓝图包');
-            return buildCompositePackage(project.project_id, {
-                source_plugin_id: inspection.plugin_id,
-                source_plugin_version: inspection.plugin_version,
-                plugin_id: draft.pluginId,
-                plugin_version: draft.pluginVersion,
-                display_name: draft.displayName,
-                output_path: draft.outputPath,
-                bundle_dependencies: draft.bundleDependencies,
-            });
-        },
-        onSuccess: (response) => {
-            appendLog(`composite built ${String(response.build.package_path ?? '')}`);
-        },
-        onError: appendError,
-    });
-    const publishCompositeMutation = useMutation({
-        mutationFn: (draft: CompositePublishDraft) => {
-            if (!project || !compositePublishAsset) {
-                throw new Error('请选择项目中的工作流或函数资产');
-            }
-            return buildCompositePackage(project.project_id, {
-                project_root_asset_id: compositePublishAsset.asset_id,
-                plugin_id: draft.pluginId,
-                plugin_version: draft.pluginVersion,
-                display_name: draft.displayName,
-                output_path: draft.outputPath,
-                bundle_dependencies: draft.bundleDependencies,
-                public_bindings: draft.publicBindings,
-            });
-        },
-        onSuccess: (response) => {
-            appendLog(`composite published ${String(response.build.package_path ?? '')}`);
-            setCompositePublishAsset(null);
-        },
-        onError: appendError,
-    });
     const isBusy = installMutation.isPending || uploadMutation.isPending || sessionMutation.isPending
         || loadSampleMutation.isPending || createTemplateNodeMutation.isPending || validateMutation.isPending || runMutation.isPending
         || createProjectMutation.isPending || openProjectMutation.isPending || createAssetMutation.isPending
@@ -482,102 +304,8 @@ export function ScratchStudio() {
     function selectNode(nodeId: string) {
         dispatch({ type: 'node/select', nodeId });
     }
-    async function inspectCompositeNode(nodeId: string) {
-        const node = nodes.find((item) => item.id === nodeId);
-        const data = node?.data as unknown as Partial<PluginNodeData> | undefined;
-        const currentTemplate = nodeTemplatesQuery.data?.templates.find((item) => item.plugin_id === data?.pluginId
-            && item.plugin_version === data?.pluginVersion
-            && item.manifest_node_id === data?.manifestNodeId);
-        if (!data?.pluginId || !data.pluginVersion) {
-            return;
-        }
-        try {
-            const [inspection, dependencyGraph] = await Promise.all([
-                inspectCompositePackage(data.pluginId, data.pluginVersion),
-                getCompositeDependencyGraph(data.pluginId, data.pluginVersion),
-            ]);
-            setCompositeLocation(undefined);
-            setCompositeView({
-                inspection: inspection.inspection,
-                dependencyGraph: dependencyGraph.dependency_graph,
-            });
-            setCompositePublishAsset(null);
-            appendLog(`composite opened ${data.pluginId}@${data.pluginVersion}`);
-        }
-        catch (error) {
-            if (data.packageExecutionKind === 'blueprint_program'
-                || currentTemplate?.package_execution_kind === 'blueprint_program') {
-                appendError(error);
-            }
-        }
-    }
-    function addBreakpoint(boundary: 'before_node' | 'after_node' | 'event') {
-        if (!selectedNodeId || boundary === 'event')
-            return;
-        const breakpoint = {
-            id: `${boundary}.${selectedNodeId}`,
-            nodeId: selectedNodeId,
-            boundary,
-            enabled: true,
-            assetId: studioState.activeAssetId === 'scratch.local' ? undefined : studioState.activeAssetId,
-        } as const;
-        const next = [...studioState.breakpoints.filter((item) => item.id !== breakpoint.id), breakpoint];
-        dispatch({ type: 'breakpoint/add', breakpoint });
-        if (debugSessionId && debugStatusQuery.data?.debug.state === 'paused') {
-            void setDebugBreakpoints(debugSessionId, next.map((item) => ({
-                breakpoint_id: item.id, kind: item.boundary, node_id: item.nodeId, asset_id: item.assetId ?? '',
-            }))).catch(appendError);
-        }
-    }
-    function removeBreakpoint(id: string) {
-        const next = studioState.breakpoints.filter((item) => item.id !== id);
-        dispatch({ type: 'breakpoint/remove', breakpointId: id });
-        if (debugSessionId && debugStatusQuery.data?.debug.state === 'paused') {
-            void setDebugBreakpoints(debugSessionId, next.map((item) => ({
-                breakpoint_id: item.id, kind: item.boundary, node_id: item.nodeId, asset_id: item.assetId ?? '',
-            }))).catch(appendError);
-        }
-    }
-    function addWatch() {
-        if (!selectedNodeId || !selectedNode)
-            return;
-        const data = selectedNode.data as unknown as Partial<PluginNodeData & SinkNodeData>;
-        const pinId = selectedNode.type === 'sinkNode'
-            ? data.inputPinId
-            : Array.isArray(data.inputs) ? data.inputs[0]?.id : undefined;
-        if (!pinId) {
-            appendLog(`error: selected node has no declared input socket: ${selectedNodeId}`);
-            return;
-        }
-        const watch = {
-            id: `${pinId}.${selectedNodeId}`,
-            label: `${selectedNodeId}.${pinId}`,
-            path: `${selectedNodeId}.${pinId}`,
-            status: 'unavailable' as const,
-            nodeId: selectedNodeId,
-            pinId,
-            fieldPath: '',
-        };
-        const next = [...studioState.watches.filter((item) => item.id !== watch.id), watch];
-        dispatch({ type: 'watch/add', watch });
-        if (debugSessionId && debugStatusQuery.data?.debug.state === 'paused') {
-            void setDebugWatches(debugSessionId, next.map((item) => ({
-                watch_id: item.id, kind: 'node_input', node_id: item.nodeId ?? '',
-                pin_id: item.pinId ?? '', field_path: item.fieldPath ?? '',
-            }))).catch(appendError);
-        }
-    }
-    function removeWatch(id: string) {
-        const next = studioState.watches.filter((item) => item.id !== id);
-        dispatch({ type: 'watch/remove', watchId: id });
-        if (debugSessionId && debugStatusQuery.data?.debug.state === 'paused') {
-            void setDebugWatches(debugSessionId, next.map((item) => ({
-                watch_id: item.id, kind: 'node_input', node_id: item.nodeId ?? '',
-                pin_id: item.pinId ?? '', field_path: item.fieldPath ?? '',
-            }))).catch(appendError);
-        }
-    }
     async function openProjectAsset(asset: ProjectAssetEntry) {
+        const isCurrent = navigationRequests.next();
         if (!project)
             return;
         setCompositeView(null);
@@ -588,16 +316,10 @@ export function ScratchStudio() {
             await bindSessionToAsset(assetSession, project.project_id, asset.asset_id);
             const document = await getBlueprintDocument(assetSession);
             const metadata = await loadGraphPluginMetadata(document.graph_json, pluginMetadata);
+            if (!isCurrent())
+                return;
             setPluginMetadata((known) => ({ ...known, ...metadata }));
-            const converted = graphToReactFlow(document.graph_json, {
-                pluginMetadata: metadata, nodeTemplates: nodeTemplatesQuery.data?.templates,
-                payloadDrafts: document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>,
-            });
-            setSessionId(assetSession);
-            setNodes(converted.nodes);
-            setEdges(converted.edges);
-            recordGraphRevision(document.graph_revision);
-            setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, {}, document.blueprint_document_json.node_payloads));
+            const converted = activateDocument(assetSession, document, metadata);
             dispatch({ type: 'asset/open', asset: {
                     assetId: asset.asset_id,
                     name: asset.display_name,
@@ -632,9 +354,12 @@ export function ScratchStudio() {
         appendLog(`error: 无法在当前资产中定位 ${location.assetId}/${location.nodeId ?? ''}。请先打开对应的复合节点。`);
     }
     async function refreshProjectAssetDocument() {
+        const isCurrent = navigationRequests.capture();
         if (!project || !sessionId || studioState.activeAssetId === 'scratch.local')
             return;
         const document = await getBlueprintDocument(sessionId);
+        if (!isCurrent())
+            return;
         const converted = graphToReactFlow(document.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
         setNodes(converted.nodes);
         setEdges(converted.edges);
@@ -642,6 +367,7 @@ export function ScratchStudio() {
         setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, {}, document.blueprint_document_json.node_payloads));
     }
     function runAll() {
+        const isCurrentNavigation = navigationRequests.next();
         void (async () => {
             try {
                 const freshSession = `ui.sample.${Date.now()}`;
@@ -668,12 +394,10 @@ export function ScratchStudio() {
                 const [graphResponse, inspected] = await Promise.all([getBlueprintDocument(freshSession), inspectPlugin(pluginId, pluginVersion)]);
                 const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
                 setPluginMetadata(nextMetadata);
-                const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
-                setNodes(converted.nodes);
-                setEdges(converted.edges);
-                recordGraphRevision(graphResponse.graph_revision);
+                if (!isCurrentNavigation())
+                    return;
+                const converted = activateDocument(freshSession, graphResponse, nextMetadata);
                 selectNode(converted.nodes[0]?.id ?? '');
-                setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json, graphResponse.blueprint_document_json.node_payloads));
                 appendLog(`loaded sample graph ${graphResponse.graph_json.id}`);
                 const validated = await validateGraph(freshSession);
                 appendLog(`validate ${validated.ok ? 'ok' : 'failed'}`);

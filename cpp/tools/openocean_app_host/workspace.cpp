@@ -59,4 +59,4 @@ namespace openocean::app_host {
     return openocean::Status::Ok();
 }
 
-}
+}  // namespace openocean::app_host

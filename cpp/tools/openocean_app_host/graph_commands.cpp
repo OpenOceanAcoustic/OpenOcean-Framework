@@ -2,7 +2,8 @@
 
 namespace openocean::app_host {
 
-std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine, const fs::path& workspace_root, const Json& command) {
+std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
+                                   const fs::path& workspace_root, const Json& command) {
     const auto name = command.value("command", std::string{});
     if (name == "apply_blueprint_transaction") {
         const auto project_id = command.value("project_id", std::string{});
@@ -378,4 +379,4 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine, cons
     return std::nullopt;
 }
 
-}
+}  // namespace openocean::app_host

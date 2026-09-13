@@ -2,7 +2,8 @@
 
 namespace openocean::app_host {
 
-std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine, const fs::path& workspace_root, const Json& command) {
+std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
+                                     const fs::path& workspace_root, const Json& command) {
     const auto name = command.value("command", std::string{});
     if (name == "probe") {
         auto out = command_success(name);
@@ -115,4 +116,4 @@ std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine, co
     return std::nullopt;
 }
 
-}
+}  // namespace openocean::app_host

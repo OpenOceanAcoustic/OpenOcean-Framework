@@ -25,4 +25,4 @@ namespace openocean::app_host {
                     "commands[].command", "Use a supported headless host command."));
 }
 
-}
+}  // namespace openocean::app_host

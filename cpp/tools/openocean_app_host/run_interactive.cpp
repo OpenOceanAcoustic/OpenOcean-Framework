@@ -7,17 +7,30 @@ int run_interactive(const InteractiveOptions& options) {
         engine_config(options.workspace_root, options.plugin_store_root));
 
     std::string line;
-    while (std::getline(std::cin, line)) {
-        if (line.empty()) continue;
+    while (std::cin.good()) {
+        line.clear();
+        bool overflow = false;
+        char byte{};
+        while (std::cin.get(byte)) {
+            if (byte == '\n') break;
+            if (line.size() == kMaxScenarioBytes) {
+                overflow = true;
+                break;
+            }
+            line.push_back(byte);
+        }
+        if (line.empty() && !overflow) continue;
         Json response;
-        if (line.size() > kMaxScenarioBytes) {
+        if (overflow) {
             response = interactive_failure(
                 "", "",
                 host_status(openocean::ErrorCode::kResourceExhausted,
                             "interactive request line is too large", "stdin",
                             "Keep each NDJSON command within the supported size limit."));
             std::cout << response.dump() << "\n" << std::flush;
-            continue;
+            // Do not drain an attacker-controlled unterminated stream forever.
+            // Engine destruction cancels and drains owned runs on this failure exit.
+            return 2;
         }
 
         auto request = Json::parse(line, nullptr, false);
@@ -108,4 +121,4 @@ int run_interactive(const InteractiveOptions& options) {
     return 0;
 }
 
-}
+}  // namespace openocean::app_host

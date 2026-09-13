@@ -265,4 +265,4 @@ namespace openocean::app_host {
                 {"message", value.message}};
 }
 
-}
+}  // namespace openocean::app_host

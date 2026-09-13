@@ -38,4 +38,4 @@ int probe(const ProbeOptions& options) {
     return 0;
 }
 
-}
+}  // namespace openocean::app_host

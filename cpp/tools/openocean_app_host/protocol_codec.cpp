@@ -115,8 +115,7 @@ namespace openocean::app_host {
     };
 }
 
-[[nodiscard]] Json interactive_success(std::string id, std::string command,
-                                       Json result) {
+[[nodiscard]] Json interactive_success(std::string id, std::string command, Json result) {
     return Json{
         {"id", std::move(id)},
         {"ok", true},
@@ -148,4 +147,4 @@ namespace openocean::app_host {
                        "commands[]." + field, "Add the required command field.");
 }
 
-}
+}  // namespace openocean::app_host

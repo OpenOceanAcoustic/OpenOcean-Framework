@@ -20,7 +20,6 @@
 #include "openocean/diagnostics/severity.hpp"
 #include "openocean/version.hpp"
 
-
 namespace openocean::app_host {
 using Json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
@@ -50,13 +49,11 @@ void print_usage(std::ostream& out);
 [[nodiscard]] Json diagnostic_json(const openocean::diagnostics::Diagnostic& diagnostic);
 [[nodiscard]] Json runner_result_json(const openocean::api::RunnerResult& result);
 [[nodiscard]] Json run_status_json(const openocean::app::EngineRunStatus& status);
-[[nodiscard]] Json resource_observation_json(
-    const openocean::resource::ResourceObservation& value);
+[[nodiscard]] Json resource_observation_json(const openocean::resource::ResourceObservation& value);
 [[nodiscard]] Json resource_status_json(const openocean::app::EngineResourceStatus& status);
 [[nodiscard]] Json run_handle_json(const openocean::app::RunHandle& handle);
 [[nodiscard]] Json event_json(const openocean::app::EngineEvent& event);
-[[nodiscard]] Json control_command_json(
-    const openocean::app::AppControlCommandDescriptor& command);
+[[nodiscard]] Json control_command_json(const openocean::app::AppControlCommandDescriptor& command);
 [[nodiscard]] openocean::app::EngineConfig engine_config(const fs::path& workspace_root,
                                                          const fs::path& plugin_store_root);
 [[nodiscard]] fs::path resolve_path(const fs::path& workspace_root, const Json& object,
@@ -76,8 +73,7 @@ void print_usage(std::ostream& out);
 [[nodiscard]] openocean::debug::DebugSessionConfig parse_debug_config(const Json& command);
 [[nodiscard]] Json debug_status_json(const openocean::debug::DebugSessionStatus& value);
 [[nodiscard]] openocean::Result<openocean::app::GraphPatch> parse_graph_patch(const Json& command);
-bool parse_probe_args(int argc, const char* const* argv, ProbeOptions& options,
-                      std::string& error);
+bool parse_probe_args(int argc, const char* const* argv, ProbeOptions& options, std::string& error);
 bool parse_scenario_args(int argc, const char* const* argv, ScenarioOptions& options,
                          std::string& error);
 bool parse_interactive_args(int argc, const char* const* argv, InteractiveOptions& options,
@@ -120,8 +116,12 @@ parse_blueprint_transaction(const Json& command);
                                                   const Json& command);
 int run_scenario(const ScenarioOptions& options);
 int run_interactive(const InteractiveOptions& options);
-std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine, const fs::path& workspace_root, const Json& command);
-std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine, const fs::path& workspace_root, const Json& command);
-std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine, const fs::path& workspace_root, const Json& command);
-std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine, const fs::path& workspace_root, const Json& command);
-}
+std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
+                                     const fs::path& workspace_root, const Json& command);
+std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
+                                     const fs::path& workspace_root, const Json& command);
+std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
+                                   const fs::path& workspace_root, const Json& command);
+std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
+                                 const fs::path& workspace_root, const Json& command);
+}  // namespace openocean::app_host

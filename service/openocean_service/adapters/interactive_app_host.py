@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import logging
-import queue
+import os
 import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from openocean_service.adapters.host_channel import ChannelFault, HostChannel
 from openocean_service.adapters.app_host import AppHostError, ScenarioResult
 from openocean_service.adapters.process import ProcessExecutionError, run_process
 from openocean_service.config import ServiceConfig
@@ -25,10 +26,9 @@ class InteractiveAppHostAdapter:
         self.logger = logger or logging.getLogger("openocean_service")
         self._lock = threading.Lock()
         self._next_id = 1
-        self._process: subprocess.Popen[str] | None = None
-        self._stdout: queue.Queue[str | None] = queue.Queue()
-        self._stderr_tail = ""
-        self._stderr_lock = threading.Lock()
+        self._process: subprocess.Popen[bytes] | None = None
+        self._channel: HostChannel | None = None
+        self.generation = 0
         self.app_host_contract: dict[str, Any] = {}
 
     def probe(self) -> dict:
@@ -54,22 +54,17 @@ class InteractiveAppHostAdapter:
             text = json.dumps(request, ensure_ascii=False, separators=(",", ":"))
             started = time.perf_counter()
             try:
-                assert process.stdin is not None
-                process.stdin.write(text + "\n")
-                process.stdin.flush()
-            except Exception as exc:  # noqa: BLE001 - bridge boundary reports pipe failures.
+                assert self._channel is not None
+                self._channel.send((text + "\n").encode("utf-8"))
+                line = self._read_response_locked(request_id, payload["command"])
+            except ChannelFault as exc:
                 self._kill_locked()
-                raise AppHostError(
-                    "interactive app_host pipe write failed",
-                    status={
-                        "code": "IoError",
-                        "message": str(exc),
-                        "field_path": "app_host.stdin",
-                        "suggestion": "Restart the service and reconcile stuck runs.",
-                    },
-                ) from exc
+                raise AppHostError(exc.message, status={
+                    "code": exc.code, "message": exc.message,
+                    "field_path": "app_host.transport",
+                    "suggestion": "Inspect service logs and reconcile affected runs; do not replay them.",
+                }) from exc
 
-            line = self._read_response_locked(request_id, payload["command"])
             duration_ms = int((time.perf_counter() - started) * 1000)
             self.logger.info(
                 "interactive app_host command=%s duration_ms=%s response_bytes=%s",
@@ -129,21 +124,17 @@ class InteractiveAppHostAdapter:
         with self._lock:
             if self._process is None:
                 return
-            if self._process.poll() is None:
-                try:
-                    request = {
-                        "id": str(self._next_id),
-                        "command": "shutdown",
-                    }
+            try:
+                if self._process.poll() is None and self._channel is not None:
+                    request = {"id": str(self._next_id), "command": "shutdown"}
                     self._next_id += 1
-                    assert self._process.stdin is not None
-                    self._process.stdin.write(json.dumps(request) + "\n")
-                    self._process.stdin.flush()
-                    self._stdout.get(timeout=2.0)
+                    self._channel.send((json.dumps(request) + "\n").encode("utf-8"))
+                    self._channel.receive(2.0)
                     self._process.wait(timeout=2.0)
-                except Exception:
-                    self._kill_locked()
-            self._process = None
+            except (ChannelFault, OSError, subprocess.TimeoutExpired):
+                self.logger.warning("app_host graceful shutdown failed; terminating owned process tree")
+            finally:
+                self._kill_locked()
 
     def _ensure_ready(self) -> None:
         if not self.config.app_host_path.is_file():
@@ -158,7 +149,7 @@ class InteractiveAppHostAdapter:
             )
         self.config.workspace_root.mkdir(parents=True, exist_ok=True)
 
-    def _ensure_process_locked(self) -> subprocess.Popen[str]:
+    def _ensure_process_locked(self) -> subprocess.Popen[bytes]:
         self._ensure_ready()
         if self._process is not None:
             if self._process.poll() is None:
@@ -168,7 +159,7 @@ class InteractiveAppHostAdapter:
                 "starting a fresh host (in-flight runs still require reconciliation)",
                 self._process.returncode,
             )
-            self._process = None
+            self._kill_locked()
         self.app_host_contract = self._load_contract_locked()
         args = [
             str(self.config.app_host_path),
@@ -178,25 +169,12 @@ class InteractiveAppHostAdapter:
             "--plugin-store",
             str(self.config.plugin_store_root),
         ]
-        stdout_queue: queue.Queue[str | None] = queue.Queue()
-        self._stdout = stdout_queue
-        self._stderr_tail = ""
         self._process = subprocess.Popen(
-            args,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=os.name == "posix",
         )
-        threading.Thread(
-            target=self._read_stdout,
-            args=(self._process, stdout_queue),
-            daemon=True,
-        ).start()
-        threading.Thread(target=self._read_stderr, args=(self._process,), daemon=True).start()
+        self.generation += 1
+        self._channel = HostChannel(self._process, self.config.max_stdout_bytes, self.config.max_stderr_bytes)
         self.logger.info("interactive app_host started pid=%s", self._process.pid)
         return self._process
 
@@ -248,41 +226,8 @@ class InteractiveAppHostAdapter:
         return validate_app_host_contract(contract)
 
     def _read_response_locked(self, request_id: str, command: str) -> str:
-        try:
-            line = self._stdout.get(timeout=self.config.command_timeout_seconds)
-        except queue.Empty as exc:
-            self._kill_locked()
-            raise AppHostError(
-                "interactive app_host command timed out",
-                status={
-                    "code": "DeadlineExceeded",
-                    "message": f"command timed out: {command}",
-                    "field_path": "app_host.stdout",
-                    "suggestion": "Inspect service logs and reconcile stuck runs.",
-                },
-            ) from exc
-        if line is None:
-            raise AppHostError(
-                "interactive app_host stdout closed",
-                status={
-                    "code": "ProcessFailed",
-                    "message": f"stdout closed while waiting for request {request_id}",
-                    "field_path": "app_host.stdout",
-                    "suggestion": "Restart the service and reconcile stuck runs.",
-                },
-            )
-        if len(line.encode("utf-8")) > self.config.max_stdout_bytes:
-            self._kill_locked()
-            raise AppHostError(
-                "interactive app_host response exceeded service limits",
-                status={
-                    "code": "ResourceExhausted",
-                    "message": "host response exceeded max_stdout_bytes",
-                    "field_path": "app_host.stdout",
-                    "suggestion": "Reduce response size or inspect artifacts through snapshot/report.",
-                },
-            )
-        return line
+        assert self._channel is not None
+        return self._channel.receive(self.config.command_timeout_seconds)
 
     def _parse_response(self, line: str, request_id: str, command: str) -> dict:
         try:
@@ -345,39 +290,19 @@ class InteractiveAppHostAdapter:
         result = response.get("result", {})
         return result if isinstance(result, dict) else {"value": result}
 
-    def _read_stdout(
-        self,
-        process: subprocess.Popen[str],
-        stdout_queue: queue.Queue[str | None],
-    ) -> None:
-        try:
-            assert process.stdout is not None
-            for line in process.stdout:
-                stdout_queue.put(line.rstrip("\r\n"))
-        finally:
-            stdout_queue.put(None)
-
-    def _read_stderr(self, process: subprocess.Popen[str]) -> None:
-        assert process.stderr is not None
-        for chunk in process.stderr:
-            with self._stderr_lock:
-                self._stderr_tail = (self._stderr_tail + chunk)[-self.config.max_stderr_bytes :]
-
     def _stderr_snapshot(self) -> str:
-        with self._stderr_lock:
-            return self._stderr_tail
+        return self._channel.stderr_snapshot() if self._channel is not None else ""
 
     def _kill_locked(self) -> None:
-        process = self._process
-        if process is None:
-            return
-        if process.poll() is None:
-            process.kill()
-            try:
-                process.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
-                pass
+        channel = self._channel
+        self._channel = None
         self._process = None
+        if channel is not None:
+            try:
+                channel.close()
+            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                self.logger.exception("app_host generation=%s resource cleanup failed", self.generation)
+
 
 
 def validate_app_host_contract(contract: Any) -> dict[str, Any]:

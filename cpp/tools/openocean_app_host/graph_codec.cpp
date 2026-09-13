@@ -220,4 +220,4 @@ namespace openocean::app_host {
     };
 }
 
-}
+}  // namespace openocean::app_host

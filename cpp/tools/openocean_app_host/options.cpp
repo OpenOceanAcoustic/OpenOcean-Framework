@@ -107,4 +107,4 @@ bool parse_interactive_args(int argc, const char* const* argv, InteractiveOption
     return true;
 }
 
-}
+}  // namespace openocean::app_host

@@ -100,3 +100,31 @@ def test_native_interactive_host_rejects_malformed_fields_and_keeps_same_session
         assert not response["ok"]
         assert response["status"]["field_path"] == field
     assert responses[9]["ok"]
+
+
+def test_lost_host_run_is_failed_without_silent_replay(service_config) -> None:
+    from openocean_service.services.engine_service import EngineService
+    from openocean_service.adapters.app_host import AppHostError
+
+    class LostHost:
+        def __init__(self):
+            self.commands = []
+        def command(self, payload):
+            self.commands.append(payload["command"])
+            raise AppHostError("run lost after restart", status={
+                "code": "FileNotFound", "message": "run not found", "field_path": "run_id",
+            })
+
+    host = LostHost()
+    service = EngineService(service_config, adapter=host)
+    session = service.store.create_session("lost-host")
+    run = service.store.create_run("lost-run", session.session_id)
+    run.lifecycle = "running"
+    session.active_run_id = run.run_id
+    service.store.save_session(session)
+    service.store.save_run(run)
+    observed = service.get_run(run.run_id)
+    assert observed.lifecycle == "failed"
+    assert observed.status["reconciliation_required"] is True
+    assert host.commands == ["run_status"]
+    assert service.store.get_session(session.session_id).active_run_id == ""

@@ -1,32 +1,76 @@
-import { useRef, useState } from 'react';
+import { RequestScope } from "./requestScope";
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { type Connection, type Edge, type Node, useEdgesState, useNodesState } from '@xyflow/react';
-import { applyGraphPatch, connectBlueprintSockets, connectExecSockets, connectCompatibleFields, getBlueprintDocument, recommendAdapters, removeBlueprintConnection, setGraphExecutionModel, updateNodeFieldValue, type PluginInspectResponse } from '../../api/client';
+import { applyGraphPatch, connectBlueprintSockets, connectExecSockets, connectCompatibleFields, getBlueprintDocument, recommendAdapters, removeBlueprintConnection, setGraphExecutionModel, updateNodeFieldValue, type PluginInspectResponse, type BlueprintDocumentResponse } from '../../api/client';
 import { initialEdges, initialNodes } from '../../blueprint/initialGraph';
 import { normalizeFieldInput, parseFieldHandle, setPathValue } from '../../blueprint/schemaInterpreter';
 import { graphToReactFlow } from '../../blueprint/toReactFlow';
 import { AuthoringQueue } from '../authoringQueue';
 import { type PluginNodeData, type PortFieldView } from '../../components/PluginNode';
 import { type FlowNodeData } from '../../components/FlowNode';
-import type { UseQueryResult } from '@tanstack/react-query';
 import type { NodeTemplateResponse } from '../../api/client';
 interface Dependencies {
     pluginMetadata: Record<string, PluginInspectResponse>;
     graphEditDisabled: boolean;
     appendLog: (message: string) => void;
-    nodeTemplatesQuery: import("/mnt/repo/ly/OOA_Framework/OpenOcean-Framework/studio/node_modules/@tanstack/react-query/build/modern/_tsup-dts-rollup").UseQueryResult<NoInfer<import("../../api/authoring").NodeTemplateResponse>, Error>;
+    nodeTemplates: NodeTemplateResponse["templates"] | undefined;
     appendError: (error: unknown) => void;
     selectedNodeId: string;
     selectNode: (nodeId: string) => void;
 }
-export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, nodeTemplatesQuery, appendError, selectedNodeId, selectNode }: Dependencies) {
-    const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
-    const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
-    const [sessionId, setSessionId] = useState(`ui.scratch.${Date.now()}`);
-    const [graphRevision, setGraphRevision] = useState(0);
-    const [executionModel, setExecutionModel] = useState<'dataflow' | 'hybrid_token'>('dataflow');
-    const graphRevisionRef = useRef(0);
-    const authoringQueueRef = useRef(new AuthoringQueue());
-    const [nodePayloadDrafts, setNodePayloadDrafts] = useState<Record<string, Record<string, unknown>>>({});
+export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, nodeTemplates, appendError, selectedNodeId, selectNode }: Dependencies) {
+    const [nodes, updateNodes, onNodesChange] = useNodesState(initialNodes);
+    const [edges, updateEdges, onEdgesChange] = useEdgesState(initialEdges);
+    const [sessionId, updateSessionId] = useState(`ui.scratch.${Date.now()}`);
+    const [graphRevision, updateGraphRevision] = useState(0);
+    const [executionModel, updateExecutionModel] = useState<'dataflow' | 'hybrid_token'>('dataflow');
+    const requests = useRef(new RequestScope()).current;
+    const graphRevisionRef = useMemo(() => ({ current: graphRevision }), [sessionId]);
+    const authoringQueueRef = useMemo(() => ({ current: new AuthoringQueue(requests.capture()) }), [sessionId]);
+    const [nodePayloadDrafts, updateNodePayloadDrafts] = useState<Record<string, Record<string, unknown>>>({});
+    const currentSession = useRef(sessionId);
+    const isCurrent = requests.capture();
+    useEffect(() => () => requests.invalidate(), [requests]);
+    function setSessionId(next: string) {
+        if (currentSession.current !== next)
+            requests.invalidate();
+        currentSession.current = next;
+        updateSessionId(next);
+    }
+    const setNodes: typeof updateNodes = (value) => {
+        if (isCurrent())
+            updateNodes(value);
+    };
+    const setEdges: typeof updateEdges = (value) => {
+        if (isCurrent())
+            updateEdges(value);
+    };
+    const setGraphRevision: typeof updateGraphRevision = (value) => {
+        if (isCurrent())
+            updateGraphRevision(value);
+    };
+    const setExecutionModel: typeof updateExecutionModel = (value) => {
+        if (isCurrent())
+            updateExecutionModel(value);
+    };
+    const setNodePayloadDrafts: typeof updateNodePayloadDrafts = (value) => {
+        if (isCurrent())
+            updateNodePayloadDrafts(value);
+    };
+    function activateDocument(nextSession: string, document: BlueprintDocumentResponse, metadata: Record<string, PluginInspectResponse> = pluginMetadata) {
+        const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
+        const converted = graphToReactFlow(document.graph_json, { pluginMetadata: metadata, nodeTemplates, payloadDrafts: payloads });
+        setSessionId(nextSession);
+        updateNodes(converted.nodes);
+        updateEdges(converted.edges);
+        updateNodePayloadDrafts(payloads);
+        updateGraphRevision(document.graph_revision);
+        updateExecutionModel(document.graph_json.execution_model ?? 'dataflow');
+        // The next render initializes that session's independent revision/queue.
+        if (nextSession === sessionId)
+            graphRevisionRef.current = document.graph_revision;
+        return converted;
+    }
     function recordGraphRevision(revision: number) {
         graphRevisionRef.current = revision;
         setGraphRevision(revision);
@@ -40,7 +84,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             const converted = graphToReactFlow(document.graph_json, {
                 pluginMetadata,
                 payloadDrafts: payloads,
-                nodeTemplates: nodeTemplatesQuery.data?.templates,
+                nodeTemplates: nodeTemplates,
             });
             setNodes(converted.nodes);
             setEdges(converted.edges);
@@ -65,10 +109,8 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
                 throw error;
             const current = await getBlueprintDocument(sessionId);
             recordGraphRevision(current.graph_revision);
-            const retried = await applyGraphPatch(sessionId, operations, current.graph_revision);
-            recordGraphRevision(retried.graph_revision);
-            appendLog(`blueprint revision refreshed ${current.graph_revision}`);
-            return retried;
+            appendLog(`blueprint revision conflict at ${current.graph_revision}; review the current graph before retrying`);
+            throw error;
         }
     }
     function updateSelectedNodePayload(field: PortFieldView, rawValue: unknown) {
@@ -135,7 +177,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
                     target_node_id: connection.target,
                     target_pin_id: connection.targetHandle,
                 });
-                const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+                const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplates });
                 setNodes(converted.nodes);
                 setEdges(converted.edges);
                 recordGraphRevision(result.graph_revision);
@@ -160,7 +202,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
                 target_pin_id: targetHandle.pin,
                 target_field: targetHandle.field,
             });
-            const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+            const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplates });
             setNodes(converted.nodes);
             setEdges(converted.edges);
             recordGraphRevision(result.graph_revision);
@@ -194,7 +236,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             return appendLog('compatible connection blocked: active run');
         try {
             const result = await connectCompatibleFields(sessionId, sourceNodeId, selectedNodeId);
-            const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+            const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplates });
             setNodes(converted.nodes);
             setEdges(converted.edges);
             recordGraphRevision(result.graph_revision);
@@ -221,7 +263,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             const converted = graphToReactFlow(mutation.graph_json, {
                 pluginMetadata,
                 payloadDrafts: nodePayloadDrafts,
-                nodeTemplates: nodeTemplatesQuery.data?.templates,
+                nodeTemplates: nodeTemplates,
             });
             setNodes(converted.nodes);
             setEdges(converted.edges);
@@ -240,7 +282,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             const converted = graphToReactFlow(document.graph_json, {
                 pluginMetadata,
                 payloadDrafts: payloads,
-                nodeTemplates: nodeTemplatesQuery.data?.templates,
+                nodeTemplates: nodeTemplates,
             });
             setNodes(converted.nodes);
             setEdges(converted.edges);
@@ -280,7 +322,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             await applyRevisionedPatch([{ kind: 'remove_node', node_id: nodeId }]);
             const document = await getBlueprintDocument(sessionId);
             const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
-            const converted = graphToReactFlow(document.graph_json, { pluginMetadata, payloadDrafts: payloads, nodeTemplates: nodeTemplatesQuery.data?.templates });
+            const converted = graphToReactFlow(document.graph_json, { pluginMetadata, payloadDrafts: payloads, nodeTemplates: nodeTemplates });
             setNodes(converted.nodes);
             setEdges(converted.edges);
             setNodePayloadDrafts(payloads);
@@ -319,7 +361,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             const converted = graphToReactFlow(document.graph_json, {
                 pluginMetadata,
                 payloadDrafts: payloads,
-                nodeTemplates: nodeTemplatesQuery.data?.templates,
+                nodeTemplates: nodeTemplates,
             });
             setNodes(converted.nodes);
             setEdges(converted.edges);
@@ -344,5 +386,5 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
         const sockets = direction === 'input' ? data.execInputs : data.execOutputs;
         return sockets?.some((socket) => socket.pin_id === handleId) ?? false;
     }
-    return { nodes, setNodes, onNodesChange, edges, setEdges, onEdgesChange, sessionId, setSessionId, graphRevision, setGraphRevision, executionModel, setExecutionModel, graphRevisionRef, authoringQueueRef, nodePayloadDrafts, setNodePayloadDrafts, recordGraphRevision, changeExecutionModel, applyRevisionedPatch, updateSelectedNodePayload, applySelectedNodePayload, persistNodePosition, connectFields, connectAllCompatibleFields, deleteConnections, reloadCurrentDocument, updateInlineField, deleteNode, updateNodeInstanceAlias };
+    return { activateDocument, nodes, setNodes, onNodesChange, edges, setEdges, onEdgesChange, sessionId, setSessionId, graphRevision, setGraphRevision, executionModel, setExecutionModel, graphRevisionRef, authoringQueueRef, nodePayloadDrafts, setNodePayloadDrafts, recordGraphRevision, changeExecutionModel, applyRevisionedPatch, updateSelectedNodePayload, applySelectedNodePayload, persistNodePosition, connectFields, connectAllCompatibleFields, deleteConnections, reloadCurrentDocument, updateInlineField, deleteNode, updateNodeInstanceAlias };
 }

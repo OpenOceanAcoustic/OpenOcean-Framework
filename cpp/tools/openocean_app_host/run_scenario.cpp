@@ -64,4 +64,4 @@ int run_scenario(const ScenarioOptions& options) {
     return result.value("ok", false) ? 0 : 2;
 }
 
-}
+}  // namespace openocean::app_host

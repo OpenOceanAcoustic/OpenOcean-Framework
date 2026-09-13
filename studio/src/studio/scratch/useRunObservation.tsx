@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { RequestScope } from "./requestScope";
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { cancelRun, getEvents, getReport, getRun, getSimulationStatus, getSnapshot, getTraceEvents, pauseRun, resumeRun, type EventsResponse, type FileContentResponse, type RunResponse } from '../../api/client';
 import { runConsoleMessages, shortPath } from '../scratch/scratchModel';
@@ -6,11 +7,20 @@ import type { Dispatch } from 'react';
 import type { StudioAction } from '../studioState';
 interface Dependencies {
     appendLog: (message: string) => void;
-    dispatch: import("/mnt/repo/ly/OOA_Framework/OpenOcean-Framework/studio/node_modules/@types/react/index").Dispatch<import("../../studio/studioState").StudioAction>;
+    dispatch: Dispatch<StudioAction>;
     appendError: (error: unknown) => void;
 }
 export function useRunObservation({ appendLog, dispatch, appendError }: Dependencies) {
-    const [activeRunId, setActiveRunId] = useState('');
+    const [activeRunId, updateActiveRunId] = useState('');
+    const requests = useRef(new RequestScope()).current;
+    const currentRun = useRef(activeRunId);
+    useEffect(() => () => requests.invalidate(), [requests]);
+    function setActiveRunId(runId: string) {
+        if (currentRun.current !== runId)
+            requests.invalidate();
+        currentRun.current = runId;
+        updateActiveRunId(runId);
+    }
     const [eventSequence, setEventSequence] = useState(0);
     const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
     const [snapshot, setSnapshot] = useState<FileContentResponse | null>(null);
@@ -45,7 +55,7 @@ export function useRunObservation({ appendLog, dispatch, appendError }: Dependen
     });
     useEffect(() => {
         const data = eventsQuery.data as EventsResponse | undefined;
-        if (!data)
+        if (!data || data.run_id !== currentRun.current)
             return;
         if (data.events.length > 0)
             setEvents((current) => [...current, ...data.events].slice(-200));
@@ -70,16 +80,20 @@ export function useRunObservation({ appendLog, dispatch, appendError }: Dependen
         if (!activeRunId || runQuery.data?.lifecycle !== 'completed' || autoLoadedRunId === activeRunId)
             return;
         setAutoLoadedRunId(activeRunId);
+        const isCurrent = requests.capture();
         void (async () => {
             try {
                 const [snapshotContent, reportContent] = await Promise.all([getSnapshot(activeRunId), getReport(activeRunId)]);
+                if (!isCurrent())
+                    return;
                 setSnapshot(snapshotContent);
                 setReport(reportContent);
                 setPreviewMode('log');
                 appendLog(`result loaded ${shortPath(snapshotContent.path)}`);
             }
             catch (error) {
-                appendError(error);
+                if (isCurrent())
+                    appendError(error);
             }
         })();
     }, [activeRunId, autoLoadedRunId, runQuery.data?.lifecycle]);
@@ -94,18 +108,33 @@ export function useRunObservation({ appendLog, dispatch, appendError }: Dependen
         onError: appendError,
     });
     const resumeMutation = useMutation({
-        mutationFn: () => resumeRun(activeRunId, `ui-resume-${Date.now()}`),
-        onSuccess: beginRun,
+        mutationFn: async () => { const isCurrent = requests.capture(); return { run: await resumeRun(activeRunId, `ui-resume-${Date.now()}`), isCurrent }; },
+        onSuccess: ({ run, isCurrent }) => {
+            if (isCurrent())
+                beginRun(run);
+        },
         onError: appendError,
     });
     const snapshotMutation = useMutation({
-        mutationFn: () => getSnapshot(activeRunId),
-        onSuccess: (content) => { setSnapshot(content); setPreviewMode('snapshot'); appendLog(`snapshot loaded ${shortPath(content.path)}`); },
+        mutationFn: async () => { const isCurrent = requests.capture(); return { content: await getSnapshot(activeRunId), isCurrent }; },
+        onSuccess: ({ content, isCurrent }) => {
+            if (!isCurrent())
+                return;
+            setSnapshot(content);
+            setPreviewMode('snapshot');
+            appendLog(`snapshot loaded ${shortPath(content.path)}`);
+        },
         onError: appendError,
     });
     const reportMutation = useMutation({
-        mutationFn: () => getReport(activeRunId),
-        onSuccess: (content) => { setReport(content); setPreviewMode('report'); appendLog(`report loaded ${shortPath(content.path)}`); },
+        mutationFn: async () => { const isCurrent = requests.capture(); return { content: await getReport(activeRunId), isCurrent }; },
+        onSuccess: ({ content, isCurrent }) => {
+            if (!isCurrent())
+                return;
+            setReport(content);
+            setPreviewMode('report');
+            appendLog(`report loaded ${shortPath(content.path)}`);
+        },
         onError: appendError,
     });
     function beginRun(started: RunResponse) {

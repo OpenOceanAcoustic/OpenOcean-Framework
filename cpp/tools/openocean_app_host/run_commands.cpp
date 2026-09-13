@@ -2,7 +2,8 @@
 
 namespace openocean::app_host {
 
-std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine, const fs::path& workspace_root, const Json& command) {
+std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
+                                 const fs::path& workspace_root, const Json& command) {
     const auto name = command.value("command", std::string{});
     if (name == "run_blocking") {
         const auto session_id = command.value("session_id", std::string{});
@@ -303,4 +304,4 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine, const 
     return std::nullopt;
 }
 
-}
+}  // namespace openocean::app_host
