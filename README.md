@@ -1,6 +1,6 @@
 # OpenOcean Framework
 
-OpenOcean Blueprint Simulation Platform 的产品主仓，包含 C++ Core/SDK、FastAPI Service、React Studio、发行工具和架构文档。当前为 `0.0.1-alpha.1` 内部评估版本。
+OpenOcean Blueprint Simulation Platform 的产品主仓，包含 C++ Core/SDK、FastAPI Service、React Studio、发行工具和架构文档。当前为 `0.0.2-alpha.1` 内部评估版本；验证状态见 [CONTEXT](CONTEXT.md)。
 
 ```text
 Studio -> REST/OpenAPI -> Service -> NDJSON AppHost -> Engine/Runner -> Process Plugin
@@ -18,6 +18,12 @@ Studio -> REST/OpenAPI -> Service -> NDJSON AppHost -> Engine/Runner -> Process 
 | `docs/migration/` | 五仓迁移来源、提交历史与验收记录 |
 
 [Plugin-Bellhop](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Plugin-Bellhop) 和算法仓继续独立，通过导出 SDK 接入。Core 不定义领域物理 payload。
+
+[Domain-Marine](https://github.com/OpenOceanAcoustic/OpenOcean-Framework-Domain-Marine)
+是独立的海洋领域公共类型库，首批提供海洋基础、环境和声场契约。Framework 的
+[Python SDK](sdk/python/README.md) 与 C++ typed binding 从契约生成接口、参数表单和
+对象端口；Field-Core/Bellhop/RAM 在受管 Python worker 内通过显式桥接使用这些类型。
+实施和验证状态见[领域集成记录](docs/framework/当前/后M20开发日志/2026-09-14_DOMAIN_INTEGRATION.md)。
 
 ## 前端独立开发
 
@@ -44,7 +50,7 @@ cmake --build --preset gcc-debug
 ctest --preset gcc-debug --output-on-failure
 ```
 
-输出位于 `bin/gcc-debug/`。复制式 SDK 目前仅支持 MinGW；Linux 默认只构建原生 Core/工具/测试。已知平台测试限制见[迁移记录](docs/migration/README.md)，不能据此声称完整生产认证。
+输出位于 `bin/gcc-debug/`。复制式 SDK 支持原生 Linux／Windows 构建，并检查平台、编译器和运行库身份。编译与打包不代表测试或生产认证通过；当前暂缓的门禁见 [CONTEXT](CONTEXT.md)。
 
 ## Service 与契约
 

@@ -1,5 +1,7 @@
 # Post-M20 Development Changelog
 
+- [2026-09-14 Domain-Marine 与通用契约 SDK](后M20开发日志/2026-09-14_DOMAIN_INTEGRATION.md)：独立公共类型、精确闭包、完整对象自动连线、Python 模型包、静态证据及暂缓测试。
+
 - [2026-09-13 Framework 单仓迁移](后M20开发日志/2026-09-13_Framework_Monorepo_Migration.md)：完整历史、同仓契约和发行入口。
 
 ## 2026-07-18 - OpenOcean Framework Family Repository Rename

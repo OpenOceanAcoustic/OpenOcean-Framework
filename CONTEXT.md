@@ -2,15 +2,17 @@
 
 ## 当前结论与边界
 
-产品 `0.0.2-alpha.1`，分支 `feat/framework-0.0.2`。本轮基线 `c816af0`，最终行为源码 `a547dd0`。
-大文件功能解耦与静态审计已落地；工作包状态仍为 **Implementing**。
+产品 `0.0.2-alpha.1`，当前分支 `feat/domain-contracts`，领域工作基线 `33fadc9`。
+本轮新增通用契约生成、类型绑定、完整对象自动连接、独立领域包及模型接入。
+工作包状态为 **Implementing**；实现已合入开发分支，编译和静态核验记录见
+[领域集成索引](docs/framework/当前/后M20开发日志/2026-09-14_DOMAIN_INTEGRATION.md)。
 **测试、E2E、基准和压力验收按用户要求暂缓／未运行。Verified: false；Production Closed: false。**
-Linux GCC/Werror 原生构建、仓外 SDK 链接、Studio tsc/Vite、Python compileall、149 个 C++ 文件格式、12 模块边界与 8 个回归翻译单元语法编译通过。
-这些检查只证明对应构建与规则，不证明运行稳定性。
-当前提交与命令证据见[本轮审计索引](docs/framework/当前/后M20开发日志/2026-09-13_FUNCTIONAL_DECOUPLING_AUDIT.md)。
+前一轮大文件解耦事实与证据完整保存在
+[领域改造前快照](docs/framework/当前/后M20开发日志/2026-09-14_PRE_DOMAIN_CONTEXT.md)，历史运行数字不能认证本轮代码。
 
-OpenOcean 是通用 Blueprint-style simulation framework。水声物理数据和算法仍在独立插件仓；
-本轮不改变 SL/TL/NL/Receiver 等物理契约、单位、能力、缓存身份或来源格式。
+OpenOcean 保持通用 Blueprint-style simulation framework。公共领域类型归独立
+`OpenOcean-Framework-Domain-Marine`，Field-Core 通过 worker 内显式桥接消费它们。
+Framework 主进程和公共领域类型均不链接 Field-Core 或模型实现。
 长期约束：[AGENTS.md](AGENTS.md)；产品要求：[0.0.2 closure](docs/framework/当前/宏大里程碑/PBE-1_Production_Blueprint_Engine/INFRASTRUCTURE_002.md)。
 
 资产 revision → 固定依赖闭包 → 数据／控制／调用图校验 → 不可变分层程序 → Runner／调用帧 → Artifact／State → Snapshot／Trace。
@@ -41,17 +43,41 @@ CMake 与 `scripts/quality_gates/check_modules.py` 拒绝未知依赖、归属�
 | 契约 | 当前实现 | 本轮验证状态 |
 | --- | --- | --- |
 | REST / AppHost / ABI | v1，保留 package_execution_kind | C++/Service/Studio 编译与类型检查；真实跨进程契约回归未运行 |
-| Package | v2，嵌套依赖锁；安装写事务串行化 | 编译/静态审计；闭包崩溃原子性尚不完整 |
+| Package | 保留旧 v2；新 spec v3 必需能力 domain_contracts.v1，python_worker kind；非执行契约 catalog | 精确描述闭包及类型/格式检查；跨 catalog 与插件安装的崩溃原子性不作保证 |
 | Worker | 普通 v3、simulation v4 | Linux 编译；故障和 Windows 回归未运行 |
 | Identity / checkpoint | semantic_identity.v2；Hybrid v4、Language v1 | 格式保持；嵌套/取消/恢复回归未运行 |
 | Shared Artifact | shared.v2，Linux shm_open/mmap、Windows mapping | 清理所有权修复；物理预算和平台运行验证未执行 |
 | 运行资源 | 上限 4 runs、8 workers、512 MiB；完成后释放运行资源并保留历史 | 编译与静态审计；真实重叠、取消隔离与资源归零待运行 |
-| 新增 C++ 能力 | Process one_shot_process.hpp；ResourceManager failed_cleanup_count / cleanup_status | 加法接口；Linux 编译及 SDK 仓外链接检查 |
+| Domain SDK | contract-package.v1；ContractTraits、DomainContractRegistry、SemVer requirement resolver；Python openocean_sdk | 版本范围只在准备时解析为精确锁；新包不改旧锁 |
+| 展示 | openocean.scalar-grid.v1，Snapshot 持久化摘要 URI、Service 有界读取、Studio 通用网格 | 8 MiB/65536 cells；动态与浏览器回归未运行 |
 
 Process 隔离承诺故障隔离及受管资源回收，不承诺抵御主动逃逸的恶意代码。
 失败清理保持归属；Engine 发现无法完成资源清理时拒绝新运行，不能伪装成功。
 
-## 并行工作包与交接
+## 领域增量与依赖链
+
+描述唯一来源 → 生成 C++/Python 类型、codec、traits/表单 → typed Node 接口 → APKG →
+后端完整对象候选分析与 revision 事务 → 不可变依赖锁 → Runner/受管 Python worker →
+领域校验与模型桥接 → 公共结果/显式网格投影 → Snapshot/Service/Studio。
+
+`marine-base → marine-environment → acoustic-field` 表示消费顺序；新信号包可以依赖已有包，
+不能让旧包反向依赖新包。每个包独立版本、描述摘要与 CMake target，Python 聚合 wheel 提供安装便利。
+继承、显示名和字段相似不授予兼容身份；公共视图是显式投影后的真实 Base 输出。
+自动连线只处理数据；输入占用、歧义、循环、revision 冲突不能靠猜测修复。
+
+| 本轮工作包 | 已实现 / 所有权 | 下一步 |
+| --- | --- | --- |
+| G0 | 描述、端口、闭包与版本身份；冻结文档 | 兼容变化走 ADR |
+| W1 | Framework SDK 生成器、C++/Python 绑定、registry/catalog、精确锁与结构校验 | 执行跨语言/安装/缓存回归 |
+| W2 | 独立领域库三个公共包、物理校验、示例与类型 | 执行一致性、单位/形状及增量兼容回归 |
+| W3 | Application 自动连接；Service/Studio 参数与端口、通用网格展示 | 真后端浏览器流程 |
+| W4 | 配置/导入、Field-Core 桥接、Bellhop2D/RAM 受管插件 | 两模型真实闭环、取消/失败与数值验证 |
+| W5 | 三个包构建、SDK 消费编译、蓝图生成、文档与静态审计 | 按用户后续安排恢复运行验收 |
+
+所有包仍为 Implementing；组件源码合入不等于工作流状态 Integrated 或 Verified。
+本轮未关闭前一轮 Engine/Process/Artifact/Service/Studio 的运行验证缺口。
+
+## 前轮基础设施工作包与交接
 
 | 工作包 | 所属 / 状态 | 下一步 |
 | --- | --- | --- |
@@ -75,6 +101,11 @@ Process 隔离承诺故障隔离及受管资源回收，不承诺抵御主动逃
 - 历史覆盖率仍未达门禁（修改行 75.322%、分支 39.664%、关键链 82.098%）；搬迁不豁免覆盖率，当前未生成新报告。
 - Linux 最终 sanitizer/完整测试、Windows UCRT/MSVC/clang-cl、真 Service 浏览器 E2E、外部插件与干净发布物、1h/8h 稳定性均未完成本候选认证。
 - Windows 8 小时验收由用户明确暂缓；本轮其余测试也暂缓，均不记为通过。Linux 干净产品 bundle 尚待完善。
-- 外部依赖锁不变：插件 `bd6204e7e63bd6d70c0e980690173910d80d2d4d`，Field-RayMode 模型 `4d3cfdf225805579f554716c911b67f72c4b8f17`。本轮没有重新运行插件数值/执行认证。
+- 前轮历史参考依赖锁：插件 `bd6204e7e63bd6d70c0e980690173910d80d2d4d`，Field-RayMode 模型 `4d3cfdf225805579f554716c911b67f72c4b8f17`。本轮没有重新运行插件数值/执行认证。
 
 [重构前历史证据快照](docs/framework/当前/后M20开发日志/2026-09-13_PRE_DECOUPLING_CONTEXT.md)保留原测试、覆盖率、性能与网络记录，均注明历史性质。
+
+领域模型精确源码锁见领域仓库 `models.lock.json`：Core 51f7f44、RayMode 4d3cfdf、PE e42cea0。
+本轮仅编译模型与 CPython 扩展、构建包，未执行求解器。首批桥接为二维单源单频子集；
+Python NumericField 只物化授权 float64_le 文件 Artifact，结果有界内联。
+三维/时间公共类型不意味着这两个模型接受全部表示。大结果 Artifact 发布、共享内存物化及跨平台产品认证仍需扩展/验证。

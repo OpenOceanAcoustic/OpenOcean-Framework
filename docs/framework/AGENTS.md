@@ -97,6 +97,16 @@ PBE-1 固定采用批处理 DAG、控制/事件流、离散事件调度和可选
 
 SDK Toolchain 是 post-M20 插件基础设施收口切片，不是 M21。`interface_bind -> manifest/schema/stub -> apkg -> installer -> registry generation -> Runner/RunSnapshot` 是开发者路径。SDK 不重定义水声物理 payload。
 
+领域公共契约及可直接使用的类型由独立领域库拥有；Framework SDK 提供通用生成、
+注册、类型绑定、精确锁与连接分析机制。Field-Core 和模型库通过显式桥接消费公共
+契约，不能成为 Framework 主进程或纯契约库的依赖。生成类型、编解码和编辑描述
+来自同一版本化描述；新增独立领域包不改变既有插件和锁定计划。
+
+连线依据稳定契约身份与显式角色，不能通过类名、继承、显示名或同名字段猜测兼容。
+派生类型通过显式公共类型输出或适配器提供视图。唯一合法数据连接通过 revision
+事务提交，歧义由用户选择，已占用输入不覆盖；控制流不由数据匹配隐式生成。
+模型私有配置留在参数区，复杂物理校验在受管 worker 中执行。
+
 ## M20+N Acoustic Domain Rule
 
 水声核心算法后开发进入 M20+N：Source/SL、Environment、Propagation/TL、Noise/Reverberation、Receiver、Signal Synthesis、Signal Processing、Detection/Inversion 等通过插件包和 adapter 接入。M00-M20 不因水声字段未冻结而阻塞。

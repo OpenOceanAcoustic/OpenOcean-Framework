@@ -190,6 +190,25 @@ snapshot provenance.
 
 ## Payload Schema And Adapter Module Rule
 
+Shared domain contracts and their ready-to-use language types belong to separately
+versioned domain libraries. Framework owns descriptor generation, registration,
+typed interface binding, exact dependency locking and generic connection analysis;
+it must not depend on Field-Core or any domain model. Domain libraries are the
+public type authority; legacy model structures connect through explicit bridges.
+
+Generated types, codecs and editor metadata come from one checked descriptor.
+Use stable contract identity, never C++ RTTI, Python class names, display labels,
+field similarity or inheritance alone to infer compatibility. A derived contract
+exports a validated public view as an explicit typed output or adapter. Model
+private options are parameter schemas, not implicit data ports.
+
+Automatic data connections enumerate candidates and commit only unambiguous,
+graph-legal choices in one revision-checked edit; report ambiguities and preserve
+occupied inputs. Do not infer execution edges. Domain validators remain managed
+worker code, and unsupported geometry/products require an explicit adapter or
+refusal. Incremental domain additions must not change unrelated generated types,
+existing package locks, prepared plans or their identities.
+
 Plugin authors define their own payload schemas for algorithm-specific inputs
 and outputs. The plugin editor or SDK may generate typed payload interfaces,
 validators, serializers, UI forms, C++ stubs, Python Pydantic models, and test
