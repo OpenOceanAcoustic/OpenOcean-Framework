@@ -458,6 +458,16 @@ void RunContext::set_resume_checkpoint(ResumeCheckpoint checkpoint) {
     lifecycle_state_.store(RunLifecycleState::kResuming, std::memory_order_release);
 }
 
+void RunContext::set_language_checkpoint(std::string node_id, std::string checkpoint_json) {
+    std::lock_guard<std::mutex> lock(resume_mutex_);
+    language_checkpoints_.insert_or_assign(std::move(node_id), std::move(checkpoint_json));
+}
+
+std::map<std::string, std::string> RunContext::language_checkpoints() const {
+    std::lock_guard<std::mutex> lock(resume_mutex_);
+    return language_checkpoints_;
+}
+
 void RunContext::clear_resume_checkpoint() {
     std::lock_guard<std::mutex> lock(resume_mutex_);
     resume_checkpoint_.reset();

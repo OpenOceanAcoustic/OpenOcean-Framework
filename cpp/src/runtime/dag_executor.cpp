@@ -71,6 +71,7 @@ provenance::RunOutcome outcome_from_result(const ExecutionResult& result) noexce
     if (result.failed > 0) return provenance::RunOutcome::kFailed;
     if (result.cancelled > 0) return provenance::RunOutcome::kCancelled;
     if (result.paused > 0) return provenance::RunOutcome::kPaused;
+    if (result.completed_with_recovery) return provenance::RunOutcome::kCompletedWithRecovery;
     if (result.all_succeeded) return provenance::RunOutcome::kSucceeded;
     return provenance::RunOutcome::kUnknown;
 }
@@ -363,6 +364,8 @@ void append_pause_checkpoint_attributes(const compiler::ExecutionPlan& plan,
         : ctx.pause_reason();
     snapshot.attributes["checkpoint.id"] = pause_checkpoint_id(ctx, plan.id);
     snapshot.attributes["checkpoint.resumable"] = "true";
+    const auto calls = ctx.language_checkpoints();
+    if (!calls.empty()) snapshot.attributes["checkpoint.language.json"] = nlohmann::json(calls).dump();
     snapshot.attributes["checkpoint.completed_count"] = std::to_string(completed_nodes.size());
     snapshot.attributes["checkpoint.pending_count"] = std::to_string(pending_nodes.size());
     snapshot.attributes["checkpoint.completed_nodes"] = join_sorted_node_ids(std::move(completed_nodes));
@@ -2220,6 +2223,7 @@ ExecutionResult DAGExecutor::execute(
     std::atomic<std::size_t> paused{0};
     std::atomic<std::size_t> skipped{0};
     std::atomic<std::size_t> skipped_resume{0};
+    std::atomic<bool> recovered{false};
 
     auto emit = [&](ExecutionEvent::Type type, TaskId id, std::string msg = "") {
         const auto node_it = task_nodes.find(id);
@@ -2492,6 +2496,9 @@ ExecutionResult DAGExecutor::execute(
              adapter_registry_for_node, language_call_node, language_runtime_for_node]() {
                 bool ok = false;
                 bool cancelled_status = false;
+                bool call_paused = false;
+                bool call_recovered = false;
+                LanguageSourceLocation call_error_location;
                 std::string error_msg;
                 std::optional<Status> contract_error;
                 try {
@@ -2513,15 +2520,28 @@ ExecutionResult DAGExecutor::execute(
                                     node->node_id, pin.pin_id, pin.schema_id, pin.type_id);
                             }
                         }
-                        auto invoked = language_runtime_for_node->invoke(
-                            node->language.target_asset_id,
-                            plan.language.root_asset_id + "/" + node->node_id,
-                            std::move(inputs), ctx);
+                        auto invocation_runtime = language_runtime_for_node->make_invocation_runtime();
+                        const auto checkpoint = ctx.resume_checkpoint();
+                        const auto saved_call = checkpoint ? checkpoint->language_checkpoints.find(node->node_id)
+                            : std::map<std::string, std::string>::const_iterator{};
+                        auto invoked = checkpoint && saved_call != checkpoint->language_checkpoints.end()
+                            ? invocation_runtime->resume(saved_call->second, ctx, &call_error_location)
+                            : invocation_runtime->invoke(node->language.target_asset_id,
+                                plan.language.root_asset_id + "/" + node->node_id,
+                                std::move(inputs), ctx, &call_error_location);
                         ok = invoked.ok();
                         if (!ok) {
                             contract_error = invoked.status();
                             error_msg = invoked.status().message();
+                            cancelled_status = invoked.status().code() == ErrorCode::kCancelled;
+                        } else if (invoked.value().paused) {
+                            call_paused = true;
+                            ok = false;
+                            ctx.set_language_checkpoint(node->node_id, invoked.value().checkpoint_json);
+                            ctx.request_pause("nested call paused");
                         } else {
+                            call_recovered = invoked.value().completed_with_recovery;
+                            if (call_recovered) recovered.store(true, std::memory_order_release);
                             ctx.set_node_provenance_attribute(
                                 node->node_id, "language.frame_id",
                                 invoked.value().frame_id);
@@ -2546,8 +2566,13 @@ ExecutionResult DAGExecutor::execute(
                     error_msg = "unknown exception";
                 }
 
+                if (call_paused) {
+                    // Leave this scheduler task pending: its continuation owns all unpublished outputs.
+                    running.fetch_sub(1, std::memory_order_release);
+                    return;
+                }
                 if (ok) {
-                    if (cache_store_for_write != nullptr && cache_key_for_write.has_value()
+                    if (!call_recovered && cache_store_for_write != nullptr && cache_key_for_write.has_value()
                         && !node->outputs.empty()) {
                         auto entry = build_runtime_node_cache_entry(*node, ctx);
                         if (entry.ok()) {
@@ -2579,7 +2604,14 @@ ExecutionResult DAGExecutor::execute(
                 } else {
                     failed.fetch_add(1, std::memory_order_relaxed);
                     emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
-                    if (contract_error.has_value()) {
+                    if (contract_error.has_value() && !call_error_location.asset_id.empty()) {
+                        auto diagnostic = diagnostics::Diagnostic::from_status(*contract_error, ctx.run_id());
+                        diagnostic.asset_id = call_error_location.asset_id;
+                        diagnostic.call_site_path = call_error_location.call_site_path;
+                        diagnostic.node_id = call_error_location.node_id;
+                        diagnostic.pin_id = call_error_location.pin_id;
+                        ctx.diagnostic_sink().emit(std::move(diagnostic));
+                    } else if (contract_error.has_value()) {
                         emit_runtime_contract_diagnostic(ctx, *node, *contract_error);
                     } else {
                         emit_runtime_diagnostic(ctx, "OO-RUNTIME-TASK-001",
@@ -2672,7 +2704,9 @@ ExecutionResult DAGExecutor::execute(
     result.paused = paused.load();
     result.skipped_by_cache = skipped.load();
     result.skipped_by_resume = skipped_resume.load();
-    result.all_succeeded = (result.failed == 0
+    result.completed_with_recovery = recovered.load(std::memory_order_acquire)
+        && result.failed == 0 && result.cancelled == 0 && result.paused == 0;
+    result.all_succeeded = (!result.completed_with_recovery && result.failed == 0
                          && result.cancelled == 0
                          && result.paused == 0
                          && result.succeeded + result.skipped_by_cache

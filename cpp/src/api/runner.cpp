@@ -11,10 +11,13 @@
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/provenance/run_snapshot_comparator.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <system_error>
+#include <stdexcept>
 #include <utility>
 
 namespace openocean {
@@ -253,6 +256,53 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
         }
     }
 
+    const auto locked_plan = cache::fingerprint_execution_plan(plan);
+    const auto saved_plan = snapshot.attributes.find("plan_digest");
+    if (!locked_plan.ok() || saved_plan == snapshot.attributes.end() ||
+        saved_plan->second != locked_plan.value().to_hex()) {
+        diagnostics.push_back(runner_error("OO-RUNNER-RESUME-008",
+            "Resume snapshot execution identity does not match the prepared plan",
+            "resume_snapshot_path.attributes.plan_digest",
+            "Use the exact original plan and locked dependencies; old identities cannot resume."));
+    }
+    const auto language = snapshot.attributes.find("checkpoint.language.json");
+    if (language != snapshot.attributes.end()) {
+        try {
+            if (language->second.size() > 64U * 1024U * 1024U) {
+                throw std::runtime_error("nested checkpoint exceeds the 64 MiB transport budget");
+            }
+            const auto saved = nlohmann::json::parse(language->second);
+            if (!saved.is_object() || saved.size() > plan.nodes.size()) {
+                throw std::runtime_error("nested checkpoint map is invalid");
+            }
+            for (const auto& [node_id, encoded] : saved.items()) {
+                if (!encoded.is_string()) throw std::runtime_error("nested checkpoint must be encoded JSON");
+                const auto node = std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                    [&](const auto& candidate) { return candidate.node_id == node_id; });
+                const auto text = encoded.get<std::string>();
+                const auto call = runtime::parse_language_checkpoint(text);
+                if (node == plan.nodes.end() || !call.ok() || call.value().frames.empty() ||
+                    call.value().source_run_id != snapshot.metadata.run_id ||
+                    call.value().program_digest != plan.language.digest ||
+                    call.value().frames.front().asset_id != node->language.target_asset_id ||
+                    call.value().frames.front().call_site_path != plan.language.root_asset_id + "/" + node_id) {
+                    throw std::runtime_error("nested checkpoint identity or call-site binding is invalid");
+                }
+                const auto record = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+                    [&](const auto& item) { return item.node_id == node_id; });
+                if (record != snapshot.nodes.end() && (record->completed || record->skipped_by_cache || record->skipped_by_resume)) {
+                    throw std::runtime_error("completed node cannot also have a pending nested call");
+                }
+                checkpoint.language_checkpoints.emplace(node_id, text);
+            }
+        } catch (const std::exception& error) {
+            diagnostics.push_back(runner_error("OO-RUNNER-RESUME-LANGUAGE-001", error.what(),
+                "resume_snapshot_path.attributes.checkpoint.language.json",
+                "Restore the original paused snapshot and its exact locked call structure."));
+            return diagnostics;
+        }
+    }
+
     checkpoint.checkpoint_id = snapshot.attributes.count("checkpoint.id") == 0
         ? snapshot.metadata.run_id + ".resume"
         : snapshot.attributes.at("checkpoint.id");
@@ -342,7 +392,7 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
         }
     }
 
-    if (checkpoint.completed_nodes.empty() && !hybrid_resume) {
+    if (checkpoint.completed_nodes.empty() && !hybrid_resume && checkpoint.language_checkpoints.empty()) {
         diagnostics.push_back(runner_error("OO-RUNNER-RESUME-006",
                                            "Resume snapshot has no completed nodes to skip",
                                            "resume_snapshot_path.nodes",

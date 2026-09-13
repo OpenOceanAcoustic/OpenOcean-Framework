@@ -453,6 +453,16 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
                 merge_child_facts(run_context, child);
                 return invoked.status();
             }
+            if (invoked.value().paused) {
+                transaction.rollback();
+                merge_child_facts(run_context, child);
+                return Status::Error(ErrorCode::kPaused,
+                    "language activation yielded a continuation; resume through the owning scheduler",
+                    "runtime.activation", node.node_id, {}, "language.checkpoint",
+                    "Use the hierarchical scheduler to preserve and resume this call frame.");
+            }
+            child.set_node_provenance_attribute(node.node_id, "language.completed_with_recovery",
+                invoked.value().completed_with_recovery ? "true" : "false");
             child.set_node_provenance_attribute(
                 node.node_id, "language.frame_id", invoked.value().frame_id);
             child.set_node_provenance_attribute(

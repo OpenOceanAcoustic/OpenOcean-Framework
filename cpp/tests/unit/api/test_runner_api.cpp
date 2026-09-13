@@ -1069,3 +1069,96 @@ TEST_CASE("Runner API: event sink exceptions do not escape product facade",
     REQUIRE(result.ok());
     REQUIRE(result.execution.all_succeeded);
 }
+
+TEST_CASE("Runner persists a paused nested DAG continuation without replaying side effects",
+          "[unit][runner][language][checkpoint]") {
+    TempRoot temp;
+    Runner runner;
+    compiler::ExecutionPlan plan;
+    plan.id = "nested-pause-plan";
+    plan.graph_id = "nested-pause-graph";
+    plan.version = 3;
+    plan.language.root_asset_id = "root";
+    plan.language.digest = "nested-pause-program";
+    compiler::PlanNode call;
+    call.node_id = "call";
+    call.plugin_id = "openocean.language";
+    call.manifest_node_id = "Builtin.Language";
+    call.language.kind = blueprint::LanguageNodeKind::kCall;
+    call.language.target_asset_id = "child";
+    plan.nodes = {call};
+    plan.topological_order = {"call"};
+    compiler::CompiledCallable child;
+    child.asset_id = "child";
+    child.asset_digest = "child-v1";
+    child.signature.kind = blueprint::CallableKind::kProcedure;
+    child.signature.signature_id = "child-void";
+    compiler::PlanNode first;
+    first.node_id = "first";
+    first.manifest_node_id = "FirstEffect";
+    compiler::PlanNode second;
+    second.node_id = "second";
+    second.manifest_node_id = "SecondEffect";
+    child.nodes = {first, second};
+    child.topological_order = {"first", "second"};
+    plan.language.callables = {child};
+    int first_effects = 0;
+    int second_effects = 0;
+    runtime::NodeExecutorRegistry executors;
+    REQUIRE(executors.register_executor("FirstEffect", [&](const auto&, runtime::RunContext& ctx) {
+        ++first_effects;
+        ctx.request_pause("pause inside child after first effect");
+    }));
+    REQUIRE(executors.register_executor("SecondEffect", [&](const auto&, auto&) { ++second_effects; }));
+    RunnerRequest request;
+    request.precompiled_plan = plan;
+    request.run_id = "nested-original";
+    request.workflow_name = "Nested checkpoint";
+    request.snapshot_path = temp.path / "paused.json";
+    request.cache_root = temp.path / "cache";
+    request.node_executors = &executors;
+    const auto paused = runner.run(request);
+    for (const auto& diagnostic : paused.diagnostics) UNSCOPED_INFO(diagnostic.message);
+    REQUIRE(paused.execution.paused == 1);
+    REQUIRE(paused.execution.succeeded == 0);
+    REQUIRE(paused.execution.failed == 0);
+    REQUIRE(first_effects == 1);
+    REQUIRE(second_effects == 0);
+    provenance::ProvenanceWriter writer;
+    const auto saved = writer.read_json(request.snapshot_path);
+    REQUIRE(saved.ok());
+    REQUIRE(saved.value().attributes.contains("checkpoint.language.json"));
+    request.run_id = "nested-resumed";
+    request.resume_snapshot_path = request.snapshot_path;
+    request.snapshot_path = temp.path / "resumed.json";
+    const auto resumed = runner.resume(request);
+    for (const auto& diagnostic : resumed.diagnostics) UNSCOPED_INFO(diagnostic.message);
+    REQUIRE(resumed.ok());
+    REQUIRE(resumed.execution.succeeded == 1);
+    REQUIRE(first_effects == 1);
+    REQUIRE(second_effects == 1);
+
+    SECTION("altered nested call binding is rejected before any activation") {
+        auto altered = saved.value();
+        auto calls = nlohmann::json::parse(altered.attributes.at("checkpoint.language.json"));
+        calls["unrelated"] = calls.at("call");
+        calls.erase("call");
+        altered.attributes["checkpoint.language.json"] = calls.dump();
+        REQUIRE(writer.write_json(altered, temp.path / "altered.json").ok());
+        request.run_id = "invalid-call-binding";
+        request.resume_snapshot_path = temp.path / "altered.json";
+        const auto rejected = runner.resume(request);
+        REQUIRE_FALSE(rejected.ok());
+        REQUIRE(has_code(rejected.diagnostics, "OO-RUNNER-RESUME-LANGUAGE-001"));
+        REQUIRE(first_effects == 1);
+        REQUIRE(second_effects == 1);
+    }
+    SECTION("changed frozen program identity is rejected") {
+        request.run_id = "changed-program";
+        request.precompiled_plan->language.callables[0].asset_digest = "child-v2";
+        const auto rejected = runner.resume(request);
+        REQUIRE_FALSE(rejected.ok());
+        REQUIRE(first_effects == 1);
+        REQUIRE(second_effects == 1);
+    }
+}

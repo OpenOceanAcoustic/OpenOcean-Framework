@@ -84,6 +84,7 @@ struct ResumeCheckpoint {
     std::vector<std::string> pending_nodes;
     std::string hybrid_checkpoint_json;
     std::string hybrid_checkpoint_digest;
+    std::map<std::string, std::string> language_checkpoints{};
 };
 
 /// @brief 单次运行的上下文环境。
@@ -263,6 +264,8 @@ public:
 
     void set_resume_checkpoint(ResumeCheckpoint checkpoint);
     void clear_resume_checkpoint();
+    void set_language_checkpoint(std::string node_id, std::string checkpoint_json);
+    [[nodiscard]] std::map<std::string, std::string> language_checkpoints() const;
     [[nodiscard]] bool resume_checkpoint_enabled() const;
     [[nodiscard]] bool should_skip_resume_completed_node(const std::string& node_id) const;
     [[nodiscard]] std::optional<ResumeCheckpoint> resume_checkpoint() const;
@@ -302,6 +305,7 @@ private:
     std::atomic<RunLifecycleState> lifecycle_state_{RunLifecycleState::kRunning};
     mutable std::mutex resume_mutex_;
     std::optional<ResumeCheckpoint> resume_checkpoint_;
+    std::map<std::string, std::string> language_checkpoints_;
 
     mutable std::mutex data_mutex_;
     std::unordered_map<std::string, DataPayload> data_store_;
