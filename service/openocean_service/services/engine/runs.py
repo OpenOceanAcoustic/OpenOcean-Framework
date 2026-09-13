@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 from openocean_service.adapters.app_host import AppHostError
 from openocean_service.state.memory_store import RunRecord
 
@@ -28,24 +30,24 @@ class RunsService:
             raise ValueError("session already has an active run")
         self.host_documents._ensure_host_session(record)
         run = self.store.create_run(run_id, session_id)
-        snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
-        report_rel = f"service_state/runs/{run.run_id}/report.html"
-        run_root = self.config.workspace_root / "service_state" / "runs" / run.run_id
-        run_root.mkdir(parents=True, exist_ok=True)
-        run.snapshot_path = str(self.config.workspace_root / snapshot_rel)
-        run.report_path = str(self.config.workspace_root / report_rel) if write_report else ""
-        self.host_documents._sync_graph_or_sample_to_host(record)
-        try:
+        with self._pending_submission(run):
+            snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
+            report_rel = f"service_state/runs/{run.run_id}/report.html"
+            run_root = self.config.workspace_root / "service_state" / "runs" / run.run_id
+            run_root.mkdir(parents=True, exist_ok=True)
+            run.snapshot_path = str(self.config.workspace_root / snapshot_rel)
+            run.report_path = str(self.config.workspace_root / report_rel) if write_report else ""
+            self.host_documents._sync_graph_or_sample_to_host(record)
             command = {
-                    "command": "start_run",
-                    "session_id": self.host_documents._host_session_id(session_id),
-                    "run_id": run.run_id,
-                    "workflow_name": workflow_name,
-                    "snapshot": snapshot_rel,
-                    "report": report_rel,
-                    "write_report": write_report,
-                    "write_trace": write_trace,
-                }
+                "command": "start_run",
+                "session_id": self.host_documents._host_session_id(session_id),
+                "run_id": run.run_id,
+                "workflow_name": workflow_name,
+                "snapshot": snapshot_rel,
+                "report": report_rel,
+                "write_report": write_report,
+                "write_trace": write_trace,
+            }
             if external_event_mode != "disabled" or external_event_log or checkpoint:
                 command["simulation"] = {
                     "external_event_mode": external_event_mode,
@@ -53,10 +55,6 @@ class RunsService:
                     "checkpoint": checkpoint,
                 }
             self.host_documents._host_command(command)
-        except Exception:
-            run.lifecycle = "failed"
-            self.store.save_run(run)
-            raise
         record.lifecycle = "running"
         record.active_run_id = run.run_id
         self.store.save_session(record)
@@ -79,23 +77,24 @@ class RunsService:
         self.host_documents._ensure_host_session(record)
         self.host_documents._sync_graph_or_sample_to_host(record)
         run = self.store.create_run(request.get("run_id"), session_id)
-        snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
-        run_root = self.config.workspace_root / "service_state" / "runs" / run.run_id
-        run_root.mkdir(parents=True, exist_ok=True)
-        command = {
-            "command": "start_debug_run",
-            "session_id": self.host_documents._host_session_id(session_id),
-            "run_id": run.run_id,
-            "workflow_name": request.get("workflow_name", ""),
-            "snapshot": snapshot_rel,
-            "debug_session_id": request.get("debug_session_id", ""),
-            "breakpoints": request.get("breakpoints", []),
-            "watches": request.get("watches", []),
-            "pause_timeout_ms": request.get("pause_timeout_ms", 1_800_000),
-            "write_trace": request.get("write_trace", False),
-        }
+        with self._pending_submission(run):
+            snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
+            run_root = self.config.workspace_root / "service_state" / "runs" / run.run_id
+            run_root.mkdir(parents=True, exist_ok=True)
+            command = {
+                "command": "start_debug_run",
+                "session_id": self.host_documents._host_session_id(session_id),
+                "run_id": run.run_id,
+                "workflow_name": request.get("workflow_name", ""),
+                "snapshot": snapshot_rel,
+                "debug_session_id": request.get("debug_session_id", ""),
+                "breakpoints": request.get("breakpoints", []),
+                "watches": request.get("watches", []),
+                "pause_timeout_ms": request.get("pause_timeout_ms", 1_800_000),
+                "write_trace": request.get("write_trace", False),
+            }
 
-        result = self.host_documents._host_command(command)
+            result = self.host_documents._host_command(command)
         debug_id = result.get("debug_session_id") or f"debug.{run.run_id}"
         run.lifecycle = "running"
         run.snapshot_path = str(self.config.workspace_root / snapshot_rel)
@@ -155,31 +154,62 @@ class RunsService:
         if not paused.snapshot_path:
             raise ValueError("resume requires paused run snapshot_path")
         session = self.store.get_session(paused.session_id)
+        if session.active_run_id not in {"", paused.run_id}:
+            raise ValueError("session already has another active run")
         run = self.store.create_run(new_run_id, paused.session_id)
-        snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
-        report_rel = f"service_state/runs/{run.run_id}/report.html"
-        run_root = self.config.workspace_root / "service_state" / "runs" / run.run_id
-        run_root.mkdir(parents=True, exist_ok=True)
-        run.snapshot_path = str(self.config.workspace_root / snapshot_rel)
-        run.report_path = str(self.config.workspace_root / report_rel) if write_report else ""
-        self.host_documents._host_command(
-            {
-                "command": "resume_run",
-                "session_id": self.host_documents._host_session_id(paused.session_id),
-                "run_id": run.run_id,
-                "workflow_name": workflow_name,
-                "snapshot": snapshot_rel,
-                "report": report_rel,
-                "resume_snapshot": paused.snapshot_path,
-                "write_report": write_report,
-            }
-        )
+        with self._pending_submission(run):
+            snapshot_rel = f"service_state/runs/{run.run_id}/snapshot.json"
+            report_rel = f"service_state/runs/{run.run_id}/report.html"
+            run_root = self.config.workspace_root / "service_state" / "runs" / run.run_id
+            run_root.mkdir(parents=True, exist_ok=True)
+            run.snapshot_path = str(self.config.workspace_root / snapshot_rel)
+            run.report_path = str(self.config.workspace_root / report_rel) if write_report else ""
+            self.host_documents._host_command(
+                {
+                    "command": "resume_run",
+                    "session_id": self.host_documents._host_session_id(paused.session_id),
+                    "run_id": run.run_id,
+                    "workflow_name": workflow_name,
+                    "snapshot": snapshot_rel,
+                    "report": report_rel,
+                    "resume_snapshot": paused.snapshot_path,
+                    "write_report": write_report,
+                }
+            )
         session.lifecycle = "running"
         session.active_run_id = run.run_id
         self.store.save_session(session)
         self.store.save_run(run)
         self.events.push(run.run_id, "service.run.resumed", f"resumed from {run_id}")
         return run
+
+
+    @contextmanager
+    def _pending_submission(self, run: RunRecord):
+        """Own failure publication only until the host accepts this new run.
+
+        Callers hold the session transaction and bind the session after leaving
+        this scope. Events/logging and accepted-run persistence stay outside: an
+        observation failure must not turn an accepted backend run into failure.
+        """
+        try:
+            yield
+        except Exception as exc:
+            run.lifecycle = "failed"
+            run.status = dict(exc.status) if isinstance(exc, AppHostError) else {
+                "code": "RunSubmissionFailed",
+                "message": str(exc),
+                "field_path": "run_id",
+            }
+            # A lost submission response may follow external side effects.
+            # Preserve that uncertainty; never replay the command here.
+            if isinstance(exc, AppHostError):
+                run.status["reconciliation_required"] = True
+            try:
+                self.store.save_run(run)
+            except Exception as persistence_error:
+                exc.add_note(f"Failed to persist run submission failure: {persistence_error}")
+            raise
 
 
     def _sync_run_status(self, run: RunRecord) -> RunRecord:
