@@ -136,7 +136,10 @@ Status ResourceLedger::record(std::string label,
 ResourceLedgerSummary ResourceLedger::summary() const {
     std::lock_guard lock(impl_->mutex);
     ResourceLedgerSummary result;
-    result.samples.assign(impl_->samples.begin(), impl_->samples.end());
+    result.samples.reserve(impl_->samples.size());
+    for (const auto& sample : impl_->samples) {
+        result.samples.push_back(sample);
+    }
     result.current = impl_->current;
     result.peak = impl_->peak;
     result.dropped_samples = impl_->dropped_samples;
