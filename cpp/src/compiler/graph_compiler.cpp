@@ -916,6 +916,12 @@ void add_connection_error(CompileResult& result,
                 "Use upstream_field or fixed_value; graph/runtime parameters remain authoring-only in this release.");
             continue;
         }
+        if (binding.source.type == contracts::BindingSourceType::kUpstreamField && binding.source.node_id != edge.from_node_id) {
+            ok = false;
+            add_connection_error(result, edge, "OO-COMPILER-MAPPING-003",
+                "field binding source must be the connected upstream node", "field_bindings." + binding.target_field + ".source.node_id",
+                "Connect the intended producer with an explicit edge and bind its declared output.");
+        }
         auto validation = binding.validate(target_schema);
         if (!validation.ok()) {
             ok = false;
@@ -959,7 +965,7 @@ void validate_required_payload_fields(
     const CompileOptions& options,
     const ConnectionMap& connections,
     const std::map<std::string, nlohmann::json>* node_payloads,
-    CompileResult& result) {
+    CompileResult& result, bool require_complete_inputs = true) {
     std::unordered_set<std::string> whole_pin_inputs;
     std::unordered_map<std::string, std::string> bound_fields;
 
@@ -990,6 +996,7 @@ void validate_required_payload_fields(
         }
     }
 
+    if (!require_complete_inputs) return;
     for (const auto& node : graph.nodes) {
         const nlohmann::json* payload = nullptr;
         if (node_payloads != nullptr) {
@@ -1031,7 +1038,8 @@ void validate_required_payload_fields(
 [[nodiscard]] ConnectionMap validate_payload_connections(const Graph& graph,
                                                           const CompileOptions& options,
                                                           const std::map<std::string, nlohmann::json>* node_payloads,
-                                                          CompileResult& result) {
+                                                          CompileResult& result,
+                                                          bool require_complete_inputs = true) {
     ConnectionMap connections;
     const bool catalog_ok = validate_payload_schema_catalog(options, result);
     auto adapter_registry = build_adapter_registry(options, result);
@@ -1077,14 +1085,6 @@ void validate_required_payload_fields(
         connection.downstream_schema_id = target_schema->schema_id;
         connection.downstream_schema_version = target_schema->schema_version;
 
-        if (source_schema->schema_id == target_schema->schema_id) {
-            connection.resolution = PlanConnectionResolution::kDirectBinding;
-            connection_result.resolution = PlanConnectionResolution::kDirectBinding;
-            connections.emplace(edge.id, std::move(connection));
-            result.connections.push_back(std::move(connection_result));
-            continue;
-        }
-
         auto option_bindings = field_bindings_for_edge(options, edge.id);
         if (!edge.field_bindings.empty() && !option_bindings.empty()) {
             add_connection_error(result,
@@ -1106,6 +1106,14 @@ void validate_required_payload_fields(
             connection.resolution = PlanConnectionResolution::kDeclarativeMapping;
             connection.field_bindings = std::move(bindings);
             connection_result.resolution = PlanConnectionResolution::kDeclarativeMapping;
+            connections.emplace(edge.id, std::move(connection));
+            result.connections.push_back(std::move(connection_result));
+            continue;
+        }
+
+        if (source_schema->schema_id == target_schema->schema_id) {
+            connection.resolution = PlanConnectionResolution::kDirectBinding;
+            connection_result.resolution = PlanConnectionResolution::kDirectBinding;
             connections.emplace(edge.id, std::move(connection));
             result.connections.push_back(std::move(connection_result));
             continue;
@@ -1149,7 +1157,7 @@ void validate_required_payload_fields(
         if (!dry_run.validation.ok()) append_contract_diagnostics(result, dry_run.validation, edge);
         result.connections.push_back(std::move(connection_result));
     }
-    validate_required_payload_fields(graph, options, connections, node_payloads, result);
+    validate_required_payload_fields(graph, options, connections, node_payloads, result, require_complete_inputs);
     return connections;
 }
 
@@ -1212,6 +1220,19 @@ const types::TypeRegistry& GraphCompiler::type_registry() const noexcept {
 
 void GraphCompiler::set_type_registry(types::TypeRegistry registry) {
     registry_ = std::move(registry);
+}
+
+std::vector<diagnostics::Diagnostic> GraphCompiler::validate_edit(
+    const blueprint::Graph& graph, const CompileOptions& options) const {
+    CompileResult result;
+    auto structural = graph.validate();
+    if (!structural.ok()) return std::move(structural.diagnostics);
+    validate_pin_contracts(graph, result);
+    validate_type_edges(graph, registry_, options, result);
+    if (options.enforce_streaming_contracts) validate_streaming_edges(graph, result);
+    if (options.enforce_payload_contracts)
+        (void)validate_payload_connections(graph, options, nullptr, result, false);
+    return std::move(result.diagnostics);
 }
 
 CompileResult GraphCompiler::compile(const blueprint::Graph& graph,

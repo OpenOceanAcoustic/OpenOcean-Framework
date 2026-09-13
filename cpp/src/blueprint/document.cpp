@@ -102,9 +102,8 @@ using Json = nlohmann::json;
     const auto validation = graph.validate();
     if (validation.ok()) return Status::Ok();
     const auto& diagnostic = validation.diagnostics.front();
-    return document_error(ErrorCode::kSchemaViolation,
-                          diagnostic.message,
-                          "graph." + diagnostic.field_path,
+    return Status::Error(ErrorCode::kSchemaViolation, diagnostic.message, "blueprint.document",
+                          diagnostic.node_id, diagnostic.pin_id, "graph." + diagnostic.field_path,
                           diagnostic.suggestion);
 }
 

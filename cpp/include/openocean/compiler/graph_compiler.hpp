@@ -68,6 +68,11 @@ public:
     [[nodiscard]] const types::TypeRegistry& type_registry() const noexcept;
     void set_type_registry(types::TypeRegistry registry);
 
+    // Authoritative structural/type/schema checks for edit transactions. Missing
+    // inputs and unfinished control flow remain saveable until run preparation.
+    [[nodiscard]] std::vector<diagnostics::Diagnostic> validate_edit(
+        const blueprint::Graph& graph, const CompileOptions& options = {}) const;
+
     [[nodiscard]] CompileResult compile(const blueprint::Graph& graph,
                                         const CompileOptions& options = {}) const;
     [[nodiscard]] CompileResult compile(const blueprint::BlueprintDocument& document,

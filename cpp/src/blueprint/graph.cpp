@@ -613,6 +613,7 @@ bool Graph::remove_node(std::string_view node_id) {
         subgraph.node_ids.erase(std::remove(subgraph.node_ids.begin(), subgraph.node_ids.end(),
                                             std::string(node_id)),
                                 subgraph.node_ids.end());
+        std::erase_if(subgraph.edge_ids, [&](const auto& edge_id) { return find_edge(edge_id) == nullptr; });
     }
     return true;
 }
@@ -628,7 +629,9 @@ bool Graph::remove_edge(std::string_view edge_id) {
     edges.erase(std::remove_if(edges.begin(), edges.end(), [&](const Edge& edge) {
         return edge.id == edge_id;
     }), edges.end());
-    return edges.size() != old_size;
+    const bool removed = edges.size() != old_size;
+    if (removed) for (auto& subgraph : subgraphs) std::erase(subgraph.edge_ids, std::string(edge_id));
+    return removed;
 }
 
 GraphValidationResult Graph::validate() const {
@@ -667,17 +670,18 @@ GraphValidationResult Graph::validate() const {
         if (execution_model == GraphExecutionModel::kHybridToken &&
             node.activation_mode == NodeActivationMode::kExecAction &&
             node.control.kind == ControlNodeKind::kNone) {
-            const auto* exec_input = node.find_pin("in");
-            if (exec_input == nullptr || exec_input->direction != PinDirection::kInput ||
-                exec_input->kind != PinKind::kExec) {
+            const bool has_exec_input = std::any_of(node.inputs.begin(), node.inputs.end(), [](const auto& pin) {
+                return pin.direction == PinDirection::kInput && pin.kind == PinKind::kExec;
+            });
+            if (!has_exec_input) {
                 result.add_error("OO-BLUEPRINT-CONTROL-002",
-                                 "external action node requires an exec input named in",
-                                 node.id, "in", base + ".inputs",
-                                 "Declare the required in exec pin in the package interface.");
+                                 "external action node requires an execution input",
+                                 node.id, {}, base + ".inputs",
+                                 "Declare an execution input in the package interface.");
             }
 
-            bool has_done = false;
-            bool has_failed = false;
+            bool has_success = false;
+            bool has_failure = false;
             std::unordered_set<std::string> outcome_ids;
             for (std::size_t output_index = 0; output_index < node.outputs.size(); ++output_index) {
                 const auto& pin = node.outputs[output_index];
@@ -705,26 +709,20 @@ GraphValidationResult Graph::validate() const {
                                      node.id, pin.id, field_path + ".terminal_allowed",
                                      "Route an unconnected failure to graph_failed.");
                 }
-                has_done = has_done ||
-                    (pin.exec.outcome_id == "done" &&
-                     pin.exec.outcome_class == ExecOutcomeClass::kSuccess &&
-                     pin.exec.terminal_allowed);
-                has_failed = has_failed ||
-                    (pin.exec.outcome_id == "failed" &&
-                     pin.exec.outcome_class == ExecOutcomeClass::kFailure &&
-                     !pin.exec.terminal_allowed);
+                has_success = has_success || pin.exec.outcome_class == ExecOutcomeClass::kSuccess;
+                has_failure = has_failure || pin.exec.outcome_class == ExecOutcomeClass::kFailure;
             }
-            if (!has_done) {
+            if (!has_success) {
                 result.add_error("OO-BLUEPRINT-CONTROL-003",
-                                 "external action node requires a terminal done outcome",
-                                 node.id, "done", base + ".outputs",
-                                 "Declare done as a terminal success outcome.");
+                                 "external action node requires a declared success outcome",
+                                 node.id, {}, base + ".outputs",
+                                 "Declare a success outcome; non-terminal outcomes require a connection before running.");
             }
-            if (!has_failed) {
+            if (!has_failure) {
                 result.add_error("OO-BLUEPRINT-CONTROL-004",
-                                 "external action node requires a non-terminal failed outcome",
-                                 node.id, "failed", base + ".outputs",
-                                 "Declare failed as a non-terminal failure outcome.");
+                                 "external action node requires a declared failure outcome",
+                                 node.id, {}, base + ".outputs",
+                                 "Declare a non-terminal failure outcome; an unconnected failure enters graph_failed.");
             }
         }
     }
@@ -776,6 +774,7 @@ GraphValidationResult Graph::validate() const {
         }
     }
 
+    std::unordered_set<std::string> subgraph_ids;
     for (std::size_t i = 0; i < subgraphs.size(); ++i) {
         const auto& subgraph = subgraphs[i];
         const auto base = "subgraphs[" + std::to_string(i) + "]";
@@ -783,14 +782,25 @@ GraphValidationResult Graph::validate() const {
             result.add_error("OO-BLUEPRINT-SUBGRAPH-001", "subgraph id is required",
                              {}, {}, base + ".id", "Provide a stable subgraph id.");
         }
+        if (!subgraph.id.empty() && !subgraph_ids.insert(subgraph.id).second)
+            result.add_error("OO-BLUEPRINT-SUBGRAPH-004", "duplicate subgraph id", {}, {}, base + ".id",
+                             "Use a unique id for each editor group.");
+        std::unordered_set<std::string> group_nodes;
         for (const auto& node_id : subgraph.node_ids) {
+            if (!group_nodes.insert(node_id).second)
+                result.add_error("OO-BLUEPRINT-SUBGRAPH-005", "duplicate node reference in subgraph", node_id, {}, base + ".node_ids",
+                                 "List each node once inside an editor group.");
             if (!contains_id(nodes, node_id)) {
                 result.add_error("OO-BLUEPRINT-SUBGRAPH-002", "subgraph references missing node: " + node_id,
                                  node_id, {}, base + ".node_ids",
                                  "Remove the stale reference or add the node back to the graph.");
             }
         }
+        std::unordered_set<std::string> group_edges;
         for (const auto& edge_id : subgraph.edge_ids) {
+            if (!group_edges.insert(edge_id).second)
+                result.add_error("OO-BLUEPRINT-SUBGRAPH-006", "duplicate edge reference in subgraph", {}, {}, base + ".edge_ids",
+                                 "List each edge once inside an editor group.");
             if (!contains_id(edges, edge_id)) {
                 result.add_error("OO-BLUEPRINT-SUBGRAPH-003", "subgraph references missing edge: " + edge_id,
                                  {}, {}, base + ".edge_ids",

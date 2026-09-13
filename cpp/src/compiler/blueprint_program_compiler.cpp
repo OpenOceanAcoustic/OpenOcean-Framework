@@ -9,6 +9,16 @@
 namespace openocean::compiler {
 namespace {
 
+struct AssetDiagnosticScope {
+    ProgramCompileResult& result;
+    std::string asset_id;
+    std::size_t begin;
+    ~AssetDiagnosticScope() {
+        for (std::size_t index = begin; index < result.diagnostics.size(); ++index)
+            if (result.diagnostics[index].asset_id.empty()) result.diagnostics[index].asset_id = asset_id;
+    }
+};
+
 void add_error(ProgramCompileResult& result, std::string code, std::string message,
                std::string node = {}) {
     auto diagnostic = diagnostics::Diagnostic::error(std::move(code), std::move(message));
@@ -39,25 +49,30 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
     const ProjectAssetResolver& resolver, const CompileOptions& options,
     const std::set<std::string>& external_call_targets) const {
     ProgramCompileResult result;
+    const auto finalized = [&]() {
+        for (auto& diagnostic : result.diagnostics)
+            if (diagnostic.asset_id.empty()) diagnostic.asset_id = root.asset_id.value();
+        return std::move(result);
+    };
     if (!resolver) {
         add_error(result, "OO-LANGUAGE-RESOLVER-001", "Project asset resolver is missing");
-        return result;
+        return finalized();
     }
     const auto registry_status = registry.validate();
     if (!registry_status.ok()) {
         result.diagnostics.push_back(diagnostics::Diagnostic::from_status(registry_status));
-        return result;
+        return finalized();
     }
     auto root_status = root.validate();
     if (!root_status.ok()) {
         result.diagnostics.push_back(diagnostics::Diagnostic::from_status(root_status));
-        return result;
+        return finalized();
     }
 
     auto root_graph = graph_compiler_.compile(root.document, options);
     result.diagnostics.insert(result.diagnostics.end(), root_graph.diagnostics.begin(),
                               root_graph.diagnostics.end());
-    if (!root_graph.ok() || !root_graph.plan) return result;
+    if (!root_graph.ok() || !root_graph.plan) return finalized();
     auto plan = std::move(*root_graph.plan);
     plan.version = std::max(plan.version, std::uint32_t{3});
     plan.language.root_asset_id = root.asset_id.value();
@@ -76,6 +91,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
     std::function<bool(const project::BlueprintAsset&)> visit;
     visit = [&](const project::BlueprintAsset& owner) {
         const auto owner_id = owner.asset_id.value();
+        const AssetDiagnosticScope owner_diagnostics{result, owner_id, result.diagnostics.size()};
         struct PathScope {
             std::vector<std::string>& path;
             ~PathScope() { path.pop_back(); }
@@ -83,13 +99,13 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
         path.push_back(owner_id);
         const PathScope path_scope{path};
         if (path.size() > 64 || loaded.size() > 256) {
-            add_error(result, "OO-LANGUAGE-LIMIT-001", "Callable closure exceeds depth 64 or 256 assets", owner_id);
+            add_error(result, "OO-LANGUAGE-LIMIT-001", "Callable closure exceeds depth 64 or 256 assets");
             contextualize(result.diagnostics.back());
             return false;
         }
         if (complete.contains(owner_id)) {
             if (path.size() - 1 + callable_depth.at(owner_id) > 64) {
-                add_error(result, "OO-LANGUAGE-LIMIT-001", "Reused callable closure exceeds depth 64", owner_id);
+                add_error(result, "OO-LANGUAGE-LIMIT-001", "Reused callable closure exceeds depth 64");
                 contextualize(result.diagnostics.back());
                 return false;
             }
@@ -98,7 +114,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
         callable_depth[owner_id] = 1;
         if (!visiting.insert(owner_id).second) {
             add_error(result, "OO-LANGUAGE-RECURSION-001",
-                      "Blueprint function recursion is forbidden", owner_id);
+                      "Blueprint function recursion is forbidden");
             contextualize(result.diagnostics.back());
             return false;
         }
@@ -243,8 +259,9 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
         return true;
     };
 
-    if (!visit(root)) return result;
+    if (!visit(root)) return finalized();
     for (const auto& [asset_id, callable_asset] : loaded) {
+        const AssetDiagnosticScope callable_diagnostics{result, asset_id, result.diagnostics.size()};
         if (callable_asset.asset_type == "blueprint_interface") continue;
         const auto entry_count = count_kind(callable_asset.document.graph,
             callable_asset.language.callable.kind == blueprint::CallableKind::kEventHandler
@@ -254,7 +271,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                                              blueprint::LanguageNodeKind::kReturn);
         if (entry_count != 1 || return_count != 1) {
             add_error(result, "OO-LANGUAGE-SHAPE-001",
-                      "Function graph requires exactly one entry and one return", asset_id);
+                      "Function graph requires exactly one entry and one return");
             continue;
         }
         for (const auto& parameter : callable_asset.language.callable.parameters) {
@@ -295,7 +312,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                                     node.language.kind == blueprint::LanguageNodeKind::kEventEmit;
                          }))) {
             add_error(result, "OO-LANGUAGE-PURITY-002",
-                      "Pure function cannot use explicit state or events", asset_id);
+                      "Pure function cannot use explicit state or events");
             continue;
         }
         auto compiled = graph_compiler_.compile(callable_asset.document, options);
@@ -336,7 +353,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
             {binding.interface_asset_id, binding.method_id,
              binding.implementation_asset_id, found->second.document.content_digest});
     }
-    if (has_errors(result)) return result;
+    if (has_errors(result)) return finalized();
     std::sort(plan.language.callables.begin(), plan.language.callables.end(),
               [](const auto& left, const auto& right) { return left.asset_id < right.asset_id; });
     hashing::HashBuilder digest;
@@ -352,7 +369,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
     }
     plan.language.digest = digest.finalize().to_hex();
     result.plan = std::move(plan);
-    return result;
+    return finalized();
 }
 
 }  // namespace openocean::compiler

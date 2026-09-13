@@ -819,3 +819,66 @@ TEST_CASE("GraphCompiler: compiles the checked-in generic pipeline example", "[u
     const auto round_trip = ExecutionPlan::from_json(plan.to_json());
     REQUIRE(round_trip == plan);
 }
+
+TEST_CASE("GraphCompiler edit validation accepts unfinished inputs and control while retaining schema checks", "[unit][compiler][edit]") {
+    GraphCompiler compiler;
+    auto graph=m13_single_edge_graph("number.schema","number.schema");
+    auto options=m13_options({m13_schema("number.schema",{m13_field("value",contracts::PayloadValueType::kInt64)})});
+    REQUIRE(compiler.validate_edit(graph,options).empty());
+    graph.edges.clear();
+    CHECK(compiler.validate_edit(graph,options).empty());
+    CHECK_FALSE(compiler.compile(graph,options).ok());
+    graph.execution_model=GraphExecutionModel::kHybridToken;
+    for(auto& item:graph.nodes)item.activation_mode=NodeActivationMode::kPureData;
+    CHECK(compiler.validate_edit(graph,options).empty());
+    CHECK_FALSE(compiler.compile(graph,options).ok());
+    graph.nodes.back().inputs.front().schema_id.clear();
+    const auto invalid=compiler.validate_edit(graph,options);
+    REQUIRE_FALSE(invalid.empty());CHECK(invalid.front().node_id=="consumer");CHECK(invalid.front().pin_id=="in");
+}
+
+TEST_CASE("GraphCompiler edit validation uses registered conversions and the same schema adapter", "[unit][compiler][edit][adapter]") {
+    auto graph=m13_single_edge_graph("source.schema","target.schema");
+    graph.nodes[0].outputs[0].type_id="source.type";graph.nodes[1].inputs[0].type_id="target.type";
+    TypeRegistry registry;REQUIRE(registry.register_type(pin_type("source.type","source.schema")).ok());
+    REQUIRE(registry.register_type(pin_type("target.type","target.schema")).ok());
+    auto options=m13_options({m13_schema("source.schema",{m13_field("value",contracts::PayloadValueType::kInt64)}),
+        m13_schema("target.schema",{m13_field("value",contracts::PayloadValueType::kInt64)})});
+    options.require_registered_pin_types=true;
+    GraphCompiler compiler(registry);
+    REQUIRE_FALSE(compiler.validate_edit(graph,options).empty());
+    REQUIRE_FALSE(compiler.compile(graph,options).ok());
+    ConversionRule conversion;conversion.id="convert";conversion.from_type_id="source.type";conversion.to_type_id="target.type";
+    conversion.conversion_node_manifest_id="convert";conversion.explicit_node_required=false;
+    REQUIRE(registry.register_conversion(conversion));compiler.set_type_registry(registry);
+    graph.nodes[1].inputs[0].adapter_id="convert";
+    contracts::AdapterManifest adapter;adapter.adapter_id="convert";adapter.version="1.0.0";
+    adapter.input_schema_id="source.schema";adapter.output_schema_id="target.schema";options.adapters={adapter};
+    const auto valid=compiler.validate_edit(graph,options);
+    CAPTURE(valid.empty()?std::string{}:valid.front().message);
+    REQUIRE(valid.empty());REQUIRE(compiler.compile(graph,options).ok());
+    options.adapters.front().lossy=true;options.adapters.front().requires_confirmation=true;
+    CHECK_FALSE(compiler.validate_edit(graph,options).empty());
+    options.lossy_adapter_confirmed=true;CHECK(compiler.validate_edit(graph,options).empty());
+    graph.edges[0].to_pin_id="missing";
+    const auto invalid=compiler.validate_edit(graph,options);REQUIRE_FALSE(invalid.empty());
+    CHECK(invalid.front().node_id=="consumer");CHECK(invalid.front().pin_id=="missing");
+}
+
+
+TEST_CASE("GraphCompiler edit mappings reject false source identities and duplicate field producers", "[unit][compiler][edit][mapping]") {
+    auto graph=m13_single_edge_graph("same.schema","same.schema");
+    auto options=m13_options({m13_schema("same.schema",{m13_field("value",contracts::PayloadValueType::kInt64)})});
+    contracts::FieldBinding binding;binding.target_field="value";binding.source=contracts::BindingSource::upstream_field("producer","value");
+    graph.edges.front().field_bindings={binding};
+    GraphCompiler compiler;CHECK(compiler.validate_edit(graph,options).empty());
+    const auto valid=compiler.compile(graph,options);REQUIRE(valid.ok());
+    CHECK(valid.plan->edges.front().connection.resolution==PlanConnectionResolution::kDeclarativeMapping);
+    graph.edges.front().field_bindings.front().source.node_id="outside_asset";
+    CHECK_FALSE(compiler.validate_edit(graph,options).empty());
+    graph.edges.front().field_bindings={binding};
+    auto second=graph.edges.front();second.id="duplicate-field";graph.edges.push_back(second);
+    CHECK_FALSE(compiler.validate_edit(graph,options).empty());
+    graph.edges.pop_back();options.field_bindings.push_back({graph.edges.front().id,binding});
+    CHECK_FALSE(compiler.validate_edit(graph,options).empty());
+}

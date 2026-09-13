@@ -107,3 +107,18 @@ TEST_CASE("Blueprint patch updates node editor metadata atomically",
     REQUIRE(rejected.is_error());
     REQUIRE(original.revision == 0);
 }
+
+
+TEST_CASE("Blueprint structural patch preserves node and pin diagnostics and permits missing values", "[unit][blueprint][patch][defensive]") {
+    auto document=fixture();
+    blueprint::GraphPatchOperation update;update.kind=blueprint::GraphPatchKind::kUpdateNode;update.node=document.graph.nodes.front();
+    blueprint::Pin required;required.id="value";required.direction=blueprint::PinDirection::kInput;
+    required.kind=blueprint::PinKind::kData;required.schema_id="number";required.type_id="number";
+    update.node.inputs.push_back(required);
+    auto draft=blueprint::apply_patch(document,{.expected_revision=0,.operations={update}});
+    REQUIRE(draft.ok());CHECK(draft.value().document.node_payloads.empty());
+    update.node.inputs.front().direction=blueprint::PinDirection::kOutput;
+    auto invalid=blueprint::apply_patch(draft.value().document,{.expected_revision=1,.operations={update}});
+    REQUIRE_FALSE(invalid.ok());CHECK(invalid.status().node_id()=="node");CHECK(invalid.status().pin_id()=="value");
+    CHECK(draft.value().document.graph.nodes.front().inputs.front().direction==blueprint::PinDirection::kInput);
+}

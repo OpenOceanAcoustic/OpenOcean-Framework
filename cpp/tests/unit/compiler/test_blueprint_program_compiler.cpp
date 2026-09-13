@@ -262,6 +262,7 @@ TEST_CASE("call closure resolves diamond dependencies once and rejects identity 
     }, permissive_options());
     REQUIRE_FALSE(result.ok());
     CHECK(result.diagnostics.back().code == "OO-LANGUAGE-ASSET-002");
+    CHECK(result.diagnostics.back().asset_id == root.asset_id.value());
     CHECK(result.diagnostics.back().field_path.find(root.asset_id.value()) != std::string::npos);
 }
 
@@ -281,6 +282,8 @@ TEST_CASE("indirect recursion preserves the full asset call path", "[language][c
     REQUIRE_FALSE(result.ok());
     CHECK(result.diagnostics.back().code == "OO-LANGUAGE-RECURSION-001");
     CHECK(result.diagnostics.back().node_id == "call-root");
+    CHECK(result.diagnostics.back().asset_id == child.asset_id.value());
+    CHECK(result.diagnostics.back().call_site_path.empty());
     CHECK(result.diagnostics.back().field_path.find(child.asset_id.value()) != std::string::npos);
 }
 
