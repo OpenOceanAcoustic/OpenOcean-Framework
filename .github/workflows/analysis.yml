@@ -1,7 +1,7 @@
 name: Extended native diagnostics
 on:
   pull_request:
-    paths: ['cpp/**', 'cmake/**', 'CMakeLists.txt', 'CMakePresets.json', '.github/workflows/analysis.yml']
+    paths: ['cpp/**', 'cmake/**', 'CMakeLists.txt', 'CMakePresets.json', 'scripts/quality_gates/**', '.github/workflows/analysis.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,8 @@ jobs:
         preset: [gcc-asan, gcc-ubsan, gcc-coverage]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: sudo apt-get update && sudo apt-get install -y ninja-build libyaml-cpp-dev libarchive-dev lcov
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }} -j 4
@@ -33,6 +35,8 @@ jobs:
           path: |
             build/${{ matrix.preset }}/Testing/Temporary/
             build/${{ matrix.preset }}/coverage_report/
+            build/${{ matrix.preset }}/coverage*.info
+            build/${{ matrix.preset }}/coverage-gate.json
   static-analysis:
     runs-on: ubuntu-latest
     steps:

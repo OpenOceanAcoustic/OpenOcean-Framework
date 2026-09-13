@@ -429,7 +429,7 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
     if(LCOV AND GENHTML AND GCOV)
         set(OO_LCOV_COMMAND "${LCOV}")
         set(OO_GENHTML_COMMAND "${GENHTML}")
-        set(OO_COVERAGE_CAPTURE_DIR "${CMAKE_BINARY_DIR}/modules")
+        set(OO_COVERAGE_CAPTURE_DIR "${CMAKE_BINARY_DIR}")
         set(OO_COVERAGE_ENV_PATH "$ENV{PATH}")
         set(OO_COVERAGE_TOOLS_AVAILABLE ON)
         get_filename_component(OO_LCOV_EXT "${LCOV}" LAST_EXT)
@@ -467,10 +467,16 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
         )
         add_custom_target(coverage
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
+                    ${OO_LCOV_COMMAND} --capture --initial --directory ${OO_COVERAGE_CAPTURE_DIR}
+                     --output-file coverage-initial.info --rc lcov_branch_coverage=1 --gcov-tool ${GCOV}
+            COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
                     ${OO_LCOV_COMMAND} --capture --directory ${OO_COVERAGE_CAPTURE_DIR}
-                     --output-file coverage.info
+                     --output-file coverage-run.info
                      --rc lcov_branch_coverage=1
                      --gcov-tool ${GCOV}
+            COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
+                    ${OO_LCOV_COMMAND} --add-tracefile coverage-initial.info --add-tracefile coverage-run.info
+                     --output-file coverage.info --rc lcov_branch_coverage=1
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
                     ${OO_LCOV_COMMAND} --remove coverage.info
                      */tests/* *\\tests\\*
@@ -478,9 +484,9 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
                      */MSYS2/* *\\MSYS2\\*
                      D:/MSYS2/* D:\\MSYS2\\*
                      /usr/*
-                     --output-file coverage.info
+                     --rc lcov_branch_coverage=1 --output-file coverage.info
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
-                    ${OO_GENHTML_COMMAND} coverage.info
+                    ${OO_GENHTML_COMMAND} coverage.info --branch-coverage
                      --output-directory coverage_report
                      --title "OpenOcean Coverage" --legend
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
