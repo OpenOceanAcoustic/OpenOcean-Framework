@@ -1,10 +1,14 @@
 #include "openocean/plugin/contract_package.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
+#include <stdexcept>
 
+#include "contract_version.hpp"
 #include "openocean/hashing/sha256.hpp"
 #include "sdk_files.hpp"
 #include "sdk_store_write_lock.hpp"
@@ -20,26 +24,40 @@ Result<std::map<std::string, std::string>> read_catalog(const std::filesystem::p
     std::error_code ec;
     if (!std::filesystem::exists(file, ec) && !ec)
         return Result<std::map<std::string, std::string>>::Ok({});
-    const auto bytes = std::filesystem::file_size(file, ec);
-    if (ec || bytes > 64U * 1024U * 1024U)
-        return Result<std::map<std::string, std::string>>::Error(
-            failure("unreadable or oversized contract catalog"));
-    std::ifstream stream(file, std::ios::binary);
+    // Size and content come from the same open handle across atomic catalog replacement.
+    std::ifstream stream(file, std::ios::binary | std::ios::ate);
     if (!stream)
         return Result<std::map<std::string, std::string>>::Error(
             failure("cannot open contract catalog"));
-    std::string text(static_cast<std::size_t>(bytes), '\0');
+    const auto end = stream.tellg();
+    if (end < 0 || end > 64U * 1024U * 1024U)
+        return Result<std::map<std::string, std::string>>::Error(
+            failure("unreadable or oversized contract catalog"));
+    const auto bytes = static_cast<std::size_t>(end);
+    stream.seekg(0);
+    std::string text(bytes, '\0');
     stream.read(text.data(), static_cast<std::streamsize>(bytes));
     if (!stream)
         return Result<std::map<std::string, std::string>>::Error(
             failure("incomplete contract catalog read"));
-    auto json = Json::parse(text);
+    std::vector<std::set<std::string>> keys;
+    auto json = Json::parse(text, [&](int depth, Json::parse_event_t event, Json& value) {
+        if (depth > 8) throw std::invalid_argument("contract catalog nesting is invalid");
+        if (event == Json::parse_event_t::object_start) keys.emplace_back();
+        if (event == Json::parse_event_t::key &&
+            (keys.empty() || !keys.back().insert(value.get<std::string>()).second))
+            throw std::invalid_argument("duplicate contract catalog member");
+        if (event == Json::parse_event_t::object_end) keys.pop_back();
+        return true;
+    });
     if (json.at("format") != "openocean.contract-catalog.v1")
         return Result<std::map<std::string, std::string>>::Error(
             failure("unsupported contract catalog"));
     auto entries = json.at("descriptors").get<std::map<std::string, std::string>>();
     for (const auto& [key, raw] : entries) {
-        auto descriptor = Json::parse(raw);
+        auto parsed = contracts::parse_contract_json(raw);
+        if (!parsed.ok()) return Result<std::map<std::string, std::string>>::Error(parsed.status());
+        const auto& descriptor = parsed.value();
         const auto expected = descriptor.at("package").at("id").get<std::string>() + "@" +
                               descriptor.at("package").at("version").get<std::string>();
         if (expected != key)
@@ -132,5 +150,106 @@ Result<std::vector<std::string>> load_contract_packages(
     auto registry = contracts::DomainContractRegistry::from_descriptors(descriptors);
     if (!registry.ok()) return Result<std::vector<std::string>>::Error(registry.status());
     return Result<std::vector<std::string>>::Ok(std::move(descriptors));
+}
+Result<ResolvedContractPackages> resolve_contract_packages(
+    const std::filesystem::path& root,
+    const std::vector<ContractPackageRequirement>& requirements) try {
+    if (root.empty() || requirements.empty() || requirements.size() > 256)
+        return Result<ResolvedContractPackages>::Error(
+            failure("resolution requires a store and 1..256 requirements"));
+    std::map<std::string, std::vector<sdk_detail::ContractVersionConstraint>> constraints;
+    for (const auto& requirement : requirements) {
+        if (requirement.package_id.empty() || requirement.package_id.size() > 256 ||
+            requirement.package_id.find('@') != std::string::npos ||
+            requirement.package_id.find('\0') != std::string::npos)
+            return Result<ResolvedContractPackages>::Error(
+                failure("invalid required package identity"));
+        auto constraint =
+            sdk_detail::parse_contract_version_constraint(requirement.version_constraint);
+        if (!constraint.ok()) return Result<ResolvedContractPackages>::Error(constraint.status());
+        constraints[requirement.package_id].push_back(std::move(constraint).value());
+    }
+    // Read once: concurrent publication cannot change candidates during resolution.
+    auto catalog = read_catalog(root / "contracts" / "catalog.json");
+    if (!catalog.ok()) return Result<ResolvedContractPackages>::Error(catalog.status());
+    std::vector<std::string> pending;
+    for (const auto& [package_id, requested] : constraints) {
+        std::optional<sdk_detail::ContractSemVer> best;
+        bool ambiguous = false;
+        for (const auto& [key, raw] : catalog.value()) {
+            (void)raw;
+            const auto prefix = package_id + "@";
+            if (!key.starts_with(prefix)) continue;
+            auto candidate = sdk_detail::parse_contract_semver(key.substr(prefix.size()));
+            // Legacy non-SemVer identities remain available through exact lock loading.
+            if (!candidate.ok()) continue;
+            if (!std::all_of(requested.begin(), requested.end(), [&](const auto& requirement) {
+                    return requirement.matches(candidate.value());
+                }))
+                continue;
+            const auto comparison =
+                best ? sdk_detail::compare_contract_semver(candidate.value(), *best) : 1;
+            if (comparison > 0) {
+                best = std::move(candidate).value();
+                ambiguous = false;
+            } else if (comparison == 0 && best->identity != candidate.value().identity)
+                ambiguous = true;
+        }
+        if (!best || ambiguous)
+            return Result<ResolvedContractPackages>::Error(failure(
+                !best
+                    ? "no installed version satisfies requirements for " + package_id
+                    : "equal SemVer precedence is ambiguous; request an exact build identity for " +
+                          package_id));
+        pending.push_back(package_id + "@" + best->identity);
+    }
+    std::map<std::string, std::string> selected;
+    std::map<std::string, std::string> selected_versions;
+    while (!pending.empty()) {
+        const auto key = std::move(pending.back());
+        pending.pop_back();
+        if (selected.contains(key)) continue;
+        if (selected.size() >= 256)
+            return Result<ResolvedContractPackages>::Error(
+                failure("resolved contract closure exceeds 256 packages"));
+        const auto found = catalog.value().find(key);
+        if (found == catalog.value().end())
+            return Result<ResolvedContractPackages>::Error(
+                failure("missing exact dependency " + key));
+        auto parsed = contracts::parse_contract_json(found->second);
+        if (!parsed.ok()) return Result<ResolvedContractPackages>::Error(parsed.status());
+        const auto& json = parsed.value();
+        const auto id = json.at("package").at("id").get<std::string>();
+        const auto version = json.at("package").at("version").get<std::string>();
+        auto [chosen, inserted] = selected_versions.emplace(id, version);
+        if (!inserted && chosen->second != version)
+            return Result<ResolvedContractPackages>::Error(
+                failure("selected root conflicts with an exact dependency version: " + key));
+        selected.emplace(key, found->second);
+        for (const auto& dependency : json.at("dependencies")) {
+            const auto target = dependency.at("package_id").get<std::string>() + "@" +
+                                dependency.at("version").get<std::string>();
+            const auto entry = catalog.value().find(target);
+            if (entry == catalog.value().end() ||
+                hashing::sha256(entry->second) != dependency.at("digest").get<std::string>())
+                return Result<ResolvedContractPackages>::Error(
+                    failure("missing or changed exact dependency: " + key + " -> " + target));
+            if (pending.size() >= 65536)
+                return Result<ResolvedContractPackages>::Error(
+                    failure("contract dependency edge budget exceeded"));
+            pending.push_back(target);
+        }
+    }
+    ResolvedContractPackages result;
+    for (const auto& [key, raw] : selected) {
+        (void)key;
+        result.descriptors.push_back(raw);
+    }
+    auto registry = contracts::DomainContractRegistry::from_descriptors(result.descriptors);
+    if (!registry.ok()) return Result<ResolvedContractPackages>::Error(registry.status());
+    result.lock = registry.value().lock();
+    return Result<ResolvedContractPackages>::Ok(std::move(result));
+} catch (const std::exception& e) {
+    return Result<ResolvedContractPackages>::Error(failure(e.what()));
 }
 }  // namespace openocean::plugin

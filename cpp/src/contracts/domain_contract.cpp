@@ -228,9 +228,21 @@ Status DomainContractRegistry::validate_value(std::string_view id, std::string_v
             const auto fid = field.at("id").get<std::string>();
             allowed.insert(fid);
             const auto it = v.find(fid);
-            if (it == v.end() || it->is_null()) {
-                if (field.value("required", true))
+            if (it == v.end()) {
+                if (field.contains("default")) {
+                    const auto& fallback = field.at("default");
+                    if (fallback.is_null() && !field.value("required", true)) continue;
+                    auto status =
+                        field_value(field, fallback, path + "." + fid + ".default", depth + 1);
+                    if (!status.ok()) return status;
+                } else if (field.value("required", true)) {
                     return error("required contract field missing", path + "." + fid);
+                }
+                continue;
+            }
+            if (it->is_null()) {
+                if (field.value("required", true))
+                    return error("required contract field is explicitly null", path + "." + fid);
                 continue;
             }
             auto status = field_value(field, *it, path + "." + fid, depth + 1);
@@ -286,6 +298,18 @@ Status DomainContractRegistry::validate_value(std::string_view id, std::string_v
             if (!v.is_object()) return error("expected ArtifactDescriptor", path);
             if (!v.contains("artifact") || !v.contains("transport"))
                 return error("incomplete ArtifactDescriptor", path);
+            if (v.value("kind", std::string{}) != kArtifactDescriptorKind ||
+                !v.contains("descriptor_version") ||
+                !v.at("descriptor_version").is_number_integer() ||
+                v.at("descriptor_version") != kArtifactDescriptorVersion)
+                return error("unsupported ArtifactDescriptor identity or version", path);
+            const auto& transport = v.at("transport");
+            if (!transport.is_object())
+                return error("invalid artifact transport", path + ".transport");
+            const auto kind = transport.value("kind", std::string{});
+            if (kind != kArtifactTransportFile && kind != kArtifactTransportMemoryMap &&
+                kind != kArtifactTransportSharedMemory && kind != kArtifactTransportExternalUri)
+                return error("unknown artifact transport kind", path + ".transport.kind");
             auto ref = ArtifactRef::from_json(v.at("artifact").dump());
             if (!ref.ok() || !ref.value().validate().ok())
                 return error("invalid ArtifactRef", path + ".artifact");

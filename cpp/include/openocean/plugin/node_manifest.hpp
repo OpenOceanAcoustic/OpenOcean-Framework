@@ -49,8 +49,8 @@ struct NodeManifest {
     std::vector<std::string> output_schemas;
     std::vector<InputMode> input_modes;
     std::vector<StreamingMode> streaming_modes;
-    std::vector<ManifestPortSpec> input_ports;
-    std::vector<ManifestPortSpec> output_ports;
+    std::vector<ManifestPortSpec> input_ports{};
+    std::vector<ManifestPortSpec> output_ports{};
 
     [[nodiscard]] bool operator==(const NodeManifest& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const NodeManifest& rhs) const noexcept {

@@ -11,6 +11,14 @@
 
 namespace openocean::contracts {
 
+// Wire identities live in Contracts; transport implementations reuse these names.
+inline constexpr std::string_view kArtifactDescriptorKind = "openocean.artifact_descriptor";
+inline constexpr std::uint32_t kArtifactDescriptorVersion = 1;
+inline constexpr std::string_view kArtifactTransportFile = "file";
+inline constexpr std::string_view kArtifactTransportMemoryMap = "memory_map";
+inline constexpr std::string_view kArtifactTransportSharedMemory = "shared_memory";
+inline constexpr std::string_view kArtifactTransportExternalUri = "external_uri";
+
 struct ArtifactRef {
     std::string artifact_id;
     std::string schema_id;

@@ -38,8 +38,9 @@ Closed. No numerical model certification is claimed.
   bound rather than shortening repeated paths.
 - Each individual type closure requires unambiguous contract IDs; incompatible
   versions may coexist in the installed catalog but cannot be silently selected
-  within one ambiguous closure. Compatible-range selection is not implemented here;
-  this increment accepts exact locks supplied by authoring/build tooling.
+  within one ambiguous closure. Incompatible majors use distinct canonical contract
+  IDs and generated namespaces/types; installed package majors can coexist. This
+  policy does not imply physical schema subtyping or implicit conversion.
 - Public views are explicitly produced additional typed outputs. C++ inheritance
   and structural similarity do not imply data conversion or compatibility.
 - Generic validation covers types, required fields, numeric bounds, enums, array
@@ -68,3 +69,50 @@ missing/recursive dependencies, version collisions, unknown capabilities, bounde
 parsing, memoized dependency depth, pre-execution rejection and failed output commit.
 All regression cases remain **unrun**. Final root integration must compile consumers
 again at the combined product commit; these component logs are not production proof.
+
+## Authoring version-range resolution followup
+
+`resolve_contract_packages(store_root, requirements)` accepts
+`ContractPackageRequirement { package_id, version_constraint }` and returns
+`ResolvedContractPackages { descriptors, lock }`. It reads one open catalog snapshot,
+selects the highest matching root version, follows only exact transitive dependency
+locks, and validates the returned complete closure. Duplicate requirements for one
+package are conjunctive. Conflicting selected roots and exact dependencies fail;
+this bounded increment does not silently downgrade or perform SAT/backtracking.
+
+Supported syntax is full SemVer `major.minor.patch` with optional prerelease/build
+identifiers, exact or `=`, caret, tilde, and whitespace comparator conjunctions
+(`>=1.2.0 <2.0.0`). Partial versions, wildcards, OR and unknown operators fail.
+Caret zero-major bounds use the first nonzero component. SemVer prerelease numeric
+identifiers compare numerically, not lexically. Prereleases require an explicit
+prerelease comparator admitting the same major/minor/patch tuple. Thus `^0.1.0`
+does not accidentally select an alpha package; authors must request the alpha
+explicitly. Build metadata does not affect precedence; ambiguous equal-precedence
+builds require an exact identity. Legacy non-SemVer package identities remain
+loadable through the existing exact-lock API, not range selection.
+
+Resolution is an authoring/build/preparation operation. Persist its exact lock and
+use `load_contract_packages` thereafter; installing a newer package never changes
+an existing lock, prepared plan or checkpoint. Automatic data matching remains
+based on exact resolved contract identity, not package-range overlap.
+
+The followup also makes declared defaults consistent with generated C++ and Python:
+missing fields with defaults validate the declared default, while explicit null on
+a required field fails. Artifact wire identity/version and supported transport names
+live in Contracts and are shared with the Storage implementation. Domain validation
+checks their shape without filesystem I/O. Added public aggregate members have
+explicit default member initializers to preserve old aggregate consumers under
+`-Wmissing-field-initializers`.
+
+Range/default/artifact regressions are authored and syntax-compiled only; none were
+executed. Cases include semantic ordering, caret/tilde/comparators, prerelease
+exclusion/admission, incompatible majors, exact lock persistence, missing matches,
+unsupported syntax, build ambiguity, exact transitive dependencies, conflicting
+roots, omission versus null, and artifact marker/version/transport refusal.
+
+Followup compilation also checks legacy aggregate initializers for EditorNodeSpec,
+NodeManifest, PayloadSchema, EditorPayloadSpec and PlanPinContract with
+`-Wall -Wextra -Werror -Wmissing-field-initializers` using a compile-only external
+consumer (`/tmp/oo-marine-sdk-legacy-aggregate.cpp`). Its evidence log is
+`/tmp/oo-marine-sdk-aggregate-syntax.log`. The 20 current authored regression cases
+also syntax-compile under these warning flags; test binaries have not been run.

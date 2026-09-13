@@ -167,13 +167,13 @@ namespace {
 std::string_view to_string(ArtifactTransportKind kind) noexcept {
     switch (kind) {
         case ArtifactTransportKind::kFile:
-            return "file";
+            return contracts::kArtifactTransportFile;
         case ArtifactTransportKind::kMemoryMap:
-            return "memory_map";
+            return contracts::kArtifactTransportMemoryMap;
         case ArtifactTransportKind::kSharedMemory:
-            return "shared_memory";
+            return contracts::kArtifactTransportSharedMemory;
         case ArtifactTransportKind::kExternalUri:
-            return "external_uri";
+            return contracts::kArtifactTransportExternalUri;
         case ArtifactTransportKind::kUnknown:
             return "unknown";
     }
@@ -181,10 +181,12 @@ std::string_view to_string(ArtifactTransportKind kind) noexcept {
 }
 
 ArtifactTransportKind artifact_transport_kind_from_string(std::string_view text) noexcept {
-    if (text == "file") return ArtifactTransportKind::kFile;
-    if (text == "memory_map") return ArtifactTransportKind::kMemoryMap;
-    if (text == "shared_memory") return ArtifactTransportKind::kSharedMemory;
-    if (text == "external_uri") return ArtifactTransportKind::kExternalUri;
+    if (text == contracts::kArtifactTransportFile) return ArtifactTransportKind::kFile;
+    if (text == contracts::kArtifactTransportMemoryMap) return ArtifactTransportKind::kMemoryMap;
+    if (text == contracts::kArtifactTransportSharedMemory)
+        return ArtifactTransportKind::kSharedMemory;
+    if (text == contracts::kArtifactTransportExternalUri)
+        return ArtifactTransportKind::kExternalUri;
     return ArtifactTransportKind::kUnknown;
 }
 

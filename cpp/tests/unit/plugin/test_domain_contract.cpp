@@ -3,6 +3,7 @@
 #include <optional>
 #include <stdexcept>
 
+#include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/contracts/domain_contract.hpp"
 #include "openocean/hashing/sha256.hpp"
 #include "openocean/plugin/contract_package.hpp"
@@ -229,4 +230,152 @@ TEST_CASE("Direct SDK typed readers and writers enforce registered nested contra
     auto downgraded = plugin::export_editor_payload_schema(plugin::ContractTraits<Point>::schema());
     downgraded.contract_package_closure.clear();
     REQUIRE_FALSE(plugin::make_typed_payload_envelope(downgraded, "point", Point{1}).ok());
+}
+
+namespace {
+std::string versioned_descriptor(std::string version) {
+    auto json = nlohmann::json::parse(descriptor());
+    json["package"]["version"] = std::move(version);
+    return json.dump();
+}
+}  // namespace
+TEST_CASE("Authoring ranges resolve highest SemVer once and leave old locks fixed",
+          "[domain][sdk][versions]") {
+    resource::ScopedTempDir dir("domain-ranges-");
+    for (const auto* version : {"1.2.0", "1.2.9", "1.9.0", "1.10.0"})
+        REQUIRE(
+            plugin::install_contract_packages(dir.path(), {versioned_descriptor(version)}).ok());
+    auto major = nlohmann::json::parse(versioned_descriptor("2.0.0"));
+    major["contracts"][0]["id"] = "test.Point.v2";
+    REQUIRE(plugin::install_contract_packages(dir.path(), {major.dump()}).ok());
+    auto caret = plugin::resolve_contract_packages(dir.path(), {{"test.base", "^1.2.0"}});
+    REQUIRE(caret.ok());
+    REQUIRE(caret.value().lock.at(0).version == "1.10.0");
+    auto tilde = plugin::resolve_contract_packages(dir.path(), {{"test.base", "~1.2.0"}});
+    REQUIRE(tilde.ok());
+    REQUIRE(tilde.value().lock.at(0).version == "1.2.9");
+    auto comparison =
+        plugin::resolve_contract_packages(dir.path(), {{"test.base", ">=1.2.0 <1.10.0"}});
+    REQUIRE(comparison.ok());
+    REQUIRE(comparison.value().lock.at(0).version == "1.9.0");
+    REQUIRE(plugin::install_contract_packages(dir.path(), {versioned_descriptor("1.11.0")}).ok());
+    REQUIRE(plugin::load_contract_packages(dir.path(), caret.value().lock).value() ==
+            caret.value().descriptors);
+    REQUIRE(plugin::resolve_contract_packages(dir.path(), {{"test.base", "^1.2.0"}})
+                .value()
+                .lock.at(0)
+                .version == "1.11.0");
+    REQUIRE(plugin::resolve_contract_packages(dir.path(), {{"test.base", "1.2.0"}})
+                .value()
+                .lock.at(0)
+                .version == "1.2.0");
+    REQUIRE_FALSE(plugin::resolve_contract_packages(dir.path(), {{"test.base", "^3.0.0"}}).ok());
+    REQUIRE(plugin::load_contract_packages(dir.path(), tilde.value().lock).ok());
+}
+TEST_CASE("Prerelease ranges require an explicit matching version tuple",
+          "[domain][sdk][versions]") {
+    resource::ScopedTempDir dir("domain-prereleases-");
+    for (const auto* version : {"1.0.0", "1.1.0-alpha.2", "1.1.0-alpha.10", "1.2.0-alpha.99"})
+        REQUIRE(
+            plugin::install_contract_packages(dir.path(), {versioned_descriptor(version)}).ok());
+    auto stable = plugin::resolve_contract_packages(dir.path(), {{"test.base", "^1.0.0"}});
+    REQUIRE(stable.ok());
+    REQUIRE(stable.value().lock.at(0).version == "1.0.0");
+    auto alpha =
+        plugin::resolve_contract_packages(dir.path(), {{"test.base", ">=1.1.0-alpha.1 <2.0.0"}});
+    REQUIRE(alpha.ok());
+    REQUIRE(alpha.value().lock.at(0).version == "1.1.0-alpha.10");
+    REQUIRE_FALSE(plugin::resolve_contract_packages(dir.path(), {{"test.base", "~1.1.0"}}).ok());
+}
+TEST_CASE("Version syntax and equal precedence never silently select a build",
+          "[domain][sdk][versions]") {
+    resource::ScopedTempDir dir("domain-build-precedence-");
+    for (const auto* version : {"1.0.0+one", "1.0.0+two"})
+        REQUIRE(
+            plugin::install_contract_packages(dir.path(), {versioned_descriptor(version)}).ok());
+    REQUIRE_FALSE(plugin::resolve_contract_packages(dir.path(), {{"test.base", "^1.0.0"}}).ok());
+    auto exact = plugin::resolve_contract_packages(dir.path(), {{"test.base", "=1.0.0+two"}});
+    REQUIRE(exact.ok());
+    REQUIRE(exact.value().lock.at(0).version == "1.0.0+two");
+    for (const auto* unsupported :
+         {"*", "1.0", "1.x", "latest", "1.0.0 || 2.0.0", ">=01.0.0", "^0.0.18446744073709551615"})
+        REQUIRE_FALSE(
+            plugin::resolve_contract_packages(dir.path(), {{"test.base", unsupported}}).ok());
+}
+TEST_CASE("Caret zero major bounds follow the first nonzero component", "[domain][sdk][versions]") {
+    resource::ScopedTempDir dir("domain-zero-major-");
+    for (const auto* version : {"0.0.3", "0.0.4", "0.2.3", "0.2.9", "0.3.0"})
+        REQUIRE(
+            plugin::install_contract_packages(dir.path(), {versioned_descriptor(version)}).ok());
+    REQUIRE(plugin::resolve_contract_packages(dir.path(), {{"test.base", "^0.0.3"}})
+                .value()
+                .lock.at(0)
+                .version == "0.0.3");
+    REQUIRE(plugin::resolve_contract_packages(dir.path(), {{"test.base", "^0.2.3"}})
+                .value()
+                .lock.at(0)
+                .version == "0.2.9");
+}
+TEST_CASE("Resolution honors exact dependency digests and diagnoses root conflicts",
+          "[domain][sdk][versions]") {
+    resource::ScopedTempDir dir("domain-range-dependencies-");
+    const auto base = versioned_descriptor("1.0.0");
+    auto top = nlohmann::json::parse(versioned_descriptor("1.0.0"));
+    top["package"]["id"] = "test.consumer";
+    top["contracts"][0]["id"] = "test.Consumer";
+    top["dependencies"] = {
+        {{"package_id", "test.base"}, {"version", "1.0.0"}, {"digest", hashing::sha256(base)}}};
+    REQUIRE(plugin::install_contract_packages(dir.path(), {base, top.dump()}).ok());
+    REQUIRE(plugin::install_contract_packages(dir.path(), {versioned_descriptor("1.1.0")}).ok());
+    auto resolved = plugin::resolve_contract_packages(dir.path(), {{"test.consumer", "^1.0.0"}});
+    REQUIRE(resolved.ok());
+    REQUIRE(resolved.value().lock.size() == 2);
+    REQUIRE(resolved.value().lock.at(0).version == "1.0.0");
+    REQUIRE_FALSE(plugin::resolve_contract_packages(
+                      dir.path(), {{"test.consumer", "^1.0.0"}, {"test.base", "^1.0.0"}})
+                      .ok());
+}
+TEST_CASE("Required contract defaults allow omission but never explicit null", "[domain][sdk]") {
+    auto json = nlohmann::json::parse(descriptor());
+    json["contracts"][0]["fields"][0]["default"] = 4;
+    auto registry = contracts::DomainContractRegistry::from_descriptors({json.dump()});
+    REQUIRE(registry.ok());
+    REQUIRE(registry.value().validate_value("test.Point", "1", nlohmann::json::object()).ok());
+    REQUIRE_FALSE(registry.value().validate_value("test.Point", "1", {{"depth", nullptr}}).ok());
+    json["contracts"][0]["fields"][0]["default"] = -1;
+    auto invalid_default = contracts::DomainContractRegistry::from_descriptors({json.dump()});
+    REQUIRE(invalid_default.ok());
+    REQUIRE_FALSE(
+        invalid_default.value().validate_value("test.Point", "1", nlohmann::json::object()).ok());
+}
+
+TEST_CASE("Registered artifact fields reject unknown markers versions and transports",
+          "[domain][sdk]") {
+    auto descriptor_json = nlohmann::json::parse(descriptor());
+    descriptor_json["contracts"][0]["fields"] = {{{"id", "data"}, {"type", "artifact"}}};
+    auto registry = contracts::DomainContractRegistry::from_descriptors({descriptor_json.dump()});
+    REQUIRE(registry.ok());
+    artifact::ArtifactDescriptor artifact;
+    artifact.artifact = {"sample",
+                         "test.values",
+                         "1",
+                         "application/octet-stream",
+                         "file:///data.bin",
+                         "sha256:" + std::string(64, 'a'),
+                         16,
+                         "source",
+                         "test.provider",
+                         "1.0.0"};
+    artifact.transport.kind = artifact::ArtifactTransportKind::kFile;
+    auto value = nlohmann::json{
+        {"data", nlohmann::json::parse(artifact::artifact_descriptor_to_json(artifact))}};
+    REQUIRE(registry.value().validate_value("test.Point", "1", value).ok());
+    value["data"]["descriptor_version"] = 2;
+    REQUIRE_FALSE(registry.value().validate_value("test.Point", "1", value).ok());
+    value["data"]["descriptor_version"] = 1;
+    value["data"]["kind"] = "unknown";
+    REQUIRE_FALSE(registry.value().validate_value("test.Point", "1", value).ok());
+    value["data"]["kind"] = "openocean.artifact_descriptor";
+    value["data"]["transport"]["kind"] = "unknown";
+    REQUIRE_FALSE(registry.value().validate_value("test.Point", "1", value).ok());
 }

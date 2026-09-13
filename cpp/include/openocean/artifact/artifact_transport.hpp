@@ -16,8 +16,8 @@
 
 namespace openocean::artifact {
 
-inline constexpr std::string_view kArtifactDescriptorKind = "openocean.artifact_descriptor";
-inline constexpr std::uint32_t kArtifactDescriptorVersion = 1;
+using contracts::kArtifactDescriptorKind;
+using contracts::kArtifactDescriptorVersion;
 inline constexpr std::string_view kArtifactDescriptorContentType =
     "application/vnd.openocean.artifact-descriptor+json";
 
