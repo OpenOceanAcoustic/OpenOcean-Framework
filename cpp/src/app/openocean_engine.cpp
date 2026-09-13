@@ -1295,21 +1295,25 @@ std::string_view to_string(SocketSinkKind kind) noexcept {
     return "save_json";
 }
 
-SocketValueKind socket_value_kind_from_string(std::string_view text) noexcept {
-    if (text == "number") return SocketValueKind::kNumber;
-    if (text == "string") return SocketValueKind::kString;
-    if (text == "bool") return SocketValueKind::kBool;
-    if (text == "enum") return SocketValueKind::kEnum;
-    if (text == "json") return SocketValueKind::kJson;
-    if (text == "array") return SocketValueKind::kArray;
-    if (text == "file_path" || text == "filepath") return SocketValueKind::kFilePath;
-    return SocketValueKind::kAuto;
+Result<SocketValueKind> socket_value_kind_from_string(std::string_view text) noexcept {
+    if (text == "auto") return Result<SocketValueKind>::Ok(SocketValueKind::kAuto);
+    if (text == "number") return Result<SocketValueKind>::Ok(SocketValueKind::kNumber);
+    if (text == "string") return Result<SocketValueKind>::Ok(SocketValueKind::kString);
+    if (text == "bool") return Result<SocketValueKind>::Ok(SocketValueKind::kBool);
+    if (text == "enum") return Result<SocketValueKind>::Ok(SocketValueKind::kEnum);
+    if (text == "json") return Result<SocketValueKind>::Ok(SocketValueKind::kJson);
+    if (text == "array") return Result<SocketValueKind>::Ok(SocketValueKind::kArray);
+    if (text == "file_path" || text == "filepath") return Result<SocketValueKind>::Ok(SocketValueKind::kFilePath);
+    return Result<SocketValueKind>::Error(app_status(ErrorCode::kInvalidArgument,
+        "unknown socket control kind", "control_kind", "Choose a declared control kind or auto."));
 }
 
-SocketSinkKind socket_sink_kind_from_string(std::string_view text) noexcept {
-    if (text == "save_artifact") return SocketSinkKind::kSaveArtifact;
-    if (text == "plot_preview") return SocketSinkKind::kPlotPreview;
-    return SocketSinkKind::kSaveJson;
+Result<SocketSinkKind> socket_sink_kind_from_string(std::string_view text) noexcept {
+    if (text == "save_json") return Result<SocketSinkKind>::Ok(SocketSinkKind::kSaveJson);
+    if (text == "save_artifact") return Result<SocketSinkKind>::Ok(SocketSinkKind::kSaveArtifact);
+    if (text == "plot_preview") return Result<SocketSinkKind>::Ok(SocketSinkKind::kPlotPreview);
+    return Result<SocketSinkKind>::Error(app_status(ErrorCode::kInvalidArgument,
+        "unknown socket sink kind", "sink_kind", "Choose save_json, save_artifact or plot_preview."));
 }
 
 struct OpenOceanEngine::Impl {
@@ -1716,9 +1720,22 @@ struct OpenOceanEngine::Impl {
         run->status.dropped_event_count = run->dropped_events;
     }
 
+    [[nodiscard]] Status validate_edit(const blueprint::Graph& graph) const {
+        auto catalog = build_compile_catalog();
+        if (!catalog.ok()) return catalog.status();
+        compiler::GraphCompiler compiler(catalog.value().types);
+        for (const auto& diagnostic : compiler.validate_edit(graph, catalog.value().options)) {
+            if (diagnostic.severity != diagnostics::Severity::kError &&
+                diagnostic.severity != diagnostics::Severity::kFatal) continue;
+            return Status::Error(ErrorCode::kSchemaViolation, diagnostic.message, "app.authoring",
+                diagnostic.node_id, diagnostic.pin_id, diagnostic.field_path, diagnostic.suggestion);
+        }
+        return Status::Ok();
+    }
+
     [[nodiscard]] Status apply_patch_locked(SessionState& session,
                                             const GraphPatch& patch) {
-        if (running(session.summary.lifecycle)) {
+        if (running(session.summary.lifecycle) || session.summary.lifecycle == SessionLifecycle::kPaused) {
             return app_status(ErrorCode::kInvalidArgument,
                               "cannot modify graph while the session is running",
                               "session.lifecycle",
@@ -1728,6 +1745,8 @@ struct OpenOceanEngine::Impl {
         auto applied = blueprint::apply_patch(session.document, patch);
         if (applied.is_error()) return applied.status();
         if (!applied.value().changed) return Status::Ok();
+        const auto valid = validate_edit(applied.value().document.graph);
+        if (!valid.ok()) return valid;
         session.document = std::move(applied).value().document;
         session.summary.graph_revision = session.document.revision;
         session.summary.graph_id = session.document.graph.id;
@@ -1812,6 +1831,31 @@ struct OpenOceanEngine::Impl {
                 } else {
                     plan.language.callables.push_back(callable);
                 }
+            }
+            // Definitions retain their owning asset scope when copied into the root program.
+            // A child reused at two call sites is one definition with independent runtime frames.
+            for (const auto& callable : composite_program.value().callables) {
+                for (const auto& node : callable.nodes) {
+                    if (node.language.kind != blueprint::LanguageNodeKind::kCall &&
+                        node.language.kind != blueprint::LanguageNodeKind::kInterfaceCall) continue;
+                    const compiler::PlanCallSite site{
+                        callable.asset_id + "::" + node.node_id, node.language.target_asset_id,
+                        node.language.interface_asset_id, node.language.method_id};
+                    const auto existing = std::find_if(plan.language.call_sites.begin(), plan.language.call_sites.end(),
+                        [&](const auto& value) { return value.node_id == site.node_id; });
+                    if (existing != plan.language.call_sites.end() && *existing != site)
+                        return app_status(ErrorCode::kPluginVersionMismatch, "scoped callable site has conflicting targets",
+                            "language.call_sites", "Rebuild the immutable dependency closure.");
+                    if (existing == plan.language.call_sites.end()) plan.language.call_sites.push_back(site);
+                }
+            }
+            for (const auto& site : composite_program.value().composite_call_sites) {
+                const auto existing = std::find_if(plan.language.composite_call_sites.begin(), plan.language.composite_call_sites.end(),
+                    [&](const auto& value) { return value.node_id == site.node_id; });
+                if (existing != plan.language.composite_call_sites.end() && *existing != site)
+                    return app_status(ErrorCode::kPluginVersionMismatch, "scoped composite site has conflicting dependency identities",
+                        "language.composite_call_sites", "Rebuild the immutable dependency closure.");
+                if (existing == plan.language.composite_call_sites.end()) plan.language.composite_call_sites.push_back(site);
             }
             for (const auto& binding : composite_program.value().interface_bindings) {
                 const auto duplicate = std::find(
@@ -2617,6 +2661,8 @@ Result<SessionSummary> OpenOceanEngine::create_session(std::string session_id,
         }
         session.document = std::move(document).value();
     }
+    const auto valid = impl_->validate_edit(session.document.graph);
+    if (!valid.ok()) return Result<SessionSummary>::Error(valid);
     session.summary.session_id = session_id;
     session.summary.graph_id = session.document.graph.id;
     session.summary.graph_revision = session.document.revision;
@@ -2686,6 +2732,9 @@ Result<ProjectSummary> OpenOceanEngine::create_project(const fs::path& root,
     auto workspace = project::ProjectWorkspace::open(std::move(store).value());
     if (workspace.is_error()) return Result<ProjectSummary>::Error(workspace.status());
     auto handle = std::make_shared<Impl::ProjectHandle>(std::move(workspace).value());
+    handle->workspace.set_asset_validator([engine = impl_.get()](const project::BlueprintAsset& asset) {
+        return engine->validate_edit(asset.document.graph);
+    });
     const auto project_id = handle->workspace.store().manifest().project_id.value();
     ProjectSummary summary{
         .project_id = project_id,
@@ -2713,6 +2762,9 @@ Result<ProjectSummary> OpenOceanEngine::open_project(
     auto workspace = project::ProjectWorkspace::open(std::move(store).value());
     if (workspace.is_error()) return Result<ProjectSummary>::Error(workspace.status());
     auto handle = std::make_shared<Impl::ProjectHandle>(std::move(workspace).value());
+    handle->workspace.set_asset_validator([engine = impl_.get()](const project::BlueprintAsset& asset) {
+        return engine->validate_edit(asset.document.graph);
+    });
     const auto project_id = handle->workspace.store().manifest().project_id.value();
     ProjectSummary summary{
         .project_id = project_id,
@@ -2950,7 +3002,12 @@ Result<project::TransactionResult> OpenOceanEngine::apply_blueprint_transaction(
                     ErrorCode::kInvalidArgument, "project asset has active session work",
                     "session.lifecycle", "Finish or cancel runs before editing the asset."));
             }
-            session.transaction_in_progress = true;
+        }
+        for (auto& [unused, session] : impl_->sessions) {
+            (void)unused;
+            if (session.project_binding.has_value() && session.project_binding->project_id == project_id &&
+                std::find(affected.begin(), affected.end(), session.project_binding->asset_id) != affected.end())
+                session.transaction_in_progress = true;
         }
     }
 
@@ -2973,7 +3030,8 @@ Result<project::TransactionResult> OpenOceanEngine::apply_blueprint_transaction(
         for (auto& [unused, session] : impl_->sessions) {
             (void)unused;
             if (!session.project_binding.has_value() ||
-                session.project_binding->project_id != project_id) continue;
+                session.project_binding->project_id != project_id ||
+                std::find(affected.begin(), affected.end(), session.project_binding->asset_id) == affected.end()) continue;
             session.transaction_in_progress = false;
             const auto document = refreshed.find(session.project_binding->asset_id);
             if (document == refreshed.end()) continue;
@@ -3313,6 +3371,8 @@ Status OpenOceanEngine::set_graph_json(const std::string& session_id,
     candidate.parameters.clear();
     auto status = candidate.validate();
     if (!status.ok()) return status;
+    status = impl_->validate_edit(candidate.graph);
+    if (!status.ok()) return status;
     status = candidate.refresh_content_digest();
     if (!status.ok()) return status;
     if (candidate.content_digest == it->second.document.content_digest) return Status::Ok();
@@ -3363,6 +3423,8 @@ Status OpenOceanEngine::set_blueprint_document_json(
                           "session.project_binding",
                           "Use a replace_document project transaction.");
     }
+    const auto valid = impl_->validate_edit(document.value().graph);
+    if (!valid.ok()) return valid;
     it->second.document = std::move(document).value();
     it->second.summary.graph_id = it->second.document.graph.id;
     it->second.summary.graph_revision = it->second.document.revision;

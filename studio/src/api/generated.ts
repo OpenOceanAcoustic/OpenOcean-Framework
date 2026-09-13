@@ -3601,7 +3601,7 @@ export interface components {
              * Control Kind
              * @description Optional control kind; backend infers when omitted.
              */
-            control_kind?: string | null;
+            control_kind?: ("auto" | "number" | "string" | "bool" | "enum" | "json" | "array" | "file_path" | "filepath") | null;
             /**
              * Target Field
              * @description Target field path, e.g. sample_count.
@@ -3641,9 +3641,10 @@ export interface components {
             path?: string | null;
             /**
              * Sink Kind
-             * @description save_json, save_artifact, or plot_preview.
+             * @description Declared output sink kind.
+             * @enum {string}
              */
-            sink_kind: string;
+            sink_kind: "save_json" | "save_artifact" | "plot_preview";
             /**
              * Source Field
              * @description Source field path, e.g. artifacts.

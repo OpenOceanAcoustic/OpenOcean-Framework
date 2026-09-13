@@ -269,6 +269,7 @@ struct DurableRecord {
 
 struct ProjectWorkspace::Impl {
     ProjectStore store;
+    AssetValidator asset_validator;
     std::map<AssetId, AssetState> assets;
     std::vector<DurableRecord> records;
     std::vector<AssetId> undo_stack;
@@ -315,6 +316,14 @@ struct ProjectWorkspace::Impl {
     }
 
     [[nodiscard]] Result<TransactionResult> commit(DurableRecord record_value) {
+        if (asset_validator) {
+            for (const auto& [asset_id, state] : record_value.after) {
+                (void)asset_id;
+                if (state.deleted || !state.asset.has_value()) continue;
+                const auto valid = asset_validator(*state.asset);
+                if (!valid.ok()) return Result<TransactionResult>::Error(valid);
+            }
+        }
         record_value.summary.sequence = sequence + 1U;
         record_value.summary.previous_hash = last_hash;
         record_value.summary.timestamp_utc_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -347,6 +356,9 @@ struct ProjectWorkspace::Impl {
 ProjectWorkspace::ProjectWorkspace(std::unique_ptr<Impl> impl) noexcept
     : impl_(std::move(impl)) {}
 ProjectWorkspace::~ProjectWorkspace() = default;
+void ProjectWorkspace::set_asset_validator(AssetValidator validator) {
+    impl_->asset_validator = std::move(validator);
+}
 ProjectWorkspace::ProjectWorkspace(ProjectWorkspace&&) noexcept = default;
 ProjectWorkspace& ProjectWorkspace::operator=(ProjectWorkspace&&) noexcept = default;
 

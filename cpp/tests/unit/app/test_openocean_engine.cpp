@@ -85,8 +85,10 @@ blueprint::Node minimal_node(std::string id) {
     node.plugin_id = "example.plugin";
     node.plugin_version = "1.0.0";
     node.abi_version = "test.abi";
-    node.inputs.push_back(pin("input", blueprint::PinDirection::kInput, "example.input.v1"));
-    node.outputs.push_back(pin("output", blueprint::PinDirection::kOutput, "example.output.v1"));
+    node.inputs.push_back(pin("input", blueprint::PinDirection::kInput, "BuiltinValue"));
+    node.outputs.push_back(pin("output", blueprint::PinDirection::kOutput, "BuiltinValue"));
+    node.inputs.back().type_id = "builtin.value";
+    node.outputs.back().type_id = "builtin.value";
     return node;
 }
 
@@ -773,7 +775,7 @@ TEST_CASE("OpenOceanEngine invalidates cache when Blueprint node payload changes
     REQUIRE_FALSE(control_node->attributes.at("configuration_digest").empty());
 }
 
-TEST_CASE("OpenOceanEngine product compiler rejects unregistered pin types",
+TEST_CASE("OpenOceanEngine authoring rejects unregistered pin types before replacing a graph",
           "[unit][app][compiler][strict][defensive]") {
     TempRoot temp;
     app::OpenOceanEngine engine(engine_config(temp));
@@ -794,16 +796,15 @@ TEST_CASE("OpenOceanEngine product compiler rejects unregistered pin types",
     REQUIRE(engine.apply_graph_patch("strict.session", payloads).ok());
     REQUIRE(engine.validate_graph("strict.session").ok());
 
+    const auto before = engine.export_blueprint_document_json("strict.session");
+    REQUIRE(before.ok());
     graph.find_node("freq_control")->outputs.front().type_id = "unregistered.type";
-    REQUIRE(engine.set_graph_json("strict.session", graph.to_json()).ok());
-    const auto rejected = engine.validate_graph("strict.session");
+    const auto rejected = engine.set_graph_json("strict.session", graph.to_json());
     REQUIRE_FALSE(rejected.ok());
-    REQUIRE(rejected.stage == api::RunnerStage::kCompile);
-    REQUIRE(std::any_of(rejected.diagnostics.begin(),
-                        rejected.diagnostics.end(),
-                        [](const auto& diagnostic) {
-                            return diagnostic.code == "OO-TYPES-REG-002";
-                        }));
+    REQUIRE(rejected.code() == ErrorCode::kSchemaViolation);
+    REQUIRE(engine.export_blueprint_document_json("strict.session").value() == before.value());
+    REQUIRE(engine.validate_graph("strict.session").ok());
+
 }
 
 TEST_CASE("OpenOceanEngine installs plugins, resolves runtime, and runs through Runner",
@@ -1397,7 +1398,7 @@ TEST_CASE("OpenOceanEngine graph editing API covers defensive patch matrix",
     bindings.kind = app::GraphPatchKind::kSetEdgeFieldBindings;
     bindings.edge_id = "edge_ab";
     contracts::FieldBinding binding;
-    binding.target_field = "rhs";
+    binding.target_field = "value";
     binding.source = contracts::BindingSource::fixed_value("1");
     bindings.field_bindings.push_back(binding);
     REQUIRE(apply_one(std::move(bindings)).ok());
@@ -1857,4 +1858,48 @@ TEST_CASE("Explicit parent plugin updates preserve call sites and reject stale o
     request.expected_revision = after.revision;
     REQUIRE(engine.create_node_from_template(request).is_error());
     CHECK(engine.export_blueprint_document_json("reference").value() == after.to_json());
+}
+
+TEST_CASE("Engine edit transactions reject typed mismatches and preserve incomplete drafts", "[unit][app][authoring]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    auto graph = minimal_graph();
+    REQUIRE(graph.add_node(minimal_node("node_b")));
+    REQUIRE(engine.create_session("typed-draft", graph).ok());
+    app::GraphPatch patch;
+    app::GraphPatchOperation edge;
+    edge.kind = app::GraphPatchKind::kAddEdge;
+    edge.edge.id = "typed-edge";
+    edge.edge.from_node_id = "node_a";
+    edge.edge.from_pin_id = "output";
+    edge.edge.to_node_id = "node_b";
+    edge.edge.to_pin_id = "input";
+    patch.operations = {edge};
+    REQUIRE(engine.apply_graph_patch("typed-draft", patch).ok());
+    const auto before = engine.export_blueprint_document_json("typed-draft").value();
+    app::GraphPatchOperation incompatible;
+    incompatible.kind = app::GraphPatchKind::kUpdateNode;
+    incompatible.node = minimal_node("node_b");
+    incompatible.node.inputs.front().schema_id = "BuiltinSinkSummary";
+    incompatible.node.inputs.front().type_id = "builtin.sink_summary";
+    patch.operations = {incompatible};
+    const auto rejected = engine.apply_graph_patch("typed-draft", patch);
+    REQUIRE_FALSE(rejected.ok());
+    REQUIRE_FALSE(rejected.field_path().empty());
+    REQUIRE_FALSE(rejected.suggestion().empty());
+    REQUIRE(engine.export_blueprint_document_json("typed-draft").value() == before);
+    // Missing runtime plugin/inputs remain a draft; edit validation does not execute or fill values.
+    REQUIRE_FALSE(engine.validate_graph("typed-draft").ok());
+}
+
+TEST_CASE("socket kind parsers reject unknown execution intent", "[app][validation]") {
+    REQUIRE(app::socket_value_kind_from_string("auto").value() == app::SocketValueKind::kAuto);
+    REQUIRE(app::socket_value_kind_from_string("file_path").value() == app::SocketValueKind::kFilePath);
+    REQUIRE(app::socket_sink_kind_from_string("plot_preview").value() == app::SocketSinkKind::kPlotPreview);
+    for (const auto* invalid : {"", "inspect", "SAVE_JSON"}) {
+        const auto result = app::socket_sink_kind_from_string(invalid);
+        REQUIRE(result.is_error());
+        REQUIRE(result.status().field_path() == "sink_kind");
+    }
+    REQUIRE(app::socket_value_kind_from_string("numeric").is_error());
 }

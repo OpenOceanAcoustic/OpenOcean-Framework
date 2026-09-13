@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -178,7 +178,7 @@ class SocketControlRequest(BaseModel):
     target_node_id: str = Field(description="Target plugin node id.")
     target_pin_id: str = Field(description="Target input pin id.")
     target_field: str = Field(description="Target field path, e.g. sample_count.")
-    control_kind: str | None = Field(default=None, description="Optional control kind; backend infers when omitted.")
+    control_kind: Literal["auto", "number", "string", "bool", "enum", "json", "array", "file_path", "filepath"] | None = Field(default=None, description="Optional control kind; backend infers when omitted.")
     value: Any | None = Field(default=None, description="Optional initial value for the created control node.")
 
 
@@ -198,7 +198,7 @@ class SocketSinkRequest(BaseModel):
     source_node_id: str = Field(description="Source plugin node id.")
     source_pin_id: str = Field(description="Source output pin id.")
     source_field: str = Field(description="Source field path, e.g. artifacts.")
-    sink_kind: str = Field(description="save_json, save_artifact, or plot_preview.")
+    sink_kind: Literal["save_json", "save_artifact", "plot_preview"] = Field(description="Declared output sink kind.")
     path: str | None = Field(
         default=None,
         description="Optional output path. Domain output plugins define and validate their own path contract.",

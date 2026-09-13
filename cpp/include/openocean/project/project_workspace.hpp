@@ -6,6 +6,7 @@
 #include "openocean/project/project_store.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -101,6 +102,10 @@ public:
 
     [[nodiscard]] static Result<ProjectWorkspace> open(ProjectStore store);
 
+    // Application injects the same semantic edit validator used by the compiler.
+    // It runs before any journal write, including undo/redo/recovery commits.
+    using AssetValidator = std::function<Status(const BlueprintAsset&)>;
+    void set_asset_validator(AssetValidator validator);
     [[nodiscard]] Result<TransactionResult> apply(BlueprintTransaction transaction);
     [[nodiscard]] Result<TransactionResult> undo(std::string author);
     [[nodiscard]] Result<TransactionResult> redo(std::string author);

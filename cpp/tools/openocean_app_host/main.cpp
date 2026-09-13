@@ -1804,8 +1804,10 @@ parse_blueprint_transaction(const Json& command) {
         request.target_node_id = command.value("target_node_id", std::string{});
         request.target_pin_id = command.value("target_pin_id", std::string{});
         request.target_field = command.value("target_field", std::string{});
-        request.control_kind = openocean::app::socket_value_kind_from_string(
+        const auto control_kind = openocean::app::socket_value_kind_from_string(
             command.value("control_kind", std::string{"auto"}));
+        if (!control_kind.ok()) return command_failure(name, control_kind.status());
+        request.control_kind = control_kind.value();
         if (command.contains("value")) request.value_json = json_text_value(command, "value");
         auto mutation = engine.create_value_control_for_socket(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
@@ -1820,8 +1822,13 @@ parse_blueprint_transaction(const Json& command) {
         request.source_node_id = command.value("source_node_id", std::string{});
         request.source_pin_id = command.value("source_pin_id", std::string{});
         request.source_field = command.value("source_field", std::string{});
-        request.sink_kind = openocean::app::socket_sink_kind_from_string(
+        const auto sink_kind = openocean::app::socket_sink_kind_from_string(
             command.value("sink_kind", std::string{"save_json"}));
+        if (!sink_kind.ok()) return command_failure(name, sink_kind.status());
+        request.sink_kind = sink_kind.value();
+        if (command.contains("path") && !command.at("path").is_string())
+            return command_failure(name, host_status(openocean::ErrorCode::kTypeMismatch,
+                "sink path must be a string", "path", "Provide a relative output path."));
         if (command.contains("path") && command.at("path").is_string()) {
             request.path = command.at("path").get<std::string>();
         }

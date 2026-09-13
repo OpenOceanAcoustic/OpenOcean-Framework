@@ -1,6 +1,6 @@
 {
   "format": "openocean.studio.openapi_lock.v2",
   "rest_contract": "openocean.service.rest.v1",
-  "openapi_sha256": "2be2873d52261eee163319e9eaa509d43bbb488a678ef5c47dbdada83ee6119d",
+  "openapi_sha256": "65ccc3b9707f946de346a3fbefc2ce9994738e7394c6f1fe0080914aefb93093",
   "service_schema": "service/contracts/openapi.json"
 }

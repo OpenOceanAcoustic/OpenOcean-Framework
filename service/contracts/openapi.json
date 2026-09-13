@@ -3236,6 +3236,17 @@
           "control_kind": {
             "anyOf": [
               {
+                "enum": [
+                  "auto",
+                  "number",
+                  "string",
+                  "bool",
+                  "enum",
+                  "json",
+                  "array",
+                  "file_path",
+                  "filepath"
+                ],
                 "type": "string"
               },
               {
@@ -3301,7 +3312,12 @@
             "title": "Path"
           },
           "sink_kind": {
-            "description": "save_json, save_artifact, or plot_preview.",
+            "description": "Declared output sink kind.",
+            "enum": [
+              "save_json",
+              "save_artifact",
+              "plot_preview"
+            ],
             "title": "Sink Kind",
             "type": "string"
           },

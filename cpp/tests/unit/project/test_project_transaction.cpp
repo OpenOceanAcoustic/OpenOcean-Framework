@@ -135,3 +135,30 @@ TEST_CASE("ProjectWorkspace rejects stale and partially invalid transactions ato
                 id("22222222-2222-4222-8222-222222222222"))
                 .value().document.node_payloads.empty());
 }
+
+TEST_CASE("Project semantic validation rejects edits and undo before writing the journal", "[unit][project][transaction]") {
+    TempRoot temp;
+    auto store = create_store(temp.path);
+    REQUIRE(store.write_asset(asset_fixture(), "Assets/Blueprints/main.oobp.json").ok());
+    auto workspace = ProjectWorkspace::open(std::move(store)).value();
+    bool reject_empty = false;
+    workspace.set_asset_validator([&](const BlueprintAsset& asset) {
+        if ((reject_empty && asset.document.node_payloads.empty()) ||
+            (!asset.document.node_payloads.empty() && asset.document.node_payloads.at("value").at("value") == 13))
+            return Status::Error(ErrorCode::kSchemaViolation, "domain validator rejected candidate");
+        return Status::Ok();
+    });
+    REQUIRE_FALSE(workspace.apply(payload_transaction(0, 13)).ok());
+    REQUIRE(workspace.sequence() == 0);
+    REQUIRE(workspace.history().empty());
+    REQUIRE(workspace.load_working_asset(asset_fixture().asset_id).value().document.node_payloads.empty());
+    REQUIRE(workspace.apply(payload_transaction(0, 9)).ok());
+    reject_empty = true;
+    REQUIRE_FALSE(workspace.undo("tester").ok());
+    REQUIRE(workspace.sequence() == 1);
+    REQUIRE(workspace.history().size() == 1);
+    REQUIRE(workspace.load_working_asset(asset_fixture().asset_id).value().document.node_payloads.at("value").at("value") == 9);
+    reject_empty = false;
+    REQUIRE(workspace.undo("tester").ok());
+    REQUIRE(workspace.redo("tester").ok());
+}

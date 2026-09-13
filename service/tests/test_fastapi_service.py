@@ -934,3 +934,15 @@ def test_session_edit_and_validation_are_atomic_without_blocking_other_sessions(
     document = service.get_graph("editing")
     assert len(document["graph_json"]["nodes"]) == 1
     assert document["graph_json"]["nodes"][0]["id"] == edited["created_node_id"]
+
+
+def test_unknown_socket_kinds_cannot_mutate_graph(client: TestClient) -> None:
+    assert client.post("/sessions", json={"session_id": "invalid-kind"}).status_code == 200
+    before = client.get("/sessions/invalid-kind/graph").json()
+    for endpoint, body in (
+        ("socket-sink", {"source_node_id": "missing", "source_pin_id": "output", "sink_kind": "inspect"}),
+        ("socket-control", {"target_node_id": "missing", "target_pin_id": "input", "control_kind": "numeric"}),
+    ):
+        response = client.post(f"/sessions/invalid-kind/graph/{endpoint}", json=body)
+        assert response.status_code == 422, response.text
+    assert client.get("/sessions/invalid-kind/graph").json() == before

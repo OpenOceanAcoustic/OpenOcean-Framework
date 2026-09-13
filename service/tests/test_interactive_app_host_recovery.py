@@ -74,6 +74,9 @@ def test_native_interactive_host_rejects_malformed_fields_and_keeps_same_session
         {"id": "bad-field", "command": "export_graph", "session_id": {}},
         {"id": "ping", "command": "ping"},
         {"id": "list", "command": "list_sessions"},
+        {"id": "bad-sink", "command": "create_sink_for_socket", "session_id": "survivor", "sink_kind": "inspect"},
+        {"id": "bad-control", "command": "create_value_control_for_socket", "session_id": "survivor", "control_kind": "numeric"},
+        {"id": "bad-path", "command": "create_sink_for_socket", "session_id": "survivor", "path": {}},
         {"id": "exit", "command": "shutdown"},
     ]
     completed = subprocess.run(
@@ -92,3 +95,8 @@ def test_native_interactive_host_rejects_malformed_fields_and_keeps_same_session
     assert responses[4]["ok"]
     assert responses[5]["ok"]
     assert "survivor" in json.dumps(responses[5])
+
+    for response, field in zip(responses[6:9], ("sink_kind", "control_kind", "path")):
+        assert not response["ok"]
+        assert response["status"]["field_path"] == field
+    assert responses[9]["ok"]

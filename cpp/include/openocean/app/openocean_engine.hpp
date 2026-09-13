@@ -94,9 +94,9 @@ enum class SocketSinkKind : std::uint8_t {
 [[nodiscard]] std::string_view to_string(SocketDirection direction) noexcept;
 [[nodiscard]] std::string_view to_string(SocketValueKind kind) noexcept;
 [[nodiscard]] std::string_view to_string(SocketSinkKind kind) noexcept;
-[[nodiscard]] SocketValueKind socket_value_kind_from_string(
+[[nodiscard]] Result<SocketValueKind> socket_value_kind_from_string(
     std::string_view text) noexcept;
-[[nodiscard]] SocketSinkKind socket_sink_kind_from_string(
+[[nodiscard]] Result<SocketSinkKind> socket_sink_kind_from_string(
     std::string_view text) noexcept;
 
 struct BlueprintSocketDescriptor {
