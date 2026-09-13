@@ -108,10 +108,13 @@ class Node:
             visited.add(model)
             package = model.__package__
             entry = {"package_id": package["id"], "version": package["version"], "digest": package["digest"]}
-            prior = result.get(entry["package_id"])
-            if prior is not None and prior != entry:
-                raise ContractError(entry["package_id"], "conflicting package identity")
-            result[entry["package_id"]] = entry
+            # Declared package dependencies also matter when no field directly
+            # references a type from that dependency (for example validators).
+            for locked in [entry, *model.__package_closure__]:
+                prior = result.get(locked["package_id"])
+                if prior is not None and prior != locked:
+                    raise ContractError(locked["package_id"], "conflicting package identity")
+                result[locked["package_id"]] = dict(locked)
             for nested in model.__references__.values():
                 visit(nested)
         for port in self.inputs + self.outputs:

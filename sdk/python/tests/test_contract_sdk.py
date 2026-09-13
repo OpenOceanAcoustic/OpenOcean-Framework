@@ -51,6 +51,16 @@ class ContractSdkTests(unittest.TestCase):
         value = Reading.from_dict({"value": 1})
         self.assertEqual(Reading.from_json(value.to_json()), value)
 
+    def test_declared_non_field_dependency_is_locked(self):
+        @dataclasses.dataclass(kw_only=True)
+        class ValidatedReading(Reading):
+            __contract__: ClassVar[dict] = Reading.__contract__
+            __package_closure__: ClassVar[list] = [{
+                "package_id": "validators", "version": "1.0.0", "digest": "sha256:" + "1" * 64,
+            }]
+        lock = Node("source").output(ValidatedReading, "value").dependency_lock()
+        self.assertEqual([item["package_id"] for item in lock], ["example", "validators"])
+
     def test_new_package_does_not_change_existing_generated_types(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

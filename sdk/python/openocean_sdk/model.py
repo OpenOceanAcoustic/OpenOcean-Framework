@@ -70,6 +70,7 @@ class Artifact:
 class ContractModel:
     __contract__: ClassVar[dict[str, Any]]
     __package__: ClassVar[dict[str, Any]]
+    __package_closure__: ClassVar[list[dict[str, str]]] = []
     __references__: ClassVar[dict[str, type[ContractModel]]] = {}
 
     @classmethod
