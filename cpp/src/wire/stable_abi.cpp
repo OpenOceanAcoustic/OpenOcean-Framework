@@ -189,9 +189,9 @@ Status BinaryWriter::f64(double value) {
                           "Do not encode NaN or Infinity in stable payloads.");
     }
     static_assert(sizeof(double) == sizeof(std::uint64_t));
-    std::uint64_t raw = 0;
-    std::memcpy(&raw, &value, sizeof(raw));
-    u64(raw);
+    std::uint64_t encoded = 0;
+    std::memcpy(&encoded, &value, sizeof(encoded));
+    u64(encoded);
     return Status::Ok();
 }
 
@@ -864,8 +864,8 @@ std::string base64_encode(const std::vector<std::uint8_t>& bytes) {
     out.reserve(((bytes.size() + 2U) / 3U) * 4U);
     for (std::size_t i = 0; i < bytes.size(); i += 3U) {
         const std::uint32_t b0 = bytes[i];
-        const std::uint32_t b1 = (i + 1U < bytes.size()) ? bytes[i + 1U] : 0U;
-        const std::uint32_t b2 = (i + 2U < bytes.size()) ? bytes[i + 2U] : 0U;
+        const std::uint32_t b1 = (i + 1U < bytes.size()) ? bytes.at(i + 1U) : 0U;
+        const std::uint32_t b2 = (i + 2U < bytes.size()) ? bytes.at(i + 2U) : 0U;
         const std::uint32_t triple = (b0 << 16U) | (b1 << 8U) | b2;
         out.push_back(kTable[(triple >> 18U) & 0x3fU]);
         out.push_back(kTable[(triple >> 12U) & 0x3fU]);

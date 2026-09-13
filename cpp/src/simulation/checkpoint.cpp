@@ -40,8 +40,8 @@ std::string base64_encode(const std::vector<std::uint8_t>& bytes) {
     out.reserve(((bytes.size() + 2) / 3) * 4);
     for (std::size_t i = 0; i < bytes.size(); i += 3) {
         const std::uint32_t a = bytes[i];
-        const std::uint32_t b = i + 1 < bytes.size() ? bytes[i + 1] : 0;
-        const std::uint32_t c = i + 2 < bytes.size() ? bytes[i + 2] : 0;
+        const std::uint32_t b = i + 1 < bytes.size() ? bytes.at(i + 1) : 0;
+        const std::uint32_t c = i + 2 < bytes.size() ? bytes.at(i + 2) : 0;
         const auto packed = (a << 16U) | (b << 8U) | c;
         out.push_back(alphabet[(packed >> 18U) & 63U]);
         out.push_back(alphabet[(packed >> 12U) & 63U]);
@@ -107,7 +107,7 @@ Json semantic_json(const SimulationCheckpoint& value) {
         return a.node_id < b.node_id;
     });
     Json pending = Json::array();
-    for (const auto& event : events) pending.push_back(event_json(event));
+    std::transform(events.begin(), events.end(), std::back_inserter(pending), event_json);
     Json node_states = Json::array();
     for (const auto& state : states) {
         Json item{{"node_id", state.node_id}, {"schema_id", state.schema_id},
@@ -121,13 +121,12 @@ Json semantic_json(const SimulationCheckpoint& value) {
         return a.address < b.address;
     });
     Json language_states = Json::array();
-    for (const auto& state : language) {
-        language_states.push_back({{"address", state.address},
-                                   {"schema_id", state.schema_id},
-                                   {"type_id", state.type_id},
-                                   {"digest", state.digest},
-                                   {"inline_bytes", base64_encode(state.inline_bytes)}});
-    }
+    std::transform(language.begin(), language.end(), std::back_inserter(language_states),
+                   [](const auto& state) {
+        return Json{{"address", state.address}, {"schema_id", state.schema_id},
+                    {"type_id", state.type_id}, {"digest", state.digest},
+                    {"inline_bytes", base64_encode(state.inline_bytes)}};
+    });
     return {{"contract", kSimulationCheckpointContract}, {"version", kSimulationCheckpointVersion},
             {"run_id", value.run_id}, {"graph_id", value.graph_id}, {"plan_id", value.plan_id},
             {"blueprint_digest", value.blueprint_digest},
@@ -184,16 +183,17 @@ Status SimulationCheckpoint::validate() const {
         return error(ErrorCode::kInvalidArgument,
                      "external event log path and digest must be paired");
     std::set<std::uint64_t> sequences;
-    for (const auto& event : pending_events) {
-        if (bad_text(event.event_id) || bad_text(event.target_node_id) || bad_text(event.target_pin_id) ||
+    if (std::any_of(pending_events.begin(), pending_events.end(), [&](const auto& event) {
+        return bad_text(event.event_id) || bad_text(event.target_node_id) || bad_text(event.target_pin_id) ||
             event.sequence == 0 || event.sequence >= next_sequence ||
             event.time.nanoseconds() < current_time_ns ||
             !sequences.insert(event.sequence).second ||
             (!event.payload.empty() && (bad_text(event.payload_digest) ||
                                         digest_bytes(event.payload) != event.payload_digest)) ||
             (event.payload.empty() && !event.payload_digest.empty() &&
-             digest_bytes(event.payload) != event.payload_digest))
-            return error(ErrorCode::kInvalidArgument, "pending event is invalid or duplicated");
+             digest_bytes(event.payload) != event.payload_digest);
+    })) {
+        return error(ErrorCode::kInvalidArgument, "pending event is invalid or duplicated");
     }
     std::set<std::string> node_ids;
     for (const auto& [id, cursor] : clock_cursors) {
@@ -217,15 +217,15 @@ Status SimulationCheckpoint::validate() const {
         }
     }
     std::set<std::string> language_addresses;
-    for (const auto& state : language_states) {
-        if (bad_text(state.address) || bad_text(state.schema_id) || bad_text(state.type_id) ||
+    if (std::any_of(language_states.begin(), language_states.end(), [&](const auto& state) {
+        return bad_text(state.address) || bad_text(state.schema_id) || bad_text(state.type_id) ||
             bad_text(state.digest) || state.inline_bytes.empty() ||
             state.inline_bytes.size() > std::size_t{1024U} * 1024U ||
             digest_bytes(state.inline_bytes) != state.digest ||
-            !language_addresses.insert(state.address).second) {
-            return error(ErrorCode::kInvalidArgument,
-                         "language state identity or digest is invalid");
-        }
+            !language_addresses.insert(state.address).second;
+    })) {
+        return error(ErrorCode::kInvalidArgument,
+                     "language state identity or digest is invalid");
     }
     return Status::Ok();
 }

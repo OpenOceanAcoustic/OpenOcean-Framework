@@ -83,7 +83,7 @@ bool Tensor::operator==(const Tensor& rhs) const noexcept {
     if(shape_!=rhs.shape_||dtype_!=rhs.dtype_||unit_!=rhs.unit_||coord_frame_!=rhs.coord_frame_) return false;
     if(size_!=rhs.size_) return false;
     if (size_ == 0) return true;
-    if (!data_ || !rhs.data_) return data_.get() == rhs.data_.get();
+    if (!data_ || !rhs.data_) return !data_ && !rhs.data_;
     return std::memcmp(data_.get(), rhs.data_.get(), size_ * sizeof(double)) == 0;
 }
 
@@ -99,20 +99,20 @@ Tensor Tensor::from_json(std::string_view json) {
     auto get_str=[&](const char* key,std::string& out){
         auto p=json.find(key);if(p!=std::string_view::npos){auto s=p+strlen(key);auto e=json.find('"',s);if(e!=std::string_view::npos)out=std::string(json.substr(s,e-s));}};
 
-    // shape
-    std::vector<std::size_t> shape; auto sp=json.find("\"shape\":["); if(sp==std::string_view::npos) return {};
+    // dimensions
+    std::vector<std::size_t> dimensions; auto sp=json.find("\"shape\":["); if(sp==std::string_view::npos) return {};
     auto se=json.find(']',sp); if(se==std::string_view::npos) return {};
-    std::size_t n=0; for(auto i=sp+9;i<se;++i){if(json[i]>='0'&&json[i]<='9')n=n*10+static_cast<std::size_t>(json[i]-'0');else if(json[i]==','){if(n){shape.push_back(n);n=0;}}} if(n)shape.push_back(n);
+    std::size_t n=0; for(auto i=sp+9;i<se;++i){if(json[i]>='0'&&json[i]<='9')n=n*10+static_cast<std::size_t>(json[i]-'0');else if(json[i]==','){if(n){dimensions.push_back(n);n=0;}}} if(n)dimensions.push_back(n);
 
-    // dtype
+    // element_type
     std::string dtype_str; get_str("\"dtype\":\"",dtype_str);
-    TensorDType dtype=(dtype_str=="int64")?TensorDType::kInt64:TensorDType::kFloat64;
+    TensorDType element_type=(dtype_str=="int64")?TensorDType::kInt64:TensorDType::kFloat64;
 
     // unit + coord_frame
     std::string unit_str, coord_str;
     get_str("\"unit\":\"",unit_str); get_str("\"coord_frame\":\"",coord_str);
 
-    return Tensor(std::move(shape),dtype,Unit::from_string(unit_str),std::move(coord_str));
+    return Tensor(std::move(dimensions),element_type,Unit::from_string(unit_str),std::move(coord_str));
 }
 
 }} // namespace
