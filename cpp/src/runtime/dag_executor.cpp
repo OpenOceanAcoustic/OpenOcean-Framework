@@ -1,3 +1,4 @@
+#include "openocean/identity/execution_identity.hpp"
 /// @file dag_executor.cpp
 /// @brief DAGExecutor — 完整 DAG 调度 + 缓存 + 事件链 + 失败传播。
 ///
@@ -1774,9 +1775,12 @@ std::string node_executor_key(const compiler::PlanNode& node) {
            node.manifest_node_id;
 }
 
-bool NodeExecutorRegistry::register_executor(std::string manifest_node_id, NodeExecutor executor) {
+bool NodeExecutorRegistry::register_executor(std::string manifest_node_id, NodeExecutor executor,
+                                             concurrency::TaskKind kind) {
     if (manifest_node_id.empty() || !executor) return false;
-    auto inserted = executors_.emplace(std::move(manifest_node_id), std::move(executor));
+    if (kind != concurrency::TaskKind::kCpuBound && kind != concurrency::TaskKind::kIoBound) return false;
+    auto inserted = executors_.emplace(manifest_node_id, std::move(executor));
+    if (inserted.second) task_kinds_.emplace(std::move(manifest_node_id), kind);
     return inserted.second;
 }
 
@@ -1797,7 +1801,14 @@ const NodeExecutor* NodeExecutorRegistry::find_executor(
     return find_executor(node.manifest_node_id);
 }
 
+concurrency::TaskKind NodeExecutorRegistry::task_kind(const compiler::PlanNode& node) const noexcept {
+    auto found = task_kinds_.find(node_executor_key(node));
+    if (found == task_kinds_.end()) found = task_kinds_.find(node.manifest_node_id);
+    return found == task_kinds_.end() ? concurrency::TaskKind::kCpuBound : found->second;
+}
+
 void NodeExecutorRegistry::clear() noexcept {
+    task_kinds_.clear();
     executors_.clear();
 }
 
@@ -2469,7 +2480,13 @@ ExecutionResult DAGExecutor::execute(
         auto* cache_store_for_write = runtime_cache_store;
         const auto* adapter_registry_for_node = contract_adapter_executor_registry_;
         auto* language_runtime_for_node = blueprint_language_runtime_;
-        const bool submitted = pool->submit_detached(concurrency::TaskPriority::kNormal,
+        const auto kind = language_call_node ? concurrency::TaskKind::kIoBound :
+            (node_executor_registry_ ? node_executor_registry_->task_kind(*node) :
+                                       concurrency::TaskKind::kCpuBound);
+        const auto submit = kind == concurrency::TaskKind::kIoBound
+            ? &concurrency::ThreadPool::submit_io_detached
+            : &concurrency::ThreadPool::submit_detached;
+        const bool submitted = (pool->*submit)(concurrency::TaskPriority::kNormal,
             [&, id, node, node_executor, cache_key_for_write,
              cache_store_for_write,
              adapter_registry_for_node, language_call_node, language_runtime_for_node]() {

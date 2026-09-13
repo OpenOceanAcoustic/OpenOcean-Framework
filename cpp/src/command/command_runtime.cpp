@@ -1438,7 +1438,7 @@ Status install_command_node_executor(runtime::NodeExecutorRegistry& registry,
     };
 
     for (const auto& manifest_id : command_manifest_ids(*executor_options)) {
-        if (!registry.register_executor(manifest_id, executor)) {
+        if (!registry.register_executor(manifest_id, executor, concurrency::TaskKind::kIoBound)) {
             return command_error(ErrorCode::kInvalidArgument,
                                  "command executor manifest_node_id is already registered",
                                  "manifest_node_id",

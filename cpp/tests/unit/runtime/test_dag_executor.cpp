@@ -1,3 +1,4 @@
+#include "openocean/concurrency/thread_pool.hpp"
 /// @file test_dag_executor.cpp
 /// @brief DAGExecutor 的完整测试。
 
@@ -687,4 +688,41 @@ TEST_CASE("DAGExecutor: resume checkpoint skips completed simple nodes",
     REQUIRE(result.succeeded == 1);
     REQUIRE(result.skipped_by_resume == 1);
     REQUIRE(result.all_succeeded);
+}
+
+TEST_CASE("DAGExecutor keeps blocking plugin work off the computation worker", "[runtime][concurrency]") {
+    auto plan = one_node_plan("waiting", false);
+    auto compute = plan.nodes.front();
+    compute.node_id = "compute";
+    compute.manifest_node_id = "Compute";
+    plan.nodes.push_back(compute);
+    plan.topological_order.push_back(compute.node_id);
+    concurrency::ThreadPoolOptions options;
+    options.num_workers = 1;
+    options.num_io_workers = 1;
+    concurrency::ThreadPool pool(options);
+    RunContext context("io-isolation", "io-isolation");
+    context.set_thread_pool(&pool);
+    NodeExecutorRegistry registry;
+    std::atomic<bool> computed{false};
+    std::atomic<bool> advanced{false};
+    std::atomic<bool> waiting{false};
+    REQUIRE(registry.register_executor("MockNode", [&](const auto&, auto&) {
+        waiting.store(true);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!computed.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        advanced.store(computed.load());
+    }, concurrency::TaskKind::kIoBound));
+    REQUIRE(registry.register_executor("Compute", [&](const auto&, auto&) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!waiting.load() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::yield();
+        computed.store(waiting.load());
+    }));
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    const auto result = executor.execute(plan, context);
+    REQUIRE(result.all_succeeded);
+    REQUIRE(advanced.load());
 }

@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -41,6 +42,10 @@ enum class SessionLifecycle : std::uint8_t {
 
 [[nodiscard]] std::string_view to_string(SessionLifecycle lifecycle) noexcept;
 
+inline constexpr std::size_t kMaxActiveRuns = 4;
+inline constexpr std::size_t kMaxManagedWorkers = 8;
+inline constexpr std::size_t kMaxSharedArtifactBytes = 512U * 1024U * 1024U;
+
 struct EngineConfig {
     std::filesystem::path workspace_root;
     std::filesystem::path plugin_store_root;
@@ -50,10 +55,10 @@ struct EngineConfig {
     std::filesystem::path trace_root;
     std::filesystem::path process_pool_root;
     std::filesystem::path export_root;
-    std::size_t shared_artifact_budget_bytes = 512U * 1024U * 1024U;
-    std::size_t max_concurrent_runs = 1;
+    std::size_t shared_artifact_budget_bytes = kMaxSharedArtifactBytes;
+    std::size_t max_concurrent_runs = kMaxActiveRuns;
     std::size_t event_ring_capacity = 4096;
-    std::size_t process_max_workers = 8;
+    std::size_t process_max_workers = kMaxManagedWorkers;
     std::size_t thread_pool_workers = 0;
     std::size_t thread_pool_io_workers = 0;
     std::chrono::milliseconds project_autosave_interval{30000};
@@ -346,6 +351,7 @@ struct CompositePackageInspection {
     std::string root_execution_digest;
     std::uint32_t max_call_depth = 64;
     std::vector<plugin::CompositeAssetSpec> assets;
+    std::map<std::string, std::string> asset_documents;  // Immutable BlueprintAsset JSON by id.
     std::vector<plugin::CompositePublicPortBinding> public_bindings;
     std::vector<plugin::PluginDependencySpec> dependencies;
 };

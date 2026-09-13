@@ -1339,12 +1339,15 @@ struct OpenOceanEngine::Impl {
     };
 
     struct RunResourceBundle {
-        explicit RunResourceBundle(const EngineConfig& config)
-            : thread_pool(thread_pool_options(config))
-            , process_pool(process_pool_policy(config.process_max_workers))
-            , shared_artifacts(shared_artifact_budget(config), 1) {}
+        explicit RunResourceBundle(const EngineConfig& config,
+                                   concurrency::ThreadPool& engine_threads,
+                                   std::shared_ptr<artifact::SharedArtifactBudgetLedger> artifact_budget,
+                                   std::shared_ptr<process::ProcessWorkerBudget> worker_budget)
+            : thread_pool(engine_threads)
+            , process_pool(process_pool_policy(config.process_max_workers), std::move(worker_budget))
+            , shared_artifacts(shared_artifact_budget(config), 1, std::move(artifact_budget)) {}
 
-        concurrency::ThreadPool thread_pool;
+        concurrency::ThreadPool& thread_pool;
         process::ProcessPoolManager process_pool;
         artifact::SharedArtifactStore shared_artifacts;
         resource::ResourceManager temp_resources;
@@ -1367,8 +1370,22 @@ struct OpenOceanEngine::Impl {
         std::shared_ptr<debug::DebugController> debug_controller;
     };
 
+    static EngineConfig bounded_config(EngineConfig value) {
+        value.max_concurrent_runs = value.max_concurrent_runs == 0 ? kMaxActiveRuns :
+            std::min(value.max_concurrent_runs, kMaxActiveRuns);
+        value.process_max_workers = value.process_max_workers == 0 ? kMaxManagedWorkers :
+            std::min(value.process_max_workers, kMaxManagedWorkers);
+        value.shared_artifact_budget_bytes = value.shared_artifact_budget_bytes == 0 ?
+            kMaxSharedArtifactBytes : std::min(value.shared_artifact_budget_bytes, kMaxSharedArtifactBytes);
+        return value;
+    }
+
     explicit Impl(EngineConfig value)
-        : config(std::move(value)) {
+        : config(bounded_config(std::move(value)))
+        , engine_threads(thread_pool_options(config))
+        , artifact_budget(std::make_shared<artifact::SharedArtifactBudgetLedger>(
+              config.shared_artifact_budget_bytes))
+        , worker_budget(std::make_shared<process::ProcessWorkerBudget>(config.process_max_workers)) {
         if (config.cache_root.empty()) config.cache_root = config.workspace_root / "cache";
         if (config.snapshot_root.empty()) config.snapshot_root = config.workspace_root / "snapshots";
         if (config.report_root.empty()) config.report_root = config.workspace_root / "reports";
@@ -1377,7 +1394,7 @@ struct OpenOceanEngine::Impl {
             config.process_pool_root = config.workspace_root / "process_pool";
         }
         if (config.export_root.empty()) config.export_root = config.workspace_root / "exports";
-        if (config.max_concurrent_runs == 0U) config.max_concurrent_runs = 1;
+        if (config.max_concurrent_runs == 0U) config.max_concurrent_runs = 4;
         if (config.event_ring_capacity == 0U) config.event_ring_capacity = 1;
     }
 
@@ -1424,6 +1441,9 @@ struct OpenOceanEngine::Impl {
     }
 
     EngineConfig config;
+    concurrency::ThreadPool engine_threads;
+    std::shared_ptr<artifact::SharedArtifactBudgetLedger> artifact_budget;
+    std::shared_ptr<process::ProcessWorkerBudget> worker_budget;
     mutable std::mutex mutex;
     std::unordered_map<std::string, SessionState> sessions;
     std::unordered_map<std::string, std::shared_ptr<ProjectHandle>> projects;
@@ -1435,13 +1455,14 @@ struct OpenOceanEngine::Impl {
     [[nodiscard]] resource::ResourceObservation observe_resources_locked() const {
         resource::ResourceObservation observation;
         observation.active_runs = active_runs;
+        const auto thread_stats = engine_threads.stats();
+        observation.queued_thread_tasks = thread_stats.global_queue_size +
+                                          thread_stats.total_local_queue_size;
+        observation.active_thread_tasks = thread_stats.active_cpu_workers +
+                                          thread_stats.active_io_workers;
+
         for (const auto& [_, run] : runs) {
             if (!run->resources) continue;
-            const auto thread_stats = run->resources->thread_pool.stats();
-            observation.queued_thread_tasks += thread_stats.global_queue_size +
-                                               thread_stats.total_local_queue_size;
-            observation.active_thread_tasks += thread_stats.active_cpu_workers +
-                                               thread_stats.active_io_workers;
             const auto process_stats = run->resources->process_pool.stats();
             observation.active_process_workers += process_stats.active_workers;
             observation.idle_process_workers += process_stats.idle_workers;
@@ -1458,6 +1479,11 @@ struct OpenOceanEngine::Impl {
             observation.shared_allocations += stats.active_allocations;
             observation.shared_bytes += stats.total_bytes;
         }
+        observation.shared_bytes = artifact_budget->bytes();
+        const auto total_workers = worker_budget->stats().active_workers;
+        observation.active_process_workers = total_workers >= observation.idle_process_workers
+            ? total_workers - observation.idle_process_workers : 0;
+
         return observation;
     }
 
@@ -1861,7 +1887,8 @@ struct OpenOceanEngine::Impl {
                                          process::ProcessPoolManager& pool,
                                          runtime::NodeExecutorRegistry& executors,
                                          simulation::StatefulExecutorFactoryRegistry&
-                                             stateful_executors) const {
+                                             stateful_executors,
+                                         concurrency::CancellationToken run_cancellation) const {
         nodes::BuiltinRuntimeOptions builtin_options;
         builtin_options.allow_output_overwrite = false;
         builtin_options.max_payload_bytes = 64U * 1024U * 1024U;
@@ -1909,6 +1936,8 @@ struct OpenOceanEngine::Impl {
         runtime_options.require_cache_identity = true;
         command::CommandRuntimeOptions command_options;
         command_options.require_cache_identity = true;
+        command_options.worker_budget = worker_budget;
+        command_options.budget_owner = pool.budget_owner();
         bool has_command_runtime = false;
 
         std::set<std::pair<std::string, std::string>> resolved_plugins;
@@ -1993,7 +2022,7 @@ struct OpenOceanEngine::Impl {
                 stateful_manifests.insert(
                     resolved.value().spec.pool_key.manifest_node_id).second) {
                 auto stateful_status = process::install_protocol_worker_stateful_executor(
-                    stateful_executors, resolved.value().spec, pool, run_id);
+                    stateful_executors, resolved.value().spec, pool, run_id, run_cancellation);
                 if (!stateful_status.ok()) return stateful_status;
             }
             resolved_plugins.emplace(node.plugin_id, node.plugin_version);
@@ -2024,12 +2053,15 @@ struct OpenOceanEngine::Impl {
         artifact::SharedArtifactStore& artifact_store,
         process::ProcessPoolManager& pool,
         runtime::NodeExecutorRegistry& executors,
-        simulation::StatefulExecutorFactoryRegistry& stateful_executors) const {
+        simulation::StatefulExecutorFactoryRegistry& stateful_executors,
+        concurrency::CancellationToken run_cancellation) const {
         process::ProtocolWorkerRuntimeOptions process_options;
         process_options.pool_manager = &pool;
         process_options.require_cache_identity = true;
         command::CommandRuntimeOptions command_options;
         command_options.require_cache_identity = true;
+        command_options.worker_budget = worker_budget;
+        command_options.budget_owner = pool.budget_owner();
         std::set<std::string> stateful_executor_keys;
 
         for (auto& callable : plan.language.callables) {
@@ -2101,7 +2133,7 @@ struct OpenOceanEngine::Impl {
                     }
                     if (stateful_executor_keys.insert(key).second) {
                         auto status = process::install_protocol_worker_stateful_executor(
-                            stateful_executors, resolved.value().spec, pool, run_id);
+                            stateful_executors, resolved.value().spec, pool, run_id, run_cancellation);
                         if (!status.ok()) return status;
                     }
                 }
@@ -2188,7 +2220,7 @@ struct OpenOceanEngine::Impl {
                                                       artifact_store,
                                                       pool,
                                                       executors,
-                                                      stateful_executors);
+                                                      stateful_executors, run->control->cancellation_token());
                 if (!runtime_status.ok()) {
                     result.diagnostics.push_back(diagnostics::Diagnostic::error(
                         "OO-APP-ENGINE-RUNTIME-001",
@@ -2345,7 +2377,7 @@ struct OpenOceanEngine::Impl {
                                 auto composite_runtime = prepare_composite_runtime(
                                     run_id, *request.precompiled_plan,
                                     artifact_store, pool, executors,
-                                    stateful_executors);
+                                    stateful_executors, run->control->cancellation_token());
                                 if (!composite_runtime.ok()) {
                                     result.diagnostics.push_back(
                                         diagnostics::Diagnostic::from_status(
@@ -2391,7 +2423,6 @@ struct OpenOceanEngine::Impl {
         }
         run->resources->process_pool.shutdown();
         run->resources->shared_artifacts.shutdown();
-        run->resources->thread_pool.shutdown(std::chrono::milliseconds{5000});
 
         EngineRunStatus final_status;
         final_status.session_id = session_id;
@@ -2511,7 +2542,7 @@ struct OpenOceanEngine::Impl {
 
         auto run = std::make_shared<RunRecord>();
         try {
-            run->resources = std::make_shared<RunResourceBundle>(config);
+            run->resources = std::make_shared<RunResourceBundle>(config, engine_threads, artifact_budget, worker_budget);
         } catch (const std::exception&) {
             return Result<std::shared_ptr<RunRecord>>::Error(app_status(
                 ErrorCode::kResourceExhausted,
@@ -4654,7 +4685,7 @@ Result<plugin::ResolvedPluginRuntime> OpenOceanEngine::resolve_plugin_runtime(
     budget.max_total_bytes = impl_->config.shared_artifact_budget_bytes;
     budget.max_run_bytes = impl_->config.shared_artifact_budget_bytes;
     budget.max_node_bytes = impl_->config.shared_artifact_budget_bytes;
-    auto store = std::make_shared<artifact::SharedArtifactStore>(budget, 1);
+    auto store = std::make_shared<artifact::SharedArtifactStore>(budget, 1, impl_->artifact_budget);
 
     plugin::RuntimeResolveOptions options;
     options.plugin_store_root = impl_->config.plugin_store_root;

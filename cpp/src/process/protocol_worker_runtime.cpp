@@ -894,7 +894,7 @@ Status install_protocol_worker_node_executor(
     };
 
     for (const auto& manifest_id : manifest_ids(*executor_options)) {
-        if (!registry.register_executor(manifest_id, executor)) {
+        if (!registry.register_executor(manifest_id, executor, concurrency::TaskKind::kIoBound)) {
             return protocol_error(ErrorCode::kInvalidArgument,
                                   "protocol worker manifest_node_id is already registered",
                                   "manifest_node_id",

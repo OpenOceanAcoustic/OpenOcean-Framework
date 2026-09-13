@@ -241,7 +241,7 @@ void print_usage(std::ostream& out) {
     config.report_root = normalized_workspace / "reports";
     config.process_pool_root = normalized_workspace / "process_pool";
     config.export_root = normalized_workspace / "exports";
-    config.max_concurrent_runs = 1;
+    config.max_concurrent_runs = 4;
     config.event_ring_capacity = 4096;
     return config;
 }
@@ -976,6 +976,10 @@ int probe(const ProbeOptions& options) {
 
 [[nodiscard]] Json composite_inspection_json(
     const openocean::app::CompositePackageInspection& inspection) {
+    Json documents = Json::object();
+    for (const auto& [id, document] : inspection.asset_documents) {
+        documents[id] = Json::parse(document);
+    }
     Json assets = Json::array();
     for (const auto& asset : inspection.assets) assets.push_back(composite_asset_json(asset));
     Json bindings = Json::array();
@@ -994,6 +998,7 @@ int probe(const ProbeOptions& options) {
                 {"root_execution_digest", inspection.root_execution_digest},
                 {"max_call_depth", inspection.max_call_depth},
                 {"assets", std::move(assets)},
+                {"asset_documents", std::move(documents)},
                 {"public_bindings", std::move(bindings)},
                 {"dependencies", std::move(dependencies)}};
 }

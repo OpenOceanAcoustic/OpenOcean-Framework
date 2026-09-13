@@ -445,6 +445,11 @@ TEST_CASE("OpenOceanEngine derives inspects and rebuilds immutable composite pac
     INFO((inspection.is_error() ? inspection.status().message() : std::string{}));
     REQUIRE(inspection.ok());
     REQUIRE(inspection.value().assets.size() == 1);
+    REQUIRE(inspection.value().asset_documents.size() == 1);
+    const auto inspected_asset = nlohmann::json::parse(
+        inspection.value().asset_documents.at(inspection.value().root_asset_id));
+    REQUIRE(inspected_asset.at("asset_id") == inspection.value().root_asset_id);
+    REQUIRE(inspected_asset.contains("document"));
     REQUIRE(inspection.value().public_bindings.size() == 2);
     auto dependencies = engine.resolve_package_dependency_graph(
         inspection.value().plugin_id, inspection.value().plugin_version);
@@ -1702,4 +1707,85 @@ TEST_CASE("OpenOceanEngine runs an installed declarative generic CLI package",
             result.value().execution.failed, result.value().execution.cancelled);
     REQUIRE(result.value().ok());
     REQUIRE(std::filesystem::is_regular_file(run.snapshot_path));
+}
+
+TEST_CASE("Engine admits four overlapping runs and isolates cancellation and draining",
+          "[unit][app][concurrency][defensive]") {
+    using namespace std::chrono_literals;
+    TempRoot temp;
+    auto config = engine_config(temp);
+    config.max_concurrent_runs = 4;
+    config.thread_pool_workers = 4;
+    app::OpenOceanEngine engine(config);
+    for (int index = 0; index != 5; ++index) {
+        const auto id = std::to_string(index);
+        REQUIRE(engine.create_session("session-" + id, builtin_control_sink_graph()).ok());
+        app::GraphPatch patch;
+        app::GraphPatchOperation value;
+        value.kind = app::GraphPatchKind::kSetNodePayloadJson;
+        value.node_id = "freq_control";
+        value.payload_json = R"({"value":75.5})";
+        patch.operations.push_back(value);
+        value.node_id = "save_json";
+        value.payload_json = "{\"path\":\"value-" + id + ".json\"}";
+        patch.operations.push_back(value);
+        REQUIRE(engine.apply_graph_patch("session-" + id, patch).ok());
+        if (index == 4) break;
+        debug::DebugSessionConfig debugging;
+        debugging.debug_session_id = "debug-" + id;
+        debug::DebugBreakpoint breakpoint;
+        breakpoint.breakpoint_id = "hold";
+        breakpoint.kind = debug::DebugBreakpointKind::kBeforeNode;
+        breakpoint.node_id = "freq_control";
+        debugging.breakpoints = {breakpoint};
+        app::RunOptions options;
+        options.run_id = "run-" + id;
+        REQUIRE(engine.start_debug_run("session-" + id, debugging, options).ok());
+    }
+    for (int index = 0; index != 4; ++index) {
+        const auto id = std::to_string(index);
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        bool paused = false;
+        while (std::chrono::steady_clock::now() < deadline) {
+            auto state = engine.debug_status("debug-" + id);
+            REQUIRE(state.ok());
+            paused = state.value().state == debug::DebugSessionState::kPaused;
+            if (paused) break;
+            std::this_thread::sleep_for(2ms);
+        }
+        REQUIRE(paused);
+    }
+    app::RunOptions fifth;
+    fifth.run_id = "fifth";
+    auto rejected = engine.start_run("session-4", fifth);
+    REQUIRE(rejected.is_error());
+    CHECK(rejected.status().code() == ErrorCode::kResourceExhausted);
+    REQUIRE(engine.request_cancel("run-0").ok());
+    for (int index = 1; index != 4; ++index) {
+        REQUIRE(engine.debug_status("debug-" + std::to_string(index)).value().state ==
+                debug::DebugSessionState::kPaused);
+        REQUIRE(engine.debug_continue("debug-" + std::to_string(index)).ok());
+    }
+    for (int index = 0; index != 4; ++index) {
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        bool finished = false;
+        app::EngineRunStatus last;
+        while (std::chrono::steady_clock::now() < deadline) {
+            auto status = engine.run_status("run-" + std::to_string(index));
+            REQUIRE(status.ok());
+            last = status.value();
+            finished = last.lifecycle == app::SessionLifecycle::kCompleted ||
+                       last.lifecycle == app::SessionLifecycle::kCancelled ||
+                       last.lifecycle == app::SessionLifecycle::kFailed;
+            if (finished) break;
+            std::this_thread::sleep_for(2ms);
+        }
+        REQUIRE(finished);
+        CHECK(last.lifecycle == (index == 0 ? app::SessionLifecycle::kCancelled :
+                                             app::SessionLifecycle::kCompleted));
+    }
+    // A drained run must not shut down the engine's shared computation pool.
+    auto result = engine.run_blocking("session-4", fifth);
+    REQUIRE(result.ok());
+    REQUIRE(result.value().ok());
 }

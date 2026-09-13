@@ -237,6 +237,11 @@ Result<CompositePackageInspection> CompositePackageService::inspect(
             resolved.value().root_asset.asset_type, spec.content_digest,
             spec.execution_digest});
     }
+    for (const auto& asset : resolved.value().assets) {
+        inspection.asset_documents.emplace(asset.asset_id.value(), asset.to_json());
+    }
+    inspection.asset_documents.try_emplace(resolved.value().root_asset.asset_id.value(),
+                                            resolved.value().root_asset.to_json());
     inspection.public_bindings = spec.public_bindings;
     inspection.dependencies = spec.dependencies;
     return Result<CompositePackageInspection>::Ok(std::move(inspection));
