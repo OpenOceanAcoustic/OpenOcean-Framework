@@ -252,6 +252,7 @@ void copy_activation_inputs(const compiler::ExecutionPlan& plan,
                         input.schema_id, input.type_id);
     }
 
+    std::vector<DataInputBinding> bindings;
     for (const auto& edge : plan.edges) {
         if (edge.kind != blueprint::EdgeKind::kData || edge.to_node_id != node.node_id) {
             continue;
@@ -261,7 +262,10 @@ void copy_activation_inputs(const compiler::ExecutionPlan& plan,
             : edge.connection.upstream_schema_id;
         copy_if_present(parent, address, child, edge.from_node_id, edge.from_pin_id,
                         upstream_schema, edge.from_type_id);
+        bindings.push_back({edge.to_pin_id, edge.from_node_id, edge.from_pin_id,
+            upstream_schema, edge.from_type_id, edge.to_type_id});
     }
+    child.set_data_input_bindings(node.node_id, std::move(bindings));
 }
 
 void merge_child_facts(RunContext& parent, RunContext& child) {

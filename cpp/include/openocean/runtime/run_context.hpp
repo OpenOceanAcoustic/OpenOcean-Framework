@@ -203,6 +203,7 @@ public:
     [[nodiscard]] std::vector<DataInputBinding> data_input_bindings(
         const std::string& node_id) const;
     void clear_data_input_bindings();
+    void erase_data_input_bindings(const std::vector<std::string>& node_ids);
 
     // -- M10 cache hook 占位：M06 可用 fake cache 决策验证事件/统计语义 --
     void mark_cached_node(std::string node_id);

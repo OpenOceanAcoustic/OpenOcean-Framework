@@ -387,6 +387,11 @@ std::vector<DataInputBinding> RunContext::data_input_bindings(const std::string&
     return it->second;
 }
 
+void RunContext::erase_data_input_bindings(const std::vector<std::string>& node_ids) {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    for (const auto& id : node_ids) input_bindings_.erase(id);
+}
+
 void RunContext::clear_data_input_bindings() {
     std::lock_guard<std::mutex> lock(data_mutex_);
     input_bindings_.clear();

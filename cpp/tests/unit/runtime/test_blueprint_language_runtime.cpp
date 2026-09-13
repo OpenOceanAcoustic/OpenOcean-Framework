@@ -1,6 +1,7 @@
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/execution_context.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
+#include "openocean/nodes/builtin_nodes.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/debug/debug_controller.hpp"
 
@@ -10,6 +11,8 @@
 #include <chrono>
 #include <thread>
 #include <set>
+#include <condition_variable>
+#include <mutex>
 
 namespace {
 using namespace openocean;
@@ -955,4 +958,70 @@ TEST_CASE("owned checkpoint data rejects out of scope keys without touching live
     context.put_data("owned.other","value","bytes.v1","bytes",{3});
     REQUIRE(context.restore_node_checkpoint_data({"owned"},saved).ok());
     CHECK(context.get_data("owned.other","value","bytes.v1","bytes")==runtime::RunContext::DataPayload{3});
+}
+
+
+namespace {
+compiler::CompiledCallable inspect_callable(bool hybrid) {
+    auto callable=identity_callable("inspect");callable.signature.kind=blueprint::CallableKind::kProcedure;
+    compiler::PlanNode inspect;inspect.node_id="inspect";inspect.manifest_node_id="Builtin.Sink.PlotPreview";
+    inspect.inputs={pin("data")};inspect.outputs={pin("summary")};
+    callable.nodes.insert(callable.nodes.begin()+1,inspect);
+    callable.edges={edge("inspect-input","entry","value","inspect","data"),edge("summary","inspect","summary","return","result")};
+    callable.topological_order={"entry","inspect","return"};
+    if(hybrid) {
+        auto exec=[](std::string id){auto value=pin(std::move(id));value.kind=blueprint::PinKind::kExec;value.schema_id.clear();value.type_id.clear();return value;};
+        callable.execution_model=blueprint::GraphExecutionModel::kHybridToken;
+        callable.nodes.front().language.kind=blueprint::LanguageNodeKind::kNone;callable.nodes.front().control.kind=blueprint::ControlNodeKind::kEntry;
+        callable.nodes.front().outputs.push_back(exec("out"));callable.nodes[1].inputs.push_back(exec("in"));callable.nodes[1].outputs.push_back(exec("out"));
+        callable.nodes.back().language.kind=blueprint::LanguageNodeKind::kNone;callable.nodes.back().control.kind=blueprint::ControlNodeKind::kReturn;
+        callable.nodes.back().inputs.push_back(exec("in"));callable.control_flow.entry_node_id="entry";
+        callable.control_flow.successors={
+            {.edge_id="enter",.source_node_id="entry",.source_pin_id="out",.target_node_id="inspect",.target_pin_id="in"},
+            {.edge_id="leave",.source_node_id="inspect",.source_pin_id="out",.target_node_id="return",.target_pin_id="in"}};
+        callable.public_bindings=hybrid_calling_callable("bindings","unused").public_bindings;
+    }
+    for(auto& node:callable.nodes){node.plugin_id="test.language";node.plugin_version="1.0.0";}
+    return callable;
+}
+}
+
+TEST_CASE("nested builtins receive frame-owned data bindings in dataflow and hybrid activation", "[language][runtime][builtin][integration]") {
+    for(const bool hybrid:{false,true}) {
+        compiler::LanguageProgram program;program.callables={calling_callable("parent","inspect"),inspect_callable(hybrid)};
+        runtime::NodeExecutorRegistry executors;REQUIRE(nodes::install_builtin_node_executors(executors).ok());
+        runtime::LanguageStateStore state;runtime::RunContext context("builtin","language");
+        context.set_data_input_bindings("outside",{{"in","external","out","bytes.v1","bytes","bytes"}});
+        runtime::BlueprintLanguageRuntime language(program,executors,nullptr,state);
+        auto result=language.invoke("parent","root",{{"value",{'[','1',',','2',']'}}},context);
+        CAPTURE(hybrid,result.ok()?std::string{}:result.status().message());REQUIRE(result.ok());
+        const auto& payload=result.value().outputs.at("result");const auto summary=nlohmann::json::parse(payload.begin(),payload.end());
+        CHECK(summary.at("kind")=="plot_preview");CHECK(summary.at("item_count")==2);
+        CHECK(context.data_input_bindings("root/child#0::inspect").empty());
+        CHECK(context.data_input_bindings("root#0::child").empty());CHECK(context.data_input_bindings("outside").size()==1);
+    }
+}
+
+TEST_CASE("checkpoint restores builtin bindings and failing frames clean only their own entries", "[language][runtime][builtin][checkpoint]") {
+    auto callable=inspect_callable(false);
+    compiler::PlanNode pause;pause.node_id="pause";pause.manifest_node_id="test.builtin.pause";
+    callable.nodes.insert(callable.nodes.begin()+1,pause);callable.topological_order={"entry","pause","inspect","return"};
+    compiler::LanguageProgram program;program.callables={calling_callable("parent","inspect"),callable};
+    runtime::NodeExecutorRegistry executors;REQUIRE(nodes::install_builtin_node_executors(executors).ok());
+    REQUIRE(executors.register_executor("test.builtin.pause",[](const auto&,auto& context){context.request_pause("before builtin");}));
+    runtime::LanguageStateStore state;runtime::RunContext source("builtin-source","language");
+    runtime::BlueprintLanguageRuntime first(program,executors,nullptr,state);
+    auto paused=first.invoke("parent","root",{{"value",{'[','1',']'}}},source);REQUIRE(paused.ok());REQUIRE(paused.value().paused);
+    CHECK(source.data_input_bindings("root/child#0::inspect").empty());
+    runtime::RunContext target("builtin-target","language");target.set_data_input_bindings("outside",{{"in","external","out","bytes.v1","bytes","bytes"}});
+    auto resumed_runtime=first.make_invocation_runtime();auto resumed=resumed_runtime->resume(paused.value().checkpoint_json,target);
+    CAPTURE(resumed.ok()?std::string{}:resumed.status().message());REQUIRE(resumed.ok());
+    const auto& payload=resumed.value().outputs.at("result");CHECK(nlohmann::json::parse(payload.begin(),payload.end()).at("item_count")==1);
+    CHECK(target.data_input_bindings("root/child#0::inspect").empty());CHECK(target.data_input_bindings("outside").size()==1);
+    runtime::NodeExecutorRegistry bounded;nodes::BuiltinRuntimeOptions options;options.max_payload_bytes=2;
+    REQUIRE(nodes::install_builtin_node_executors(bounded,options).ok());
+    auto fail_program=program;fail_program.callables.back()=inspect_callable(false);
+    runtime::BlueprintLanguageRuntime failing(fail_program,bounded,nullptr,state);
+    auto failed=failing.invoke("parent","failed",{{"value",{'[','1',']'}}},target);CHECK_FALSE(failed.ok());
+    CHECK(target.data_input_bindings("failed/child#0::inspect").empty());CHECK(target.data_input_bindings("outside").size()==1);
 }

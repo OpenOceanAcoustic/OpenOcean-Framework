@@ -725,7 +725,10 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         std::size_t owned_node_begin = 0;
         std::map<std::string, RunContext::DataPayload> previous_state;
         std::set<std::string> absent_state;
+        RunContext* binding_context = nullptr;
+        std::vector<std::string> bound_node_ids;
         ~Frame() {
+            if (binding_context != nullptr) binding_context->erase_data_input_bindings(bound_node_ids);
             if (active_assets == nullptr) return;
             const auto found = std::find(active_assets->begin(), active_assets->end(), callable->asset_id);
             if (found != active_assets->end()) {
@@ -902,6 +905,19 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                         "checkpoint parent continuation does not name its waiting call"));
                 frame->waiting_call = &*found;
             }
+        }
+        std::map<std::string, std::vector<DataInputBinding>> bindings;
+        for (const auto& edge : frame->local.edges) {
+            if (edge.kind != blueprint::EdgeKind::kData) continue;
+            bindings[edge.to_node_id].push_back({edge.to_pin_id, edge.from_node_id, edge.from_pin_id,
+                edge.connection.resolution != compiler::PlanConnectionResolution::kUnknown && !edge.connection.upstream_schema_id.empty()
+                    ? edge.connection.upstream_schema_id : edge.schema_id,
+                edge.from_type_id, edge.to_type_id});
+        }
+        frame->binding_context = &context;
+        for (const auto& node : frame->local.nodes) {
+            frame->bound_node_ids.push_back(node.node_id);
+            context.set_data_input_bindings(node.node_id, std::move(bindings[node.node_id]));
         }
         frame->debug_frame = std::move(frame_guard);
         active_asset_ids_.push_back(callable->asset_id);
