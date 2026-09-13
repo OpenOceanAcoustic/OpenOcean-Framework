@@ -5,12 +5,18 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <type_traits>
+#include <variant>
 #include <vector>
 
+#include "../../../src/app/engine/preparation.hpp"
+#include "../../../src/app/engine/prepare_run.hpp"
+#include "../../../src/app/engine/run_resources.hpp"
 #include "openocean/api/runner.hpp"
 #include "openocean/concurrency/thread_pool.hpp"
 #include "openocean/contracts/field_binding.hpp"
@@ -1161,4 +1167,103 @@ TEST_CASE("Runner rejects malformed fixed JSON strings before starting an execut
     REQUIRE_FALSE(result.ok());
     REQUIRE(has_code(result.diagnostics, "OO-RUNNER-PAYLOAD-001"));
     REQUIRE(activations == 0);
+}
+
+namespace {
+app::EngineConfig preparation_test_config(const TempRoot& temp) {
+    app::EngineConfig config;
+    config.workspace_root = temp.path / "workspace";
+    config.plugin_store_root = temp.path / "plugins";
+    config.thread_pool_workers = 1;
+    config.thread_pool_io_workers = 1;
+    return config;
+}
+blueprint::BlueprintDocument preparation_test_document() {
+    blueprint::Graph graph;
+    graph.id = "prepared.graph";
+    auto node = graph_node("constant", "Builtin.Value.Number");
+    node.plugin_id = "openocean.builtin";
+    node.plugin_version = "0.7.0";
+    node.abi_version = "m07";
+    node.outputs.push_back(
+        graph_pin("value", blueprint::PinDirection::kOutput, "BuiltinValue", "builtin.value"));
+    graph.nodes.push_back(std::move(node));
+    auto document = blueprint::BlueprintDocument::from_graph(std::move(graph));
+    REQUIRE(document.ok());
+    document.value().node_payloads["constant"] = nlohmann::json{{"value", 7}};
+    REQUIRE(document.value().refresh_content_digest().ok());
+    return std::move(document).value();
+}
+app::engine::RunPreparationInput preparation_test_input(app::engine::RunResources& infrastructure,
+                                                        blueprint::BlueprintDocument document) {
+    app::engine::RunPreparationInput input;
+    input.document = std::move(document);
+    input.resources = std::make_shared<app::engine::RunResourceBundle>(
+        infrastructure.config, infrastructure.engine_threads, infrastructure.artifact_budget,
+        infrastructure.worker_budget);
+    input.control = std::make_shared<runtime::RunControl>();
+    return input;
+}
+}  // namespace
+
+TEST_CASE("Prepared runs own frozen plans and executor lifetimes after preparation returns",
+          "[unit][runner][prepared-run]") {
+    TempRoot temp;
+    app::engine::RunResources infrastructure(preparation_test_config(temp));
+    app::engine::RunPreparation preparation(infrastructure.config, infrastructure.worker_budget);
+    auto document = preparation_test_document();
+    auto input = preparation_test_input(infrastructure, document);
+    std::weak_ptr<app::engine::RunResourceBundle> lifetime = input.resources;
+    app::RunOptions options;
+    options.run_id = "prepared.run";
+    auto prepared = app::engine::PreparedRunFactory::prepare(infrastructure.config, preparation,
+                                                             std::move(input), options, {});
+    REQUIRE(std::holds_alternative<std::unique_ptr<app::engine::PreparedRun>>(prepared));
+    auto& executable = std::get<std::unique_ptr<app::engine::PreparedRun>>(prepared);
+    static_assert(!std::is_move_constructible_v<app::engine::PreparedRun>);
+    static_assert(std::is_same_v<decltype(executable->plan()), const compiler::ExecutionPlan&>);
+    const auto frozen = executable->plan().to_json();
+    document.graph.id = "edited.after.prepare";
+    document.graph.nodes.clear();
+    CHECK(executable->plan().graph_id == "prepared.graph");
+    CHECK_FALSE(lifetime.expired());
+    CHECK(infrastructure.worker_budget->stats().peak_workers == 0);
+    const auto executed = executable->execute();
+    REQUIRE(executed.ok());
+    REQUIRE(executed.plan.has_value());
+    CHECK(executed.plan->to_json() == frozen);
+    CHECK(executable->plan().to_json() == frozen);
+    executable.reset();
+    CHECK(lifetime.expired());
+    CHECK(infrastructure.worker_budget->stats().active_workers == 0);
+}
+
+TEST_CASE("Prepared runs refuse compile failures and preserve request validation precedence",
+          "[unit][runner][prepared-run]") {
+    TempRoot temp;
+    app::engine::RunResources infrastructure(preparation_test_config(temp));
+    app::engine::RunPreparation preparation(infrastructure.config, infrastructure.worker_budget);
+    auto document = preparation_test_document();
+    document.graph.nodes.front().outputs.front().type_id = "unregistered.preparation.type";
+    app::RunOptions options;
+    options.run_id = "refused.run";
+    options.snapshot_path = temp.path / "must-not-exist.json";
+    bool invalid_request = false;
+    SECTION("compile failure yields no execution object") {}
+    SECTION("invalid cache path is reported before graph compilation") {
+        invalid_request = true;
+        options.cache_root = temp.path / "cache-file";
+        std::ofstream(options.cache_root) << "not a directory";
+    }
+    auto prepared = app::engine::PreparedRunFactory::prepare(
+        infrastructure.config, preparation,
+        preparation_test_input(infrastructure, std::move(document)), options, {});
+    REQUIRE(std::holds_alternative<RunnerResult>(prepared));
+    const auto& refused = std::get<RunnerResult>(prepared);
+    CHECK_FALSE(refused.ok());
+    CHECK(refused.status ==
+          (invalid_request ? RunnerStatus::kInvalidRequest : RunnerStatus::kCompileFailed));
+    if (invalid_request) CHECK(has_code(refused.diagnostics, "OO-RUNNER-REQUEST-004"));
+    CHECK(infrastructure.worker_budget->stats().peak_workers == 0);
+    CHECK_FALSE(std::filesystem::exists(options.snapshot_path));
 }

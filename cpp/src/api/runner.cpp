@@ -19,15 +19,12 @@
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/hybrid_checkpoint.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
+#include "runner_request_validation.hpp"
 
 namespace openocean {
 namespace api {
 
 namespace {
-
-[[nodiscard]] bool graph_supplied(const blueprint::Graph& graph) noexcept {
-    return !graph.id.empty() || !graph.nodes.empty() || !graph.edges.empty();
-}
 
 [[nodiscard]] compiler::CompileResult compile_request(const compiler::GraphCompiler& compiler,
                                                       const RunnerRequest& request) {
@@ -422,54 +419,6 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
     return diagnostics;
 }
 
-[[nodiscard]] std::vector<diagnostics::Diagnostic> validate_run_request(
-    const RunnerRequest& request) {
-    std::vector<diagnostics::Diagnostic> diagnostics;
-    if (request.run_id.empty()) {
-        diagnostics.push_back(
-            runner_error("OO-RUNNER-REQUEST-001", "RunnerRequest requires run_id", "run_id",
-                         "Provide a stable run id for Runtime events and RunSnapshot."));
-    }
-    if (request.workflow_name.empty()) {
-        diagnostics.push_back(runner_error(
-            "OO-RUNNER-REQUEST-002", "RunnerRequest requires workflow_name", "workflow_name",
-            "Provide a workflow name for Runtime events and RunSnapshot."));
-    }
-    if (request.node_executors == nullptr) {
-        diagnostics.push_back(runner_error(
-            "OO-RUNNER-REQUEST-003", "RunnerRequest requires node executor registry",
-            "node_executors", "Install a NodeExecutorRegistry before running a graph."));
-    }
-    if (request.blueprint_document.has_value() && graph_supplied(request.graph)) {
-        diagnostics.push_back(runner_error(
-            "OO-RUNNER-REQUEST-005",
-            "RunnerRequest cannot contain both BlueprintDocument and legacy Graph",
-            "blueprint_document",
-            "Use BlueprintDocument as the canonical request or Graph as the compatibility input."));
-    }
-    if (!request.cache_root.empty()) {
-        std::error_code ec;
-        const auto exists = std::filesystem::exists(request.cache_root, ec);
-        if (ec) {
-            diagnostics.push_back(runner_error("OO-RUNNER-REQUEST-004",
-                                               "RunnerRequest cache_root cannot be inspected",
-                                               "cache_root", "Choose a readable cache root path."));
-        } else if (exists && !std::filesystem::is_directory(request.cache_root, ec)) {
-            diagnostics.push_back(runner_error(
-                "OO-RUNNER-REQUEST-004", "RunnerRequest cache_root must be a directory",
-                "cache_root", "Use a directory for Runtime cache storage."));
-        }
-    }
-    if (request.trace_config.has_value() && request.trace_config->enabled &&
-        request.trace_config->output_path.empty()) {
-        diagnostics.push_back(
-            runner_error("OO-RUNNER-REQUEST-TRACE-001", "Enabled trace requires an output path",
-                         "trace_config.output_path",
-                         "Choose a concrete .ootrace output path before starting Runtime."));
-    }
-    return diagnostics;
-}
-
 }  // namespace
 
 std::string_view to_string(RunnerStage stage) noexcept {
@@ -550,7 +499,7 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     result.stage = RunnerStage::kRequestValidation;
     result.snapshot_path = request.snapshot_path;
 
-    auto request_diagnostics = validate_run_request(request);
+    auto request_diagnostics = detail::validate_run_request(request);
     if (!request_diagnostics.empty()) {
         result.status = RunnerStatus::kInvalidRequest;
         result.diagnostics = std::move(request_diagnostics);
