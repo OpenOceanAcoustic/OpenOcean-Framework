@@ -29,11 +29,16 @@ class Artifact:
     def from_dict(cls, value: Any) -> Artifact:
         if not isinstance(value, dict):
             raise ContractError("artifact", "expected an Artifact descriptor")
+        if value.get("kind") != "openocean.artifact_descriptor" or type(value.get("descriptor_version")) is not int or value["descriptor_version"] != 1:
+            raise ContractError("artifact", "unsupported Artifact descriptor identity")
+        transport = value.get("transport")
+        if not isinstance(transport, dict) or transport.get("kind") not in {"file", "memory_map", "shared_memory", "external_uri"}:
+            raise ContractError("artifact.transport", "unsupported Artifact transport")
         artifact = value.get("artifact")
         if not isinstance(artifact, dict):
             raise ContractError("artifact.artifact", "missing ArtifactRef")
         for key in ("artifact_id", "schema_id", "schema_version", "media_type", "artifact_uri", "digest"):
-            if not isinstance(artifact.get(key), str) or not artifact[key]:
+            if not isinstance(artifact.get(key), str) or not artifact[key] or "\0" in artifact[key]:
                 raise ContractError(f"artifact.{key}", "expected a nonempty string")
         size = artifact.get("size_bytes")
         if type(size) is not int or not 0 <= size <= 2**64 - 1:
@@ -142,10 +147,16 @@ class ContractModel:
             if len(result) > spec.get("max_items", 2**63 - 1):
                 raise ContractError(path, "array is too long")
             return result
+        finite = False
+        if kind == "float64" and type(value) in (int, float):
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                finite = False
         valid = ((kind == "string" and isinstance(value, str)) or
                  (kind == "bool" and type(value) is bool) or
                  (kind == "int64" and type(value) is int and -(2**63) <= value < 2**63) or
-                 (kind == "float64" and type(value) in (int, float) and math.isfinite(value)))
+                 (kind == "float64" and finite))
         if not valid:
             raise ContractError(path, f"expected {kind}")
         if "enum" in spec and value not in spec["enum"]:

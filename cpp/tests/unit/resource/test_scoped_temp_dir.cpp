@@ -9,6 +9,25 @@
 
 using namespace openocean::resource;
 
+TEST_CASE("ScopedTempDir: nested activations own distinct directories under their run root",
+          "[resource][domain]") {
+    ScopedTempDir run("oo_domain_run_");
+    std::string first_path;
+    {
+        ScopedTempDir first("activation_", run.path());
+        ScopedTempDir second("activation_", run.path());
+        first_path = first.path();
+        CHECK(first.path() != second.path());
+        CHECK(std::filesystem::path(first.path()).parent_path() == run.path());
+        std::ofstream(first.path() + "/result.json") << "first";
+        std::ofstream(second.path() + "/result.json") << "second";
+        REQUIRE(first.cleanup().ok());
+        CHECK(std::filesystem::exists(second.path() + "/result.json"));
+    }
+    CHECK_FALSE(std::filesystem::exists(first_path));
+    CHECK(std::filesystem::is_empty(run.path()));
+}
+
 TEST_CASE("ScopedTempDir: 构造创建目录", "[resource]") {
     ScopedTempDir dir("oo_test_");
     REQUIRE(dir.valid());

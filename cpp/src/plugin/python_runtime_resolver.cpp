@@ -179,9 +179,9 @@ Result<ResolvedPythonRuntime> resolve_python_worker_runtime(const RuntimeResolve
     if (!manifest_node->output_ports.empty())
         worker.output_pin_id = manifest_node->output_ports.front().id;
     hashing::HashBuilder hash;
-    for (const auto& identity :
-         {std::string("openocean.packaged-python.v1"), entry.value().package_digest,
-          manifest_node_id, execution.entrypoint, environment.value().fingerprint}) {
+    for (const auto& identity : {std::string("openocean.packaged-python.v1:host-solver-grant.v1"),
+                                 entry.value().package_digest, manifest_node_id,
+                                 execution.entrypoint, environment.value().fingerprint}) {
         hash.update_canonical_u64(identity.size());
         hash.update(identity);
     }

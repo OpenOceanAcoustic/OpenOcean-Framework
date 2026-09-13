@@ -42,10 +42,15 @@ def cpp_type(field: dict[str, Any], contracts: dict[str, dict[str, Any]]) -> str
     return value if field.get("required", True) else "std::optional<" + value + ">"
 
 
-def python_type(field: dict[str, Any], contracts: dict[str, dict[str, Any]]) -> str:
+def python_name(contract: dict[str, Any], owner: str) -> str:
+    prefix = "" if contract["_package_id"] == owner else "_" + package_module(contract["_package_id"]) + "."
+    return prefix + contract["name"]
+
+
+def python_type(field: dict[str, Any], contracts: dict[str, dict[str, Any]], owner: str) -> str:
     primitives = {"string": "str", "bool": "bool", "int64": "int", "float64": "float", "artifact": "Artifact"}
     def named(kind: str) -> str:
-        return primitives[kind] if kind in primitives else contracts[kind]["name"]
+        return primitives[kind] if kind in primitives else python_name(contracts[kind], owner)
     kind = field["type"]
     value = ("list[" + named(field["items"]) + "]" if kind == "array" else
              named(field["ref"] if kind == "ref" else kind))
@@ -141,6 +146,7 @@ def header(package: dict[str, Any], packages: list[dict[str, Any]],
 
 def python_module(package: dict[str, Any], contracts: dict[str, dict[str, Any]]) -> str:
     ordered = ordered_contracts(package, contracts)
+    owner = package["package"]["id"]
     lines = ['"""Generated contract types. Edit the package descriptor, not this file."""',
              "from __future__ import annotations", "from dataclasses import dataclass, field",
              "from typing import ClassVar", "from openocean_sdk import Artifact, ContractModel"]
@@ -149,7 +155,8 @@ def python_module(package: dict[str, Any], contracts: dict[str, dict[str, Any]])
     for contract in ordered:
         for ref in sorted(referenced_ids(contract) - own):
             other = contracts[ref]
-            line = f'from .{package_module(other["_package_id"])} import {other["name"]}'
+            module = package_module(other["_package_id"])
+            line = f'from . import {module} as _{module}'
             imported.add(line)
     lines.extend(sorted(imported))
     identity = dict(package["package"], digest=package["_digest"])
@@ -165,8 +172,8 @@ def python_module(package: dict[str, Any], contracts: dict[str, dict[str, Any]])
                            else " = " + repr(value))
             elif not field_spec.get("required", True):
                 default = " = None"
-            lines.append(f'    {field_spec["id"]}: {python_type(field_spec, contracts)}{default}')
-        refs = ", ".join(f"{ref!r}: {contracts[ref]['name']}" for ref in sorted(referenced_ids(contract)))
+            lines.append(f'    {field_spec["id"]}: {python_type(field_spec, contracts, owner)}{default}')
+        refs = ", ".join(f"{ref!r}: {python_name(contracts[ref], owner)}" for ref in sorted(referenced_ids(contract)))
         if refs:
             lines.append(f"    __references__: ClassVar[dict] = {{{refs}}}")
     return "\n".join(lines) + "\n"

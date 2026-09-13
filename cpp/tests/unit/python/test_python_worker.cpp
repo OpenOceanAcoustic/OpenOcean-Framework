@@ -1006,7 +1006,7 @@ TEST_CASE("PythonWorkerBridge: validates command input binding shape",
     runtime::DAGExecutor executor;
     executor.set_node_executor_registry(&registry);
 
-    SECTION("multiple inputs are rejected") {
+    SECTION("multiple unbound inputs are rejected") {
         auto plan =
             single_python_plan("python_multi_input", "external_python", spec.cache_identity);
         plan.nodes.front().inputs.push_back(plan_input_pin("input_a"));
@@ -1014,7 +1014,7 @@ TEST_CASE("PythonWorkerBridge: validates command input binding shape",
         runtime::RunContext ctx("run-python-multi-input", "python-worker");
         auto result = executor.execute(plan, ctx);
         REQUIRE(result.failed == 1);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-SPEC-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-RUNTIME-001"));
     }
 
     SECTION("single input without binding is rejected") {
@@ -1342,4 +1342,48 @@ TEST_CASE("Python workers share cancellable admission with pooled workers",
     CHECK(python::PythonProcess{}.run(spec, request).ok());
     CHECK(budget->stats().active_workers == 0);
     CHECK(budget->stats().peak_workers == 1);
+}
+
+TEST_CASE("PythonWorkerBridge: multiport activation isolates inputs and stages all outputs",
+          "[python][domain][runtime]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root, {"multi-contract"});
+    SECTION("all declared outputs commit together") {
+        CHECK(spec.arguments.front() == "multi-contract");
+    }
+    SECTION("invalid second output discards the first output") {
+        spec.arguments = {"multi-contract-invalid"};
+    }
+    python::PythonWorkerOptions options;
+    options.specs_by_node_id["model"] = spec;
+    runtime::NodeExecutorRegistry registry;
+    REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
+    auto node = single_python_plan("domain", "model", spec.cache_identity).nodes.front();
+    node.plugin_id = "independent.provider";
+    node.inputs = {plan_input_pin("background"), plan_input_pin("target")};
+    node.outputs = {plan_input_pin("first"), plan_input_pin("second")};
+    runtime::RunContext context("domain-run", "domain");
+    for (const auto& pin : node.inputs) {
+        const auto value = pin.pin_id == "background" ? R"({"value":1})" : R"({"value":2})";
+        context.put_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id, bytes(value));
+    }
+    context.set_fixed_node_payload(node.node_id, bytes(R"({"step":3})"));
+    const auto* execute = registry.find_executor(node.manifest_node_id);
+    REQUIRE(execute != nullptr);
+    if (spec.arguments.front() == "multi-contract-invalid") {
+        CHECK_THROWS((*execute)(node, context));
+        for (const auto& pin : node.outputs)
+            CHECK_FALSE(context.has_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id));
+    } else {
+        (*execute)(node, context);
+        const auto& pin = node.outputs.front();
+        const auto result = nlohmann::json::parse(
+            text(context.get_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id)));
+        CHECK(result.at("inputs").at("background").at("value") == 1);
+        CHECK(result.at("inputs").at("target").at("value") == 2);
+        CHECK(result.at("parameters").at("step") == 3);
+        CHECK(result.at("resources").at("threads") == 1);
+        CHECK_FALSE(std::filesystem::exists(result.at("cwd").get<std::string>()));
+    }
+    CHECK(std::filesystem::is_empty(temp.root));
 }

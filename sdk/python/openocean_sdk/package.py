@@ -84,7 +84,8 @@ def python_package_spec(*, plugin_id: str, version: str, name: str, nodes: list[
         if role not in {"algorithm", "source", "sink", "visualization"}:
             raise ContractError(node.id, "this helper requires explicit adapter declarations for adapter nodes")
         node_roles.append({"node_id": node.id, "role": role, "activation_mode": "pure_data", "exec_outcomes": []})
-    files = []
+    files = [{"source_path": str(worker.resolve()), "relative_path": "runtime/worker.py",
+              "digest": "sha256:" + hashlib.sha256(worker.read_bytes()).hexdigest()}]
     for relative, source in sorted(runtime_files.items()):
         path = PurePosixPath(relative)
         if (path.is_absolute() or ".." in path.parts or "\\" in relative or

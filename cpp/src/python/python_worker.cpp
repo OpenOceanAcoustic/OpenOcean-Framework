@@ -125,6 +125,12 @@ void emit_worker_diagnostics(runtime::RunContext& context, const compiler::PlanN
     attributes["python.pipe.stderr_policy"] = pipe.stderr_policy;
     attributes["python.pipe.protocol_version"] = pipe.protocol_version;
     attributes["python.pipe.max_message_bytes"] = std::to_string(pipe.max_message_bytes);
+    attributes["python.resources.policy"] = "host-solver-grant.v1";
+    attributes["python.resources.threads"] = "1";
+    attributes["python.resources.memory_bytes"] = "268435456";
+    attributes["python.resources.timeout_millis"] = std::to_string(spec.timeout.count());
+    attributes["python.resources.max_output_bytes"] =
+        std::to_string(std::min(spec.max_message_bytes, spec.max_stdout_bytes));
     return attributes;
 }
 

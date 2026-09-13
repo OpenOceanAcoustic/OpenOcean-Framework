@@ -37,7 +37,7 @@ struct RuntimeResolveOptions {
     artifact::SharedArtifactStore* shared_artifacts = nullptr;
     std::unordered_map<std::string, std::string> environment;
     // Host-approved roots only; package metadata cannot grant filesystem access.
-    std::vector<std::filesystem::path> allowed_artifact_roots;
+    std::vector<std::filesystem::path> allowed_artifact_roots{};
 };
 
 struct ResolvedPluginRuntime {
