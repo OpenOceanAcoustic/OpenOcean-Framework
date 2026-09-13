@@ -1,8 +1,9 @@
 #pragma once
+#include <nlohmann/json.hpp>
+
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/process/process_pool.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-#include <nlohmann/json.hpp>
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -16,8 +17,7 @@ using Json = nlohmann::ordered_json;
                                        blueprint::PinKind kind = blueprint::PinKind::kData);
 [[nodiscard]] blueprint::Node make_value_control_node(std::string node_id,
                                                       std::string manifest_node_id,
-                                                      std::string display_name, double x,
-                                                      double y);
+                                                      std::string display_name, double x, double y);
 [[nodiscard]] blueprint::Node make_sink_node(std::string node_id, SocketSinkKind kind, double x,
                                              double y);
 [[nodiscard]] blueprint::Edge make_field_binding_edge(
@@ -51,5 +51,6 @@ using Json = nlohmann::ordered_json;
                                              std::string_view target_field);
 [[nodiscard]] bool read_json_path_exists(const Json& object, std::string_view path);
 [[nodiscard]] Status write_json_path(Json& object, std::string_view path, Json value);
-bool socket_contracts_compatible(const BlueprintSocketDescriptor& source, const BlueprintSocketDescriptor& target);
+bool socket_contracts_compatible(const BlueprintSocketDescriptor& source,
+                                 const BlueprintSocketDescriptor& target);
 }  // namespace openocean::app::engine

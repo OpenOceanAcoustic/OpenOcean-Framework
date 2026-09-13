@@ -1,4 +1,4 @@
-#include "openocean/app/openocean_engine.hpp"
+#include "templates.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -16,6 +16,11 @@
 #include <utility>
 
 #include "../composite_package_service.hpp"
+#include "bindings.hpp"
+#include "catalog.hpp"
+#include "diagnostics.hpp"
+#include "document.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -26,14 +31,8 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include "diagnostics.hpp"
-#include "snapshot.hpp"
-#include "document.hpp"
-#include "catalog.hpp"
 #include "resources.hpp"
-#include "templates.hpp"
-#include "bindings.hpp"
+#include "snapshot.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -119,8 +118,7 @@ void add_builtin_socket(BlueprintNodeTemplate& node, std::string pin_id, std::st
 }
 
 void add_exec_socket(BlueprintNodeTemplate& node, std::string pin_id, SocketDirection direction,
-                     std::string display_name,
-                     blueprint::ExecOutcomeClass outcome_class,
+                     std::string display_name, blueprint::ExecOutcomeClass outcome_class,
                      bool terminal_allowed) {
     BlueprintSocketDescriptor socket;
     socket.socket_id = socket_id(pin_id, "exec");

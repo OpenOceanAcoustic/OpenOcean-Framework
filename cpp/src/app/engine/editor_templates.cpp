@@ -1,5 +1,3 @@
-#include "openocean/app/openocean_engine.hpp"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -16,6 +14,12 @@
 #include <utility>
 
 #include "../composite_package_service.hpp"
+#include "bindings.hpp"
+#include "catalog.hpp"
+#include "diagnostics.hpp"
+#include "document.hpp"
+#include "editor.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -26,18 +30,12 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include "diagnostics.hpp"
-#include "snapshot.hpp"
-#include "document.hpp"
-#include "catalog.hpp"
-#include "resources.hpp"
-#include "templates.hpp"
-#include "bindings.hpp"
 #include "preparation.hpp"
-#include "sessions.hpp"
 #include "projects.hpp"
-#include "editor.hpp"
+#include "resources.hpp"
+#include "sessions.hpp"
+#include "snapshot.hpp"
+#include "templates.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -170,6 +168,5 @@ Result<std::vector<BlueprintNodeTemplate>> GraphEditor::list_blueprint_node_temp
     }
     return templates;
 }
-
 
 }  // namespace openocean::app::engine

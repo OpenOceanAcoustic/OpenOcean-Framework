@@ -1,5 +1,3 @@
-#include "openocean/app/openocean_engine.hpp"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -16,6 +14,11 @@
 #include <utility>
 
 #include "../composite_package_service.hpp"
+#include "bindings.hpp"
+#include "catalog.hpp"
+#include "diagnostics.hpp"
+#include "document.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -26,16 +29,11 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include "diagnostics.hpp"
-#include "snapshot.hpp"
-#include "document.hpp"
-#include "catalog.hpp"
-#include "resources.hpp"
-#include "templates.hpp"
-#include "bindings.hpp"
-#include "sessions.hpp"
 #include "projects.hpp"
+#include "resources.hpp"
+#include "sessions.hpp"
+#include "snapshot.hpp"
+#include "templates.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -128,7 +126,7 @@ Result<project::TransactionResult> ProjectService::recover_blueprint_asset(
 }
 
 Status ProjectService::discard_project_recovery_candidate(const std::string& project_id,
-                                                           const project::AssetId& candidate_id) {
+                                                          const project::AssetId& candidate_id) {
     std::shared_ptr<ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -231,31 +229,31 @@ Result<std::vector<blueprint::InterfaceBindingSpec>> ProjectService::list_interf
 }
 
 void ProjectService::maybe_autosave_locked(ProjectHandle& handle,
-                               const std::vector<project::AssetId>& affected_assets) {
-        ++handle.transactions_since_autosave;
-        const auto now = std::chrono::steady_clock::now();
-        const bool count_due =
-            config.project_autosave_transaction_threshold != 0U &&
-            handle.transactions_since_autosave >= config.project_autosave_transaction_threshold;
-        const bool time_due = config.project_autosave_interval.count() >= 0 &&
-                              now - handle.last_autosave_at >= config.project_autosave_interval;
-        if (!count_due && !time_due) return;
+                                           const std::vector<project::AssetId>& affected_assets) {
+    ++handle.transactions_since_autosave;
+    const auto now = std::chrono::steady_clock::now();
+    const bool count_due =
+        config.project_autosave_transaction_threshold != 0U &&
+        handle.transactions_since_autosave >= config.project_autosave_transaction_threshold;
+    const bool time_due = config.project_autosave_interval.count() >= 0 &&
+                          now - handle.last_autosave_at >= config.project_autosave_interval;
+    if (!count_due && !time_due) return;
 
-        std::set<project::AssetId> unique_assets(affected_assets.begin(), affected_assets.end());
-        for (const auto& asset_id : unique_assets) {
-            auto active = handle.workspace.load_working_asset(asset_id);
-            if (active.is_error()) continue;
-            auto autosave = handle.workspace.autosave(asset_id);
-            if (autosave.is_error()) {
-                handle.autosave_healthy = false;
-                handle.autosave_error = autosave.status().message();
-                return;
-            }
+    std::set<project::AssetId> unique_assets(affected_assets.begin(), affected_assets.end());
+    for (const auto& asset_id : unique_assets) {
+        auto active = handle.workspace.load_working_asset(asset_id);
+        if (active.is_error()) continue;
+        auto autosave = handle.workspace.autosave(asset_id);
+        if (autosave.is_error()) {
+            handle.autosave_healthy = false;
+            handle.autosave_error = autosave.status().message();
+            return;
         }
-        handle.transactions_since_autosave = 0;
-        handle.last_autosave_at = now;
-        handle.autosave_healthy = true;
-        handle.autosave_error.clear();
     }
+    handle.transactions_since_autosave = 0;
+    handle.last_autosave_at = now;
+    handle.autosave_healthy = true;
+    handle.autosave_error.clear();
+}
 
 }  // namespace openocean::app::engine

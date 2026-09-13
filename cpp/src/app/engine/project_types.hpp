@@ -1,9 +1,10 @@
 #pragma once
-#include "openocean/app/openocean_engine.hpp"
-#include "resources.hpp"
 #include <deque>
 #include <mutex>
 #include <thread>
+
+#include "openocean/app/openocean_engine.hpp"
+#include "resources.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;

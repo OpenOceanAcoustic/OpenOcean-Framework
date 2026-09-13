@@ -1,5 +1,5 @@
-#include "openocean/app/openocean_engine.hpp"
 #include "engine/diagnostics.hpp"
+#include "openocean/app/openocean_engine.hpp"
 namespace openocean::app {
 using engine::app_status;
 std::string_view to_string(SessionLifecycle lifecycle) noexcept {
@@ -89,4 +89,4 @@ Result<SocketSinkKind> socket_sink_kind_from_string(std::string_view text) noexc
         app_status(ErrorCode::kInvalidArgument, "unknown socket sink kind", "sink_kind",
                    "Choose save_json, save_artifact or plot_preview."));
 }
-}
+}  // namespace openocean::app
