@@ -31,7 +31,9 @@ using Json = nlohmann::json;
 }
 
 [[nodiscard]] bool safe_relative_path(std::string_view text) {
-    if (text.empty() || text.find('\0') != std::string_view::npos) return false;
+    if (text.empty() || text.find('\0') != std::string_view::npos ||
+        text.find('\\') != std::string_view::npos ||
+        text.find(':') != std::string_view::npos) return false;
     const std::filesystem::path path(text);
     if (path.is_absolute() || path.has_root_name() || path.has_root_directory()) return false;
     for (const auto& component : path) {

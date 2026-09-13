@@ -455,7 +455,7 @@ TEST_CASE("openocean_cli: defensive parser and file failures are explicit",
     REQUIRE(parse_cli_json(out).at("status").at("code").get<std::string>() == "ResourceExhausted");
 
     auto directory_output = output_dir.string();
-    directory_output.push_back('\\');
+    directory_output.push_back(std::filesystem::path::preferred_separator);
     REQUIRE(invoke_cli({"openocean_cli",
                         "report",
                         snapshot_path.string(),
@@ -785,7 +785,7 @@ TEST_CASE("OpenOcean release tools report the canonical product version",
     std::string out;
     std::string err;
     REQUIRE(invoke_cli({"openocean_cli", "--version"}, out, err) == 0);
-    REQUIRE(out == "openocean_cli 0.0.1-alpha.1\n");
+    REQUIRE(out == "openocean_cli 0.0.2-alpha.1\n");
     REQUIRE(err.empty());
 
     const std::vector<std::pair<std::filesystem::path, std::string>> tools = {
@@ -804,7 +804,7 @@ TEST_CASE("OpenOcean release tools report the canonical product version",
         version_output.erase(
             std::remove(version_output.begin(), version_output.end(), '\r'),
             version_output.end());
-        REQUIRE(version_output == name + " 0.0.1-alpha.1\n");
+        REQUIRE(version_output == name + " 0.0.2-alpha.1\n");
         REQUIRE(read_text(stderr_path).empty());
     }
 }

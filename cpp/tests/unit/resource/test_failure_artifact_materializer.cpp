@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <chrono>
+#include <algorithm>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -214,7 +215,7 @@ TEST_CASE("FailureArtifactMaterializer skips symbolic link entries and rejects l
     std::error_code ec;
     fs::create_symlink(external, source / "external-link", ec);
     if (ec) {
-        SUCCEED("symbolic link creation is unavailable on this Windows configuration");
+        SKIP("symbolic link creation is unavailable on this Windows configuration");
         return;
     }
 
@@ -223,7 +224,8 @@ TEST_CASE("FailureArtifactMaterializer skips symbolic link entries and rejects l
     REQUIRE(report.ok());
     CHECK(report.value().copied_files == 1);
     CHECK(report.value().skipped_files == 1);
-    CHECK(report.value().items[1].message.find("symbolic") != std::string::npos);
+    CHECK(std::any_of(report.value().items.begin(), report.value().items.end(),
+        [](const auto& item) { return item.message.find("symbolic") != std::string::npos; }));
 
     const auto destination_target = tree.root / "destination-target";
     fs::create_directories(destination_target);

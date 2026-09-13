@@ -353,6 +353,26 @@ void add_error(contracts::ContractValidationResult& result,
     return Status::Ok();
 }
 
+[[nodiscard]] Status write_generated_file(const std::filesystem::path& root,
+                                          const GeneratedFile& file) {
+    const auto path = root / file.relative_path;
+    auto status = write_text_file(path, file.content);
+    if (!status.ok()) return status;
+#ifndef _WIN32
+    if (file.kind == GeneratedFileKind::kRuntimeBinary) {
+        std::error_code ec;
+        std::filesystem::permissions(path, std::filesystem::perms::owner_exec |
+            std::filesystem::perms::group_exec | std::filesystem::perms::others_exec,
+            std::filesystem::perm_options::add, ec);
+        if (ec) return sdk_status(ErrorCode::kIoError,
+            "failed to set packaged runtime executable permissions", rel_string(file.relative_path),
+            "Use a filesystem supporting executable plugin files.");
+    }
+#endif
+    return Status::Ok();
+}
+
+
 [[nodiscard]] Result<std::string> read_text_file(
     const std::filesystem::path& path,
     std::string field_path) {
@@ -2874,6 +2894,30 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         }
     }
 
+    // The declared package entrypoint is independent of the source file name.
+    auto runtime_destination = [&](const std::filesystem::path& executable) {
+        if (!package.package_spec_json.empty()) {
+            const auto spec = OrderedJson::parse(package.package_spec_json, nullptr, false);
+            if (spec.is_object() && spec.contains("execution") &&
+                spec["execution"].is_object()) {
+                const auto entrypoint = spec["execution"].value("entrypoint", std::string{});
+                const auto destination = io::path_from_utf8(entrypoint);
+                if (!entrypoint.empty() && !unsafe_relative_path(destination)) return destination;
+            }
+        }
+        return std::filesystem::path("runtime") / executable.filename();
+    };
+
+    auto packaged_stub = [&](const PluginStubDescriptor& descriptor) {
+        auto body = OrderedJson::parse(descriptor.body_json, nullptr, false);
+        const auto executable = io::path_from_utf8(descriptor.entrypoint);
+        std::error_code ec;
+        if (body.is_object() && std::filesystem::is_regular_file(executable, ec) && !ec) {
+            body["executable"] = rel_string(runtime_destination(executable));
+        }
+        return body.is_object() ? body.dump() : descriptor.body_json;
+    };
+
     for (const auto& descriptor : package.stubs.descriptors) {
         const auto relative_path = generated_stub_relative_path(descriptor);
         if (descriptor.target == PluginStubTarget::kCppSdk) {
@@ -2906,14 +2950,14 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         } else if (descriptor.target == PluginStubTarget::kCommandExecutable) {
             files.push_back(GeneratedFile{GeneratedFileKind::kCommandStub,
                                           relative_path,
-                                          descriptor.body_json});
+                                          packaged_stub(descriptor)});
             const auto executable = io::path_from_utf8(descriptor.entrypoint);
             std::error_code ec;
             if (!executable.empty() && std::filesystem::is_regular_file(executable, ec) &&
                 !ec && !unsafe_relative_path(executable.filename())) {
                 files.push_back(GeneratedFile{
                     GeneratedFileKind::kRuntimeBinary,
-                    std::filesystem::path("runtime") / executable.filename(),
+                    runtime_destination(executable),
                     read_binary_file_content(executable)});
                 for (const auto* runtime_name : {
                          "libwinpthread-1.dll", "libgcc_s_seh-1.dll", "libstdc++-6.dll"}) {
@@ -2931,7 +2975,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         } else if (descriptor.target == PluginStubTarget::kProcessWorker) {
             files.push_back(GeneratedFile{GeneratedFileKind::kProcessWorkerStub,
                                           relative_path,
-                                          descriptor.body_json});
+                                          packaged_stub(descriptor)});
             const auto executable = io::path_from_utf8(descriptor.entrypoint);
             std::error_code ec;
             if (!executable.empty() &&
@@ -2940,7 +2984,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                 !unsafe_relative_path(executable.filename())) {
                 files.push_back(GeneratedFile{
                     GeneratedFileKind::kRuntimeBinary,
-                    std::filesystem::path("runtime") / executable.filename(),
+                    runtime_destination(executable),
                     read_binary_file_content(executable)});
 
                 for (const auto* runtime_name : {
@@ -3134,8 +3178,7 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
     for (const auto& file : files) {
         const auto path = rel_string(file.relative_path);
         digests[path] = digest_text(file.content);
-        auto status = write_text_file(package_root / file.relative_path,
-                                      file.content);
+        auto status = write_generated_file(package_root, file);
         if (!status.ok()) return Result<ApkgPackage>::Error(std::move(status));
     }
 
@@ -3226,7 +3269,7 @@ Result<ApkgPackage> pack_apkg_archive(
         const auto relative = rel_string(file.relative_path);
         archive_entry_set_pathname_utf8(entry, relative.c_str());
         archive_entry_set_filetype(entry, AE_IFREG);
-        archive_entry_set_perm(entry, 0644);
+        archive_entry_set_perm(entry, file.kind == GeneratedFileKind::kRuntimeBinary ? 0755 : 0644);
         archive_entry_set_size(entry, static_cast<la_int64_t>(file.content.size()));
         const bool header_ok = archive_write_header(writer, entry) == ARCHIVE_OK;
         const auto written = header_ok && !file.content.empty()
@@ -3973,8 +4016,7 @@ Result<InstalledPluginPackage> install_single_apkg_package(
                 rel_string(file.relative_path),
                 "Rebuild the package with safe relative paths."));
         }
-        auto status = write_text_file(staging_root / file.relative_path,
-                                      file.content);
+        auto status = write_generated_file(staging_root, file);
         if (!status.ok()) {
             std::filesystem::remove_all(staging_root, ec);
             return Result<InstalledPluginPackage>::Error(std::move(status));

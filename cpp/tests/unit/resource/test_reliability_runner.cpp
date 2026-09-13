@@ -43,12 +43,16 @@ TEST_CASE("Reliability runner short override emits non-certified auditable evide
     const auto command = quote(OO_RELIABILITY_RUNNER_PATH) +
         " --profile smoke --test-override --duration-ms 300 --seed 42 --worker " +
         quote(OO_PROCESS_POOL_MOCK_WORKER_PATH) + " --output " + quote(report_path);
+ #ifdef _WIN32
     const auto script_path = root / "run.cmd";
     {
         std::ofstream script(script_path, std::ios::binary | std::ios::trunc);
         script << "@echo off\r\n" << command << "\r\nexit /b %ERRORLEVEL%\r\n";
     }
     const int exit_code = std::system(quote(script_path).c_str());
+#else
+    const int exit_code = std::system(command.c_str());
+#endif
 
     REQUIRE(exit_code == 0);
     REQUIRE(fs::is_regular_file(report_path));

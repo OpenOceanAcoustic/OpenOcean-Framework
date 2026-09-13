@@ -144,19 +144,15 @@ Result<FailureArtifactReport> FailureArtifactMaterializer::materialize(
         }
     }
     ec.clear();
-    if (fs::exists(artifact_root, ec)) {
-        return Result<FailureArtifactReport>::Error(
-            ErrorCode::kInvalidArgument,
-            "failure artifact root already exists");
-    }
-    ec.clear();
-    // Windows symlink creation depends on host privilege; the test runs when available.
-    // LCOV_EXCL_START
     if (fs::is_symlink(fs::symlink_status(artifact_root, ec))) {
         return Result<FailureArtifactReport>::Error(
             ErrorCode::kInvalidArgument, "failure artifact root cannot be a symbolic link");
     }
-    // LCOV_EXCL_STOP
+    ec.clear();
+    if (fs::exists(artifact_root, ec)) {
+        return Result<FailureArtifactReport>::Error(
+            ErrorCode::kInvalidArgument, "failure artifact root already exists");
+    }
     ec.clear();
     if (!fs::create_directories(artifact_root, ec) && ec) {
         return Result<FailureArtifactReport>::Error(
@@ -183,7 +179,7 @@ Result<FailureArtifactReport> FailureArtifactMaterializer::materialize(
         const fs::recursive_directory_iterator end;
         while (!ec && iterator != end) {
             const auto path = iterator->path();
-            const auto relative = fs::relative(path, source_root, ec);
+            const auto relative = path.lexically_relative(source_root);
             if (ec) break;
             FailureArtifactItem item;
             item.source_relative_path = fs::path("root_" + std::to_string(root_index)) / relative;
