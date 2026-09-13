@@ -26,6 +26,7 @@
 
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/cache/fingerprint.hpp"
+#include "openocean/contracts/domain_contract.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/provenance/run_snapshot_comparator.hpp"
@@ -86,9 +87,10 @@ std::string payload_digest_hex(const RunContext::DataPayload& payload) {
 std::optional<std::string> artifact_uri_from_data_ref_descriptor(
     const RunContext::DataPayload& payload) {
     if (payload.empty()) return std::nullopt;
-    const auto text = std::string(payload.begin(), payload.end());
-    const auto parsed = nlohmann::json::parse(text, nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_object()) return std::nullopt;
+    const auto decoded = contracts::parse_contract_json(
+        std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size()));
+    if (!decoded.ok() || !decoded.value().is_object()) return std::nullopt;
+    const auto& parsed = decoded.value();
     const auto encoding_it = parsed.find("encoding");
     const auto path_it = parsed.find("path");
     if (encoding_it == parsed.end() || path_it == parsed.end() || !encoding_it->is_string() ||
@@ -104,7 +106,15 @@ std::optional<std::string> artifact_uri_from_data_ref_descriptor(
 
 std::optional<artifact::ArtifactDescriptor> artifact_descriptor_from_payload(
     const RunContext::DataPayload& payload) {
-    if (!artifact::is_artifact_descriptor_payload(payload)) return std::nullopt;
+    if (payload.empty()) return std::nullopt;
+    const auto decoded = contracts::parse_contract_json(
+        std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size()));
+    if (!decoded.ok() || !decoded.value().is_object()) return std::nullopt;
+    const auto kind = decoded.value().find("kind");
+    if (kind == decoded.value().end() || !kind->is_string() ||
+        kind->get<std::string>() != artifact::kArtifactDescriptorKind)
+        return std::nullopt;
+    // The Storage decoder receives only JSON already checked for bytes, depth and keys.
     auto parsed = artifact::artifact_descriptor_from_payload(payload);
     if (parsed.is_error()) return std::nullopt;
     return std::move(parsed).value();

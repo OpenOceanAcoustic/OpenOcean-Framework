@@ -771,3 +771,21 @@ TEST_CASE("Scalar grid publication errors retain failure instead of advertising 
     REQUIRE_FALSE(
         detail::persist_scalar_grid_preview(value, directory.root / "blocked.snapshot.json").ok());
 }
+
+TEST_CASE("Preview discovery cannot promote ambiguous or deeply nested JSON",
+          "[runtime][snapshot][presentation]") {
+    TempDir directory;
+    const auto snapshot = directory.root / "run.snapshot.json";
+    const std::vector<std::string> rejected = {
+        std::string(10000, '[') + "0" + std::string(10000, ']'),
+        R"({"format":"other","format":"openocean.scalar-grid.v1"})",
+        R"({"format":"openocean.scalar-grid.v1","x":{"values":[0],"values":[1]}})",
+        std::string("\0\xff", 2),
+    };
+    for (const auto& bytes : rejected) {
+        auto result = detail::persist_scalar_grid_preview(payload(bytes), snapshot);
+        REQUIRE(result.ok());
+        REQUIRE_FALSE(result.value().has_value());
+    }
+    REQUIRE_FALSE(std::filesystem::exists(directory.root / "run.snapshot.json.previews"));
+}

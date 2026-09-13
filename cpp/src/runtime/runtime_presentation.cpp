@@ -1,9 +1,9 @@
 #include "runtime_presentation.hpp"
 
 #include <cmath>
-#include <nlohmann/json.hpp>
 #include <system_error>
 
+#include "openocean/contracts/domain_contract.hpp"
 #include "openocean/hashing/sha256.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 
@@ -14,7 +14,12 @@ Result<std::optional<std::string>> persist_scalar_grid_preview(
     constexpr std::size_t max_bytes = 8U * 1024U * 1024U;
     constexpr std::size_t max_cells = 65536U;
     if (payload.empty() || payload.size() > max_bytes) return ResultType::Ok(std::nullopt);
-    const auto parsed = nlohmann::json::parse(payload.begin(), payload.end(), nullptr, false);
+    // Outputs may be arbitrary binary data. A failed bounded parse makes an output
+    // ineligible for JSON presentation; it must never be reparsed permissively.
+    const auto decoded = contracts::parse_contract_json(
+        std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size()));
+    if (!decoded.ok()) return ResultType::Ok(std::nullopt);
+    const auto& parsed = decoded.value();
     if (!parsed.is_object() || !parsed.contains("format") ||
         parsed.at("format") != "openocean.scalar-grid.v1")
         return ResultType::Ok(std::nullopt);

@@ -123,3 +123,13 @@ TU passes. Studio typecheck, OpenAPI regeneration, Python AST parsing and curren
 isolation, bounded-grid and stale-response regressions are authored **not run**.
 Full native integration, real browser/model execution and performance remain
 outstanding evidence. No runtime stability or production certification claim.
+
+
+Preview discovery additionally reuses `contracts::parse_contract_json`: a 64-level
+nesting limit and duplicate-key rejection apply before format recognition. Parse
+failures are ineligible for presentation and retain ordinary output digests, so
+arbitrary binary outputs remain supported. No permissive second parse occurs.
+Snapshot's preceding Artifact and legacy data-ref discovery also use the same
+bounded parser before any Storage decoding, so they cannot bypass this limit.
+Deep nesting, duplicate format/nested keys and binary payload regressions were
+added and syntax-compiled, not executed.
