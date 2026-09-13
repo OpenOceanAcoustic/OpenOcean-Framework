@@ -64,3 +64,31 @@ coordinates, sampling, algorithm capability, cache identity or provenance format
   does not claim a universal memory bound for every Service endpoint.
 - Persistent Trace performance, full coverage and platform/long-soak gates remain
   unchanged and incomplete. Do not mark Verified or Production Closed.
+
+
+## Integration follow-up
+
+The final linked Linux AppHost build and Studio tsc/Vite build passed; runtime
+protocol and browser tests remain unrun. The integration audit records exact
+candidate/command evidence.
+
+- Removed the unused private `_run_background` scenario coordinator; the public
+  Service entrypoints share the existing host command/run path.
+- Native unknown-run status is InvalidArgument, field_path run_id, and the exact
+  `run does not exist: <id>` message. Reconciliation now covers this actual producer
+  response as well as FileNotFound and transport faults; parameterized regression
+  authored, not executed.
+- Pause/cancel query actual host state after request acceptance. Cancellation no
+  longer writes a terminal state before backend acknowledgement and resource drain.
+- Run control/status synchronization uses the shared session transaction owner and
+  reloads previously captured records under that lock. Old paused observations
+  cannot steal a newer run's session binding. Regressions authored, not executed.
+
+- All three run submission paths now scope failure publication to setup and host
+  acceptance. Setup/transport errors cannot silently leave a running record;
+  uncertain external effects retain reconciliation_required. Later observation
+  errors do not mark an already accepted backend run failed. Resume checks the
+  current session binding before creation. New mocked regressions are unrun.
+- State-store write failure can also prevent failure publication; the original
+  exception retains the persistence failure note. This is observable failure,
+  not a claim of durable recovery from unavailable storage.

@@ -358,3 +358,12 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
 - Verification: Core CTest 97/97, plugin CTest 2/2, both APKG static checks, real compute smoke, and real Compute -> SHD E2E passed with quiescent final resources.
 - Status: Source-model plugin slice Verified. Studio/Distribution identity migration and PBE-09B certification remain pending.
 - Evidence: [development and audit log](后M20开发日志/2026-07-18_Macro_Free_Source_Model_Plugin_Architecture.md).
+
+
+# 2026-09-13 - Functional Decomposition And Static Stability Audit
+
+- Status: Implementing; functional decomposition and static audit completed in the development branch. Runtime tests, E2E, benchmarks and soaks are explicitly deferred by the user, not passed.
+- Nine large Engine/SDK/Runtime/Process/AppHost/Service/Studio entry files delegate to domain implementations with explicit state ownership, private interfaces and module/tool manifests.
+- Confirmed lock, transport-bound, stale-response and cleanup defects have fixes and unrun regression cases. Public formats and generic acoustic boundaries remain compatible; Process byte transport and owner cleanup diagnostics are additive C++ APIs.
+- Evidence and unresolved SDK transaction/history/performance/platform risks: [audit index](后M20开发日志/2026-09-13_FUNCTIONAL_DECOUPLING_AUDIT.md). Current facts: [CONTEXT](../../../CONTEXT.md).
+- Changes are committed separately for extraction, stability and integration. No Verified or Production Closed claim.

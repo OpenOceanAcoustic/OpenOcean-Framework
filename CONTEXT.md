@@ -1,176 +1,80 @@
 # OpenOcean Framework current context
 
-## Product and rules
+## 当前结论与边界
 
-Product: `0.0.2-alpha.1`. Generic Blueprint-style simulation framework; underwater
-acoustics belongs to independent plugin repositories. Durable rules:
-[AGENTS.md](AGENTS.md). Accepted requirements and dependency-based work packages:
-[0.0.2 closure](docs/framework/当前/宏大里程碑/PBE-1_Production_Blueprint_Engine/INFRASTRUCTURE_002.md).
+产品 `0.0.2-alpha.1`，分支 `feat/framework-0.0.2`。本轮基线 `c816af0`，最终行为源码 `a547dd0`。
+大文件功能解耦与静态审计已落地；工作包状态仍为 **Implementing**。
+**测试、E2E、基准和压力验收按用户要求暂缓／未运行。Verified: false；Production Closed: false。**
+Linux GCC/Werror 原生构建、仓外 SDK 链接、Studio tsc/Vite、Python compileall、149 个 C++ 文件格式、12 模块边界与 8 个回归翻译单元语法编译通过。
+这些检查只证明对应构建与规则，不证明运行稳定性。
+当前提交与命令证据见[本轮审计索引](docs/framework/当前/后M20开发日志/2026-09-13_FUNCTIONAL_DECOUPLING_AUDIT.md)。
 
-Authoring assets -> locked dependency closure -> data/control/call validation ->
-immutable hierarchical program -> Runner/call frames -> Artifact/State ->
-Snapshot/Trace. Instantaneous data dependencies are acyclic; control loops are
-explicit and bounded; nested calls are reusable but never recursive.
+OpenOcean 是通用 Blueprint-style simulation framework。水声物理数据和算法仍在独立插件仓；
+本轮不改变 SL/TL/NL/Receiver 等物理契约、单位、能力、缓存身份或来源格式。
+长期约束：[AGENTS.md](AGENTS.md)；产品要求：[0.0.2 closure](docs/framework/当前/宏大里程碑/PBE-1_Production_Blueprint_Engine/INFRASTRUCTURE_002.md)。
 
-## Module graph and independent work
+资产 revision → 固定依赖闭包 → 数据／控制／调用图校验 → 不可变分层程序 → Runner／调用帧 → Artifact／State → Snapshot／Trace。
+即时数据图无环，控制循环显式有界，插件嵌套可复用但禁止递归。运行阶段不能追随可变编辑图或新发布版本。
 
-`cpp/modules/modules.json` indexes 12 explicit libraries: Foundation, Contracts,
-Identity, Storage, Observability, Project, Compiler, Process, Runtime, Plugin
-Package, Plugin Execution, Application. `openocean_core` aggregates their objects.
-Each `module.json` owns its sources, public headers, tests and test dependencies.
-Compiler depends on asset contracts; Runtime depends on execution contracts.
-SDK runtime examples and certification implementation are Application-owned.
-Source directories retain historical namespaces; manifests determine ownership.
+## 实际模块与组件结构
 
-Configure rejects missing/unowned sources and cyclic/non-topological module
-references. `scripts/quality_gates/check_modules.py` additionally checks every
-public include, test ownership and private-boundary access. `--changed <paths>`
-emits affected module/test sets. Module targets are independently link-tested;
-Service and Studio continue to build independently through REST/OpenAPI.
+Core／Service／Studio／Distribution 保留四层职责。12 个 C++ 模块由
+`cpp/modules/modules.json` 与各 `module.json` 定义：Foundation、Contracts、Identity、
+Storage、Observability、Project、Compiler、Process、Runtime、Plugin Package、Plugin Execution、Application。
+`openocean_core` 聚合模块对象。`cpp/tools/tools.json` 独立登记 9 个工具的源码、私有头和依赖。
+CMake 与 `scripts/quality_gates/check_modules.py` 拒绝未知依赖、归属冲突、私有越界和依赖环；
+`--changed` 输出受影响模块及测试。yaml-cpp 归 Foundation，libarchive 归 Plugin Package，SDK 保留实现依赖边界。
 
-## Current contracts and capabilities
+| 所有者 | 组件与状态边界 |
+| --- | --- |
+| Application / Engine | `cpp/src/app/engine/`：SessionService 独占编辑文档/revision，ProjectService 管句柄并委托 Project 事务，GraphEditor 预留并提交编辑，RunPreparation/PreparedRunFactory 解析并冻结 PreparedRun，RunService 拥有记录/线程/资源，ObservationService 只读，PluginService 协调维护 |
+| Plugin Package | SDK spec/validation、codegen、build/composite build、archive/files、inspection/install、examples 独立实现；公开 sdk.cpp 为兼容入口 |
+| Runtime / Observability | DAG 编排复用调度/激活；绑定、映射、缓存和 Snapshot 会话拆分；Trace recorder/codec/storage/query 分离 |
+| Process / Plugin Execution | worker budget、lease、persistent session、bounded I/O 和 pool policy 分离；Python 分为规格、编解码、payload、声明和执行适配，OS 进程生命周期委托 Process |
+| AppHost / Service | AppHost 领域命令与编解码共用 Engine；Service `services/engine/` 显式组装，共享单一 AppHost、仓库与会话事务协调；HostChannel 按进程 generation 拥有有界传输 |
+| Studio | `studio/scratch/` 各领域 hook；资产会话编辑队列与 run_id 观察隔离；`api/client.ts` 兼容导出，领域客户端独立 |
 
-| Area | Current fact | Production status |
-|---|---|---|
-| Product | 0.0.2-alpha.1 | Candidate under implementation |
-| REST / AppHost / stable ABI | v1; REST preserves package_execution_kind | Linux real producer/HTTP tests passed |
-| Package spec | v2; immutable nested package closure | Further nested editing/release checks pending |
-| Worker | ordinary v3; simulation v4 | Linux verified; Windows code awaits execution |
-| Identity | openocean.semantic_identity.v2; endpoint schema revisions included | New cache identity; old checkpoint rejection required |
-| Checkpoint | Hybrid v4; Language v1; exact program identity and owned frame data | Nested restart and concurrent ownership regressions passed |
-| Shared Artifact | openocean.shared.v2; 64-byte checked header; Windows mapping + Linux shm_open/mmap | Global ledger charges OS pages; Windows execution pending |
-| Run resources | maximum 4 runs, 8 managed workers, 512 MiB shared mappings | Linux admission/cancellation tests passed |
-| Nested execution | Mixed DAG/Hybrid explicit continuations; independent call interpreters; instance locks | Runner restart and no-side-effect-replay regression passed |
-| Nested UI | Recursive immutable inspection, derive, schema loading, revisioned parent-reference update | Real backend browser 2/2 development cases passed |
+详细职责图、锁规则和状态所有权表见审计索引。模块私有接口不安装到 SDK，不新建第二条 Runtime 路径。
 
-Process pools, Command and Python share worker permits; idle workers are charged
-and can be reclaimed by their owner for another waiting run. Linux process groups
-and Windows pre-resume Job assignment own descendant cleanup. Simulation and
-ordinary worker waits receive cancellation. Blocking plugin tasks use the I/O pool.
-One engine computation pool is shared; finishing one run cannot shut it down.
-These guarantees provide fault containment, not hostile-code OS sandboxing.
+## 当前契约与平台状态
 
-## Work status and evidence
+| 契约 | 当前实现 | 本轮验证状态 |
+| --- | --- | --- |
+| REST / AppHost / ABI | v1，保留 package_execution_kind | C++/Service/Studio 编译与类型检查；真实跨进程契约回归未运行 |
+| Package | v2，嵌套依赖锁；安装写事务串行化 | 编译/静态审计；闭包崩溃原子性尚不完整 |
+| Worker | 普通 v3、simulation v4 | Linux 编译；故障和 Windows 回归未运行 |
+| Identity / checkpoint | semantic_identity.v2；Hybrid v4、Language v1 | 格式保持；嵌套/取消/恢复回归未运行 |
+| Shared Artifact | shared.v2，Linux shm_open/mmap、Windows mapping | 清理所有权修复；物理预算和平台运行验证未执行 |
+| 运行资源 | 上限 4 runs、8 workers、512 MiB；完成后释放运行资源并保留历史 | 编译与静态审计；真实重叠、取消隔离与资源归零待运行 |
+| 新增 C++ 能力 | Process one_shot_process.hpp；ResourceManager failed_cleanup_count / cleanup_status | 加法接口；Linux 编译及 SDK 仓外链接检查 |
 
-Integration branch: `feat/framework-0.0.2`; integrated behavior checkpoint:
-`86ee537`. Baseline: `f5709ce` (CTest 88/96, Service 39/43, Studio 55/55).
+Process 隔离承诺故障隔离及受管资源回收，不承诺抵御主动逃逸的恶意代码。
+失败清理保持归属；Engine 发现无法完成资源清理时拒绝新运行，不能伪装成功。
 
-| Package | Owner role | State / next dependency |
-|---|---|---|
-| G0 | Integration | Integrated; shared interface changes coordinated explicitly |
-| W1 | Foundation / Integration | Integrated module graph, identity, strict Value/ParameterSet parsing, thread-safe units and observable cleanup |
-| W2 | Process | Integrated shared permits, protocol exception containment, Linux process cleanup; Windows evidence pending |
-| W3 | Artifact | Integrated physical mapping ledger, checked header and nested producer identity; platform certification pending |
-| W4 | Compiler | Integrated path availability, Sequence, reference model, strict graph parsing and transactional edit validation |
-| W5 | Runtime / Observability | Integrated mixed continuations, owned state/checkpoints, nested Snapshot/Trace sources and acknowledged cancellation |
-| W6 | SDK / Project | Integrated immutable dependency closure, journal-backed assets and explicit revisioned parent-reference update |
-| W7 | Service / Studio | Integrated backend validation and nested editor; real browser development cases passed |
-| W8 | Verification / Distribution | Implementing strict coverage gates, native platforms, acceptance workloads and external plugin certification |
+## 并行工作包与交接
 
-Per-package records are under the linked closure's `work-packages/`. A commit
-reference identifies implementation, not certification. Current component evidence
-in `/mnt/repo/ly/OOA_Framework/audits/`:
+| 工作包 | 所属 / 状态 | 下一步 |
+| --- | --- | --- |
+| Engine / 项目运行协调 | Application；Implementing | 执行编辑/维护/运行并发、异常与暂停取消回归 |
+| SDK / 安装 | Plugin Package；Implementing | 执行写锁/回滚回归；设计闭包崩溃恢复事务 |
+| Runtime / Python / Process | Runtime、Observability、Process、Plugin Execution；Implementing | 嵌套状态与提交回归、资源失败/管道回归、平台检查 |
+| AppHost / Service | Application 工具、Service；Implementing | 有界传输、故障 generation、真实契约验证 |
+| Studio / API | Studio；Implementing | 过期响应/修订冲突回归和真后端浏览器流程 |
+| 集成 / 文档 | 根构建、模块/工具清单、SDK 导出、事实索引；Implementing | 固定行为提交后恢复相应测试门禁 |
 
-- `cancel-acknowledgement-tests.log`: Engine and Language full targets passed,
-  including active-worker exception cancellation and paused checkpoint abandonment.
-- `service-current-native.log`: 49/49 real AppHost/Service tests passed after
-  the current native rebuild.
-- `studio-contracts-latest-tests.log`: 66/66 tests; corresponding Vite build passed.
-- `w8-observe-real-browser.log`: 2/2 real nested browser cases; Snapshot records
-  retain six nodes, three frames and four locked packages.
-- `ctest-recovered-static.log`: 101/101 Debug native targets passed after Foundation,
-  cleanup and UnitRegistry repairs. `ctest-release.log`: 101/101 Release targets
-  passed after Trace encoding changes. Later edits require affected reruns.
-- `ctest-asan-current.log`: 101/101 ASAN targets passed after the Foundation
-  and Trace changes at `e962645` (56.33 seconds). The subsequent certification fix also passed its affected ASAN target
-  (`ctest-asan-certification.log`, 38.07 seconds).
-- `trace-optimization-tests.log`: canonical Trace byte encoding and nested source
-  attributes passed with the three affected Trace/Runner targets.
-- `format-final.log`: all 354 owned C++ files passed formatting. Module gate:
-  12 modules, no ownership/include violations. `quality-model-lock-tests.log`:
-  36 Python quality-gate regressions passed, including real nested Git fixtures.
-- `raymode-real-browser-3.log`: the real FastAPI/Studio RayMode installation,
-  graph editing, SHD export, Snapshot digest, resource drain and deletion flow
-  passed. This is separate from the generic nested CoreChain browser cases.
-- `raymode-tests.log`: three external plugin tests passed, including real model
-  execution and field-layout/invalid-input regressions. `raymode-installed-closure/
-  evidence.json`: installed compute-to-SHD execution passed while the build/SDK
-  paths were hidden; Snapshot digest and final resource drain were checked.
-- `release-trace-optimized/evidence.json`: Release development preflight passed
-  100 deterministic repeats and a short mixed soak. Trace-off upper overhead was
-  0.258%; standard Trace upper overhead was 36.10% on the persistent filesystem,
-  exceeding the 5% gate. Short duration and this failure keep certification false.
+每包使用独立 worktree、分支和构建目录；根索引由集成负责人维护，各包审计保留在独立记录中。
+实现、静态修复已经汇入开发分支，不意味着达到工作流状态 Integrated 或 Verified。
 
-## Commands and remaining production gates
+## 未关闭风险与后续门禁
 
-Root: `cmake --preset gcc-debug`, `cmake --build --preset gcc-debug`,
-`ctest --preset gcc-debug`. Install matching yaml-cpp/libarchive explicitly; no
-implicit downloads. Service integration must set OPENOCEAN_APP_HOST,
-OPENOCEAN_PLUGIN_BUILDER, OPENOCEAN_MOCK_WORKER and OPENOCEAN_COMMAND_MOCK_TOOL to
-this build. Studio: `npm --prefix studio test`, `npm --prefix studio run build`.
-Use separate worktrees, builds, runtime stores and ports for each work package.
+- 本轮所有运行测试暂缓，历史通过数字不能认证新代码。包括运行状态、嵌套帧隔离、失败输出提交、checkpoint 身份和原子写失败，都必须重新运行相应回归。
+- SDK 写者互斥不等于整个复合闭包的崩溃原子性；跨独立进程的安装与 Engine 活动运行之间尚无共享租约。部分 HotReload generation 回退和清理重试仍需事务协议。
+- Engine 结束运行的元数据、诊断和每运行事件环保留到 Engine 生命周期结束；尚无自动历史淘汰。释放线程/worker/共享区不代表历史内存有全局上界。
+- Service 全部 HTTP body/结果文件内存限制、Windows Job/继承管道和清理失败场景仍需完整验证。
+- 标准 Trace 的历史磁盘开销约 35.6%，仍高于 5%；本轮未重测或宣称解决。
+- 历史覆盖率仍未达门禁（修改行 75.322%、分支 39.664%、关键链 82.098%）；搬迁不豁免覆盖率，当前未生成新报告。
+- Linux 最终 sanitizer/完整测试、Windows UCRT/MSVC/clang-cl、真 Service 浏览器 E2E、外部插件与干净发布物、1h/8h 稳定性均未完成本候选认证。
+- Windows 8 小时验收由用户明确暂缓；本轮其余测试也暂缓，均不记为通过。Linux 干净产品 bundle 尚待完善。
+- 外部依赖锁不变：插件 `bd6204e7e63bd6d70c0e980690173910d80d2d4d`，Field-RayMode 模型 `4d3cfdf225805579f554716c911b67f72c4b8f17`。本轮没有重新运行插件数值/执行认证。
 
-**Production Closed: false.** Remaining evidence: final-candidate native and real
-browser suites, broader property/fuzz cases and minimization, Windows UCRT/MSVC/
-clang-cl, Linux sanitizers, generated line/branch coverage, final-platform external SDK/domain plugin
-consumers, Release Trace thresholds, clean product packages and continuous mixed
-soaks. Recollect affected evidence after final behavior changes.
-
-| Continuous soak gate | Current disposition |
-|---|---|
-| Linux 1 hour / 8 hours | Required; pending a frozen validated Release candidate |
-| Windows 1 hour | Required; pending platform build and validation |
-| Windows 8 hours | **User deferred on 2026-09-13 (用户暂缓)**; do not run or request a host now; not passed |
-
-Other gates are not waived by the Windows 8-hour deferral. No short run, historical
-result or generated fixture substitutes for required production evidence.
-
-## Active verification gaps
-
-- Latest implementation candidate: `86ee537`. GitHub API requests currently fail with EOF;
-  current remote native/Windows results have not been retrieved. Historical CI
-  cannot certify this candidate. Windows 8-hour deferral remains narrowly scoped.
-- `static-integrated.json` retains the failed full analysis: seven clang-tidy
-  move-to-const-reference findings and 133 cppcheck style/performance findings.
-  The seven moves have been corrected and the two translation units pass targeted
-  clang-tidy; a full final static gate is still required. Owning SDK results must
-  not become dangling references merely to satisfy a performance suggestion.
-- Coverage collection now succeeds with pinned gcovr 8.6 JSON. At `e962645`,
-  `ctest-coverage-final.log` passed 100/100 targets in 231.77 seconds, with no
-  missing production translation units. `build/gcc-coverage/coverage-gate.json`
-  reports modified-line coverage **75.322137%** (10405/13814), modified-branch
-  coverage **39.663805%** (14417/36348), and critical-chain physical-line coverage
-  **82.098020%** (20403/24852): all below the required thresholds. Raw
-  `coverage.json`, HTML, stage timings and original failed LCOV attempts are
-  retained. Exception branches, function instances and historical exclusion
-  markers remain counted. Gate/tool regression suite: 41/41 passed, including
-  an actual GCC fixture whose never-executed object must have zero-hit coverage.
-- The largest uncovered modified-line sets are Engine (407), SDK (352), AppHost
-  (345), Language Runtime (139) and DAG Runtime (113). Supplementing AppHost
-  producer/Service scenarios and negative execution/asset/SDK cases is the next
-  coverage work; formatting relocation is not an exemption.
-- Persistent-disk standard Trace overhead remains above the acceptance limit.
-  Faster tmpfs measurements do not substitute for the recorded filesystem gate.
-- The external model replacement is now implemented, not blocked: distribution
-  locks plugin `bd6204e7e63bd6d70c0e980690173910d80d2d4d` (0.2.0) and
-  `OpenOceanAcoustic/OpenOcean-Field-RayMode` at
-  `4d3cfdf225805579f554716c911b67f72c4b8f17`, including exact Git trees,
-  submodule path and repository URL. The plugin feature branch is pushed;
-  PR creation has failed with network EOF. Linux real AppHost execution and the full Service/Studio browser flow passed;
-  Windows execution and domain numerical certification are not claimed.
-- `86ee537` repairs the full plugin certification harness: recovery computation
-  uses the resolved worker run budget instead of the 5-second health deadline,
-  records that budget, and preserves lease/worker failure diagnostics. The
-  slow-recovery and request-id-mismatch regressions pass (`certification-budget-tests.log`).
-  Original RayMode full-certification failure is retained. The fixed profile
-  passed all 23 checks (`raymode-full-certification-fixed/compute.json`), including
-  fault rejection, fresh-worker recovery and final zero resources; writer health
-  also passed (`raymode-full-certification/writer.json`). The affected ASAN
-  certification target passed. This certifies the tested Linux plugin execution
-  contract, not physical accuracy, Windows or full product production closure.
-- The coverage artifact remains pinned to `e962645`; `86ee537` changes
-  certification behavior and requires recollecting affected coverage before a
-  production claim. GitHub PR-body updates and current CI queries still fail
-  with network EOF; the review description is prepared in `/tmp/openocean-alpha-pr.md`.
-- Distribution assembly currently targets Windows x86_64. Linux SDK consumption
-  is verified separately; a clean Linux product bundle remains to be implemented.
+[重构前历史证据快照](docs/framework/当前/后M20开发日志/2026-09-13_PRE_DECOUPLING_CONTEXT.md)保留原测试、覆盖率、性能与网络记录，均注明历史性质。

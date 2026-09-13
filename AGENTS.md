@@ -442,3 +442,51 @@ OS permission sandbox against actively escaping malicious code. Engine-wide
 budgets must account across runs; run completion cannot clean another run's
 resources. Old identity checkpoints fail explicitly, while old snapshots remain
 available for read-only reporting.
+
+## Functional Decomposition And State Ownership
+
+Keep public Engine, SDK, Service and API-client facades as composition and
+compatibility boundaries. Extract cohesive behavior with narrow private interfaces
+and an explicit state owner, not numbered fragments or a universal mutable Context.
+Do not include implementation translation units or move them into giant headers.
+Bindings and Snapshot coordination belong to Runtime; encoding/storage use their
+own modules. Reuse Runner, Project transactions, activation/scheduling and package
+services instead of creating alternative execution paths.
+
+Session components own authoring revisions and bindings. Preparation captures
+assets and resolves immutable execution identities; execution must not read mutable
+authoring registries. Run components own controls, threads and per-run resources;
+observation receives immutable copies or read-only handles. Preserve instance and
+frame ownership through nested execution, failure, cancellation and recovery.
+
+Registry locks protect reservations, publication and state transitions only.
+Perform filesystem operations, process waits, thread joins and callbacks outside
+those locks. Use scoped, exception-safe reserve/commit/release transitions across
+components. Plugin maintenance excludes active run admission; installation owns
+its staging and writer serialization. Cleanup is idempotent, and failed cleanup
+retains ownership and observable diagnostics until reconciliation.
+
+Process owns platform handles, tree containment, pipes, deadlines and cancellation;
+Python and other execution adapters own specifications and domain serialization.
+Pool accounting must not invoke potentially reentrant cleanup callbacks under its
+registry lock. Transport limits apply before complete lines are accumulated, and
+fault notification cannot depend on capacity in the response queue. Generations
+isolate retired process responses; never replay potentially side-effecting commands.
+
+Service domains share one AppHost adapter and state repository. Each Studio asset
+session owns its edit queue and revision; observations are scoped by run identity.
+Cancel obsolete work or reject stale responses before publication. Revision conflicts
+must surface to the author, never silently replay mutations against a newer asset.
+Components receive only the capabilities/data they need; backend validation remains
+the source of connection and execution legality.
+
+Module and tool manifests own all implementation sources and private headers.
+Declare tool dependencies and shared tool headers explicitly; reject unknown owners,
+undeclared/private dependencies and cycles even when a tool is disabled. Third-party
+implementation libraries belong to their actual consumers and retain those boundaries
+in standalone SDK exports. Relocation, interface refactoring and behavior fixes must
+remain separately reviewable. File size identifies concentration, not correctness.
+
+Distinguish code inspection, compilation, test execution and production evidence.
+When execution is deferred by the user, keep authored regressions and record them
+as unrun; never promote a package to Verified using historical results or compilation.
