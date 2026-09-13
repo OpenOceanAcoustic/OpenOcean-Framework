@@ -1,0 +1,38 @@
+{
+  "target": "openocean_application",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "identity",
+    "storage",
+    "observability",
+    "project",
+    "compiler",
+    "process",
+    "runtime",
+    "plugin_package",
+    "plugin_execution"
+  ],
+  "sources": [
+    "cpp/src/api/runner.cpp",
+    "cpp/src/app/composite_package_service.cpp",
+    "cpp/src/app/composite_package_service.hpp",
+    "cpp/src/app/control_contract.cpp",
+    "cpp/src/app/openocean_engine.cpp",
+    "cpp/src/cli/cli.cpp",
+    "cpp/src/plugin/runtime_resolver.cpp",
+    "cpp/src/plugin/sdk_runtime_example.cpp",
+    "cpp/src/plugin/certification.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/api/runner.hpp",
+    "cpp/include/openocean/app/control_contract.hpp",
+    "cpp/include/openocean/app/openocean_engine.hpp",
+    "cpp/include/openocean/cli/cli.hpp",
+    "cpp/include/openocean/plugin/runtime_resolver.hpp",
+    "cpp/include/openocean/plugin/certification.hpp"
+  ],
+  "tests": [
+    "test_openocean_engine"
+  ]
+}

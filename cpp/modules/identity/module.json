@@ -1,0 +1,17 @@
+{
+  "target": "openocean_identity",
+  "dependencies": [
+    "foundation",
+    "contracts"
+  ],
+  "sources": [
+    "cpp/src/identity/execution_identity.cpp",
+    "cpp/src/versioning/version_lock.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/versioning/version_lock.hpp"
+  ],
+  "tests": [
+    "test_fingerprint"
+  ]
+}

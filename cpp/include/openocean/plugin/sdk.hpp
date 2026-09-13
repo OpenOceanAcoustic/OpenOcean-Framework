@@ -6,8 +6,8 @@
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/contracts/contract_validation.hpp"
 #include "hot_reload.hpp"
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
+namespace openocean::runtime { class NodeExecutorRegistry; }
+
 #include "openocean/wire/stable_abi.hpp"
 
 #include <nlohmann/json.hpp>
@@ -1284,7 +1284,7 @@ template <class Request, class Response>
     std::string worker_entrypoint);
 [[nodiscard]] compiler::ExecutionPlan arithmetic_example_execution_plan(
     std::string node_id = "arithmetic_sum");
-[[nodiscard]] runtime::RunContext::DataPayload arithmetic_example_input_payload(
+[[nodiscard]] std::vector<std::uint8_t> arithmetic_example_input_payload(
     double lhs,
     double rhs);
 [[nodiscard]] Status install_arithmetic_example_executor(

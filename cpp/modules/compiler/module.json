@@ -1,0 +1,24 @@
+{
+  "target": "openocean_compiler",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "identity"
+  ],
+  "sources": [
+    "cpp/src/compiler/blueprint_program_compiler.cpp",
+    "cpp/src/compiler/execution_plan_validator.cpp",
+    "cpp/src/compiler/graph_compiler.cpp",
+    "cpp/src/compiler/control_data_validation.hpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/compiler/blueprint_program_compiler.hpp",
+    "cpp/include/openocean/compiler/execution_plan_validator.hpp",
+    "cpp/include/openocean/compiler/graph_compiler.hpp"
+  ],
+  "tests": [
+    "test_graph_compiler",
+    "test_execution_plan_validator",
+    "test_blueprint_program_compiler"
+  ]
+}

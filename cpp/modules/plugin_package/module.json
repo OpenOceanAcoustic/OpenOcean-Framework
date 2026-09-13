@@ -1,0 +1,22 @@
+{
+  "target": "openocean_plugin_package",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "identity",
+    "storage"
+  ],
+  "sources": [
+    "cpp/src/plugin/hot_reload.cpp",
+    "cpp/src/plugin/sdk.cpp",
+    "cpp/src/plugin/sdk_authoring.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/plugin/hot_reload.hpp",
+    "cpp/include/openocean/plugin/sdk.hpp",
+    "cpp/include/openocean/plugin/sdk_authoring.hpp"
+  ],
+  "tests": [
+    "test_sdk_package_boundary"
+  ]
+}

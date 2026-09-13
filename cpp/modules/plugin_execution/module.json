@@ -1,0 +1,30 @@
+{
+  "target": "openocean_plugin_execution",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "identity",
+    "storage",
+    "process",
+    "runtime",
+    "plugin_package"
+  ],
+  "sources": [
+    "cpp/src/command/command_runtime.cpp",
+    "cpp/src/nodes/builtin_nodes.cpp",
+    "cpp/src/plugin/cpp_model_worker.cpp",
+    "cpp/src/process/protocol_worker_runtime.cpp",
+    "cpp/src/python/python_worker.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/command/command_runtime.hpp",
+    "cpp/include/openocean/nodes/builtin_nodes.hpp",
+    "cpp/include/openocean/process/protocol_worker_runtime.hpp",
+    "cpp/include/openocean/python/python_worker.hpp"
+  ],
+  "tests": [
+    "test_command_runtime",
+    "test_python_worker",
+    "test_protocol_worker_runtime"
+  ]
+}

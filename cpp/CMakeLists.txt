@@ -173,41 +173,22 @@ message(STATUS "Third-party library: libarchive (system package)")
 add_library(openocean_core STATIC)
 oo_set_archive_output(openocean_core "${OO_CORE_BIN_DIR}/lib")
 
-target_include_directories(openocean_core
-    PUBLIC
-        "${OO_ROOT}/include"
-    PRIVATE
-        "${CMAKE_BINARY_DIR}/generated"
-)
-
-target_include_directories(openocean_core
-    SYSTEM PUBLIC
-        ${OO_PUBLIC_HEADERONLY_INCLUDES}
-)
-
-target_include_directories(openocean_core
-    SYSTEM PRIVATE
-        ${OO_PRIVATE_HEADERONLY_INCLUDES}
-)
-
-target_compile_features(openocean_core PUBLIC cxx_std_20)
-oo_apply_compiler_warnings(openocean_core)
-
+# All object modules share toolchain settings, never the aggregate implementation.
+add_library(openocean_build_settings INTERFACE)
+target_include_directories(openocean_build_settings INTERFACE "${OO_ROOT}/include")
+target_include_directories(openocean_build_settings SYSTEM INTERFACE ${OO_PUBLIC_HEADERONLY_INCLUDES})
+target_compile_features(openocean_build_settings INTERFACE cxx_std_20)
+target_include_directories(openocean_build_settings INTERFACE "${CMAKE_BINARY_DIR}/generated")
+target_link_libraries(openocean_build_settings INTERFACE yaml-cpp::yaml-cpp OpenOceanLibArchive)
 if(OO_USE_MIMALLOC)
-    target_link_libraries(openocean_core PUBLIC mimalloc-static)
-    target_compile_definitions(openocean_core PUBLIC OPENOCEAN_USE_MIMALLOC)
+    target_link_libraries(openocean_build_settings INTERFACE mimalloc-static)
+    target_compile_definitions(openocean_build_settings INTERFACE OPENOCEAN_USE_MIMALLOC)
     if(MINGW)
         target_compile_definitions(mimalloc-static PRIVATE ERROR_COMMITMENT_MINIMUM=0)
     endif()
 endif()
-
-target_link_libraries(openocean_core PUBLIC yaml-cpp::yaml-cpp OpenOceanLibArchive)
-
-# -----------------------------------------------------------------------------
-# 源文件
-# -----------------------------------------------------------------------------
-file(GLOB_RECURSE OO_SOURCES CONFIGURE_DEPENDS "${OO_ROOT}/src/*.cpp")
-target_sources(openocean_core PRIVATE ${OO_SOURCES})
+target_link_libraries(openocean_core PUBLIC openocean_build_settings)
+include(OpenOceanModules)
 
 # -----------------------------------------------------------------------------
 # openocean_cli - product command-line entrypoint

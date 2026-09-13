@@ -294,12 +294,6 @@ Result<CacheEntry> read_cache_file(const std::string& path,
 // CacheKey
 // =============================================================================
 
-std::string CacheKey::to_string() const {
-    std::ostringstream oss;
-    oss << node_name << "@" << plugin_version << ":"
-        << fingerprint.short_hex();
-    return oss.str();
-}
 
 // =============================================================================
 // FileCacheStore

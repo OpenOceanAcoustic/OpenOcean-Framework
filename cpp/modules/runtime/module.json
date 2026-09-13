@@ -1,0 +1,49 @@
+{
+  "target": "openocean_runtime",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "identity",
+    "storage",
+    "observability"
+  ],
+  "sources": [
+    "cpp/src/debug/watch_capture.cpp",
+    "cpp/src/runtime/blueprint_language_runtime.cpp",
+    "cpp/src/runtime/dag_executor.cpp",
+    "cpp/src/runtime/execution_context.cpp",
+    "cpp/src/runtime/hybrid_checkpoint.cpp",
+    "cpp/src/runtime/hybrid_token_executor.cpp",
+    "cpp/src/runtime/node_activation_engine.cpp",
+    "cpp/src/runtime/node_context.cpp",
+    "cpp/src/runtime/run_context.cpp",
+    "cpp/src/runtime/scheduler.cpp",
+    "cpp/src/simulation/checkpoint.cpp",
+    "cpp/src/simulation/external_event_log.cpp",
+    "cpp/src/simulation/runtime.cpp",
+    "cpp/src/simulation/scheduler.cpp",
+    "cpp/src/simulation/stateful_executor.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/debug/watch_capture.hpp",
+    "cpp/include/openocean/runtime/blueprint_language_runtime.hpp",
+    "cpp/include/openocean/runtime/dag_executor.hpp",
+    "cpp/include/openocean/runtime/execution_context.hpp",
+    "cpp/include/openocean/runtime/hybrid_checkpoint.hpp",
+    "cpp/include/openocean/runtime/hybrid_token_executor.hpp",
+    "cpp/include/openocean/runtime/node_activation_engine.hpp",
+    "cpp/include/openocean/runtime/node_context.hpp",
+    "cpp/include/openocean/runtime/run_context.hpp",
+    "cpp/include/openocean/runtime/scheduler.hpp",
+    "cpp/include/openocean/simulation/checkpoint.hpp",
+    "cpp/include/openocean/simulation/external_event_log.hpp",
+    "cpp/include/openocean/simulation/runtime.hpp",
+    "cpp/include/openocean/simulation/scheduler.hpp",
+    "cpp/include/openocean/simulation/stateful_executor.hpp"
+  ],
+  "tests": [
+    "test_node_activation_engine",
+    "test_run_context",
+    "test_dag_executor"
+  ]
+}

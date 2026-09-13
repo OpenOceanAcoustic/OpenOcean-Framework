@@ -5,7 +5,7 @@
 #include "run_snapshot.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
-#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/execution_result.hpp"
 
 #include <string>
 #include <vector>

@@ -1,0 +1,20 @@
+{
+  "target": "openocean_process",
+  "dependencies": [
+    "foundation",
+    "contracts",
+    "storage"
+  ],
+  "sources": [
+    "cpp/src/process/plugin_data_plane.cpp",
+    "cpp/src/process/process_pool.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/process/plugin_data_plane.hpp",
+    "cpp/include/openocean/process/process_pool.hpp",
+    "cpp/include/openocean/process/process_lifecycle.hpp"
+  ],
+  "tests": [
+    "test_process_pool"
+  ]
+}

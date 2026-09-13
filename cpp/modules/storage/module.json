@@ -1,0 +1,22 @@
+{
+  "target": "openocean_storage",
+  "dependencies": [
+    "foundation",
+    "contracts"
+  ],
+  "sources": [
+    "cpp/src/artifact/artifact_transport.cpp",
+    "cpp/src/artifact/shared_artifact_store.cpp",
+    "cpp/src/cache/cache_store.cpp",
+    "cpp/src/wire/stable_abi.cpp"
+  ],
+  "headers": [
+    "cpp/include/openocean/artifact/artifact_transport.hpp",
+    "cpp/include/openocean/artifact/shared_artifact_store.hpp",
+    "cpp/include/openocean/cache/cache_store.hpp",
+    "cpp/include/openocean/wire/stable_abi.hpp"
+  ],
+  "tests": [
+    "test_shared_artifact_store"
+  ]
+}

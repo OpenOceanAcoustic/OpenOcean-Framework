@@ -63,11 +63,19 @@ endfunction()
 # -----------------------------------------------------------------------------
 macro(oo_add_test name)
     add_executable(${name} ${ARGN})
+    get_property(_module GLOBAL PROPERTY "OPENOCEAN_TEST_MODULE_${name}")
+    if(NOT _module)
+        set(_module openocean_core)
+    endif()
     target_link_libraries(${name}
         PRIVATE
-            openocean_core
+            ${_module}
             Catch2WithMain
     )
+    # Integration fixtures may compile graphs without widening the module's dependencies.
+    if("${name}" MATCHES "^test_(command_runtime|python_worker|protocol_worker_runtime|hybrid_token_executor)$")
+        target_link_libraries(${name} PRIVATE openocean_compiler)
+    endif()
     target_include_directories(${name}
         PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/include"
