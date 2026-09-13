@@ -1,0 +1,30 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getOutputPreview } from '../../api/client';
+import { ScalarGridPreview } from './ScalarGridPreview';
+vi.mock('../../api/client', () => ({ getOutputPreview: vi.fn() }));
+const content = (title: string) => JSON.stringify({
+  format: 'openocean.scalar-grid.v1', title,
+  x: { label: 'x', unit: 'm', values: [0] }, y: { label: 'y', unit: 'm', values: [0] },
+  values: [1], valid: [true], value: { label: 'scalar', unit: '1', reference: 'explicit' },
+});
+const outputs = [{ id: 'node.result', schemaId: 'display', sizeBytes: 100, digest: 'a', preview: true }];
+afterEach(() => vi.restoreAllMocks());
+describe('snapshot preview request ownership', () => {
+  it('aborts and rejects late responses after switching runs', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    let finish!: (response: { ok: boolean; path: string; content: string }) => void;
+    const pending = new Promise<{ ok: boolean; path: string; content: string }>(resolve => { finish = resolve; });
+    vi.mocked(getOutputPreview).mockImplementation((run) => run === 'old' ? pending :
+      Promise.resolve({ ok: true, path: '', content: content('Current run grid') }));
+    const { rerender } = render(<ScalarGridPreview runId="old" outputs={outputs} />);
+    await waitFor(() => expect(getOutputPreview).toHaveBeenCalled());
+    const oldSignal = vi.mocked(getOutputPreview).mock.calls[0][2];
+    rerender(<ScalarGridPreview runId="new" outputs={outputs} />);
+    await screen.findByText('Current run grid');
+    expect(oldSignal?.aborted).toBe(true);
+    await act(async () => { finish({ ok: true, path: '', content: content('Stale grid') }); await pending; });
+    expect(screen.queryByText('Stale grid')).toBeNull();
+    expect(screen.getByText('Current run grid')).toBeTruthy();
+  });
+});

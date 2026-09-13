@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
+import json
+import re
 from typing import Any
 
 from openocean_service.adapters.app_host import AppHostError
@@ -92,6 +95,49 @@ class ObservationService:
     def read_snapshot(self, run_id: str) -> tuple[Path, str]:
         run = self.store.get_run(run_id)
         return self._read_run_file(run.snapshot_path, "snapshot")
+
+
+    def read_preview(self, run_id: str, output_id: str) -> tuple[Path, str]:
+        run = self.store.get_run(run_id)
+        if not run.snapshot_path:
+            raise FileNotFoundError("run has no published snapshot")
+        snapshot_path = Path(run.snapshot_path).resolve()
+        snapshot_path.relative_to(self.config.workspace_root.resolve())
+        with snapshot_path.open("rb") as stream:
+            snapshot_bytes = stream.read(16 * 1024 * 1024 + 1)
+        if len(snapshot_bytes) > 16 * 1024 * 1024:
+            raise ValueError("snapshot exceeds preview discovery byte limit")
+        snapshot = json.loads(snapshot_bytes)
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("metadata"), dict):
+            raise ValueError("snapshot metadata is invalid")
+        if snapshot["metadata"].get("run_id") != run_id:
+            raise ValueError("snapshot identity does not match the selected run")
+        outputs = snapshot.get("outputs", [])
+        if not isinstance(outputs, list) or not all(isinstance(item, dict) for item in outputs):
+            raise ValueError("snapshot outputs are invalid")
+        matches = [item for item in outputs if item.get("id") == output_id]
+        if len(matches) != 1:
+            raise ValueError("preview output is absent or ambiguous in the run snapshot")
+        output = matches[0]
+        uri = output.get("artifact_uri", "")
+        matched = re.fullmatch(r"openocean-preview://sha256/([0-9a-f]{64})", uri) if isinstance(uri, str) else None
+        if not matched or output.get("content_type") != "application/vnd.openocean.scalar-grid+json":
+            raise ValueError("output does not declare a supported persisted preview")
+        root = snapshot_path.parent / (snapshot_path.name + ".previews")
+        # Derive the path from a snapshot-owned digest, never accept a client/plugin path.
+        path = (root / (matched.group(1) + ".json")).resolve()
+        path.relative_to(root.resolve())
+        path.relative_to(self.config.workspace_root.resolve())
+        with path.open("rb") as stream:
+            raw = stream.read(8 * 1024 * 1024 + 1)
+        if len(raw) > 8 * 1024 * 1024 or len(raw) != output.get("size_bytes"):
+            raise ValueError("preview byte count does not match the snapshot")
+        if hashlib.sha256(raw).hexdigest() != matched.group(1):
+            raise ValueError("preview digest does not match the snapshot")
+        payload = json.loads(raw)
+        if not isinstance(payload, dict) or payload.get("format") != "openocean.scalar-grid.v1":
+            raise ValueError("preview format is invalid")
+        return path, raw.decode("utf-8")
 
 
     def read_report(self, run_id: str) -> tuple[Path, str]:

@@ -113,3 +113,10 @@ export async function getTraceEvents(
   await ensureOk(response, 'trace query failed');
   return response.json() as Promise<TraceEventPage>;
 }
+
+export async function getOutputPreview(runId: string, outputId: string, signal?: AbortSignal): Promise<FileContentResponse> {
+  const params = new URLSearchParams({ output_id: outputId });
+  const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/preview?${params}`, { signal });
+  await ensureOk(response, 'preview read failed');
+  return response.json() as Promise<FileContentResponse>;
+}

@@ -28,7 +28,8 @@
     "cpp/src/runtime/runtime_executor_registry.cpp",
     "cpp/src/runtime/runtime_input_binding.cpp",
     "cpp/src/runtime/runtime_mapping.cpp",
-    "cpp/src/runtime/runtime_snapshot.cpp"
+    "cpp/src/runtime/runtime_snapshot.cpp",
+    "cpp/src/runtime/runtime_presentation.cpp"
   ],
   "headers": [
     "cpp/include/openocean/debug/watch_capture.hpp",
@@ -50,7 +51,8 @@
     "cpp/src/runtime/runtime_cache.hpp",
     "cpp/src/runtime/runtime_input_binding.hpp",
     "cpp/src/runtime/runtime_mapping.hpp",
-    "cpp/src/runtime/runtime_snapshot.hpp"
+    "cpp/src/runtime/runtime_snapshot.hpp",
+    "cpp/src/runtime/runtime_presentation.hpp"
   ],
   "tests": [
     "test_blueprint_language_runtime",

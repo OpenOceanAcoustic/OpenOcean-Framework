@@ -397,7 +397,7 @@
           },
           "package_execution_kind": {
             "default": "unknown",
-            "description": "Backend package execution kind: native_worker, generic_cli, or blueprint_program.",
+            "description": "Backend package execution kind: native_worker, python_worker, generic_cli, or blueprint_program.",
             "title": "Package Execution Kind",
             "type": "string"
           },
@@ -6769,6 +6769,57 @@
         "summary": "Request cooperative pause",
         "tags": [
           "runs"
+        ]
+      }
+    },
+    "/runs/{run_id}/preview": {
+      "get": {
+        "operationId": "get_preview_runs__run_id__preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "output_id",
+            "required": true,
+            "schema": {
+              "title": "Output Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileContentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read an explicit bounded scalar-grid preview from the run snapshot",
+        "tags": [
+          "reports"
         ]
       }
     },

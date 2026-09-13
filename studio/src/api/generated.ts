@@ -1031,6 +1031,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read an explicit bounded scalar-grid preview from the run snapshot */
+        get: operations["get_preview_runs__run_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/report": {
         parameters: {
             query?: never;
@@ -1779,7 +1796,7 @@ export interface components {
             node_template_id: string;
             /**
              * Package Execution Kind
-             * @description Backend package execution kind: native_worker, generic_cli, or blueprint_program.
+             * @description Backend package execution kind: native_worker, python_worker, generic_cli, or blueprint_program.
              * @default unknown
              */
             package_execution_kind: string;
@@ -5991,6 +6008,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_preview_runs__run_id__preview_get: {
+        parameters: {
+            query: {
+                output_id: string;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileContentResponse"];
                 };
             };
             /** @description Validation Error */

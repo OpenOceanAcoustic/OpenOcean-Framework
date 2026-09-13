@@ -3,6 +3,7 @@ import { CircleCheck, FileClock, TerminalSquare } from 'lucide-react';
 import type { FileContentResponse, ProjectHistoryResponse } from '../../api/client';
 import { artifactPreview, type SnapshotSummary } from '../scratch/scratchModel';
 import type { StudioProblem } from '../studioState';
+import { ScalarGridPreview } from '../results/ScalarGridPreview';
 import { PanelEmptyState } from './PanelEmptyState';
 
 export function ProblemsPanel({ problems, onNavigate }: {
@@ -20,6 +21,7 @@ export function ProblemsPanel({ problems, onNavigate }: {
 
 export function OutputPanel({
   mode,
+  runId = "",
   snapshot,
   report,
   operationLog,
@@ -27,6 +29,7 @@ export function OutputPanel({
   onModeChange,
 }: {
   mode: 'log' | 'snapshot' | 'report';
+  runId?: string;
   snapshot: FileContentResponse | null;
   report: FileContentResponse | null;
   operationLog: string[];
@@ -43,6 +46,7 @@ export function OutputPanel({
         </div>
         {resultSummary ? <span>{resultSummary.outcome} / {resultSummary.outputs.length} 个输出</span> : <span>尚无已物化结果</span>}
       </div>
+      {mode !== "log" && resultSummary && runId ? <ScalarGridPreview key={runId} runId={runId} outputs={resultSummary.outputs} /> : null}
       <pre className="studio-output-content"><TerminalSquare size={13} /> {artifactPreview(mode, snapshot, report, operationLog)}</pre>
     </div>
   );

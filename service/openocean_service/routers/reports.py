@@ -19,3 +19,10 @@ def get_snapshot(run_id: str, service: EngineService = Depends(engine_service)) 
 def get_report(run_id: str, service: EngineService = Depends(engine_service)) -> dict:
     path, content = service.read_report(run_id)
     return {"ok": True, "path": str(path), "content": content}
+
+
+@router.get("/runs/{run_id}/preview", response_model=FileContentResponse,
+            summary="Read an explicit bounded scalar-grid preview from the run snapshot")
+def get_preview(run_id: str, output_id: str, service: EngineService = Depends(engine_service)) -> dict:
+    path, content = service.read_preview(run_id, output_id)
+    return {"ok": True, "path": str(path), "content": content}

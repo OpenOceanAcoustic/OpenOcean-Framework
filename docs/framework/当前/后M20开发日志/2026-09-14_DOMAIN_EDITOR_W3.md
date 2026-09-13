@@ -91,3 +91,35 @@ six pre-existing dependencies using obsolete namespace-based rules; it is not th
 current module inventory gate. Targeted patch/version/missing-root regressions are
 authored and unrun. Full build/link and real package/model execution remain root
 integration/later runtime evidence respectively.
+
+
+## Explicit result presentation follow-up
+
+Runtime recognizes only an explicit `openocean.scalar-grid.v1` output projection:
+`x/y {label,unit,values}`, flat y-major `values` and `valid`, and
+`value {label,unit,reference}`. It validates finite strictly monotonic axes,
+matching shapes and masks, at most 65,536 cells and 8 MiB. Other payloads retain
+their existing digest-only representation; no marine names or physical meanings
+are inferred. Above-byte-budget outputs are not promoted to previews.
+
+Validated bytes are atomically persisted beside the owning run Snapshot, using
+a SHA256 filename. Snapshot outputs carry the content type and an opaque
+`openocean-preview://sha256/...` identity. Publication errors propagate to the
+existing Snapshot status; no URI is advertised for failed writes. These are
+persistent result files, not temporary worker allocations. Returned public
+outputs may be presented; private nested frame values are not traversed.
+
+Service's selected-run/output endpoint verifies Snapshot run identity, workspace
+containment, derived SHA256 path, byte count and digest before returning bounded
+content. It accepts no caller-provided file path and starts no new process.
+Studio rejects late responses after run/output changes, labels axes, units,
+reference and invalid cells, and renders at most 256 × 256 cells. Larger axes
+have an explicit sampled-preview notice and no interpolation claim. Snapshot and
+report panels display this view; undeclared/raw results remain ordinary outputs.
+
+C++ syntax compilation of presentation, Snapshot coordination and DAG regression
+TU passes. Studio typecheck, OpenAPI regeneration, Python AST parsing and current
+12-module ownership/boundary gates pass. New persistence/error, path/digest/run
+isolation, bounded-grid and stale-response regressions are authored **not run**.
+Full native integration, real browser/model execution and performance remain
+outstanding evidence. No runtime stability or production certification claim.

@@ -8,12 +8,15 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
 
+#include "../../../src/runtime/runtime_presentation.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/debug/debug_controller.hpp"
@@ -721,4 +724,50 @@ TEST_CASE("DAGExecutor keeps blocking plugin work off the computation worker",
     const auto result = executor.execute(plan, context);
     REQUIRE(result.all_succeeded);
     REQUIRE(advanced.load());
+}
+
+TEST_CASE("Scalar grid previews persist only declared bounded outputs",
+          "[runtime][snapshot][presentation]") {
+    TempDir directory;
+    const auto snapshot = directory.root / "run.snapshot.json";
+    auto grid = nlohmann::json::parse(R"({"format":"openocean.scalar-grid.v1",
+        "x":{"label":"sample","unit":"m","values":[0,10]},
+        "y":{"label":"depth","unit":"m","values":[5]},
+        "values":[1,2],"valid":[true,false],
+        "value":{"label":"measurement","unit":"dB","reference":"explicit"}})");
+    const auto bytes = grid.dump();
+    auto stored = detail::persist_scalar_grid_preview(payload(bytes), snapshot);
+    REQUIRE(stored.ok());
+    REQUIRE(stored.value().has_value());
+    const std::string prefix = "openocean-preview://sha256/";
+    REQUIRE(stored.value()->starts_with(prefix));
+    const auto file = directory.root / "run.snapshot.json.previews" /
+                      (stored.value()->substr(prefix.size()) + ".json");
+    std::ifstream input(file);
+    const std::string actual((std::istreambuf_iterator<char>(input)), {});
+    REQUIRE(actual == bytes);
+    const auto raw = detail::persist_scalar_grid_preview(payload(R"({"values":[1]})"), snapshot);
+    REQUIRE(raw.ok());
+    REQUIRE_FALSE(raw.value().has_value());
+    grid["valid"] = nlohmann::json::array({true});
+    REQUIRE_FALSE(detail::persist_scalar_grid_preview(payload(grid.dump()), snapshot).ok());
+    grid["valid"] = nlohmann::json::array({true, false});
+    grid["x"]["values"] = nlohmann::json::array({0, 0});
+    REQUIRE_FALSE(detail::persist_scalar_grid_preview(payload(grid.dump()), snapshot).ok());
+}
+
+TEST_CASE("Scalar grid publication errors retain failure instead of advertising an artifact",
+          "[runtime][snapshot][presentation]") {
+    TempDir directory;
+    const auto blocked = directory.root / "blocked.snapshot.json.previews";
+    {
+        std::ofstream file(blocked);
+        file << "occupied by a file";
+    }
+    const auto value = payload(R"({"format":"openocean.scalar-grid.v1",
+        "x":{"label":"x","unit":"m","values":[0]},
+        "y":{"label":"y","unit":"m","values":[0]},
+        "values":[1],"valid":[true],"value":{"label":"v","unit":"1","reference":"none"}})");
+    REQUIRE_FALSE(
+        detail::persist_scalar_grid_preview(value, directory.root / "blocked.snapshot.json").ok());
 }

@@ -266,6 +266,9 @@ class EngineService:
     def resume_run(self, run_id: str, new_run_id: str | None, workflow_name: str, write_report: bool) -> RunRecord:
         return self.runs.resume_run(run_id, new_run_id, workflow_name, write_report)
 
+    def read_preview(self, run_id: str, output_id: str) -> tuple[Path, str]:
+        return self.observation.read_preview(run_id, output_id)
+
     def read_snapshot(self, run_id: str) -> tuple[Path, str]:
         return self.observation.read_snapshot(run_id)
 

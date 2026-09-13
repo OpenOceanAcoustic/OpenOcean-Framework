@@ -12,7 +12,7 @@ import type { StudioTraceEvent } from '../studioState';
 export interface SnapshotSummary {
   graphId: string;
   outcome: string;
-  outputs: Array<{ id: string; schemaId: string; sizeBytes: number; digest: string }>;
+  outputs: Array<{ id: string; schemaId: string; sizeBytes: number; digest: string; preview?: boolean }>;
 }
 
 export function shortPath(path?: string) {
@@ -72,7 +72,7 @@ export function parseSnapshotSummary(content?: string): SnapshotSummary | null {
   try {
     const snapshot = JSON.parse(content) as {
       metadata?: { graph_id?: string; outcome?: string };
-      outputs?: Array<{ id?: string; schema_id?: string; size_bytes?: number; digest?: string }>;
+      outputs?: Array<{ id?: string; schema_id?: string; size_bytes?: number; digest?: string; artifact_uri?: string; content_type?: string }>;
     };
     return {
       graphId: snapshot.metadata?.graph_id ?? 'unknown graph',
@@ -82,6 +82,8 @@ export function parseSnapshotSummary(content?: string): SnapshotSummary | null {
         schemaId: output.schema_id ?? 'unknown schema',
         sizeBytes: output.size_bytes ?? 0,
         digest: output.digest ?? 'no digest',
+        preview: output.content_type === 'application/vnd.openocean.scalar-grid+json' &&
+          /^openocean-preview:\/\/sha256\/[0-9a-f]{64}$/.test(output.artifact_uri ?? ''),
       })),
     };
   } catch {

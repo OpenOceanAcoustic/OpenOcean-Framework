@@ -32,6 +32,7 @@
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/versioning/version_lock.hpp"
+#include "runtime_presentation.hpp"
 #include "runtime_snapshot.hpp"
 
 namespace openocean::runtime {
@@ -140,8 +141,8 @@ provenance::NodeExecutionRecord& node_record_for_plan_node(const compiler::Execu
                                                            std::string_view node_id,
                                                            provenance::RunSnapshot& snapshot);
 
-void append_runtime_payload_digests(const compiler::ExecutionPlan& plan, RunContext& ctx,
-                                    provenance::RunSnapshot& snapshot) {
+Status append_runtime_payload_digests(const compiler::ExecutionPlan& plan, RunContext& ctx,
+                                      provenance::RunSnapshot& snapshot) {
     for (const auto& node : plan.nodes) {
         for (const auto& binding : ctx.data_input_bindings(node.node_id)) {
             if (!ctx.has_data(binding.source_node_id, binding.source_pin_id, binding.schema_id,
@@ -193,9 +194,18 @@ void append_runtime_payload_digests(const compiler::ExecutionPlan& plan, RunCont
                 digest.content_type = std::string(kRuntimeSnapshotDataRefContentType);
                 digest.artifact_uri = std::move(*artifact_uri);
             }
+            if (digest.artifact_uri.empty()) {
+                auto preview = persist_scalar_grid_preview(payload, ctx.run_snapshot_path());
+                if (!preview.ok()) return preview.status();
+                if (preview.value()) {
+                    digest.artifact_uri = *preview.value();
+                    digest.content_type = "application/vnd.openocean.scalar-grid+json";
+                }
+            }
             snapshot.outputs.push_back(std::move(digest));
         }
     }
+    return Status::Ok();
 }
 
 provenance::NodeExecutionRecord& node_record_for_plan_node(const compiler::ExecutionPlan& plan,
@@ -677,7 +687,12 @@ public:
         append_plan_control_attributes(plan_, snapshot);
         append_node_provenance_attributes(plan_, ctx_, snapshot);
         append_language_frame_attributes(snapshot);
-        append_runtime_payload_digests(plan_, ctx_, snapshot);
+        const auto payload_status = append_runtime_payload_digests(plan_, ctx_, snapshot);
+        if (!payload_status.ok()) {
+            ctx_.set_last_run_snapshot_status(payload_status);
+            emit_snapshot_write_diagnostic(ctx_, payload_status);
+            return;
+        }
         append_pause_checkpoint_attributes(plan_, ctx_, result, snapshot);
         append_resume_checkpoint_attributes(ctx_, result, snapshot);
         append_plan_node_lifecycle_facts(plan_, result, snapshot);
