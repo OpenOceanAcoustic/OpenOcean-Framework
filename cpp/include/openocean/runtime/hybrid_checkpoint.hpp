@@ -18,7 +18,7 @@ namespace openocean::runtime {
 
 inline constexpr std::string_view kHybridCheckpointFormat =
     "openocean.hybrid_execution_checkpoint";
-inline constexpr std::uint32_t kHybridCheckpointVersion = 2;
+inline constexpr std::uint32_t kHybridCheckpointVersion = 3;
 
 struct HybridLoopCheckpoint {
     std::string node_id;

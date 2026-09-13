@@ -20,7 +20,7 @@
 
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
-#include "openocean/compiler/execution_plan.hpp"
+namespace openocean::compiler { struct ExecutionPlan; }
 #include "openocean/hashing/digest.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 
@@ -35,6 +35,8 @@
 
 namespace openocean {
 namespace cache {
+
+inline constexpr std::string_view kFingerprintIdentityVersion = "openocean.semantic_identity.v2";
 
 /// @brief 缓存指纹（256 位摘要的强类型包装）。
 struct Fingerprint {

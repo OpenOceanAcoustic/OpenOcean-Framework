@@ -374,8 +374,11 @@ struct PackageRuntimeFacts {
 
     const auto executable_digest = digest_for_runtime_executable(package, executable.value());
     hashing::HashBuilder environment_hash;
-    for (const auto& [key, value] : environment) {
+    const std::map<std::string, std::string> ordered_environment(environment.begin(), environment.end());
+    for (const auto& [key, value] : ordered_environment) {
+        environment_hash.update_canonical_u64(key.size());
         environment_hash.update(key);
+        environment_hash.update_canonical_u64(value.size());
         environment_hash.update(value);
     }
     const auto environment_fingerprint = environment.empty()

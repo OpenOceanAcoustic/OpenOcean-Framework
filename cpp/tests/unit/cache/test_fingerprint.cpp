@@ -338,3 +338,42 @@ TEST_CASE("CacheKey: to_string 格式", "[cache]") {
     REQUIRE(s.find("compute") != std::string::npos);
     REQUIRE(s.find("1.2.3") != std::string::npos);
 }
+
+TEST_CASE("Plan identity versions both endpoint schemas and callable semantics", "[cache][identity]") {
+    auto plan = cache_plan();
+    auto& connection = plan.edges[0].connection;
+    connection.resolution = PlanConnectionResolution::kDirectBinding;
+    connection.upstream_schema_id = connection.downstream_schema_id = "BuiltinParameters";
+    connection.upstream_schema_version = connection.downstream_schema_version = "1.0.0";
+    const auto original = fingerprint_execution_plan(plan);
+    REQUIRE(original.ok());
+    for (const bool upstream : {true, false}) {
+        auto changed = plan;
+        auto& endpoint = upstream ? changed.edges[0].connection.upstream_schema_version
+                                  : changed.edges[0].connection.downstream_schema_version;
+        endpoint = "2.0.0";
+        const auto updated = fingerprint_execution_plan(changed);
+        REQUIRE(updated.ok());
+        CHECK(updated.value() != original.value());
+    }
+    auto reordered = plan;
+    std::reverse(reordered.nodes.begin(), reordered.nodes.end());
+    REQUIRE(fingerprint_execution_plan(reordered).ok());
+    CHECK(fingerprint_execution_plan(reordered).value() == original.value());
+    auto changed = plan;
+    changed.nodes[0].language.kind = openocean::blueprint::LanguageNodeKind::kCall;
+    changed.nodes[0].language.target_asset_id = "another-callable";
+    REQUIRE(fingerprint_execution_plan(changed).ok());
+    CHECK(fingerprint_execution_plan(changed).value() != original.value());
+}
+
+TEST_CASE("Identity strings cannot impersonate adjacent fields", "[cache][identity][defensive]") {
+    FingerprintBuilder one, two;
+    one.feed_environment("ab", "c");
+    two.feed_environment("a", "bc");
+    CHECK(one.finalize() != two.finalize());
+    FingerprintBuilder reversed, ordered;
+    ordered.feed_environment("b", "2"); ordered.feed_environment("a", "1");
+    reversed.feed_environment("a", "1"); reversed.feed_environment("b", "2");
+    CHECK(ordered.finalize() == reversed.finalize());
+}
