@@ -889,3 +889,48 @@ def test_explicit_plugin_reference_update_uses_native_revision_and_preserves_nod
     assert updated.json()["updated_node_id"] == node_id
     assert updated.json()["created_node_id"] == ""
     assert len(updated.json()["graph_json"]["nodes"]) == 1
+
+
+def test_session_edit_and_validation_are_atomic_without_blocking_other_sessions(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from threading import Event
+    import pytest
+
+    service = client.app.state.engine_service
+    service.create_session("editing")
+    service.create_session("independent")
+    service.set_graph_execution_model("editing", "hybrid_token")
+    host_mutated = Event()
+    release_persist = Event()
+    validate_started = Event()
+    original_save = service._save_graph_mutation
+
+    def delayed_save(record, command):
+        if record.session_id == "editing":
+            host_mutated.set()
+            assert release_persist.wait(5)
+        return original_save(record, command)
+
+    def validate_editing():
+        validate_started.set()
+        return service.validate_graph("editing")
+
+    monkeypatch.setattr(service, "_save_graph_mutation", delayed_save)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        mutation = pool.submit(service.create_flow_node, "editing", "entry", 0, 0)
+        try:
+            assert host_mutated.wait(5)
+            validation = pool.submit(validate_editing)
+            assert validate_started.wait(5)
+            independent = pool.submit(service.validate_graph, "independent")
+            independent.result(timeout=3)
+            with pytest.raises(TimeoutError):
+                validation.result(timeout=0.1)
+        finally:
+            release_persist.set()
+        edited = mutation.result(timeout=5)
+        result = validation.result(timeout=5)
+    assert result["ok"]
+    document = service.get_graph("editing")
+    assert len(document["graph_json"]["nodes"]) == 1
+    assert document["graph_json"]["nodes"][0]["id"] == edited["created_node_id"]

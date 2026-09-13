@@ -2393,6 +2393,14 @@ int run_interactive(const InteractiveOptions& options) {
             continue;
         }
 
+        if ((request.contains("id") && !request["id"].is_string()) ||
+            (request.contains("command") && !request["command"].is_string())) {
+            response = interactive_failure("", "", host_status(openocean::ErrorCode::kTypeMismatch,
+                "interactive id and command must be strings", "request",
+                "Send a string request id and command; the current host remains available."));
+            std::cout << response.dump() << "\n" << std::flush;
+            continue;
+        }
         const auto id = request.value("id", std::string{});
         const auto command = request.value("command", std::string{});
         if (id.empty()) {
@@ -2433,7 +2441,20 @@ int run_interactive(const InteractiveOptions& options) {
             return 0;
         }
 
-        auto command_result = execute_command(engine, options.workspace_root, request);
+        std::optional<Json> command_result;
+        try {
+            command_result = execute_command(engine, options.workspace_root, request);
+        } catch (const Json::exception& error) {
+            response = interactive_failure(id, command, host_status(openocean::ErrorCode::kTypeMismatch,
+                error.what(), "request", "Correct the field types and retry this request."));
+            std::cout << response.dump() << "\n" << std::flush;
+            continue;
+        } catch (const std::exception& error) {
+            response = interactive_failure(id, command, host_status(openocean::ErrorCode::kInternal,
+                error.what(), "command", "Inspect this command failure; it was not reported as success."));
+            std::cout << response.dump() << "\n" << std::flush;
+            continue;
+        }
         if (!command_result.has_value()) {
             response = interactive_failure(
                 id,

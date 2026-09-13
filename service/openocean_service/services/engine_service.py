@@ -5,6 +5,8 @@ import logging
 import shutil
 import uuid
 from pathlib import Path
+from functools import wraps
+from threading import Lock, RLock
 from typing import Any
 
 from openocean_service.adapters.app_host import AppHostAdapter, AppHostError
@@ -62,6 +64,15 @@ def _resolve_package_relative(install_root: Path, relative_path: str, label: str
     return path
 
 
+def _session_transaction(method):
+    """Keep a session's read/host mutation/persist sequence atomic across requests."""
+    @wraps(method)
+    def serialized(self, session_id=None, *args, **kwargs):
+        with self._session_lock(session_id):
+            return method(self, session_id, *args, **kwargs)
+    return serialized
+
+
 class EngineService:
     def __init__(
         self,
@@ -76,6 +87,12 @@ class EngineService:
         self.adapter = adapter or InteractiveAppHostAdapter(config, self.logger)
         self.store = store or FileBackedStateStore(config)
         self.events = events or EventRing()
+        self._session_locks_guard = Lock()
+        self._session_locks: dict[str, Any] = {}
+
+    def _session_lock(self, session_id: str):
+        with self._session_locks_guard:
+            return self._session_locks.setdefault(session_id, RLock())
 
     def health(self) -> dict:
         return {
@@ -100,6 +117,7 @@ class EngineService:
         """Forward project authoring commands; C++ remains the only project fact source."""
         return self._host_command(payload)
 
+    @_session_transaction
     def bind_session_to_asset(self, session_id: str, project_id: str, asset_id: str) -> dict:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)
@@ -297,6 +315,7 @@ class EngineService:
             "templates": command.get("templates", []),
         }
 
+    @_session_transaction
     def create_session(self, session_id: str | None = None) -> SessionRecord:
         record = self.store.create_session(session_id)
         try:
@@ -311,6 +330,7 @@ class EngineService:
     def list_sessions(self) -> list[SessionRecord]:
         return self.store.list_sessions()
 
+    @_session_transaction
     def delete_session(self, session_id: str) -> None:
         record = self.store.get_session(session_id)
         try:
@@ -320,6 +340,7 @@ class EngineService:
                 raise
         self.store.delete_session(session_id)
 
+    @_session_transaction
     def set_graph(self, session_id: str, graph_json: dict | str) -> SessionRecord:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)
@@ -339,6 +360,7 @@ class EngineService:
         record.sample_node_id = ""
         return self.store.save_session(record)
 
+    @_session_transaction
     def get_graph(self, session_id: str) -> dict:
         record = self.store.get_session(session_id)
         return {
@@ -348,6 +370,7 @@ class EngineService:
             "graph_json": _json_value(record.graph_json),
         }
 
+    @_session_transaction
     def set_blueprint_document(
         self,
         session_id: str,
@@ -369,6 +392,7 @@ class EngineService:
         self.store.save_session(record)
         return self.get_blueprint_document(session_id)
 
+    @_session_transaction
     def get_blueprint_document(self, session_id: str) -> dict:
         record = self.store.get_session(session_id)
         return {
@@ -379,6 +403,7 @@ class EngineService:
             "graph_json": _json_value(record.graph_json),
         }
 
+    @_session_transaction
     def apply_graph_patch(
         self,
         session_id: str,
@@ -404,6 +429,7 @@ class EngineService:
         record.sample_node_id = ""
         return self.store.save_session(record)
 
+    @_session_transaction
     def create_socket_control(
         self,
         session_id: str,
@@ -431,6 +457,7 @@ class EngineService:
         command = self._host_command(payload)
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def create_socket_sink(
         self,
         session_id: str,
@@ -457,6 +484,7 @@ class EngineService:
         command = self._host_command(payload)
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def create_node_from_template(
         self, session_id: str, template_id: str, position_x: float, position_y: float
     ) -> dict:
@@ -473,6 +501,7 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def update_plugin_reference(self, session_id: str, node_id: str,
                                 template_id: str, expected_revision: int) -> dict:
         record = self.store.get_session(session_id)
@@ -485,6 +514,7 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def set_graph_execution_model(
         self,
         session_id: str,
@@ -511,6 +541,7 @@ class EngineService:
         self.store.save_session(record)
         return self.get_blueprint_document(session_id)
 
+    @_session_transaction
     def create_flow_node(
         self, session_id: str, kind: str, position_x: float, position_y: float
     ) -> dict:
@@ -527,6 +558,7 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def connect_exec_sockets(self, session_id: str, connection: dict[str, Any]) -> dict:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)
@@ -539,6 +571,7 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def connect_blueprint_sockets(self, session_id: str, connection: dict[str, Any]) -> dict:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)
@@ -551,6 +584,7 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def connect_compatible_fields(
         self, session_id: str, source_node_id: str, target_node_id: str
     ) -> dict:
@@ -566,6 +600,7 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def update_node_field_value(
         self, session_id: str, node_id: str, pin_id: str, field_path: str, value: Any
     ) -> dict:
@@ -583,6 +618,7 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def remove_blueprint_connection(self, session_id: str, edge_id: str) -> dict:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)
@@ -595,6 +631,7 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    @_session_transaction
     def load_installed_sample(self, session_id: str, plugin_id: str, plugin_version: str, node_id: str) -> SessionRecord:
         record = self.store.get_session(session_id)
         self._reject_graph_edit_if_active(record)
@@ -614,6 +651,7 @@ class EngineService:
         record.sample_node_id = node_id
         return self.store.save_session(record)
 
+    @_session_transaction
     def validate_graph(self, session_id: str) -> dict:
         record = self.store.get_session(session_id)
         self._ensure_host_session(record)
@@ -623,6 +661,7 @@ class EngineService:
         )
         return {"ok": True, **result}
 
+    @_session_transaction
     def start_run(
         self, session_id: str, run_id: str | None, workflow_name: str,
         write_report: bool, write_trace: bool = False,
@@ -675,6 +714,7 @@ class EngineService:
         run = self.store.get_run(run_id)
         return self._sync_run_status(run)
 
+    @_session_transaction
     def start_debug_run(self, session_id: str, request: dict) -> dict:
         record = self.store.get_session(session_id)
         if record.active_run_id:
@@ -1132,20 +1172,21 @@ class EngineService:
         return run
 
     def _sync_session_after_run(self, run: RunRecord) -> None:
-        try:
-            session = self.store.get_session(run.session_id)
-        except KeyError:
-            return
-        terminal = {"completed", "failed", "cancelled"}
-        if run.lifecycle in terminal and session.active_run_id == run.run_id:
-            session.active_run_id = ""
-            session.lifecycle = "idle" if run.lifecycle == "completed" else run.lifecycle
-            self.store.save_session(session)
-            return
-        if run.lifecycle == "paused":
-            session.lifecycle = "paused"
-            session.active_run_id = run.run_id
-            self.store.save_session(session)
+        with self._session_lock(run.session_id):
+            try:
+                session = self.store.get_session(run.session_id)
+            except KeyError:
+                return
+            terminal = {"completed", "failed", "cancelled"}
+            if run.lifecycle in terminal and session.active_run_id == run.run_id:
+                session.active_run_id = ""
+                session.lifecycle = "idle" if run.lifecycle == "completed" else run.lifecycle
+                self.store.save_session(session)
+                return
+            if run.lifecycle == "paused":
+                session.lifecycle = "paused"
+                session.active_run_id = run.run_id
+                self.store.save_session(session)
 
     @staticmethod
     def _host_session_id(session_id: str) -> str:

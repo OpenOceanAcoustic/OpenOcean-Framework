@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import subprocess
+
 import pytest
 
 from openocean_service.adapters.app_host import AppHostError
@@ -61,3 +64,31 @@ def test_interactive_adapter_restarts_after_unexpected_host_exit(service_config)
         assert adapter._process.pid != first_pid
     finally:
         adapter.close()
+
+
+def test_native_interactive_host_rejects_malformed_fields_and_keeps_same_session(service_config) -> None:
+    requests = [
+        {"id": 7, "command": "ping"},
+        {"id": "bad-command", "command": []},
+        {"id": "create", "command": "create_session", "session_id": "survivor"},
+        {"id": "bad-field", "command": "export_graph", "session_id": {}},
+        {"id": "ping", "command": "ping"},
+        {"id": "list", "command": "list_sessions"},
+        {"id": "exit", "command": "shutdown"},
+    ]
+    completed = subprocess.run(
+        [str(service_config.app_host_path), "interactive", "--workspace", str(service_config.workspace_root),
+         "--plugin-store", str(service_config.plugin_store_root)],
+        input="".join(json.dumps(request) + "\n" for request in requests),
+        text=True, encoding="utf-8", capture_output=True, timeout=15, check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    responses = [json.loads(line) for line in completed.stdout.splitlines() if line.startswith("{")]
+    assert len(responses) == len(requests)
+    assert not responses[0]["ok"]
+    assert not responses[1]["ok"]
+    assert responses[2]["ok"]
+    assert not responses[3]["ok"]
+    assert responses[4]["ok"]
+    assert responses[5]["ok"]
+    assert "survivor" in json.dumps(responses[5])

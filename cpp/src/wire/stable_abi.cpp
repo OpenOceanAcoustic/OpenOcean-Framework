@@ -444,7 +444,7 @@ std::string payload_digest_for_bytes(const std::vector<std::uint8_t>& payload) {
 }
 
 [[nodiscard]] const Json* value_at_field_path(const Json& root,
-                                              std::string_view path) noexcept {
+                                              std::string_view path) {
     const Json* cursor = &root;
     std::size_t begin = 0;
     while (begin < path.size()) {

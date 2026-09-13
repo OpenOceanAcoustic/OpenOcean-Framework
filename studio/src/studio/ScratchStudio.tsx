@@ -504,9 +504,9 @@ export function ScratchStudio() {
     onError: appendError,
   });
   const validateMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => authoringQueueRef.current.run(async () => {
       return validateGraph(sessionId);
-    },
+    }),
     onSuccess: (result) => {
       setValidationProblems(diagnosticProblems(result.result, '编译器'));
       appendLog(`validate ${result.ok ? 'ok' : 'failed'}`);
@@ -514,18 +514,18 @@ export function ScratchStudio() {
     onError: appendError,
   });
   const runMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => authoringQueueRef.current.run(async () => {
       const validated = await validateGraph(sessionId);
       setValidationProblems(diagnosticProblems(validated.result, '编译器'));
       if (!validated.ok) throw new Error('后端蓝图校验未通过，运行未启动。');
       appendLog('validate ok');
       return startRun(sessionId, `ui-manual-${Date.now()}`, 'OpenOcean Studio manual blueprint');
-    },
+    }),
     onSuccess: beginRun,
     onError: appendError,
   });
   const debugRunMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: () => authoringQueueRef.current.run(async () => {
       const runId = `ui-debug-${Date.now()}`;
       const debugId = `debug.${runId}`;
       const response = await startDebugRun(
@@ -547,7 +547,7 @@ export function ScratchStudio() {
         })),
       );
       return { response, runId, debugId };
-    },
+    }),
     onSuccess: ({ runId, debugId }) => {
       setDebugSessionId(debugId);
       setActiveRunId(runId);
