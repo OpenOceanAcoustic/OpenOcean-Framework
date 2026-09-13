@@ -1,3 +1,4 @@
+#include "openocean/api/runner.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/execution_context.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
@@ -1024,4 +1025,90 @@ TEST_CASE("checkpoint restores builtin bindings and failing frames clean only th
     runtime::BlueprintLanguageRuntime failing(fail_program,bounded,nullptr,state);
     auto failed=failing.invoke("parent","failed",{{"value",{'[','1',']'}}},target);CHECK_FALSE(failed.ok());
     CHECK(target.data_input_bindings("failed/child#0::inspect").empty());CHECK(target.data_input_bindings("outside").size()==1);
+}
+
+TEST_CASE("frozen nested constants keep distinct asset configuration across frames and restore", "[language][runtime][builtin][checkpoint]") {
+    for (const bool hybrid : {false,true}) {
+        auto make_constant=[&](std::string asset,int value) {
+            auto callable=inspect_callable(hybrid);callable.asset_id=std::move(asset);
+            callable.asset_digest="constant-"+std::to_string(value);
+            auto& constant=callable.nodes[1];constant.node_id="inspect";
+            constant.manifest_node_id=hybrid?"Builtin.Value.Number":"Builtin.Constant";
+            constant.inputs.erase(std::remove_if(constant.inputs.begin(),constant.inputs.end(),[](const auto& p){return p.kind==blueprint::PinKind::kData;}),constant.inputs.end());
+            constant.outputs.front().pin_id="value";constant.outputs.front().schema_id="BuiltinValue";
+            callable.edges.erase(callable.edges.begin());callable.edges.front().from_pin_id="value";
+            callable.edges.front().schema_id="BuiltinValue";callable.edges.front().connection.upstream_schema_id="BuiltinValue";
+            callable.edges.front().connection.downstream_schema_id="BuiltinValue";
+            callable.nodes.back().inputs.front().schema_id="BuiltinValue";
+            callable.signature.parameters.back().schema_id="BuiltinValue";
+            if(hybrid)callable.public_bindings.back().schema_id="BuiltinValue";
+            callable.node_payloads["inspect"]={{"value",value}};
+            return callable;
+        };
+        compiler::LanguageProgram program;program.callables={make_constant("left",11),make_constant("right",22)};
+        runtime::NodeExecutorRegistry executors;REQUIRE(nodes::install_builtin_node_executors(executors).ok());
+        runtime::LanguageStateStore state;runtime::BlueprintLanguageRuntime language(program,executors,nullptr,state);
+        runtime::RunContext context("constant","language");context.set_fixed_node_payload("outside",{99});
+        for(const auto& asset: {std::string("left"),std::string("right")}) {
+            auto result=language.invoke(asset,"root/"+asset,{{"value",{1}}},context);
+            CAPTURE(hybrid,asset,result.ok()?std::string{}:result.status().message());REQUIRE(result.ok());
+            auto bytes=result.value().outputs.at("result");CHECK(nlohmann::json::parse(bytes).at("value")== (asset=="left"?11:22));
+            CHECK_FALSE(context.fixed_node_payload("root/"+asset+"#0::inspect").has_value());
+        }
+        CHECK(context.fixed_node_payload("outside")==runtime::RunContext::DataPayload{99});
+        if (!hybrid) {
+            compiler::PlanNode pause;pause.node_id="pause";pause.manifest_node_id="PauseBeforeConstant";
+            program.callables.front().nodes.insert(program.callables.front().nodes.begin()+1,pause);
+            program.callables.front().topological_order={"entry","pause","inspect","return"};
+            REQUIRE(executors.register_executor("PauseBeforeConstant",[](const auto&,auto& ctx){ctx.request_pause("before constant");}));
+            runtime::BlueprintLanguageRuntime pausing(program,executors,nullptr,state);
+            auto paused=pausing.invoke("left","restore",{{"value",{1}}},context);REQUIRE(paused.ok());REQUIRE(paused.value().paused);
+            CHECK_FALSE(context.fixed_node_payload("restore#0::inspect"));
+            runtime::RunContext resumed_context("restored-constant","language");
+            auto fresh=pausing.make_invocation_runtime();auto resumed=fresh->resume(paused.value().checkpoint_json,resumed_context);
+            CAPTURE(resumed.ok()?std::string{}:resumed.status().message());REQUIRE(resumed.ok());
+            CHECK(nlohmann::json::parse(resumed.value().outputs.at("result")).at("value")==11);
+            CHECK_FALSE(resumed_context.fixed_node_payload("restore#0::inspect"));
+        }
+    }
+}
+
+TEST_CASE("Runner nested hybrid frames retain one run lifecycle and explicit internal sources", "[language][runtime][runner][events]") {
+    compiler::ExecutionPlan plan;plan.id="events-plan";plan.graph_id="events-graph";plan.version=3;
+    compiler::PlanNode call;call.node_id="top";call.manifest_node_id="Builtin.Language";call.plugin_id="test.language";
+    call.language.kind=blueprint::LanguageNodeKind::kCall;call.language.target_asset_id="middle";
+    plan.nodes={call};plan.topological_order={"top"};plan.language.root_asset_id="root";plan.language.digest="events-program";
+    auto middle=hybrid_calling_callable("middle","inner");auto inner=hybrid_calling_callable("inner","leaf");
+    auto leaf=identity_callable("leaf");leaf.signature.kind=blueprint::CallableKind::kProcedure;
+    for(auto* callable:{&middle,&inner,&leaf}) {
+        callable->signature.parameters.clear();callable->public_bindings.clear();callable->edges.clear();
+        for(auto& node:callable->nodes) {
+            auto remove_data=[](auto& pins){pins.erase(std::remove_if(pins.begin(),pins.end(),[](const auto& p){return p.kind==blueprint::PinKind::kData;}),pins.end());};
+            remove_data(node.inputs);remove_data(node.outputs);
+        }
+    }
+    plan.language.callables={middle,inner,leaf};
+    runtime::NodeExecutorRegistry executors;
+    api::RunnerRequest request;request.precompiled_plan=plan;request.node_executors=&executors;
+    request.run_id="nested-events";request.workflow_name="nested-events";
+    const auto directory=std::filesystem::temp_directory_path()/("oo-nested-events-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    request.cache_root=directory/"cache";request.snapshot_path=directory/"snapshot.json";
+    std::vector<runtime::ExecutionEvent> events;request.event_sink=[&](const auto& event){events.push_back(event);};
+    api::Runner runner;auto result=runner.run(request);
+    for(const auto& d:result.diagnostics)UNSCOPED_INFO(d.message);
+    REQUIRE(result.execution.succeeded==1);CHECK(result.execution.failed==0);
+    auto count=[&](auto type){return std::count_if(events.begin(),events.end(),[&](const auto& event){return event.type==type;});};
+    CHECK(count(runtime::ExecutionEvent::Type::kRunStarted)==1);CHECK(count(runtime::ExecutionEvent::Type::kRunCompleted)==1);
+    CHECK(count(runtime::ExecutionEvent::Type::kRunFailed)==0);
+    CHECK(std::count_if(events.begin(),events.end(),[](const auto& event){return event.graph_id=="leaf"&&event.type==runtime::ExecutionEvent::Type::kTaskCompleted;})==2);
+    CHECK(events.back().type==runtime::ExecutionEvent::Type::kRunCompleted);
+    std::filesystem::remove_all(directory);
+    runtime::LanguageStateStore state;runtime::RunContext context("source","language");
+    runtime::BlueprintLanguageRuntime language(plan.language,executors,nullptr,state);
+    REQUIRE(language.invoke("middle","root/call",{},context).ok());
+    const auto provenance=context.all_node_provenance_attributes();
+    const auto& attrs=provenance.at("root/call/child/child#0::return");
+    CHECK(attrs.at("language.asset_id")=="leaf");CHECK(attrs.at("language.source_node_id")=="return");
+    CHECK(attrs.at("language.parent_frame_id")=="root/call/child#0");
+    CHECK(attrs.at("language.call_site_path")=="root/call/child/child");
 }

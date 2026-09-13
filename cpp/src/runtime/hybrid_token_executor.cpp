@@ -392,10 +392,10 @@ public:
                   const ContractAdapterExecutorRegistry* adapters,
                   BlueprintLanguageRuntime* language_runtime,
                   const HybridExecutionCheckpoint* checkpoint = nullptr,
-                  const HybridCallCompletion* completion = nullptr, bool yield_calls = false)
+                  const HybridCallCompletion* completion = nullptr, bool yield_calls = false, bool run_events = true)
         : plan_(plan), context_(context),
           activation_engine_(nodes, adapters, language_runtime),
-          initial_checkpoint_(checkpoint), completion_(completion), yield_calls_(yield_calls) {}
+          initial_checkpoint_(checkpoint), completion_(completion), yield_calls_(yield_calls), run_events_(run_events) {}
 
     ExecutionResult run() {
         if (plan_.execution_model != blueprint::GraphExecutionModel::kHybridToken ||
@@ -1438,6 +1438,7 @@ private:
     }
 
     void emit_run_event(ExecutionEvent::Type type, std::string message = {}) {
+        if (!run_events_) return;
         ExecutionEvent event;
         event.type = type;
         event.run_id = context_.run_id();
@@ -1454,6 +1455,7 @@ private:
     const HybridExecutionCheckpoint* initial_checkpoint_ = nullptr;
     const HybridCallCompletion* completion_ = nullptr;
     bool yield_calls_ = false;
+    bool run_events_ = true;
     std::optional<ExecutionToken> pending_call_;
     std::optional<ExecutionToken> current_token_;
     std::optional<HybridCallRequest> call_request_;
@@ -1480,8 +1482,8 @@ private:
 }  // namespace
 
 HybridExecutionStep HybridTokenExecutor::step(const compiler::ExecutionPlan& plan, RunContext& context,
-    const HybridExecutionCheckpoint* checkpoint, const HybridCallCompletion* completion) const {
-    HybridRuntime runtime(plan, context, node_executors_, adapter_executors_, language_runtime_, checkpoint, completion, true);
+    const HybridExecutionCheckpoint* checkpoint, const HybridCallCompletion* completion, bool nested_frame) const {
+    HybridRuntime runtime(plan, context, node_executors_, adapter_executors_, language_runtime_, checkpoint, completion, true, !nested_frame);
     HybridExecutionStep result;
     result.execution = runtime.run();
     result.checkpoint = runtime.checkpoint();

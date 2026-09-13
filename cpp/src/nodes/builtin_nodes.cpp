@@ -405,8 +405,12 @@ public:
                                         {kSchemaValue, kSchemaParameters, kSchemaData, kSchemaUnitValue});
         if (!status.ok) return status;
 
-        const auto payload_it = options.constant_payloads.find(node.node_id);
-        if (payload_it == options.constant_payloads.end()) {
+        auto configured = context.fixed_node_payload(node.node_id);
+        if (!configured) {
+            const auto payload_it = options.constant_payloads.find(node.node_id);
+            if (payload_it != options.constant_payloads.end()) configured = payload_it->second;
+        }
+        if (!configured) {
             return BuiltinNodeResult::failure("OO-NODES-CONSTANT-001",
                                               "constant payload is not configured",
                                               node.node_id,
@@ -414,7 +418,7 @@ public:
                                               "constant_payloads",
                                               "Set BuiltinRuntimeOptions::constant_payloads for this node id.");
         }
-        return write_output(context, node, "value", options, payload_it->second);
+        return write_output(context, node, "value", options, *configured);
     }
 
 private:
@@ -563,8 +567,12 @@ public:
         status = require_allowed_schema(node, *output, "outputs.value.schema_id", {kSchemaValue});
         if (!status.ok) return status;
 
-        const auto payload_it = options.constant_payloads.find(node.node_id);
-        if (payload_it == options.constant_payloads.end()) {
+        auto configured = context.fixed_node_payload(node.node_id);
+        if (!configured) {
+            const auto payload_it = options.constant_payloads.find(node.node_id);
+            if (payload_it != options.constant_payloads.end()) configured = payload_it->second;
+        }
+        if (!configured) {
             return BuiltinNodeResult::failure("OO-NODES-VALUE-011",
                                               "value control payload is not configured",
                                               node.node_id,
@@ -573,7 +581,7 @@ public:
                                               "Set node payload JSON for this value control.");
         }
         nlohmann::json payload;
-        status = parse_json_payload(payload_it->second, node, "value", "OO-NODES-VALUE-012", payload);
+        status = parse_json_payload(*configured, node, "value", "OO-NODES-VALUE-012", payload);
         if (!status.ok) return status;
         status = validate_value_control_payload(node, kind_, payload, options);
         if (!status.ok) return status;

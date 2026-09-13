@@ -288,6 +288,7 @@ RunContext::DataPayload RunContext::get_data(const ContextAddress& context,
 void RunContext::erase_node_data(const std::vector<std::string>& node_ids) {
     const std::unordered_set<std::string> owned(node_ids.begin(), node_ids.end());
     std::lock_guard<std::mutex> lock(data_mutex_);
+    for (const auto& id : node_ids) fixed_node_payloads_.erase(id);
     std::erase_if(data_store_, [&](const auto& entry) {
         const auto first = entry.first.find('\x1f');
         if (first == std::string::npos) return false;
@@ -385,6 +386,22 @@ std::vector<DataInputBinding> RunContext::data_input_bindings(const std::string&
     const auto it = input_bindings_.find(node_id);
     if (it == input_bindings_.end()) return {};
     return it->second;
+}
+
+void RunContext::set_fixed_node_payload(const std::string& node_id, DataPayload payload) {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    fixed_node_payloads_[node_id] = std::move(payload);
+}
+
+std::optional<RunContext::DataPayload> RunContext::fixed_node_payload(const std::string& node_id) const {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    const auto found = fixed_node_payloads_.find(node_id);
+    return found == fixed_node_payloads_.end() ? std::nullopt : std::optional<DataPayload>(found->second);
+}
+
+void RunContext::erase_fixed_node_payloads(const std::vector<std::string>& node_ids) {
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    for (const auto& id : node_ids) fixed_node_payloads_.erase(id);
 }
 
 void RunContext::erase_data_input_bindings(const std::vector<std::string>& node_ids) {

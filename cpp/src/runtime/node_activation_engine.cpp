@@ -246,6 +246,7 @@ void copy_activation_inputs(const compiler::ExecutionPlan& plan,
                             const RunContext& parent,
                             const ContextAddress& address,
                             RunContext& child) {
+    if (const auto payload = parent.fixed_node_payload(node.node_id)) child.set_fixed_node_payload(node.node_id, *payload);
     for (const auto& input : node.inputs) {
         if (input.kind != blueprint::PinKind::kData) continue;
         copy_if_present(parent, address, child, node.node_id, input.pin_id,

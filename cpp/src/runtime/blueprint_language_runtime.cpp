@@ -10,10 +10,43 @@
 
 #include <algorithm>
 #include <charconv>
+#include <exception>
 #include <set>
 
 namespace openocean::runtime {
 namespace {
+
+void emit_language_task(RunContext& context, const compiler::ExecutionPlan& plan,
+                        const compiler::PlanNode& node, ExecutionEvent::Type type) {
+    ExecutionEvent event;
+    event.type = type;
+    event.run_id = context.run_id();
+    event.graph_id = plan.graph_id;
+    event.plan_id = plan.id;
+    event.node_id = node.node_id;
+    event.manifest_node_id = node.manifest_node_id;
+    event.plugin_id = node.plugin_id;
+    event.timestamp = std::chrono::system_clock::now();
+    context.emit_event(event);
+}
+
+struct LanguageTaskEvents {
+    RunContext& context;
+    const compiler::ExecutionPlan& plan;
+    const compiler::PlanNode& node;
+    int exceptions = std::uncaught_exceptions();
+    bool deferred = false;
+    LanguageTaskEvents(RunContext& ctx, const compiler::ExecutionPlan& p, const compiler::PlanNode& n)
+        : context(ctx), plan(p), node(n) {
+        emit_language_task(context, plan, node, ExecutionEvent::Type::kTaskStarted);
+    }
+    ~LanguageTaskEvents() {
+        if (!deferred) emit_language_task(context, plan, node,
+            std::uncaught_exceptions() > exceptions
+                ? (context.cancellation_token().is_cancelled() ? ExecutionEvent::Type::kTaskCancelled : ExecutionEvent::Type::kTaskFailed)
+                : ExecutionEvent::Type::kTaskCompleted);
+    }
+};
 
 std::string state_address(std::string_view run_id, std::string_view call_path, std::string_view state_id) {
     return std::to_string(run_id.size()) + ":" + std::string(run_id) + "/" +
@@ -728,7 +761,10 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         RunContext* binding_context = nullptr;
         std::vector<std::string> bound_node_ids;
         ~Frame() {
-            if (binding_context != nullptr) binding_context->erase_data_input_bindings(bound_node_ids);
+            if (binding_context != nullptr) {
+                binding_context->erase_data_input_bindings(bound_node_ids);
+                binding_context->erase_fixed_node_payloads(bound_node_ids);
+            }
             if (active_assets == nullptr) return;
             const auto found = std::find(active_assets->begin(), active_assets->end(), callable->asset_id);
             if (found != active_assets->end()) {
@@ -837,7 +873,6 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         }
 
         for (const auto& [node_id, payload] : callable->node_payloads) {
-            if (restored != nullptr) break;
             const auto local_node_id = frame_id + "::" + node_id;
             const auto node = std::find_if(
                 local.nodes.begin(), local.nodes.end(), [&](const auto& item) {
@@ -857,6 +892,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     "compiled callable fixed payload cannot be serialized"));
             }
             const RunContext::DataPayload bytes(text.begin(), text.end());
+            context.set_fixed_node_payload(local_node_id, bytes);
+            if (restored != nullptr) continue;
             std::size_t seeded = 0;
             for (const auto& pin : node->inputs) {
                 if (pin.kind != blueprint::PinKind::kData) continue;
@@ -881,6 +918,17 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         frame->inputs = std::move(inputs);
         frame->local = std::move(local);
         frame->output.frame_id = frame_id;
+        for (const auto& node : frame->local.nodes) {
+            context.merge_node_provenance_attributes(node.node_id, {
+                {"language.frame_id", frame_id},
+                {"language.parent_frame_id", active_frame_ids_.empty() ? std::string{} : active_frame_ids_.back()},
+                {"language.instance_path", frame->state_path},
+                {"language.call_site_path", frame->path},
+                {"language.asset_id", callable->asset_id},
+                {"language.asset_digest", callable->asset_digest},
+                {"language.source_node_id", node.node_id.substr(frame_id.size() + 2)},
+            });
+        }
         if (restored != nullptr) {
             if (restored->asset_digest != callable->asset_digest || restored->instance_key != frame->state_path ||
                 !matches_frame_identifier(frame_id, frame->path) || restored->next_node > frame->local.topological_order.size())
@@ -1075,6 +1123,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 if (value != completed.outputs.end()) context.put_data(
                     call->node_id, pin.pin_id, pin.schema_id, pin.type_id, value->second);
             }
+            emit_language_task(context, parent.local, *call, ExecutionEvent::Type::kTaskCompleted);
             parent.waiting_call = nullptr;
             parent.pending_debug_node.reset();
             continue;
@@ -1122,7 +1171,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 }
             }
             auto step = executor.step(local, context, checkpoint ? &*checkpoint : nullptr,
-                                      frame.hybrid_completion ? &*frame.hybrid_completion : nullptr);
+                                      frame.hybrid_completion ? &*frame.hybrid_completion : nullptr, true);
             frame.hybrid_completion.reset();
             if (step.checkpoint) {
                 auto serialized = serialize_hybrid_checkpoint(*step.checkpoint);
@@ -1208,6 +1257,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         }
         auto node_guard = std::make_unique<DebugNodeGuard>(debug_controller, std::move(node_boundary),
                                   std::move(debug_node), context);
+        LanguageTaskEvents task_events(context, local, node);
         try {
             if (node.language.kind == blueprint::LanguageNodeKind::kEntry ||
                 node.language.kind == blueprint::LanguageNodeKind::kEventEntry) {
@@ -1313,6 +1363,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     call_site_path + "/" + original_node_id, std::move(child_inputs));
                 if (!child.ok()) return fail_frame(child.status());
                 frame.waiting_call = &node;
+                task_events.deferred = true;
                 frame.pending_debug_node = std::move(node_guard);
                 frames.push_back(std::move(child).value());
                 continue;
@@ -1327,11 +1378,20 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         }
         } catch (const FrameFailure& failure) {
             source_location_.pin_id = failure.status.pin_id();
-            if (failure.status.code() == ErrorCode::kCancelled) return Result<LanguageInvocationResult>::Error(failure.status);
             std::size_t handler = frames.size();
-            for (std::size_t index = frames.size(); index-- > 0;) {
-                if (frames[index]->callable->execution_model == blueprint::GraphExecutionModel::kHybridToken &&
-                    frames[index]->waiting_call != nullptr) { handler = index; break; }
+            if (failure.status.code() != ErrorCode::kCancelled) {
+                for (std::size_t index = frames.size(); index-- > 0;) {
+                    if (frames[index]->callable->execution_model == blueprint::GraphExecutionModel::kHybridToken &&
+                        frames[index]->waiting_call != nullptr) { handler = index; break; }
+                }
+            }
+            for (std::size_t index = handler == frames.size() ? 0 : handler + 1; index < frames.size(); ++index) {
+                auto& active = frames[index];
+                if (active->waiting_call && active->callable->execution_model != blueprint::GraphExecutionModel::kHybridToken) {
+                    emit_language_task(context, active->local, *active->waiting_call,
+                        failure.status.code() == ErrorCode::kCancelled ? ExecutionEvent::Type::kTaskCancelled : ExecutionEvent::Type::kTaskFailed);
+                    active->waiting_call = nullptr;
+                }
             }
             if (handler == frames.size()) return Result<LanguageInvocationResult>::Error(failure.status);
             if (handler + 1 >= frames.size()) return Result<LanguageInvocationResult>::Error(failure.status);

@@ -41,7 +41,7 @@ public:
 
     [[nodiscard]] HybridExecutionStep step(const compiler::ExecutionPlan& plan, RunContext& context,
         const HybridExecutionCheckpoint* checkpoint = nullptr,
-        const HybridCallCompletion* completion = nullptr) const;
+        const HybridCallCompletion* completion = nullptr, bool nested_frame = false) const;
 
 private:
     const NodeExecutorRegistry* node_executors_ = nullptr;

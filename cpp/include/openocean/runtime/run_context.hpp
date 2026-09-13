@@ -204,6 +204,9 @@ public:
         const std::string& node_id) const;
     void clear_data_input_bindings();
     void erase_data_input_bindings(const std::vector<std::string>& node_ids);
+    void set_fixed_node_payload(const std::string& node_id, DataPayload payload);
+    [[nodiscard]] std::optional<DataPayload> fixed_node_payload(const std::string& node_id) const;
+    void erase_fixed_node_payloads(const std::vector<std::string>& node_ids);
 
     // -- M10 cache hook 占位：M06 可用 fake cache 决策验证事件/统计语义 --
     void mark_cached_node(std::string node_id);
@@ -315,6 +318,7 @@ private:
     mutable std::mutex data_mutex_;
     std::unordered_map<std::string, DataPayload> data_store_;
     std::unordered_map<std::string, std::vector<DataInputBinding>> input_bindings_;
+    std::unordered_map<std::string, DataPayload> fixed_node_payloads_;
 
     mutable std::mutex cache_mutex_;
     std::unordered_set<std::string> cached_nodes_;
