@@ -1782,6 +1782,7 @@ TEST_CASE("Engine admits four overlapping runs and isolates cancellation and dra
             std::this_thread::sleep_for(2ms);
         }
         REQUIRE(finished);
+        CHECK(last.status != api::RunnerStatus::kUnknown);
         CHECK(last.lifecycle == (index == 0 ? app::SessionLifecycle::kCancelled :
                                              app::SessionLifecycle::kCompleted));
     }
@@ -1789,6 +1790,9 @@ TEST_CASE("Engine admits four overlapping runs and isolates cancellation and dra
     auto result = engine.run_blocking("session-4", fifth);
     REQUIRE(result.ok());
     REQUIRE(result.value().ok());
+    REQUIRE(engine.request_cancel(fifth.run_id).ok());
+    REQUIRE(engine.request_pause(fifth.run_id, "late pause").ok());
+    REQUIRE(engine.run_status(fifth.run_id).value().lifecycle == app::SessionLifecycle::kCompleted);
 }
 
 TEST_CASE("Explicit parent plugin updates preserve call sites and reject stale or incompatible interfaces",
@@ -1915,4 +1919,70 @@ TEST_CASE("OpenOceanEngine malformed graph imports fail without replacing sessio
         REQUIRE(status.field_path() == "graph_json");
         REQUIRE(engine.export_graph_json("malformed").value() == before);
     }
+}
+
+TEST_CASE("OpenOceanEngine cancels a paused checkpoint and releases the authoring session",
+          "[unit][app][debug][integration]") {
+    using namespace std::chrono_literals;
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.create_session("debug.session", builtin_control_sink_graph()).ok());
+
+    app::GraphPatch patch;
+    app::GraphPatchOperation value_payload;
+    value_payload.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    value_payload.node_id = "freq_control";
+    value_payload.payload_json = R"({"value":75.5})";
+    patch.operations.push_back(std::move(value_payload));
+    app::GraphPatchOperation sink_payload;
+    sink_payload.kind = app::GraphPatchKind::kSetNodePayloadJson;
+    sink_payload.node_id = "save_json";
+    sink_payload.payload_json = R"({"path":"debug_value.json"})";
+    patch.operations.push_back(std::move(sink_payload));
+    REQUIRE(engine.apply_graph_patch("debug.session", patch).ok());
+
+    debug::DebugSessionConfig debug_config;
+    debug_config.debug_session_id = "debug-engine-session";
+    debug::DebugBreakpoint breakpoint;
+    breakpoint.breakpoint_id = "before-control";
+    breakpoint.kind = debug::DebugBreakpointKind::kBeforeNode;
+    breakpoint.node_id = "freq_control";
+    debug_config.breakpoints = {breakpoint};
+
+    app::RunOptions options;
+    options.run_id = "debug-engine-run";
+    options.snapshot_path = temp.path / "debug_snapshot.json";
+    options.write_trace = true;
+    auto started = engine.start_debug_run("debug.session", debug_config, options);
+    REQUIRE(started.ok());
+
+    debug::DebugSessionStatus paused;
+    for (int attempt = 0; attempt < 500; ++attempt) {
+        auto status = engine.debug_status("debug-engine-session");
+        REQUIRE(status.ok());
+        paused = status.value();
+        if (paused.state == debug::DebugSessionState::kPaused) break;
+        std::this_thread::sleep_for(2ms);
+    }
+    REQUIRE(paused.state == debug::DebugSessionState::kPaused);
+    CHECK(paused.boundary.node_id == "freq_control");
+    REQUIRE(engine.request_pause("debug-engine-run", "checkpoint before cancellation").ok());
+    REQUIRE(engine.debug_continue("debug-engine-session").ok());
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (engine.run_status("debug-engine-run").value().lifecycle != app::SessionLifecycle::kPaused &&
+           std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(2ms);
+    REQUIRE(engine.run_status("debug-engine-run").value().lifecycle == app::SessionLifecycle::kPaused);
+    REQUIRE(engine.request_cancel("debug-engine-run").ok());
+    const auto cancelled = engine.run_status("debug-engine-run").value();
+    REQUIRE(cancelled.lifecycle == app::SessionLifecycle::kCancelled);
+    REQUIRE(cancelled.status != api::RunnerStatus::kUnknown);
+    REQUIRE(cancelled.execution.paused == 0);
+    REQUIRE(cancelled.execution.cancelled > 0);
+    provenance::ProvenanceWriter writer;
+    const auto snapshot = writer.read_json(options.snapshot_path);
+    REQUIRE(snapshot.ok());
+    REQUIRE(snapshot.value().metadata.outcome == provenance::RunOutcome::kCancelled);
+    REQUIRE(snapshot.value().attributes.at("checkpoint.abandoned") == "true");
+    REQUIRE(engine.resume_run("debug.session", {}).is_error());
+    REQUIRE(engine.set_graph_json("debug.session", builtin_control_sink_graph().to_json()).ok());
 }

@@ -125,7 +125,7 @@ Status append_canonical_json(const nlohmann::json& value,
             out += "k:" + std::to_string(key.size()) + ':';
             out += key;
             out += '=';
-            auto status = append_canonical_json(value.at(key), field_path + '.' + key, out);
+            auto status = append_canonical_json(value.at(key), std::string(field_path).append(".").append(key), out);
             if (!status.ok()) return status;
         }
         out += "};";

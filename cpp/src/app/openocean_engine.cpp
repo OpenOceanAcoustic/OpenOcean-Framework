@@ -81,9 +81,11 @@ using Json = nlohmann::ordered_json;
 }
 
 [[nodiscard]] SessionLifecycle lifecycle_from_result(const api::RunnerResult& result) noexcept {
+    if (result.status == api::RunnerStatus::kSnapshotFailed || result.status == api::RunnerStatus::kTraceFailed)
+        return SessionLifecycle::kFailed;
     if (result.execution.paused > 0U) return SessionLifecycle::kPaused;
     if (result.execution.cancelled > 0U) return SessionLifecycle::kCancelled;
-    if (result.ok() || result.execution.completed_with_recovery) {
+    if (result.ok()) {
         return SessionLifecycle::kCompleted;
     }
     return SessionLifecycle::kFailed;
@@ -1994,7 +1996,7 @@ struct OpenOceanEngine::Impl {
                 builtin_options.save_paths.emplace(node.id, std::move(sink_path));
             }
         }
-        auto builtin_install = nodes::install_builtin_node_executors(executors, std::move(builtin_options));
+        auto builtin_install = nodes::install_builtin_node_executors(executors, builtin_options);
         if (!builtin_install.ok()) return builtin_install;
 
         process::ProtocolWorkerRuntimeOptions runtime_options;
@@ -4944,6 +4946,7 @@ Status OpenOceanEngine::request_pause(const std::string& run_id, std::string rea
                           "run_id",
                           "Pause only an active run created by the engine.");
     }
+    if (!running(it->second->status.lifecycle)) return Status::Ok();
     it->second->control->request_pause(std::move(reason));
     it->second->status.lifecycle = SessionLifecycle::kPausing;
     return Status::Ok();
@@ -4958,10 +4961,38 @@ Status OpenOceanEngine::request_cancel(const std::string& run_id) {
                           "run_id",
                           "Cancel only an active run created by the engine.");
     }
+    auto& run = *it->second;
+    if (run.status.lifecycle == SessionLifecycle::kPaused) {
+        provenance::ProvenanceWriter writer;
+        auto snapshot = writer.read_json(run.status.snapshot_path);
+        if (!snapshot.ok()) return snapshot.status();
+        snapshot.value().metadata.outcome = provenance::RunOutcome::kCancelled;
+        snapshot.value().attributes["checkpoint.abandoned"] = "true";
+        auto saved = writer.write_json(snapshot.value(), run.status.snapshot_path);
+        if (!saved.ok()) return saved;
+        run.control->request_cancel();
+        run.status.lifecycle = SessionLifecycle::kCancelled;
+        run.status.status = api::RunnerStatus::kRuntimeFailed;
+        run.status.execution.cancelled += std::max(std::size_t{1}, run.status.execution.paused);
+        run.status.execution.paused = 0;
+        run.status.execution.all_succeeded = false;
+        runtime::ExecutionEvent event;
+        event.type = runtime::ExecutionEvent::Type::kRunCancelled;
+        event.run_id = run_id;
+        event.message = "Paused checkpoint cancelled";
+        impl_->append_event_locked(it->second, event);
+        const auto session = impl_->sessions.find(run.status.session_id);
+        if (session != impl_->sessions.end() && session->second.summary.lifecycle == SessionLifecycle::kPaused &&
+            session->second.summary.last_snapshot_path == run.status.snapshot_path)
+            session->second.summary.lifecycle = SessionLifecycle::kCancelled;
+        return Status::Ok();
+    }
+    if (!running(run.status.lifecycle)) return Status::Ok();
     it->second->control->request_cancel();
     if (it->second->debug_controller) (void)it->second->debug_controller->cancel();
     if (it->second->simulation_control) it->second->simulation_control->close();
-    it->second->status.lifecycle = SessionLifecycle::kCancelled;
+    // Cancellation is a request. The execution path publishes the terminal state
+    // after observing it and completing run-owned cleanup.
     return Status::Ok();
 }
 

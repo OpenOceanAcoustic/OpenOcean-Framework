@@ -483,7 +483,13 @@ TEST_CASE("cancellation before commit never publishes callable output or state",
     callable.topological_order={"entry","write","cancel","return"};
     compiler::LanguageProgram program;program.callables={callable};
     runtime::NodeExecutorRegistry executors;
-    REQUIRE(executors.register_executor("test.cancel",[](const auto&,auto& context){context.request_cancel();}));
+    bool worker_throws = false;
+    SECTION("cooperative cancellation") {}
+    SECTION("worker reports cancellation through an exception") { worker_throws = true; }
+    REQUIRE(executors.register_executor("test.cancel",[worker_throws](const auto&,auto& context){
+        context.request_cancel();
+        if (worker_throws) throw std::runtime_error("worker request cancelled");
+    }));
     runtime::LanguageStateStore state;
     runtime::RunContext context("cancel", "language");
     runtime::BlueprintLanguageRuntime language(program,executors,nullptr,state);

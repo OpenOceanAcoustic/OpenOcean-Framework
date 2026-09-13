@@ -43,7 +43,7 @@ Status DeterministicScheduler::enqueue(SimulationEvent&& event) noexcept {
 
 Status DeterministicScheduler::enqueue_impl(SimulationEvent& event) noexcept {
     try {
-        const auto limits_status = limits_.validate();
+        auto limits_status = limits_.validate();
         if (!limits_status.ok()) return limits_status;
         if (!valid_event_id(event.event_id) ||
             !valid_event_id(event.target_node_id) ||
@@ -261,7 +261,7 @@ Result<std::vector<SimulationEvent>> schedule_clock_domain(
         if (!domain_status.ok()) {
             return Result<std::vector<SimulationEvent>>::Error(domain_status);
         }
-        const auto limits_status = limits.validate();
+        auto limits_status = limits.validate();
         if (!limits_status.ok()) {
             return Result<std::vector<SimulationEvent>>::Error(limits_status);
         }

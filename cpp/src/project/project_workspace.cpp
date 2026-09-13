@@ -482,10 +482,12 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
     for (auto& command : transaction.commands) {
         touched.insert(command.asset_id);
         auto found = candidate.find(command.asset_id);
+        auto* stored = found == candidate.end() ? nullptr : &found->second.asset;
+        auto* current_asset = stored != nullptr && stored->has_value() ? &stored->value() : nullptr;
         if (command.kind != AssetCommandKind::kCreate &&
             command.expected_revision.has_value() &&
-            found != candidate.end() && found->second.asset.has_value() &&
-            *command.expected_revision != found->second.asset->document.revision) {
+            found != candidate.end() && current_asset != nullptr &&
+            *command.expected_revision != current_asset->document.revision) {
             return Result<TransactionResult>::Error(workspace_error(
                 ErrorCode::kInvalidArgument, "asset revision conflict",
                 "commands.expected_revision",
@@ -507,15 +509,15 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
                 });
                 break;
             case AssetCommandKind::kApplyGraphPatch: {
-                if (found == candidate.end() || found->second.deleted || !found->second.asset.has_value()) {
+                if (found == candidate.end() || found->second.deleted || current_asset == nullptr) {
                     return Result<TransactionResult>::Error(workspace_error(
                         ErrorCode::kFileNotFound, "transaction asset does not exist", "commands.asset_id",
                         "Apply patches only to active project assets."));
                 }
-                command.patch.expected_revision = found->second.asset->document.revision;
-                auto applied = blueprint::apply_patch(found->second.asset->document, command.patch);
+                command.patch.expected_revision = current_asset->document.revision;
+                auto applied = blueprint::apply_patch(current_asset->document, command.patch);
                 if (applied.is_error()) return Result<TransactionResult>::Error(applied.status());
-                found->second.asset->document = std::move(applied).value().document;
+                current_asset->document = std::move(applied).value().document;
                 break;
             }
             case AssetCommandKind::kReplaceDocument:
@@ -528,13 +530,13 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
                 found->second.asset = command.asset;
                 break;
             case AssetCommandKind::kRename:
-                if (found == candidate.end() || found->second.deleted || !safe_asset_path(command.relative_path)) {
+                if (found == candidate.end() || found->second.deleted || current_asset == nullptr || !safe_asset_path(command.relative_path)) {
                     return Result<TransactionResult>::Error(workspace_error(
                         ErrorCode::kInvalidArgument, "invalid asset rename", "commands.relative_path",
                         "Rename an active asset to a normalized Blueprint path."));
                 }
                 found->second.relative_path = command.relative_path.generic_string();
-                if (!command.display_name.empty()) found->second.asset->display_name = command.display_name;
+                if (!command.display_name.empty()) current_asset->display_name = command.display_name;
                 break;
             case AssetCommandKind::kDelete:
                 if (found == candidate.end() || found->second.deleted) {
@@ -569,12 +571,12 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
                 found->second.deleted = false;
                 break;
             case AssetCommandKind::kSetMetadata:
-                if (found == candidate.end() || found->second.deleted || command.display_name.empty()) {
+                if (found == candidate.end() || found->second.deleted || current_asset == nullptr || command.display_name.empty()) {
                     return Result<TransactionResult>::Error(workspace_error(
                         ErrorCode::kInvalidArgument, "invalid asset metadata update", "commands.display_name",
                         "Set a non-empty display name on an active asset."));
                 }
-                found->second.asset->display_name = command.display_name;
+                current_asset->display_name = command.display_name;
                 break;
         }
     }
@@ -730,7 +732,8 @@ Result<RecoveryCandidate> ProjectWorkspace::autosave(const AssetId& asset_id) {
             "Open the project with its exclusive writer lock."));
     }
     const auto found = impl_->assets.find(asset_id);
-    if (found == impl_->assets.end() || found->second.deleted || !found->second.asset.has_value()) {
+    const auto* stored = found == impl_->assets.end() ? nullptr : &found->second.asset;
+    if (stored == nullptr || found->second.deleted || !stored->has_value()) {
         return Result<RecoveryCandidate>::Error(workspace_error(
             ErrorCode::kFileNotFound, "autosave asset does not exist", "asset_id",
             "Autosave only an active project asset."));
@@ -751,7 +754,7 @@ Result<RecoveryCandidate> ProjectWorkspace::autosave(const AssetId& asset_id) {
              {"asset_id", candidate.asset_id.value()},
              {"sequence", candidate.sequence},
              {"transaction_hash", candidate.transaction_hash},
-             {"asset", Json::parse(found->second.asset->to_json())}}.dump());
+             {"asset", Json::parse(stored->value().to_json())}}.dump());
     if (!status.ok()) return Result<RecoveryCandidate>::Error(std::move(status));
     return Result<RecoveryCandidate>::Ok(std::move(candidate));
 }
@@ -857,12 +860,13 @@ Result<std::size_t> ProjectWorkspace::empty_trash() {
 
 Result<BlueprintAsset> ProjectWorkspace::load_working_asset(const AssetId& asset_id) const {
     const auto found = impl_->assets.find(asset_id);
-    if (found == impl_->assets.end() || found->second.deleted || !found->second.asset.has_value()) {
+    const auto* stored = found == impl_->assets.end() ? nullptr : &found->second.asset;
+    if (stored == nullptr || found->second.deleted || !stored->has_value()) {
         return Result<BlueprintAsset>::Error(workspace_error(
             ErrorCode::kFileNotFound, "working asset does not exist", "asset_id",
             "Open an active AssetId from the project registry."));
     }
-    return Result<BlueprintAsset>::Ok(*found->second.asset);
+    return Result<BlueprintAsset>::Ok(stored->value());
 }
 
 Result<AssetRegistry> ProjectWorkspace::working_registry() const {

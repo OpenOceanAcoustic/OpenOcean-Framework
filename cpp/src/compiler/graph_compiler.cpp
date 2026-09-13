@@ -605,7 +605,7 @@ CompiledControlFlow compile_control_flow(const Graph& graph, CompileResult& resu
         ++visited;
         for (const auto& target : outgoing[node_id]) {
             auto& degree = indegree[target];
-            if (degree > 0 && --degree == 0) ready.push_back(target);
+            if (degree > 0) { --degree; if (degree == 0) ready.push_back(target); }
         }
     }
     if (visited != graph.nodes.size()) {

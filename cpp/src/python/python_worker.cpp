@@ -879,7 +879,7 @@ private:
 
     std::vector<char> block;
     for (const auto& [key, value] : env) {
-        const auto entry = key + '=' + value;
+        const auto entry = std::string(key).append("=").append(value);
         block.insert(block.end(), entry.begin(), entry.end());
         block.push_back('\0');
     }
@@ -938,7 +938,7 @@ void read_windows_pipe(HANDLE pipe,
 
     std::vector<std::string> entries;
     entries.reserve(env.size());
-    for (const auto& [key, value] : env) entries.push_back(key + '=' + value);
+    for (const auto& [key, value] : env) entries.push_back(std::string(key).append("=").append(value));
     return entries;
 }
 

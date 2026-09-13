@@ -425,7 +425,7 @@ private:
     BuiltinNodeDescriptor descriptor_;
 };
 
-enum class ValueControlKind {
+enum class ValueControlKind : std::uint8_t {
     kNumber,
     kString,
     kBool,
@@ -1343,8 +1343,8 @@ BuiltinNodeRegistry make_default_builtin_node_registry() {
 }
 
 Status install_builtin_node_executors(runtime::NodeExecutorRegistry& registry,
-                                      BuiltinRuntimeOptions options) {
-    return make_default_builtin_node_registry().install_into(registry, std::move(options));
+                                      const BuiltinRuntimeOptions& options) {
+    return make_default_builtin_node_registry().install_into(registry, options);
 }
 
 plugin::PluginManifest builtin_plugin_manifest() {

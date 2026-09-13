@@ -36,7 +36,7 @@ constexpr int kExitUsage = 64;
 constexpr std::uintmax_t kMaxGraphBytes = std::size_t{16U} * 1024U * 1024U;
 constexpr std::uintmax_t kMaxSchemaBytes = std::size_t{4U} * 1024U * 1024U;
 
-enum class Command {
+enum class Command : std::uint8_t {
     kNone = 0,
     kValidate,
     kRun,

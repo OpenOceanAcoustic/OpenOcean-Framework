@@ -72,7 +72,7 @@ struct ResolvedCompositePackage {
 
 [[nodiscard]] Result<compiler::CompiledCallable> compile_composite_callable(
     const ResolvedCompositePackage& resolved,
-    types::TypeRegistry type_registry = {},
+    const types::TypeRegistry& type_registry = {},
     const compiler::CompileOptions& options = {});
 
 [[nodiscard]] Result<compiler::LanguageProgram> compile_composite_program(

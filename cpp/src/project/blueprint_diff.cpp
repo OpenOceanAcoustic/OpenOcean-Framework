@@ -60,7 +60,7 @@ using Json = nlohmann::json;
         for (auto it = before.begin(); it != before.end(); ++it) fields[it.key()].first = &it.value();
         for (auto it = after.begin(); it != after.end(); ++it) fields[it.key()].second = &it.value();
         for (const auto& [key, values] : fields) {
-            const auto field_path = path.empty() ? key : path + "." + key;
+            const auto field_path = path.empty() ? key : std::string(path).append(".").append(key);
             if (values.first == nullptr) {
                 auto status = append_entry(result, BlueprintDiffKind::kAdded,
                                            std::string(object_kind), std::string(object_id),

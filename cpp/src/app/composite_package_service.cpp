@@ -221,7 +221,10 @@ Result<CompositePackageInspection> CompositePackageService::inspect(
     if (resolved.is_error()) {
         return Result<CompositePackageInspection>::Error(resolved.status());
     }
-    const auto& spec = *resolved.value().package_spec.execution.composite;
+    const auto& definition = resolved.value().package_spec.execution.composite;
+    if (!definition.has_value()) return Result<CompositePackageInspection>::Error(
+        ErrorCode::kSchemaViolation, "resolved package is missing its composite definition");
+    const auto& spec = *definition;
     CompositePackageInspection inspection;
     inspection.plugin_id = resolved.value().entry.plugin_id;
     inspection.plugin_version = resolved.value().entry.plugin_version;
@@ -275,8 +278,10 @@ Result<CompositeDependencyGraph> CompositePackageService::dependency_graph(
         }
         nodes.emplace(identity(entry.plugin_id, entry.plugin_version), std::move(node));
     };
-    const auto& root_dependencies =
-        root.value().package_spec.execution.composite->dependencies;
+    const auto& root_definition = root.value().package_spec.execution.composite;
+    if (!root_definition.has_value()) return Result<CompositeDependencyGraph>::Error(
+        ErrorCode::kSchemaViolation, "dependency root is missing its composite definition");
+    const auto& root_dependencies = root_definition->dependencies;
     append_node(root.value().entry, {}, true, root_dependencies);
     pending.insert(pending.end(), root_dependencies.begin(), root_dependencies.end());
     for (std::size_t index = 0; index < pending.size(); ++index) {
@@ -320,7 +325,10 @@ Result<CompositeDependencyGraph> CompositePackageService::dependency_graph(
             if (child.is_error()) {
                 return Result<CompositeDependencyGraph>::Error(child.status());
             }
-            children = child.value().package_spec.execution.composite->dependencies;
+            const auto& child_definition = child.value().package_spec.execution.composite;
+            if (!child_definition.has_value()) return Result<CompositeDependencyGraph>::Error(
+                ErrorCode::kSchemaViolation, "dependency is missing its composite definition");
+            children = child_definition->dependencies;
             pending.insert(pending.end(), children.begin(), children.end());
         }
         append_node(entry.value(), dependency.interface_hash, is_composite, children);
@@ -395,8 +403,10 @@ Result<CompositeDerivationResult> CompositePackageService::derive(
     transaction.transaction_id = transaction_id.value();
     transaction.author = request.author.empty() ? "studio" : std::move(request.author);
     transaction.expected_sequence = workspace.sequence();
-    const auto& declared_assets =
-        resolved.value().package_spec.execution.composite->assets;
+    const auto& definition = resolved.value().package_spec.execution.composite;
+    if (!definition.has_value()) return Result<CompositeDerivationResult>::Error(
+        ErrorCode::kSchemaViolation, "derived package is missing its composite definition");
+    const auto& declared_assets = definition->assets;
     CompositeDerivationResult derivation;
     derivation.source_plugin_id = resolved.value().entry.plugin_id;
     derivation.source_plugin_version = resolved.value().entry.plugin_version;

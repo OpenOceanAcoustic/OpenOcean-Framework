@@ -2183,8 +2183,8 @@ parse_blueprint_transaction(const Json& command) {
         out["processed_events"] = status.value().processed_events;
         out["emitted_events"] = status.value().emitted_events;
         out["pending_events"] = status.value().pending_events;
-        out["current_time_ns"] = status.value().current_time_ns.has_value()
-            ? Json(*status.value().current_time_ns) : Json(nullptr);
+        const auto& time = status.value().current_time_ns;
+        out["current_time_ns"] = time.has_value() ? Json(*time) : Json(nullptr);
         return out;
     }
 

@@ -88,7 +88,7 @@ private:
 
 [[nodiscard]] BuiltinNodeRegistry make_default_builtin_node_registry();
 [[nodiscard]] Status install_builtin_node_executors(runtime::NodeExecutorRegistry& registry,
-                                                   BuiltinRuntimeOptions options = {});
+                                                   const BuiltinRuntimeOptions& options = {});
 
 [[nodiscard]] plugin::PluginManifest builtin_plugin_manifest();
 [[nodiscard]] std::vector<schema::Schema> builtin_schemas();

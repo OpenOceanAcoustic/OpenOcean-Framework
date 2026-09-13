@@ -1377,7 +1377,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             (*executor)(node, context);
         } catch (const std::exception& exception) {
             return fail_frame(
-                language_error(ErrorCode::kTaskFailed, exception.what()));
+                language_error(context.cancellation_token().is_cancelled()
+                    ? ErrorCode::kCancelled : ErrorCode::kTaskFailed, exception.what()));
         }
         } catch (const FrameFailure& failure) {
             source_location_.pin_id = failure.status.pin_id();

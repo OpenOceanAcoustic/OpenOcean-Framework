@@ -1079,9 +1079,9 @@ Result<compiler::LanguageProgram> compile_composite_program(
 
 Result<compiler::CompiledCallable> compile_composite_callable(
     const ResolvedCompositePackage& resolved,
-    types::TypeRegistry type_registry,
+    const types::TypeRegistry& type_registry,
     const compiler::CompileOptions& options) {
-    auto program = compile_composite_program(resolved, std::move(type_registry), options);
+    auto program = compile_composite_program(resolved, type_registry, options);
     if (program.is_error()) {
         return Result<compiler::CompiledCallable>::Error(program.status());
     }

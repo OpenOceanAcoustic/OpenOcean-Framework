@@ -350,12 +350,6 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
                 return false;
 
             case RejectedPolicy::kBlockCaller:
-                // 在锁外等待，防止死锁
-                // (简化: 直接拒绝，调用方可自行重试)
-                rejected_.fetch_add(1, std::memory_order_relaxed);
-                rollback_pending_submission();
-                return false;
-
             case RejectedPolicy::kThrowInCaller:
                 // 无法在 enqueue 内 throw（模板调用方在 submit 中处理）
                 rejected_.fetch_add(1, std::memory_order_relaxed);
