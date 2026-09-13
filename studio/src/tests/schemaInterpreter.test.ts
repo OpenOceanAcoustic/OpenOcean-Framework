@@ -136,7 +136,9 @@ assert.deepEqual(parseFieldHandle('input::bellhop_payload.freq'), {
   pin: 'input',
   field: 'bellhop_payload.freq',
 });
-assert.equal(parseFieldHandle('input'), null);
+assert.deepEqual(parseFieldHandle('input'), { pin: 'input', field: '' });
+assert.equal(parseFieldHandle(''), null);
+assert.equal(parseFieldHandle('::field'), null);
 assert.equal(sanitizeId('bellhop_payload.freq'), 'bellhop_payload_freq');
 
 const drafts = payloadDraftsForNodes(
