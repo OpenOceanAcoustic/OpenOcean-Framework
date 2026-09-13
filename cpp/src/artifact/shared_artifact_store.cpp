@@ -3,6 +3,8 @@
 #include "openocean/hashing/hash_builder.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <cstring>
 #include <limits>
 #include <mutex>
@@ -15,6 +17,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace openocean::artifact {
@@ -81,9 +88,19 @@ namespace {
         std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
 }
 
+struct BudgetReservation {
+    BudgetReservation(std::shared_ptr<SharedArtifactBudgetLedger> ledger_in, std::size_t bytes_in)
+        : ledger(std::move(ledger_in)), bytes(bytes_in), reserved(!ledger || ledger->try_reserve(bytes)) {}
+    ~BudgetReservation() { if (ledger && reserved) ledger->release(bytes); }
+    std::shared_ptr<SharedArtifactBudgetLedger> ledger;
+    std::size_t bytes;
+    bool reserved;
+};
+
 #ifdef _WIN32
 class SharedHandle {
 public:
+    std::shared_ptr<BudgetReservation> reservation;
     explicit SharedHandle(HANDLE handle) noexcept : handle_(handle) {}
     ~SharedHandle() {
         if (handle_ != nullptr) CloseHandle(handle_);
@@ -93,6 +110,7 @@ public:
     SharedHandle& operator=(const SharedHandle&) = delete;
 
     [[nodiscard]] HANDLE get() const noexcept { return handle_; }
+    void unlink() noexcept {}
 
 private:
     HANDLE handle_ = nullptr;
@@ -100,7 +118,25 @@ private:
 #else
 class SharedHandle {
 public:
-    [[nodiscard]] int get() const noexcept { return -1; }
+    std::shared_ptr<BudgetReservation> reservation;
+    explicit SharedHandle(int handle, std::string owned_name = {}) noexcept
+        : handle_(handle), owned_name_(std::move(owned_name)) {}
+    ~SharedHandle() {
+        unlink();
+        if (handle_ >= 0) ::close(handle_);
+    }
+    SharedHandle(const SharedHandle&) = delete;
+    SharedHandle& operator=(const SharedHandle&) = delete;
+    [[nodiscard]] int get() const noexcept { return handle_; }
+    void unlink() noexcept {
+        if (!owned_name_.empty()) {
+            ::shm_unlink(owned_name_.c_str());
+            owned_name_.clear();
+        }
+    }
+private:
+    int handle_ = -1;
+    std::string owned_name_;
 };
 #endif
 
@@ -109,18 +145,26 @@ struct AllocationRecord {
     std::shared_ptr<SharedHandle> handle;
     std::size_t bytes = 0;
     bool committed = false;
+    std::string content_hash;
     std::string run_id;
     std::string node_id;
 };
 
 struct StoreState {
-    StoreState(SharedArtifactBudget budget_in, std::uint64_t generation_in)
-        : budget(std::move(budget_in)), generation(generation_in) {}
+    StoreState(SharedArtifactBudget budget_in, std::uint64_t generation_in,
+               std::shared_ptr<SharedArtifactBudgetLedger> ledger_in)
+        : budget(std::move(budget_in)), ledger(std::move(ledger_in)), generation(generation_in) {}
 
     mutable std::mutex mutex;
     SharedArtifactBudget budget;
+    std::shared_ptr<SharedArtifactBudgetLedger> ledger;
     std::uint64_t generation = 1;
     std::uint64_t next_id = 1;
+    const std::uint64_t instance_id = [] {
+        static std::atomic<std::uint64_t> next{1};
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }();
+    bool closed = false;
     std::unordered_map<std::string, AllocationRecord> by_lease;
     std::unordered_map<std::string, std::string> lease_by_name;
     std::size_t total_bytes = 0;
@@ -245,15 +289,44 @@ enum class MappingAccess : std::uint8_t {
             "shared_name",
             "Check OS shared memory limits and retry."));
     }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(handle);
+        return Result<std::shared_ptr<SharedHandle>>::Error(shared_error(
+            ErrorCode::kIoError, "shared artifact mapping name already exists", "shared_name",
+            "Retry allocation with a fresh allocator identity."));
+    }
     return Result<std::shared_ptr<SharedHandle>>::Ok(std::make_shared<SharedHandle>(handle));
 #else
-    (void)name;
-    (void)bytes;
-    return Result<std::shared_ptr<SharedHandle>>::Error(shared_error(
-        ErrorCode::kNotImplemented,
-        "shared artifact memory is not implemented on this platform yet",
-        "platform",
-        "Use file artifacts or add shm_open/mmap support."));
+    if (bytes > static_cast<std::size_t>(std::numeric_limits<off_t>::max())) {
+        return Result<std::shared_ptr<SharedHandle>>::Error(shared_error(
+            ErrorCode::kResourceExhausted, "shared artifact size exceeds platform limit", "bytes",
+            "Split the artifact into bounded chunks."));
+    }
+    // Keep wire identifiers backward compatible with existing workers. Only this backend
+    // translates it to POSIX's single leading slash and slash-free identifier.
+    const auto posix_name = "/" + std::string(name.substr(std::string_view("Local\\").size()));
+    const int fd = ::shm_open(posix_name.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return Result<std::shared_ptr<SharedHandle>>::Error(shared_error(
+            ErrorCode::kIoError, "failed to create shared artifact: " + std::string(std::strerror(errno)),
+            "shared_name", "Check OS shared memory limits and retry."));
+    }
+    auto handle = std::make_shared<SharedHandle>(fd, posix_name);
+    if (::ftruncate(fd, static_cast<off_t>(bytes)) != 0) {
+        return Result<std::shared_ptr<SharedHandle>>::Error(shared_error(
+            ErrorCode::kIoError, "failed to size shared artifact: " + std::string(std::strerror(errno)),
+            "bytes", "Check OS shared memory limits and retry."));
+    }
+    // Reserve backing pages before publishing the lease. Sparse shm otherwise
+    // succeeds here and later delivers SIGBUS to a consumer when /dev/shm fills.
+    const int reserved = ::posix_fallocate(fd, 0, static_cast<off_t>(bytes));
+    if (reserved != 0) {
+        return Result<std::shared_ptr<SharedHandle>>::Error(shared_error(
+            ErrorCode::kResourceExhausted,
+            "failed to reserve shared artifact: " + std::string(std::strerror(reserved)),
+            "bytes", "Reduce artifact size or provision more shared memory."));
+    }
+    return Result<std::shared_ptr<SharedHandle>>::Ok(std::move(handle));
 #endif
 }
 
@@ -284,14 +357,22 @@ enum class MappingAccess : std::uint8_t {
     return Result<SharedArtifactMapping>::Ok(
         make_shared_artifact_mapping(view, bytes, std::static_pointer_cast<void>(handle)));
 #else
-    (void)handle;
-    (void)bytes;
-    (void)access;
-    return Result<SharedArtifactMapping>::Error(shared_error(
-        ErrorCode::kNotImplemented,
-        "shared artifact memory mapping is not implemented on this platform yet",
-        "platform",
-        "Use file artifacts or add shm_open/mmap support."));
+    struct stat info {};
+    if (::fstat(handle->get(), &info) != 0 || info.st_size < 0 ||
+        static_cast<std::uintmax_t>(info.st_size) != static_cast<std::uintmax_t>(bytes)) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kInvalidArgument, "shared artifact mapping size mismatch", "bytes",
+            "Use exactly the byte count from the allocation descriptor."));
+    }
+    const int protection = access == MappingAccess::kRead ? PROT_READ : PROT_READ | PROT_WRITE;
+    void* view = ::mmap(nullptr, bytes, protection, MAP_SHARED, handle->get(), 0);
+    if (view == MAP_FAILED) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kIoError, "failed to map shared artifact: " + std::string(std::strerror(errno)),
+            "shared_name", "Check OS shared memory limits and retry."));
+    }
+    return Result<SharedArtifactMapping>::Ok(make_shared_artifact_mapping(
+        static_cast<std::uint8_t*>(view), bytes, std::static_pointer_cast<void>(handle)));
 #endif
 }
 
@@ -305,12 +386,28 @@ void secure_zero_mapping(const std::shared_ptr<SharedHandle>& handle, std::size_
         UnmapViewOfFile(view);
     }
 #else
-    (void)handle;
-    (void)bytes;
+    void* view = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, handle->get(), 0);
+    if (view != MAP_FAILED) {
+        std::memset(view, 0, bytes);
+        ::munmap(view, bytes);
+    }
 #endif
 }
 
 }  // namespace
+
+bool SharedArtifactBudgetLedger::try_reserve(std::size_t bytes) noexcept {
+    auto current = bytes_.load(std::memory_order_relaxed);
+    do {
+        if (current > limit_ || bytes > limit_ - current) return false;
+    } while (!bytes_.compare_exchange_weak(current, current + bytes));
+    return true;
+}
+
+void SharedArtifactBudgetLedger::release(std::size_t bytes) noexcept {
+    auto current = bytes_.load(std::memory_order_relaxed);
+    while (!bytes_.compare_exchange_weak(current, current - std::min(current, bytes))) {}
+}
 
 SharedArtifactMapping::SharedArtifactMapping(std::uint8_t* data,
                                              std::size_t size,
@@ -347,6 +444,8 @@ SharedArtifactMapping& SharedArtifactMapping::operator=(
 void SharedArtifactMapping::reset() noexcept {
 #ifdef _WIN32
     if (data_ != nullptr) UnmapViewOfFile(data_);
+#else
+    if (data_ != nullptr) ::munmap(data_, size_);
 #endif
     data_ = nullptr;
     size_ = 0;
@@ -354,8 +453,10 @@ void SharedArtifactMapping::reset() noexcept {
 }
 
 SharedArtifactStore::SharedArtifactStore(SharedArtifactBudget budget,
-                                         std::uint64_t generation)
-    : state_(std::make_shared<StoreState>(std::move(budget), generation == 0U ? 1U : generation)) {}
+                                         std::uint64_t generation,
+                                         std::shared_ptr<SharedArtifactBudgetLedger> ledger)
+    : state_(std::make_shared<StoreState>(std::move(budget), generation == 0U ? 1U : generation,
+                                          std::move(ledger))) {}
 
 SharedArtifactStore::~SharedArtifactStore() { shutdown(); }
 
@@ -372,6 +473,11 @@ Result<SharedArtifactAllocation> SharedArtifactStore::allocate(
     cleanup_expired();
     {
         std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->closed) {
+            return Result<SharedArtifactAllocation>::Error(shared_error(
+                ErrorCode::kRuntimeError, "shared artifact store is shut down", "store",
+                "Create a new store for subsequent runs."));
+        }
         SharedArtifactStats snapshot;
         snapshot.total_bytes = state->total_bytes;
         snapshot.peak_bytes = state->peak_bytes;
@@ -388,15 +494,24 @@ Result<SharedArtifactAllocation> SharedArtifactStore::allocate(
         const auto shared_name = "Local\\OpenOcean_" +
             std::to_string(state->generation) + "_" +
             std::to_string(now_millis()) + "_" +
-            std::to_string(sequence) + "_" +
-            safe_token(request.run_id) + "_" +
-            safe_token(request.node_id) + "_" +
-            safe_token(request.artifact_id);
+#ifdef _WIN32
+            std::to_string(GetCurrentProcessId()) + "_" +
+#else
+            std::to_string(::getpid()) + "_" +
+#endif
+            std::to_string(state->instance_id) + "_" + std::to_string(sequence);
+        auto reservation = std::make_shared<BudgetReservation>(state->ledger, request.bytes);
+        if (!reservation->reserved) {
+            return Result<SharedArtifactAllocation>::Error(shared_error(
+                ErrorCode::kResourceExhausted, "engine shared artifact budget exceeded", "bytes",
+                "Release completed artifacts or reduce the requested size."));
+        }
         auto handle = create_mapping_handle(shared_name, request.bytes);
         if (handle.is_error()) return Result<SharedArtifactAllocation>::Error(handle.status());
 
+        handle.value()->reservation = std::move(reservation);
         const auto lease_id = std::to_string(state->generation) + ":" +
-            std::to_string(sequence) + ":" + safe_token(request.run_id);
+            std::to_string(state->instance_id) + ":" + std::to_string(sequence) + ":" + safe_token(request.run_id);
         SharedArtifactAllocation allocation;
         allocation.descriptor = descriptor_for_request(
             request, shared_name, state->generation, sequence);
@@ -437,6 +552,11 @@ Result<SharedArtifactMapping> SharedArtifactStore::map_for_write(std::string_vie
             "shared artifact lease is unknown",
             "lease_id",
             "Use the lease_id returned by SharedArtifactStore::allocate."));
+    }
+    if (it->second.allocation.expires_at <= std::chrono::steady_clock::now()) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kInvalidArgument, "shared artifact lease expired", "lease_id",
+            "Allocate a new artifact before writing."));
     }
     if (it->second.committed) {
         return Result<SharedArtifactMapping>::Error(shared_error(
@@ -491,9 +611,27 @@ Result<SharedArtifactMapping> SharedArtifactStore::map_for_read(
             "transport.attributes.name",
             "Commit the artifact before exposing it to downstream nodes."));
     }
-    return map_handle(record_it->second.handle,
-                      record_it->second.bytes,
-                      MappingAccess::kRead);
+    const auto& record = record_it->second;
+    if (record.allocation.expires_at <= std::chrono::steady_clock::now()) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kInvalidArgument, "shared artifact lease expired", "lease_id",
+            "Materialize results before their lease expires."));
+    }
+    if (descriptor != record.allocation.descriptor) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kInvalidArgument, "shared artifact descriptor does not match committed identity",
+            "descriptor", "Use the exact committed descriptor, including generation, size and digest."));
+    }
+    auto mapping = map_handle(record.handle, record.bytes, MappingAccess::kRead);
+    if (mapping.is_error()) return mapping;
+    hashing::HashBuilder hash;
+    hash.update(mapping.value().data(), mapping.value().size());
+    if (hash.finalize().to_hex() != record.content_hash) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kInvalidArgument, "shared artifact content changed after commit", "digest",
+            "Release the corrupted artifact and rerun its producer."));
+    }
+    return mapping;
 }
 
 Status SharedArtifactStore::commit(const SharedArtifactCommitRequest& request) {
@@ -524,34 +662,39 @@ Status SharedArtifactStore::commit(const SharedArtifactCommitRequest& request) {
                             "lease_id",
                             "Use a live lease_id.");
     }
+    if (it->second.allocation.expires_at <= std::chrono::steady_clock::now()) {
+        return shared_error(ErrorCode::kInvalidArgument, "shared artifact lease expired", "lease_id",
+                            "Allocate and write a new artifact before committing.");
+    }
+    if (it->second.committed) {
+        return shared_error(ErrorCode::kInvalidArgument, "shared artifact already committed", "lease_id",
+                            "Committed artifact identity is immutable.");
+    }
     if (request.bytes_written != it->second.bytes) {
         return shared_error(ErrorCode::kInvalidArgument,
                             "shared artifact commit size does not match allocation",
                             "bytes_written",
                             "Commit exactly the allocated byte count for v1.");
     }
+    auto mapping = map_handle(it->second.handle, it->second.bytes, MappingAccess::kRead);
+    if (mapping.is_error()) return mapping.status();
+    hashing::HashBuilder hash;
+    hash.update(mapping.value().data(), mapping.value().size());
+    const auto actual_hash = hash.finalize().to_hex();
     constexpr std::string_view kVerifiedDigestPrefix = "openocean-hash256:";
-    if (request.digest.starts_with(kVerifiedDigestPrefix)) {
-        const auto expected = request.digest.substr(kVerifiedDigestPrefix.size());
-        if (expected.size() != hashing::Digest::kSize * 2U) {
-            return shared_error(ErrorCode::kInvalidArgument,
-                                "shared artifact verified digest has invalid length",
-                                "digest",
-                                "Provide openocean-hash256 followed by exactly 64 hex characters.");
-        }
-        auto mapping = map_handle(it->second.handle,
-                                  it->second.bytes,
-                                  MappingAccess::kRead);
-        if (mapping.is_error()) return mapping.status();
-        hashing::HashBuilder hash;
-        hash.update(mapping.value().data(), mapping.value().size());
-        if (hash.finalize().to_hex() != expected) {
-            return shared_error(ErrorCode::kInvalidArgument,
-                                "shared artifact digest does not match mapped bytes",
-                                "digest",
-                                "Recompute the digest after writing the complete artifact.");
-        }
+    if (request.digest.starts_with(kVerifiedDigestPrefix) &&
+        request.digest.substr(kVerifiedDigestPrefix.size()) != actual_hash) {
+        return shared_error(ErrorCode::kInvalidArgument,
+                            "shared artifact digest does not match mapped bytes", "digest",
+                            "Recompute openocean-hash256 after writing the complete artifact.");
     }
+    // Retain opaque legacy producer labels, but always capture the bytes' actual
+    // identity so later reads detect corruption even with an unverified label.
+    it->second.content_hash = actual_hash;
+    it->second.allocation.descriptor.transport.attributes["verified_content_digest"] =
+        std::string(kVerifiedDigestPrefix) + actual_hash;
+    it->second.allocation.descriptor.transport.attributes["producer_digest_verified"] =
+        request.digest.starts_with(kVerifiedDigestPrefix) ? "true" : "false";
     it->second.committed = true;
     it->second.allocation.descriptor.artifact.digest = request.digest;
     return Status::Ok();
@@ -576,6 +719,11 @@ Result<ArtifactDescriptor> SharedArtifactStore::descriptor_for_lease(
             "lease_id",
             "Use a live lease_id."));
     }
+    if (it->second.allocation.expires_at <= std::chrono::steady_clock::now()) {
+        return Result<ArtifactDescriptor>::Error(shared_error(
+            ErrorCode::kInvalidArgument, "shared artifact lease expired", "lease_id",
+            "Materialize results before their lease expires."));
+    }
     if (!it->second.committed) {
         return Result<ArtifactDescriptor>::Error(shared_error(
             ErrorCode::kMissingDependency,
@@ -593,6 +741,7 @@ Status SharedArtifactStore::release(std::string_view lease_id) {
     const auto it = state->by_lease.find(std::string(lease_id));
     if (it == state->by_lease.end()) return Status::Ok();
     secure_zero_mapping(it->second.handle, it->second.bytes);
+    it->second.handle->unlink();
     state->lease_by_name.erase(it->second.allocation.shared_name);
     state->total_bytes -= std::min(state->total_bytes, it->second.bytes);
     state->by_lease.erase(it);
@@ -634,6 +783,7 @@ void SharedArtifactStore::shutdown() {
     std::vector<std::string> leases;
     {
         std::lock_guard<std::mutex> lock(state->mutex);
+        state->closed = true;
         leases.reserve(state->by_lease.size());
         for (const auto& [lease, _] : state->by_lease) leases.push_back(lease);
     }
@@ -676,9 +826,11 @@ Status validate_shared_artifact_allocation_request(
                             "bytes",
                             "Request at least one byte.");
     }
-    if (request.lease_ttl <= std::chrono::milliseconds::zero()) {
+    const auto maximum_ttl = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::time_point::max() - std::chrono::steady_clock::now());
+    if (request.lease_ttl <= std::chrono::milliseconds::zero() || request.lease_ttl > maximum_ttl) {
         return shared_error(ErrorCode::kInvalidArgument,
-                            "shared artifact lease_ttl must be positive",
+                            "shared artifact lease_ttl is outside the representable positive range",
                             "lease_ttl",
                             "Use a positive lease TTL.");
     }
@@ -707,7 +859,8 @@ Result<SharedArtifactMapping> map_named_shared_artifact_for_write(
     std::string_view shared_name,
     std::size_t bytes) {
     constexpr std::string_view kExpectedPrefix = "Local\\OpenOcean_";
-    if (!shared_name.starts_with(kExpectedPrefix) || contains_nul(shared_name) ||
+    if (!shared_name.starts_with(kExpectedPrefix) ||
+        !valid_identity(shared_name.substr(kExpectedPrefix.size())) || shared_name.size() > 240U ||
         bytes == 0U) {
         return Result<SharedArtifactMapping>::Error(shared_error(
             ErrorCode::kInvalidArgument,
@@ -729,13 +882,15 @@ Result<SharedArtifactMapping> map_named_shared_artifact_for_write(
     auto handle = std::make_shared<SharedHandle>(raw_handle);
     return map_handle(handle, bytes, MappingAccess::kWrite);
 #else
-    (void)shared_name;
-    (void)bytes;
-    return Result<SharedArtifactMapping>::Error(shared_error(
-        ErrorCode::kNotImplemented,
-        "external shared artifact mapping is not implemented on this platform",
-        "platform",
-        "Use the Windows worker lane or add POSIX shm_open/mmap support."));
+    const auto posix_name = "/" + std::string(shared_name.substr(std::string_view("Local\\").size()));
+    const int fd = ::shm_open(posix_name.c_str(), O_RDWR | O_CLOEXEC, 0);
+    if (fd < 0) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kIoError, "failed to open Framework shared artifact: " + std::string(std::strerror(errno)),
+            "shared_name", "Keep the producer lease alive until consumers finish."));
+    }
+    auto handle = std::make_shared<SharedHandle>(fd);
+    return map_handle(handle, bytes, MappingAccess::kWrite);
 #endif
 }
 
@@ -743,7 +898,8 @@ Result<SharedArtifactMapping> map_named_shared_artifact_for_read(
     std::string_view shared_name,
     std::size_t bytes) {
     constexpr std::string_view kExpectedPrefix = "Local\\OpenOcean_";
-    if (!shared_name.starts_with(kExpectedPrefix) || contains_nul(shared_name) ||
+    if (!shared_name.starts_with(kExpectedPrefix) ||
+        !valid_identity(shared_name.substr(kExpectedPrefix.size())) || shared_name.size() > 240U ||
         bytes == 0U) {
         return Result<SharedArtifactMapping>::Error(shared_error(
             ErrorCode::kInvalidArgument,
@@ -765,13 +921,15 @@ Result<SharedArtifactMapping> map_named_shared_artifact_for_read(
     auto handle = std::make_shared<SharedHandle>(raw_handle);
     return map_handle(handle, bytes, MappingAccess::kRead);
 #else
-    (void)shared_name;
-    (void)bytes;
-    return Result<SharedArtifactMapping>::Error(shared_error(
-        ErrorCode::kNotImplemented,
-        "external shared artifact read mapping is not implemented on this platform",
-        "platform",
-        "Use the Windows worker lane or add POSIX shm_open/mmap support."));
+    const auto posix_name = "/" + std::string(shared_name.substr(std::string_view("Local\\").size()));
+    const int fd = ::shm_open(posix_name.c_str(), O_RDONLY | O_CLOEXEC, 0);
+    if (fd < 0) {
+        return Result<SharedArtifactMapping>::Error(shared_error(
+            ErrorCode::kIoError, "failed to open Framework shared artifact: " + std::string(std::strerror(errno)),
+            "shared_name", "Keep the producer lease alive until consumers finish."));
+    }
+    auto handle = std::make_shared<SharedHandle>(fd);
+    return map_handle(handle, bytes, MappingAccess::kRead);
 #endif
 }
 

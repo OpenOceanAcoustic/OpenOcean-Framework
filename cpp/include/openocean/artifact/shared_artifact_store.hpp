@@ -5,6 +5,7 @@
 #include "openocean/base/status.hpp"
 #include "openocean/contracts/artifact_ref.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +27,21 @@ struct SharedArtifactBudget {
     std::size_t max_node_bytes = 0;
 };
 
+// Share one ledger across per-run stores to enforce the engine-wide physical
+// allocation budget. A live local mapping retains its reservation after release.
+class SharedArtifactBudgetLedger {
+public:
+    explicit SharedArtifactBudgetLedger(std::size_t max_total_bytes) noexcept
+        : limit_(max_total_bytes) {}
+    [[nodiscard]] bool try_reserve(std::size_t bytes) noexcept;
+    void release(std::size_t bytes) noexcept;
+    [[nodiscard]] std::size_t bytes() const noexcept { return bytes_.load(); }
+    [[nodiscard]] std::size_t limit() const noexcept { return limit_; }
+private:
+    const std::size_t limit_;
+    std::atomic<std::size_t> bytes_{0};
+};
+
 struct SharedArtifactAllocationRequest {
     std::string run_id;
     std::string node_id;
@@ -45,6 +61,9 @@ struct SharedArtifactAllocationRequest {
 
 struct SharedArtifactCommitRequest {
     std::string lease_id;
+    // openocean-hash256 is verified against bytes; other legacy labels remain
+    // opaque producer metadata. All commits capture an independently computed
+    // content digest exposed in transport.attributes["verified_content_digest"].
     std::string digest;
     std::size_t bytes_written = 0;
 };
@@ -101,7 +120,8 @@ private:
 class SharedArtifactStore {
 public:
     explicit SharedArtifactStore(SharedArtifactBudget budget = {},
-                                 std::uint64_t generation = 1);
+                                 std::uint64_t generation = 1,
+                                 std::shared_ptr<SharedArtifactBudgetLedger> ledger = {});
     ~SharedArtifactStore();
 
     SharedArtifactStore(const SharedArtifactStore&) = delete;
@@ -112,6 +132,8 @@ public:
     [[nodiscard]] Result<SharedArtifactAllocation> allocate(
         const SharedArtifactAllocationRequest& request);
     [[nodiscard]] Result<SharedArtifactMapping> map_for_write(std::string_view lease_id);
+    // Requires the exact committed descriptor; verifies its content again before
+    // returning a read-only view. Producers must cease writes before committing.
     [[nodiscard]] Result<SharedArtifactMapping> map_for_read(const ArtifactDescriptor& descriptor);
     [[nodiscard]] Status commit(const SharedArtifactCommitRequest& request);
     [[nodiscard]] Result<ArtifactDescriptor> descriptor_for_lease(std::string_view lease_id) const;
