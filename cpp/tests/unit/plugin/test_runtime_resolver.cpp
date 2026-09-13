@@ -419,7 +419,7 @@ TEST_CASE("RuntimeResolver: composite package compiles its complete Blueprint as
         value.language.callable.signature_id = std::string(name);
         blueprint::Graph graph;
         graph.id = std::string(name);
-        for (const auto [node_id, kind] : {
+        for (const auto& [node_id, kind] : {
                  std::pair{"entry", blueprint::LanguageNodeKind::kEntry},
                  std::pair{"return", blueprint::LanguageNodeKind::kReturn}}) {
             blueprint::Node node;
