@@ -179,7 +179,6 @@ target_include_directories(openocean_build_settings INTERFACE "${OO_ROOT}/includ
 target_include_directories(openocean_build_settings SYSTEM INTERFACE ${OO_PUBLIC_HEADERONLY_INCLUDES})
 target_compile_features(openocean_build_settings INTERFACE cxx_std_20)
 target_include_directories(openocean_build_settings INTERFACE "${CMAKE_BINARY_DIR}/generated")
-target_link_libraries(openocean_build_settings INTERFACE yaml-cpp::yaml-cpp OpenOceanLibArchive)
 if(OO_USE_MIMALLOC)
     target_link_libraries(openocean_build_settings INTERFACE mimalloc-static)
     target_compile_definitions(openocean_build_settings INTERFACE OPENOCEAN_USE_MIMALLOC)
@@ -189,50 +188,36 @@ if(OO_USE_MIMALLOC)
 endif()
 target_link_libraries(openocean_core PUBLIC openocean_build_settings)
 include(OpenOceanModules)
+include(OpenOceanTools)
 
 # -----------------------------------------------------------------------------
 # openocean_cli - product command-line entrypoint
 # -----------------------------------------------------------------------------
-add_executable(openocean_cli
-    "${OO_ROOT}/tools/openocean_cli/main.cpp"
-)
-target_link_libraries(openocean_cli PRIVATE openocean_core)
+oo_add_tool(openocean_cli)
 target_compile_features(openocean_cli PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_cli)
 oo_set_runtime_output(openocean_cli "${OO_CORE_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_cli)
 
-add_executable(openocean_app_host
-    "${OO_ROOT}/tools/openocean_app_host/main.cpp"
-)
-target_link_libraries(openocean_app_host PRIVATE openocean_core)
+oo_add_tool(openocean_app_host)
 target_compile_features(openocean_app_host PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_app_host)
 oo_set_runtime_output(openocean_app_host "${OO_CORE_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_app_host)
 
-add_executable(openocean_runtime_host
-    "${OO_ROOT}/tools/openocean_runtime_host/main.cpp"
-)
-target_link_libraries(openocean_runtime_host PRIVATE openocean_core)
+oo_add_tool(openocean_runtime_host)
 target_compile_features(openocean_runtime_host PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_runtime_host)
 oo_set_runtime_output(openocean_runtime_host "${OO_RUNTIME_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_runtime_host)
 
-add_executable(openocean_plugin_builder
-    "${OO_ROOT}/tools/openocean_plugin_builder/main.cpp"
-)
-target_link_libraries(openocean_plugin_builder PRIVATE openocean_core)
+oo_add_tool(openocean_plugin_builder)
 target_compile_features(openocean_plugin_builder PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_plugin_builder)
 oo_set_runtime_output(openocean_plugin_builder "${OO_BUILDER_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_plugin_builder)
 
-add_executable(openocean_plugin_installer
-    "${OO_ROOT}/tools/openocean_plugin_installer/main.cpp"
-)
-target_link_libraries(openocean_plugin_installer PRIVATE openocean_core)
+oo_add_tool(openocean_plugin_installer)
 target_compile_features(openocean_plugin_installer PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_plugin_installer)
 if(MINGW)
@@ -241,10 +226,7 @@ endif()
 oo_set_runtime_output(openocean_plugin_installer "${OO_INSTALLER_BIN_DIR}")
 oo_copy_mingw_runtime_dlls(openocean_plugin_installer)
 
-add_executable(openocean_apkg_validator
-    "${OO_ROOT}/tools/openocean_apkg_validator/main.cpp"
-)
-target_link_libraries(openocean_apkg_validator PRIVATE openocean_core)
+oo_add_tool(openocean_apkg_validator)
 target_compile_features(openocean_apkg_validator PRIVATE cxx_std_20)
 oo_apply_compiler_warnings(openocean_apkg_validator)
 oo_set_runtime_output(openocean_apkg_validator "${OO_BUILDER_BIN_DIR}")
@@ -272,10 +254,7 @@ if(OPENOCEAN_BUILD_TESTS)
     if(NOT OO_GIT_COMMIT)
         set(OO_GIT_COMMIT "unknown")
     endif()
-    add_executable(openocean_reliability_runner
-        "${OO_ROOT}/tools/openocean_reliability_runner/main.cpp"
-    )
-    target_link_libraries(openocean_reliability_runner PRIVATE openocean_core)
+    oo_add_tool(openocean_reliability_runner)
     target_compile_features(openocean_reliability_runner PRIVATE cxx_std_20)
     target_compile_definitions(openocean_reliability_runner PRIVATE
         "OO_GIT_COMMIT=\"${OO_GIT_COMMIT}\""
@@ -318,7 +297,7 @@ if(OPENOCEAN_BUILD_TESTS)
     add_executable(oo_process_pool_mock_worker
         "${OO_ROOT}/tests/helpers/process_pool_mock_worker.cpp"
     )
-    target_link_libraries(oo_process_pool_mock_worker PRIVATE openocean_core)
+    target_link_libraries(oo_process_pool_mock_worker PRIVATE openocean_process openocean_plugin_execution)
     target_compile_features(oo_process_pool_mock_worker PRIVATE cxx_std_20)
     oo_apply_compiler_warnings(oo_process_pool_mock_worker)
 

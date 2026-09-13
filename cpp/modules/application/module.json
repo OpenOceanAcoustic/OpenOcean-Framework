@@ -88,7 +88,8 @@
     "test_openocean_engine_project",
     "test_reliability_runner",
     "test_runner_api",
-    "test_runtime_resolver"
+    "test_runtime_resolver",
+    "test_openocean_app_host"
   ],
   "test_dependencies": {
     "test_openocean_cli": [

@@ -45,6 +45,24 @@ def inspect(root: Path) -> tuple[dict, list[str]]:
         for path in (root / base).rglob('*'):
             if path.suffix in ('.cpp', '.hpp') and path.relative_to(root).as_posix() not in owners:
                 errors.append(f'unowned file: {path.relative_to(root)}')
+    tools_file = root / 'cpp/tools/tools.json'
+    tools = json.loads(tools_file.read_text()).get('tools', []) if tools_file.is_file() else []
+    tool_owners, tool_names = {}, set()
+    for tool in tools:
+        target = tool['target']
+        if target in tool_names: errors.append(f'duplicate tool: {target}')
+        tool_names.add(target)
+        if tool['owner'] not in modules: errors.append(f'unknown tool owner: {target}')
+        for dep in tool['dependencies']:
+            if dep not in modules: errors.append(f'unknown tool dependency: {target} -> {dep}')
+        for kind in ('sources', 'headers'):
+            for path in tool[kind]:
+                if path in owners or path in tool_owners: errors.append(f'duplicate tool source: {path}')
+                tool_owners[path] = target
+                if not (root / path).is_file(): errors.append(f'missing tool source: {path}')
+    for file in (root / 'cpp/tools').rglob('*'):
+        if file.suffix in ('.cpp', '.hpp') and file.relative_to(root).as_posix() not in tool_owners:
+            errors.append(f'unowned tool source: {file.relative_to(root)}')
     visited, active = set(), []
     def visit(name):
         if name in active:
@@ -61,6 +79,8 @@ def inspect(root: Path) -> tuple[dict, list[str]]:
             match = re.match(r'\s*#\s*include\s*["<]([^">]+)[">]', line)
             if not match: continue
             include = match[1]
+            if include.endswith('.cpp'):
+                errors.append(f'{path}:{line_number}: implementation include is forbidden: {include}')
             if include == 'openocean/product_build.hpp': continue  # generated Foundation facts
             if include.startswith('openocean/'):
                 target = 'cpp/include/' + include
@@ -77,6 +97,35 @@ def inspect(root: Path) -> tuple[dict, list[str]]:
                     errors.append(f'{path}:{line_number}: private include across modules: {target}')
                 if dependency not in modules[name]['dependencies']:
                     errors.append(f'{path}:{line_number}: undeclared {name} -> {dependency}')
+    for tool in tools:
+        for dependency in tool.get('header_dependencies', []):
+            if dependency not in tool_names: errors.append(f'unknown tool header dependency: {dependency}')
+        allowed = set(tool['dependencies'])
+        pending = list(allowed)
+        while pending:
+            module = pending.pop()
+            for dep in modules.get(module, {}).get('dependencies', []):
+                if dep not in allowed: allowed.add(dep); pending.append(dep)
+        for path in tool['sources'] + tool['headers']:
+            file = root / path
+            if not file.is_file(): continue
+            for number, line in enumerate(file.read_text(encoding='utf-8').splitlines(), 1):
+                match = re.match(r'\s*#\s*include\s*["<]([^">]+)[">]', line)
+                if not match: continue
+                include = match[1]
+                if include.endswith('.cpp'): errors.append(f'{path}:{number}: implementation include is forbidden')
+                if include.startswith('openocean/'):
+                    if include == 'openocean/product_build.hpp': continue
+                    dep = owners.get('cpp/include/' + include)
+                    if dep not in allowed: errors.append(f'{path}:{number}: undeclared tool dependency: {include}')
+                else:
+                    candidate = (file.parent / include).resolve()
+                    if not candidate.is_relative_to(root): continue
+                    relative = candidate.relative_to(root).as_posix()
+                    if relative in owners and '/src/' in relative:
+                        errors.append(f'{path}:{number}: tool includes private module implementation: {relative}')
+                    if relative in tool_owners and tool_owners[relative] not in {tool['target'], *tool.get('header_dependencies', [])}:
+                        errors.append(f'{path}:{number}: private include across tools: {relative}')
     # Test includes participate in the same ownership graph; aggregate linking must
     # not conceal a missing dependency in an independently built module test.
     for test, owner in test_owners.items():
@@ -112,11 +161,16 @@ def main() -> int:
     if args.changed is not None and not errors:
         impacted = set()
         shared_build = any(path in ('CMakeLists.txt', 'cpp/CMakeLists.txt') or
-                           path.startswith('cpp/cmake/') for path in args.changed)
+                           path.startswith('cpp/cmake/') or path == 'cpp/tools/tools.json' for path in args.changed)
         for name, module in modules.items():
             if shared_build or any(path in module['sources'] + module['headers'] or
                 path.startswith(f'cpp/modules/{name}/') for path in args.changed):
                 impacted.add(name)
+        tools_file = args.root / 'cpp/tools/tools.json'
+        if tools_file.is_file():
+            for tool in json.loads(tools_file.read_text())['tools']:
+                if any(path in tool['sources'] + tool['headers'] for path in args.changed):
+                    impacted.add(tool['owner'])
         while True:
             downstream = {name for name, module in modules.items()
                           if impacted.intersection(module['dependencies'])}

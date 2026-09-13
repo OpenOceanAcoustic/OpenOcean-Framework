@@ -36,15 +36,11 @@
   ],
   "tests": [
     "test_hot_reload",
-    "test_openocean_app_host",
     "test_plugin_sdk",
     "test_sdk_package_boundary",
     "test_sdk_toolchain"
   ],
   "test_dependencies": {
-    "test_openocean_app_host": [
-      "contracts"
-    ],
     "test_sdk_toolchain": [
       "application",
       "contracts",
@@ -55,5 +51,8 @@
       "application",
       "runtime"
     ]
-  }
+  },
+  "implementation_libraries": [
+    "OpenOceanLibArchive"
+  ]
 }

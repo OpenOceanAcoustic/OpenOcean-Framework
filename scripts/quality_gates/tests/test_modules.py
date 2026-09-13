@@ -67,6 +67,39 @@ class ModuleGateTests(unittest.TestCase):
         self.write('cpp/modules/lower/module.json', module)
         self.assertEqual(checker.inspect(self.root)[1], [])
 
+    def tool(self, dependencies=None, headers=None):
+        self.write('cpp/tools/tools.json', {'tools': [{
+            'target': 'upper_cli', 'owner': 'upper',
+            'dependencies': ['upper'] if dependencies is None else dependencies,
+            'sources': ['cpp/tools/upper/main.cpp'], 'headers': headers or [],
+        }]})
+        self.write('cpp/tools/upper/main.cpp', '#include "openocean/lower/api.hpp"\n')
+
+    def test_tool_dependencies_use_declared_module_closure(self):
+        self.tool()
+        self.assertEqual(checker.inspect(self.root)[1], [])
+        self.tool(dependencies=[])
+        self.assertTrue(any('undeclared tool dependency' in e for e in checker.inspect(self.root)[1]))
+
+    def test_new_tool_file_requires_owner(self):
+        self.tool()
+        self.write('cpp/tools/upper/unlisted.cpp', '')
+        self.assertTrue(any('unowned tool source' in e for e in checker.inspect(self.root)[1]))
+
+    def test_tool_cannot_include_module_private_source(self):
+        self.tool()
+        self.write('cpp/tools/upper/main.cpp', '#include "../../src/upper.cpp"\n')
+        errors = checker.inspect(self.root)[1]
+        self.assertTrue(any('implementation include is forbidden' in e for e in errors))
+        self.assertTrue(any('private module implementation' in e for e in errors))
+
+    def test_unknown_tool_header_dependency_fails(self):
+        self.tool()
+        manifest = json.loads((self.root / 'cpp/tools/tools.json').read_text())
+        manifest['tools'][0]['header_dependencies'] = ['missing_tool']
+        self.write('cpp/tools/tools.json', manifest)
+        self.assertTrue(any('unknown tool header dependency' in e for e in checker.inspect(self.root)[1]))
+
 
 if __name__ == '__main__':
     unittest.main()
