@@ -114,6 +114,9 @@
       "compiler",
       "foundation",
       "identity"
+    ],
+    "test_blueprint_graph": [
+      "compiler"
     ]
   }
 }

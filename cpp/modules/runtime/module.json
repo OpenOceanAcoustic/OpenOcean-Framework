@@ -73,7 +73,9 @@
     ],
     "test_blueprint_language_runtime": [
       "observability",
-      "storage"
+      "storage",
+      "application",
+      "plugin_execution"
     ],
     "test_hybrid_token_executor": [
       "application",

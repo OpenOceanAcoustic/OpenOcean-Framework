@@ -77,6 +77,28 @@ def inspect(root: Path) -> tuple[dict, list[str]]:
                     errors.append(f'{path}:{line_number}: private include across modules: {target}')
                 if dependency not in modules[name]['dependencies']:
                     errors.append(f'{path}:{line_number}: undeclared {name} -> {dependency}')
+    # Test includes participate in the same ownership graph; aggregate linking must
+    # not conceal a missing dependency in an independently built module test.
+    for test, owner in test_owners.items():
+        allowed = {owner, *modules[owner].get('test_dependencies', {}).get(test, [])}
+        pending = list(allowed)
+        while pending:
+            name = pending.pop()
+            if name not in modules: continue
+            for dependency in modules[name]['dependencies']:
+                if dependency not in allowed:
+                    allowed.add(dependency)
+                    pending.append(dependency)
+        for file in (root / 'cpp/tests').rglob(test + '.cpp'):
+            for line_number, line in enumerate(file.read_text(encoding='utf-8').splitlines(), 1):
+                match = re.match(r'\s*#\s*include\s*["<](openocean/[^">]+)[">]', line)
+                if not match or match[1] == 'openocean/product_build.hpp': continue
+                target = 'cpp/include/' + match[1]
+                dependency = owners.get(target)
+                if dependency is None:
+                    errors.append(f'{test}:{line_number}: unknown public include {match[1]}')
+                elif dependency not in allowed:
+                    errors.append(f'{test}:{line_number}: undeclared test dependency {owner} -> {dependency}')
     return modules, errors
 
 def main() -> int:

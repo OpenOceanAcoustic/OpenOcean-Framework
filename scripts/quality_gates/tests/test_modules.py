@@ -56,6 +56,17 @@ class ModuleGateTests(unittest.TestCase):
         self.write('cpp/src/upper.cpp', '#include "openocean/missing/api.hpp"\n')
         self.assertTrue(any('unknown public include' in e for e in checker.inspect(self.root)[1]))
 
+    def test_test_include_requires_link_dependency(self):
+        path = self.root / 'cpp/modules/lower/module.json'
+        module = json.loads(path.read_text())
+        module['tests'] = ['test_lower']
+        self.write('cpp/tests/unit/test_lower.cpp', '#include "openocean/upper/api.hpp"\n')
+        self.write('cpp/modules/lower/module.json', module)
+        self.assertTrue(any('undeclared test dependency' in e for e in checker.inspect(self.root)[1]))
+        module['test_dependencies'] = {'test_lower': ['upper']}
+        self.write('cpp/modules/lower/module.json', module)
+        self.assertEqual(checker.inspect(self.root)[1], [])
+
 
 if __name__ == '__main__':
     unittest.main()
