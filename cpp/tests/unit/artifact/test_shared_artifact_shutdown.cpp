@@ -69,7 +69,7 @@ TEST_CASE("Shared Artifact shutdown drains without allocating and retains mapped
     REQUIRE(ledger->bytes() == retained_bytes);
     REQUIRE(live_mapping.value().data()[0] == 0);
     REQUIRE_FALSE(store.allocate(request).ok());
-    live_mapping.value().reset();
+    live_mapping.value() = SharedArtifactMapping{};
     REQUIRE(ledger->bytes() == 0);
 }
 
@@ -97,6 +97,8 @@ TEST_CASE("Resource Manager contains filesystem allocation failure and retries r
     REQUIRE_FALSE(threw);
     if (std::filesystem::exists(directory)) {
         REQUIRE(manager.active_resource_count() == 1);
+        REQUIRE(manager.failed_cleanup_count() > 0);
+        REQUIRE(manager.cleanup_status().code() == openocean::ErrorCode::kIoError);
         REQUIRE(openocean::resource::ResourceManager::cleanup_failure_count() > failures);
     } else {
         // A platform filesystem implementation may complete without allocating.
@@ -104,5 +106,6 @@ TEST_CASE("Resource Manager contains filesystem allocation failure and retries r
     }
     manager.force_release_all();
     REQUIRE(manager.active_resource_count() == 0);
+    REQUIRE(manager.cleanup_status().ok());
     REQUIRE_FALSE(std::filesystem::exists(directory));
 }

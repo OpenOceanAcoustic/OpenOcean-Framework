@@ -77,6 +77,21 @@ std::uint64_t ResourceManager::cleanup_failure_count() noexcept {
     return cleanup_failures.load(std::memory_order_relaxed);
 }
 
+std::uint64_t ResourceManager::failed_cleanup_count() const noexcept {
+    return cleanup_failures_.load(std::memory_order_relaxed);
+}
+
+Status ResourceManager::cleanup_status() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto failed =
+        std::find_if(temp_dirs_.begin(), temp_dirs_.end(),
+                     [](const ManagedDir& directory) { return directory.cleanup_failed; });
+    if (failed == temp_dirs_.end()) return Status::Ok();
+    return Status::Error(ErrorCode::kIoError, "Managed temporary directory cleanup failed",
+                         "resource.manager", {}, {}, failed->path.string(),
+                         "Restore directory access or memory capacity and retry owned cleanup.");
+}
+
 // =============================================================================
 // 临时目录
 // =============================================================================
@@ -124,10 +139,11 @@ std::vector<std::filesystem::path> ResourceManager::managed_temp_directories() c
 void ResourceManager::cleanup() {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    auto it = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(), [](const ManagedDir& dir) {
-        if (dir.can_clean) {
-            return remove_managed_directory(dir.path);
-        }
+    auto it = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(), [this](ManagedDir& dir) {
+        if (!dir.can_clean) return false;
+        if (remove_managed_directory(dir.path)) return true;
+        dir.cleanup_failed = true;
+        cleanup_failures_.fetch_add(1, std::memory_order_relaxed);
         return false;
     });
     temp_dirs_.erase(it, temp_dirs_.end());
@@ -136,10 +152,14 @@ void ResourceManager::cleanup() {
 void ResourceManager::force_release_all() {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    const auto retained = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(), [](ManagedDir& dir) {
-        dir.can_clean = true;
-        return remove_managed_directory(dir.path);
-    });
+    const auto retained =
+        std::remove_if(temp_dirs_.begin(), temp_dirs_.end(), [this](ManagedDir& dir) {
+            dir.can_clean = true;
+            if (remove_managed_directory(dir.path)) return true;
+            dir.cleanup_failed = true;
+            cleanup_failures_.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        });
     temp_dirs_.erase(retained, temp_dirs_.end());
 }
 

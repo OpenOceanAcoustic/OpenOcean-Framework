@@ -14,6 +14,7 @@
 /// CommandRuntime/ProcessPool、SDK installer/HotReloadManager 和 SharedArtifactStore
 /// 负责，避免 ResourceManager 保留未实现的第二套资源模型。
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -87,15 +88,21 @@ public:
     /// Failed cleanup attempts; explicit failures retain their directory for retry.
     /// This is process-wide evidence, not a per-run ownership counter.
     [[nodiscard]] static std::uint64_t cleanup_failure_count() noexcept;
+    /// Failure attempts owned by this manager/run, including failures later retried.
+    [[nodiscard]] std::uint64_t failed_cleanup_count() const noexcept;
+    /// Reports a still-owned failed directory; successful retry restores Ok.
+    [[nodiscard]] Status cleanup_status() const;
 
 private:
     struct ManagedDir {
         std::filesystem::path path;
         bool can_clean = false;  ///< 是否可安全清理
+        bool cleanup_failed = false;
     };
 
     mutable std::mutex mutex_;
     std::vector<ManagedDir> temp_dirs_;
+    std::atomic<std::uint64_t> cleanup_failures_{0};
     // 当前 ResourceManager 仅管理临时目录。
 };
 
