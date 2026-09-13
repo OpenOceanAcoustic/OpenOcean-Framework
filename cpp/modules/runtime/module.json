@@ -22,7 +22,13 @@
     "cpp/src/simulation/external_event_log.cpp",
     "cpp/src/simulation/runtime.cpp",
     "cpp/src/simulation/scheduler.cpp",
-    "cpp/src/simulation/stateful_executor.cpp"
+    "cpp/src/simulation/stateful_executor.cpp",
+    "cpp/src/runtime/runtime_activation_diagnostics.cpp",
+    "cpp/src/runtime/runtime_cache.cpp",
+    "cpp/src/runtime/runtime_executor_registry.cpp",
+    "cpp/src/runtime/runtime_input_binding.cpp",
+    "cpp/src/runtime/runtime_mapping.cpp",
+    "cpp/src/runtime/runtime_snapshot.cpp"
   ],
   "headers": [
     "cpp/include/openocean/debug/watch_capture.hpp",
@@ -39,7 +45,12 @@
     "cpp/include/openocean/simulation/external_event_log.hpp",
     "cpp/include/openocean/simulation/runtime.hpp",
     "cpp/include/openocean/simulation/scheduler.hpp",
-    "cpp/include/openocean/simulation/stateful_executor.hpp"
+    "cpp/include/openocean/simulation/stateful_executor.hpp",
+    "cpp/src/runtime/runtime_activation_diagnostics.hpp",
+    "cpp/src/runtime/runtime_cache.hpp",
+    "cpp/src/runtime/runtime_input_binding.hpp",
+    "cpp/src/runtime/runtime_mapping.hpp",
+    "cpp/src/runtime/runtime_snapshot.hpp"
   ],
   "tests": [
     "test_blueprint_language_runtime",

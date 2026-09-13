@@ -10,14 +10,19 @@
     "cpp/src/provenance/provenance_writer.cpp",
     "cpp/src/provenance/run_snapshot_comparator.cpp",
     "cpp/src/report/html_report.cpp",
-    "cpp/src/trace/trace_recorder.cpp"
+    "cpp/src/trace/trace_recorder.cpp",
+    "cpp/src/trace/trace_codec.cpp",
+    "cpp/src/trace/trace_query.cpp",
+    "cpp/src/trace/trace_storage.cpp"
   ],
   "headers": [
     "cpp/include/openocean/debug/debug_controller.hpp",
     "cpp/include/openocean/provenance/provenance_writer.hpp",
     "cpp/include/openocean/provenance/run_snapshot_comparator.hpp",
     "cpp/include/openocean/report/html_report.hpp",
-    "cpp/include/openocean/trace/trace_recorder.hpp"
+    "cpp/include/openocean/trace/trace_recorder.hpp",
+    "cpp/src/trace/trace_codec.hpp",
+    "cpp/src/trace/trace_storage.hpp"
   ],
   "tests": [
     "test_debug_controller",
