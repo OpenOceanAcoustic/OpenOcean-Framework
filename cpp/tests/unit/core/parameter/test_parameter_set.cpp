@@ -29,12 +29,18 @@ TEST_CASE("ParameterSet: JSON round-trip", "[core][parameter]") {
     auto p2 = ParameterSet::from_json(ps.to_json());
     auto* f = p2.get("f");
     auto* s = p2.get("s");
-    REQUIRE(f != nullptr);
-    REQUIRE(s != nullptr);
-    REQUIRE(f->as_float64() != nullptr);
-    REQUIRE(s->as_string() != nullptr);
-    REQUIRE(*f->as_float64() == Catch::Approx(1500.0));
-    const auto actual = *s->as_string();
+    if (f == nullptr || s == nullptr) {
+        FAIL("Round-trip must retain both parameter keys");
+        return;
+    }
+    const auto* number = f->as_float64();
+    const auto* text = s->as_string();
+    if (number == nullptr || text == nullptr) {
+        FAIL("Round-trip must retain parameter value types");
+        return;
+    }
+    REQUIRE(*number == Catch::Approx(1500.0));
+    const auto actual = *text;
     REQUIRE(actual.size() == 4);
     REQUIRE(actual[0] == 't');
     REQUIRE(actual[1] == 'e');

@@ -34,15 +34,16 @@ namespace {
     /// @brief 将 time_point 格式化为 "2026-06-14 23:59:59" 格式。
     std::string format_time(const std::chrono::system_clock::time_point& tp) {
         auto t = std::chrono::system_clock::to_time_t(tp);
-        std::tm tm_buf;
+        std::tm tm_buf{};
 #ifdef _WIN32
-        localtime_s(&tm_buf, &t);
+        if (localtime_s(&tm_buf, &t) != 0) throw std::runtime_error("Log timestamp is outside localtime range");
 #else
-        localtime_r(&t, &tm_buf);
+        if (localtime_r(&t, &tm_buf) == nullptr) throw std::runtime_error("Log timestamp is outside localtime range");
 #endif
-        char buf[20];
-        std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_buf);
-        return buf;
+        char buf[32]{};
+        const auto count = std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_buf);
+        if (count == 0) throw std::runtime_error("Log timestamp formatting failed");
+        return std::string(buf, count);
     }
 }  // namespace
 
@@ -73,11 +74,13 @@ void ConsoleSink::write(const LogEvent& event) {
 
     auto& out = (event.level >= LogLevel::kWarning) ? std::cerr : std::cout;
     out << line;
+    if (!out) throw std::ios_base::failure("Console log write failed");
 }
 
 void ConsoleSink::flush() {
     std::cout.flush();
     std::cerr.flush();
+    if (!std::cout || !std::cerr) throw std::ios_base::failure("Console log flush failed");
 }
 
 // =============================================================================
@@ -91,19 +94,19 @@ struct FileSink::Impl {
 FileSink::FileSink(const std::string& filepath)
     : impl_(std::make_unique<Impl>())
 {
+    impl_->file.exceptions(std::ios::failbit | std::ios::badbit);
     impl_->file.open(filepath, std::ios::out | std::ios::app);
 }
 
 FileSink::~FileSink() = default;
 
 void FileSink::write(const LogEvent& event) {
-    if (!impl_->file.is_open()) return;
     impl_->file << OO_FORMAT("{} [{}] {}",
         format_time(event.timestamp), event.run_id, event.message) << '\n';
 }
 
 void FileSink::flush() {
-    if (impl_->file.is_open()) impl_->file.flush();
+    impl_->file.flush();
 }
 
 // =============================================================================

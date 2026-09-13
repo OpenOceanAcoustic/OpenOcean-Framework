@@ -134,8 +134,11 @@ public:
     /// @brief 返回紧凑 JSON 字符串。
     [[nodiscard]] std::string to_json() const;
 
-    /// @brief 从 JSON 字符串解析为 Value。失败返回 kNull。
-    [[nodiscard]] static Value from_json(std::string_view json) noexcept;
+    /// @brief Strict JSON conversion. Throws std::invalid_argument on invalid input.
+    /// Use DefaultValueFactory::from_json for Result-based error handling.
+    /// Empty arrays use a typed envelope to retain their element type.
+    /// JSON container nesting is limited to 64; this is independent of runtime call depth.
+    [[nodiscard]] static Value from_json(std::string_view json);
 
     // -------------------------------------------------------------------------
     // 底层访问（供 ValueFactory / ValueSerializer 使用）

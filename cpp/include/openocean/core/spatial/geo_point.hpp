@@ -35,13 +35,13 @@ public:
 /// @brief 类型擦除的坐标参考系（值语义，shared_ptr 共享不可变状态）。
 class Coordinate {
 public:
-    Coordinate() noexcept;
-    explicit Coordinate(std::shared_ptr<const CoordinateBase> impl) noexcept : impl_(std::move(impl)) {}
+    Coordinate();
+    explicit Coordinate(std::shared_ptr<const CoordinateBase> impl);
 
     // ---- 工厂 ----
-    [[nodiscard]] static Coordinate wgs84() noexcept;
-    [[nodiscard]] static Coordinate utm(int zone, bool north) noexcept;
-    [[nodiscard]] static Coordinate cartesian(std::string name = "") noexcept;
+    [[nodiscard]] static Coordinate wgs84();
+    [[nodiscard]] static Coordinate utm(int zone, bool north);
+    [[nodiscard]] static Coordinate cartesian(std::string name = "");
 
     // ---- 查询 ----
     [[nodiscard]] CoordinateFrameType type() const noexcept;
@@ -54,19 +54,20 @@ public:
 
     [[nodiscard]] std::string to_string() const;
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static Coordinate from_json(std::string_view json) noexcept;
+    [[nodiscard]] static Coordinate from_json(std::string_view json);
 
 private:
     std::shared_ptr<const CoordinateBase> impl_;
+    std::string name_;
 };
 
 /// @brief 空间中的一个点（不可变值对象）。
 class GeoPoint {
 public:
-    GeoPoint() noexcept = default;
+    GeoPoint() = default;
 
-    [[nodiscard]] static GeoPoint geo(double lat, double lon, double depth) noexcept;
-    [[nodiscard]] static GeoPoint xyz(double x, double y, double z, Coordinate coord = Coordinate::cartesian()) noexcept;
+    [[nodiscard]] static GeoPoint geo(double lat, double lon, double depth);
+    [[nodiscard]] static GeoPoint xyz(double x, double y, double z, Coordinate coord = Coordinate::cartesian());
 
     [[nodiscard]] double latitude()  const noexcept { return values_[0]; }
     [[nodiscard]] double longitude() const noexcept { return values_[1]; }
@@ -81,7 +82,7 @@ public:
     [[nodiscard]] bool operator!=(const GeoPoint& rhs) const noexcept { return !(*this == rhs); }
 
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static GeoPoint from_json(std::string_view json) noexcept;
+    [[nodiscard]] static GeoPoint from_json(std::string_view json);
 
 private:
     Coordinate coord_ = Coordinate::wgs84();

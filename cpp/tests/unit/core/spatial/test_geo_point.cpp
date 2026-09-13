@@ -68,3 +68,14 @@ TEST_CASE("GeoPoint: JSON round-trip and malformed JSON are defensive",
     REQUIRE(GeoPoint::from_json("{}") == GeoPoint{});
     REQUIRE(GeoPoint::from_json("{\"lat\":bad,\"lon\":2,\"depth\":3}") == GeoPoint{});
 }
+
+TEST_CASE("Coordinate names identify real immutable frames", "[core][spatial]") {
+    REQUIRE(Coordinate{}.name() == "WGS84");
+    REQUIRE(Coordinate::utm(31, false).name() == "UTM Zone 31S");
+    REQUIRE(Coordinate::cartesian().name() == "Cartesian");
+    auto custom = Coordinate::cartesian("tank-local");
+    const auto copied = custom;
+    custom = Coordinate::wgs84();
+    REQUIRE(copied.name() == "tank-local");
+    REQUIRE_THROWS_AS(Coordinate(nullptr), std::invalid_argument);
+}

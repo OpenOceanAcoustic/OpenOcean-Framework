@@ -82,3 +82,46 @@ TEST_CASE("ValueSerializer: JSON round-trip", "[core][value]") {
     auto d2 = ser.deserialize(ser.serialize(v2));
     REQUIRE(d2.ok()); REQUIRE(d2.value().as_float64_array()->size() == 3);
 }
+
+TEST_CASE("Value JSON retains all finite variants and escaping exactly", "[core][value][json]") {
+    const std::vector<Value> values{
+        Value::null(), Value::from_bool(true), Value::from_int64(INT64_MIN),
+        Value::from_int64(INT64_MAX), Value::from_float64(-0.0),
+        Value::from_float64(std::numeric_limits<double>::denorm_min()),
+        Value::from_float64(std::numeric_limits<double>::max()),
+        Value::from_float64(1.2345678901234567),
+        Value::from_string(std::string("quote\" slash\\ \t\r\n\b\f") + std::string(1, '\0') + "tail" + "水声"),
+        Value::from_int64_array({INT64_MIN, 0, INT64_MAX}),
+        Value::from_float64_array({1.0, 1.2345678901234567, 1e-300}),
+        Value::from_string_array({"quote\"", "back\\slash", "line\n", "水声", ""}),
+        Value::from_int64_array({}), Value::from_float64_array({}), Value::from_string_array({})
+    };
+    for (const auto& value : values) {
+        INFO(value.to_json());
+        const auto parsed = Value::from_json(value.to_json());
+        REQUIRE(parsed.type() == value.type());
+        REQUIRE(parsed == value);
+    }
+    REQUIRE(std::signbit(*Value::from_json("-0.0").as_float64()));
+    REQUIRE(*Value::from_json("1e3").as_float64() == 1000.0);
+    REQUIRE(*Value::from_json(R"("\u6c34\u58f0")").as_string() == "水声");
+}
+
+TEST_CASE("Value JSON rejects invalid input through every parsing entry", "[core][value][json][defensive]") {
+    DefaultValueFactory factory;
+    JsonValueSerializer serializer;
+    for (const std::string input : {"", " ", "TRUE", "truejunk", "null junk", "42x", "01", "1.",
+            "[1,broken,2]", "[1,]", "[1", "[1.0,2]", "[true]", "[null]", "[[1]]", "[1,\"x\"]",
+            "{}", "{\"x\":1}", "9223372036854775808", "-9223372036854775809",
+            "18446744073709551616", "[18446744073709551616]", "1e9999", "1e-9999", "\"bad\\x\"",
+            "\"unterminated", "\"line\n\"", "\"\\ud800\"",
+            "{\"$openocean.value\":\"Int64Array\",\"value\":[],\"value\":[]}"}) {
+        INFO(input);
+        REQUIRE(factory.from_json(input).is_error());
+        REQUIRE(serializer.deserialize(input).is_error());
+        REQUIRE_THROWS_AS(Value::from_json(input), std::invalid_argument);
+    }
+    REQUIRE(factory.from_json(std::string(66, '[') + "0" + std::string(66, ']')).is_error());
+    REQUIRE_THROWS_AS(Value::from_float64(INFINITY).to_json(), std::invalid_argument);
+    REQUIRE_THROWS_AS(Value::from_float64_array({1.0, INFINITY}).to_json(), std::invalid_argument);
+}

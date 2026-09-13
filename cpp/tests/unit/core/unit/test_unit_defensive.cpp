@@ -44,3 +44,9 @@ TEST_CASE("UnitRegistry defensive coverage: SI, custom registrations, unknown re
     REQUIRE(registry.from_string("custom-speed").ok());
     REQUIRE(registry.to_string(Unit::meters_per_second()) == "custom-speed");
 }
+
+TEST_CASE("Unit decimal scales preserve negative exponents", "[core][unit][defensive]") {
+    const auto scaled = Unit::custom(2, 0, -3, 0, 0, -6);
+    REQUIRE(scaled.to_string().find("10^-6*") == 0);
+    REQUIRE(scaled.to_string().find("s^-3") != std::string::npos);
+}

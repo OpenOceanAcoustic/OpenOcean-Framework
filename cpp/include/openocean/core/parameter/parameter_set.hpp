@@ -47,8 +47,10 @@ public:
 
     // ---- 读取（异构查找） ----
     [[nodiscard]] const Value* get(std::string_view key) const noexcept;
-    [[nodiscard]] Value get_or(std::string_view key, Value default_value) const noexcept;
-    [[nodiscard]] const Value* get_path(const std::string& dot_path) const noexcept;
+    [[nodiscard]] Value get_or(std::string_view key, Value default_value) const;
+    /// Nested lookup returns thread-local storage, valid until the next nested lookup
+    /// on this thread; malformed nested JSON throws std::invalid_argument.
+    [[nodiscard]] const Value* get_path(const std::string& dot_path) const;
 
     // ---- 查询 ----
     [[nodiscard]] bool contains(std::string_view key) const noexcept;
@@ -63,7 +65,10 @@ public:
     [[nodiscard]] bool operator!=(const ParameterSet& rhs) const noexcept { return !(*this == rhs); }
 
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static ParameterSet from_json(std::string_view json) noexcept;
+    /// Strict whole-object parse; rejects malformed/unsupported values and duplicate keys.
+    [[nodiscard]] static Result<ParameterSet> parse_json(std::string_view json);
+    /// Throws std::invalid_argument on parse failure.
+    [[nodiscard]] static ParameterSet from_json(std::string_view json);
 
 private:
     struct TransparentHash {

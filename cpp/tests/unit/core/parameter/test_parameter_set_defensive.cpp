@@ -45,15 +45,39 @@ TEST_CASE("ParameterSet: nested insertion ignores invalid key or object",
     REQUIRE(root.empty());
 }
 
-TEST_CASE("ParameterSet: parser stops safely on malformed JSON",
+TEST_CASE("ParameterSet rejects an entire malformed document without partial success",
           "[core][parameter][defensive]") {
-    REQUIRE(ParameterSet::from_json("").empty());
-    REQUIRE(ParameterSet::from_json("[]").empty());
-    REQUIRE(ParameterSet::from_json("{\"unterminated").empty());
-    REQUIRE(ParameterSet::from_json("{\"a\" 1}").empty());
-    REQUIRE(ParameterSet::from_json("{\"a\":").empty());
+    for (const std::string input : {"", "[]", "{\"unterminated", "{\"a\" 1}", "{\"a\":",
+            "{\"a\":1,\"b\":[1,bad]}", "{\"a\":1,\"a\":2}", "{\"\":1}",
+            "{\"a\":18446744073709551616}", "{\"a\":{}}", "{\"a\":1} trailing"}) {
+        INFO(input);
+        REQUIRE(ParameterSet::parse_json(input).is_error());
+        REQUIRE_THROWS_AS(ParameterSet::from_json(input), std::invalid_argument);
+    }
+    auto valid = ParameterSet::parse_json("{\"a\":1,\"b\":true}");
+    REQUIRE(valid.ok());
+    REQUIRE(valid.value().contains("a"));
+    REQUIRE(valid.value().contains("b"));
+}
 
-    auto partial = ParameterSet::from_json("{\"a\":1,\"b\":true}");
-    REQUIRE(partial.contains("a"));
-    REQUIRE(partial.contains("b"));
+TEST_CASE("ParameterSet preserves escaped keys arrays and multilevel nested values",
+          "[core][parameter][json]") {
+    auto leaf = std::make_shared<ParameterSet>();
+    leaf->set("value", Value::from_string("quoted\"\nvalue"));
+    auto middle = std::make_shared<ParameterSet>();
+    middle->set_parameter_set("child", leaf);
+    ParameterSet original;
+    original.set_parameter_set("parent", middle);
+    original.set("escaped\"\\\nkey", Value::from_string_array({"a,b", "}[]", "水声"}));
+    original.set("integers", Value::from_int64_array({1, 2, 3}));
+    original.set("floats", Value::from_float64_array({1.0, 2.25}));
+    original.set("empty", Value::from_string_array({}));
+    const auto parsed = ParameterSet::from_json(original.to_json());
+    REQUIRE(parsed == original);
+    const auto* nested = parsed.get_path("parent.child.value");
+    REQUIRE(nested != nullptr);
+    REQUIRE(*nested->as_string() == "quoted\"\nvalue");
+    ParameterSet malformed;
+    malformed.set("child", Value::from_string("{broken}"));
+    REQUIRE_THROWS_AS(malformed.get_path("child.value"), std::invalid_argument);
 }

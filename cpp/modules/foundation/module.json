@@ -45,6 +45,7 @@
     "cpp/include/openocean/core/tensor/tensor.hpp",
     "cpp/include/openocean/core/unit/unit.hpp",
     "cpp/include/openocean/core/unit/unit_registry.hpp",
+    "cpp/include/openocean/core/value/json_value_detail.hpp",
     "cpp/include/openocean/core/value/value.hpp",
     "cpp/include/openocean/core/value/value_factory.hpp",
     "cpp/include/openocean/core/value/value_policy.hpp",

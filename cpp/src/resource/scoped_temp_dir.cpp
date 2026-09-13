@@ -1,162 +1,102 @@
 /// @file scoped_temp_dir.cpp
-/// @brief ScopedTempDir implementation.
-
 #include "openocean/resource/scoped_temp_dir.hpp"
-
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
+#include "openocean/io/path_encoding.hpp"
+#include <atomic>
+#include <filesystem>
 #include <random>
 #include <stdexcept>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dirent.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
-namespace openocean {
-namespace resource {
-
-// =============================================================================
-// 平台工具函数
-// =============================================================================
-
+namespace openocean::resource {
 namespace {
-
-/// @brief 生成随机目录名。
-std::string make_temp_name(const std::string& prefix) {
-    std::random_device rd;
-    std::mt19937 gen(rd());
-    std::uniform_int_distribution<> dist(0, 15);
-    const char hex[] = "0123456789abcdef";
-
-    std::string suffix(8, '\0');
-    for (int i = 0; i < 8; ++i) {
-        suffix[static_cast<std::size_t>(i)] = hex[dist(gen)];
-    }
-
-    // 获取临时目录
-#ifdef _WIN32
-    char tmp_buf[MAX_PATH];
-    DWORD len = GetTempPathA(MAX_PATH, tmp_buf);
-    std::string tmp(tmp_buf, len);
-    // 确保末尾有分隔符
-    if (!tmp.empty() && tmp.back() != '\\') tmp += '\\';
-#else
-    const char* tmp_env = std::getenv("TMPDIR");
-    if (!tmp_env) tmp_env = "/tmp";
-    std::string tmp = tmp_env;
-    if (!tmp.empty() && tmp.back() != '/') tmp += '/';
-#endif
-
-    return tmp + prefix + suffix;
+std::atomic<std::uint64_t> cleanup_failures{0};
+std::filesystem::path make_temp_name(const std::string& prefix) {
+    std::random_device source;
+    std::mt19937 generator(source());
+    std::uniform_int_distribution<> distribution(0, 15);
+    constexpr char hex[] = "0123456789abcdef";
+    std::string suffix(16, '0');
+    for (auto& character : suffix) character = hex[distribution(generator)];
+    return std::filesystem::temp_directory_path() / io::path_from_utf8(prefix + suffix);
 }
-
-/// @brief 创建目录（跨平台）。
-bool create_dir(const std::string& path) {
-#ifdef _WIN32
-    return CreateDirectoryA(path.c_str(), nullptr) != 0;
-#else
-    return mkdir(path.c_str(), 0700) == 0;
-#endif
-}
-
-/// @brief 递归删除目录（跨平台）。
-bool remove_dir_recursive(const std::string& dir_path) {
-#ifdef _WIN32
-    // Windows: 使用 SHFileOperation 或手动递归
-    // 简化实现：使用 RemoveDirectory + 递归
-    std::string search = dir_path + "\\*";
-    WIN32_FIND_DATAA fd;
-    HANDLE hFind = FindFirstFileA(search.c_str(), &fd);
-    if (hFind == INVALID_HANDLE_VALUE) {
-        // 目录为空或不存在，尝试直接删除
-        return RemoveDirectoryA(dir_path.c_str()) != 0;
-    }
-    do {
-        if (std::strcmp(fd.cFileName, ".") == 0
-            || std::strcmp(fd.cFileName, "..") == 0) {
-            continue;
-        }
-        std::string full = dir_path + "\\" + fd.cFileName;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            remove_dir_recursive(full);
-        } else {
-            DeleteFileA(full.c_str());
-        }
-    } while (FindNextFileA(hFind, &fd));
-    FindClose(hFind);
-    return RemoveDirectoryA(dir_path.c_str()) != 0;
-#else
-    // POSIX: nftw 或手动递归
-    DIR* dir = opendir(dir_path.c_str());
-    if (!dir) return false;
-    struct dirent* entry;
-    while ((entry = readdir(dir)) != nullptr) {
-        if (std::strcmp(entry->d_name, ".") == 0
-            || std::strcmp(entry->d_name, "..") == 0) {
-            continue;
-        }
-        std::string full = dir_path + "/" + entry->d_name;
-        struct stat st;
-        if (stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-            remove_dir_recursive(full);
-        } else {
-            remove(full.c_str());
-        }
-    }
-    closedir(dir);
-    return rmdir(dir_path.c_str()) == 0;
-#endif
-}
-
-}  // namespace
-
-// =============================================================================
-// ScopedTempDir 构造与析构
-// =============================================================================
+} // namespace
 
 ScopedTempDir::ScopedTempDir(const std::string& prefix) {
-    path_ = make_temp_name(prefix);
-
-    if (!create_dir(path_)) {
-        throw std::runtime_error("无法创建临时目录: " + path_);
+    if (prefix.find_first_of("/\\") != std::string::npos || prefix.find('\0') != std::string::npos)
+        throw std::invalid_argument("Temporary directory prefix must be a single filename component");
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        const auto candidate = make_temp_name(prefix);
+        // Allocate the retained path before acquiring filesystem ownership.
+        path_ = io::path_to_utf8(candidate);
+        std::error_code error;
+        if (!std::filesystem::create_directory(candidate, error)) {
+            if (!error) continue; // Name collision; never acquire an existing directory.
+            throw std::filesystem::filesystem_error("Cannot create temporary directory", candidate, error);
+        }
+        owns_ = true;
+#ifndef _WIN32
+        std::filesystem::permissions(candidate, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace, error);
+        if (error) {
+            const auto creation_error = error;
+            if (auto status = cleanup(); !status.ok()) ++cleanup_failures;
+            throw std::filesystem::filesystem_error("Cannot restrict temporary directory permissions", candidate, creation_error);
+        }
+#endif
+        return;
     }
-    owns_ = true;
+    throw std::runtime_error("Unable to allocate a unique temporary directory");
 }
 
 ScopedTempDir::~ScopedTempDir() {
-    if (owns_ && !path_.empty()) {
-        remove_dir_recursive(path_);
+    try {
+        if (auto status = cleanup(); !status.ok()) ++cleanup_failures;
+    } catch (...) {
+        ++cleanup_failures; // Destructor cannot propagate; exposed for engine drain diagnostics.
     }
 }
 
 ScopedTempDir::ScopedTempDir(ScopedTempDir&& other) noexcept
-    : path_(std::move(other.path_))
-    , owns_(other.owns_)
-{
+    : path_(std::move(other.path_)), owns_(other.owns_) {
+    other.path_.clear();
     other.owns_ = false;
 }
 
 ScopedTempDir& ScopedTempDir::operator=(ScopedTempDir&& other) noexcept {
-    if (this != &other) {
-        if (owns_ && !path_.empty()) {
-            remove_dir_recursive(path_);
-        }
-        path_ = std::move(other.path_);
-        owns_ = other.owns_;
-        other.owns_ = false;
+    if (this == &other) return *this;
+    path_.swap(other.path_);
+    std::swap(owns_, other.owns_);
+    try {
+        if (auto status = other.cleanup(); status.ok()) other.path_.clear();
+        else ++cleanup_failures; // Source retains failed cleanup ownership for retry.
+    } catch (...) {
+        ++cleanup_failures;
     }
     return *this;
 }
 
-std::string ScopedTempDir::release() noexcept {
+Status ScopedTempDir::cleanup() {
+    if (!owns_ || path_.empty()) return Status::Ok();
+    std::error_code error;
+    // remove_all removes symlinks themselves; it never follows a directory link
+    // into an unrelated tree as the old stat-based traversal did.
+    const auto path = io::path_from_utf8(path_);
+    const auto parent_status = std::filesystem::status(path.parent_path(), error);
+    if (!error && std::filesystem::exists(parent_status) && !std::filesystem::is_directory(parent_status))
+        return Status::Error(ErrorCode::kIoError, "Temporary directory parent is no longer a directory");
+    error.clear();
+    std::filesystem::remove_all(path, error);
+    if (error) return Status::Error(ErrorCode::kIoError, "Temporary directory cleanup failed: " + error.message());
     owns_ = false;
-    return path_;
+    return Status::Ok();
 }
 
-}  // namespace resource
-}  // namespace openocean
+std::uint64_t ScopedTempDir::cleanup_failure_count() noexcept {
+    return cleanup_failures.load(std::memory_order_relaxed);
+}
+
+std::string ScopedTempDir::release() {
+    auto released = path_; // Copy can fail; retain ownership in that case.
+    owns_ = false;
+    return released;
+}
+} // namespace openocean::resource

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <sstream>
 #include <fstream>
+#include <filesystem>
 #include <thread>
 
 using namespace openocean::logging;
@@ -180,4 +181,9 @@ TEST_CASE("FileSink: 写入文件", "[logging]") {
     REQUIRE(line.find("file log test") != std::string::npos);
     f.close();
     std::remove(path.c_str());
+}
+
+TEST_CASE("FileSink reports inaccessible output instead of dropping logs", "[logging][defensive]") {
+    const auto missing = std::filesystem::temp_directory_path() / "openocean-missing-log-parent" / "nested" / "log.txt";
+    REQUIRE_THROWS_AS(FileSink(missing.string()), std::ios_base::failure);
 }

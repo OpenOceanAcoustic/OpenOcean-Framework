@@ -7,6 +7,8 @@
 #include <limits>
 #include <mutex>
 #include <sstream>
+#include <charconv>
+#include <array>
 
 namespace openocean { namespace core {
 
@@ -76,8 +78,12 @@ std::string Unit::to_string() const {
     if (*this == nepers_per_meter()) return "Np/m";
     if (*this == dimensionless()) return "(dimensionless)";
     std::ostringstream oss;
-    int sf = static_cast<int>(scale_factor_);
-    if (sf != 0) oss << "10^" << sf << "*";
+    if (scale_factor_ != 0) {
+        std::array<char, 5> exponent{};
+        const auto converted = std::to_chars(exponent.data(), exponent.data() + exponent.size(), scale_factor_);
+        if (converted.ec != std::errc{}) throw std::runtime_error("Unit exponent formatting failed");
+        oss << "10^" << std::string_view(exponent.data(), static_cast<std::size_t>(converted.ptr - exponent.data())) << "*";
+    }
     if (meter_  != 0) oss << "m^"  << static_cast<int>(meter_);
     if (kg_     != 0) oss << "kg^" << static_cast<int>(kg_);
     if (second_ != 0) oss << "s^"  << static_cast<int>(second_);

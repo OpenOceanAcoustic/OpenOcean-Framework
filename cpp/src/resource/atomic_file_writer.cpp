@@ -1,6 +1,8 @@
 #include "openocean/resource/atomic_file_writer.hpp"
 
 #include <cstdio>
+#include <atomic>
+#include <stdexcept>
 #include <filesystem>
 #include <random>
 
@@ -14,6 +16,7 @@
 
 namespace openocean::resource {
 namespace {
+std::atomic<std::uint64_t> cleanup_failures{0};
 
 [[nodiscard]] std::filesystem::path make_temp_path(
     const std::filesystem::path& target) {
@@ -30,27 +33,39 @@ namespace {
     return path;
 }
 
-[[nodiscard]] bool atomic_replace(const std::filesystem::path& from,
-                                  const std::filesystem::path& to) noexcept {
+// Publication and directory durability are distinct: after rename succeeds,
+// failure to fsync the parent cannot truthfully be reported as an unchanged target.
+[[nodiscard]] Status atomic_replace(const std::filesystem::path& from,
+                                    const std::filesystem::path& to, bool& published) {
 #ifdef _WIN32
-    return MoveFileExW(from.c_str(), to.c_str(),
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    published = MoveFileExW(from.c_str(), to.c_str(),
+                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    return published ? Status::Ok() : Status::Error(ErrorCode::kIoError, "atomic file replace failed");
 #else
-    if (::rename(from.c_str(), to.c_str()) != 0) return false;
-    const int directory = ::open(to.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
-    if (directory < 0) return false;
+    const auto parent = to.has_parent_path() ? to.parent_path() : std::filesystem::path(".");
+    if (::rename(from.c_str(), to.c_str()) != 0)
+        return Status::Error(ErrorCode::kIoError, "atomic file replace failed");
+    published = true;
+    const int directory = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY);
+    if (directory < 0) return Status::Error(ErrorCode::kIoError, "file published but parent directory open failed");
     const bool synced = ::fsync(directory) == 0;
-    ::close(directory);
-    return synced;
+    const bool closed = ::close(directory) == 0;
+    if (!synced || !closed)
+        return Status::Error(ErrorCode::kIoError, "file published but parent directory durability failed");
+    return Status::Ok();
 #endif
 }
 
-void remove_file(const std::filesystem::path& path) noexcept {
-#ifdef _WIN32
-    (void)DeleteFileW(path.c_str());
-#else
-    (void)::unlink(path.c_str());
-#endif
+[[nodiscard]] Status remove_file(const std::filesystem::path& path) {
+    std::error_code error;
+    const auto parent = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+    const auto parent_status = std::filesystem::status(parent, error);
+    if (!error && std::filesystem::exists(parent_status) && !std::filesystem::is_directory(parent_status))
+        return Status::Error(ErrorCode::kIoError, "atomic temporary file parent is no longer a directory");
+    error.clear();
+    std::filesystem::remove(path, error);
+    if (error) return Status::Error(ErrorCode::kIoError, "atomic temporary file cleanup failed: " + error.message());
+    return Status::Ok();
 }
 
 }  // namespace
@@ -63,24 +78,25 @@ AtomicFileWriter::AtomicFileWriter(AtomicFileWriter&& other) noexcept
       file_(other.file_),
       committed_(other.committed_) {
     other.file_ = nullptr;
+    other.temp_path_.clear();
     other.committed_ = false;
 }
 
 AtomicFileWriter& AtomicFileWriter::operator=(AtomicFileWriter&& other) noexcept {
     if (this == &other) return *this;
-    rollback();
-    target_path_ = std::move(other.target_path_);
-    temp_path_ = std::move(other.temp_path_);
-    file_ = other.file_;
-    committed_ = other.committed_;
-    other.file_ = nullptr;
-    other.committed_ = false;
+    // The source receives our previous resources before cleanup. On failure it
+    // retains their ownership and can retry; neither object loses a resource.
+    target_path_.swap(other.target_path_);
+    temp_path_.swap(other.temp_path_);
+    std::swap(file_, other.file_);
+    std::swap(committed_, other.committed_);
+    other.rollback();
     return *this;
 }
 
 Status AtomicFileWriter::open() {
-    if (file_ != nullptr) {
-        return Status::Error(ErrorCode::kInternal, "AtomicFileWriter is already open");
+    if (file_ != nullptr || committed_ || !temp_path_.empty()) {
+        return Status::Error(ErrorCode::kInternal, "AtomicFileWriter is already open, committed, or awaiting rollback");
     }
     for (int attempt = 0; attempt < 16 && file_ == nullptr; ++attempt) {
         temp_path_ = make_temp_path(target_path_);
@@ -91,17 +107,19 @@ Status AtomicFileWriter::open() {
 #endif
     }
     if (file_ == nullptr) {
+        temp_path_.clear(); // No file was acquired; never remove a collided filename.
         return Status::Error(ErrorCode::kIoError,
                              "unable to create a unique atomic temporary file");
     }
     return Status::Ok();
 }
 
-Status AtomicFileWriter::write(const void* data, std::size_t size_bytes) noexcept {
+Status AtomicFileWriter::write(const void* data, std::size_t size_bytes) {
     if (file_ == nullptr) {
         return Status::Error(ErrorCode::kInternal, "AtomicFileWriter is not open");
     }
-    if (data == nullptr || size_bytes == 0U) return Status::Ok();
+    if (size_bytes == 0U) return Status::Ok();
+    if (data == nullptr) return Status::Error(ErrorCode::kInvalidArgument, "nonempty atomic write requires data");
     const auto written = std::fwrite(data, 1U, size_bytes, file_);
     if (written != size_bytes) {
         return Status::Error(ErrorCode::kIoError,
@@ -112,7 +130,7 @@ Status AtomicFileWriter::write(const void* data, std::size_t size_bytes) noexcep
     return Status::Ok();
 }
 
-Status AtomicFileWriter::commit() noexcept {
+Status AtomicFileWriter::commit() {
     if (file_ == nullptr) {
         return Status::Error(ErrorCode::kInternal, "AtomicFileWriter is not open");
     }
@@ -128,23 +146,39 @@ Status AtomicFileWriter::commit() noexcept {
         return Status::Error(ErrorCode::kIoError, "atomic file fsync failed");
     }
 #endif
-    std::fclose(file_);
+    const bool closed = std::fclose(file_) == 0;
     file_ = nullptr;
-    if (!atomic_replace(temp_path_, target_path_)) {
-        committed_ = false;
-        remove_file(temp_path_);
-        return Status::Error(ErrorCode::kIoError, "atomic file replace failed");
+    if (!closed) return Status::Error(ErrorCode::kIoError, "atomic file close failed");
+    auto status = atomic_replace(temp_path_, target_path_, committed_);
+    if (committed_) temp_path_.clear();
+    return status;
+}
+
+Status AtomicFileWriter::rollback_checked() {
+    bool closed = true;
+    if (file_ != nullptr) {
+        closed = std::fclose(file_) == 0;
+        file_ = nullptr;
     }
-    committed_ = true;
+    if (!committed_ && !temp_path_.empty()) {
+        auto status = remove_file(temp_path_);
+        if (!status.ok()) return status; // Retain path for retry; never lose cleanup ownership.
+        temp_path_.clear();
+    }
+    if (!closed) return Status::Error(ErrorCode::kIoError, "atomic file close during rollback failed");
     return Status::Ok();
 }
 
 void AtomicFileWriter::rollback() noexcept {
-    if (file_ != nullptr) {
-        std::fclose(file_);
-        file_ = nullptr;
+    try {
+        if (auto status = rollback_checked(); !status.ok()) ++cleanup_failures;
+    } catch (...) {
+        ++cleanup_failures;
     }
-    if (!committed_ && !temp_path_.empty()) remove_file(temp_path_);
+}
+
+std::uint64_t AtomicFileWriter::cleanup_failure_count() noexcept {
+    return cleanup_failures.load(std::memory_order_relaxed);
 }
 
 }  // namespace openocean::resource

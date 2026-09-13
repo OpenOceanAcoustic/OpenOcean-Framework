@@ -5,7 +5,7 @@
 /// 设计原则：
 ///   - 序列化策略与 Value 对象分离，支持 JSON / 二进制 / 自定义格式。
 ///   - JsonValueSerializer 为默认实现，支持完整的 round-trip。
-///   - 序列化失败返回 Result（M00 错误模型），非静默空字符串。
+///   - Serialization failure throws; deserialization returns Result.
 
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
@@ -39,8 +39,10 @@ public:
 
 /// @brief JSON Value 序列化器。
 ///
-/// 支持完整的 JSON round-trip：序列化→反序列化后语义等价。
-/// NaN 根据 ValuePolicy::NaNBehavior 处理。
+/// Finite values round-trip with exact variant type, including empty typed arrays.
+/// Scalar NaN serializes as null only under kNullOnSerialize; other nonfinite
+/// scalars and all nonfinite array elements are rejected. Strict parsing rejects
+/// malformed input, duplicate members, heterogeneous arrays, and numeric overflow.
 class JsonValueSerializer final : public ValueSerializer {
 public:
     /// @brief 使用默认策略构造。
