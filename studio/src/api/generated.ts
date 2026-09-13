@@ -1299,7 +1299,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Atomically connect compatible same-name fields */
+        /** Connect unique contract ports and return ambiguous candidates */
         post: operations["connect_compatible_fields_sessions__session_id__graph_connections_compatible_post"];
         delete?: never;
         options?: never;
@@ -1870,6 +1870,10 @@ export interface components {
              * @default normal
              */
             importance: string;
+            /** Max */
+            max?: number | null;
+            /** Min */
+            min?: number | null;
             /**
              * Node Template Id
              * @description Owning node template id.
@@ -1899,10 +1903,20 @@ export interface components {
              */
             required: boolean;
             /**
+             * Role
+             * @default
+             */
+            role: string;
+            /**
              * Schema Id
              * @description Payload schema id.
              */
             schema_id: string;
+            /**
+             * Schema Version
+             * @default
+             */
+            schema_version: string;
             /**
              * Semantic Tags
              * @description Semantic compatibility tags required for direct socket connections.
@@ -1920,7 +1934,7 @@ export interface components {
             socket_id: string;
             /**
              * Socket Kind
-             * @description Socket transport: data or exec.
+             * @description Socket kind: data, exec, or private parameter.
              * @default data
              */
             socket_kind: string;
@@ -2157,6 +2171,10 @@ export interface components {
         };
         /** ConnectCompatibleFieldsRequest */
         ConnectCompatibleFieldsRequest: {
+            /** Expected Revision */
+            expected_revision?: number | null;
+            /** Selected Connections */
+            selected_connections?: components["schemas"]["ConnectionCandidate"][];
             /** Source Node Id */
             source_node_id: string;
             /** Target Node Id */
@@ -2185,6 +2203,31 @@ export interface components {
             target_field: string;
             /** Target Node Id */
             target_node_id: string;
+            /** Target Pin Id */
+            target_pin_id: string;
+        };
+        /** ConnectionCandidate */
+        ConnectionCandidate: {
+            /**
+             * Source Field
+             * @default
+             */
+            source_field: string;
+            /**
+             * Source Pin Id
+             * @default
+             */
+            source_pin_id: string;
+            /**
+             * Status
+             * @default
+             */
+            status: string;
+            /**
+             * Target Field
+             * @default
+             */
+            target_field: string;
             /** Target Pin Id */
             target_pin_id: string;
         };
@@ -2691,10 +2734,12 @@ export interface components {
         GraphMutationResponse: {
             /**
              * Affected Binding Count
-             * @description Number of field bindings created or changed atomically.
+             * @description Number of connections created atomically.
              * @default 0
              */
             affected_binding_count: number;
+            /** Connection Candidates */
+            connection_candidates?: components["schemas"]["ConnectionCandidate"][];
             /**
              * Created Edge Id
              * @description Edge id created by the backend.

@@ -206,7 +206,8 @@ class GraphEditingService:
 
     @_session_transaction
     def connect_compatible_fields(
-        self, session_id: str, source_node_id: str, target_node_id: str
+        self, session_id: str, source_node_id: str, target_node_id: str,
+        expected_revision: int | None = None, selected_connections: list[dict] | None = None
     ) -> dict:
         record = self.store.get_session(session_id)
         self.host_documents._reject_graph_edit_if_active(record)
@@ -217,6 +218,8 @@ class GraphEditingService:
             "session_id": self.host_documents._host_session_id(session_id),
             "source_node_id": source_node_id,
             "target_node_id": target_node_id,
+            "expected_revision": record.graph_revision if expected_revision is None else expected_revision,
+            "selected_connections": selected_connections or [],
         })
         return self.host_documents._save_graph_mutation(record, command)
 

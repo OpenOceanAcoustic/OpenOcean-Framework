@@ -1,7 +1,7 @@
 import type { Node } from '@xyflow/react';
 import { Bug, Eye, RadioTower, Workflow } from 'lucide-react';
 
-import type { RunResponse, ServiceContract } from '../../api/client';
+import type { RunResponse, ServiceContract, ConnectionCandidate } from '../../api/client';
 import type { PluginNodeData, PortFieldView } from '../../components/PluginNode';
 import { SocketInspector } from '../blueprint/SocketInspector';
 import { useStudio } from '../StudioContext';
@@ -22,6 +22,7 @@ export function ScratchInspectorPanel({
   onPayloadChange,
   onPayloadApply,
   onConnectCompatible,
+  connectionChoices,
   onInstanceAliasChange,
   onLoadSnapshot,
   onLoadReport,
@@ -39,7 +40,8 @@ export function ScratchInspectorPanel({
   resultSummary: SnapshotSummary | null;
   onPayloadChange: (field: PortFieldView, rawValue: unknown) => void;
   onPayloadApply: () => void;
-  onConnectCompatible: (sourceNodeId: string) => void;
+  onConnectCompatible: (sourceNodeId: string, choice?: ConnectionCandidate) => void;
+  connectionChoices?: { sourceNodeId: string; candidates: ConnectionCandidate[] } | null;
   onInstanceAliasChange: (nodeId: string, alias: string) => void;
   onLoadSnapshot: () => void;
   onLoadReport: () => void;
@@ -82,6 +84,15 @@ export function ScratchInspectorPanel({
           onApply={onPayloadApply}
           disabled={!nodeId || graphEditDisabled}
         />
+        {connectionChoices?.candidates.length ? <div className="connection-choices">
+          <strong>连接分析：选择来源或插入适配器</strong>
+          {connectionChoices.candidates.map(choice => <button type="button"
+            key={`${choice.source_pin_id}:${choice.source_field}:${choice.target_pin_id}:${choice.target_field}`}
+            disabled={graphEditDisabled || choice.status !== "ambiguous"} onClick={() => onConnectCompatible(connectionChoices.sourceNodeId, choice)}>
+            {choice.source_pin_id}{choice.source_field ? `.${choice.source_field}` : ""} → {choice.target_pin_id}{choice.target_field ? `.${choice.target_field}` : ""}
+            {choice.status === "adapter_required" ? "（需要显式适配器）" : choice.status === "incompatible" ? "（没有兼容输出）" : ""}
+          </button>)}
+        </div> : null}
         {compatibleSources.length > 0 ? (
           <div className="debug-quick-actions">
             {compatibleSources.map((source) => (
@@ -92,7 +103,7 @@ export function ScratchInspectorPanel({
                 title={`连接来自 ${source.label} 的兼容字段`}
                 onClick={() => onConnectCompatible(source.id)}
               >
-                <Workflow size={13} />连接兼容字段
+                <Workflow size={13} />从 {source.label} 自动连接
               </button>
             ))}
           </div>

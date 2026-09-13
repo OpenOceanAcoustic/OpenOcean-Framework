@@ -300,7 +300,7 @@ export function parseFieldHandle(handle?: string | null): ParsedFieldHandle | nu
   if (!handle) return null;
   const [pin, ...fieldParts] = handle.split('::');
   const field = fieldParts.join('::');
-  if (!pin || !field) return null;
+  if (!pin) return null;
   return { pin, field };
 }
 

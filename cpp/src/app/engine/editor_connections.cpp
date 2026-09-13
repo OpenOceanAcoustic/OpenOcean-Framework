@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -21,6 +22,24 @@
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
+namespace {
+// Iterative traversal is bounded by graph size and considers only instantaneous data edges.
+bool closes_data_cycle(const blueprint::Graph& graph, const std::string& source,
+                       const std::string& target) {
+    std::vector<std::string> pending{target};
+    std::unordered_set<std::string> seen;
+    while (!pending.empty()) {
+        auto node = std::move(pending.back());
+        pending.pop_back();
+        if (node == source) return true;
+        if (!seen.insert(node).second) continue;
+        for (const auto& edge : graph.edges)
+            if (edge.kind == blueprint::EdgeKind::kData && edge.from_node_id == node)
+                pending.push_back(edge.to_node_id);
+    }
+    return false;
+}
+}  // namespace
 Result<GraphMutationResult> GraphEditor::connect_blueprint_sockets(
     const ConnectBlueprintSocketsRequest& request) {
     auto templates = list_blueprint_node_templates();
@@ -55,6 +74,11 @@ Result<GraphMutationResult> GraphEditor::connect_blueprint_sockets(
         return Result<GraphMutationResult>::Error(
             app_status(ErrorCode::kInvalidArgument, "target field socket is already connected",
                        "target_field", "Remove the existing connection first."));
+    }
+    if (closes_data_cycle(document.value().graph, request.source_node_id, request.target_node_id)) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "data connection would create an instantaneous cycle",
+            "connection", "Use explicit state or delay semantics for temporal feedback."));
     }
     const auto edge_id = unique_edge_id(
         document.value().graph, "edge-" + request.source_node_id + "-to-" + request.target_node_id);
@@ -188,61 +212,116 @@ Result<GraphMutationResult> GraphEditor::connect_compatible_fields(
             "Install both plugin packages before connecting their fields."));
     }
 
-    std::vector<blueprint::Edge> candidate_edges;
-    std::size_t binding_count = 0;
-    for (const auto& output : source_template->sockets) {
-        if (output.direction != SocketDirection::kOutput || !output.connectable) continue;
-        for (const auto& input : target_template->sockets) {
-            if (input.direction != SocketDirection::kInput || !input.connectable ||
-                input.field_path != output.field_path ||
-                !socket_contracts_compatible(output, input) ||
-                target_field_already_bound(document.value().graph, request.target_node_id,
-                                           input.pin_id, input.field_path)) {
-                continue;
-            }
-            auto edge = std::find_if(
-                candidate_edges.begin(), candidate_edges.end(), [&](const blueprint::Edge& item) {
-                    return item.from_pin_id == output.pin_id && item.to_pin_id == input.pin_id;
-                });
-            if (edge == candidate_edges.end()) {
-                const auto edge_id = unique_edge_id(
-                    document.value().graph, "edge-" + request.source_node_id + "-to-" +
-                                                request.target_node_id + "-" + output.pin_id +
-                                                "-to-" + input.pin_id + "-compatible");
-                candidate_edges.push_back(make_field_binding_edge(
-                    edge_id, request.source_node_id, output.pin_id, request.target_node_id,
-                    input.pin_id, output.field_path, input.field_path));
-            } else {
-                contracts::FieldBinding binding;
-                binding.target_field = input.field_path;
-                binding.source = contracts::BindingSource::upstream_field(request.source_node_id,
-                                                                          output.field_path);
-                edge->field_bindings.push_back(std::move(binding));
-            }
-            ++binding_count;
-            break;
-        }
-    }
-    if (binding_count == 0U) {
+    if (request.expected_revision && *request.expected_revision != edit.value().document.revision) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kTypeMismatch, "no unconnected same-name fields have compatible contracts",
-            "field_bindings", "Connect one field manually or insert an explicit adapter plugin."));
+            ErrorCode::kInvalidArgument, "graph revision conflicts with connection analysis",
+            "expected_revision", "Reload the graph and review connection choices."));
     }
-
+    GraphMutationResult result;
     GraphPatch patch;
     patch.expected_revision = document.value().revision;
-    const auto first_edge_id = candidate_edges.front().id;
-    for (auto& edge : candidate_edges) {
+    auto graph_with_ids = document.value().graph;
+    std::size_t selected_count = 0;
+    for (const auto& input : target_template->sockets) {
+        if (input.direction != SocketDirection::kInput || input.socket_kind != "data" ||
+            !input.connectable)
+            continue;
+        std::vector<const BlueprintSocketDescriptor*> matches;
+        for (const auto& output : source_template->sockets) {
+            if (output.direction != SocketDirection::kOutput || !output.connectable ||
+                output.socket_kind != "data")
+                continue;
+            // Legacy fields retain explicit same-path matching; contract ports use identity.
+            if (!input.field_path.empty() && input.field_path != output.field_path) continue;
+            if (socket_contracts_compatible(output, input)) matches.push_back(&output);
+        }
+        const bool occupied = target_field_already_bound(
+            document.value().graph, request.target_node_id, input.pin_id, input.field_path);
+        const BlueprintSocketDescriptor* chosen = nullptr;
+        for (const auto& selection : request.selected_connections) {
+            if (selection.target_pin_id != input.pin_id ||
+                selection.target_field != input.field_path)
+                continue;
+            ++selected_count;
+            const auto found =
+                std::find_if(matches.begin(), matches.end(), [&](const auto* output) {
+                    return output->pin_id == selection.source_pin_id &&
+                           output->field_path == selection.source_field;
+                });
+            if (chosen || occupied || found == matches.end()) {
+                return Result<GraphMutationResult>::Error(app_status(
+                    ErrorCode::kInvalidArgument, "selected connection is unavailable or duplicated",
+                    "selected_connections",
+                    "Choose one compatible source for each unoccupied input."));
+            }
+            chosen = *found;
+        }
+        if (!chosen && !occupied && matches.size() == 1U) chosen = matches.front();
+        if (matches.empty()) {
+            bool adapter_found = false;
+            if (!occupied) {
+                for (const auto& output : source_template->sockets) {
+                    if (output.direction != SocketDirection::kOutput || !output.connectable ||
+                        output.socket_kind != "data")
+                        continue;
+                    const bool has_adapter = std::any_of(
+                        templates.value().begin(), templates.value().end(),
+                        [&](const auto& candidate) {
+                            return candidate.node_role == "adapter" &&
+                                   candidate.adapter_source_schema_id == output.schema_id &&
+                                   candidate.adapter_target_schema_id == input.schema_id;
+                        });
+                    if (!has_adapter) continue;
+                    adapter_found = true;
+                    result.connection_candidates.push_back({output.pin_id, output.field_path,
+                                                            input.pin_id, input.field_path,
+                                                            "adapter_required"});
+                }
+            }
+            if (!adapter_found)
+                result.connection_candidates.push_back({"", "", input.pin_id, input.field_path,
+                                                        occupied ? "occupied" : "incompatible"});
+        }
+        for (const auto* output : matches) {
+            result.connection_candidates.push_back({output->pin_id, output->field_path,
+                                                    input.pin_id, input.field_path,
+                                                    occupied           ? "occupied"
+                                                    : chosen == output ? "connected"
+                                                    : chosen           ? "not_selected"
+                                                                       : "ambiguous"});
+        }
+        if (!chosen) continue;
+        auto edge = make_field_binding_edge(
+            unique_edge_id(graph_with_ids, "edge-" + request.source_node_id + "-to-" +
+                                               request.target_node_id + "-" + chosen->pin_id +
+                                               "-to-" + input.pin_id),
+            request.source_node_id, chosen->pin_id, request.target_node_id, input.pin_id,
+            chosen->field_path, input.field_path);
+        if (result.created_edge_id.empty()) result.created_edge_id = edge.id;
+        graph_with_ids.edges.push_back(edge);
         GraphPatchOperation operation;
         operation.kind = GraphPatchKind::kAddEdge;
         operation.edge = std::move(edge);
         patch.operations.push_back(std::move(operation));
+        ++result.affected_binding_count;
     }
-    auto status = apply_graph_patch(edit.value(), patch);
-    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
-    GraphMutationResult result;
-    result.created_edge_id = first_edge_id;
-    result.affected_binding_count = binding_count;
+    if (selected_count != request.selected_connections.size()) {
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "selected target socket is not declared",
+                       "selected_connections",
+                       "Use connection candidates returned for the current graph revision."));
+    }
+    if (!patch.operations.empty()) {
+        if (closes_data_cycle(document.value().graph, request.source_node_id,
+                              request.target_node_id)) {
+            return Result<GraphMutationResult>::Error(app_status(
+                ErrorCode::kInvalidArgument,
+                "automatic connections would create an instantaneous data cycle", "connection",
+                "Use explicit state or delay semantics for temporal feedback."));
+        }
+        const auto status = apply_graph_patch(edit.value(), patch);
+        if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    }
     result.graph_json = edit.value().document.graph.to_json();
     result.session = edit.value().summary;
     return Result<GraphMutationResult>::Ok(std::move(result));

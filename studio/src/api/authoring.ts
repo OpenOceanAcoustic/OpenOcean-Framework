@@ -130,7 +130,11 @@ export interface BlueprintSocketDescriptor {
   pin_id: string;
   field_path: string;
   direction: 'input' | 'output';
-  socket_kind?: 'data' | 'exec' | string;
+  socket_kind?: 'data' | 'exec' | 'parameter' | string;
+  schema_version?: string;
+  min?: number | null;
+  max?: number | null;
+  role?: string;
   schema_id: string;
   type_id: string;
   value_type: string;
@@ -166,6 +170,11 @@ export interface AdapterRecommendation {
   streaming: boolean;
 }
 
+export interface ConnectionCandidate {
+  source_pin_id: string; source_field: string; target_pin_id: string; target_field: string;
+  status: string;
+}
+
 export interface GraphMutationResponse {
   ok: boolean;
   session_id: string;
@@ -174,6 +183,7 @@ export interface GraphMutationResponse {
   created_edge_id?: string;
   updated_node_id?: string;
   affected_binding_count?: number;
+  connection_candidates?: ConnectionCandidate[];
   graph_json: OpenOceanGraph;
 }
 
@@ -354,10 +364,12 @@ export async function connectBlueprintSockets(
 
 export async function connectCompatibleFields(
   sessionId: string, sourceNodeId: string, targetNodeId: string,
+  expectedRevision?: number, selectedConnections: ConnectionCandidate[] = [],
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections/compatible`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source_node_id: sourceNodeId, target_node_id: targetNodeId }),
+    body: JSON.stringify({ source_node_id: sourceNodeId, target_node_id: targetNodeId,
+      expected_revision: expectedRevision, selected_connections: selectedConnections }),
   });
   await ensureOk(response, 'compatible field connection failed');
   return response.json() as Promise<GraphMutationResponse>;

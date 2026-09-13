@@ -77,7 +77,11 @@ class BlueprintSocketDescriptor(BaseModel):
     pin_id: str = Field(description="Blueprint pin id that owns this field socket.")
     field_path: str = Field(description="Dot-path field inside the pin payload.")
     direction: str = Field(description="Socket direction: input or output.")
-    socket_kind: str = Field(default="data", description="Socket transport: data or exec.")
+    socket_kind: str = Field(default="data", description="Socket kind: data, exec, or private parameter.")
+    schema_version: str = ""
+    min: float | None = None
+    max: float | None = None
+    role: str = ""
     schema_id: str = Field(description="Payload schema id.")
     type_id: str = Field(description="Pin or payload type id.")
     value_type: str = Field(description="Field value type from plugin schema.")
@@ -205,6 +209,14 @@ class SocketSinkRequest(BaseModel):
     )
 
 
+class ConnectionCandidate(BaseModel):
+    source_pin_id: str = ""
+    source_field: str = ""
+    target_pin_id: str
+    target_field: str = ""
+    status: str = ""
+
+
 class GraphMutationResponse(BaseModel):
     ok: bool = Field(default=True, description="True when graph mutation succeeded.")
     session_id: str = Field(description="Mutated UI session id.")
@@ -212,7 +224,8 @@ class GraphMutationResponse(BaseModel):
     created_node_id: str = Field(description="Node id created by the backend.")
     created_edge_id: str = Field(description="Edge id created by the backend.")
     updated_node_id: str = Field(default="", description="Existing call site explicitly updated by the backend.")
-    affected_binding_count: int = Field(default=0, description="Number of field bindings created or changed atomically.")
+    affected_binding_count: int = Field(default=0, description="Number of connections created atomically.")
+    connection_candidates: list[ConnectionCandidate] = Field(default_factory=list)
     graph_json: dict[str, Any] | str = Field(description="Updated Blueprint Graph JSON.")
 
 
@@ -257,6 +270,8 @@ class ConnectSocketsRequest(BaseModel):
 class ConnectCompatibleFieldsRequest(BaseModel):
     source_node_id: str
     target_node_id: str
+    expected_revision: int | None = Field(default=None, ge=0)
+    selected_connections: list[ConnectionCandidate] = Field(default_factory=list)
 
 
 class UpdateNodeFieldRequest(BaseModel):

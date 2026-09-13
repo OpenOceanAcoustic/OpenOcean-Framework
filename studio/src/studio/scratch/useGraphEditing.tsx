@@ -1,7 +1,7 @@
 import { RequestScope } from "./requestScope";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type Connection, type Edge, type Node, useEdgesState, useNodesState } from '@xyflow/react';
-import { applyGraphPatch, connectBlueprintSockets, connectExecSockets, connectCompatibleFields, getBlueprintDocument, recommendAdapters, removeBlueprintConnection, setGraphExecutionModel, updateNodeFieldValue, type PluginInspectResponse, type BlueprintDocumentResponse } from '../../api/client';
+import { applyGraphPatch, connectBlueprintSockets, connectExecSockets, connectCompatibleFields, getBlueprintDocument, recommendAdapters, removeBlueprintConnection, setGraphExecutionModel, updateNodeFieldValue, type PluginInspectResponse, type BlueprintDocumentResponse, type ConnectionCandidate } from '../../api/client';
 import { initialEdges, initialNodes } from '../../blueprint/initialGraph';
 import { normalizeFieldInput, parseFieldHandle, setPathValue } from '../../blueprint/schemaInterpreter';
 import { graphToReactFlow } from '../../blueprint/toReactFlow';
@@ -23,6 +23,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
     const [edges, updateEdges, onEdgesChange] = useEdgesState(initialEdges);
     const [sessionId, updateSessionId] = useState(`ui.scratch.${Date.now()}`);
     const [graphRevision, updateGraphRevision] = useState(0);
+    const [connectionChoices, setConnectionChoices] = useState<{ sourceNodeId: string; targetNodeId: string; revision: number; candidates: ConnectionCandidate[] } | null>(null);
     const [executionModel, updateExecutionModel] = useState<'dataflow' | 'hybrid_token'>('dataflow');
     const requests = useRef(new RequestScope()).current;
     const graphRevisionRef = useMemo(() => ({ current: graphRevision }), [sessionId]);
@@ -36,6 +37,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             requests.invalidate();
         currentSession.current = next;
         updateSessionId(next);
+        setConnectionChoices(null);
     }
     const setNodes: typeof updateNodes = (value) => {
         if (isCurrent())
@@ -231,11 +233,17 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             await reloadCurrentDocument();
         }
     }
-    async function connectAllCompatibleFields(sourceNodeId: string) {
+    async function connectAllCompatibleFields(sourceNodeId: string, selection?: ConnectionCandidate) {
         if (!selectedNodeId || graphEditDisabled)
             return appendLog('compatible connection blocked: active run');
         try {
-            const result = await connectCompatibleFields(sessionId, sourceNodeId, selectedNodeId);
+            const expected = selection ? connectionChoices?.revision : graphRevisionRef.current;
+            if (selection && connectionChoices?.targetNodeId !== selectedNodeId) return;
+            const result = await authoringQueueRef.current.run(() => connectCompatibleFields(
+                sessionId, sourceNodeId, selectedNodeId, expected, selection ? [selection] : []));
+            if (!isCurrent()) return;
+            setConnectionChoices({ sourceNodeId, targetNodeId: selectedNodeId, revision: result.graph_revision,
+                candidates: (result.connection_candidates ?? []).filter(c => c.status === "ambiguous" || c.status === "adapter_required" || c.status === "incompatible") });
             const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplates });
             setNodes(converted.nodes);
             setEdges(converted.edges);
@@ -386,5 +394,5 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
         const sockets = direction === 'input' ? data.execInputs : data.execOutputs;
         return sockets?.some((socket) => socket.pin_id === handleId) ?? false;
     }
-    return { activateDocument, nodes, setNodes, onNodesChange, edges, setEdges, onEdgesChange, sessionId, setSessionId, graphRevision, setGraphRevision, executionModel, setExecutionModel, graphRevisionRef, authoringQueueRef, nodePayloadDrafts, setNodePayloadDrafts, recordGraphRevision, changeExecutionModel, applyRevisionedPatch, updateSelectedNodePayload, applySelectedNodePayload, persistNodePosition, connectFields, connectAllCompatibleFields, deleteConnections, reloadCurrentDocument, updateInlineField, deleteNode, updateNodeInstanceAlias };
+    return { connectionChoices: connectionChoices?.targetNodeId === selectedNodeId ? connectionChoices : null, activateDocument, nodes, setNodes, onNodesChange, edges, setEdges, onEdgesChange, sessionId, setSessionId, graphRevision, setGraphRevision, executionModel, setExecutionModel, graphRevisionRef, authoringQueueRef, nodePayloadDrafts, setNodePayloadDrafts, recordGraphRevision, changeExecutionModel, applyRevisionedPatch, updateSelectedNodePayload, applySelectedNodePayload, persistNodePosition, connectFields, connectAllCompatibleFields, deleteConnections, reloadCurrentDocument, updateInlineField, deleteNode, updateNodeInstanceAlias };
 }

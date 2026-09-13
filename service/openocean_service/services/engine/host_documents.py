@@ -140,6 +140,7 @@ class HostDocumentsService:
             "created_edge_id": str(mutation.get("created_edge_id", "")),
             "updated_node_id": str(mutation.get("updated_node_id", "")),
             "affected_binding_count": int(mutation.get("affected_binding_count", 0)),
+            "connection_candidates": mutation.get("connection_candidates", []),
             "graph_json": _json_value(record.graph_json),
         }
 

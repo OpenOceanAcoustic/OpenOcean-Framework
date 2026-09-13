@@ -122,6 +122,8 @@ namespace openocean::app_host {
         {"schema_id", socket.schema_id},
         {"type_id", socket.type_id},
         {"value_type", socket.value_type},
+        {"min", socket.min ? Json(*socket.min) : Json(nullptr)},
+        {"max", socket.max ? Json(*socket.max) : Json(nullptr)},
         {"unit", socket.unit},
         {"shape", socket.shape},
         {"semantic_tags", socket.semantic_tags},
@@ -135,6 +137,8 @@ namespace openocean::app_host {
         {"display_name", socket.display_name},
         {"description", socket.description},
         {"socket_kind", socket.socket_kind},
+        {"schema_version", socket.schema_version},
+        {"role", socket.role},
         {"outcome_id", socket.outcome_id},
         {"outcome_class", socket.outcome_class},
         {"terminal_allowed", socket.terminal_allowed},
@@ -210,7 +214,16 @@ namespace openocean::app_host {
 }
 
 [[nodiscard]] Json graph_mutation_json(const openocean::app::GraphMutationResult& result) {
+    Json candidates = Json::array();
+    for (const auto& candidate : result.connection_candidates) {
+        candidates.push_back({{"source_pin_id", candidate.source_pin_id},
+                              {"source_field", candidate.source_field},
+                              {"target_pin_id", candidate.target_pin_id},
+                              {"target_field", candidate.target_field},
+                              {"status", candidate.status}});
+    }
     return Json{
+        {"connection_candidates", std::move(candidates)},
         {"session", session_json(result.session)},
         {"created_node_id", result.created_node_id},
         {"updated_node_id", result.updated_node_id},

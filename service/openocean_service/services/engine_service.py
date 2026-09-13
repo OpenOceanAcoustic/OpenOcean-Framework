@@ -186,9 +186,11 @@ class EngineService:
         return self.graph_editing.connect_blueprint_sockets(session_id, connection)
 
     def connect_compatible_fields(
-        self, session_id: str, source_node_id: str, target_node_id: str
+        self, session_id: str, source_node_id: str, target_node_id: str,
+        expected_revision: int | None = None, selected_connections: list[dict] | None = None
     ) -> dict:
-        return self.graph_editing.connect_compatible_fields(session_id, source_node_id, target_node_id)
+        return self.graph_editing.connect_compatible_fields(
+            session_id, source_node_id, target_node_id, expected_revision, selected_connections)
 
     def update_node_field_value(
         self, session_id: str, node_id: str, pin_id: str, field_path: str, value: Any

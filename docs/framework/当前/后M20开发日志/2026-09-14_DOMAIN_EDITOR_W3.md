@@ -1,0 +1,65 @@
+# W3: contract object ports and editor interface binding
+
+Status: Implementing; implementation ready for integration. Tests, browser E2E,
+model execution and stress checks are authored/deferred, not executed. This entry
+is committed with the W3 implementation; it is not production evidence.
+
+## Implemented facts
+
+- Application templates consume SDK `ManifestPortSpec` identities, versions and
+  explicit roles. Named object ports retain their plugin-defined IDs. Internal
+  fields remain available for inspection without becoming competing graph pins.
+- Existing parameter schemas become `parameter` template descriptors, separate
+  from graph data/exec pins. Defaults, enums, ranges and grouping travel through
+  AppHost, Service models, generated OpenAPI and Studio to model-option forms.
+- Empty object field paths produce edges without field mappings. The existing
+  Compiler direct-connection and Runtime per-node/per-pin materialization paths
+  handle complete objects; this work adds no execution route or physics code.
+- Automatic connection evaluates all sources for each unoccupied target. Unique
+  matches are committed together; ambiguity is returned for explicit selection.
+  Legacy field matching retains same-path semantics, without first-match guessing.
+  Whole objects require exact schema identity/version and the requested role.
+- Requests accept expected revision and selected candidates. Already-bound inputs,
+  duplicate choices, stale revisions and instantaneous data cycles are rejected.
+  The existing Project/session transaction validates and commits the complete patch.
+- Registered adapter availability is returned as `adapter_required`, never inserted
+  automatically. Missing compatibility remains observable as `incompatible`.
+- Studio offers all other plugin nodes as source candidates, supports whole-port
+  dragging and ambiguity choices, and uses its asset authoring queue. Retired
+  session responses cannot publish graph state or pending connection choices.
+
+## Public views and boundaries
+
+A derived/composed type retains its own identity. An explicitly supplied public
+view is an additional typed `output<Base>("public_view", role)` whose projector
+produces a real validated Base value. Ordinary object matching then applies.
+Class inheritance and structural field similarity never silently grant Base
+compatibility. Implicit nested-object projections are not implemented.
+
+This is generic authoring infrastructure, applicable across environment,
+propagation and future sonar-chain roles. Physical unit/coordinate constraints
+and dynamic model support remain domain/worker validation responsibilities.
+The contract-registry/Compiler work package owns dependency locking and dynamic
+contract validation. Exact version matching is fail-closed; installing a new
+contract package does not retarget an existing graph.
+
+## Static evidence
+
+- C++20 syntax compilation with warnings as errors: templates, connections,
+  node creation, bindings, AppHost graph codec/commands and engine regression TU.
+- Studio `tsc --noEmit --project studio/tsconfig.json` passes.
+- `build/.venv/bin/python scripts/sync_openapi.py` regenerated Service, Studio and
+  distribution schema locks; schema generation does not run tests.
+- Changed Python implementation files and the new Service regression parse as AST.
+- Changed C++ files formatted with clang-format 18.1.8; `git diff --check` clean.
+
+## Deferred regressions and remaining evidence
+
+C++ regression covers declaration reordering, ambiguity, explicit selection,
+whole-object edge representation, private-option pin exclusion, revision
+conflict, occupancy and cycle rejection. Service regressions cover metadata and
+candidate wire-model round-trips plus invalid revision. Studio regression covers
+late response from a retired asset session. All are **unrun by user instruction**.
+Root integration must supply the full native build/link evidence, full contract
+SDK regression integration, real AppHost-to-browser flow, model capability
+rejection and later runtime/stress evidence. No Verified/Production Closed claim.

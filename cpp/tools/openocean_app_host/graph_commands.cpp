@@ -346,6 +346,15 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         request.session_id = command.value("session_id", std::string{});
         request.source_node_id = command.value("source_node_id", std::string{});
         request.target_node_id = command.value("target_node_id", std::string{});
+        if (command.contains("expected_revision") && !command.at("expected_revision").is_null())
+            request.expected_revision = command.at("expected_revision").get<std::uint64_t>();
+        for (const auto& choice : command.value("selected_connections", Json::array())) {
+            request.selected_connections.push_back({choice.at("source_pin_id").get<std::string>(),
+                                                    choice.value("source_field", std::string{}),
+                                                    choice.at("target_pin_id").get<std::string>(),
+                                                    choice.value("target_field", std::string{}),
+                                                    ""});
+        }
         auto mutation = engine.connect_compatible_fields(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
         auto out = command_success(name);

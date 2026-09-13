@@ -25,3 +25,21 @@ describe('authoring transaction ownership', () => {
         expect(result.current.graphRevision).toBe(8);
     });
 });
+
+it('keeps ambiguity choices scoped to the asset session and rejects retired responses', async () => {
+    let complete!: (value: Awaited<ReturnType<typeof import('../../api/client').connectCompatibleFields>>) => void;
+    const api = await import('../../api/client');
+    vi.mocked(api.connectCompatibleFields).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const { result } = renderHook(() => useGraphEditing({ pluginMetadata: {}, graphEditDisabled: false,
+        nodeTemplates: [], selectedNodeId: 'target', selectNode: vi.fn(), appendLog: vi.fn(), appendError: vi.fn() }));
+    let pending!: Promise<void>;
+    await act(async () => { pending = result.current.connectAllCompatibleFields('source'); });
+    await act(async () => { result.current.setSessionId('new-asset-session'); });
+    await act(async () => {
+        complete({ ok: true, session_id: 'retired', graph_revision: 99, graph_json: { id: 'retired' },
+            connection_candidates: [{ source_pin_id: 'water', source_field: '', target_pin_id: 'env', target_field: '', status: 'ambiguous' }] });
+        await pending;
+    });
+    expect(result.current.connectionChoices).toBeNull();
+    expect(result.current.graphRevision).not.toBe(99);
+});

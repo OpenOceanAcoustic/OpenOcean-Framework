@@ -1,6 +1,7 @@
 import type { Edge, Node } from '@xyflow/react';
 import type {
   BlueprintNodeTemplate,
+  BlueprintSocketDescriptor,
   OpenOceanGraph,
   OpenOceanGraphNode,
   OpenOceanGraphPort,
@@ -164,8 +165,11 @@ function pluginNodeData(
     pluginId: node.plugin_id,
     pluginVersion: node.plugin_version,
     packageExecutionKind: template?.package_execution_kind,
-    inputs: portsWithFields(node.inputs ?? [], metadata),
-    outputs: portsWithFields(node.outputs ?? [], metadata),
+    inputs: portsWithFields(node.inputs ?? [], metadata, template?.sockets),
+    outputs: portsWithFields(node.outputs ?? [], metadata, template?.sockets),
+    parameters: [...new Set(template?.sockets.filter(s => s.socket_kind === "parameter").map(s => s.pin_id))]
+      .map(id => ({ id, label: "模型选项", schemaId: "", fields: (template?.sockets ?? [])
+        .filter(s => s.socket_kind === "parameter" && s.pin_id === id).map(socketField) })),
     execInputs: exposeExecSockets ? template?.sockets.filter((socket) =>
       socket.direction === 'input' && socket.socket_kind === 'exec') : [],
     execOutputs: exposeExecSockets ? template?.sockets.filter((socket) =>
@@ -227,15 +231,26 @@ function sinkNodeData(
 function portsWithFields(
   ports: OpenOceanGraphPort[],
   metadata?: PluginInspectResponse,
+  sockets?: BlueprintSocketDescriptor[],
 ): PortView[] {
-  return ports.map((port) => ({
+  return ports.filter(port => port.kind !== "exec").map((port) => ({
     id: port.id,
     label: port.display_name ?? port.id,
     schemaId: port.schema_id ?? port.type_id ?? 'unknown schema',
     typeId: port.type_id ?? '',
-    fields: fieldsForSchema(metadata, port.schema_id),
+    wholeObject: sockets?.some(s => s.pin_id === port.id && s.field_path === "" && s.socket_kind === "data"),
+    fields: sockets?.some(s => s.pin_id === port.id && s.field_path === "" && s.socket_kind === "data")
+      ? sockets.filter(s => s.pin_id === port.id && s.field_path !== "").map(socketField)
+      : fieldsForSchema(metadata, port.schema_id),
     groups: groupsForSchema(metadata, port.schema_id),
   }));
+}
+
+function socketField(s: BlueprintSocketDescriptor) {
+  return { id: s.field_path, label: s.display_name || s.field_path, type: s.value_type,
+    required: s.required, defaultValue: s.default_value, unit: s.unit, group: s.group, min: s.min, max: s.max,
+    visibility: s.importance, importance: s.importance, widget: s.widget,
+    connectable: s.connectable, enumValues: s.enum_values, description: s.description };
 }
 
 export { pluginKey };

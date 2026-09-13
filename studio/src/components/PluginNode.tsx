@@ -11,6 +11,8 @@ export interface PortFieldView {
   required: boolean;
   defaultValue?: string;
   unit?: string;
+  min?: number | null;
+  max?: number | null;
   group: string;
   parentPath?: string;
   visibility: 'primary' | 'normal' | 'advanced' | 'hidden' | string;
@@ -37,6 +39,7 @@ export interface PortView {
   schemaId: string;
   typeId?: string;
   fields: PortFieldView[];
+  wholeObject?: boolean;
   groups?: PortGroupView[];
 }
 
@@ -52,6 +55,7 @@ export interface PluginNodeData extends NodeDeleteAction {
   packageExecutionKind?: string;
   inputs: PortView[];
   outputs: PortView[];
+  parameters?: PortView[];
   execInputs?: BlueprintSocketDescriptor[];
   execOutputs?: BlueprintSocketDescriptor[];
   disabled?: boolean;
@@ -90,6 +94,10 @@ export function PluginNode({ data, selected }: NodeProps) {
         <PortColumn direction="input" node={node} ports={node.inputs ?? []} />
         <PortColumn direction="output" node={node} ports={node.outputs ?? []} />
       </div>
+      {node.parameters?.length ? <section className="node-parameters">
+        <strong>模型选项</strong>
+        {node.parameters.map((port) => <FieldGroups key={port.id} direction="input" node={node} port={port} startOpen />)}
+      </section> : null}
       {node.manifestNodeId ? <div className="plugin-node-foot">{node.manifestNodeId}</div> : null}
     </div>
   );
@@ -137,7 +145,11 @@ function PortColumn({ direction, node, ports }: {
       <div className="port-column-title">{direction === 'input' ? '输入' : '输出'}</div>
       {ports.length === 0 ? <div className="port-empty">无</div> : ports.map((port, index) => (
         <div className="port-row" key={port.id}>
-          <div className="port-label"><strong>{port.label}</strong><span>{port.schemaId}</span></div>
+          <div className="port-label">
+            {port.wholeObject ? <Handle type={direction === "input" ? "target" : "source"}
+              position={direction === "input" ? Position.Left : Position.Right} id={port.id} /> : null}
+            <strong>{port.label}</strong><span>{port.schemaId}</span>
+          </div>
           <FieldGroups direction={direction} node={node} port={port} startOpen={index === 0} />
         </div>
       ))}
@@ -231,7 +243,7 @@ function FieldRows({ direction, node, port, fields }: {
         {fieldLabel(field.id) === field.id ? field.label : fieldLabel(field.id)}
       </span>
       <code>{field.type}{field.unit ? ` ${field.unit}` : ''}</code>
-      {direction === 'input' && !connected ? <FieldEditor node={node} port={port} field={field} /> : null}
+      {direction === 'input' && !connected && !port.wholeObject ? <FieldEditor node={node} port={port} field={field} /> : null}
       {direction === 'input' && connected ? <span className="field-upstream">由上游提供</span> : null}
     </div>;
   })}</div>;
@@ -254,10 +266,16 @@ function FieldEditor({ node, port, field }: { node: PluginNodeData; port: PortVi
   }
   return <input className="node-field-editor nodrag"
     type={field.widget === 'number' || ['float64', 'int64'].includes(field.type) ? 'number' : 'text'}
+    min={field.min ?? undefined} max={field.max ?? undefined}
     defaultValue={typeof current === 'object' ? JSON.stringify(current) : String(current ?? '')}
     disabled={node.disabled} onBlur={(event) => {
       const raw = event.target.value;
-      if (field.widget === 'number' || ['float64', 'int64'].includes(field.type)) commit(Number(raw));
+      if (field.widget === 'number' || ['float64', 'int64'].includes(field.type)) {
+        if (raw.trim() === '') { commit(null); return; }
+        const numeric = Number(raw);
+        if (Number.isFinite(numeric) && (field.min == null || numeric >= field.min) &&
+            (field.max == null || numeric <= field.max)) commit(numeric);
+      }
       else if (field.widget === 'json' || field.widget === 'array' || field.type === 'json') {
         try { commit(JSON.parse(raw)); } catch { /* Keep the previous valid value. */ }
       } else commit(raw);

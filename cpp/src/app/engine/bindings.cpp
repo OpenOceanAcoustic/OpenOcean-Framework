@@ -125,6 +125,8 @@ using Json = nlohmann::ordered_json;
     edge.to_node_id = std::move(target_node_id);
     edge.to_pin_id = std::move(target_pin_id);
     edge.kind = blueprint::EdgeKind::kData;
+    // A complete contract connection uses the existing direct-binding Runtime path.
+    if (source_field.empty() && target_field.empty()) return edge;
     contracts::FieldBinding binding;
     binding.target_field = std::move(target_field);
     binding.source =
@@ -317,8 +319,10 @@ using Json = nlohmann::ordered_json;
                                               std::string_view target_field) {
     for (const auto& edge : graph.edges) {
         if (edge.to_node_id != target_node_id || edge.to_pin_id != target_pin_id) continue;
+        if (edge.kind != blueprint::EdgeKind::kData) continue;
+        if (target_field.empty() || edge.field_bindings.empty()) return true;
         for (const auto& binding : edge.field_bindings) {
-            if (binding.target_field == target_field) return true;
+            if (binding.target_field.empty() || binding.target_field == target_field) return true;
         }
     }
     return false;
@@ -387,6 +391,12 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] bool socket_contracts_compatible(const BlueprintSocketDescriptor& source,
                                                const BlueprintSocketDescriptor& target) {
     if (source.socket_kind != "data" || target.socket_kind != "data") return false;
+    if (source.field_path.empty() || target.field_path.empty()) {
+        return source.field_path.empty() && target.field_path.empty() &&
+               !source.schema_id.empty() && source.schema_id == target.schema_id &&
+               !source.schema_version.empty() && source.schema_version == target.schema_version &&
+               (target.role.empty() || source.role == target.role);
+    }
     const bool type_compatible =
         source.schema_id == target.schema_id || source.value_type == target.value_type;
     if (!type_compatible) return false;

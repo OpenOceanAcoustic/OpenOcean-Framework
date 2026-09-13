@@ -156,14 +156,15 @@ def connect_sockets(
     return service.connect_blueprint_sockets(session_id, request.model_dump())
 
 
-@router.post("/connections/compatible", response_model=GraphMutationResponse, summary="Atomically connect compatible same-name fields")
+@router.post("/connections/compatible", response_model=GraphMutationResponse, summary="Connect unique contract ports and return ambiguous candidates")
 def connect_compatible_fields(
     session_id: str,
     request: ConnectCompatibleFieldsRequest,
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.connect_compatible_fields(
-        session_id, request.source_node_id, request.target_node_id
+        session_id, request.source_node_id, request.target_node_id, request.expected_revision,
+        [choice.model_dump() for choice in request.selected_connections]
     )
 
 

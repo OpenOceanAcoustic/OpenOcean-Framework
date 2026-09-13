@@ -104,7 +104,11 @@ struct BlueprintSocketDescriptor {
     SocketDirection direction = SocketDirection::kInput;
     std::string schema_id;
     std::string type_id;
+    std::optional<double> min;
+    std::optional<double> max;
     std::string value_type;
+    std::string schema_version;
+    std::string role;
     std::string unit;
     std::vector<int> shape;
     std::vector<std::string> semantic_tags;
@@ -190,12 +194,21 @@ struct SessionSummary {
     std::filesystem::path last_snapshot_path;
 };
 
+struct ConnectionCandidate {
+    std::string source_pin_id;
+    std::string source_field;
+    std::string target_pin_id;
+    std::string target_field;
+    std::string status;  // connected, ambiguous, occupied, or incompatible
+};
+
 struct GraphMutationResult {
     SessionSummary session;
     std::string created_node_id;
     std::string created_edge_id;
     std::string updated_node_id{};
     std::size_t affected_binding_count = 0;
+    std::vector<ConnectionCandidate> connection_candidates;
     std::string graph_json;
 };
 
@@ -298,6 +311,8 @@ struct ConnectCompatibleFieldsRequest {
     std::string session_id;
     std::string source_node_id;
     std::string target_node_id;
+    std::optional<std::uint64_t> expected_revision;
+    std::vector<ConnectionCandidate> selected_connections;
 };
 
 struct UpdateNodeFieldValueRequest {

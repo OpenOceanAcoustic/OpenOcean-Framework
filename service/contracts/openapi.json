@@ -505,6 +505,28 @@
             "title": "Importance",
             "type": "string"
           },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
           "node_template_id": {
             "description": "Owning node template id.",
             "title": "Node Template Id",
@@ -533,9 +555,19 @@
             "title": "Required",
             "type": "boolean"
           },
+          "role": {
+            "default": "",
+            "title": "Role",
+            "type": "string"
+          },
           "schema_id": {
             "description": "Payload schema id.",
             "title": "Schema Id",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "",
+            "title": "Schema Version",
             "type": "string"
           },
           "semantic_tags": {
@@ -561,7 +593,7 @@
           },
           "socket_kind": {
             "default": "data",
-            "description": "Socket transport: data or exec.",
+            "description": "Socket kind: data, exec, or private parameter.",
             "title": "Socket Kind",
             "type": "string"
           },
@@ -951,6 +983,25 @@
       },
       "ConnectCompatibleFieldsRequest": {
         "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "selected_connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionCandidate"
+            },
+            "title": "Selected Connections",
+            "type": "array"
+          },
           "source_node_id": {
             "title": "Source Node Id",
             "type": "string"
@@ -1031,6 +1082,39 @@
           "target_field"
         ],
         "title": "ConnectSocketsRequest",
+        "type": "object"
+      },
+      "ConnectionCandidate": {
+        "properties": {
+          "source_field": {
+            "default": "",
+            "title": "Source Field",
+            "type": "string"
+          },
+          "source_pin_id": {
+            "default": "",
+            "title": "Source Pin Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          },
+          "target_field": {
+            "default": "",
+            "title": "Target Field",
+            "type": "string"
+          },
+          "target_pin_id": {
+            "title": "Target Pin Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_pin_id"
+        ],
+        "title": "ConnectionCandidate",
         "type": "object"
       },
       "ContractEndpoint": {
@@ -1763,9 +1847,16 @@
         "properties": {
           "affected_binding_count": {
             "default": 0,
-            "description": "Number of field bindings created or changed atomically.",
+            "description": "Number of connections created atomically.",
             "title": "Affected Binding Count",
             "type": "integer"
+          },
+          "connection_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionCandidate"
+            },
+            "title": "Connection Candidates",
+            "type": "array"
           },
           "created_edge_id": {
             "description": "Edge id created by the backend.",
@@ -7645,7 +7736,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Atomically connect compatible same-name fields",
+        "summary": "Connect unique contract ports and return ambiguous candidates",
         "tags": [
           "graphs"
         ]

@@ -2146,3 +2146,83 @@ TEST_CASE("Failed plugin installation releases maintenance admission", "[unit][a
     CHECK(engine.run_blocking("after-install-failure", options).ok());
     CHECK(engine.resource_status().current.observation.active_runs == 0);
 }
+
+TEST_CASE("Contract ports keep ambiguous matches unbound and commit explicit choices atomically",
+          "[unit][app][contract][auto-connect]") {
+    TempRoot temp;
+    auto editor = plugin::build_arithmetic_example_plugin_package().spec;
+    editor.plugin_id = "openocean.test.contract-ports";
+    auto& declaration = editor.nodes.front();
+    const auto& schema = editor.payloads.front();
+    declaration.input_schema_ids = {schema.schema_id};
+    declaration.output_schema_ids = {schema.schema_id};
+    declaration.input_ports = {{"environment", schema.schema_id, schema.schema_version, "marine"}};
+    declaration.output_ports = {{"forecast", schema.schema_id, schema.schema_version, "marine"},
+                                {"measurement", schema.schema_id, schema.schema_version, "marine"}};
+    SECTION("Original declaration order") {}
+    SECTION("Reversed declaration order") {
+        std::reverse(declaration.output_ports.begin(), declaration.output_ports.end());
+    }
+    // Private options are editable but never become graph input pins.
+    declaration.parameter_schema_ids = {editor.payloads.back().schema_id};
+    const auto package = plugin::build_sdk_package_from_spec(
+        editor, plugin::SdkExecutorKind::kCommandExecutable, OO_COMMAND_MOCK_TOOL_PATH);
+    REQUIRE(package.ok());
+    const auto path = temp.path / "contracts.apkg";
+    REQUIRE(plugin::build_apkg_package(package, path).ok());
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.install_plugin(path).ok());
+    REQUIRE(engine.create_session("contract-ports").ok());
+    const auto templates = engine.list_blueprint_node_templates();
+    REQUIRE(templates.ok());
+    const auto templ =
+        std::find_if(templates.value().begin(), templates.value().end(),
+                     [&](const auto& item) { return item.plugin_id == editor.plugin_id; });
+    REQUIRE(templ != templates.value().end());
+    CHECK(std::any_of(templ->sockets.begin(), templ->sockets.end(), [](const auto& socket) {
+        return socket.socket_kind == "parameter" && !socket.connectable;
+    }));
+    app::CreateNodeFromTemplateRequest create;
+    create.session_id = "contract-ports";
+    create.template_id = templ->node_template_id;
+    const auto source = engine.create_node_from_template(create);
+    const auto target = engine.create_node_from_template(create);
+    REQUIRE(source.ok());
+    REQUIRE(target.ok());
+    app::ConnectCompatibleFieldsRequest request;
+    request.session_id = create.session_id;
+    request.source_node_id = source.value().created_node_id;
+    request.target_node_id = target.value().created_node_id;
+    request.expected_revision = target.value().session.graph_revision;
+    const auto analysis = engine.connect_compatible_fields(request);
+    REQUIRE(analysis.ok());
+    CHECK(analysis.value().affected_binding_count == 0);
+    CHECK(analysis.value().session.graph_revision == request.expected_revision);
+    REQUIRE(analysis.value().connection_candidates.size() == 2);
+    for (const auto& candidate : analysis.value().connection_candidates)
+        CHECK(candidate.status == "ambiguous");
+    request.selected_connections = {analysis.value().connection_candidates.back()};
+    const auto linked = engine.connect_compatible_fields(request);
+    REQUIRE(linked.ok());
+    CHECK(linked.value().affected_binding_count == 1);
+    const auto graph = nlohmann::json::parse(linked.value().graph_json);
+    REQUIRE(graph.at("edges").size() == 1);
+    CHECK(graph.at("edges").front().value("field_bindings", nlohmann::json::array()).empty());
+    for (const auto& node : graph.at("nodes"))
+        for (const auto& input : node.at("inputs"))
+            CHECK_FALSE(input.at("id").get<std::string>().starts_with("parameters:"));
+    // The same analysis cannot overwrite the input after a revision change.
+    CHECK(engine.connect_compatible_fields(request).is_error());
+    request.expected_revision = linked.value().session.graph_revision;
+    request.selected_connections.clear();
+    const auto occupied = engine.connect_compatible_fields(request);
+    REQUIRE(occupied.ok());
+    CHECK(occupied.value().affected_binding_count == 0);
+    for (const auto& candidate : occupied.value().connection_candidates)
+        CHECK(candidate.status == "occupied");
+    std::swap(request.source_node_id, request.target_node_id);
+    const auto reverse = engine.connect_compatible_fields(request);
+    REQUIRE(reverse.ok());  // ambiguity alone must not mutate
+    request.selected_connections = {reverse.value().connection_candidates.front()};
+    CHECK(engine.connect_compatible_fields(request).is_error());  // instantaneous data cycle
+}

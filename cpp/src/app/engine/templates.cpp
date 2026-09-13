@@ -314,6 +314,10 @@ void add_exec_socket(BlueprintNodeTemplate& node, std::string pin_id, SocketDire
     out.type_id = std::move(type_id);
     out.value_type = field.value("type", std::string{"unknown"});
     out.unit = field.value("unit", std::string{});
+    if (field.contains("min") && field.at("min").is_number())
+        out.min = field.at("min").get<double>();
+    if (field.contains("max") && field.at("max").is_number())
+        out.max = field.at("max").get<double>();
     out.shape = field.value("shape", std::vector<int>{});
     out.semantic_tags = string_array(field.value("semantic_tags", Json::array()));
     out.required = field.value("required", false);
@@ -408,25 +412,64 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
             }
         }
 
-        for (std::size_t i = 0; i < manifest_node.input_schemas.size(); ++i) {
-            const auto& schema_id = manifest_node.input_schemas[i];
-            const auto pin_id = pin_id_for_schema("input", i, manifest_node.input_schemas.size());
-            const auto fields_it = fields_by_schema.find(schema_id);
-            if (fields_it == fields_by_schema.end()) continue;
-            for (const auto& field : fields_it->second) {
-                auto socket = socket_from_field_json(field, node, pin_id, SocketDirection::kInput,
-                                                     schema_id, schema_id + ".payload");
-                if (!socket.field_path.empty()) node.sockets.push_back(std::move(socket));
+        const auto append_ports = [&](const auto& schemas, const auto& ports,
+                                      SocketDirection direction, const std::string& prefix) {
+            const auto append = [&](const std::string& schema_id, const std::string& pin_id,
+                                    const std::string& version, const std::string& role,
+                                    bool whole) {
+                if (whole) {
+                    BlueprintSocketDescriptor socket;
+                    socket.socket_id = socket_id(pin_id, "");
+                    socket.node_template_id = node.node_template_id;
+                    socket.pin_id = pin_id;
+                    socket.direction = direction;
+                    socket.schema_id = schema_id;
+                    socket.schema_version = version;
+                    socket.role = role;
+                    socket.type_id = schema_id + ".payload";
+                    socket.value_type = "object";
+                    socket.display_name = pin_id;
+                    socket.required = direction == SocketDirection::kInput;
+                    socket.widget = "none";
+                    node.sockets.push_back(std::move(socket));
+                }
+                const auto fields = fields_by_schema.find(schema_id);
+                if (fields == fields_by_schema.end()) return;
+                for (const auto& field : fields->second) {
+                    auto socket = socket_from_field_json(field, node, pin_id, direction, schema_id,
+                                                         schema_id + ".payload");
+                    socket.schema_version = version;
+                    if (whole) {
+                        // Inspect internals without exploding one object into competing pins.
+                        socket.connectable = false;
+                        socket.required = false;
+                        socket.importance = "advanced";
+                        socket.default_value.clear();
+                    }
+                    if (!socket.field_path.empty()) node.sockets.push_back(std::move(socket));
+                }
+            };
+            if (!ports.empty()) {
+                for (const auto& port : ports)
+                    append(port.schema_id, port.id, port.schema_version, port.role, true);
+            } else {
+                for (std::size_t i = 0; i < schemas.size(); ++i)
+                    append(schemas[i], pin_id_for_schema(prefix, i, schemas.size()), "", "", false);
             }
-        }
-        for (std::size_t i = 0; i < manifest_node.output_schemas.size(); ++i) {
-            const auto& schema_id = manifest_node.output_schemas[i];
-            const auto pin_id = pin_id_for_schema("output", i, manifest_node.output_schemas.size());
-            const auto fields_it = fields_by_schema.find(schema_id);
-            if (fields_it == fields_by_schema.end()) continue;
-            for (const auto& field : fields_it->second) {
-                auto socket = socket_from_field_json(field, node, pin_id, SocketDirection::kOutput,
-                                                     schema_id, schema_id + ".payload");
+        };
+        append_ports(manifest_node.input_schemas, manifest_node.input_ports,
+                     SocketDirection::kInput, "input");
+        append_ports(manifest_node.output_schemas, manifest_node.output_ports,
+                     SocketDirection::kOutput, "output");
+        for (const auto& schema_id : manifest_node.parameter_schemas) {
+            const auto fields = fields_by_schema.find(schema_id);
+            if (fields == fields_by_schema.end()) continue;
+            for (const auto& field : fields->second) {
+                auto socket = socket_from_field_json(field, node, "parameters:" + schema_id,
+                                                     SocketDirection::kInput, schema_id,
+                                                     schema_id + ".payload");
+                socket.socket_kind = "parameter";
+                socket.connectable = false;
                 if (!socket.field_path.empty()) node.sockets.push_back(std::move(socket));
             }
         }

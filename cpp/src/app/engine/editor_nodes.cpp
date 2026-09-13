@@ -94,7 +94,8 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
     Json default_payload = Json::object();
     for (const auto& socket : templ_it->sockets) {
         auto& pins = socket.direction == SocketDirection::kInput ? node.inputs : node.outputs;
-        if (std::none_of(pins.begin(), pins.end(),
+        if (socket.socket_kind != "parameter" &&
+            std::none_of(pins.begin(), pins.end(),
                          [&](const auto& pin) { return pin.id == socket.pin_id; })) {
             auto pin = graph_pin(socket.pin_id,
                                  socket.direction == SocketDirection::kInput
