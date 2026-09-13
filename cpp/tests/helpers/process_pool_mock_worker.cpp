@@ -1,3 +1,4 @@
+#include "descendant_process.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
 #include <nlohmann/json.hpp>
@@ -26,6 +27,7 @@ constexpr const char* kProtocolV2 = "openocean.process_worker.v2";
 constexpr const char* kProtocolV3 = "openocean.process_worker.v3";
 constexpr const char* kProtocolV4 = "openocean.process_worker.v4";
 
+std::string test_executable;
 bool fail_reset = false;
 bool fail_health = false;
 
@@ -198,6 +200,15 @@ void handle_run(const Json& request) {
     const auto payload = request.value("payload", Json::object());
     const auto mode = payload.value("mode", "sum");
 
+    if (mode == "tree_timeout" || mode == "tree_bad_json") {
+        if (!spawn_test_descendant(test_executable, payload.at("marker").get<std::string>())) {
+            respond_error(request, "failed to spawn descendant");
+            return;
+        }
+        if (mode == "tree_timeout") std::this_thread::sleep_for(std::chrono::seconds(15));
+        std::cout << "{invalid-json\n" << std::flush;
+        return;
+    }
     if (mode == "sleep") {
         std::this_thread::sleep_for(
             std::chrono::milliseconds(payload.value("ms", 1000)));
@@ -355,7 +366,10 @@ void handle_request(const Json& request) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--tree-descendant")
+        return write_delayed_descendant_marker(argv[2]);
+    test_executable = argv[0];
     std::string line;
     while (std::getline(std::cin, line)) {
         const auto request = Json::parse(line, nullptr, false);

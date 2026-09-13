@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <thread>
 
 #ifndef OO_COMMAND_MOCK_TOOL_PATH
 #error "OO_COMMAND_MOCK_TOOL_PATH must be defined by CMake"
@@ -1072,4 +1073,24 @@ TEST_CASE("CommandRuntime adapter: command output participates in cache and RunS
         return output.node_id == "external_command" && output.pin_id == "output" &&
                output.digest.size() == 64;
     }));
+}
+
+TEST_CASE("ProcessRunner owns descendants after timeout and normal parent exit", "[command][unit][process-tree]") {
+    TempDir temp;
+    for (const auto* mode : {"tree-timeout", "tree-exit"}) {
+        const auto marker = temp.root / mode;
+        command::ProcessRunRequest request;
+        request.executable = mock_tool_path();
+        request.arguments = {mode, marker.string()};
+        request.working_directory = temp.root;
+        request.timeout = std::chrono::milliseconds(500);
+        const auto started = std::chrono::steady_clock::now();
+        const auto result = command::ProcessRunner{}.run(request);
+        REQUIRE(result.ok());
+        CHECK(result.value().timed_out == (std::string(mode) == "tree-timeout"));
+        CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
+        REQUIRE(std::filesystem::exists(marker.string() + ".started"));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1700));
+        CHECK_FALSE(std::filesystem::exists(marker));
+    }
 }

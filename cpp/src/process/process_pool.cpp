@@ -1,4 +1,5 @@
 #include "openocean/process/process_pool.hpp"
+#include "openocean/process/detail/process_lifecycle.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -217,11 +218,12 @@ void read_windows_stream(HANDLE handle,
                          bool& truncated,
                          bool& closed,
                          std::mutex& mutex,
-                         std::condition_variable& cv) {
+                         std::condition_variable& cv, const std::atomic<bool>& stop) {
     std::array<char, 256> buffer{};
     std::string current;
     DWORD read_count = 0;
-    while (ReadFile(handle, buffer.data(), static_cast<DWORD>(buffer.size()), &read_count, nullptr) &&
+    auto drain_deadline = std::chrono::steady_clock::time_point::max();
+    while (process::detail::wait_readable_bounded(handle, stop, drain_deadline) && ReadFile(handle, buffer.data(), static_cast<DWORD>(buffer.size()), &read_count, nullptr) &&
            read_count > 0U) {
         std::lock_guard<std::mutex> lock(mutex);
         for (DWORD i = 0; i < read_count; ++i) {
@@ -265,10 +267,11 @@ void read_posix_stream(int fd,
                        bool& truncated,
                        bool& closed,
                        std::mutex& mutex,
-                       std::condition_variable& cv) {
+                       std::condition_variable& cv, const std::atomic<bool>& stop) {
     std::array<char, 256> buffer{};
     std::string current;
-    while (true) {
+    auto drain_deadline = std::chrono::steady_clock::time_point::max();
+    while (process::detail::wait_readable_bounded(fd, stop, drain_deadline)) {
         const ssize_t read_count = ::read(fd, buffer.data(), buffer.size());
         if (read_count <= 0) break;
         std::lock_guard<std::mutex> lock(mutex);
@@ -389,7 +392,7 @@ public:
                                             nullptr,
                                             nullptr,
                                             TRUE,
-                                            CREATE_NO_WINDOW,
+                                            CREATE_NO_WINDOW | CREATE_SUSPENDED,
                                             environment_block.data(),
                                             working_directory.c_str(),
                                             &startup_info,
@@ -407,15 +410,10 @@ public:
         thread_handle_ = UniqueHandle(process_info.hThread);
         process_id_ = static_cast<std::uint64_t>(process_info.dwProcessId);
 
-        job_handle_ = UniqueHandle(CreateJobObjectA(nullptr, nullptr));
-        if (job_handle_.valid()) {
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            SetInformationJobObject(job_handle_.get(),
-                                    JobObjectExtendedLimitInformation,
-                                    &limits,
-                                    sizeof(limits));
-            AssignProcessToJobObject(job_handle_.get(), process_handle_.get());
+        if (!process_job_.bind_and_resume(process_handle_.get(), thread_handle_.get())) {
+            return process_error(ErrorCode::kIoError,
+                "failed to isolate process worker tree", "process_tree",
+                "Check Job Object permissions and nesting restrictions.");
         }
 
         stdout_thread_ = std::thread(read_windows_stream,
@@ -427,7 +425,7 @@ public:
                                      std::ref(stdout_truncated_),
                                      std::ref(stdout_closed_),
                                      std::ref(io_mutex_),
-                                     std::ref(line_cv_));
+                                     std::ref(line_cv_), std::cref(stop_readers_));
         stderr_thread_ = std::thread(read_windows_stream,
                                      stderr_read_.get(),
                                      spec_.max_stderr_bytes,
@@ -437,12 +435,12 @@ public:
                                      std::ref(stderr_truncated_),
                                      std::ref(stderr_closed_),
                                      std::ref(stderr_mutex_),
-                                     std::ref(stderr_cv_));
+                                     std::ref(stderr_cv_), std::cref(stop_readers_));
 #else
         int stdin_pipe[2] = {-1, -1};
         int stdout_pipe[2] = {-1, -1};
         int stderr_pipe[2] = {-1, -1};
-        if (::pipe(stdin_pipe) != 0 || ::pipe(stdout_pipe) != 0 || ::pipe(stderr_pipe) != 0) {
+        if (process::detail::create_pipe(stdin_pipe) != 0 || process::detail::create_pipe(stdout_pipe) != 0 || process::detail::create_pipe(stderr_pipe) != 0) {
             if (stdin_pipe[0] >= 0) ::close(stdin_pipe[0]);
             if (stdin_pipe[1] >= 0) ::close(stdin_pipe[1]);
             if (stdout_pipe[0] >= 0) ::close(stdout_pipe[0]);
@@ -468,16 +466,17 @@ public:
                                  "Check executable path and permissions.");
         }
         if (pid == 0) {
-            ::dup2(stdin_pipe[0], STDIN_FILENO);
-            ::dup2(stdout_pipe[1], STDOUT_FILENO);
-            ::dup2(stderr_pipe[1], STDERR_FILENO);
+        if (!process::detail::isolate_child()) _exit(126);
+            if (::dup2(stdin_pipe[0], STDIN_FILENO) < 0 ||
+                ::dup2(stdout_pipe[1], STDOUT_FILENO) < 0 ||
+                ::dup2(stderr_pipe[1], STDERR_FILENO) < 0) _exit(126);
             ::close(stdin_pipe[0]);
             ::close(stdin_pipe[1]);
             ::close(stdout_pipe[0]);
             ::close(stdout_pipe[1]);
             ::close(stderr_pipe[0]);
             ::close(stderr_pipe[1]);
-            ::chdir(worker_dir_.c_str());
+            if (::chdir(worker_dir_.c_str()) != 0) _exit(126);
 
             std::vector<std::string> owned_args;
             owned_args.reserve(spec_.arguments.size() + 1U);
@@ -496,6 +495,7 @@ public:
             ::execve(spec_.executable.c_str(), argv.data(), envp.data());
             _exit(127);
         }
+        if (!process::detail::bind_child(pid)) (void)::kill(pid, SIGKILL);
         process_id_ = static_cast<std::uint64_t>(pid);
         stdin_fd_ = stdin_pipe[1];
         ::close(stdin_pipe[0]);
@@ -510,7 +510,7 @@ public:
                                      std::ref(stdout_truncated_),
                                      std::ref(stdout_closed_),
                                      std::ref(io_mutex_),
-                                     std::ref(line_cv_));
+                                     std::ref(line_cv_), std::cref(stop_readers_));
         stderr_thread_ = std::thread(read_posix_stream,
                                      stderr_pipe[0],
                                      spec_.max_stderr_bytes,
@@ -520,7 +520,7 @@ public:
                                      std::ref(stderr_truncated_),
                                      std::ref(stderr_closed_),
                                      std::ref(stderr_mutex_),
-                                     std::ref(stderr_cv_));
+                                     std::ref(stderr_cv_), std::cref(stop_readers_));
 #endif
         alive_ = true;
         auto init = transact("init", worker_id_ + ":init", worker_id_, worker_id_,
@@ -654,28 +654,29 @@ public:
         alive_ = false;
 #ifdef _WIN32
         if (process_handle_.valid()) {
-            TerminateProcess(process_handle_.get(), 1U);
-            WaitForSingleObject(process_handle_.get(), INFINITE);
+            (void)process_job_.terminate(process_handle_.get());
         }
-        if (stdout_read_.valid()) (void)CancelIoEx(stdout_read_.get(), nullptr);
-        if (stderr_read_.valid()) (void)CancelIoEx(stderr_read_.get(), nullptr);
+
         stdin_write_.reset();
-        stdout_read_.reset();
-        stderr_read_.reset();
-        job_handle_.reset();
+
 #else
         if (process_id_ != 0U) {
-            ::kill(static_cast<pid_t>(process_id_), SIGKILL);
+            (void)process::detail::terminate_tree(static_cast<pid_t>(process_id_));
             int status = 0;
-            ::waitpid(static_cast<pid_t>(process_id_), &status, 0);
+            (void)process::detail::reap_child(static_cast<pid_t>(process_id_), status);
         }
         if (stdin_fd_ >= 0) {
             ::close(stdin_fd_);
             stdin_fd_ = -1;
         }
 #endif
+        stop_readers_.store(true);
         if (stdout_thread_.joinable()) stdout_thread_.join();
         if (stderr_thread_.joinable()) stderr_thread_.join();
+#ifdef _WIN32
+        stdout_read_.reset();
+        stderr_read_.reset();
+#endif
         std::error_code ec;
         std::filesystem::remove_all(worker_dir_, ec);
     }
@@ -839,14 +840,24 @@ private:
         request["worker_id"] = worker_id_;
         request["node_id"] = std::move(node_id);
         request["payload"] = payload;
-        auto status = write_line(request.dump() + "\n");
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        auto status = write_line(request.dump() + "\n", deadline);
         if (!status.ok()) {
             result.status = std::move(status);
             kill();
             return result;
         }
         while (true) {
-            auto line = read_line(timeout);
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - std::chrono::steady_clock::now());
+            if (remaining <= std::chrono::milliseconds::zero()) {
+                result.status = process_error(ErrorCode::kTimeout,
+                    "process worker request timed out", "timeout",
+                    "Kill the worker and retry with a fresh process.");
+                kill();
+                return result;
+            }
+            auto line = read_line(remaining);
             if (line.is_error()) {
                 result.status = line.status();
                 kill();
@@ -925,7 +936,8 @@ private:
         }
     }
 
-    [[nodiscard]] Status write_line(const std::string& line) {
+    [[nodiscard]] Status write_line(const std::string& line,
+        std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max()) {
         if (line.size() > spec_.max_message_bytes) {
             return process_error(ErrorCode::kResourceExhausted,
                                  "process worker request exceeds max_message_bytes",
@@ -933,6 +945,7 @@ private:
                                  "Reduce payload size or use artifact references.");
         }
 #ifdef _WIN32
+        (void)deadline;
         DWORD written = 0;
         const BOOL ok = WriteFile(stdin_write_.get(),
                                   line.data(),
@@ -946,18 +959,11 @@ private:
                                  "Restart the worker and retry.");
         }
 #else
-        const char* data = line.data();
-        std::size_t remaining = line.size();
-        while (remaining > 0U) {
-            const ssize_t written = ::write(stdin_fd_, data, remaining);
-            if (written <= 0) {
-                return process_error(ErrorCode::kIoError,
-                                     "failed to write process worker stdin",
-                                     "stdin",
-                                     "Restart the worker and retry.");
-            }
-            data += written;
-            remaining -= static_cast<std::size_t>(written);
+        if (!process::detail::write_pipe(stdin_fd_, line,
+                std::min(deadline, std::chrono::steady_clock::now() + spec_.control_timeout))) {
+            return process_error(ErrorCode::kIoError,
+                "failed or timed out writing process worker stdin", "stdin",
+                "Restart the worker and retry.");
         }
 #endif
         return Status::Ok();
@@ -1018,6 +1024,7 @@ private:
     std::string worker_id_;
     std::filesystem::path worker_dir_;
     bool alive_ = false;
+    std::atomic<bool> stop_readers_{false};
     std::uint64_t process_id_ = 0;
     std::size_t request_count_ = 0;
     std::filesystem::file_time_type last_used_ = std::filesystem::file_time_type::clock::now();
@@ -1047,7 +1054,7 @@ private:
     UniqueHandle stderr_read_;
     UniqueHandle process_handle_;
     UniqueHandle thread_handle_;
-    UniqueHandle job_handle_;
+    process::detail::ProcessJob process_job_;
 #else
     int stdin_fd_ = -1;
 #endif

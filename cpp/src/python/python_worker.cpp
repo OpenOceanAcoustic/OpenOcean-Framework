@@ -1,4 +1,5 @@
 #include "openocean/python/python_worker.hpp"
+#include "openocean/process/detail/process_lifecycle.hpp"
 
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/cache/fingerprint.hpp"
@@ -885,10 +886,11 @@ private:
 void read_windows_pipe(HANDLE pipe,
                        std::size_t max_bytes,
                        std::string& output,
-                       bool& truncated) {
+                       bool& truncated, const std::atomic<bool>& stop) {
     truncated = false;
     std::array<char, 4096> buffer{};
-    while (true) {
+    auto drain_deadline = std::chrono::steady_clock::time_point::max();
+    while (process::detail::wait_readable_bounded(pipe, stop, drain_deadline)) {
         DWORD read = 0;
         const BOOL ok = ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr);
         if (!ok || read == 0U) break;
@@ -939,10 +941,11 @@ void read_windows_pipe(HANDLE pipe,
 void read_posix_fd(int fd,
                    std::size_t max_bytes,
                    std::string& output,
-                   bool& truncated) {
+                   bool& truncated, const std::atomic<bool>& stop) {
     truncated = false;
     std::array<char, 4096> buffer{};
-    while (true) {
+    auto drain_deadline = std::chrono::steady_clock::time_point::max();
+    while (process::detail::wait_readable_bounded(fd, stop, drain_deadline)) {
         const auto read = ::read(fd, buffer.data(), buffer.size());
         if (read <= 0) break;
         const auto available = max_bytes > output.size() ? max_bytes - output.size() : 0U;
@@ -953,34 +956,7 @@ void read_posix_fd(int fd,
     ::close(fd);
 }
 
-[[nodiscard]] bool write_posix_fd(int fd, std::string_view data) {
-    struct sigaction ignore_action {};
-    struct sigaction old_action {};
-    ignore_action.sa_handler = SIG_IGN;
-    sigemptyset(&ignore_action.sa_mask);
-    sigaction(SIGPIPE, &ignore_action, &old_action);
 
-    bool ok = true;
-    std::size_t written_total = 0;
-    while (written_total < data.size()) {
-        const auto written = ::write(fd,
-                                     data.data() + written_total,
-                                     data.size() - written_total);
-        if (written < 0) {
-            if (errno == EINTR) continue;
-            ok = false;
-            break;
-        }
-        if (written == 0) {
-            ok = false;
-            break;
-        }
-        written_total += static_cast<std::size_t>(written);
-    }
-
-    sigaction(SIGPIPE, &old_action, nullptr);
-    return ok;
-}
 #endif
 
 [[nodiscard]] std::string first_non_empty_line(std::string_view text) {
@@ -1876,7 +1852,7 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
                                         nullptr,
                                         nullptr,
                                         TRUE,
-                                        CREATE_NO_WINDOW,
+                                        CREATE_NO_WINDOW | CREATE_SUSPENDED,
                                         environment_block.empty() ? nullptr : environment_block.data(),
                                         working_directory_text.c_str(),
                                         &startup_info,
@@ -1894,19 +1870,29 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
 
     UniqueHandle process_handle(process_info.hProcess);
     UniqueHandle thread_handle(process_info.hThread);
+    process::detail::ProcessJob process_job;
+    if (!process_job.bind_and_resume(process_handle.get(), thread_handle.get())) {
+        result.status = python_error(ErrorCode::kIoError,
+            "failed to isolate Python worker process tree", "process_tree",
+            "Check Job Object permissions and nesting restrictions.");
+        return result;
+    }
 
+    std::atomic<bool> stop_readers{false};
     std::thread stdout_thread(read_windows_pipe,
                               stdout_read.get(),
                               spec.max_stdout_bytes,
                               std::ref(result.stdout_text),
-                              std::ref(result.stdout_truncated));
+                              std::ref(result.stdout_truncated), std::cref(stop_readers));
     std::thread stderr_thread(read_windows_pipe,
                               stderr_read.get(),
                               spec.max_stderr_bytes,
                               std::ref(result.stderr_text),
-                              std::ref(result.stderr_truncated));
-    (void)write_windows_pipe(stdin_write.get(), stdin_payload);
-    stdin_write.reset();
+                              std::ref(result.stderr_truncated), std::cref(stop_readers));
+    std::thread stdin_thread([&] {
+        (void)write_windows_pipe(stdin_write.get(), stdin_payload);
+        stdin_write.reset();
+    });
 
     const DWORD wait_millis = spec.timeout.count() >
             static_cast<long long>(std::numeric_limits<DWORD>::max())
@@ -1915,11 +1901,9 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
     const DWORD wait_result = WaitForSingleObject(process_handle.get(), wait_millis);
     if (wait_result == WAIT_TIMEOUT) {
         result.timed_out = true;
-        TerminateProcess(process_handle.get(), 1U);
-        WaitForSingleObject(process_handle.get(), INFINITE);
+        (void)process_job.terminate(process_handle.get());
     } else if (wait_result != WAIT_OBJECT_0) {
-        TerminateProcess(process_handle.get(), 1U);
-        WaitForSingleObject(process_handle.get(), INFINITE);
+        (void)process_job.terminate(process_handle.get());
         result.status = python_error(ErrorCode::kIoError,
                                      "failed while waiting for Python worker process",
                                      "process",
@@ -1930,6 +1914,14 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
     if (GetExitCodeProcess(process_handle.get(), &exit_code)) {
         result.exit_code = static_cast<int>(exit_code);
     }
+    if (!process_job.terminate(process_handle.get())) {
+        result.status = python_error(ErrorCode::kIoError,
+            "Python worker process tree cleanup failed", "process_tree",
+            "Inspect owned process tree and operating system diagnostics.");
+    }
+    if (stdin_thread.joinable()) stdin_thread.join();
+    stdin_write.reset();
+    stop_readers.store(true);
     if (stdout_thread.joinable()) stdout_thread.join();
     if (stderr_thread.joinable()) stderr_thread.join();
     stdout_read.reset();
@@ -1938,7 +1930,7 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
     int stdin_pipe[2] = {-1, -1};
     int stdout_pipe[2] = {-1, -1};
     int stderr_pipe[2] = {-1, -1};
-    if (::pipe(stdin_pipe) != 0 || ::pipe(stdout_pipe) != 0 || ::pipe(stderr_pipe) != 0) {
+    if (process::detail::create_pipe(stdin_pipe) != 0 || process::detail::create_pipe(stdout_pipe) != 0 || process::detail::create_pipe(stderr_pipe) != 0) {
         if (stdin_pipe[0] >= 0) ::close(stdin_pipe[0]);
         if (stdin_pipe[1] >= 0) ::close(stdin_pipe[1]);
         if (stdout_pipe[0] >= 0) ::close(stdout_pipe[0]);
@@ -1967,16 +1959,17 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
         return result;
     }
     if (pid == 0) {
-        ::dup2(stdin_pipe[0], STDIN_FILENO);
-        ::dup2(stdout_pipe[1], STDOUT_FILENO);
-        ::dup2(stderr_pipe[1], STDERR_FILENO);
+        if (!process::detail::isolate_child()) _exit(126);
+        if (::dup2(stdin_pipe[0], STDIN_FILENO) < 0 ||
+            ::dup2(stdout_pipe[1], STDOUT_FILENO) < 0 ||
+            ::dup2(stderr_pipe[1], STDERR_FILENO) < 0) _exit(126);
         ::close(stdin_pipe[0]);
         ::close(stdin_pipe[1]);
         ::close(stdout_pipe[0]);
         ::close(stdout_pipe[1]);
         ::close(stderr_pipe[0]);
         ::close(stderr_pipe[1]);
-        ::chdir(working_directory.c_str());
+        if (::chdir(working_directory.c_str()) != 0) _exit(126);
 
         std::vector<std::string> owned_args;
         owned_args.reserve(spec.arguments.size() + 2U);
@@ -1998,27 +1991,30 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
         _exit(127);
     }
 
+    if (!process::detail::bind_child(pid)) (void)::kill(pid, SIGKILL);
     ::close(stdin_pipe[0]);
     ::close(stdout_pipe[1]);
     ::close(stderr_pipe[1]);
+    std::atomic<bool> stop_readers{false};
     std::thread stdout_thread(read_posix_fd,
                               stdout_pipe[0],
                               spec.max_stdout_bytes,
                               std::ref(result.stdout_text),
-                              std::ref(result.stdout_truncated));
+                              std::ref(result.stdout_truncated), std::cref(stop_readers));
     std::thread stderr_thread(read_posix_fd,
                               stderr_pipe[0],
                               spec.max_stderr_bytes,
                               std::ref(result.stderr_text),
-                              std::ref(result.stderr_truncated));
-    (void)write_posix_fd(stdin_pipe[1], stdin_payload);
+                              std::ref(result.stderr_truncated), std::cref(stop_readers));
+    const auto deadline = std::chrono::steady_clock::now() + spec.timeout;
+    (void)process::detail::write_pipe(stdin_pipe[1], stdin_payload, deadline);
     ::close(stdin_pipe[1]);
 
     int child_status = 0;
-    const auto deadline = std::chrono::steady_clock::now() + spec.timeout;
     while (true) {
         const pid_t waited = ::waitpid(pid, &child_status, WNOHANG);
         if (waited == pid) break;
+        if (waited < 0 && errno == EINTR) continue;
         if (waited < 0) {
             result.status = python_error(ErrorCode::kIoError,
                                          "failed while waiting for Python worker process",
@@ -2028,12 +2024,17 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             result.timed_out = true;
-            ::kill(pid, SIGKILL);
-            ::waitpid(pid, &child_status, 0);
+            (void)process::detail::terminate_tree(pid);
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+    if (!process::detail::terminate_tree(pid) || !process::detail::reap_child(pid, child_status)) {
+        result.status = python_error(ErrorCode::kIoError,
+            "Python worker process tree cleanup failed", "process_tree",
+            "Inspect owned process tree and operating system diagnostics.");
+    }
+    stop_readers.store(true);
     if (WIFEXITED(child_status)) {
         result.exit_code = WEXITSTATUS(child_status);
     } else if (WIFSIGNALED(child_status)) {

@@ -1244,3 +1244,43 @@ TEST_CASE("PythonWorker smoke: compiles and runs connected Blueprint Python.Exte
     const auto parsed = nlohmann::json::parse(text(payload));
     REQUIRE(parsed.at("echo").at("echo").at("seed").get<int>() == 7);
 }
+
+TEST_CASE("Python worker cleanup owns descendants and inherited pipes", "[python][unit][process-tree]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    const auto script = temp.root / "descendant.py";
+    std::ofstream(script) << R"PY(import subprocess, sys, pathlib, time
+marker = sys.argv[1]
+subprocess.Popen([sys.executable, '-c', 'import pathlib,sys,time; time.sleep(1.5); pathlib.Path(sys.argv[1]).write_text("survived")', marker])
+pathlib.Path(marker + '.started').write_text('spawned')
+if sys.argv[2] == 'timeout': time.sleep(15)
+)PY";
+    spec.worker_script = script;
+    spec.timeout = std::chrono::milliseconds(500);
+    for (const auto* mode : {"timeout", "exit"}) {
+        const auto marker = temp.root / mode;
+        spec.arguments = {marker.string(), mode};
+        const auto started = std::chrono::steady_clock::now();
+        const auto result = python::PythonProcess{}.run(spec, request_with_input());
+        CHECK_FALSE(result.ok());
+        CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
+        REQUIRE(std::filesystem::exists(marker.string() + ".started"));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1700));
+        CHECK_FALSE(std::filesystem::exists(marker));
+    }
+}
+
+TEST_CASE("Python timeout includes a blocked stdin writer", "[python][unit][process-tree]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.worker_script = temp.root / "ignore_stdin.py";
+    std::ofstream(spec.worker_script) << "import time; time.sleep(15)\n";
+    spec.timeout = std::chrono::milliseconds(250);
+    auto request = request_with_input();
+    request.inputs.begin()->second.payload = bytes(nlohmann::json({{"large", std::string(128 * 1024, 'x')}}).dump());
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = python::PythonProcess{}.run(spec, request);
+    CHECK(result.timed_out);
+    CHECK(result.status.code() == ErrorCode::kTimeout);
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
+}

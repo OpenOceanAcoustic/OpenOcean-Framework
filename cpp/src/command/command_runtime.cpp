@@ -1,4 +1,5 @@
 #include "openocean/command/command_runtime.hpp"
+#include "openocean/process/detail/process_lifecycle.hpp"
 
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
@@ -1067,7 +1068,7 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
                                         nullptr,
                                         nullptr,
                                         TRUE,
-                                        CREATE_NO_WINDOW,
+                                        CREATE_NO_WINDOW | CREATE_SUSPENDED,
                                         nullptr,
                                         working_directory.c_str(),
                                         &startup_info,
@@ -1083,6 +1084,14 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
             "Check executable path and permissions."));
     }
 
+    process::detail::ProcessJob process_job;
+    if (!process_job.bind_and_resume(process_info.hProcess, process_info.hThread)) {
+        CloseHandle(process_info.hThread);
+        CloseHandle(process_info.hProcess);
+        return Result<ProcessResult>::Error(command_error(
+            ErrorCode::kIoError, "failed to isolate command process tree",
+            "process_tree", "Check Job Object permissions and nesting restrictions."));
+    }
     ProcessResult result;
     const DWORD wait_millis = request.timeout.count() >
             static_cast<long long>(std::numeric_limits<DWORD>::max())
@@ -1091,9 +1100,9 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     const DWORD wait_result = WaitForSingleObject(process_info.hProcess, wait_millis);
     if (wait_result == WAIT_TIMEOUT) {
         result.timed_out = true;
-        TerminateProcess(process_info.hProcess, 1U);
-        WaitForSingleObject(process_info.hProcess, INFINITE);
+        (void)process_job.terminate(process_info.hProcess);
     } else if (wait_result != WAIT_OBJECT_0) {
+        (void)process_job.terminate(process_info.hProcess);
         CloseHandle(process_info.hThread);
         CloseHandle(process_info.hProcess);
         return Result<ProcessResult>::Error(command_error(
@@ -1107,8 +1116,12 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     if (GetExitCodeProcess(process_info.hProcess, &exit_code)) {
         result.exit_code = static_cast<int>(exit_code);
     }
+    const bool cleaned = process_job.terminate(process_info.hProcess);
     CloseHandle(process_info.hThread);
     CloseHandle(process_info.hProcess);
+    if (!cleaned) return Result<ProcessResult>::Error(command_error(
+        ErrorCode::kIoError, "command process tree cleanup failed", "process_tree",
+        "Inspect owned process tree and operating system diagnostics."));
 #else
     const int stdout_fd = ::open(stdout_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
     const int stderr_fd = ::open(stderr_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
@@ -1137,13 +1150,14 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
             "Check executable path and permissions."));
     }
     if (pid == 0) {
-        ::dup2(stdin_fd, STDIN_FILENO);
-        ::dup2(stdout_fd, STDOUT_FILENO);
-        ::dup2(stderr_fd, STDERR_FILENO);
+        if (!process::detail::isolate_child()) _exit(126);
+        if (::dup2(stdin_fd, STDIN_FILENO) < 0 ||
+            ::dup2(stdout_fd, STDOUT_FILENO) < 0 ||
+            ::dup2(stderr_fd, STDERR_FILENO) < 0) _exit(126);
         ::close(stdout_fd);
         ::close(stderr_fd);
         ::close(stdin_fd);
-        ::chdir(request.working_directory.c_str());
+        if (::chdir(request.working_directory.c_str()) != 0) _exit(126);
 
         std::vector<std::string> owned_args;
         owned_args.reserve(request.arguments.size() + 1U);
@@ -1156,6 +1170,9 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
         ::execv(request.executable.c_str(), argv.data());
         _exit(127);
     }
+    if (!process::detail::bind_child(pid)) {
+        (void)::kill(pid, SIGKILL);
+    }
     ::close(stdout_fd);
     ::close(stderr_fd);
     ::close(stdin_fd);
@@ -1166,7 +1183,10 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     while (true) {
         const pid_t waited = ::waitpid(pid, &status, WNOHANG);
         if (waited == pid) break;
+        if (waited < 0 && errno == EINTR) continue;
         if (waited < 0) {
+            (void)process::detail::terminate_tree(pid);
+            (void)process::detail::reap_child(pid, status);
             return Result<ProcessResult>::Error(command_error(
                 ErrorCode::kIoError,
                 "failed while waiting for command process",
@@ -1175,12 +1195,17 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
         }
         if (std::chrono::steady_clock::now() >= deadline) {
             result.timed_out = true;
-            ::kill(pid, SIGKILL);
-            ::waitpid(pid, &status, 0);
+            (void)process::detail::terminate_tree(pid);
+            if (!process::detail::reap_child(pid, status)) return Result<ProcessResult>::Error(command_error(
+                ErrorCode::kIoError, "command process cleanup timed out", "process_tree",
+                "Inspect owned process tree and operating system diagnostics."));
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+    if (!process::detail::terminate_tree(pid)) return Result<ProcessResult>::Error(command_error(
+        ErrorCode::kIoError, "command descendant cleanup failed", "process_tree",
+        "Inspect owned process tree and operating system diagnostics."));
     if (WIFEXITED(status)) {
         result.exit_code = WEXITSTATUS(status);
     } else if (WIFSIGNALED(status)) {

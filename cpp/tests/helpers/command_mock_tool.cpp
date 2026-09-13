@@ -1,3 +1,4 @@
+#include "descendant_process.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -150,6 +151,12 @@ int main(int argc, char** argv) {
         return 2;
     }
     const std::string mode = argv[1];
+    if (mode == "--tree-descendant" && argc == 3) return write_delayed_descendant_marker(argv[2]);
+    if ((mode == "tree-timeout" || mode == "tree-exit") && argc == 3) {
+        if (!spawn_test_descendant(argv[0], argv[2])) return 71;
+        if (mode == "tree-timeout") std::this_thread::sleep_for(std::chrono::seconds(15));
+        return 0;
+    }
     if (mode == "success" && argc == 4) return success(argv[2], argv[3]);
     if (mode == "stderr-success" && argc == 4) return stderr_success(argv[2], argv[3]);
     if (mode == "fail") return fail();

@@ -13,6 +13,7 @@
 #include <fstream>
 #include <string>
 #include <system_error>
+#include <thread>
 
 using namespace openocean;
 using namespace openocean::artifact;
@@ -780,5 +781,26 @@ TEST_CASE("PBE02 process fault matrix returns to a healthy quiescent pool",
         run_v2_fault({{"mode", "shared_artifact"}, {"text", std::string(64, 'x')}},
                      ErrorCode::kResourceExhausted,
                      16);
+    }
+}
+
+TEST_CASE("Process pool destroys descendants on timeout and malformed protocol", "[unit][process][process-tree]") {
+    require_worker_available();
+    TempRoot root;
+    for (const auto* mode : {"tree_timeout", "tree_bad_json"}) {
+        ProcessPoolManager pool;
+        auto lease = pool.acquire(make_key(), make_spec(root.path));
+        REQUIRE(lease.ok());
+        const auto marker = root.path / mode;
+        auto request = run_request(mode, {{"mode", mode}, {"marker", marker.string()}});
+        request.timeout = 500ms;
+        const auto started = std::chrono::steady_clock::now();
+        const auto result = lease.value().run(request);
+        CHECK_FALSE(result.ok());
+        CHECK(result.worker_destroyed);
+        CHECK(std::chrono::steady_clock::now() - started < 3s);
+        REQUIRE(std::filesystem::exists(marker.string() + ".started"));
+        std::this_thread::sleep_for(1700ms);
+        CHECK_FALSE(std::filesystem::exists(marker));
     }
 }
