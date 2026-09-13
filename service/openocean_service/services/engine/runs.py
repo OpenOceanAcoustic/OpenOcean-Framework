@@ -3,6 +3,7 @@ from __future__ import annotations
 from openocean_service.adapters.app_host import AppHostError
 from openocean_service.state.memory_store import RunRecord
 
+from .transactions import run_transaction as _run_transaction
 from .transactions import session_transaction as _session_transaction
 
 
@@ -106,31 +107,22 @@ class RunsService:
                 "debug": {"state": "running", "run_id": run.run_id}}
 
 
+    @_run_transaction
     def request_pause(self, run_id: str, reason: str) -> RunRecord:
         run = self.store.get_run(run_id)
         self.host_documents._host_command({"command": "request_pause", "run_id": run_id, "reason": reason})
-        run.lifecycle = "pausing"
-        run.status = None
-        self.store.save_run(run)
-        session = self.store.get_session(run.session_id)
-        session.lifecycle = "pausing"
-        session.active_run_id = run_id
-        self.store.save_session(session)
         self.events.push(run_id, "service.run.pause_requested", reason)
-        return run
+        return self._sync_run_status(run)
 
 
+    @_run_transaction
     def request_cancel(self, run_id: str) -> RunRecord:
         run = self.store.get_run(run_id)
         self.host_documents._host_command({"command": "request_cancel", "run_id": run_id})
-        run.lifecycle = "cancelled"
-        self.store.save_run(run)
-        session = self.store.get_session(run.session_id)
-        session.lifecycle = "cancelled"
-        session.active_run_id = run_id
-        self.store.save_session(session)
         self.events.push(run_id, "service.run.cancel_requested", "cancel requested")
-        return run
+        # Acceptance is not a terminal acknowledgement. Only the host can publish
+        # cancelled after the execution and owned-resource cleanup have finished.
+        return self._sync_run_status(run)
 
 
     def submit_external_event(self, run_id: str, event: dict) -> dict:
@@ -155,6 +147,7 @@ class RunsService:
         return {"ok": True, "run_id": run_id, **result}
 
 
+    @_run_transaction
     def resume_run(self, run_id: str, new_run_id: str | None, workflow_name: str, write_report: bool) -> RunRecord:
         paused = self._sync_run_status(self.store.get_run(run_id))
         if paused.lifecycle != "paused":
@@ -190,12 +183,21 @@ class RunsService:
 
 
     def _sync_run_status(self, run: RunRecord) -> RunRecord:
+        with self.transactions.acquire(run.session_id):
+            # A caller may have captured its record before another observation
+            # committed a terminal state. Reload while holding the session lock.
+            return self._sync_run_status_locked(self.store.get_run(run.run_id))
+
+    def _sync_run_status_locked(self, run: RunRecord) -> RunRecord:
         if run.lifecycle in {"completed", "completed_with_recovery", "failed", "cancelled"}:
             return run
         try:
             data = self.host_documents._host_command({"command": "run_status", "run_id": run.run_id})
         except AppHostError as exc:
-            if (exc.status.get("code") == "FileNotFound"
+            missing_run = (exc.status.get("code") == "InvalidArgument"
+                           and exc.status.get("field_path") == "run_id"
+                           and exc.status.get("message") == f"run does not exist: {run.run_id}")
+            if (missing_run or exc.status.get("code") == "FileNotFound"
                     or str(exc.status.get("field_path", "")).startswith("app_host")):
                 run.lifecycle = "failed"
                 run.status = {**exc.status, "reconciliation_required": True}
@@ -232,7 +234,7 @@ class RunsService:
                 session.lifecycle = "idle" if run.lifecycle == "completed" else run.lifecycle
                 self.store.save_session(session)
                 return
-            if run.lifecycle == "paused":
+            if run.lifecycle == "paused" and session.active_run_id in {"", run.run_id}:
                 session.lifecycle = "paused"
                 session.active_run_id = run.run_id
                 self.store.save_session(session)

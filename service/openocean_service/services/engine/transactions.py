@@ -30,3 +30,12 @@ def session_transaction(method):
         with self.transactions.acquire(session_id):
             return method(self, session_id, *args, **kwargs)
     return serialized
+
+
+def run_transaction(method):
+    @wraps(method)
+    def serialized(self, run_id, *args, **kwargs):
+        run = self.store.get_run(run_id)
+        with self.transactions.acquire(run.session_id):
+            return method(self, run_id, *args, **kwargs)
+    return serialized

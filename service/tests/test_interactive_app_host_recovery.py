@@ -102,7 +102,12 @@ def test_native_interactive_host_rejects_malformed_fields_and_keeps_same_session
     assert responses[9]["ok"]
 
 
-def test_lost_host_run_is_failed_without_silent_replay(service_config) -> None:
+@pytest.mark.parametrize("lost_status", [
+    {"code": "FileNotFound", "message": "run not found", "field_path": "run_id"},
+    {"code": "InvalidArgument", "message": "run does not exist: lost-run", "field_path": "run_id"},
+    {"code": "IoError", "message": "host exited", "field_path": "app_host.stdout"},
+])
+def test_lost_host_run_is_failed_without_silent_replay(service_config, lost_status) -> None:
     from openocean_service.services.engine_service import EngineService
     from openocean_service.adapters.app_host import AppHostError
 
@@ -111,9 +116,7 @@ def test_lost_host_run_is_failed_without_silent_replay(service_config) -> None:
             self.commands = []
         def command(self, payload):
             self.commands.append(payload["command"])
-            raise AppHostError("run lost after restart", status={
-                "code": "FileNotFound", "message": "run not found", "field_path": "run_id",
-            })
+            raise AppHostError("run lost after restart", status=lost_status)
 
     host = LostHost()
     service = EngineService(service_config, adapter=host)
@@ -128,3 +131,51 @@ def test_lost_host_run_is_failed_without_silent_replay(service_config) -> None:
     assert observed.status["reconciliation_required"] is True
     assert host.commands == ["run_status"]
     assert service.store.get_session(session.session_id).active_run_id == ""
+
+
+def test_cancel_remains_active_until_host_acknowledges_terminal_state(service_config) -> None:
+    from openocean_service.services.engine_service import EngineService
+
+    class CancellingHost:
+        def __init__(self):
+            self.lifecycle = "running"
+            self.commands = []
+
+        def command(self, payload):
+            self.commands.append(payload["command"])
+            if payload["command"] == "request_cancel":
+                return {"ok": True}
+            assert payload["command"] == "run_status"
+            return {"result": {"lifecycle": self.lifecycle}, "run_ok": False}
+
+    host = CancellingHost()
+    service = EngineService(service_config, adapter=host)
+    session = service.store.create_session("cancel-ack")
+    run = service.store.create_run("cancel-ack-run", session.session_id)
+    session.active_run_id = run.run_id
+    service.store.save_session(session)
+    assert service.request_cancel(run.run_id).lifecycle == "running"
+    assert service.store.get_session(session.session_id).active_run_id == run.run_id
+    host.lifecycle = "cancelled"
+    assert service.get_run(run.run_id).lifecycle == "cancelled"
+    assert service.store.get_session(session.session_id).active_run_id == ""
+    assert host.commands == ["request_cancel", "run_status", "run_status"]
+    # A previously captured running record must not overwrite terminal history.
+    assert service._sync_run_status(run).lifecycle == "cancelled"
+    assert len(host.commands) == 3
+
+
+def test_old_paused_run_cannot_take_new_runs_session_binding(service_config) -> None:
+    from openocean_service.services.engine_service import EngineService
+
+    service = EngineService(service_config, adapter=object())
+    session = service.store.create_session("new-owner")
+    old = service.store.create_run("old-paused", session.session_id)
+    old.lifecycle = "paused"
+    session.lifecycle = "running"
+    session.active_run_id = "new-run"
+    service.store.save_session(session)
+    service._sync_session_after_run(old)
+    current = service.store.get_session(session.session_id)
+    assert current.active_run_id == "new-run"
+    assert current.lifecycle == "running"
