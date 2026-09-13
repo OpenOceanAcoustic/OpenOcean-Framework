@@ -50,6 +50,14 @@ public:
         const std::string& session_id, RunOptions& options,
         blueprint::BlueprintDocument& document);
     ~RunService();
+    struct Observation {
+        EngineRunStatus status;
+        EngineEvents events;
+    };
+    Result<Observation> read_observation(const std::string& run_id) const;
+    std::shared_ptr<const debug::DebugController> find_debug(const std::string& id) const;
+    EngineResourceStatus read_resources() const;
+
 private:
     const EngineConfig& config;
     std::mutex& mutex;
@@ -63,7 +71,7 @@ private:
     bool maintenance_active = false;
     mutable resource::ResourceLedger resource_ledger;
     friend class PluginService;
-    friend class ObservationService;
+
 };
 
 }  // namespace openocean::app::engine

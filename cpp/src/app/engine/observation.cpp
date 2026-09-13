@@ -37,116 +37,57 @@
 #include "execution.hpp"
 #include "observation.hpp"
 namespace openocean::app::engine {
-namespace fs = std::filesystem;
-using Json = nlohmann::ordered_json;
 Result<debug::DebugSessionStatus> ObservationService::debug_status(const std::string& id) const {
-    std::lock_guard<std::mutex> lock(execution.mutex);
-    for (const auto& [_, run] : execution.runs)
-        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
-            return Result<debug::DebugSessionStatus>::Ok(run->debug_controller->status());
-    return Result<debug::DebugSessionStatus>::Error(ErrorCode::kInvalidArgument,
-                                                    "debug session does not exist");
+    auto controller = execution.find_debug(id);
+    if (!controller) return Result<debug::DebugSessionStatus>::Error(ErrorCode::kInvalidArgument, "debug session does not exist");
+    return Result<debug::DebugSessionStatus>::Ok(controller->status());
 }
-
-Result<std::vector<debug::DebugCallFrame>> ObservationService::debug_call_stack(
-    const std::string& id) const {
-    std::lock_guard<std::mutex> lock(execution.mutex);
-    for (const auto& [_, run] : execution.runs)
-        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
-            return Result<std::vector<debug::DebugCallFrame>>::Ok(
-                run->debug_controller->call_stack());
-    return Result<std::vector<debug::DebugCallFrame>>::Error(ErrorCode::kInvalidArgument,
-                                                             "debug session does not exist");
+Result<std::vector<debug::DebugCallFrame>> ObservationService::debug_call_stack(const std::string& id) const {
+    auto controller = execution.find_debug(id);
+    if (!controller) return Result<std::vector<debug::DebugCallFrame>>::Error(ErrorCode::kInvalidArgument, "debug session does not exist");
+    return Result<std::vector<debug::DebugCallFrame>>::Ok(controller->call_stack());
 }
-
-Result<std::vector<debug::DebugWatchValue>> ObservationService::debug_watch_values(
-    const std::string& id) const {
-    std::lock_guard<std::mutex> lock(execution.mutex);
-    for (const auto& [_, run] : execution.runs)
-        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
-            return Result<std::vector<debug::DebugWatchValue>>::Ok(
-                run->debug_controller->watch_values());
-    return Result<std::vector<debug::DebugWatchValue>>::Error(ErrorCode::kInvalidArgument,
-                                                              "debug session does not exist");
+Result<std::vector<debug::DebugWatchValue>> ObservationService::debug_watch_values(const std::string& id) const {
+    auto controller = execution.find_debug(id);
+    if (!controller) return Result<std::vector<debug::DebugWatchValue>>::Error(ErrorCode::kInvalidArgument, "debug session does not exist");
+    return Result<std::vector<debug::DebugWatchValue>>::Ok(controller->watch_values());
 }
-
-Result<simulation::SimulationStatus> ObservationService::simulation_status(
-    const std::string& run_id) const {
-    std::lock_guard<std::mutex> lock(execution.mutex);
-    const auto it = execution.runs.find(run_id);
-    const auto* status = it == execution.runs.end() ? nullptr : &it->second->status.simulation;
-    if (status == nullptr || !status->has_value()) {
-        return Result<simulation::SimulationStatus>::Error(app_status(
-            ErrorCode::kInvalidArgument, "simulation status is not available for run: " + run_id,
-            "run_id", "Query a simulation run after its first status is available."));
-    }
-    return Result<simulation::SimulationStatus>::Ok(**status);
-}
-
 Result<EngineRunStatus> ObservationService::run_status(const std::string& run_id) const {
-    std::lock_guard<std::mutex> lock(execution.mutex);
-    const auto it = execution.runs.find(run_id);
-    if (it == execution.runs.end()) {
-        return Result<EngineRunStatus>::Error(
-            app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
-                       "Query only a run created by the engine."));
-    }
-    return Result<EngineRunStatus>::Ok(it->second->status);
+    auto snapshot = execution.read_observation(run_id);
+    if (!snapshot.ok()) return Result<EngineRunStatus>::Error(snapshot.status());
+    return Result<EngineRunStatus>::Ok(std::move(snapshot).value().status);
 }
-
-EngineResourceStatus ObservationService::resource_status() const {
-    std::unique_lock<std::mutex> lock(execution.mutex);
-    execution.sample_resources_locked("engine.status");
-    const auto summary = execution.resource_ledger.summary();
-    EngineResourceStatus status;
-    static_cast<resource::ResourceLedgerSummary&>(status) = summary;
-    status.quiescence_status =
-        summary.current.observation.quiescent()
-            ? Status::Ok()
-            : Status::Error(ErrorCode::kResourceExhausted, "Engine resources are not quiescent");
-    return status;
+Result<simulation::SimulationStatus> ObservationService::simulation_status(const std::string& run_id) const {
+    auto status = run_status(run_id);
+    if (!status.ok()) return Result<simulation::SimulationStatus>::Error(status.status());
+    if (!status.value().simulation) return Result<simulation::SimulationStatus>::Error(app_status(
+        ErrorCode::kInvalidArgument, "simulation status is not available for run: " + run_id,
+        "run_id", "Query a simulation run after its first status is available."));
+    return Result<simulation::SimulationStatus>::Ok(*status.value().simulation);
 }
-
-Result<EngineEvents> ObservationService::events_since(const std::string& run_id,
-                                                   std::uint64_t sequence) const {
-    std::lock_guard<std::mutex> lock(execution.mutex);
-    const auto it = execution.runs.find(run_id);
-    if (it == execution.runs.end()) {
-        return Result<EngineEvents>::Error(
-            app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
-                       "Read events only for a run created by the engine."));
-    }
-    EngineEvents out;
-    out.dropped_count = it->second->dropped_events;
-    out.next_sequence = it->second->next_sequence;
-    for (const auto& event : it->second->events) {
-        if (event.sequence > sequence) out.events.push_back(event);
-    }
-    return Result<EngineEvents>::Ok(std::move(out));
+EngineResourceStatus ObservationService::resource_status() const { return execution.read_resources(); }
+Result<EngineEvents> ObservationService::events_since(const std::string& run_id, std::uint64_t sequence) const {
+    auto snapshot = execution.read_observation(run_id);
+    if (!snapshot.ok()) return Result<EngineEvents>::Error(snapshot.status());
+    auto events = std::move(snapshot).value().events;
+    std::erase_if(events.events, [sequence](const auto& event) { return event.sequence <= sequence; });
+    return Result<EngineEvents>::Ok(std::move(events));
 }
-
 Result<trace::TraceSummary> ObservationService::trace_summary(const std::string& run_id) const {
     fs::path path;
     std::optional<trace::TraceSummary> recorded;
-    {
-        std::lock_guard<std::mutex> lock(execution.mutex);
-        const auto it = execution.runs.find(run_id);
-        if (it == execution.runs.end()) {
-            return Result<trace::TraceSummary>::Error(
-                app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
-                           "Query Trace only for a run created by the engine."));
-        }
-        const auto lifecycle = it->second->status.lifecycle;
-        if (lifecycle != SessionLifecycle::kCompleted && lifecycle != SessionLifecycle::kFailed &&
-            lifecycle != SessionLifecycle::kCancelled) {
-            return Result<trace::TraceSummary>::Error(app_status(
-                ErrorCode::kInvalidArgument, "Trace artifact is not finalized for run: " + run_id,
-                "run_id",
-                "Use events_since while the run is active, then query Trace at a terminal state."));
-        }
-        path = it->second->status.trace_path;
-        recorded = it->second->status.trace_summary;
+    auto snapshot = execution.read_observation(run_id);
+    if (!snapshot.ok()) return Result<trace::TraceSummary>::Error(snapshot.status());
+    const auto& state = snapshot.value().status;
+    if (state.lifecycle != SessionLifecycle::kCompleted && state.lifecycle != SessionLifecycle::kFailed &&
+        state.lifecycle != SessionLifecycle::kCancelled) {
+        return Result<trace::TraceSummary>::Error(app_status(
+            ErrorCode::kInvalidArgument, "Trace artifact is not finalized for run: " + run_id, "run_id",
+            "Use events_since until a terminal state is published."));
     }
+    path = state.trace_path;
+    recorded = state.trace_summary;
+
     if (path.empty() || !recorded.has_value()) {
         return Result<trace::TraceSummary>::Error(
             app_status(ErrorCode::kFileNotFound, "run did not produce a Trace artifact: " + run_id,
@@ -175,4 +116,5 @@ Status ObservationService::build_report(const fs::path& snapshot_path,
                                      const fs::path& report_path) const {
     return write_report_from_snapshot(snapshot_path, report_path);
 }
+
 }  // namespace openocean::app::engine

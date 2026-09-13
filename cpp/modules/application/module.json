@@ -32,6 +32,7 @@
     "cpp/src/app/engine/diagnostics.hpp",
     "cpp/src/app/engine/document.cpp",
     "cpp/src/app/engine/document.hpp",
+    "cpp/src/app/engine/editor.cpp",
     "cpp/src/app/engine/editor.hpp",
     "cpp/src/app/engine/editor_connections.cpp",
     "cpp/src/app/engine/editor_controls.cpp",
@@ -57,6 +58,9 @@
     "cpp/src/app/engine/projects.hpp",
     "cpp/src/app/engine/resources.cpp",
     "cpp/src/app/engine/resources.hpp",
+    "cpp/src/app/engine/run_observation.cpp",
+    "cpp/src/app/engine/run_pipeline.cpp",
+    "cpp/src/app/engine/run_pipeline.hpp",
     "cpp/src/app/engine/run_resources.cpp",
     "cpp/src/app/engine/run_resources.hpp",
     "cpp/src/app/engine/run_types.hpp",
@@ -66,8 +70,7 @@
     "cpp/src/app/engine/snapshot.cpp",
     "cpp/src/app/engine/snapshot.hpp",
     "cpp/src/app/engine/templates.cpp",
-    "cpp/src/app/engine/templates.hpp",
-    "cpp/src/app/engine/editor.cpp"
+    "cpp/src/app/engine/templates.hpp"
   ],
   "headers": [
     "cpp/include/openocean/api/runner.hpp",
