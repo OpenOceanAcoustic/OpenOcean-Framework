@@ -574,7 +574,9 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
     one_shot_policy.idle_ttl = std::chrono::milliseconds{1};
     one_shot_policy.max_requests_per_worker = 1;
     one_shot_policy.reset_after_run = false;
-    ProcessPoolManager one_shot_pool(one_shot_policy);
+    ProcessPoolManager one_shot_pool(one_shot_policy,
+        pool_manager ? pool_manager->worker_budget() : nullptr,
+        pool_manager ? pool_manager->budget_owner() : nullptr);
     auto one_shot_result = execute_with_pool(one_shot_pool);
     one_shot_result.pooled = false;
     one_shot_pool.shutdown();
@@ -583,7 +585,8 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
 
 Result<ProtocolWorkerSimulationSession> ProtocolWorkerSimulationSession::open(
     const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool,
-    std::string run_id, std::string node_id, std::string init_payload_json) {
+    std::string run_id, std::string node_id, std::string init_payload_json,
+    concurrency::CancellationToken cancellation) {
     if (spec.worker.protocol_version != kProcessWorkerProtocolV4 ||
         spec.pool_key.protocol_version != kProcessWorkerProtocolV4 ||
         run_id.empty() || node_id.empty() || contains_nul(run_id) || contains_nul(node_id)) {
@@ -591,9 +594,10 @@ Result<ProtocolWorkerSimulationSession> ProtocolWorkerSimulationSession::open(
             ErrorCode::kInvalidArgument,
             "stateful process session requires v4 protocol and valid run/node ids");
     }
-    auto lease = pool.acquire(spec.pool_key, spec.worker);
+    auto lease = pool.acquire(spec.pool_key, spec.worker, cancellation);
     if (!lease.ok()) return Result<ProtocolWorkerSimulationSession>::Error(lease.status());
     ProtocolWorkerSimulationSession session;
+    session.cancellation_ = std::move(cancellation);
     session.lease_ = std::move(lease.value());
     session.run_id_ = std::move(run_id);
     session.node_id_ = std::move(node_id);
@@ -608,6 +612,7 @@ Result<ProtocolWorkerSimulationSession> ProtocolWorkerSimulationSession::open(
 ProcessRunResult ProtocolWorkerSimulationSession::command(std::string command_name,
                                                           std::string payload_json) {
     ProcessRunRequest request;
+    request.cancellation = cancellation_;
     request.request_id = run_id_ + "." + node_id_ + "." +
                          std::to_string(++sequence_);
     request.run_id = run_id_;
@@ -652,13 +657,16 @@ public:
     ProcessStatefulExecutor(ProtocolWorkerRuntimeSpec spec,
                             ProcessPoolManager* pool,
                             std::string run_id,
-                            std::string instance_id)
+                            std::string instance_id,
+                            concurrency::CancellationToken cancellation)
         : spec_(std::move(spec)), pool_(pool), run_id_(std::move(run_id)),
-          instance_id_(std::move(instance_id)) {}
+          instance_id_(std::move(instance_id)), cancellation_(std::move(cancellation)) {}
 
     Result<simulation::ActivationResult> activate(
         const simulation::SimulationEvent& event,
-        runtime::RunContext&) override {
+        runtime::RunContext& context) override {
+        cancellation_ = context.cancellation_token();
+        if (session_) session_->set_cancellation_token(cancellation_);
         auto status = ensure_session();
         if (!status.ok()) return Result<simulation::ActivationResult>::Error(status);
         const std::string payload(event.payload.begin(), event.payload.end());
@@ -728,7 +736,7 @@ private:
         if (pool_ == nullptr) return Status::Error(ErrorCode::kInvalidArgument,
                                                    "stateful process pool is missing");
         auto opened = ProtocolWorkerSimulationSession::open(
-            spec_, *pool_, run_id_, instance_id_);
+            spec_, *pool_, run_id_, instance_id_, "{}", cancellation_);
         if (!opened.ok()) return opened.status();
         session_ = std::move(opened.value());
         return Status::Ok();
@@ -744,6 +752,7 @@ private:
     ProcessPoolManager* pool_ = nullptr;
     std::string run_id_;
     std::string instance_id_;
+    concurrency::CancellationToken cancellation_;
     mutable std::optional<ProtocolWorkerSimulationSession> session_;
     hashing::Digest state_digest_;
 };
@@ -754,7 +763,8 @@ Status install_protocol_worker_stateful_executor(
     simulation::StatefulExecutorFactoryRegistry& registry,
     const ProtocolWorkerRuntimeSpec& spec,
     ProcessPoolManager& pool_manager,
-    std::string run_id) {
+    std::string run_id,
+    concurrency::CancellationToken cancellation) {
     auto status = validate_protocol_worker_runtime_spec(spec);
     if (!status.ok()) return status;
     if (spec.worker.protocol_version != kProcessWorkerProtocolV4 || run_id.empty()) {
@@ -766,11 +776,11 @@ Status install_protocol_worker_stateful_executor(
     auto counter = std::make_shared<std::atomic<std::uint64_t>>(0);
     return registry.register_factory(
         spec.pool_key.manifest_node_id,
-        [spec, &pool_manager, run_id = std::move(run_id), counter]() mutable {
+        [spec, &pool_manager, run_id = std::move(run_id), counter, cancellation]() mutable {
             const auto serial = counter->fetch_add(1, std::memory_order_relaxed) + 1;
             return std::make_unique<ProcessStatefulExecutor>(
                 spec, &pool_manager, run_id,
-                spec.pool_key.manifest_node_id + "." + std::to_string(serial));
+                spec.pool_key.manifest_node_id + "." + std::to_string(serial), cancellation);
         });
 }
 

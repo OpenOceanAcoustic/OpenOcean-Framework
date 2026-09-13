@@ -861,3 +861,44 @@ TEST_CASE("Pool cancellation destroys the active worker tree and releases its bu
     std::this_thread::sleep_for(1700ms);
     CHECK_FALSE(std::filesystem::exists(marker));
 }
+
+TEST_CASE("Pool shutdown interrupts a shared budget waiter", "[unit][process][worker-budget][shutdown]") {
+    require_worker_available();
+    TempRoot root;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    auto held = budget->acquire(budget.get(), std::chrono::steady_clock::now() + 1s);
+    REQUIRE(held.ok());
+    ProcessPoolPolicy policy;
+    policy.lease_timeout = 10s;
+    ProcessPoolManager pool(policy, budget);
+    auto waiting = std::async(std::launch::async, [&] { return pool.acquire(make_key(), make_spec(root.path)); });
+    CHECK(waiting.wait_for(100ms) == std::future_status::timeout);
+    pool.shutdown();
+    REQUIRE(waiting.wait_for(1s) == std::future_status::ready);
+    CHECK(waiting.get().status().code() == ErrorCode::kCancelled);
+    CHECK(pool.stats().workers_started == 0);
+    CHECK(budget->stats().active_workers == 1); // another owner's reservation is retained
+}
+
+TEST_CASE("Pool shutdown cancels an active request without a caller token", "[unit][process][worker-budget][shutdown]") {
+    require_worker_available();
+    TempRoot root;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    ProcessPoolManager pool({}, budget);
+    auto lease = pool.acquire(make_key(), make_spec(root.path));
+    REQUIRE(lease.ok());
+    const auto marker = root.path / "shutdown-child";
+    auto request = run_request("shutdown", {{"mode", "tree_timeout"}, {"marker", marker.string()}});
+    request.timeout = 10s;
+    auto running = std::async(std::launch::async, [&] { return lease.value().run(request); });
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (!std::filesystem::exists(marker.string() + ".started") &&
+           std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(10ms);
+    REQUIRE(std::filesystem::exists(marker.string() + ".started"));
+    pool.shutdown();
+    REQUIRE(running.wait_for(1s) == std::future_status::ready);
+    CHECK(running.get().status.code() == ErrorCode::kCancelled);
+    CHECK(budget->stats().active_workers == 0);
+    std::this_thread::sleep_for(1700ms);
+    CHECK_FALSE(std::filesystem::exists(marker));
+}

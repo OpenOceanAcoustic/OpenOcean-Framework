@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <thread>
+#include <future>
 
 using namespace openocean;
 using namespace openocean::process;
@@ -832,4 +834,63 @@ TEST_CASE("Protocol worker executor validates input pin shape and bindings",
         return diagnostic.code == "OO-PROCESS-WORKER-001" &&
                diagnostic.field_path == "edges";
     }));
+}
+
+TEST_CASE("Simulation session carries cancellation into activation", "[process][protocol-worker][simulation][cancellation]") {
+    require_worker_available();
+    TempRoot temp;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    ProcessPoolManager pool(test_policy(), budget);
+    auto spec = make_v4_runtime_spec(temp.path);
+    spec.worker.run_timeout = 10s;
+    concurrency::CancellationTokenSource cancelled;
+    auto opened = ProtocolWorkerSimulationSession::open(spec, pool, "run", "node", "{}", cancelled.token());
+    REQUIRE(opened.ok());
+    std::jthread trigger([&] { std::this_thread::sleep_for(100ms); cancelled.cancel(); });
+    const auto start = std::chrono::steady_clock::now();
+    auto result = opened.value().activate(R"({"mode":"sleep","ms":5000})");
+    CHECK(result.status.code() == ErrorCode::kCancelled);
+    CHECK(result.worker_destroyed);
+    CHECK(std::chrono::steady_clock::now() - start < 1s);
+    CHECK(budget->stats().active_workers == 0);
+}
+
+TEST_CASE("Stateful factory propagates RunContext cancellation", "[process][protocol-worker][simulation][cancellation]") {
+    require_worker_available();
+    TempRoot temp;
+    ProcessPoolManager pool(test_policy());
+    auto spec = make_v4_runtime_spec(temp.path);
+    spec.worker.run_timeout = 10s;
+    simulation::StatefulExecutorFactoryRegistry registry;
+    REQUIRE(install_protocol_worker_stateful_executor(registry, spec, pool, "run").ok());
+    auto executor = registry.create(spec.pool_key.manifest_node_id);
+    REQUIRE(executor.ok());
+    runtime::RunContext context("run", "simulation");
+    simulation::SimulationEvent event;
+    const std::string payload = R"({"mode":"sleep","ms":5000})";
+    event.payload.assign(payload.begin(), payload.end());
+    std::jthread trigger([&] { std::this_thread::sleep_for(100ms); context.request_cancel(); });
+    auto activated = executor.value()->activate(event, context);
+    CHECK(activated.status().code() == ErrorCode::kCancelled);
+    CHECK(pool.worker_budget()->stats().active_workers == 0);
+}
+
+TEST_CASE("Protocol one-shot execution shares its caller's worker budget", "[process][protocol-worker][worker-budget]") {
+    require_worker_available();
+    TempRoot temp;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    ProcessPoolManager pool(test_policy(), budget);
+    auto held = budget->acquire(budget.get(), std::chrono::steady_clock::now() + 1s);
+    REQUIRE(held.ok());
+    auto spec = make_runtime_spec(temp.path);
+    spec.use_pool = false;
+    concurrency::CancellationTokenSource cancelled;
+    auto waiting = std::async(std::launch::async, [&] {
+        return ProtocolWorkerRuntime{}.run(spec, {'{', '}'}, "request", "run", "node", &pool, cancelled.token());
+    });
+    CHECK(waiting.wait_for(100ms) == std::future_status::timeout);
+    cancelled.cancel();
+    CHECK(waiting.get().status.code() == ErrorCode::kCancelled);
+    CHECK(budget->stats().active_workers == 1);
+    CHECK(budget->stats().peak_workers == 1);
 }

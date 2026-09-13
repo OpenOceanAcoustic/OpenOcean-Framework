@@ -65,7 +65,11 @@ public:
 
     [[nodiscard]] static Result<ProtocolWorkerSimulationSession> open(
         const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool,
-        std::string run_id, std::string node_id, std::string init_payload_json = "{}");
+        std::string run_id, std::string node_id, std::string init_payload_json = "{}",
+        concurrency::CancellationToken cancellation = {});
+    void set_cancellation_token(concurrency::CancellationToken cancellation) {
+        cancellation_ = std::move(cancellation);
+    }
     [[nodiscard]] ProcessRunResult activate(std::string payload_json);
     [[nodiscard]] ProcessRunResult checkpoint();
     [[nodiscard]] ProcessRunResult restore(std::string checkpoint_payload_json);
@@ -76,6 +80,7 @@ private:
     [[nodiscard]] ProcessRunResult command(std::string command, std::string payload_json);
 
     WorkerLease lease_;
+    concurrency::CancellationToken cancellation_;
     std::string run_id_;
     std::string node_id_;
     std::uint64_t sequence_ = 0;
@@ -114,6 +119,7 @@ protocol_worker_snapshot_attributes(const ProtocolWorkerRuntimeSpec& spec,
     simulation::StatefulExecutorFactoryRegistry& registry,
     const ProtocolWorkerRuntimeSpec& spec,
     ProcessPoolManager& pool_manager,
-    std::string run_id);
+    std::string run_id,
+    concurrency::CancellationToken cancellation = {});
 
 }  // namespace openocean::process

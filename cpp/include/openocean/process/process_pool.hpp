@@ -181,14 +181,16 @@ private:
     void detach_owner(const void* owner);
     [[nodiscard]] Result<std::shared_ptr<void>> reserve(
         const void* owner, std::chrono::steady_clock::time_point deadline,
-        const concurrency::CancellationToken& cancellation);
+        const concurrency::CancellationToken& cancellation,
+        const concurrency::CancellationToken& owner_shutdown = {});
     std::shared_ptr<void> state_;
 };
 
 class ProcessPoolManager {
 public:
     explicit ProcessPoolManager(ProcessPoolPolicy policy = {},
-                                std::shared_ptr<ProcessWorkerBudget> budget = nullptr);
+                                std::shared_ptr<ProcessWorkerBudget> budget = nullptr,
+                                const void* budget_owner = nullptr);
     ~ProcessPoolManager();
 
     ProcessPoolManager(const ProcessPoolManager&) = delete;
@@ -200,6 +202,8 @@ public:
                                               const ProcessWorkerSpec& spec,
                                               concurrency::CancellationToken cancellation = {});
     [[nodiscard]] ProcessPoolStats stats() const;
+    [[nodiscard]] const void* budget_owner() const noexcept;
+    [[nodiscard]] std::shared_ptr<ProcessWorkerBudget> worker_budget() const;
     void shutdown();
 
 private:
