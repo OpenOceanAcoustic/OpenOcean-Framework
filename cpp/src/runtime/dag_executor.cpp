@@ -64,7 +64,7 @@ static constexpr std::string_view kRuntimeSnapshotDataRefContentType =
     "application/vnd.openocean.data-ref+json";
 using IncomingEdgeMap = std::unordered_map<std::string, std::vector<const compiler::PlanEdge*>>;
 
-enum class AdapterMaterializationMode {
+enum class AdapterMaterializationMode : std::uint8_t {
     kSkipAdapters,
     kExecuteAdapters,
 };
@@ -124,7 +124,7 @@ std::optional<std::string> artifact_uri_from_data_ref_descriptor(
     }
     const auto encoding = encoding_it->get<std::string>();
     if (encoding.empty() || encoding == "json") return std::nullopt;
-    const auto path = path_it->get<std::string>();
+    auto path = path_it->get<std::string>();
     if (path.empty()) return std::nullopt;
     return path;
 }
@@ -160,7 +160,7 @@ void merge_artifact_node_attributes(provenance::NodeExecutionRecord& record,
                                     std::string_view prefix) {
     auto attributes = artifact::artifact_snapshot_attributes(descriptor, prefix);
     for (auto& [key, value] : attributes) {
-        if (!key.empty()) record.attributes[std::move(key)] = std::move(value);
+        if (!key.empty()) record.attributes[key] = std::move(value);
     }
 }
 
@@ -365,6 +365,7 @@ void append_language_definition_attributes(const compiler::LanguageProgram& lang
     // Definitions are recorded once; node execution records carry distinct frame
     // identities. Index keys avoid interpreting user-controlled asset/node IDs.
     std::vector<const compiler::CompiledCallable*> callables;
+    callables.reserve(language.callables.size());
     for (const auto& callable : language.callables) callables.push_back(&callable);
     std::sort(callables.begin(), callables.end(), [](const auto* lhs, const auto* rhs) {
         return std::tie(lhs->asset_id, lhs->asset_digest) < std::tie(rhs->asset_id, rhs->asset_digest);
@@ -576,7 +577,7 @@ public:
         if (const auto checkpoint = ctx_.resume_checkpoint(); checkpoint &&
             !checkpoint->nested_snapshot_records_json.empty()) {
             const auto& text = checkpoint->nested_snapshot_records_json;
-            if (text.size() > 16U * 1024U * 1024U) {
+            if (text.size() > std::size_t{16} * 1024U * 1024U) {
                 throw std::invalid_argument("nested snapshot provenance exceeds 16 MiB");
             }
             const auto records = nlohmann::json::parse(text);
@@ -712,7 +713,7 @@ public:
         if (plan_fingerprint.ok()) {
             snapshot.attributes["plan_digest"] = plan_fingerprint.value().to_hex();
         } else {
-            const auto status = plan_fingerprint.status();
+            auto status = plan_fingerprint.status();
             snapshot.attributes["plan_digest_error"] = status.message();
         }
         auto lock_attrs = versioning::make_version_locks(plan_).to_snapshot_attributes("version_lock");
@@ -1331,7 +1332,7 @@ Status materialize_direct_connection(const compiler::PlanEdge& edge, RunContext&
     return Status::Ok();
 }
 
-enum class JsonPathReadCode {
+enum class JsonPathReadCode : std::uint8_t {
     kOk,
     kInvalidPath,
     kMissing,
@@ -1843,7 +1844,7 @@ Status materialize_adapter_connection(const compiler::PlanEdge& edge,
                              "Register an executor for adapter " + edge.connection.adapter_id + ".");
     }
 
-    const auto status = (*executor)(edge, ctx);
+    auto status = (*executor)(edge, ctx);
     if (!status.ok()) return status;
 
     const auto downstream_schema = edge.connection.downstream_schema_id.empty()
@@ -2118,7 +2119,11 @@ ExecutionResult DAGExecutor::execute(
                         auto diag = diagnostics::Diagnostic::from_status(
                             status, ctx.run_id(), std::to_string(id));
                         ctx.diagnostic_sink().emit(std::move(diag));
-                    } catch (...) {}
+                    } catch (...) {
+                        // The TaskFailed event above retains the original error;
+                        // stop further work if its detailed diagnostic cannot be recorded.
+                        ctx.request_cancel();
+                    }
                 }
 
                 scheduler.mark_completed(id, ok);
@@ -2429,9 +2434,9 @@ ExecutionResult DAGExecutor::execute(
         boundary.asset_id = plan.language.root_asset_id;
         boundary.node_id = node.node_id;
         boundary.cache_hit = cache_hit;
-        const auto captured = debug::capture_node_watches(node, kind, ctx, *controller);
+        auto captured = debug::capture_node_watches(node, kind, ctx, *controller);
         if (!captured.ok()) return captured;
-        const auto status = controller->on_boundary(boundary);
+        auto status = controller->on_boundary(boundary);
         const auto debug_status = controller->status();
         trace::TraceEvent event;
         event.channel = trace::TraceChannel::kDebug;
@@ -2489,7 +2494,7 @@ ExecutionResult DAGExecutor::execute(
                 runtime_cache_key = std::move(built_key).value();
                 ctx.set_cache_key(node->node_id, *runtime_cache_key);
             } else {
-                const auto status = built_key.status();
+                auto status = built_key.status();
                 emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-KEY-001",
                                      status.message(),
                                      node->node_id,
@@ -2542,7 +2547,7 @@ ExecutionResult DAGExecutor::execute(
                 scheduler.mark_completed(id, false);
                 return;
             }
-            const auto status = cached.status();
+            auto status = cached.status();
             failed.fetch_add(1, std::memory_order_relaxed);
             emit(ExecutionEvent::Type::kTaskFailed, id, status.message());
             emit_runtime_warning(ctx, "OO-RUNTIME-RESUME-004",
@@ -2572,7 +2577,7 @@ ExecutionResult DAGExecutor::execute(
                                      restored.field_path(),
                                      "Runtime will recompute the node and overwrite the invalid cache entry if execution succeeds.");
             } else {
-                const auto status = cached.status();
+                auto status = cached.status();
                 if (status.code() != ErrorCode::kFileNotFound) {
                     emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-READ-001",
                                          status.message(),
@@ -2740,7 +2745,7 @@ ExecutionResult DAGExecutor::execute(
                                                      "Execution result remains valid, but this node will not be reusable from cache until the write succeeds.");
                             }
                         } else {
-                            const auto status = entry.status();
+                            auto status = entry.status();
                             emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-PACK-001",
                                                  status.message(),
                                                  node->node_id,

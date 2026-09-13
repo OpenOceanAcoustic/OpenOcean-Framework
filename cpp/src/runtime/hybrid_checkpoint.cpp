@@ -19,8 +19,8 @@ namespace {
 
 using OrderedJson = nlohmann::ordered_json;
 
-constexpr std::size_t kMaxCheckpointBytes = 128U * 1024U * 1024U;
-constexpr std::size_t kMaxScopedDataBytes = 64U * 1024U * 1024U;
+constexpr std::size_t kMaxCheckpointBytes = std::size_t{128} * 1024U * 1024U;
+constexpr std::size_t kMaxScopedDataBytes = std::size_t{64} * 1024U * 1024U;
 constexpr std::size_t kMaxScopedDataEntries = 4096;
 constexpr std::size_t kMaxLoopFrames = 4096;
 constexpr std::size_t kMaxStorageKeyBytes = 4096;

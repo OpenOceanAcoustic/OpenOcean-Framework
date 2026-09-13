@@ -26,7 +26,7 @@ namespace {
 
 constexpr std::string_view kHybridNodeCacheContentType =
     "application/vnd.openocean.hybrid-node-cache.v1+json";
-constexpr std::size_t kMaxHybridNodeCacheBytes = 64U * 1024U * 1024U;
+constexpr std::size_t kMaxHybridNodeCacheBytes = std::size_t{64} * 1024U * 1024U;
 
 bool cache_eligible(const compiler::PlanNode& node) noexcept {
     return node.activation_mode == blueprint::NodeActivationMode::kPureData &&
@@ -301,7 +301,7 @@ Status report_debug_boundary(const compiler::ExecutionPlan& plan,
                              RunContext& run_context) {
     auto controller = run_context.debug_controller();
     if (!controller) return Status::Ok();
-    const auto captured = debug::capture_node_watches(node, kind, values, *controller);
+    auto captured = debug::capture_node_watches(node, kind, values, *controller);
     if (!captured.ok()) return captured;
 
     debug::DebugBoundary boundary;
@@ -368,7 +368,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
     });
 
     copy_activation_inputs(plan, node, run_context, context, child);
-    const auto materialized = materialize_plan_node_inputs(
+    auto materialized = materialize_plan_node_inputs(
         plan, node, child, adapter_executors_);
     if (!materialized.ok()) {
         merge_child_facts(run_context, child);
@@ -385,7 +385,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
                                built.status());
         }
     }
-    const auto before_debug = report_debug_boundary(
+    auto before_debug = report_debug_boundary(
         plan, node, context, debug::DebugBoundaryKind::kBeforeNode, child, run_context);
     if (!before_debug.ok()) {
         merge_child_facts(run_context, child);
@@ -409,7 +409,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
                         node.node_id, "runtime.cache.hit", "true");
                     child.set_node_provenance_attribute(
                         node.node_id, "runtime.cache.key", cache_key->to_string());
-                    const auto after_debug = report_debug_boundary(
+                    auto after_debug = report_debug_boundary(
                         plan, node, context, debug::DebugBoundaryKind::kAfterNode,
                         child, run_context);
                     if (!after_debug.ok()) {
@@ -418,7 +418,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
                         return after_debug;
                     }
                     merge_child_facts(run_context, child);
-                    const auto committed = transaction.commit();
+                    auto committed = transaction.commit();
                     if (!committed.ok()) return committed;
                     run_context.mark_cached_node(node.node_id);
                     run_context.merge_node_provenance_attributes(node.node_id, {
@@ -498,7 +498,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
                 child.get_data(node.node_id, output.pin_id,
                                output.schema_id, output.type_id));
         }
-        const auto after_debug = report_debug_boundary(
+        auto after_debug = report_debug_boundary(
             plan, node, context, debug::DebugBoundaryKind::kAfterNode, child, run_context);
         if (!after_debug.ok()) {
             transaction.rollback();
@@ -506,7 +506,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
             return after_debug;
         }
         merge_child_facts(run_context, child);
-        const auto committed = transaction.commit();
+        auto committed = transaction.commit();
         if (!committed.ok()) return committed;
 
         if (cache_key.has_value() && run_context.cache_store() != nullptr) {
@@ -567,7 +567,7 @@ Status NodeActivationEngine::materialize_inputs(const compiler::ExecutionPlan& p
     });
 
     copy_activation_inputs(plan, node, run_context, context, child);
-    const auto materialized = materialize_plan_node_inputs(
+    auto materialized = materialize_plan_node_inputs(
         plan, node, child, adapter_executors_);
     if (!materialized.ok()) {
         merge_child_facts(run_context, child);

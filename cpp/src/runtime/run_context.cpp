@@ -16,7 +16,7 @@ namespace runtime {
 namespace {
 
 constexpr std::size_t kMaxCheckpointDataEntries = 4096;
-constexpr std::size_t kMaxCheckpointDataBytes = 64U * 1024U * 1024U;
+constexpr std::size_t kMaxCheckpointDataBytes = std::size_t{64} * 1024U * 1024U;
 constexpr std::size_t kMaxCheckpointStorageKeyBytes = 4096;
 
 std::string data_key(const ContextAddress& context,
@@ -180,6 +180,8 @@ void RunContext::emit_event(const ExecutionEvent& event) const noexcept {
     try {
         event_sink_(event);
     } catch (...) {
+        last_trace_status_ = Status::Error(ErrorCode::kRuntimeError,
+            "Execution event sink failed", "runtime.events");
     }
 }
 
@@ -573,7 +575,7 @@ void RunContext::merge_node_provenance_attributes(
     std::lock_guard<std::mutex> lock(provenance_mutex_);
     auto& target = node_provenance_attributes_[std::move(node_id)];
     for (auto& [key, value] : attributes) {
-        if (!key.empty()) target[std::move(key)] = std::move(value);
+        if (!key.empty()) target[key] = std::move(value);
     }
 }
 

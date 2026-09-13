@@ -466,7 +466,7 @@ Status LanguageStateStore::commit(
     std::size_t bytes = 0;
     for (const auto& [address, value] : candidate) {
         if (address.empty() || address.find('\0') != std::string::npos ||
-            value.size() > 1024U * 1024U || bytes > run_budget - std::min(run_budget, value.size())) {
+            value.size() > std::size_t{1024} * 1024U || bytes > run_budget - std::min(run_budget, value.size())) {
             return language_error(ErrorCode::kResourceExhausted,
                                   "language state exceeds identity or byte budget");
         }
@@ -697,7 +697,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
         for (auto& key : frame.absent_state) {
             if (!key.starts_with(old_prefix)) return Result<LanguageInvocationResult>::Error(language_error(
                 ErrorCode::kSchemaViolation, "checkpoint rollback journal contains state owned by a different run"));
-            key = new_prefix + key.substr(old_prefix.size());
+            key.replace(0, old_prefix.size(), new_prefix);
         }
     }
     const auto counter_status = remap(checkpoint.invocation_counters);
@@ -847,33 +847,33 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         local.topological_order = callable->topological_order;
         local.control_flow = callable->control_flow;
         const auto owned_node_begin = transaction_nodes_.size();
+        const auto frame_prefix = frame_id + "::";
         for (auto& node : local.nodes) {
-            node.node_id = frame_id + "::" + node.node_id;
+            node.node_id.insert(0, frame_prefix);
             transaction_nodes_.push_back(node.node_id);
         }
         for (auto& edge : local.edges) {
-            edge.from_node_id = frame_id + "::" + edge.from_node_id;
-            edge.to_node_id = frame_id + "::" + edge.to_node_id;
+            edge.from_node_id.insert(0, frame_prefix);
+            edge.to_node_id.insert(0, frame_prefix);
         }
-        for (auto& id : local.topological_order) id = frame_id + "::" + id;
+        for (auto& id : local.topological_order) id.insert(0, frame_prefix);
         if (!local.control_flow.entry_node_id.empty()) {
-            local.control_flow.entry_node_id = frame_id + "::" +
-                                               local.control_flow.entry_node_id;
+            local.control_flow.entry_node_id.insert(0, frame_prefix);
         }
         for (auto& successor : local.control_flow.successors) {
-            successor.source_node_id = frame_id + "::" + successor.source_node_id;
-            successor.target_node_id = frame_id + "::" + successor.target_node_id;
+            successor.source_node_id.insert(0, frame_prefix);
+            successor.target_node_id.insert(0, frame_prefix);
         }
         for (auto& route : local.control_flow.outcome_routes) {
-            route.source_node_id = frame_id + "::" + route.source_node_id;
-            if (!route.target_node_id.empty()) route.target_node_id = frame_id + "::" + route.target_node_id;
+            route.source_node_id.insert(0, frame_prefix);
+            if (!route.target_node_id.empty()) route.target_node_id.insert(0, frame_prefix);
         }
         for (auto& loop : local.control_flow.loops) {
-            loop.node_id = frame_id + "::" + loop.node_id;
+            loop.node_id.insert(0, frame_prefix);
         }
 
         for (const auto& [node_id, payload] : callable->node_payloads) {
-            const auto local_node_id = frame_id + "::" + node_id;
+            const auto local_node_id = frame_prefix + node_id;
             const auto node = std::find_if(
                 local.nodes.begin(), local.nodes.end(), [&](const auto& item) {
                     return item.node_id == local_node_id;
@@ -1359,8 +1359,11 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     child_inputs[pin.pin_id] = context.get_data(
                         node.node_id, pin.pin_id, pin.schema_id, pin.type_id);
                 }
+                auto child_path = call_site_path;
+                child_path += '/';
+                child_path += original_node_id;
                 auto child = make_frame(node.language.target_asset_id,
-                    call_site_path + "/" + original_node_id, std::move(child_inputs));
+                    std::move(child_path), std::move(child_inputs));
                 if (!child.ok()) return fail_frame(child.status());
                 frame.waiting_call = &node;
                 task_events.deferred = true;

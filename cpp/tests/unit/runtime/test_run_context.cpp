@@ -5,6 +5,7 @@
 #include "openocean/diagnostics/diagnostic.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <vector>
+#include <stdexcept>
 
 using namespace openocean::runtime;
 namespace diagnostics = openocean::diagnostics;
@@ -13,6 +14,18 @@ TEST_CASE("RunContext: 构造", "[runtime]") {
     RunContext ctx("run-001", "test-workflow");
     REQUIRE(ctx.run_id() == "run-001");
     REQUIRE(ctx.workflow_name() == "test-workflow");
+}
+
+TEST_CASE("RunContext contains throwing event consumers and preserves the delivery failure",
+          "[runtime][defensive]") {
+    RunContext context("events-run", "events");
+    context.set_event_sink([](const ExecutionEvent&) { throw std::runtime_error("consumer failed"); });
+    REQUIRE_NOTHROW(context.emit_event(ExecutionEvent{}));
+    REQUIRE(context.last_trace_status().is_error());
+    REQUIRE(context.last_trace_status().location() == "runtime.events");
+    context.set_event_sink([](const ExecutionEvent&) {});
+    context.emit_event(ExecutionEvent{});
+    REQUIRE(context.finalize_trace().is_error());
 }
 
 TEST_CASE("RunContext: task_pool 可用", "[runtime]") {

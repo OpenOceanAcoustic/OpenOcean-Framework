@@ -64,7 +64,7 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
 [[nodiscard]] Status seed_blueprint_node_payloads(
     const RunnerRequest& request,
     const compiler::ExecutionPlan& plan,
-    runtime::RunContext& context) noexcept {
+    runtime::RunContext& context) {
     if (!request.blueprint_document.has_value()) return Status::Ok();
     for (const auto& node : plan.nodes) {
         const auto payload = request.blueprint_document->node_payloads.find(node.node_id);
@@ -100,7 +100,7 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
 [[nodiscard]] Status seed_hybrid_control_payloads(
     const RunnerRequest& request,
     const compiler::ExecutionPlan& plan,
-    runtime::RunContext& context) noexcept {
+    runtime::RunContext& context) {
     if (!request.blueprint_document.has_value()) return Status::Ok();
 
     for (const auto& node : plan.nodes) {
@@ -142,7 +142,15 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
                 "runner.hybrid_control_payload", node.node_id, pin_id, {},
                 "Recompile the Blueprint with a valid Framework flow-node contract.");
         }
-        const auto text = value->dump();
+        std::string text;
+        try {
+            text = value->dump();
+        } catch (const nlohmann::json::exception&) {
+            return Status::Error(ErrorCode::kJsonSyntax,
+                "Framework control value cannot be serialized as canonical JSON",
+                "runner.hybrid_control_payload", node.node_id, pin_id, {},
+                "Use a valid UTF-8 JSON value for this control input.");
+        }
         context.put_data(runtime::ContextAddress::root(), node.node_id, pin->pin_id,
                          pin->schema_id, pin->type_id,
                          runtime::RunContext::DataPayload(text.begin(), text.end()));
@@ -269,7 +277,7 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
     const auto language = snapshot.attributes.find("checkpoint.language.json");
     if (language != snapshot.attributes.end()) {
         try {
-            if (language->second.size() > 64U * 1024U * 1024U) {
+            if (language->second.size() > std::size_t{64} * 1024U * 1024U) {
                 throw std::runtime_error("nested checkpoint exceeds the 64 MiB transport budget");
             }
             const auto saved = nlohmann::json::parse(language->second);
@@ -379,7 +387,7 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
                 nested_record_ids.insert(node.node_id).second) {
                 const nlohmann::json encoded = node;
                 nested_record_bytes += encoded.dump().size() + 1U;
-                if (nested_records.size() >= 65536U || nested_record_bytes > 16U * 1024U * 1024U) {
+                if (nested_records.size() >= 65536U || nested_record_bytes > std::size_t{16} * 1024U * 1024U) {
                     diagnostics.push_back(runner_error("OO-RUNNER-RESUME-PROVENANCE-001",
                         "Nested snapshot provenance exceeds 65536 records or 16 MiB",
                         "resume_snapshot_path.nodes",
@@ -553,12 +561,21 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
 
     result = compile(request);
     if (!result.ok()) return result;
+    if (!result.plan.has_value()) {
+        result.stage = RunnerStage::kCompile;
+        result.status = RunnerStatus::kCompileFailed;
+        result.diagnostics.push_back(runner_error("OO-RUNNER-PLAN-001",
+            "Compiler did not provide an execution plan", "plan",
+            "Resolve compiler diagnostics before starting execution."));
+        return result;
+    }
+    const auto& plan = result.plan.value();
 
     result.stage = RunnerStage::kRuntime;
     result.status = RunnerStatus::kRuntimeFailed;
 
     runtime::ResumeCheckpoint resume_checkpoint;
-    auto resume_diagnostics = build_resume_checkpoint(request, *result.plan, resume_checkpoint);
+    auto resume_diagnostics = build_resume_checkpoint(request, plan, resume_checkpoint);
     if (!resume_diagnostics.empty()) {
         result.stage = RunnerStage::kRequestValidation;
         result.status = RunnerStatus::kInvalidRequest;
@@ -578,11 +595,11 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     runtime::NodeExecutorRegistry empty_language_executors;
     runtime::LanguageStateStore language_state;
     std::unique_ptr<runtime::BlueprintLanguageRuntime> language_runtime;
-    if (!result.plan->language.empty()) {
+    if (!plan.language.empty()) {
         const auto& language_executors = request.node_executors != nullptr
             ? *request.node_executors : empty_language_executors;
         language_runtime = std::make_unique<runtime::BlueprintLanguageRuntime>(
-            result.plan->language, language_executors, request.adapter_executors,
+            plan.language, language_executors, request.adapter_executors,
             language_state);
         executor.set_blueprint_language_runtime(language_runtime.get());
     }
@@ -606,7 +623,7 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
     }
 
     const auto seeded_payloads = seed_blueprint_node_payloads(
-        request, *result.plan, context);
+        request, plan, context);
     if (!seeded_payloads.ok()) {
         result.diagnostics.push_back(runner_error(
             "OO-RUNNER-PAYLOAD-001", seeded_payloads.message(),
@@ -617,7 +634,7 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
         return result;
     }
 
-    if (result.plan->simulation.enabled) {
+    if (plan.simulation.enabled) {
         simulation::SimulationRuntime simulation_runtime;
         simulation_runtime.set_node_executor_registry(request.node_executors);
         simulation_runtime.set_adapter_executor_registry(request.adapter_executors);
@@ -626,7 +643,7 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
         simulation_runtime.set_language_state_store(
             language_runtime ? &language_state : nullptr);
         auto simulation_result = simulation_runtime.execute(
-            *result.plan, context,
+            plan, context,
             request.simulation_options.value_or(simulation::SimulationRunOptions{}));
         result.execution = simulation_result.execution;
         result.simulation_status = std::move(simulation_result.simulation);
@@ -635,9 +652,9 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
                 "OO-RUNNER-SIMULATION-001", simulation_result.status.message(),
                 "simulation", "Fix the simulation event, clock, checkpoint, or executor contract."));
         }
-    } else if (result.plan->execution_model ==
+    } else if (plan.execution_model ==
                blueprint::GraphExecutionModel::kHybridToken) {
-        const auto seeded = seed_hybrid_control_payloads(request, *result.plan, context);
+        const auto seeded = seed_hybrid_control_payloads(request, plan, context);
         if (!seeded.ok()) {
             result.diagnostics.push_back(runner_error(
                 "OO-RUNNER-HYBRID-PAYLOAD-001", seeded.message(),
@@ -649,9 +666,9 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
         }
         runtime::HybridTokenExecutor hybrid_executor(
             request.node_executors, request.adapter_executors, language_runtime.get());
-        result.execution = hybrid_executor.execute(*result.plan, context);
+        result.execution = hybrid_executor.execute(plan, context);
     } else {
-        result.execution = executor.execute(*result.plan, context);
+        result.execution = executor.execute(plan, context);
     }
     append_diagnostics(result.diagnostics, context.diagnostic_sink().collect_all());
     result.snapshot_status = context.last_run_snapshot_status();
@@ -680,7 +697,7 @@ RunnerResult Runner::run(const RunnerRequest& request) const {
         return result;
     }
     auto snapshot_diagnostics = validate_snapshot_consistency(request,
-                                                              *result.plan,
+                                                              plan,
                                                               result.execution);
     if (!snapshot_diagnostics.empty()) {
         result.stage = RunnerStage::kSnapshot;

@@ -1066,7 +1066,9 @@ TEST_CASE("Runner API: event sink exceptions do not escape product facade",
 
     auto result = runner.run(request);
 
-    REQUIRE(result.ok());
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status == RunnerStatus::kTraceFailed);
+    REQUIRE(result.trace_status.location() == "runtime.events");
     REQUIRE(result.execution.all_succeeded);
 }
 
@@ -1197,4 +1199,41 @@ TEST_CASE("Runner persists a paused nested DAG continuation without replaying si
         REQUIRE(first_effects == 1);
         REQUIRE(second_effects == 1);
     }
+}
+
+TEST_CASE("Runner does not report success when an execution event consumer throws",
+          "[unit][runner][defensive]") {
+    TempRoot temp;
+    auto registry = arithmetic_registry();
+    auto request = arithmetic_request(&registry, {}, temp.path / "events.json");
+    request.event_sink = [](const runtime::ExecutionEvent&) {
+        throw std::runtime_error("event observer failure");
+    };
+    Runner runner;
+    const auto result = runner.run(request);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(result.status == RunnerStatus::kTraceFailed);
+    REQUIRE(result.trace_status.location() == "runtime.events");
+    REQUIRE(has_code(result.diagnostics, "OO-RUNNER-TRACE-001"));
+}
+
+TEST_CASE("Runner rejects malformed fixed JSON strings before starting an executor",
+          "[unit][runner][defensive]") {
+    runtime::NodeExecutorRegistry registry;
+    int activations = 0;
+    REQUIRE(registry.register_executor("LiteralPair", [&](const auto&, auto&) { ++activations; }));
+    auto request = arithmetic_request(&registry);
+    Runner runner;
+    const auto compiled = runner.compile(request);
+    REQUIRE(compiled.ok());
+    request.precompiled_plan = compiled.plan;
+    auto document = blueprint::BlueprintDocument::from_graph(request.graph);
+    REQUIRE(document.ok());
+    document.value().node_payloads["literal_pair"] = {{"value", std::string(1, static_cast<char>(0xff))}};
+    request.graph = {};
+    request.blueprint_document = std::move(document).value();
+    const auto result = runner.run(request);
+    REQUIRE_FALSE(result.ok());
+    REQUIRE(has_code(result.diagnostics, "OO-RUNNER-PAYLOAD-001"));
+    REQUIRE(activations == 0);
 }

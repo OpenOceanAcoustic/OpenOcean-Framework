@@ -475,7 +475,7 @@ public:
             auto token = queue_.top();
             queue_.pop();
             ++processed_tokens_;
-            activate(std::move(token));
+            activate(token);
         }
         if (call_request_) return result_;
         if (!fatal_error_ && !cancelled_run_ && !paused_run_ && !loop_states_.empty()) {
@@ -509,7 +509,7 @@ public:
 private:
     void yield_language_call(const compiler::PlanNode& node, const ExecutionToken& token, bool materialize = true) {
         if (materialize) {
-            const auto status = activation_engine_.materialize_inputs(plan_, node, context_, token.context, token.activation_id);
+            auto status = activation_engine_.materialize_inputs(plan_, node, context_, token.context, token.activation_id);
             if (!status.ok()) { fail(&node, status); return; }
         }
         HybridCallRequest request;
@@ -526,7 +526,7 @@ private:
         if (fatal_error_) { call_request_.reset(); pending_call_.reset(); }
     }
 
-    void activate(ExecutionToken token) {
+    void activate(const ExecutionToken& token) {
         current_token_ = token;
         activation_loop_snapshot_ = loop_states_;
         const auto* node = find_node(plan_, token.target_node_id);
@@ -596,7 +596,7 @@ private:
             yield_language_call(*node, token);
             return;
         }
-        const auto status = activation_engine_.execute(
+        auto status = activation_engine_.execute(
             plan_, *node, context_, token.context, token.activation_id);
         finish_activation(*node, token, status);
     }
@@ -819,7 +819,7 @@ private:
                 return runtime_error(source,
                     "Action data dependency has not been activated before it is consumed");
             }
-            const auto status = evaluate_pure_node(*source, context, visiting);
+            auto status = evaluate_pure_node(*source, context, visiting);
             if (!status.ok()) return status;
             if (call_request_) return Status::Ok();
         }
@@ -849,7 +849,7 @@ private:
                 visiting.erase(node.node_id);
                 return runtime_error(&node, "Pure data dependency source is missing");
             }
-            const auto status = evaluate_pure_node(*source, context, visiting);
+            auto status = evaluate_pure_node(*source, context, visiting);
             if (!status.ok() || call_request_) {
                 visiting.erase(node.node_id);
                 return status;
@@ -872,7 +872,7 @@ private:
             return Status::Ok();
         }
         emit_node_event(ExecutionEvent::Type::kTaskStarted, node);
-        const auto status = activation_engine_.execute(
+        auto status = activation_engine_.execute(
             plan_, node, context_, context, next_activation_id(node));
         visiting.erase(node.node_id);
         if (status.ok()) {
@@ -910,8 +910,9 @@ private:
                 "Hybrid checkpoint does not match plan, Blueprint, version lock, or context schema");
         }
         std::vector<std::string> owned_nodes;
+        owned_nodes.reserve(plan_.nodes.size());
         for (const auto& node : plan_.nodes) owned_nodes.push_back(node.node_id);
-        const auto restored_data = context_.restore_node_checkpoint_data(
+        auto restored_data = context_.restore_node_checkpoint_data(
             owned_nodes, std::move(checkpoint.scoped_data));
         if (!restored_data.ok()) return restored_data;
 
@@ -1026,6 +1027,7 @@ private:
         checkpoint.pending_call = pending_call_;
         checkpoint.language_checkpoint_json = restored_language_checkpoint_;
         std::vector<std::string> owned_nodes;
+        owned_nodes.reserve(plan_.nodes.size());
         for (const auto& node : plan_.nodes) owned_nodes.push_back(node.node_id);
         checkpoint.scoped_data = context_.checkpoint_node_data(owned_nodes);
         checkpoint.succeeded_nodes.assign(resumed_nodes_.begin(), resumed_nodes_.end());
