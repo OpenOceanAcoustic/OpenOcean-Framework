@@ -52,28 +52,39 @@ These guarantees provide fault containment, not hostile-code OS sandboxing.
 
 ## Work status and evidence
 
-Integration branch: `feat/framework-0.0.2`; last integrated behavior checkpoint:
-`3775a1f`. Baseline: `f5709ce` (CTest 88/96, Service 39/43, Studio 55/55).
+Integration branch: `feat/framework-0.0.2`; integrated behavior checkpoint:
+`2272125`. Baseline: `f5709ce` (CTest 88/96, Service 39/43, Studio 55/55).
 
 | Package | Owner role | State / next dependency |
 |---|---|---|
 | G0 | Integration | Integrated; shared interface changes coordinated explicitly |
-| W1 | Integration | Integrated modular libraries, semantic identity and boundary gates |
-| W2 | Process owner | Integrated Linux cleanup, shared permits and cancellation; Windows pending |
-| W3 | Artifact owner | Integrated Linux mapping and global ledger; transport/persistence certification pending |
-| W4 | Compiler owner | Integrated successful-value availability, Sequence and bounded reference model; authoritative transactional edit validator integrated |
-| W5 | Runtime owner | Integrated durable mixed continuations and owned state restore; production validation pending |
-| W6 | Integration | Integrated exact parent-reference update; revision and connected interface checks |
-| W7 | Studio owner | Integrated nested explorer; real backend revealed schema/layout bugs now fixed |
-| W8 | SDK / verification owners | Integrated portable native SDK and runtime file closure; sanitizer SDK and platform gates ongoing |
+| W1 | Foundation / Integration | Integrated module graph and identity; strict value parsing and cleanup repair in progress |
+| W2 | Process | Integrated shared permits, protocol exception containment, Linux process cleanup; Windows evidence pending |
+| W3 | Artifact | Integrated physical mapping ledger, checked header and nested producer identity; platform certification pending |
+| W4 | Compiler | Integrated path availability, Sequence, reference model, strict graph parsing and transactional edit validation |
+| W5 | Runtime / Observability | Integrated mixed continuations, owned state/checkpoints, nested Snapshot sources and acknowledged cancellation |
+| W6 | SDK / Project | Integrated immutable dependency closure, journal-backed assets and explicit revisioned parent-reference update |
+| W7 | Service / Studio | Integrated backend validation and nested editor; real browser development cases passed |
+| W8 | Verification / Distribution | Implementing strict coverage gates, native platforms, acceptance workloads and external plugin certification |
 
-Linux root strict GCC build and **97/97 CTest targets** passed in
-`/mnt/repo/ly/OOA_Framework/audits/ctest-002-third.log`.
-Real C++ AppHost Service suite **45/45** passed in `service-002-third.log` in the
-same audit directory. After I/O scheduling and resource integration, seven relevant
-native targets passed in `io-budget-tests.log`. These are implementation-stage
-working-tree results, not certification of a final release commit.
-Boundary negative tests: `python -m unittest discover -s scripts/quality_gates/tests`.
+Per-package records are under the linked closure's `work-packages/`. A commit
+reference identifies implementation, not certification. Current component evidence
+in `/mnt/repo/ly/OOA_Framework/audits/`:
+
+- `cancel-acknowledgement-tests.log`: Engine and Language full targets passed,
+  including active-worker exception cancellation and paused checkpoint abandonment.
+- `service-strict-graph-tests.log`: 49/49 real AppHost/Service tests passed.
+- `studio-contracts-latest-tests.log`: 66/66 tests; corresponding Vite build passed.
+- `w8-observe-real-browser.log`: 2/2 real nested browser cases; Snapshot records
+  retain six nodes, three frames and four locked packages.
+- `ctest-002-fifth.log`: 98/99 native targets passed; the remaining golden expected
+  32 attributes instead of the new 33. Corrected and checked by
+  `project-golden-latest-tests.log`. A fresh 101-target root suite is running.
+- Acceptance tools now exercise one Engine with four overlapping nested runs,
+  post-Artifact failure/crash, active cancellation, persisted pause/resume and
+  shared-memory pressure. A short development preflight at tool commit `6a193a3`
+  passed 100 deterministic repeats and resource drain. Its three-block Debug Trace
+  measurements are not certification; standard overhead exceeded 5%.
 
 ## Commands and remaining production gates
 
@@ -84,47 +95,33 @@ OPENOCEAN_PLUGIN_BUILDER, OPENOCEAN_MOCK_WORKER and OPENOCEAN_COMMAND_MOCK_TOOL 
 this build. Studio: `npm --prefix studio test`, `npm --prefix studio run build`.
 Use separate worktrees, builds, runtime stores and ports for each work package.
 
-**Production Closed: false.** Remaining required evidence includes final-candidate nested
-browser E2E with real backend, broader property/fuzz cases and minimization, Windows UCRT/MSVC/clang-cl,
-Linux sanitizers, line/branch coverage, SDK consumption outside the checkout,
-precisely locked external plugin, deterministic 100 repeats, trace overhead, and
-1h/8h mixed soak on both platforms. No historical result or fixture-only browser
-test closes these gates. Recollect affected evidence after final behavior changes.
+**Production Closed: false.** Remaining evidence: final-candidate native and real
+browser suites, broader property/fuzz cases and minimization, Windows UCRT/MSVC/
+clang-cl, Linux sanitizers, generated line/branch coverage, external SDK consumers,
+precisely locked real domain plugin, Release Trace thresholds, and continuous mixed
+soaks. Recollect affected evidence after final behavior changes.
 
-## Subsequent component evidence
+| Continuous soak gate | Current disposition |
+|---|---|
+| Linux 1 hour / 8 hours | Required; pending a frozen validated Release candidate |
+| Windows 1 hour | Required; pending platform build and validation |
+| Windows 8 hours | **User deferred on 2026-09-13 (用户暂缓)**; do not run or request a host now; not passed |
 
-After the original full suite, parent-reference native tests passed (5 targets),
-real Service passed 46 tests (`service-parent-tests.log`), Studio passed 66 tests
-and Vite build (`studio-derived-metadata-tests.log`, `studio-derived-metadata-build.log`).
-Runner/DAG passed both full targets (`dag-runner-nested-tests.log`), including a
-new complete pause/snapshot/new-run resume test: the first external effect executes
-once, the second only after resume; altered call bindings and program identity fail.
-Language ownership restore is independently tested with two concurrent instances,
-one failing, without erasing a successful instance or a third instance's state.
+Other gates are not waived by the Windows 8-hour deferral. No short run, historical
+result or generated fixture substitutes for required production evidence.
 
-These are development observations. Full rebuilt Linux suites and new remote CI
-are being collected. The first CI candidate exposed baseline formatting/static
-analysis debt, GCC-version warnings, an old timing test and obsolete coverage paths.
-GCC warnings, rendezvous concurrency and module coverage capture have been repaired;
-formatting/static analysis and final coverage thresholds are not yet certified.
-The CI Windows clang-cl driver mismatch has a fix awaiting the new candidate.
+## Active verification gaps
 
-SDK native module export and explicit `runtime_files` closure passed external Linux
-consumption. A copied SDK/consumer was hidden after APKG installation; the installed
-worker still ran from the declared dependency closure. New shared-layout and
-sanitizer exports require repeat SDK evidence on the integrated commit.
-
-Latest integration: `d441254` rejects malformed typed edits before project journal
-commit or session replacement, rejects unknown socket kinds, and retains nested
-call/dependency closure. Real AppHost/Service suite passed **49/49** in
-`/mnt/repo/ly/OOA_Framework/audits/service-enum-closure-tests.log`. Typed outcome and
-SDK toolchain targets passed in `typed-outcome-integration-tests.log`. New internal
-runtime events exposed Snapshot node-count/resume-source failures; these remain
-open until the Observability integration is tested. The full suite is not currently
-claimed green. Per-package handoffs now live in the linked closure's `work-packages/`.
-
-Remote candidate `1ea7048`: Linux native/Service and UBSAN passed; UCRT SDK staging,
-clang-cl build and ASAN have failures under investigation. Coverage tests passed,
-but concurrent gcov counters caused invalid branch counts; `3775a1f` enables atomic
-GCC counters, awaiting new evidence. Local static analysis reported 187 diagnostics;
-its tool-error handling and complete report artifacts are fixed, source repair ongoing.
+- Latest pushed CI candidate `6491766` predates the subsequent cancellation,
+  Tensor alignment, Snapshot and defensive parsing fixes. Its results cannot certify
+  the current source. Formatting/static analysis debt and coverage thresholds are
+  still being repaired and measured. GCC coverage uses atomic counters, initial
+  unexecuted-line capture and branch-preserving LCOV processing.
+- The locked external Bellhop plugin `3fb89a2` is accessible and its commit/tree
+  checks pass, but it expects a separately supplied model worker. Newer plugin
+  `b187738` has a source-linked model submodule fixed to
+  `7e2b8a099804f1702e119d8fca8bc1c976e062bc`; fetching that exact model commit fails
+  with `not our ref`. The product lock is unchanged. Neither source checkout alone
+  nor a substituted model revision certifies real Bellhop execution.
+- Local full Release build exposed a GCC 15 optimized deque-to-vector diagnostic;
+  `fa7a03a` constructs ledger samples explicitly. Build validation is in progress.
