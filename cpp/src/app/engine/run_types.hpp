@@ -1,11 +1,12 @@
 #pragma once
-#include "openocean/app/openocean_engine.hpp"
-#include "resources.hpp"
 #include <deque>
 #include <mutex>
 #include <thread>
-#include "session_types.hpp"
+
+#include "openocean/app/openocean_engine.hpp"
 #include "project_types.hpp"
+#include "resources.hpp"
+#include "session_types.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -15,8 +16,7 @@ struct RunResourceBundle {
         std::shared_ptr<artifact::SharedArtifactBudgetLedger> artifact_budget,
         std::shared_ptr<process::ProcessWorkerBudget> worker_budget)
         : thread_pool(engine_threads),
-          process_pool(process_pool_policy(config.process_max_workers),
-                       std::move(worker_budget)),
+          process_pool(process_pool_policy(config.process_max_workers), std::move(worker_budget)),
           shared_artifacts(shared_artifact_budget(config), 1, std::move(artifact_budget)) {}
 
     concurrency::ThreadPool& thread_pool;
@@ -30,6 +30,11 @@ struct PreparedComposite {
 };
 struct RunRecord {
     EngineRunStatus status;
+    std::string debug_session_id;
+    bool admission_owned = false;
+    bool resources_drained = false;
+    bool checkpoint_transition = false;
+    std::vector<diagnostics::Diagnostic> emergency_diagnostics;
     std::optional<ProjectBinding> prepared_binding;
     std::shared_ptr<ProjectHandle> prepared_project;
     std::shared_ptr<runtime::RunControl> control;

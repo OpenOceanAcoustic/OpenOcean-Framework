@@ -1,4 +1,4 @@
-#include "openocean/app/openocean_engine.hpp"
+#include "plugins.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
+#include <shared_mutex>
 #include <thread>
 #include <tuple>
 #include <unordered_map>
@@ -16,6 +17,12 @@
 #include <utility>
 
 #include "../composite_package_service.hpp"
+#include "bindings.hpp"
+#include "catalog.hpp"
+#include "diagnostics.hpp"
+#include "document.hpp"
+#include "execution.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -26,29 +33,20 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include "diagnostics.hpp"
-#include "snapshot.hpp"
-#include "document.hpp"
-#include "catalog.hpp"
-#include "resources.hpp"
-#include "templates.hpp"
-#include "bindings.hpp"
+#include "openocean/resource/scope_guard.hpp"
 #include "projects.hpp"
-#include "execution.hpp"
-#include "plugins.hpp"
+#include "resources.hpp"
+#include "snapshot.hpp"
+#include "templates.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
 Result<plugin::InstalledPluginPackage> PluginService::install_plugin(
     const fs::path& apkg_root, plugin::PluginInstallMode mode) {
-    std::lock_guard<std::mutex> lock(mutex);
-    if (execution.active_runs != 0U) {
-        return Result<plugin::InstalledPluginPackage>::Error(app_status(
-            ErrorCode::kRuntimeError, "plugin installation is blocked while runs are active",
-            "engine.active_runs",
-            "Wait for active runs to complete or cancel them before changing the plugin store."));
-    }
+    auto reserved = execution.begin_maintenance();
+    if (!reserved.ok()) return Result<plugin::InstalledPluginPackage>::Error(reserved);
+    resource::ScopeGuard release([this]() noexcept { execution.end_maintenance(); });
+    std::unique_lock store_access(*execution.resources.plugin_store_gate);
     plugin::PluginInstallOptions options;
     options.plugin_store_root = config.plugin_store_root;
     options.mode = mode;
@@ -57,19 +55,17 @@ Result<plugin::InstalledPluginPackage> PluginService::install_plugin(
 
 Result<plugin::RemovedPluginPackage> PluginService::uninstall_plugin(
     const std::string& plugin_id, const std::string& plugin_version) {
-    std::lock_guard<std::mutex> lock(mutex);
-    if (execution.active_runs != 0U) {
-        return Result<plugin::RemovedPluginPackage>::Error(app_status(
-            ErrorCode::kRuntimeError, "plugin removal is blocked while runs are active",
-            "engine.active_runs",
-            "Wait for active runs to complete or cancel them before changing the plugin store."));
-    }
+    auto reserved = execution.begin_maintenance();
+    if (!reserved.ok()) return Result<plugin::RemovedPluginPackage>::Error(reserved);
+    resource::ScopeGuard release([this]() noexcept { execution.end_maintenance(); });
+    std::unique_lock store_access(*execution.resources.plugin_store_gate);
     plugin::PluginInstallOptions options;
     options.plugin_store_root = config.plugin_store_root;
     return plugin::uninstall_apkg_package(plugin_id, plugin_version, options);
 }
 
 Result<std::vector<plugin::PluginStoreEntry>> PluginService::list_plugins() const {
+    std::shared_lock store_read(*execution.resources.plugin_store_gate);
     return plugin::list_installed_plugins(config.plugin_store_root);
 }
 
@@ -79,21 +75,27 @@ Result<plugin::ApkgPackage> PluginService::inspect_plugin(const fs::path& apkg_r
 
 Result<CompositePackageInspection> PluginService::inspect_composite_package(
     const std::string& plugin_id, const std::string& plugin_version) const {
+    std::shared_lock store_read(*execution.resources.plugin_store_gate);
     return detail::CompositePackageService(config).inspect(plugin_id, plugin_version);
 }
 
 Result<CompositeDependencyGraph> PluginService::resolve_package_dependency_graph(
     const std::string& plugin_id, const std::string& plugin_version) const {
-    return detail::CompositePackageService(config)
-        .dependency_graph(plugin_id, plugin_version);
+    std::shared_lock store_read(*execution.resources.plugin_store_gate);
+    return detail::CompositePackageService(config).dependency_graph(plugin_id, plugin_version);
 }
 
 Result<CompositeDerivationResult> PluginService::derive_composite_to_project(
     DeriveCompositeRequest request) {
+    auto reserved = execution.begin_maintenance();
+    if (!reserved.ok()) return Result<CompositeDerivationResult>::Error(reserved);
+    resource::ScopeGuard release([this]() noexcept { execution.end_maintenance(); });
+    std::shared_lock store_access(*execution.resources.plugin_store_gate);
+
     std::shared_ptr<ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(mutex);
-        if (execution.active_runs != 0U) {
+        if (execution.admitted_runs != 0U) {
             return Result<CompositeDerivationResult>::Error(app_status(
                 ErrorCode::kRuntimeError, "composite derivation is blocked while runs are active",
                 "engine.active_runs", "Wait for active runs to finish."));
@@ -107,20 +109,24 @@ Result<CompositeDerivationResult> PluginService::derive_composite_to_project(
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
-    auto result = detail::CompositePackageService(config)
-                      .derive(handle->workspace, std::move(request));
+    auto result =
+        detail::CompositePackageService(config).derive(handle->workspace, std::move(request));
     if (result.ok()) {
         projects.maybe_autosave_locked(*handle, result.value().transaction.affected_assets);
     }
     return result;
 }
 
-Result<CompositeBuildResult> PluginService::build_composite_package(
-    BuildCompositeRequest request) {
+Result<CompositeBuildResult> PluginService::build_composite_package(BuildCompositeRequest request) {
+    auto reserved = execution.begin_maintenance();
+    if (!reserved.ok()) return Result<CompositeBuildResult>::Error(reserved);
+    resource::ScopeGuard release([this]() noexcept { execution.end_maintenance(); });
+    std::shared_lock store_access(*execution.resources.plugin_store_gate);
+
     std::shared_ptr<ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(mutex);
-        if (execution.active_runs != 0U) {
+        if (execution.admitted_runs != 0U) {
             return Result<CompositeBuildResult>::Error(app_status(
                 ErrorCode::kRuntimeError, "composite build is blocked while runs are active",
                 "engine.active_runs", "Wait for active runs to finish."));
@@ -134,8 +140,7 @@ Result<CompositeBuildResult> PluginService::build_composite_package(
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
-    return detail::CompositePackageService(config)
-        .build(handle->workspace, std::move(request));
+    return detail::CompositePackageService(config).build(handle->workspace, std::move(request));
 }
 
 plugin::ApkgValidationReport PluginService::validate_composite_package(
@@ -145,11 +150,13 @@ plugin::ApkgValidationReport PluginService::validate_composite_package(
 
 Result<plugin::ResolvedPluginRuntime> PluginService::resolve_plugin_runtime(
     const std::string& plugin_id, const std::string& plugin_version) {
+    std::shared_lock store_read(*execution.resources.plugin_store_gate);
     artifact::SharedArtifactBudget budget;
     budget.max_total_bytes = config.shared_artifact_budget_bytes;
     budget.max_run_bytes = config.shared_artifact_budget_bytes;
     budget.max_node_bytes = config.shared_artifact_budget_bytes;
-    auto store = std::make_shared<artifact::SharedArtifactStore>(budget, 1, execution.resources.artifact_budget);
+    auto store = std::make_shared<artifact::SharedArtifactStore>(
+        budget, 1, execution.resources.artifact_budget);
 
     plugin::RuntimeResolveOptions options;
     options.plugin_store_root = config.plugin_store_root;
@@ -170,13 +177,14 @@ Result<plugin::ResolvedPluginRuntime> PluginService::resolve_plugin_runtime(
 
 Result<InstalledSample> PluginService::load_installed_sample(
     const std::string& plugin_id, const std::string& plugin_version) const {
-    auto graph = plugin::load_installed_sample_graph(config.plugin_store_root, plugin_id,
-                                                     plugin_version);
+    std::shared_lock store_read(*execution.resources.plugin_store_gate);
+    auto graph =
+        plugin::load_installed_sample_graph(config.plugin_store_root, plugin_id, plugin_version);
     if (graph.is_error()) {
         return Result<InstalledSample>::Error(graph.status());
     }
-    auto payload = plugin::load_installed_sample_payload(config.plugin_store_root, plugin_id,
-                                                         plugin_version);
+    auto payload =
+        plugin::load_installed_sample_payload(config.plugin_store_root, plugin_id, plugin_version);
     if (payload.is_error()) {
         return Result<InstalledSample>::Error(payload.status());
     }

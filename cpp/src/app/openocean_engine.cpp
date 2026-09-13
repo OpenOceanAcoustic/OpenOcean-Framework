@@ -1,12 +1,13 @@
 #include "openocean/app/openocean_engine.hpp"
-#include "engine/preparation.hpp"
-#include "engine/sessions.hpp"
-#include "engine/projects.hpp"
+
+#include "engine/diagnostics.hpp"
 #include "engine/editor.hpp"
 #include "engine/execution.hpp"
-#include "engine/plugins.hpp"
 #include "engine/observation.hpp"
-#include "engine/diagnostics.hpp"
+#include "engine/plugins.hpp"
+#include "engine/preparation.hpp"
+#include "engine/projects.hpp"
+#include "engine/sessions.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 namespace openocean::app {
 namespace fs = std::filesystem;
@@ -21,16 +22,18 @@ struct OpenOceanEngine::Impl {
     RunService execution;
     PluginService plugins;
     ObservationService observation;
-    explicit Impl(EngineConfig config) : resources(std::move(config)),
-        preparation(resources.config, resources.worker_budget),
-        sessions(gate, preparation),
-        projects(resources.config, gate, sessions, preparation),
-        editor(resources.config, gate, sessions, projects, preparation),
-        execution(resources.config, gate, sessions, projects, preparation, resources),
-        plugins(resources.config, gate, projects, execution),
-        observation(execution) {}
+    explicit Impl(EngineConfig config)
+        : resources(std::move(config)),
+          preparation(resources.config, resources.worker_budget, resources.plugin_store_gate),
+          sessions(gate, preparation),
+          projects(resources.config, gate, sessions, preparation),
+          editor(resources.config, gate, sessions, projects, preparation),
+          execution(resources.config, gate, sessions, projects, preparation, resources),
+          plugins(resources.config, gate, projects, execution),
+          observation(execution) {}
 };
-OpenOceanEngine::OpenOceanEngine(EngineConfig config) : impl_(std::make_unique<Impl>(std::move(config))) {}
+OpenOceanEngine::OpenOceanEngine(EngineConfig config)
+    : impl_(std::make_unique<Impl>(std::move(config))) {}
 OpenOceanEngine::~OpenOceanEngine() = default;
 Result<SessionSummary> OpenOceanEngine::create_session(std::string session_id,
                                                        blueprint::Graph initial_graph) {
@@ -66,17 +69,22 @@ Result<project::BlueprintAsset> OpenOceanEngine::get_blueprint_asset(
 Result<project::TransactionResult> OpenOceanEngine::create_blueprint_asset(
     const std::string& project_id, project::BlueprintAsset asset, fs::path relative_path,
     std::string author, std::optional<std::uint64_t> expected_sequence) {
-    return impl_->projects.create_blueprint_asset(project_id, std::move(asset), std::move(relative_path), std::move(author), std::move(expected_sequence));
+    return impl_->projects.create_blueprint_asset(project_id, std::move(asset),
+                                                  std::move(relative_path), std::move(author),
+                                                  std::move(expected_sequence));
 }
 Result<project::TransactionResult> OpenOceanEngine::rename_blueprint_asset(
     const std::string& project_id, const project::AssetId& asset_id, std::string display_name,
     fs::path relative_path, std::string author, std::optional<std::uint64_t> expected_revision) {
-    return impl_->projects.rename_blueprint_asset(project_id, asset_id, std::move(display_name), std::move(relative_path), std::move(author), std::move(expected_revision));
+    return impl_->projects.rename_blueprint_asset(project_id, asset_id, std::move(display_name),
+                                                  std::move(relative_path), std::move(author),
+                                                  std::move(expected_revision));
 }
 Result<project::TransactionResult> OpenOceanEngine::delete_blueprint_asset(
     const std::string& project_id, const project::AssetId& asset_id, std::string author,
     std::optional<std::uint64_t> expected_revision) {
-    return impl_->projects.delete_blueprint_asset(project_id, asset_id, std::move(author), std::move(expected_revision));
+    return impl_->projects.delete_blueprint_asset(project_id, asset_id, std::move(author),
+                                                  std::move(expected_revision));
 }
 Result<project::TransactionResult> OpenOceanEngine::restore_blueprint_asset(
     const std::string& project_id, const project::AssetId& asset_id, std::string author) {
@@ -86,7 +94,8 @@ Result<project::TransactionResult> OpenOceanEngine::update_blueprint_language_co
     const std::string& project_id, const project::AssetId& asset_id,
     blueprint::BlueprintLanguageContract language, std::string author,
     std::optional<std::uint64_t> expected_revision) {
-    return impl_->projects.update_blueprint_language_contract(project_id, asset_id, std::move(language), std::move(author), std::move(expected_revision));
+    return impl_->projects.update_blueprint_language_contract(
+        project_id, asset_id, std::move(language), std::move(author), std::move(expected_revision));
 }
 Result<project::TransactionResult> OpenOceanEngine::apply_blueprint_transaction(
     const std::string& project_id, project::BlueprintTransaction transaction) {
@@ -156,7 +165,8 @@ Status OpenOceanEngine::apply_graph_patch(const std::string& session_id, const G
 Status OpenOceanEngine::set_graph_execution_model(const std::string& session_id,
                                                   blueprint::GraphExecutionModel model,
                                                   std::optional<std::uint64_t> expected_revision) {
-    return impl_->editor.set_graph_execution_model(session_id, std::move(model), std::move(expected_revision));
+    return impl_->editor.set_graph_execution_model(session_id, std::move(model),
+                                                   std::move(expected_revision));
 }
 api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id) const {
     return impl_->editor.validate_graph(session_id);
@@ -409,4 +419,4 @@ Status OpenOceanEngine::build_report(const fs::path& snapshot_path,
                                      const fs::path& report_path) const {
     return impl_->observation.build_report(snapshot_path, report_path);
 }
-}
+}  // namespace openocean::app

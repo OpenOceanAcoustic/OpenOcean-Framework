@@ -1,5 +1,3 @@
-#include "openocean/app/openocean_engine.hpp"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -16,6 +14,11 @@
 #include <utility>
 
 #include "../composite_package_service.hpp"
+#include "bindings.hpp"
+#include "catalog.hpp"
+#include "diagnostics.hpp"
+#include "document.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -26,16 +29,11 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include "diagnostics.hpp"
-#include "snapshot.hpp"
-#include "document.hpp"
-#include "catalog.hpp"
-#include "resources.hpp"
-#include "templates.hpp"
-#include "bindings.hpp"
-#include "sessions.hpp"
 #include "projects.hpp"
+#include "resources.hpp"
+#include "sessions.hpp"
+#include "snapshot.hpp"
+#include "templates.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -56,8 +54,8 @@ Result<std::vector<project::TransactionRecord>> ProjectService::project_history(
 }
 
 Status ProjectService::bind_session_to_asset(const std::string& session_id,
-                                              const std::string& project_id,
-                                              const project::AssetId& asset_id) {
+                                             const std::string& project_id,
+                                             const project::AssetId& asset_id) {
     std::shared_ptr<ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -79,7 +77,8 @@ Status ProjectService::bind_session_to_asset(const std::string& session_id,
     if (session == sessions.entries.end())
         return app_status(ErrorCode::kInvalidArgument, "session does not exist", "session_id",
                           "Create a session before binding a project asset.");
-    if (running(session->second.summary.lifecycle) ||
+    if (session->second.transaction_in_progress || session->second.edit_in_progress ||
+        running(session->second.summary.lifecycle) ||
         session->second.summary.lifecycle == SessionLifecycle::kPaused) {
         return app_status(ErrorCode::kInvalidArgument, "session has active work",
                           "session.lifecycle", "Finish or cancel runs before rebinding.");
@@ -95,6 +94,5 @@ Status ProjectService::bind_session_to_asset(const std::string& session_id,
     };
     return Status::Ok();
 }
-
 
 }  // namespace openocean::app::engine

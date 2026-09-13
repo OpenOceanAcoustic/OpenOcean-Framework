@@ -12,7 +12,9 @@
 #include <thread>
 #include <utility>
 
+#include "../../../src/app/engine/execution.hpp"
 #include "../../../src/app/engine/preparation.hpp"
+#include "../../../src/app/engine/projects.hpp"
 #include "../../../src/app/engine/sessions.hpp"
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/plugin/sdk.hpp"
@@ -2063,4 +2065,84 @@ TEST_CASE("Session edit reservations cannot cross service owners with matching i
     CHECK_FALSE(second.refresh_edit(first_edit.value()).ok());
     CHECK(first.apply_patch(first_edit.value(), {}).ok());
     CHECK(second.apply_patch(second_edit.value(), {}).ok());
+}
+
+// Added for the decomposition audit; execution is explicitly deferred by the user.
+TEST_CASE("Completed asynchronous run ids cannot replace retained run history",
+          "[unit][app][run-identity]") {
+    TempRoot temp;
+    auto config = engine_config(temp);
+    config.max_concurrent_runs = 4;
+    app::OpenOceanEngine engine(config);
+    REQUIRE(engine.create_session("original", {}).ok());
+    REQUIRE(engine.create_session("other", {}).ok());
+    app::RunOptions options;
+    options.run_id = "retained-run";
+    options.write_report = false;
+    auto started = engine.start_run("original", options);
+    REQUIRE(started.ok());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    app::EngineRunStatus original;
+    do {
+        auto state = engine.run_status(options.run_id);
+        REQUIRE(state.ok());
+        original = state.value();
+        if (original.lifecycle != app::SessionLifecycle::kRunning &&
+            original.lifecycle != app::SessionLifecycle::kPausing)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (std::chrono::steady_clock::now() < deadline);
+    REQUIRE(original.lifecycle != app::SessionLifecycle::kRunning);
+    REQUIRE(original.lifecycle != app::SessionLifecycle::kPausing);
+    const auto reused = engine.start_run("other", options);
+    REQUIRE(reused.is_error());
+    CHECK(reused.status().field_path() == "run_id");
+    CHECK(engine.run_status(options.run_id).value().session_id == "original");
+    CHECK(engine.run_status(options.run_id).value().lifecycle == original.lifecycle);
+    CHECK(engine.resource_status().current.observation.active_runs == 0);
+}
+
+TEST_CASE("Maintenance and edit reservations reject run admission without blocking observation",
+          "[unit][app][admission]") {
+    TempRoot temp;
+    app::engine::RunResources resources(engine_config(temp));
+    std::mutex gate;
+    app::engine::RunPreparation preparation(resources.config, resources.worker_budget,
+                                            resources.plugin_store_gate);
+    app::engine::SessionService sessions(gate, preparation);
+    app::engine::ProjectService projects(resources.config, gate, sessions, preparation);
+    app::engine::RunService runs(resources.config, gate, sessions, projects, preparation,
+                                 resources);
+    REQUIRE(sessions.create_session("reserved", {}).ok());
+    {
+        auto edit = sessions.begin_edit("reserved");
+        REQUIRE(edit.ok());
+        auto blocked = runs.start_run("reserved", {});
+        REQUIRE(blocked.is_error());
+        CHECK(blocked.status().code() == ErrorCode::kResourceExhausted);
+        CHECK(runs.read_resources().current.observation.active_runs == 0);
+    }
+    REQUIRE(runs.begin_maintenance().ok());
+    CHECK_FALSE(runs.begin_maintenance().ok());
+    auto blocked = runs.start_run("reserved", {});
+    CHECK(blocked.is_error());
+    CHECK(runs.read_resources().current.observation.active_runs == 0);
+    runs.end_maintenance();
+    app::RunOptions options;
+    options.run_id = "after-reservation";
+    options.write_report = false;
+    CHECK(runs.run_blocking("reserved", options).ok());
+    CHECK(runs.read_resources().current.observation.active_runs == 0);
+}
+
+TEST_CASE("Failed plugin installation releases maintenance admission", "[unit][app][maintenance]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.create_session("after-install-failure", {}).ok());
+    CHECK(engine.install_plugin(temp.path / "missing.apkg").is_error());
+    app::RunOptions options;
+    options.run_id = "after-failed-install";
+    options.write_report = false;
+    CHECK(engine.run_blocking("after-install-failure", options).ok());
+    CHECK(engine.resource_status().current.observation.active_runs == 0);
 }
