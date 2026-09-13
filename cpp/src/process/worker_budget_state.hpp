@@ -2,6 +2,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+
 #include "openocean/process/process_pool.hpp"
 namespace openocean::process::detail {
 struct WorkerBudgetState {
@@ -34,5 +35,4 @@ struct WorkerBudgetPermit {
     bool release_allowed = true;
 };
 
-
-}
+}  // namespace openocean::process::detail

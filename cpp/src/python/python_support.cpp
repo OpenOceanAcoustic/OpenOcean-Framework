@@ -1,4 +1,4 @@
-#include "openocean/python/python_worker.hpp"
+#include "python_support.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@
 #include <thread>
 #include <utility>
 
-#include "python_support.hpp"
+#include "openocean/python/python_worker.hpp"
 namespace openocean::python {
 namespace detail {
 [[nodiscard]] std::string owned(std::string_view value) {
@@ -81,7 +81,7 @@ namespace detail {
     return DataPayload(text.begin(), text.end());
 }
 
-}
+}  // namespace detail
 using namespace detail;
 
-}
+}  // namespace openocean::python

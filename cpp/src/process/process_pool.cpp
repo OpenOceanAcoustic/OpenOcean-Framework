@@ -16,7 +16,6 @@
 #include <thread>
 #include <utility>
 
-
 #include "pool_state.hpp"
 #include "pool_validation.hpp"
 namespace openocean::process {
@@ -44,25 +43,24 @@ namespace {
     return token;
 }
 
-void cleanup_expired_idle_locked(PoolState& state, PoolBucket& bucket) {
-    if (state.policy.idle_ttl <= std::chrono::milliseconds::zero()) return;
+std::shared_ptr<PersistentProcessWorker> take_expired_idle_locked(PoolState& state,
+                                                                  PoolBucket& bucket) {
+    if (state.policy.idle_ttl <= std::chrono::milliseconds::zero()) return {};
     const auto now = std::filesystem::file_time_type::clock::now();
-    auto it = bucket.idle.begin();
-    while (it != bucket.idle.end()) {
+    for (auto it = bucket.idle.begin(); it != bucket.idle.end(); ++it) {
         const auto idle_for =
             std::chrono::duration_cast<std::chrono::milliseconds>(now - (*it)->last_used());
-        if (idle_for > state.policy.idle_ttl) {
-            (*it)->kill();
-            it = bucket.idle.erase(it);
-            --bucket.total;
-            ++state.stats.workers_destroyed;
-        } else {
-            ++it;
-        }
+        if (idle_for <= state.policy.idle_ttl) continue;
+        auto expired = std::move(*it);
+        bucket.idle.erase(it);
+        --bucket.total;
+        ++state.stats.workers_destroyed;
+        return expired;
     }
+    return {};
 }
 
-}
+}  // namespace
 ProcessPoolManager::ProcessPoolManager(ProcessPoolPolicy policy,
                                        std::shared_ptr<ProcessWorkerBudget> budget,
                                        const void* budget_owner)
@@ -113,7 +111,6 @@ Result<WorkerLease> ProcessPoolManager::acquire(
 
     const auto deadline = std::chrono::steady_clock::now() + state->policy.lease_timeout;
     const auto key_text = key.to_string();
-    bool reserved_new_worker = false;
     std::uint64_t worker_number = 0;
 
     {
@@ -125,36 +122,29 @@ Result<WorkerLease> ProcessPoolManager::acquire(
                                   "Create a new ProcessPoolManager for new work."));
             }
             auto& bucket = state->buckets[key];
-            cleanup_expired_idle_locked(*state, bucket);
+            if (auto expired = take_expired_idle_locked(*state, bucket)) {
+                lock.unlock();
+                expired->kill();
+                state->cv.notify_all();
+                lock.lock();
+                continue;  // Recheck cancellation, shutdown and registry state after cleanup.
+            }
             if (!bucket.idle.empty()) {
-                auto worker = bucket.idle.front();
+                // Copy the identity before changing registry accounting.
+                WorkerLease lease(state_, bucket.idle.front(), key, true);
                 bucket.idle.pop_front();
                 ++state->stats.workers_reused;
                 ++state->stats.leases_acquired;
                 ++state->stats.active_leases;
                 state->stats.peak_active_leases =
                     std::max(state->stats.peak_active_leases, state->stats.active_leases);
-                return Result<WorkerLease>::Ok(WorkerLease(state_, std::move(worker), key, true));
+                return Result<WorkerLease>::Ok(std::move(lease));
             }
             if (bucket.total < state->policy.max_workers) {
-                const auto budget_stats = state->budget->stats();
-                if (budget_stats.active_workers >= budget_stats.max_workers) {
-                    // Reclaim our own idle worker for another key; never steal an
-                    // active lease or clean another run's store.
-                    for (auto& [other_key, other_bucket] : state->buckets) {
-                        if (other_key != key && !other_bucket.idle.empty()) {
-                            auto idle = std::move(other_bucket.idle.front());
-                            other_bucket.idle.pop_front();
-                            idle->kill();
-                            --other_bucket.total;
-                            ++state->stats.workers_destroyed;
-                            break;
-                        }
-                    }
-                }
+                // The shared budget asks registered owners to reclaim idle workers
+                // after this lock is released; there is no pool -> cleanup wait edge.
                 ++bucket.total;
                 worker_number = state->next_worker_id++;
-                reserved_new_worker = true;
                 break;
             }
             (void)state->cv.wait_for(lock, std::chrono::milliseconds(20));
@@ -168,20 +158,29 @@ Result<WorkerLease> ProcessPoolManager::acquire(
         }
     }
 
+    struct LaunchReservation {
+        PoolState& state;
+        const ProcessPoolKey& key;
+        bool committed = false;
+        ~LaunchReservation() {
+            if (committed) return;
+            std::lock_guard lock(state.mutex);
+            const auto found = state.buckets.find(key);
+            if (found != state.buckets.end() && found->second.total > 0U) --found->second.total;
+            state.cv.notify_all();
+        }
+    } reservation{*state, key};
+
     auto permit = state->budget->reserve(state->budget_owner, deadline, cancellation,
                                          state->shutdown_source.token());
     if (permit.is_error()) {
         std::lock_guard lock(state->mutex);
-        auto& bucket = state->buckets[key];
-        if (reserved_new_worker && bucket.total > 0U) --bucket.total;
         state->cv.notify_all();
         return Result<WorkerLease>::Error(permit.status());
     }
     {
         std::lock_guard lock(state->mutex);
         if (state->shutting_down || cancellation.is_cancelled()) {
-            auto& bucket = state->buckets[key];
-            if (reserved_new_worker && bucket.total > 0U) --bucket.total;
             state->cv.notify_all();
             return Result<WorkerLease>::Error(process_error(ErrorCode::kCancelled,
                                                             "worker launch cancelled", "pool",
@@ -193,34 +192,47 @@ Result<WorkerLease> ProcessPoolManager::acquire(
     auto worker = std::make_shared<PersistentProcessWorker>(spec, key, worker_id, worker_dir,
                                                             std::move(permit).value(),
                                                             state->shutdown_source.token());
-    auto started = worker->start(cancellation);
+    Status started;
+    try {
+        started = worker->start(cancellation);
+    } catch (const std::exception& error) {
+        worker->kill();
+        started = process_error(
+            ErrorCode::kRuntimeError, "worker startup failed: " + std::string(error.what()),
+            "worker.start", "Inspect host resource availability and the worker startup contract.");
+    } catch (...) {
+        worker->kill();
+        started = process_error(
+            ErrorCode::kRuntimeError, "worker startup failed with an unknown exception",
+            "worker.start", "Inspect host resource availability and the worker startup contract.");
+    }
     if (!started.ok()) {
         std::lock_guard<std::mutex> lock(state->mutex);
-        auto& bucket = state->buckets[key];
-        if (reserved_new_worker && bucket.total > 0U) --bucket.total;
         ++state->stats.workers_destroyed;
         state->cv.notify_all();
         return Result<WorkerLease>::Error(std::move(started));
     }
+    WorkerLease acquired;
     {
-        std::lock_guard<std::mutex> lock(state->mutex);
+        std::unique_lock<std::mutex> lock(state->mutex);
         if (state->shutting_down || cancellation.is_cancelled()) {
-            worker->kill();
-            auto& bucket = state->buckets[key];
-            if (bucket.total > 0U) --bucket.total;
             ++state->stats.workers_destroyed;
+            lock.unlock();
+            worker->kill();
             state->cv.notify_all();
             return Result<WorkerLease>::Error(process_error(ErrorCode::kCancelled,
                                                             "worker launch cancelled", "pool",
                                                             "Create a new run for new work."));
         }
+        acquired = WorkerLease(state_, worker, key, false);
+        reservation.committed = true;
         ++state->stats.workers_started;
         ++state->stats.leases_acquired;
         ++state->stats.active_leases;
         state->stats.peak_active_leases =
             std::max(state->stats.peak_active_leases, state->stats.active_leases);
     }
-    return Result<WorkerLease>::Ok(WorkerLease(state_, std::move(worker), key, false));
+    return Result<WorkerLease>::Ok(std::move(acquired));
 }
 
 const void* ProcessPoolManager::budget_owner() const noexcept {
@@ -269,4 +281,4 @@ void ProcessPoolManager::shutdown() {
     }
 }
 
-}
+}  // namespace openocean::process

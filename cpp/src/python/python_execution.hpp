@@ -17,4 +17,4 @@ void emit_worker_diagnostics(runtime::RunContext& context, const compiler::PlanN
 [[nodiscard]] std::map<std::string, std::string> python_output_provenance_attributes(
     const std::string& pin_id, const PythonDataRef& ref);
 [[nodiscard]] std::string first_non_empty_line(std::string_view text);
-}
+}  // namespace openocean::python::detail

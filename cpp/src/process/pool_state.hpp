@@ -2,6 +2,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+
 #include "persistent_worker.hpp"
 namespace openocean::process::detail {
 struct PoolBucket {
@@ -34,4 +35,4 @@ struct PoolState {
     return std::static_pointer_cast<PersistentProcessWorker>(ptr);
 }
 
-}
+}  // namespace openocean::process::detail

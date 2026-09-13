@@ -35,6 +35,7 @@ constexpr const char* kProtocolV3 = "openocean.process_worker.v3";
 constexpr const char* kProtocolV4 = "openocean.process_worker.v4";
 
 std::string test_executable;
+std::vector<std::string> test_arguments;
 bool fail_reset = false;
 bool fail_health = false;
 std::string malformed_control;
@@ -194,6 +195,12 @@ void handle_run(const Json& request) {
     const auto payload = request.value("payload", Json::object());
     const auto mode = payload.value("mode", "sum");
 
+    if (mode == "echo_arguments") {
+        auto response = base_response(request);
+        response["payload"] = Json{{"arguments", test_arguments}};
+        write_response(std::move(response));
+        return;
+    }
     if (mode == "wrong_field_type") {
         auto response = base_response(request);
         response["ok"] = Json::array({true});
@@ -379,6 +386,7 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--tree-descendant")
         return write_delayed_descendant_marker(argv[2]);
     test_executable = argv[0];
+    test_arguments.assign(argv + 1, argv + argc);
     std::string line;
     while (std::getline(std::cin, line)) {
         const auto request = Json::parse(line, nullptr, false);

@@ -1,4 +1,4 @@
-#include "openocean/python/python_worker.hpp"
+#include "python_environment.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,9 +19,9 @@
 #include <utility>
 
 #include "openocean/cache/fingerprint.hpp"
-#include "python_environment.hpp"
-#include "python_support.hpp"
+#include "openocean/python/python_worker.hpp"
 #include "python_codec.hpp"
+#include "python_support.hpp"
 namespace openocean::python {
 namespace detail {
 constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
@@ -157,7 +157,7 @@ void prepend_environment_path(std::unordered_map<std::string, std::string>& envi
     return Status::Ok();
 }
 
-}
+}  // namespace detail
 using namespace detail;
 Status validate_python_environment_spec(const PythonEnvironmentSpec& spec) {
     if (spec.environment_id.empty()) {
@@ -330,5 +330,4 @@ Status validate_python_worker_spec(const PythonWorkerSpec& spec) {
     return Status::Ok();
 }
 
-
-}
+}  // namespace openocean::python

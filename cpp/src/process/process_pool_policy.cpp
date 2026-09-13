@@ -1,5 +1,3 @@
-#include "openocean/process/process_pool.hpp"
-
 #include <algorithm>
 #include <array>
 #include <condition_variable>
@@ -14,9 +12,10 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <tuple>
 #include <utility>
 
-
+#include "openocean/process/process_pool.hpp"
 #include "pool_validation.hpp"
 namespace openocean::process {
 using namespace detail;
@@ -35,7 +34,12 @@ bool ProcessPoolKey::operator==(const ProcessPoolKey& rhs) const noexcept {
 }
 
 bool ProcessPoolKey::operator<(const ProcessPoolKey& rhs) const noexcept {
-    return to_string() < rhs.to_string();
+    // Human-readable delimiters are not an injective identity encoding.
+    return std::tie(plugin_id, plugin_version, abi_version, manifest_node_id, cache_identity,
+                    executable_digest, protocol_version, environment_fingerprint, generation) <
+           std::tie(rhs.plugin_id, rhs.plugin_version, rhs.abi_version, rhs.manifest_node_id,
+                    rhs.cache_identity, rhs.executable_digest, rhs.protocol_version,
+                    rhs.environment_fingerprint, rhs.generation);
 }
 
 Status validate_process_worker_spec(const ProcessWorkerSpec& spec) {
@@ -146,4 +150,4 @@ std::map<std::string, std::string> process_pool_snapshot_attributes(
     };
 }
 
-}
+}  // namespace openocean::process

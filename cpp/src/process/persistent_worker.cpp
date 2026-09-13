@@ -1,5 +1,3 @@
-#include "openocean/process/process_pool.hpp"
-
 #include <algorithm>
 #include <array>
 #include <condition_variable>
@@ -17,6 +15,7 @@
 #include <utility>
 
 #include "openocean/process/process_lifecycle.hpp"
+#include "openocean/process/process_pool.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -32,23 +31,14 @@
 #include <unistd.h>
 extern char** environ;
 #endif
-#include "persistent_worker.hpp"
 #include "bounded_worker_io.hpp"
-#include "worker_budget_state.hpp"
+#include "persistent_worker.hpp"
 #include "pool_validation.hpp"
+#include "windows_arguments.hpp"
+#include "worker_budget_state.hpp"
 namespace openocean::process::detail {
 using Json = nlohmann::json;
 #ifdef _WIN32
-[[nodiscard]] std::string quote_windows_arg(std::string_view arg) {
-    std::string out = "\"";
-    for (const char ch : arg) {
-        if (ch == '"' || ch == '\\') out.push_back('\\');
-        out.push_back(ch);
-    }
-    out.push_back('"');
-    return out;
-}
-
 [[nodiscard]] std::string build_command_line(const ProcessWorkerSpec& spec) {
     std::string command = quote_windows_arg(spec.executable.string());
     for (const auto& arg : spec.arguments) {
@@ -110,8 +100,8 @@ using Json = nlohmann::json;
 struct PersistentProcessWorker::Impl {
 public:
     Impl(ProcessWorkerSpec spec, ProcessPoolKey key, std::string worker_id,
-                            std::filesystem::path worker_dir, std::shared_ptr<void> budget_permit,
-                            concurrency::CancellationToken owner_shutdown)
+         std::filesystem::path worker_dir, std::shared_ptr<void> budget_permit,
+         concurrency::CancellationToken owner_shutdown)
         : spec_(std::move(spec)),
           key_(std::move(key)),
           worker_id_(std::move(worker_id)),
@@ -212,17 +202,41 @@ public:
                                  "Check Job Object permissions and nesting restrictions.");
         }
 
-        stdout_thread_ =
-            std::thread(read_windows_stream, stdout_read_.get(), spec_.max_message_bytes, true,
-                        std::ref(stdout_lines_), std::ref(stdout_unused_text_),
-                        std::ref(stdout_truncated_), std::ref(stdout_closed_), std::ref(io_mutex_),
-                        std::ref(line_cv_), std::cref(stop_readers_));
-        stderr_thread_ =
-            std::thread(read_windows_stream, stderr_read_.get(), spec_.max_stderr_bytes, false,
-                        std::ref(stderr_unused_lines_), std::ref(stderr_text_),
-                        std::ref(stderr_truncated_), std::ref(stderr_closed_),
-                        std::ref(stderr_mutex_), std::ref(stderr_cv_), std::cref(stop_readers_));
+        alive_ = true;  // The process is owned before creating any host threads.
+        try {
+            stdout_thread_ =
+                std::thread(read_windows_stream, stdout_read_.get(), spec_.max_message_bytes, true,
+                            std::ref(stdout_lines_), std::ref(stdout_unused_text_),
+                            std::ref(stdout_truncated_), std::ref(stdout_closed_),
+                            std::ref(io_mutex_), std::ref(line_cv_), std::cref(stop_readers_));
+            stderr_thread_ = std::thread(
+                read_windows_stream, stderr_read_.get(), spec_.max_stderr_bytes, false,
+                std::ref(stderr_unused_lines_), std::ref(stderr_text_), std::ref(stderr_truncated_),
+                std::ref(stderr_closed_), std::ref(stderr_mutex_), std::ref(stderr_cv_),
+                std::cref(stop_readers_));
+        } catch (...) {
+            kill();
+            return process_error(ErrorCode::kResourceExhausted,
+                                 "failed to create process reader threads", "stdio.threads",
+                                 "Release host thread resources before starting another worker.");
+        }
 #else
+        std::vector<std::string> owned_args;
+        owned_args.reserve(spec_.arguments.size() + 1U);
+        owned_args.push_back(spec_.executable.string());
+        owned_args.insert(owned_args.end(), spec_.arguments.begin(), spec_.arguments.end());
+        std::vector<char*> argv;
+        argv.reserve(owned_args.size() + 1U);
+        std::transform(owned_args.begin(), owned_args.end(), std::back_inserter(argv),
+                       [](std::string& arg) { return arg.data(); });
+        argv.push_back(nullptr);
+
+        auto owned_env = build_posix_environment(spec_.environment);
+        std::vector<char*> envp;
+        envp.reserve(owned_env.size() + 1U);
+        std::transform(owned_env.begin(), owned_env.end(), std::back_inserter(envp),
+                       [](std::string& entry) { return entry.data(); });
+        envp.push_back(nullptr);
         int stdin_pipe[2] = {-1, -1};
         int stdout_pipe[2] = {-1, -1};
         int stderr_pipe[2] = {-1, -1};
@@ -263,22 +277,6 @@ public:
             ::close(stderr_pipe[1]);
             if (::chdir(worker_dir_.c_str()) != 0) _exit(126);
 
-            std::vector<std::string> owned_args;
-            owned_args.reserve(spec_.arguments.size() + 1U);
-            owned_args.push_back(spec_.executable.string());
-            owned_args.insert(owned_args.end(), spec_.arguments.begin(), spec_.arguments.end());
-            std::vector<char*> argv;
-            argv.reserve(owned_args.size() + 1U);
-            std::transform(owned_args.begin(), owned_args.end(), std::back_inserter(argv),
-                           [](std::string& arg) { return arg.data(); });
-            argv.push_back(nullptr);
-
-            auto owned_env = build_posix_environment(spec_.environment);
-            std::vector<char*> envp;
-            envp.reserve(owned_env.size() + 1U);
-            std::transform(owned_env.begin(), owned_env.end(), std::back_inserter(envp),
-                           [](std::string& entry) { return entry.data(); });
-            envp.push_back(nullptr);
             ::execve(spec_.executable.c_str(), argv.data(), envp.data());
             _exit(127);
         }
@@ -288,18 +286,27 @@ public:
         ::close(stdin_pipe[0]);
         ::close(stdout_pipe[1]);
         ::close(stderr_pipe[1]);
-        stdout_thread_ =
-            std::thread(read_posix_stream, stdout_pipe[0], spec_.max_message_bytes, true,
-                        std::ref(stdout_lines_), std::ref(stdout_unused_text_),
-                        std::ref(stdout_truncated_), std::ref(stdout_closed_), std::ref(io_mutex_),
-                        std::ref(line_cv_), std::cref(stop_readers_));
-        stderr_thread_ =
-            std::thread(read_posix_stream, stderr_pipe[0], spec_.max_stderr_bytes, false,
-                        std::ref(stderr_unused_lines_), std::ref(stderr_text_),
-                        std::ref(stderr_truncated_), std::ref(stderr_closed_),
-                        std::ref(stderr_mutex_), std::ref(stderr_cv_), std::cref(stop_readers_));
+        alive_ = true;  // The process is owned before creating any host threads.
+        try {
+            stdout_thread_ =
+                std::thread(read_posix_stream, stdout_pipe[0], spec_.max_message_bytes, true,
+                            std::ref(stdout_lines_), std::ref(stdout_unused_text_),
+                            std::ref(stdout_truncated_), std::ref(stdout_closed_),
+                            std::ref(io_mutex_), std::ref(line_cv_), std::cref(stop_readers_));
+            stderr_thread_ = std::thread(read_posix_stream, stderr_pipe[0], spec_.max_stderr_bytes,
+                                         false, std::ref(stderr_unused_lines_),
+                                         std::ref(stderr_text_), std::ref(stderr_truncated_),
+                                         std::ref(stderr_closed_), std::ref(stderr_mutex_),
+                                         std::ref(stderr_cv_), std::cref(stop_readers_));
+        } catch (...) {
+            if (!stdout_thread_.joinable()) ::close(stdout_pipe[0]);
+            if (!stderr_thread_.joinable()) ::close(stderr_pipe[0]);
+            kill();
+            return process_error(ErrorCode::kResourceExhausted,
+                                 "failed to create process reader threads", "stdio.threads",
+                                 "Release host thread resources before starting another worker.");
+        }
 #endif
-        alive_ = true;
         auto init = transact("init", worker_id_ + ":init", worker_id_, worker_id_, Json::object(),
                              spec_.init_timeout, cancellation);
         if (!init.ok()) {
@@ -758,6 +765,7 @@ private:
                 std::static_pointer_cast<WorkerBudgetPermit>(budget_permit_)->release_allowed =
                     false;
         }
+        if (interrupted) (void)CancelSynchronousIo(static_cast<HANDLE>(writer.native_handle()));
         writer.join();
         if (interrupted || !ok)
             return process_error((cancellation.is_cancelled() || owner_shutdown_.is_cancelled())
@@ -875,20 +883,37 @@ private:
 };
 
 PersistentProcessWorker::PersistentProcessWorker(ProcessWorkerSpec spec, ProcessPoolKey key,
- std::string worker_id, std::filesystem::path worker_dir, std::shared_ptr<void> budget_permit,
- concurrency::CancellationToken owner_shutdown)
- : impl_(std::make_unique<Impl>(std::move(spec), std::move(key), std::move(worker_id),
- std::move(worker_dir), std::move(budget_permit), std::move(owner_shutdown))) {}
+                                                 std::string worker_id,
+                                                 std::filesystem::path worker_dir,
+                                                 std::shared_ptr<void> budget_permit,
+                                                 concurrency::CancellationToken owner_shutdown)
+    : impl_(std::make_unique<Impl>(std::move(spec), std::move(key), std::move(worker_id),
+                                   std::move(worker_dir), std::move(budget_permit),
+                                   std::move(owner_shutdown))) {}
 PersistentProcessWorker::~PersistentProcessWorker() = default;
-Status PersistentProcessWorker::start(const concurrency::CancellationToken& token) { return impl_->start(token); }
+Status PersistentProcessWorker::start(const concurrency::CancellationToken& token) {
+    return impl_->start(token);
+}
 bool PersistentProcessWorker::alive() const noexcept { return impl_->alive(); }
-const std::string& PersistentProcessWorker::worker_id() const noexcept { return impl_->worker_id(); }
+const std::string& PersistentProcessWorker::worker_id() const noexcept {
+    return impl_->worker_id();
+}
 std::uint64_t PersistentProcessWorker::process_id() const noexcept { return impl_->process_id(); }
-std::size_t PersistentProcessWorker::request_count() const noexcept { return impl_->request_count(); }
-std::filesystem::file_time_type PersistentProcessWorker::last_used() const noexcept { return impl_->last_used(); }
-ProcessRunResult PersistentProcessWorker::run(const ProcessRunRequest& request, bool reused) { return impl_->run(request, reused); }
-bool PersistentProcessWorker::reset(std::chrono::milliseconds timeout) { return impl_->reset(timeout); }
-bool PersistentProcessWorker::health(std::chrono::milliseconds timeout) { return impl_->health(timeout); }
+std::size_t PersistentProcessWorker::request_count() const noexcept {
+    return impl_->request_count();
+}
+std::filesystem::file_time_type PersistentProcessWorker::last_used() const noexcept {
+    return impl_->last_used();
+}
+ProcessRunResult PersistentProcessWorker::run(const ProcessRunRequest& request, bool reused) {
+    return impl_->run(request, reused);
+}
+bool PersistentProcessWorker::reset(std::chrono::milliseconds timeout) {
+    return impl_->reset(timeout);
+}
+bool PersistentProcessWorker::health(std::chrono::milliseconds timeout) {
+    return impl_->health(timeout);
+}
 void PersistentProcessWorker::shutdown() noexcept { impl_->shutdown(); }
 void PersistentProcessWorker::kill() noexcept { impl_->kill(); }
-}
+}  // namespace openocean::process::detail

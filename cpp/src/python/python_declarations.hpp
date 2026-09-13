@@ -5,4 +5,4 @@ namespace openocean::python::detail {
                                          std::string description);
 [[nodiscard]] plugin::NodeManifest python_node_manifest();
 [[nodiscard]] types::PinType python_pin_type();
-}
+}  // namespace openocean::python::detail

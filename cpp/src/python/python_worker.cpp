@@ -1,4 +1,3 @@
-#include "openocean/process/one_shot_process.hpp"
 #include "openocean/python/python_worker.hpp"
 
 #include <algorithm>
@@ -20,11 +19,12 @@
 #include <utility>
 
 #include "openocean/diagnostics/severity.hpp"
-#include "python_execution.hpp"
-#include "python_support.hpp"
+#include "openocean/process/one_shot_process.hpp"
 #include "python_codec.hpp"
 #include "python_environment.hpp"
+#include "python_execution.hpp"
 #include "python_payload.hpp"
+#include "python_support.hpp"
 namespace openocean::python {
 namespace detail {
 [[nodiscard]] std::string status_code_for_python_status(const Status& status) {
@@ -159,7 +159,7 @@ void emit_worker_diagnostics(runtime::RunContext& context, const compiler::PlanN
     return {};
 }
 
-}
+}  // namespace detail
 using namespace detail;
 PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
                                        const PythonWorkerRequest& request) const {
@@ -212,14 +212,16 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
     process::OneShotProcessSpec process_spec;
     process_spec.executable = resolved_environment.python_executable;
     process_spec.arguments = {spec.worker_script.string()};
-    process_spec.arguments.insert(process_spec.arguments.end(), spec.arguments.begin(), spec.arguments.end());
+    process_spec.arguments.insert(process_spec.arguments.end(), spec.arguments.begin(),
+                                  spec.arguments.end());
     process_spec.environment = std::move(resolved_environment.environment);
     process_spec.working_directory = working_directory;
     process_spec.deadline = execution_deadline;
     process_spec.max_stdout_bytes = spec.max_stdout_bytes;
     process_spec.max_stderr_bytes = spec.max_stderr_bytes;
-    auto transported = process::run_one_shot_process(process_spec, stdin_payload,
-        request.cancellation, request.worker_budget, request.budget_owner);
+    auto transported =
+        process::run_one_shot_process(process_spec, stdin_payload, request.cancellation,
+                                      request.worker_budget, request.budget_owner);
     result.status = std::move(transported.status);
     result.exit_code = transported.exit_code;
     result.timed_out = transported.timed_out;
@@ -442,5 +444,4 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
     return Status::Ok();
 }
 
-
-}
+}  // namespace openocean::python

@@ -24,7 +24,8 @@
     "cpp/src/process/pool_state.hpp",
     "cpp/src/process/pool_validation.hpp",
     "cpp/src/process/worker_budget_state.hpp",
-    "cpp/include/openocean/process/one_shot_process.hpp"
+    "cpp/include/openocean/process/one_shot_process.hpp",
+    "cpp/src/process/windows_arguments.hpp"
   ],
   "tests": [
     "test_plugin_data_plane",

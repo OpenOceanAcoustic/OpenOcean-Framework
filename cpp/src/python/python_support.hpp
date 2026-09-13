@@ -13,4 +13,4 @@ namespace openocean::python::detail {
                                     const std::filesystem::path& root);
 [[nodiscard]] std::string payload_to_string(const DataPayload& payload);
 [[nodiscard]] DataPayload string_to_payload(std::string_view text);
-}
+}  // namespace openocean::python::detail

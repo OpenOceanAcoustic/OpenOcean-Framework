@@ -1,12 +1,13 @@
 #pragma once
 #include <algorithm>
 #include <filesystem>
+
 #include "openocean/process/process_pool.hpp"
 namespace openocean::process::detail {
 constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 
-[[nodiscard]] inline Status process_error(ErrorCode code, std::string message, std::string field_path,
-                                   std::string suggestion) {
+[[nodiscard]] inline Status process_error(ErrorCode code, std::string message,
+                                          std::string field_path, std::string suggestion) {
     return Status::Error(code, std::move(message), "process.pool", {}, {}, std::move(field_path),
                          std::move(suggestion));
 }
@@ -27,7 +28,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 }
 
 [[nodiscard]] inline bool path_inside_root(const std::filesystem::path& candidate,
-                                    const std::filesystem::path& root) {
+                                           const std::filesystem::path& root) {
     const auto normalized_candidate = normalized_absolute(candidate);
     const auto normalized_root = normalized_absolute(root);
     if (normalized_candidate.empty() || normalized_root.empty()) return false;
@@ -44,5 +45,4 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
            protocol == kProcessWorkerProtocolV3 || protocol == kProcessWorkerProtocolV4;
 }
 
-
-} // namespace openocean::process::detail
+}  // namespace openocean::process::detail

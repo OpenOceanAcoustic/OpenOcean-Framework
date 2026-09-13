@@ -10,6 +10,5 @@ namespace openocean::python::detail {
                                                                std::string_view field_path);
 [[nodiscard]] Status validate_protocol(std::string_view protocol, std::string_view field_path);
 [[nodiscard]] PythonPipeContract effective_pipe_contract(const PythonWorkerSpec& spec);
-[[nodiscard]] Status validate_data_ref_basic(const PythonDataRef& ref,
-                                             std::string_view field_path);
-}
+[[nodiscard]] Status validate_data_ref_basic(const PythonDataRef& ref, std::string_view field_path);
+}  // namespace openocean::python::detail

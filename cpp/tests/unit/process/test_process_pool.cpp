@@ -11,6 +11,7 @@
 
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/process/one_shot_process.hpp"
 #include "openocean/process/process_pool.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
@@ -952,4 +953,106 @@ TEST_CASE("Pool shutdown cancels an active request without a caller token",
     CHECK(budget->stats().active_workers == 0);
     std::this_thread::sleep_for(1700ms);
     CHECK_FALSE(std::filesystem::exists(marker));
+}
+
+TEST_CASE("One-shot transport refuses cancelled and expired launches before taking a worker slot",
+          "[unit][process][oneshot][worker-budget]") {
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    OneShotProcessSpec spec;
+    spec.executable = "a-program-that-must-never-launch";
+    spec.deadline = std::chrono::steady_clock::now() + 1s;
+    concurrency::CancellationTokenSource cancelled;
+    cancelled.cancel();
+    const auto cancelled_result =
+        run_one_shot_process(spec, "request\n", cancelled.token(), budget);
+    CHECK(cancelled_result.status.code() == ErrorCode::kCancelled);
+    CHECK(budget->stats().peak_workers == 0);
+    spec.deadline = std::chrono::steady_clock::now() - 1ms;
+    const auto expired_result = run_one_shot_process(spec, "request\n", {}, budget);
+    CHECK(expired_result.status.code() == ErrorCode::kTimeout);
+    CHECK(budget->stats().peak_workers == 0);
+}
+
+TEST_CASE("An abandoned budget waiter cannot block the next owner's admission",
+          "[unit][process][worker-budget]") {
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    int first_owner = 1;
+    int cancelled_owner = 2;
+    int next_owner = 3;
+    auto held = budget->acquire(&first_owner, std::chrono::steady_clock::now() + 1s);
+    REQUIRE(held.ok());
+    concurrency::CancellationTokenSource cancelled;
+    auto waiting = std::async(std::launch::async, [&] {
+        return budget->acquire(&cancelled_owner, std::chrono::steady_clock::now() + 2s,
+                               cancelled.token());
+    });
+    CHECK(waiting.wait_for(50ms) == std::future_status::timeout);
+    cancelled.cancel();
+    REQUIRE(waiting.wait_for(1s) == std::future_status::ready);
+    CHECK(waiting.get().status().code() == ErrorCode::kCancelled);
+    held.value() = ProcessWorkerPermit{};
+    auto admitted = budget->acquire(&next_owner, std::chrono::steady_clock::now() + 500ms);
+    REQUIRE(admitted.ok());
+    CHECK(budget->stats().active_workers == 1);
+    admitted.value() = ProcessWorkerPermit{};
+    CHECK(budget->stats().active_workers == 0);
+}
+
+TEST_CASE("One pool reclaims its own idle generation through the shared budget",
+          "[unit][process][worker-budget][generation]") {
+    require_worker_available();
+    TempRoot root;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    ProcessPoolManager pool({}, budget);
+    auto first = pool.acquire(make_key(1), make_spec(root.path));
+    REQUIRE(first.ok());
+    const auto first_worker = first.value().worker_id();
+    first.value() = WorkerLease{};
+    REQUIRE(pool.stats().idle_workers == 1);
+    auto second = pool.acquire(make_key(2), make_spec(root.path));
+    REQUIRE(second.ok());
+    CHECK(second.value().worker_id() != first_worker);
+    CHECK(budget->stats().peak_workers == 1);
+    CHECK(pool.stats().workers_destroyed == 1);
+    second.value() = WorkerLease{};
+    pool.shutdown();
+    CHECK(budget->stats().active_workers == 0);
+    CHECK(budget->stats().cleanup_failures == 0);
+}
+
+TEST_CASE("Pool key ordering compares identity fields without delimiter collisions",
+          "[unit][process][identity]") {
+    auto left = make_key();
+    auto right = make_key();
+    left.plugin_id = "model|provider";
+    left.plugin_version = "1";
+    right.plugin_id = "model";
+    right.plugin_version = "provider|1";
+    REQUIRE(left.to_string() == right.to_string());
+    CHECK_FALSE(left == right);
+    CHECK((left < right || right < left));
+    std::map<ProcessPoolKey, int> identities;
+    identities.emplace(left, 1);
+    identities.emplace(right, 2);
+    CHECK(identities.size() == 2);
+}
+
+TEST_CASE("Persistent worker arguments preserve spaces quotes and Windows path separators",
+          "[unit][process][platform][arguments]") {
+    require_worker_available();
+    TempRoot root;
+    auto spec = make_spec(root.path);
+    spec.arguments = {"",
+                      "two words",
+                      "C:\\plain\\path",
+                      "C:\\path with spaces\\",
+                      "quote\"inside",
+                      "slashes\\\\\"quote"};
+    ProcessPoolManager pool;
+    auto lease = pool.acquire(make_key(), spec);
+    REQUIRE(lease.ok());
+    auto response = lease.value().run(run_request("arguments", {{"mode", "echo_arguments"}}));
+    REQUIRE(response.ok());
+    const auto payload = nlohmann::json::parse(response.payload_json);
+    CHECK(payload.at("arguments").get<std::vector<std::string>>() == spec.arguments);
 }

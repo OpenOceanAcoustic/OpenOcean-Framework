@@ -1,5 +1,3 @@
-#include "openocean/process/process_pool.hpp"
-
 #include <algorithm>
 #include <array>
 #include <condition_variable>
@@ -16,7 +14,7 @@
 #include <thread>
 #include <utility>
 
-
+#include "openocean/process/process_pool.hpp"
 #include "pool_state.hpp"
 #include "pool_validation.hpp"
 namespace openocean::process {
@@ -42,25 +40,27 @@ void release_worker(const std::shared_ptr<PoolState>& state, const ProcessPoolKe
         return_to_pool = false;
     }
 
-    std::lock_guard<std::mutex> lock(state->mutex);
-    if (state->stats.active_leases > 0U) --state->stats.active_leases;
-    const auto found = state->buckets.find(key);
     bool returned = false;
-    if (return_to_pool && !state->shutting_down && found != state->buckets.end()) {
-        try {
-            found->second.idle.push_back(worker);
-            returned = true;
-        } catch (...) {
-            // Failed idle-queue growth falls back to destruction, not a leaked
-            // active-worker reservation or a falsely reusable lease.
-            worker->kill();
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->stats.active_leases > 0U) --state->stats.active_leases;
+        const auto found = state->buckets.find(key);
+        if (return_to_pool && !state->shutting_down && found != state->buckets.end()) {
+            try {
+                found->second.idle.push_back(worker);
+                returned = true;
+            } catch (...) {
+                // Failed queue growth retires the worker after releasing the registry lock.
+            }
+        }
+        if (!returned) {
+            if (found != state->buckets.end() && found->second.total > 0U) --found->second.total;
+            ++state->stats.workers_destroyed;
         }
     }
-    if (!returned) {
-        worker->kill();
-        if (found != state->buckets.end() && found->second.total > 0U) --found->second.total;
-        ++state->stats.workers_destroyed;
-    }
+    // Joining pipe readers and process-tree cleanup may block. The physical
+    // budget permit stays charged until kill finishes, independently of the registry.
+    if (!returned) worker->kill();
     state->cv.notify_all();
 }
 
@@ -139,4 +139,4 @@ void WorkerLease::release() noexcept {
     worker_.reset();
 }
 
-}
+}  // namespace openocean::process

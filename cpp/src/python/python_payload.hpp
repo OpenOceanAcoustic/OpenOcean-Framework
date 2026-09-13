@@ -20,4 +20,4 @@ namespace openocean::python::detail {
     const PythonDataRef& ref, const PythonWorkerSpec& spec, const compiler::PlanNode& node,
     std::string_view output_pin_id, std::string_view effective_cache_identity,
     std::string_view field_path);
-}
+}  // namespace openocean::python::detail

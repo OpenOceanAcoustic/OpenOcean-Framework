@@ -15,4 +15,4 @@ void prepend_environment_path(std::unordered_map<std::string, std::string>& envi
     const std::unordered_map<std::string, std::string>& environment, std::string_view field_path);
 [[nodiscard]] Status validate_environment_path_entries(
     const std::vector<std::filesystem::path>& entries, std::string_view field_path);
-}
+}  // namespace openocean::python::detail

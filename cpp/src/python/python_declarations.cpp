@@ -1,4 +1,4 @@
-#include "openocean/python/python_worker.hpp"
+#include "python_declarations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@
 #include <thread>
 #include <utility>
 
-#include "python_declarations.hpp"
+#include "openocean/python/python_worker.hpp"
 #include "python_support.hpp"
 namespace openocean::python {
 namespace detail {
@@ -52,7 +52,7 @@ namespace detail {
     return type;
 }
 
-}
+}  // namespace detail
 using namespace detail;
 plugin::PluginManifest python_plugin_manifest() {
     plugin::PluginManifest manifest;
@@ -128,5 +128,4 @@ types::TypeRegistry python_type_registry() {
     return registry;
 }
 
-
-}
+}  // namespace openocean::python

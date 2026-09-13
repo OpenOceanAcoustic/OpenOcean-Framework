@@ -1,4 +1,4 @@
-#include "openocean/python/python_worker.hpp"
+#include "python_payload.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,9 +20,9 @@
 
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/hashing/hash_builder.hpp"
-#include "python_payload.hpp"
-#include "python_support.hpp"
+#include "openocean/python/python_worker.hpp"
 #include "python_environment.hpp"
+#include "python_support.hpp"
 namespace openocean::python {
 namespace detail {
 [[nodiscard]] Result<PythonDataRef> python_input_for_node(const PythonWorkerOptions& options,
@@ -210,7 +210,7 @@ namespace detail {
         string_to_payload(artifact::artifact_descriptor_to_json(descriptor.value())));
 }
 
-}
+}  // namespace detail
 using namespace detail;
 
-}
+}  // namespace openocean::python

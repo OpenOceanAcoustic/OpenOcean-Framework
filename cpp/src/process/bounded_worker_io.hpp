@@ -4,6 +4,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+
 #include "openocean/process/process_lifecycle.hpp"
 namespace openocean::process::detail {
 #ifdef _WIN32
@@ -39,13 +40,13 @@ private:
     HANDLE handle_ = nullptr;
 };
 void read_windows_stream(HANDLE handle, std::size_t max_bytes, bool split_lines,
- std::deque<std::string>& lines, std::string& text, bool& truncated,
- bool& closed, std::mutex& mutex, std::condition_variable& cv,
- const std::atomic<bool>& stop);
+                         std::deque<std::string>& lines, std::string& text, bool& truncated,
+                         bool& closed, std::mutex& mutex, std::condition_variable& cv,
+                         const std::atomic<bool>& stop);
 #else
 void read_posix_stream(int fd, std::size_t max_bytes, bool split_lines,
- std::deque<std::string>& lines, std::string& text, bool& truncated,
- bool& closed, std::mutex& mutex, std::condition_variable& cv,
- const std::atomic<bool>& stop);
+                       std::deque<std::string>& lines, std::string& text, bool& truncated,
+                       bool& closed, std::mutex& mutex, std::condition_variable& cv,
+                       const std::atomic<bool>& stop);
 #endif
-}
+}  // namespace openocean::process::detail

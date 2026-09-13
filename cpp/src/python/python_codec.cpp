@@ -1,4 +1,4 @@
-#include "openocean/python/python_worker.hpp"
+#include "python_codec.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,9 +19,9 @@
 #include <utility>
 
 #include "openocean/diagnostics/severity.hpp"
-#include "python_codec.hpp"
-#include "python_support.hpp"
+#include "openocean/python/python_worker.hpp"
 #include "python_environment.hpp"
+#include "python_support.hpp"
 namespace openocean::python {
 namespace detail {
 constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
@@ -183,7 +183,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     return Status::Ok();
 }
 
-}
+}  // namespace detail
 using namespace detail;
 Status validate_python_pipe_contract(const PythonPipeContract& contract) {
     const auto check = [&](std::string_view actual, std::string_view expected,
@@ -650,5 +650,4 @@ Result<PythonWorkerResponse> python_worker_response_from_json(std::string_view j
     return Result<PythonWorkerResponse>::Ok(std::move(response));
 }
 
-
-}
+}  // namespace openocean::python
