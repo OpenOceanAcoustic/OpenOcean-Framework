@@ -64,6 +64,16 @@ def validate(root: Path, lock: dict, plugin_root: Path | None = None,
     for key in ("commit", "source_tree"):
         if not re.fullmatch(r"[0-9a-f]{40}", external.get(key, "")):
             raise ValueError(f"external plugin {key} must be an exact Git identity")
+    models = external.get("models")
+    if not isinstance(models, list) or len(models) != 1:
+        raise ValueError("reference plugin requires its exact RayMode model closure")
+    model = models[0]
+    if (model.get("path") != "model/openocean_bellhop" or
+            model.get("repository") != "OpenOceanAcoustic/OpenOcean-Field-RayMode"):
+        raise ValueError("unexpected reference model path or repository")
+    for key in ("commit", "source_tree"):
+        if not re.fullmatch(r"[0-9a-f]{40}", model.get(key, "")):
+            raise ValueError(f"external model {key} must be an exact Git identity")
     if require_external and plugin_root is None:
         raise ValueError("release verification requires --plugin-root at the locked commit")
     if plugin_root is not None:
@@ -75,6 +85,24 @@ def validate(root: Path, lock: dict, plugin_root: Path | None = None,
             raise ValueError("external plugin commit/tree mismatch")
         if git(plugin_root, "status", "--porcelain", "--untracked-files=normal"):
             raise ValueError("external plugin checkout must be clean")
+        gitlinks = [line for line in git(plugin_root, "ls-tree", "-r", "HEAD").splitlines()
+                    if line.startswith("160000 ")]
+        if gitlinks != [f"160000 commit {model['commit']}\t{model['path']}"]:
+            raise ValueError("external plugin gitlink closure differs from locked model")
+        declared_url = git(plugin_root, "config", "-f", ".gitmodules",
+                           "--get", "submodule.openocean_bellhop.url")
+        if declared_url != f"https://github.com/{model['repository']}.git":
+            raise ValueError("external model repository differs from plugin submodule declaration")
+        model_root = (plugin_root / model["path"]).resolve()
+        if not model_root.is_relative_to(plugin_root):
+            raise ValueError("external model checkout escapes the plugin root")
+        if Path(git(model_root, "rev-parse", "--show-toplevel")).resolve() != model_root:
+            raise ValueError("external model submodule is not initialized")
+        if (git(model_root, "rev-parse", "HEAD") != model["commit"] or
+                git(model_root, "rev-parse", "HEAD^{tree}") != model["source_tree"]):
+            raise ValueError("external model commit/tree mismatch")
+        if git(model_root, "status", "--porcelain", "--untracked-files=normal"):
+            raise ValueError("external model checkout must be clean")
     result = copy.deepcopy(lock)
     result.update(ok=True, component_count=4, external_verified=plugin_root is not None)
     if resolve:

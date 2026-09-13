@@ -29,9 +29,17 @@
     },
     "bellhop_reference_plugin": {
       "repository": "OpenOceanAcoustic/OpenOcean-Framework-Plugin-Bellhop",
-      "commit": "3fb89a2ae06225d91bebfc0562aa0f74c01b6230",
-      "component_version": "1.0.0",
-      "source_tree": "f0e8e47776499f95260e34c36b074202327eb085"
+      "commit": "bd6204e7e63bd6d70c0e980690173910d80d2d4d",
+      "component_version": "0.2.0",
+      "source_tree": "db34b4130a306d0ae7a7eae67084ac93f623dcb5",
+      "models": [
+        {
+          "path": "model/openocean_bellhop",
+          "repository": "OpenOceanAcoustic/OpenOcean-Field-RayMode",
+          "commit": "4d3cfdf225805579f554716c911b67f72c4b8f17",
+          "source_tree": "d4528417c59d125db21ee630a147cd4d009745fa"
+        }
+      ]
     }
   },
   "repository": "OpenOceanAcoustic/OpenOcean-Framework"
