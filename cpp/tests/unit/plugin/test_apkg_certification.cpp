@@ -309,6 +309,53 @@ TEST_CASE("APKG certification: fault profile never invents undeclared cases",
     REQUIRE(find_check(report, "fault.timeout.expected_failure") == nullptr);
 }
 
+TEST_CASE("APKG certification: recovery computation has its own runtime budget",
+          "[unit][plugin][certification][fault][defensive]") {
+    TempRoot temp;
+    auto package = build_core_chain_process_worker_package(OO_PROCESS_POOL_MOCK_WORKER_PATH);
+    REQUIRE(package.ok());
+    auto& fixture = *package.certification_fault_fixture;
+    fixture.cases = {fixture.cases.at(2)};
+    fixture.healthy_payload_json = R"({"mode":"sleep","ms":1200})";
+    auto built = build_apkg_package(package, temp.path / "slow-recovery.apkg");
+    REQUIRE(built.ok());
+    ApkgValidationOptions options;
+    options.package_root = built.value().package_root;
+    options.isolation_root = temp.path / "isolation";
+    options.profile = ApkgValidationProfile::kFault;
+    options.health_timeout = std::chrono::milliseconds{1000};
+    const auto report = ApkgValidator{}.validate(options);
+    INFO(apkg_validation_report_to_json(report).dump(2));
+    REQUIRE(report.ok());
+    REQUIRE(find_check(report, "fault.bad-json.healthy_recovery")->passed);
+    REQUIRE(report.facts.at("fault.bad-json.recovery_run_timeout_ms") == "120000");
+    REQUIRE(report.resources.quiescent());
+}
+
+TEST_CASE("APKG certification: failed recovery retains the process diagnostic",
+          "[unit][plugin][certification][fault][defensive]") {
+    TempRoot temp;
+    auto package = build_core_chain_process_worker_package(OO_PROCESS_POOL_MOCK_WORKER_PATH);
+    REQUIRE(package.ok());
+    auto& fixture = *package.certification_fault_fixture;
+    fixture.cases = {fixture.cases.at(2)};
+    fixture.healthy_payload_json = R"({"mode":"mismatch"})";
+    auto built = build_apkg_package(package, temp.path / "failed-recovery.apkg");
+    REQUIRE(built.ok());
+    ApkgValidationOptions options;
+    options.package_root = built.value().package_root;
+    options.isolation_root = temp.path / "isolation";
+    options.profile = ApkgValidationProfile::kFault;
+    const auto report = ApkgValidator{}.validate(options);
+    REQUIRE_FALSE(report.ok());
+    const auto* recovery = find_check(report, "fault.bad-json.healthy_recovery");
+    REQUIRE(recovery != nullptr);
+    REQUIRE_FALSE(recovery->passed);
+    REQUIRE(recovery->status.field_path() == "request_id");
+    REQUIRE(recovery->status.message().find("request_id") != std::string::npos);
+    REQUIRE(report.resources.quiescent());
+}
+
 TEST_CASE("APKG certification: full profile composes every certification phase",
           "[unit][plugin][certification][full][integration]") {
     TempRoot temp;

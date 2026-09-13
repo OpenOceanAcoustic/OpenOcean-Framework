@@ -341,6 +341,8 @@ bool run_fault_matrix(ApkgValidationReport& report, const ApkgValidationOptions&
             }
 
             bool healthy_recovery = false;
+            auto recovery_status = error(ErrorCode::kPluginError,
+                                         "recovery skipped because fault isolation did not pass");
             if (expected_failure && post_fault_quiescent) {
                 auto lease = pool.acquire(resolved.value().spec.pool_key, worker);
                 if (lease.ok()) {
@@ -349,16 +351,23 @@ bool run_fault_matrix(ApkgValidationReport& report, const ApkgValidationOptions&
                     request.run_id = "certification-recovery-" + fault.id;
                     request.node_id = "apkg-certification";
                     request.payload_json = fixture.healthy_payload_json;
-                    request.timeout = options.health_timeout;
+                    // The healthy fixture performs a model computation, not a
+                    // handshake. Use its resolved run budget, independently of
+                    // the deliberately short injected-fault and health budgets.
+                    request.timeout = resolved.value().spec.worker.run_timeout;
+                    report.facts[prefix + ".recovery_run_timeout_ms"] =
+                        std::to_string(request.timeout.count());
                     const auto healthy = lease.value().run(request);
                     healthy_recovery = healthy.ok();
+                    recovery_status = healthy.status;
+                } else {
+                    recovery_status = lease.status();
                 }
             }
             check(report, prefix + ".healthy_recovery", "fault", healthy_recovery,
                   healthy_recovery ? "fresh worker completed the immediate healthy request"
                                    : "healthy request failed after the declared fault",
-                  error(ErrorCode::kPluginError,
-                        "fault case contaminated the following healthy request"));
+                  recovery_status);
             if (!healthy_recovery) {
                 retain_first_failure(report);
                 all_passed = false;
