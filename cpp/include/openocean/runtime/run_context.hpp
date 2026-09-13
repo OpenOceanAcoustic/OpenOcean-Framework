@@ -187,6 +187,9 @@ public:
                                        const std::string& pin_id,
                                        const std::string& schema_id,
                                        const std::string& type_id) const;
+    // Remove only payloads owned by the named nodes, across all scoped contexts.
+    // Used to roll back callable-local data without replacing unrelated writes.
+    void erase_node_data(const std::vector<std::string>& node_ids);
     [[nodiscard]] std::map<std::string, DataPayload> checkpoint_data() const;
     [[nodiscard]] Status restore_checkpoint_data(
         std::map<std::string, DataPayload> entries) noexcept;

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <utility>
+#include <unordered_set>
 
 namespace openocean {
 namespace runtime {
@@ -282,6 +283,17 @@ RunContext::DataPayload RunContext::get_data(const ContextAddress& context,
     const auto it = data_store_.find(data_key(context, node_id, pin_id, schema_id, type_id));
     if (it == data_store_.end()) return {};
     return it->second;
+}
+
+void RunContext::erase_node_data(const std::vector<std::string>& node_ids) {
+    const std::unordered_set<std::string> owned(node_ids.begin(), node_ids.end());
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    std::erase_if(data_store_, [&](const auto& entry) {
+        const auto first = entry.first.find('\x1f');
+        if (first == std::string::npos) return false;
+        const auto second = entry.first.find('\x1f', first + 1);
+        return second != std::string::npos && owned.contains(entry.first.substr(first + 1, second - first - 1));
+    });
 }
 
 std::map<std::string, RunContext::DataPayload> RunContext::checkpoint_data() const {

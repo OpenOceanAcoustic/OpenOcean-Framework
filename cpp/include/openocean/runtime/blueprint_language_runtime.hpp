@@ -62,6 +62,19 @@ private:
     const ContractAdapterExecutorRegistry* adapters_;
     LanguageStateStore& state_store_;
     std::map<std::string, std::uint64_t> invocation_counters_;
+    // One language transaction may cross synchronous hybrid executor boundaries.
+    // Recursive locking keeps re-entry in the same transaction while serializing
+    // mutation of an instance owned by this interpreter.
+    std::recursive_mutex invoke_mutex_;
+    std::map<std::string, RunContext::DataPayload> pending_state_;
+    std::vector<std::string> active_asset_ids_;
+    std::vector<std::string> active_instance_paths_;
+    std::vector<std::string> active_instance_keys_;
+    std::vector<std::string> active_frame_ids_;
+    std::vector<std::string> transaction_nodes_;
+    std::size_t invoke_depth_ = 0;
+    std::string diagnostic_call_path_;
+    std::string diagnostic_node_;
 };
 
 }  // namespace openocean::runtime
