@@ -1,3 +1,4 @@
+import { loadGraphPluginMetadata } from '../blueprint/loadPluginMetadata';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { type Connection, type Edge, type Node, useEdgesState, useNodesState } from '@xyflow/react';
@@ -1151,7 +1152,12 @@ export function ScratchStudio() {
       await createSession(assetSession);
       await bindSessionToAsset(assetSession, project.project_id, asset.asset_id);
       const document = await getBlueprintDocument(assetSession);
-      const converted = graphToReactFlow(document.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+      const metadata = await loadGraphPluginMetadata(document.graph_json, pluginMetadata);
+      setPluginMetadata((known) => ({ ...known, ...metadata }));
+      const converted = graphToReactFlow(document.graph_json, {
+        pluginMetadata: metadata, nodeTemplates: nodeTemplatesQuery.data?.templates,
+        payloadDrafts: document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>,
+      });
       setSessionId(assetSession);
       setNodes(converted.nodes);
       setEdges(converted.edges);

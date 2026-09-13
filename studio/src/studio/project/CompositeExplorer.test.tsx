@@ -3,12 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import type { CompositePackageInspection } from '../../api/client';
-import { getCompositeDependencyGraph, inspectCompositePackage } from '../../api/client';
+import { getCompositeDependencyGraph, inspectCompositePackage, inspectPlugin } from '../../api/client';
 import { CompositeExplorer, type CompositeView } from './CompositeExplorer';
 
 vi.mock('../../api/client', async (original) => ({
   ...await original<typeof import('../../api/client')>(),
-  getCompositeDependencyGraph: vi.fn(), inspectCompositePackage: vi.fn(),
+  getCompositeDependencyGraph: vi.fn(), inspectCompositePackage: vi.fn(), inspectPlugin: vi.fn(),
 }));
 vi.mock('../blueprint/BlueprintCanvas', () => ({
   BlueprintCanvas: (props: ComponentProps<typeof import('../blueprint/BlueprintCanvas').BlueprintCanvas>) =>
@@ -44,6 +44,10 @@ const baseProps = { nodeTypes: {}, nodeTemplates: [], pluginMetadata: {}, projec
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(inspectPlugin).mockImplementation(async (id, version) => ({
+    ok: true, plugin_id: id, plugin_version: version, install_root: "",
+    package_json: {}, manifest_json: {}, interfaces: [],
+  }));
   vi.mocked(inspectCompositePackage).mockImplementation(async (id) => ({ ok: true, inspection: chain[id as keyof typeof chain].inspection }));
   vi.mocked(getCompositeDependencyGraph).mockImplementation(async (id) => ({ ok: true, dependency_graph: chain[id as keyof typeof chain].dependencyGraph }));
 });

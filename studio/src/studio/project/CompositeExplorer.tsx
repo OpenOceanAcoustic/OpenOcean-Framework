@@ -1,3 +1,4 @@
+import { loadGraphPluginMetadata } from '../../blueprint/loadPluginMetadata';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NodeTypes } from '@xyflow/react';
 
@@ -40,9 +41,20 @@ export function CompositeExplorer({ initial, nodeTypes, nodeTemplates, pluginMet
   const current = frames[frames.length - 1];
   const asset = current.inspection.asset_documents?.[current.assetId];
   const document = asset?.document;
+  const [internalMetadata, setInternalMetadata] = useState(pluginMetadata);
+  useEffect(() => {
+    if (!document) return;
+    const controller = new AbortController();
+    void loadGraphPluginMetadata(document.graph, { ...pluginMetadata, ...internalMetadata }, controller.signal)
+      .then((metadata) => { if (!controller.signal.aborted) setInternalMetadata(metadata); })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure));
+      });
+    return () => controller.abort();
+  }, [document, pluginMetadata]);
   const converted = useMemo(() => document ? graphToReactFlow(document.graph, {
-    nodeTemplates, pluginMetadata, payloadDrafts: document.node_payloads as Record<string, Record<string, unknown>>,
-  }) : { nodes: [], edges: [] }, [document, nodeTemplates, pluginMetadata]);
+    nodeTemplates, pluginMetadata: { ...pluginMetadata, ...internalMetadata }, payloadDrafts: document.node_payloads as Record<string, Record<string, unknown>>,
+  }) : { nodes: [], edges: [] }, [document, nodeTemplates, pluginMetadata, internalMetadata]);
   const handles = handlesFromEdges(converted.edges);
   const nodes = converted.nodes.map((node) => ({
     ...enrichNodeData(node, document?.node_payloads[node.id] as Record<string, unknown> ?? {},
