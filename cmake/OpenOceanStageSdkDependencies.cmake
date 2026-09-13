@@ -13,6 +13,9 @@ file(REMOVE_RECURSE "${SDK_ROOT}")
 file(MAKE_DIRECTORY "${SDK_ROOT}/include" "${SDK_ROOT}/third-party/include"
     "${SDK_ROOT}/lib" "${SDK_ROOT}/runtime" "${SDK_ROOT}/tools" "${SDK_ROOT}/cmake/modules")
 file(COPY "${SDK_SOURCE}/include/openocean" DESTINATION "${SDK_ROOT}/include")
+file(COPY "${SDK_SOURCE}/../sdk/python/openocean_sdk" DESTINATION "${SDK_ROOT}/python"
+    PATTERN "__pycache__" EXCLUDE PATTERN "*.pyc" EXCLUDE)
+file(COPY "${SDK_SOURCE}/../sdk/python/pyproject.toml" DESTINATION "${SDK_ROOT}/python")
 file(COPY "${SDK_GENERATED}/openocean" DESTINATION "${SDK_ROOT}/include")
 foreach(_headers IN ITEMS nlohmann eigen xxhash)
     file(COPY "${SDK_SOURCE}/third-party/include/${_headers}" DESTINATION "${SDK_ROOT}/third-party/include")

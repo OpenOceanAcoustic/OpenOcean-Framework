@@ -1,0 +1,78 @@
+"""Authored regression scenarios. Execution is deferred by user instruction."""
+import dataclasses
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from typing import ClassVar
+
+from openocean_sdk import ContractError, ContractModel, Node
+from openocean_sdk.generate import generate
+
+
+@dataclasses.dataclass(kw_only=True)
+class Reading(ContractModel):
+    __contract__: ClassVar[dict] = {
+        "id": "example.reading", "version": "1.0.0", "name": "Reading",
+        "namespace": "example", "fields": [
+            {"id": "value", "type": "float64", "min": 0},
+            {"id": "label", "type": "string", "required": False},
+        ],
+    }
+    __package__: ClassVar[dict] = {"id": "example", "version": "1.0.0", "digest": "sha256:" + "0" * 64}
+    value: float
+    label: str | None = None
+
+
+class ContractSdkTests(unittest.TestCase):
+    def test_public_type_automatically_binds_interface(self):
+        def transform(source: Reading) -> Reading:
+            return source
+        spec = Node.from_callable("transform", transform).descriptor()
+        self.assertEqual(spec["input_ports"][0]["schema_id"], "example.reading")
+        self.assertEqual(spec["output_ports"][0]["schema_version"], "1.0.0")
+
+    def test_inheritance_alone_does_not_grant_identity(self):
+        class Unregistered(Reading):
+            pass
+        with self.assertRaises(ContractError):
+            Node("transform").input(Unregistered, "input")
+
+    def test_invalid_wire_does_not_construct_success(self):
+        for value in ({"value": True}, {"value": -1}, {"value": float("nan")},
+                      {"value": 1, "unknown": 2}, {}):
+            with self.subTest(value=value), self.assertRaises(ContractError):
+                Reading.from_dict(value)
+        with self.assertRaises(ContractError):
+            Reading.from_json('{"value":1,"value":2}')
+
+    def test_omitted_optional_roundtrip(self):
+        value = Reading.from_dict({"value": 1})
+        self.assertEqual(Reading.from_json(value.to_json()), value)
+
+    def test_new_package_does_not_change_existing_generated_types(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = root / "base.json"
+            base.write_text(json.dumps({"format": "openocean.contract-package.v1",
+                                       "package": {"id": "example", "version": "1.0.0"},
+                                       "dependencies": [], "contracts": [Reading.__contract__]}))
+            extension = root / "signal.json"
+            extension.write_text(json.dumps({"format": "openocean.contract-package.v1",
+                "package": {"id": "experimental-signal", "version": "1.0.0"},
+                "dependencies": [{"package_id": "example", "version": "1.0.0",
+                                  "digest": "sha256:" + hashlib.sha256(base.read_bytes()).hexdigest()}],
+                "contracts": [{"id": "example.signal", "version": "1.0.0", "name": "Signal",
+                               "namespace": "experiment", "fields": [{"id": "reading", "type": "ref", "ref": "example.reading"}]}]}))
+            generate([base], root / "before", "sample")
+            generate([base, extension], root / "after", "sample")
+            for relative in ("include/openocean/domain/example.hpp", "python/sample/example.py"):
+                self.assertEqual((root / "before" / relative).read_bytes(), (root / "after" / relative).read_bytes())
+            base.write_text(base.read_text() + "\n")
+            with self.assertRaises(ContractError):
+                generate([base, extension], root / "invalid", "sample")
+
+
+if __name__ == "__main__":
+    unittest.main()
