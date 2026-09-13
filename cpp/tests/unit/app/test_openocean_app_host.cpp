@@ -816,7 +816,7 @@ TEST_CASE("openocean_app_host exports a standalone versioned control contract",
     REQUIRE(contract.at("format") == "openocean.app_host.control_contract");
     REQUIRE(contract.at("format_version") == 1);
     REQUIRE(contract.at("contract_version") == "openocean.app_host.control.v1");
-    REQUIRE(contract.at("framework_version") == "0.0.1-alpha.1");
+    REQUIRE(contract.at("framework_version") == "0.0.2-alpha.1");
     REQUIRE_FALSE(contract.at("source_commit").get<std::string>().empty());
     REQUIRE_FALSE(contract.at("build_type").get<std::string>().empty());
     REQUIRE_FALSE(contract.at("target_arch").get<std::string>().empty());

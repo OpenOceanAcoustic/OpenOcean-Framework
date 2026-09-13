@@ -27,10 +27,10 @@ def test_contract_endpoint_and_openapi_are_ui_ready(client: TestClient) -> None:
     assert contract.status_code == 200, contract.text
     body = contract.json()
     assert body["contract_version"] == CONTRACT_VERSION
-    assert body["product_version"] == "0.0.1-alpha.1"
-    assert body["framework_version"] == "0.0.1-alpha.1"
-    assert body["service_version"] == "0.0.1-alpha.1"
-    assert body["studio_version"] == "0.0.1-alpha.1"
+    assert body["product_version"] == "0.0.2-alpha.1"
+    assert body["framework_version"] == "0.0.2-alpha.1"
+    assert body["service_version"] == "0.0.2-alpha.1"
+    assert body["studio_version"] == "0.0.2-alpha.1"
     assert body["contract_versions"] == {
         "app_host": "openocean.app_host.control.v1",
         "rest": "openocean.service.rest.v1",

@@ -24,7 +24,7 @@ def test_service_entrypoint_binds_only_to_loopback(monkeypatch: pytest.MonkeyPat
 
 def test_service_entrypoint_reports_product_version(capsys: pytest.CaptureFixture[str]) -> None:
     assert service_main.main(["--version"]) == 0
-    assert capsys.readouterr().out.strip() == "openocean_service 0.0.1-alpha.1"
+    assert capsys.readouterr().out.strip() == "openocean_service 0.0.2-alpha.1"
 
 
 def test_service_entrypoint_honors_shutdown_file(

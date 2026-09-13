@@ -43,7 +43,7 @@ TEST_CASE("library_version returns the current baseline", "[version]") {
 
 TEST_CASE("product build facts expose the canonical alpha release identity", "[version][release]") {
     const auto facts = product_build_facts();
-    REQUIRE(facts.product_version == "0.0.1-alpha.1");
+    REQUIRE(facts.product_version == "0.0.2-alpha.1");
     REQUIRE_FALSE(facts.source_commit.empty());
     REQUIRE_FALSE(facts.build_type.empty());
     REQUIRE_FALSE(facts.target_arch.empty());

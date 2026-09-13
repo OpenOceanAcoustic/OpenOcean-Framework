@@ -70,6 +70,8 @@ def create_app(config: ServiceConfig | None = None) -> FastAPI:
         message = str(exc.status.get("message", "")).lower()
         if code == "FileNotFound" and field_path == "OPENOCEAN_APP_HOST":
             http_status = 502
+        elif code == "ResourceExhausted":
+            http_status = 429
         elif code == "PluginVersionMismatch":
             http_status = 409
         elif code in {"PluginNotFound", "FileNotFound", "MissingDependency"}:

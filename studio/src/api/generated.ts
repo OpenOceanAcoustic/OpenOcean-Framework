@@ -1761,6 +1761,12 @@ export interface components {
              */
             node_template_id: string;
             /**
+             * Package Execution Kind
+             * @description Backend package execution kind: native_worker, generic_cli, or blueprint_program.
+             * @default unknown
+             */
+            package_execution_kind: string;
+            /**
              * Plugin Display Name
              * @description Package display name from the installed APKG manifest.
              * @default

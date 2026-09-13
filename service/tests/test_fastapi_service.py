@@ -671,6 +671,7 @@ def test_hybrid_fastapi_chain_runs_installed_process_plugin_on_selected_branch(
         if item["plugin_id"] == "openocean.example.core_chain"
         and item["manifest_node_id"] == "Example.CoreChain.Sum"
     )
+    assert plugin_template["package_execution_kind"] == "native_worker"
     assert {socket["pin_id"] for socket in plugin_template["sockets"]
             if socket["socket_kind"] == "exec"} >= {"in", "done", "failed"}
     failure_socket = next(

@@ -15,7 +15,7 @@ def _valid_contract() -> dict:
         "format_version": 1,
         "contract_version": "openocean.app_host.control.v1",
         "transport": "ndjson_stdio",
-        "framework_version": "0.0.1-alpha.1",
+        "framework_version": "0.0.2-alpha.1",
         "commands": [{"name": "ping"}],
     }
 

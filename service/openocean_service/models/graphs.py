@@ -109,6 +109,7 @@ class BlueprintSocketDescriptor(BaseModel):
 
 
 class BlueprintNodeTemplate(BaseModel):
+    package_execution_kind: str = Field(default="unknown", description="Backend package execution kind: native_worker, generic_cli, or blueprint_program.")
     node_template_id: str = Field(description="Stable backend template id.")
     manifest_node_id: str = Field(description="Manifest node kind.")
     display_name: str = Field(description="Human-readable node template name.")

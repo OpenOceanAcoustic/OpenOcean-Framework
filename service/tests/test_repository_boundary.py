@@ -12,7 +12,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 def test_service_resolves_its_own_repository_root_and_version() -> None:
     assert _repo_root() == REPOSITORY_ROOT
-    assert _source_component_version() == "0.0.1-alpha.1"
+    assert _source_component_version() == "0.0.2-alpha.1"
 
 
 def test_checked_openapi_artifact_matches_runtime_schema(service_config) -> None:

@@ -94,10 +94,10 @@ def load_config() -> ServiceConfig:
     app_host_path = Path(
         os.getenv(
             "OPENOCEAN_APP_HOST",
-            str(repo_root / "runtime" / "openocean_app_host.exe"),
+            str(repo_root / "runtime" / ("openocean_app_host.exe" if os.name == "nt" else "openocean_app_host")),
         )
     ).resolve()
-    default_builder = repo_root / "runtime" / "openocean_plugin_builder.exe"
+    default_builder = repo_root / "runtime" / ("openocean_plugin_builder.exe" if os.name == "nt" else "openocean_plugin_builder")
     plugin_builder_path = Path(
         os.getenv(
             "OPENOCEAN_PLUGIN_BUILDER",

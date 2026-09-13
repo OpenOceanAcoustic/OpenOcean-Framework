@@ -20,7 +20,7 @@ def test_ops_health_config_state_and_logs(client: TestClient) -> None:
     assert health.status_code == 200
     assert health.json()["ok"] is True
     assert health.json()["status"] == "ok"
-    assert health.json()["product_version"] == "0.0.1-alpha.1"
+    assert health.json()["product_version"] == "0.0.2-alpha.1"
     assert health.json()["source_commit"]
     assert health.json()["build_type"]
     assert health.json()["target_arch"]
@@ -163,3 +163,17 @@ def test_ops_cleanup_dry_run_apply_boundaries(client: TestClient) -> None:
     assert not artifact_dir.exists()
     assert service.store.run_record_path("ops-running-run").exists()
     assert plugin_store_file.exists()
+
+
+def test_resource_exhaustion_is_http_429(service_config: ServiceConfig) -> None:
+    from openocean_service.adapters.app_host import AppHostError
+    app = create_app(service_config)
+    @app.get("/__test_exhaustion")
+    def exhausted():
+        raise AppHostError("capacity reached", status={
+            "code": "ResourceExhausted", "message": "four runs active",
+            "field_path": "max_concurrent_runs"})
+    with TestClient(app) as client:
+        response = client.get("/__test_exhaustion")
+        assert response.status_code == 429
+        assert response.json()["status"]["field_path"] == "max_concurrent_runs"

@@ -395,6 +395,12 @@
             "title": "Node Template Id",
             "type": "string"
           },
+          "package_execution_kind": {
+            "default": "unknown",
+            "description": "Backend package execution kind: native_worker, generic_cli, or blueprint_program.",
+            "title": "Package Execution Kind",
+            "type": "string"
+          },
           "plugin_display_name": {
             "default": "",
             "description": "Package display name from the installed APKG manifest.",
