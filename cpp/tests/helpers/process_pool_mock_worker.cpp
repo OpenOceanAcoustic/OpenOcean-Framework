@@ -16,6 +16,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -84,10 +89,28 @@ bool write_shared_memory(const std::string& shared_name,
     CloseHandle(handle);
     return true;
 #else
-    (void)shared_name;
-    (void)text;
-    error = "shared memory mock write is only implemented on Windows";
-    return false;
+    constexpr std::string_view prefix = "Local\\";
+    if (!shared_name.starts_with(prefix) || text.empty()) {
+        error = "invalid Framework shared mapping name or size";
+        return false;
+    }
+    const auto name = "/" + shared_name.substr(prefix.size());
+    const int fd = ::shm_open(name.c_str(), O_RDWR | O_CLOEXEC, 0);
+    if (fd < 0) { error = "shm_open failed"; return false; }
+    struct stat info{};
+    if (::fstat(fd, &info) != 0 || info.st_size < 0 ||
+        static_cast<std::uint64_t>(info.st_size) < text.size()) {
+        ::close(fd);
+        error = "shared mapping size is invalid";
+        return false;
+    }
+    void* view = ::mmap(nullptr, text.size(), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    ::close(fd);
+    if (view == MAP_FAILED) { error = "mmap failed"; return false; }
+    std::memcpy(view, text.data(), text.size());
+    const bool unmapped = ::munmap(view, text.size()) == 0;
+    if (!unmapped) error = "munmap failed";
+    return unmapped;
 #endif
 }
 
