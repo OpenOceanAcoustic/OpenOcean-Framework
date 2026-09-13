@@ -98,3 +98,32 @@ Dependencies loaded dynamically by name (rather than declared to the native
 loader) must be explicitly supplied by the factory in `runtime_files`, using
 `lock_package_runtime_file()`. Exporters preserve these declarations and add
 the worker's native loader closure; duplicate destinations are rejected.
+
+## Instrumented SDK build contract
+
+ASAN and UBSAN bundles export their compile and executable link flags through
+`OpenOceanSDK::BuildSettings`, transitively through every module. Consumers do
+not recreate sanitizer flags manually. The bundle records sanitizer modes,
+compiler version and frontend, architecture, and the libstdc++ string ABI.
+A mismatching compiler/frontend or string ABI fails configuration. MSVC runtime
+and configuration checks also remain mandatory. Use the same compiler version
+as the SDK producer; a different compiler requires its own rebuilt bundle.
+
+`OPENOCEAN_SDK_EXPECT_SANITIZERS` can require an exact semicolon-separated list
+(`address`, `undefined`, or `address;undefined`). An explicitly empty value
+requires an uninstrumented SDK. Conflicting explicit sanitizer flags are
+rejected. A sanitized SDK supplies instrumentation to its consumers, including
+code compiled from public inline/template definitions.
+
+For clang-cl ASAN, the producer locates compiler-rt through the selected
+compiler's resource directory and bundles the ASAN auto-link/thunk libraries
+and runtime DLL closure. Consumers resolve these libraries inside the copied
+SDK. Windows `NOMINMAX` is a CMake build definition; public SDK headers do not
+introduce registration or platform macros themselves. Required Windows runtime
+validation remains a Windows CI gate.
+
+The standalone smoke test links and runs a normal instrumented module caller,
+requires ASAN/UBSAN to detect controlled invalid operations, rejects mismatched
+compiler/frontend/string ABI/sanitizer contracts, then exercises the installed
+worker after hiding the SDK. These tests do not substitute for full sanitizer
+or coverage certification of the Framework.

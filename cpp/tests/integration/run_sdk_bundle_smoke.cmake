@@ -200,6 +200,61 @@ if(NOT installed_result EQUAL 0 OR NOT installed_output MATCHES "\\\"result\\\":
     message(FATAL_ERROR "Installed worker requires its removed SDK/build environment: ${installed_error} ${installed_output}")
 endif()
 
+# The independent caller obtains instrumentation through the imported module.
+# Normal execution must work; deliberately invalid operations must be detected.
+if(OO_SDK_SANITIZERS)
+    execute_process(COMMAND "${BINARY_DIR}/sanitizer_probe${worker_suffix}"
+        RESULT_VARIABLE probe_result ERROR_VARIABLE probe_error TIMEOUT 30)
+    if(NOT probe_result EQUAL 0)
+        message(FATAL_ERROR "Sanitized SDK consumer normal execution failed: ${probe_error}")
+    endif()
+    foreach(sanitizer IN LISTS OO_SDK_SANITIZERS)
+        if(sanitizer STREQUAL "address" OR sanitizer STREQUAL "undefined")
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E env "UBSAN_OPTIONS=halt_on_error=1"
+                "${BINARY_DIR}/sanitizer_probe${worker_suffix}" "${sanitizer}"
+                RESULT_VARIABLE invalid_result ERROR_VARIABLE invalid_error TIMEOUT 30)
+            file(WRITE "${BINARY_DIR}/sanitizer-${sanitizer}.stderr.txt" "${invalid_error}")
+            if(invalid_result EQUAL 0 OR NOT invalid_error MATCHES "AddressSanitizer|runtime error:")
+                message(FATAL_ERROR "Imported SDK did not instrument ${sanitizer} consumer: ${invalid_error}")
+            endif()
+            message(STATUS "SDK ${sanitizer} instrumentation rejected the controlled invalid operation")
+        endif()
+    endforeach()
+endif()
+
+foreach(contract_case IN ITEMS sanitizer frontend compiler string_abi)
+    set(extra_flags)
+    if(contract_case STREQUAL "sanitizer")
+        list(APPEND extra_flags "-DOPENOCEAN_SDK_EXPECT_SANITIZERS=incompatible")
+        set(expected_message "sanitizer contract")
+    elseif(contract_case STREQUAL "string_abi")
+        if(OO_SDK_GLIBCXX_ABI STREQUAL "none")
+            continue()
+        endif()
+        math(EXPR opposite_abi "1 - ${OO_SDK_GLIBCXX_ABI}")
+        list(APPEND extra_flags "-DCMAKE_CXX_FLAGS=-D_GLIBCXX_USE_CXX11_ABI=${opposite_abi}")
+        set(expected_message "string ABI")
+    else()
+        file(READ "${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake" manifest_before)
+        if(contract_case STREQUAL "frontend")
+            file(APPEND "${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake" "\nset(OO_SDK_FRONTEND incompatible)\n")
+        else()
+            file(APPEND "${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake" "\nset(OO_SDK_COMPILER_VERSION 0.0.0)\n")
+        endif()
+        set(expected_message "compiler version/frontend")
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${BINARY_DIR}-bad-${contract_case}"
+        -G Ninja "-DOpenOceanSDK_DIR=${SDK_DIR}/cmake" "-DCMAKE_CXX_COMPILER=${CXX_COMPILER}"
+        "-DCMAKE_BUILD_TYPE=${BUILD_CONFIG}" ${extra_flags}
+        RESULT_VARIABLE bad_contract_result OUTPUT_QUIET ERROR_VARIABLE bad_contract_error)
+    if(contract_case STREQUAL "frontend" OR contract_case STREQUAL "compiler")
+        file(WRITE "${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake" "${manifest_before}")
+    endif()
+    if(bad_contract_result EQUAL 0 OR NOT bad_contract_error MATCHES "${expected_message}")
+        message(FATAL_ERROR "Incompatible ${contract_case} SDK was not rejected: ${bad_contract_error}")
+    endif()
+endforeach()
+
 # Removing one module must fail during package import, before compilation.
 file(REMOVE "${SDK_DIR}/lib/${OO_SDK_LIBRARY_openocean_compiler}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${BINARY_DIR}-missing-module"

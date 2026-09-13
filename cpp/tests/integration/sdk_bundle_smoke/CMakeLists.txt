@@ -26,3 +26,8 @@ foreach(module IN LISTS OO_SDK_MODULES)
 endforeach()
 add_executable(module_consumer module_consumer.cpp)
 target_link_libraries(module_consumer PRIVATE OpenOceanSDK::foundation)
+
+if(OO_SDK_SANITIZERS)
+    add_executable(sanitizer_probe sanitizer_probe.cpp)
+    target_link_libraries(sanitizer_probe PRIVATE OpenOceanSDK::foundation)
+endif()
