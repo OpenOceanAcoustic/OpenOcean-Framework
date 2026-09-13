@@ -53,16 +53,16 @@ These guarantees provide fault containment, not hostile-code OS sandboxing.
 ## Work status and evidence
 
 Integration branch: `feat/framework-0.0.2`; integrated behavior checkpoint:
-`2272125`. Baseline: `f5709ce` (CTest 88/96, Service 39/43, Studio 55/55).
+`86ee537`. Baseline: `f5709ce` (CTest 88/96, Service 39/43, Studio 55/55).
 
 | Package | Owner role | State / next dependency |
 |---|---|---|
 | G0 | Integration | Integrated; shared interface changes coordinated explicitly |
-| W1 | Foundation / Integration | Integrated module graph and identity; strict value parsing and cleanup repair in progress |
+| W1 | Foundation / Integration | Integrated module graph, identity, strict Value/ParameterSet parsing, thread-safe units and observable cleanup |
 | W2 | Process | Integrated shared permits, protocol exception containment, Linux process cleanup; Windows evidence pending |
 | W3 | Artifact | Integrated physical mapping ledger, checked header and nested producer identity; platform certification pending |
 | W4 | Compiler | Integrated path availability, Sequence, reference model, strict graph parsing and transactional edit validation |
-| W5 | Runtime / Observability | Integrated mixed continuations, owned state/checkpoints, nested Snapshot sources and acknowledged cancellation |
+| W5 | Runtime / Observability | Integrated mixed continuations, owned state/checkpoints, nested Snapshot/Trace sources and acknowledged cancellation |
 | W6 | SDK / Project | Integrated immutable dependency closure, journal-backed assets and explicit revisioned parent-reference update |
 | W7 | Service / Studio | Integrated backend validation and nested editor; real browser development cases passed |
 | W8 | Verification / Distribution | Implementing strict coverage gates, native platforms, acceptance workloads and external plugin certification |
@@ -73,18 +73,33 @@ in `/mnt/repo/ly/OOA_Framework/audits/`:
 
 - `cancel-acknowledgement-tests.log`: Engine and Language full targets passed,
   including active-worker exception cancellation and paused checkpoint abandonment.
-- `service-strict-graph-tests.log`: 49/49 real AppHost/Service tests passed.
+- `service-current-native.log`: 49/49 real AppHost/Service tests passed after
+  the current native rebuild.
 - `studio-contracts-latest-tests.log`: 66/66 tests; corresponding Vite build passed.
 - `w8-observe-real-browser.log`: 2/2 real nested browser cases; Snapshot records
   retain six nodes, three frames and four locked packages.
-- `ctest-002-fifth.log`: 98/99 native targets passed; the remaining golden expected
-  32 attributes instead of the new 33. Corrected and checked by
-  `project-golden-latest-tests.log`. A fresh 101-target root suite is running.
-- Acceptance tools now exercise one Engine with four overlapping nested runs,
-  post-Artifact failure/crash, active cancellation, persisted pause/resume and
-  shared-memory pressure. A short development preflight at tool commit `6a193a3`
-  passed 100 deterministic repeats and resource drain. Its three-block Debug Trace
-  measurements are not certification; standard overhead exceeded 5%.
+- `ctest-recovered-static.log`: 101/101 Debug native targets passed after Foundation,
+  cleanup and UnitRegistry repairs. `ctest-release.log`: 101/101 Release targets
+  passed after Trace encoding changes. Later edits require affected reruns.
+- `ctest-asan-current.log`: 101/101 ASAN targets passed after the Foundation
+  and Trace changes at `e962645` (56.33 seconds). The subsequent certification fix also passed its affected ASAN target
+  (`ctest-asan-certification.log`, 38.07 seconds).
+- `trace-optimization-tests.log`: canonical Trace byte encoding and nested source
+  attributes passed with the three affected Trace/Runner targets.
+- `format-final.log`: all 354 owned C++ files passed formatting. Module gate:
+  12 modules, no ownership/include violations. `quality-model-lock-tests.log`:
+  36 Python quality-gate regressions passed, including real nested Git fixtures.
+- `raymode-real-browser-3.log`: the real FastAPI/Studio RayMode installation,
+  graph editing, SHD export, Snapshot digest, resource drain and deletion flow
+  passed. This is separate from the generic nested CoreChain browser cases.
+- `raymode-tests.log`: three external plugin tests passed, including real model
+  execution and field-layout/invalid-input regressions. `raymode-installed-closure/
+  evidence.json`: installed compute-to-SHD execution passed while the build/SDK
+  paths were hidden; Snapshot digest and final resource drain were checked.
+- `release-trace-optimized/evidence.json`: Release development preflight passed
+  100 deterministic repeats and a short mixed soak. Trace-off upper overhead was
+  0.258%; standard Trace upper overhead was 36.10% on the persistent filesystem,
+  exceeding the 5% gate. Short duration and this failure keep certification false.
 
 ## Commands and remaining production gates
 
@@ -97,8 +112,8 @@ Use separate worktrees, builds, runtime stores and ports for each work package.
 
 **Production Closed: false.** Remaining evidence: final-candidate native and real
 browser suites, broader property/fuzz cases and minimization, Windows UCRT/MSVC/
-clang-cl, Linux sanitizers, generated line/branch coverage, external SDK consumers,
-precisely locked real domain plugin, Release Trace thresholds, and continuous mixed
+clang-cl, Linux sanitizers, generated line/branch coverage, final-platform external SDK/domain plugin
+consumers, Release Trace thresholds, clean product packages and continuous mixed
 soaks. Recollect affected evidence after final behavior changes.
 
 | Continuous soak gate | Current disposition |
@@ -112,16 +127,50 @@ result or generated fixture substitutes for required production evidence.
 
 ## Active verification gaps
 
-- Latest pushed CI candidate `6491766` predates the subsequent cancellation,
-  Tensor alignment, Snapshot and defensive parsing fixes. Its results cannot certify
-  the current source. Formatting/static analysis debt and coverage thresholds are
-  still being repaired and measured. GCC coverage uses atomic counters, initial
-  unexecuted-line capture and branch-preserving LCOV processing.
-- The locked external Bellhop plugin `3fb89a2` is accessible and its commit/tree
-  checks pass, but it expects a separately supplied model worker. Newer plugin
-  `b187738` has a source-linked model submodule fixed to
-  `7e2b8a099804f1702e119d8fca8bc1c976e062bc`; fetching that exact model commit fails
-  with `not our ref`. The product lock is unchanged. Neither source checkout alone
-  nor a substituted model revision certifies real Bellhop execution.
-- Local full Release build exposed a GCC 15 optimized deque-to-vector diagnostic;
-  `fa7a03a` constructs ledger samples explicitly. Build validation is in progress.
+- Latest implementation candidate: `86ee537`. GitHub API requests currently fail with EOF;
+  current remote native/Windows results have not been retrieved. Historical CI
+  cannot certify this candidate. Windows 8-hour deferral remains narrowly scoped.
+- `static-integrated.json` retains the failed full analysis: seven clang-tidy
+  move-to-const-reference findings and 133 cppcheck style/performance findings.
+  The seven moves have been corrected and the two translation units pass targeted
+  clang-tidy; a full final static gate is still required. Owning SDK results must
+  not become dangling references merely to satisfy a performance suggestion.
+- Coverage collection now succeeds with pinned gcovr 8.6 JSON. At `e962645`,
+  `ctest-coverage-final.log` passed 100/100 targets in 231.77 seconds, with no
+  missing production translation units. `build/gcc-coverage/coverage-gate.json`
+  reports modified-line coverage **75.322137%** (10405/13814), modified-branch
+  coverage **39.663805%** (14417/36348), and critical-chain physical-line coverage
+  **82.098020%** (20403/24852): all below the required thresholds. Raw
+  `coverage.json`, HTML, stage timings and original failed LCOV attempts are
+  retained. Exception branches, function instances and historical exclusion
+  markers remain counted. Gate/tool regression suite: 41/41 passed, including
+  an actual GCC fixture whose never-executed object must have zero-hit coverage.
+- The largest uncovered modified-line sets are Engine (407), SDK (352), AppHost
+  (345), Language Runtime (139) and DAG Runtime (113). Supplementing AppHost
+  producer/Service scenarios and negative execution/asset/SDK cases is the next
+  coverage work; formatting relocation is not an exemption.
+- Persistent-disk standard Trace overhead remains above the acceptance limit.
+  Faster tmpfs measurements do not substitute for the recorded filesystem gate.
+- The external model replacement is now implemented, not blocked: distribution
+  locks plugin `bd6204e7e63bd6d70c0e980690173910d80d2d4d` (0.2.0) and
+  `OpenOceanAcoustic/OpenOcean-Field-RayMode` at
+  `4d3cfdf225805579f554716c911b67f72c4b8f17`, including exact Git trees,
+  submodule path and repository URL. The plugin feature branch is pushed;
+  PR creation has failed with network EOF. Linux real AppHost execution and the full Service/Studio browser flow passed;
+  Windows execution and domain numerical certification are not claimed.
+- `86ee537` repairs the full plugin certification harness: recovery computation
+  uses the resolved worker run budget instead of the 5-second health deadline,
+  records that budget, and preserves lease/worker failure diagnostics. The
+  slow-recovery and request-id-mismatch regressions pass (`certification-budget-tests.log`).
+  Original RayMode full-certification failure is retained. The fixed profile
+  passed all 23 checks (`raymode-full-certification-fixed/compute.json`), including
+  fault rejection, fresh-worker recovery and final zero resources; writer health
+  also passed (`raymode-full-certification/writer.json`). The affected ASAN
+  certification target passed. This certifies the tested Linux plugin execution
+  contract, not physical accuracy, Windows or full product production closure.
+- The coverage artifact remains pinned to `e962645`; `86ee537` changes
+  certification behavior and requires recollecting affected coverage before a
+  production claim. GitHub PR-body updates and current CI queries still fail
+  with network EOF; the review description is prepared in `/tmp/openocean-alpha-pr.md`.
+- Distribution assembly currently targets Windows x86_64. Linux SDK consumption
+  is verified separately; a clean Linux product bundle remains to be implemented.
