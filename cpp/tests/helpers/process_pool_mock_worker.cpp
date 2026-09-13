@@ -1,18 +1,17 @@
-#include "openocean/artifact/shared_artifact_store.hpp"
-#include "descendant_process.hpp"
-#include "openocean/wire/stable_abi.hpp"
-
-#include <nlohmann/json.hpp>
-#include "openocean/hashing/hash_builder.hpp"
-
 #include <chrono>
-#include <cstdlib>
 #include <cstdint>
-#include <string_view>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <thread>
+
+#include "descendant_process.hpp"
+#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -69,11 +68,14 @@ bool read_control_response(Json& response) {
     return !response.is_discarded() && response.is_object();
 }
 
-bool write_shared_memory(const std::string& shared_name,
-                         const std::string& text,
+bool write_shared_memory(const std::string& shared_name, const std::string& text,
                          std::string& error) {
-    auto mapping = openocean::artifact::map_named_shared_artifact_for_write(shared_name, text.size());
-    if (mapping.is_error()) { error = mapping.status().message(); return false; }
+    auto mapping =
+        openocean::artifact::map_named_shared_artifact_for_write(shared_name, text.size());
+    if (mapping.is_error()) {
+        error = mapping.status().message();
+        return false;
+    }
     std::memcpy(mapping.value().data(), text.data(), text.size());
     return true;
 }
@@ -92,7 +94,9 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
         {"producer_plugin_id", "example.process.sum"},
         {"producer_plugin_version", "1.0.0"},
         {"bytes", text.size()},
-        {"shared_layout", payload.value("shared_layout", std::string(openocean::artifact::kSharedArtifactLayoutVersion))},
+        {"shared_layout",
+         payload.value("shared_layout",
+                       std::string(openocean::artifact::kSharedArtifactLayoutVersion))},
         {"dtype", "u8"},
         {"shape", Json::array({text.size()})},
         {"layout", "contiguous"},
@@ -101,8 +105,7 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     write_response(std::move(alloc));
 
     Json alloc_response;
-    if (!read_control_response(alloc_response) ||
-        !alloc_response.value("ok", false)) {
+    if (!read_control_response(alloc_response) || !alloc_response.value("ok", false)) {
         respond_error(request, "allocation response failed");
         return;
     }
@@ -110,7 +113,8 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     const auto lease_id = alloc_payload.value("lease_id", "");
     const auto shared_name = alloc_payload.value("shared_name", "");
     if (lease_id.empty() || shared_name.empty() ||
-        alloc_payload.value("shared_layout", "") != openocean::artifact::kSharedArtifactLayoutVersion) {
+        alloc_payload.value("shared_layout", "") !=
+            openocean::artifact::kSharedArtifactLayoutVersion) {
         respond_error(request, "allocation response is missing shared artifact identity");
         return;
     }
@@ -133,9 +137,10 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     commit["kind"] = "artifact_commit";
     commit["payload"] = Json{
         {"lease_id", lease_id},
-        {"digest", payload.value("mode", "") == "shared_artifact_digest_mismatch"
-                       ? "openocean-hash256:0000000000000000000000000000000000000000000000000000000000000000"
-                       : payload.value("digest", "sha256:mock-shared-artifact")},
+        {"digest",
+         payload.value("mode", "") == "shared_artifact_digest_mismatch"
+             ? "openocean-hash256:0000000000000000000000000000000000000000000000000000000000000000"
+             : payload.value("digest", "sha256:mock-shared-artifact")},
         {"bytes_written", payload.value("mode", "") == "shared_artifact_bytes_mismatch"
                               ? text.size() + 1U
                               : text.size()},
@@ -143,8 +148,7 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     write_response(std::move(commit));
 
     Json commit_response;
-    if (!read_control_response(commit_response) ||
-        !commit_response.value("ok", false)) {
+    if (!read_control_response(commit_response) || !commit_response.value("ok", false)) {
         respond_error(request, "artifact commit response failed");
         return;
     }
@@ -154,7 +158,8 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     response["payload"] = Json{
         {"mode", "shared_artifact"},
         {"bytes", text.size()},
-        {"descriptor", commit_response.value("payload", Json::object()).value("descriptor", Json::object())},
+        {"descriptor",
+         commit_response.value("payload", Json::object()).value("descriptor", Json::object())},
     };
     write_response(std::move(response));
 }
@@ -209,8 +214,7 @@ void handle_run(const Json& request) {
         return;
     }
     if (mode == "sleep") {
-        std::this_thread::sleep_for(
-            std::chrono::milliseconds(payload.value("ms", 1000)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(payload.value("ms", 1000)));
     }
     if (mode == "bad_json") {
         std::cout << "{not-json\n";
@@ -246,10 +250,8 @@ void handle_run(const Json& request) {
     if (mode == "health_failure") {
         fail_health = true;
     }
-    if (mode == "shared_artifact" ||
-        mode == "shared_artifact_bytes_mismatch" ||
-        mode == "shared_artifact_digest_mismatch" ||
-        mode == "incomplete_artifact_commit") {
+    if (mode == "shared_artifact" || mode == "shared_artifact_bytes_mismatch" ||
+        mode == "shared_artifact_digest_mismatch" || mode == "incomplete_artifact_commit") {
         handle_shared_artifact_run(request, payload);
         return;
     }
@@ -280,20 +282,22 @@ void handle_run(const Json& request) {
         response["payload"] = Json{
             {"result", 2},
             {"diagnostics", Json::array({Json{
-                {"severity", "info"},
-                {"message", "OOB calculation finished in 74 milliseconds"},
-            }})},
+                                {"severity", "info"},
+                                {"message", "OOB calculation finished in 74 milliseconds"},
+                            }})},
         };
         write_response(std::move(response));
         return;
     }
     if (mode == "export_record") {
         auto response = base_response(request);
-        response["payload"] = Json{{"export_record", Json{
-            {"relative_path", "results/oob-output.shd"},
-            {"bytes", 4092088},
-            {"sha256", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
-        }}};
+        response["payload"] = Json{
+            {"export_record",
+             Json{
+                 {"relative_path", "results/oob-output.shd"},
+                 {"bytes", 4092088},
+                 {"sha256", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+             }}};
         write_response(std::move(response));
         return;
     }

@@ -2,9 +2,8 @@
 /// @file node_manifest.hpp
 /// @brief Node declaration contract reused by UI, PinType, and Compiler.
 
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,7 +40,9 @@ struct NodeManifest {
     std::vector<StreamingMode> streaming_modes;
 
     [[nodiscard]] bool operator==(const NodeManifest& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const NodeManifest& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const NodeManifest& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 void to_json(nlohmann::json& j, const NodeManifest& node);

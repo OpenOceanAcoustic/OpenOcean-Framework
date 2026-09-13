@@ -12,17 +12,17 @@
 ///   - 缓存命中：SkippedByCache，仍记录 provenance
 ///   - 执行模型：仅执行 ExecutionPlan，不直接执行蓝图 Graph
 
-#include "openocean/base/status.hpp"
-#include "openocean/compiler/execution_plan.hpp"
-#include "task.hpp"
-#include "execution_event.hpp"
-#include "execution_result.hpp"
-
 #include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#include "execution_event.hpp"
+#include "execution_result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/compiler/execution_plan.hpp"
+#include "task.hpp"
 
 namespace openocean {
 namespace runtime {
@@ -49,7 +49,6 @@ struct SimpleExecutionPlan {
 
 /// @brief DAG 执行结果摘要。
 
-
 using NodeExecutor = std::function<void(const compiler::PlanNode&, RunContext&)>;
 using ContractAdapterExecutor = std::function<Status(const compiler::PlanEdge&, RunContext&)>;
 
@@ -57,12 +56,13 @@ using ContractAdapterExecutor = std::function<Status(const compiler::PlanEdge&, 
 
 class NodeExecutorRegistry {
 public:
-    [[nodiscard]] bool register_executor(std::string manifest_node_id, NodeExecutor executor,
+    [[nodiscard]] bool register_executor(
+        std::string manifest_node_id, NodeExecutor executor,
         concurrency::TaskKind kind = concurrency::TaskKind::kCpuBound);
     [[nodiscard]] concurrency::TaskKind task_kind(const compiler::PlanNode& node) const noexcept;
-    [[nodiscard]] const NodeExecutor* find_executor(std::string_view manifest_node_id) const noexcept;
     [[nodiscard]] const NodeExecutor* find_executor(
-        const compiler::PlanNode& node) const noexcept;
+        std::string_view manifest_node_id) const noexcept;
+    [[nodiscard]] const NodeExecutor* find_executor(const compiler::PlanNode& node) const noexcept;
     void clear() noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return executors_.size(); }
 
@@ -74,7 +74,8 @@ private:
 class ContractAdapterExecutorRegistry {
 public:
     [[nodiscard]] bool register_executor(std::string adapter_id, ContractAdapterExecutor executor);
-    [[nodiscard]] const ContractAdapterExecutor* find_executor(std::string_view adapter_id) const noexcept;
+    [[nodiscard]] const ContractAdapterExecutor* find_executor(
+        std::string_view adapter_id) const noexcept;
     void clear() noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return executors_.size(); }
 
@@ -85,9 +86,7 @@ private:
 /// Materialize all data inputs for one plan node using the same direct,
 /// declarative-mapping, and adapter semantics as DAGExecutor.
 [[nodiscard]] Status materialize_plan_node_inputs(
-    const compiler::ExecutionPlan& plan,
-    const compiler::PlanNode& node,
-    RunContext& context,
+    const compiler::ExecutionPlan& plan, const compiler::PlanNode& node, RunContext& context,
     const ContractAdapterExecutorRegistry* adapter_registry = nullptr);
 
 // =============================================================================
@@ -125,14 +124,10 @@ public:
     /// @param plan 执行计划（节点列表 + 依赖关系）。
     /// @param ctx 运行上下文（聚合所有基础设施对象）。
     /// @return 执行结果摘要（含成功/失败/取消/跳过的精确计数）。
-    [[nodiscard]] ExecutionResult execute(
-        const SimpleExecutionPlan& plan,
-        RunContext& ctx);
+    [[nodiscard]] ExecutionResult execute(const SimpleExecutionPlan& plan, RunContext& ctx);
 
     /// @brief 执行 M05 GraphCompiler 生成的正式 ExecutionPlan v0。
-    [[nodiscard]] ExecutionResult execute(
-        const compiler::ExecutionPlan& plan,
-        RunContext& ctx);
+    [[nodiscard]] ExecutionResult execute(const compiler::ExecutionPlan& plan, RunContext& ctx);
 
 private:
     const NodeExecutorRegistry* node_executor_registry_ = nullptr;

@@ -1,13 +1,12 @@
-#include "openocean/artifact/artifact_transport.hpp"
-#include "openocean/resource/scoped_temp_dir.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
 #include <filesystem>
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
+
+#include "openocean/artifact/artifact_transport.hpp"
+#include "openocean/resource/scoped_temp_dir.hpp"
 
 using namespace openocean;
 using namespace openocean::artifact;
@@ -47,13 +46,14 @@ TEST_CASE("ArtifactTransport: kind conversion covers all public transport names"
 
     REQUIRE(artifact_transport_kind_from_string("file") == ArtifactTransportKind::kFile);
     REQUIRE(artifact_transport_kind_from_string("memory_map") == ArtifactTransportKind::kMemoryMap);
-    REQUIRE(artifact_transport_kind_from_string("shared_memory") == ArtifactTransportKind::kSharedMemory);
-    REQUIRE(artifact_transport_kind_from_string("external_uri") == ArtifactTransportKind::kExternalUri);
+    REQUIRE(artifact_transport_kind_from_string("shared_memory") ==
+            ArtifactTransportKind::kSharedMemory);
+    REQUIRE(artifact_transport_kind_from_string("external_uri") ==
+            ArtifactTransportKind::kExternalUri);
     REQUIRE(artifact_transport_kind_from_string("bad") == ArtifactTransportKind::kUnknown);
 }
 
-TEST_CASE("ArtifactDescriptor: JSON and payload round-trip preserve facts",
-          "[unit][artifact]") {
+TEST_CASE("ArtifactDescriptor: JSON and payload round-trip preserve facts", "[unit][artifact]") {
     const auto original = descriptor();
     const auto text = artifact_descriptor_to_json(original);
 
@@ -118,8 +118,7 @@ TEST_CASE("ArtifactDescriptor: validation rejects unsafe paths and incomplete me
     REQUIRE(validate_artifact_descriptor(external).ok());
 }
 
-TEST_CASE("ArtifactDescriptor: resolve enforces roots existence and size",
-          "[unit][artifact]") {
+TEST_CASE("ArtifactDescriptor: resolve enforces roots existence and size", "[unit][artifact]") {
     resource::ScopedTempDir temp("oo_artifact_");
     const auto root = std::filesystem::path(temp.path());
     const auto file = root / "artifact.bin";
@@ -175,11 +174,11 @@ TEST_CASE("ArtifactDescriptor: snapshot attributes and fingerprints are stable",
 TEST_CASE("ArtifactDescriptor rejects wrong JSON field types without terminating the host",
           "[unit][artifact][defensive][json]") {
     const auto valid = nlohmann::json::parse(artifact_descriptor_to_json(descriptor()));
-    for (const auto* field : {"/kind", "/transport/kind", "/transport/path", "/transport/root_id",
-                             "/transport/content_encoding", "/transport/mmap_hint",
-                             "/artifact/schema_id", "/artifact/size_bytes",
-                             "/attributes", "/transport/attributes",
-                             "/attributes/purpose", "/transport/attributes/layout"}) {
+    for (const auto* field :
+         {"/kind", "/transport/kind", "/transport/path", "/transport/root_id",
+          "/transport/content_encoding", "/transport/mmap_hint", "/artifact/schema_id",
+          "/artifact/size_bytes", "/attributes", "/transport/attributes", "/attributes/purpose",
+          "/transport/attributes/layout"}) {
         auto malformed = valid;
         malformed[nlohmann::json::json_pointer(field)] = nlohmann::json::array();
         CAPTURE(field);
@@ -190,8 +189,9 @@ TEST_CASE("ArtifactDescriptor rejects wrong JSON field types without terminating
         const std::vector<std::uint8_t> payload(text.begin(), text.end());
         REQUIRE(artifact_descriptor_from_payload(payload).is_error());
     }
-    for (const auto& invalid_version : {nlohmann::json(1.5), nlohmann::json(-1), nlohmann::json(true),
-                                        nlohmann::json(std::uint64_t{4294967297ULL})}) {
+    for (const auto& invalid_version :
+         {nlohmann::json(1.5), nlohmann::json(-1), nlohmann::json(true),
+          nlohmann::json(std::uint64_t{4294967297ULL})}) {
         auto malformed = valid;
         malformed["descriptor_version"] = invalid_version;
         REQUIRE(artifact_descriptor_from_json(malformed.dump()).is_error());
@@ -206,9 +206,9 @@ TEST_CASE("ArtifactDescriptor rejects wrong JSON field types without terminating
 TEST_CASE("ArtifactRef and AuditReport propagate malformed nested values as errors",
           "[unit][artifact][defensive][json]") {
     const auto valid = nlohmann::json::parse(descriptor().artifact.to_json());
-    for (const auto* field : {"artifact_id", "schema_id", "schema_version", "media_type",
-                             "artifact_uri", "digest", "producer_node_id",
-                             "producer_plugin_id", "producer_plugin_version", "size_bytes"}) {
+    for (const auto* field :
+         {"artifact_id", "schema_id", "schema_version", "media_type", "artifact_uri", "digest",
+          "producer_node_id", "producer_plugin_id", "producer_plugin_version", "size_bytes"}) {
         auto malformed = valid;
         malformed[field] = nlohmann::json::array();
         CAPTURE(field);
@@ -216,12 +216,13 @@ TEST_CASE("ArtifactRef and AuditReport propagate malformed nested values as erro
         nlohmann::json audit{{"artifact", malformed}};
         REQUIRE(contracts::AuditReport::from_json(audit.dump()).is_error());
     }
-    for (const auto* text : {R"({"trace_status":false})", R"({"semantic_status":[]})",
-                             R"({"diagnostics":{}})", R"({"diagnostics":[42]})",
-                             R"({"diagnostics":[{"asset_id":false}]})"}) {
+    for (const auto* text :
+         {R"({"trace_status":false})", R"({"semantic_status":[]})", R"({"diagnostics":{}})",
+          R"({"diagnostics":[42]})", R"({"diagnostics":[{"asset_id":false}]})"}) {
         REQUIRE(contracts::AuditReport::from_json(text).is_error());
     }
-    const auto nested = R"({"diagnostics":[{"code":"nested","message":"failure", "asset_id":"asset-A","call_site_path":"a/b/c"}]})";
+    const auto nested =
+        R"({"diagnostics":[{"code":"nested","message":"failure", "asset_id":"asset-A","call_site_path":"a/b/c"}]})";
     auto audit = contracts::AuditReport::from_json(nested);
     REQUIRE(audit.ok());
     REQUIRE(audit.value().diagnostics.front().asset_id == "asset-A");

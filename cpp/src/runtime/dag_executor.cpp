@@ -9,23 +9,6 @@
 ///   4. 失败传播：上游失败 → 递归取消下游。
 ///   5. 取消分支：pending 任务也计入 result.cancelled。
 
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/runtime/scheduler.hpp"
-#include "openocean/artifact/artifact_transport.hpp"
-#include "openocean/concurrency/thread_pool.hpp"
-#include "openocean/cache/cache_store.hpp"
-#include "openocean/cache/fingerprint.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/provenance/run_snapshot_comparator.hpp"
-#include "openocean/runtime/blueprint_language_runtime.hpp"
-#include "openocean/debug/watch_capture.hpp"
-#include "openocean/versioning/version_lock.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -34,21 +17,37 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
-#include <filesystem>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <tuple>
-#include <utility>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
+
+#include "openocean/artifact/artifact_transport.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/cache/cache_store.hpp"
+#include "openocean/cache/fingerprint.hpp"
+#include "openocean/concurrency/thread_pool.hpp"
+#include "openocean/debug/watch_capture.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/provenance/run_snapshot_comparator.hpp"
+#include "openocean/runtime/blueprint_language_runtime.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/runtime/scheduler.hpp"
+#include "openocean/versioning/version_lock.hpp"
 
 namespace openocean {
 namespace runtime {
@@ -118,8 +117,8 @@ std::optional<std::string> artifact_uri_from_data_ref_descriptor(
     if (parsed.is_discarded() || !parsed.is_object()) return std::nullopt;
     const auto encoding_it = parsed.find("encoding");
     const auto path_it = parsed.find("path");
-    if (encoding_it == parsed.end() || path_it == parsed.end() ||
-        !encoding_it->is_string() || !path_it->is_string()) {
+    if (encoding_it == parsed.end() || path_it == parsed.end() || !encoding_it->is_string() ||
+        !path_it->is_string()) {
         return std::nullopt;
     }
     const auto encoding = encoding_it->get<std::string>();
@@ -164,18 +163,16 @@ void merge_artifact_node_attributes(provenance::NodeExecutionRecord& record,
     }
 }
 
-provenance::NodeExecutionRecord& node_record_for_plan_node(
-    const compiler::ExecutionPlan& plan,
-    std::string_view node_id,
-    provenance::RunSnapshot& snapshot);
+provenance::NodeExecutionRecord& node_record_for_plan_node(const compiler::ExecutionPlan& plan,
+                                                           std::string_view node_id,
+                                                           provenance::RunSnapshot& snapshot);
 
-void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
-                                    RunContext& ctx,
+void append_runtime_payload_digests(const compiler::ExecutionPlan& plan, RunContext& ctx,
                                     provenance::RunSnapshot& snapshot) {
     for (const auto& node : plan.nodes) {
         for (const auto& binding : ctx.data_input_bindings(node.node_id)) {
-            if (!ctx.has_data(binding.source_node_id, binding.source_pin_id,
-                              binding.schema_id, binding.source_type_id)) {
+            if (!ctx.has_data(binding.source_node_id, binding.source_pin_id, binding.schema_id,
+                              binding.source_type_id)) {
                 continue;
             }
             const auto payload = ctx.get_data(binding.source_node_id, binding.source_pin_id,
@@ -192,8 +189,7 @@ void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
                 descriptor.has_value()) {
                 apply_artifact_facts(digest, *descriptor);
                 auto& record = node_record_for_plan_node(plan, node.node_id, snapshot);
-                merge_artifact_node_attributes(record,
-                                               *descriptor,
+                merge_artifact_node_attributes(record, *descriptor,
                                                "artifact.input." + binding.target_pin_id);
             }
             snapshot.inputs.push_back(std::move(digest));
@@ -203,8 +199,8 @@ void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
             if (!ctx.has_data(node.node_id, output.pin_id, output.schema_id, output.type_id)) {
                 continue;
             }
-            const auto payload = ctx.get_data(node.node_id, output.pin_id,
-                                              output.schema_id, output.type_id);
+            const auto payload =
+                ctx.get_data(node.node_id, output.pin_id, output.schema_id, output.type_id);
             provenance::OutputDigest digest;
             digest.id = node.node_id + "." + output.pin_id;
             digest.node_id = node.node_id;
@@ -217,11 +213,10 @@ void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
                 descriptor.has_value()) {
                 apply_artifact_facts(digest, *descriptor);
                 auto& record = node_record_for_plan_node(plan, node.node_id, snapshot);
-                merge_artifact_node_attributes(record,
-                                               *descriptor,
+                merge_artifact_node_attributes(record, *descriptor,
                                                "artifact.output." + output.pin_id);
             } else if (auto artifact_uri = artifact_uri_from_data_ref_descriptor(payload);
-                artifact_uri.has_value()) {
+                       artifact_uri.has_value()) {
                 digest.content_type = std::string(kRuntimeSnapshotDataRefContentType);
                 digest.artifact_uri = std::move(*artifact_uri);
             }
@@ -230,14 +225,11 @@ void append_runtime_payload_digests(const compiler::ExecutionPlan& plan,
     }
 }
 
-provenance::NodeExecutionRecord& node_record_for_plan_node(
-    const compiler::ExecutionPlan& plan,
-    std::string_view node_id,
-    provenance::RunSnapshot& snapshot) {
+provenance::NodeExecutionRecord& node_record_for_plan_node(const compiler::ExecutionPlan& plan,
+                                                           std::string_view node_id,
+                                                           provenance::RunSnapshot& snapshot) {
     auto node_it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
-                                [&](const auto& record) {
-                                    return record.node_id == node_id;
-                                });
+                                [&](const auto& record) { return record.node_id == node_id; });
     if (node_it == snapshot.nodes.end()) {
         provenance::NodeExecutionRecord record;
         record.node_id = std::string(node_id);
@@ -245,10 +237,9 @@ provenance::NodeExecutionRecord& node_record_for_plan_node(
         node_it = std::prev(snapshot.nodes.end());
     }
 
-    if (const auto plan_it = std::find_if(plan.nodes.begin(), plan.nodes.end(),
-                                          [&](const auto& node) {
-                                              return node.node_id == node_id;
-                                          });
+    if (const auto plan_it =
+            std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                         [&](const auto& node) { return node.node_id == node_id; });
         plan_it != plan.nodes.end()) {
         node_it->manifest_node_id = plan_it->manifest_node_id;
         node_it->plugin_id = plan_it->plugin_id;
@@ -310,17 +301,15 @@ void append_plan_control_attributes(const compiler::ExecutionPlan& plan,
     }
 }
 
-void append_node_provenance_attributes(const compiler::ExecutionPlan& plan,
-                                       RunContext& ctx,
+void append_node_provenance_attributes(const compiler::ExecutionPlan& plan, RunContext& ctx,
                                        provenance::RunSnapshot& snapshot) {
     const auto all_attributes = ctx.all_node_provenance_attributes();
     std::size_t internal_node_count = 0;
     for (const auto& [node_id, attributes] : all_attributes) {
         if (attributes.empty()) continue;
-        const auto plan_node = std::find_if(
-            plan.nodes.begin(), plan.nodes.end(), [&](const auto& candidate) {
-                return candidate.node_id == node_id;
-            });
+        const auto plan_node =
+            std::find_if(plan.nodes.begin(), plan.nodes.end(),
+                         [&](const auto& candidate) { return candidate.node_id == node_id; });
         auto& record = node_record_for_plan_node(plan, node_id, snapshot);
         for (const auto& [key, value] : attributes) {
             if (!key.empty()) record.attributes[key] = value;
@@ -331,11 +320,13 @@ void append_node_provenance_attributes(const compiler::ExecutionPlan& plan,
         const auto asset = attributes.find("language.asset_id");
         const auto source = attributes.find("language.source_node_id");
         if (asset == attributes.end() || source == attributes.end()) continue;
-        const auto callable = std::find_if(plan.language.callables.begin(),
-            plan.language.callables.end(), [&](const auto& item) { return item.asset_id == asset->second; });
+        const auto callable =
+            std::find_if(plan.language.callables.begin(), plan.language.callables.end(),
+                         [&](const auto& item) { return item.asset_id == asset->second; });
         if (callable == plan.language.callables.end()) continue;
-        const auto definition = std::find_if(callable->nodes.begin(), callable->nodes.end(),
-            [&](const auto& item) { return item.node_id == source->second; });
+        const auto definition =
+            std::find_if(callable->nodes.begin(), callable->nodes.end(),
+                         [&](const auto& item) { return item.node_id == source->second; });
         if (definition == callable->nodes.end()) continue;
         record.manifest_node_id = definition->manifest_node_id;
         record.plugin_id = definition->plugin_id;
@@ -348,7 +339,8 @@ void append_node_provenance_attributes(const compiler::ExecutionPlan& plan,
             record.schema_id = definition->inputs.front().schema_id;
             record.type_id = definition->inputs.front().type_id;
         }
-        auto locked = versioning::make_version_lock(*definition).to_snapshot_attributes("version_lock");
+        auto locked =
+            versioning::make_version_lock(*definition).to_snapshot_attributes("version_lock");
         record.attributes.insert(locked.begin(), locked.end());
         record.attributes["configuration_digest"] = definition->configuration_digest;
         auto control = control_provenance_attributes(definition->control);
@@ -368,7 +360,8 @@ void append_language_definition_attributes(const compiler::LanguageProgram& lang
     callables.reserve(language.callables.size());
     for (const auto& callable : language.callables) callables.push_back(&callable);
     std::sort(callables.begin(), callables.end(), [](const auto* lhs, const auto* rhs) {
-        return std::tie(lhs->asset_id, lhs->asset_digest) < std::tie(rhs->asset_id, rhs->asset_digest);
+        return std::tie(lhs->asset_id, lhs->asset_digest) <
+               std::tie(rhs->asset_id, rhs->asset_digest);
     });
     for (std::size_t index = 0; index < callables.size(); ++index) {
         const auto& callable = *callables[index];
@@ -376,8 +369,10 @@ void append_language_definition_attributes(const compiler::LanguageProgram& lang
         snapshot.attributes[prefix + "asset_id"] = callable.asset_id;
         snapshot.attributes[prefix + "asset_digest"] = callable.asset_digest;
         snapshot.attributes[prefix + "signature_id"] = callable.signature.signature_id;
-        snapshot.attributes[prefix + "signature_version"] = std::to_string(callable.signature.version);
-        snapshot.attributes[prefix + "execution_model"] = std::string(blueprint::to_string(callable.execution_model));
+        snapshot.attributes[prefix + "signature_version"] =
+            std::to_string(callable.signature.version);
+        snapshot.attributes[prefix + "execution_model"] =
+            std::string(blueprint::to_string(callable.execution_model));
         snapshot.attributes[prefix + "node_count"] = std::to_string(callable.nodes.size());
         snapshot.attributes[prefix + "max_call_depth"] = std::to_string(callable.max_call_depth);
         for (std::size_t node_index = 0; node_index < callable.nodes.size(); ++node_index) {
@@ -387,7 +382,8 @@ void append_language_definition_attributes(const compiler::LanguageProgram& lang
             snapshot.attributes.insert(attrs.begin(), attrs.end());
             snapshot.attributes[node_prefix + ".configuration_digest"] = node.configuration_digest;
             if (!node.language.target_asset_id.empty()) {
-                snapshot.attributes[node_prefix + ".target_asset_id"] = node.language.target_asset_id;
+                snapshot.attributes[node_prefix + ".target_asset_id"] =
+                    node.language.target_asset_id;
             }
         }
     }
@@ -417,11 +413,12 @@ void append_language_frame_attributes(provenance::RunSnapshot& snapshot) {
     for (const auto& node : snapshot.nodes) {
         const auto frame = node.attributes.find("language.frame_id");
         if (frame == node.attributes.end() || frame->second.empty() ||
-            !node.attributes.contains("language.asset_id")) continue;
+            !node.attributes.contains("language.asset_id"))
+            continue;
         auto& attributes = frames[frame->second];
-        for (const auto key : {"language.asset_id", "language.asset_digest",
-                               "language.parent_frame_id", "language.instance_path",
-                               "language.call_site_path"}) {
+        for (const auto key :
+             {"language.asset_id", "language.asset_digest", "language.parent_frame_id",
+              "language.instance_path", "language.call_site_path"}) {
             const auto value = node.attributes.find(key);
             if (value != node.attributes.end()) attributes[key] = value->second;
         }
@@ -431,12 +428,12 @@ void append_language_frame_attributes(provenance::RunSnapshot& snapshot) {
     for (const auto& [frame_id, attributes] : frames) {
         const auto prefix = "language.frame." + std::to_string(index++) + ".";
         snapshot.attributes[prefix + "frame_id"] = frame_id;
-        for (const auto& [key, value] : attributes) snapshot.attributes[prefix + key.substr(9)] = value;
+        for (const auto& [key, value] : attributes)
+            snapshot.attributes[prefix + key.substr(9)] = value;
     }
 }
 
-void append_pause_checkpoint_attributes(const compiler::ExecutionPlan& plan,
-                                        const RunContext& ctx,
+void append_pause_checkpoint_attributes(const compiler::ExecutionPlan& plan, const RunContext& ctx,
                                         const ExecutionResult& result,
                                         provenance::RunSnapshot& snapshot) {
     if (result.paused == 0) return;
@@ -446,9 +443,9 @@ void append_pause_checkpoint_attributes(const compiler::ExecutionPlan& plan,
     for (const auto& record : snapshot.nodes) {
         // The outer checkpoint's completion set drives only this plan. Nested
         // continuations are restored from their own frame checkpoint records.
-        if (std::none_of(plan.nodes.begin(), plan.nodes.end(), [&](const auto& node) {
-                return node.node_id == record.node_id;
-            })) continue;
+        if (std::none_of(plan.nodes.begin(), plan.nodes.end(),
+                         [&](const auto& node) { return node.node_id == record.node_id; }))
+            continue;
         if (!record.node_id.empty() &&
             (record.completed || record.skipped_by_cache || record.skipped_by_resume)) {
             completed_nodes.push_back(record.node_id);
@@ -465,21 +462,22 @@ void append_pause_checkpoint_attributes(const compiler::ExecutionPlan& plan,
     }
 
     snapshot.attributes["lifecycle.state"] = "paused";
-    snapshot.attributes["lifecycle.pause.reason"] = ctx.pause_reason().empty()
-        ? "paused"
-        : ctx.pause_reason();
+    snapshot.attributes["lifecycle.pause.reason"] =
+        ctx.pause_reason().empty() ? "paused" : ctx.pause_reason();
     snapshot.attributes["checkpoint.id"] = pause_checkpoint_id(ctx, plan.id);
     snapshot.attributes["checkpoint.resumable"] = "true";
     const auto calls = ctx.language_checkpoints();
-    if (!calls.empty()) snapshot.attributes["checkpoint.language.json"] = nlohmann::json(calls).dump();
+    if (!calls.empty())
+        snapshot.attributes["checkpoint.language.json"] = nlohmann::json(calls).dump();
     snapshot.attributes["checkpoint.completed_count"] = std::to_string(completed_nodes.size());
     snapshot.attributes["checkpoint.pending_count"] = std::to_string(pending_nodes.size());
-    snapshot.attributes["checkpoint.completed_nodes"] = join_sorted_node_ids(std::move(completed_nodes));
-    snapshot.attributes["checkpoint.pending_nodes"] = join_sorted_node_ids(std::move(pending_nodes));
+    snapshot.attributes["checkpoint.completed_nodes"] =
+        join_sorted_node_ids(std::move(completed_nodes));
+    snapshot.attributes["checkpoint.pending_nodes"] =
+        join_sorted_node_ids(std::move(pending_nodes));
 }
 
-void append_resume_checkpoint_attributes(const RunContext& ctx,
-                                         const ExecutionResult& result,
+void append_resume_checkpoint_attributes(const RunContext& ctx, const ExecutionResult& result,
                                          provenance::RunSnapshot& snapshot) {
     const auto checkpoint = ctx.resume_checkpoint();
     if (!checkpoint.has_value()) return;
@@ -489,7 +487,8 @@ void append_resume_checkpoint_attributes(const RunContext& ctx,
     snapshot.attributes["resume.source_run_id"] = checkpoint->source_run_id;
     snapshot.attributes["resume.source_snapshot_path"] = checkpoint->source_snapshot_path;
     snapshot.attributes["resume.skipped_count"] = std::to_string(result.skipped_by_resume);
-    snapshot.attributes["resume.completed_nodes"] = join_sorted_node_ids(checkpoint->completed_nodes);
+    snapshot.attributes["resume.completed_nodes"] =
+        join_sorted_node_ids(checkpoint->completed_nodes);
     snapshot.attributes["resume.pending_nodes"] = join_sorted_node_ids(checkpoint->pending_nodes);
 }
 
@@ -498,8 +497,8 @@ void append_plan_node_lifecycle_facts(const compiler::ExecutionPlan& plan,
                                       provenance::RunSnapshot& snapshot) {
     for (const auto& node : plan.nodes) {
         auto& record = node_record_for_plan_node(plan, node.node_id, snapshot);
-        if (record.completed || record.failed || record.cancelled ||
-            record.skipped_by_cache || record.skipped_by_resume) {
+        if (record.completed || record.failed || record.cancelled || record.skipped_by_cache ||
+            record.skipped_by_resume) {
             if (record.failed) {
                 record.attributes["lifecycle.state"] = "failed";
             } else if (record.cancelled) {
@@ -551,10 +550,8 @@ void emit_trace_write_diagnostic(RunContext& ctx, const Status& status) {
     ctx.diagnostic_sink().emit(std::move(diagnostic));
 }
 
-void record_scheduler_batch_trace(RunContext& ctx,
-                                  std::size_t ready_count,
-                                  std::size_t pending_count,
-                                  int running_count) {
+void record_scheduler_batch_trace(RunContext& ctx, std::size_t ready_count,
+                                  std::size_t pending_count, int running_count) {
     if (!ctx.trace_enabled()) return;
     trace::TraceEvent event;
     event.channel = trace::TraceChannel::kScheduler;
@@ -569,13 +566,11 @@ void record_scheduler_batch_trace(RunContext& ctx,
 class RuntimeSnapshotSession {
 public:
     RuntimeSnapshotSession(RunContext& ctx, const compiler::ExecutionPlan& plan)
-        : ctx_(ctx)
-        , plan_(plan)
-        , enabled_(ctx.run_snapshot_enabled()) {
+        : ctx_(ctx), plan_(plan), enabled_(ctx.run_snapshot_enabled()) {
         if (!enabled_) return;
 
-        if (const auto checkpoint = ctx_.resume_checkpoint(); checkpoint &&
-            !checkpoint->nested_snapshot_records_json.empty()) {
+        if (const auto checkpoint = ctx_.resume_checkpoint();
+            checkpoint && !checkpoint->nested_snapshot_records_json.empty()) {
             const auto& text = checkpoint->nested_snapshot_records_json;
             if (text.size() > std::size_t{16} * 1024U * 1024U) {
                 throw std::invalid_argument("nested snapshot provenance exceeds 16 MiB");
@@ -595,7 +590,8 @@ public:
                 if (encoded != nlohmann::json(record) || record.node_id.empty() ||
                     !ids.insert(record.node_id).second ||
                     !provenance::matches_nested_snapshot_source(plan_, record)) {
-                    throw std::invalid_argument("nested snapshot provenance source is missing or duplicated");
+                    throw std::invalid_argument(
+                        "nested snapshot provenance source is missing or duplicated");
                 }
                 record.attributes["resume.source_run_id"] = checkpoint->source_run_id;
                 resumed_internal_records_.push_back(std::move(record));
@@ -603,8 +599,8 @@ public:
         }
 
         original_sink_ = ctx_.event_sink();
-        builder_ = std::make_unique<provenance::RunSnapshotBuilder>(
-            ctx_.run_id(), plan_.graph_id, plan_.id);
+        builder_ = std::make_unique<provenance::RunSnapshotBuilder>(ctx_.run_id(), plan_.graph_id,
+                                                                    plan_.id);
         builder_->set_workflow_name(ctx_.workflow_name());
         ctx_.set_event_sink([this](const ExecutionEvent& event) {
             if (builder_) builder_->record_event(event);
@@ -629,7 +625,8 @@ public:
         builder_->record_diagnostics(ctx_.diagnostic_sink());
         auto snapshot = builder_->finish(outcome_from_result(result));
         for (const auto& previous : resumed_internal_records_) {
-            const auto current = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+            const auto current = std::find_if(
+                snapshot.nodes.begin(), snapshot.nodes.end(),
                 [&](const auto& record) { return record.node_id == previous.node_id; });
             if (current == snapshot.nodes.end()) {
                 snapshot.nodes.push_back(previous);
@@ -639,12 +636,15 @@ public:
             current->started = current->started || previous.started;
             current->failed = current->failed || previous.failed;
             current->failure_handled = current->failure_handled || previous.failure_handled;
-            current->completed = (current->completed || previous.completed) && !current->failed && !current->cancelled;
-            if (current->started_unix_millis == 0 || (previous.started_unix_millis != 0 &&
-                previous.started_unix_millis < current->started_unix_millis)) {
+            current->completed = (current->completed || previous.completed) && !current->failed &&
+                                 !current->cancelled;
+            if (current->started_unix_millis == 0 ||
+                (previous.started_unix_millis != 0 &&
+                 previous.started_unix_millis < current->started_unix_millis)) {
                 current->started_unix_millis = previous.started_unix_millis;
             }
-            if (current->finished_unix_millis == 0) current->finished_unix_millis = previous.finished_unix_millis;
+            if (current->finished_unix_millis == 0)
+                current->finished_unix_millis = previous.finished_unix_millis;
         }
         snapshot.metadata.workflow_name = ctx_.workflow_name();
         snapshot.attributes["plan_version"] = std::to_string(plan_.version);
@@ -669,11 +669,10 @@ public:
                 snapshot.attributes[prefix + "dependency.count"] =
                     std::to_string(site.dependencies.size());
                 for (std::size_t index = 0; index < site.dependencies.size(); ++index) {
-                    const auto dependency_prefix = prefix + "dependency." +
-                                                   std::to_string(index) + ".";
+                    const auto dependency_prefix =
+                        prefix + "dependency." + std::to_string(index) + ".";
                     const auto& dependency = site.dependencies[index];
-                    snapshot.attributes[dependency_prefix + "plugin_id"] =
-                        dependency.plugin_id;
+                    snapshot.attributes[dependency_prefix + "plugin_id"] = dependency.plugin_id;
                     snapshot.attributes[dependency_prefix + "plugin_version"] =
                         dependency.plugin_version;
                     snapshot.attributes[dependency_prefix + "package_digest"] =
@@ -686,12 +685,10 @@ public:
             }
         }
         if (const auto trace = ctx_.trace_summary(); trace.has_value()) {
-            snapshot.attributes["trace.format_version"] =
-                std::to_string(trace->format_version);
+            snapshot.attributes["trace.format_version"] = std::to_string(trace->format_version);
             snapshot.attributes["trace.path"] = trace->output_path.string();
             snapshot.attributes["trace.payload_digest"] = trace->payload_digest;
-            snapshot.attributes["trace.event_count"] =
-                std::to_string(trace->event_count);
+            snapshot.attributes["trace.event_count"] = std::to_string(trace->event_count);
             snapshot.attributes["trace.dropped_telemetry_events"] =
                 std::to_string(trace->dropped_telemetry_events);
             snapshot.attributes["trace.rejected_critical_events"] =
@@ -701,13 +698,11 @@ public:
         }
         if (!plan_.blueprint_digest.empty()) {
             snapshot.attributes["blueprint.format_version"] = "2";
-            snapshot.attributes["blueprint.revision"] =
-                std::to_string(plan_.blueprint_revision);
+            snapshot.attributes["blueprint.revision"] = std::to_string(plan_.blueprint_revision);
             snapshot.attributes["blueprint.execution_digest"] = plan_.blueprint_digest;
             snapshot.attributes["blueprint.content_digest"] =
-                plan_.blueprint_authoring_digest.empty()
-                    ? plan_.blueprint_digest
-                    : plan_.blueprint_authoring_digest;
+                plan_.blueprint_authoring_digest.empty() ? plan_.blueprint_digest
+                                                         : plan_.blueprint_authoring_digest;
         }
         auto plan_fingerprint = cache::fingerprint_execution_plan(plan_);
         if (plan_fingerprint.ok()) {
@@ -716,7 +711,8 @@ public:
             auto status = plan_fingerprint.status();
             snapshot.attributes["plan_digest_error"] = status.message();
         }
-        auto lock_attrs = versioning::make_version_locks(plan_).to_snapshot_attributes("version_lock");
+        auto lock_attrs =
+            versioning::make_version_locks(plan_).to_snapshot_attributes("version_lock");
         snapshot.attributes.insert(lock_attrs.begin(), lock_attrs.end());
         append_plan_control_attributes(plan_, snapshot);
         append_node_provenance_attributes(plan_, ctx_, snapshot);
@@ -727,13 +723,10 @@ public:
         append_plan_node_lifecycle_facts(plan_, result, snapshot);
         for (const auto& plan_node : plan_.nodes) {
             const auto snapshot_node = std::find_if(
-                snapshot.nodes.begin(),
-                snapshot.nodes.end(),
+                snapshot.nodes.begin(), snapshot.nodes.end(),
                 [&](const auto& candidate) { return candidate.node_id == plan_node.node_id; });
-            if (snapshot_node != snapshot.nodes.end() &&
-                !plan_node.configuration_digest.empty()) {
-                snapshot_node->attributes["configuration_digest"] =
-                    plan_node.configuration_digest;
+            if (snapshot_node != snapshot.nodes.end() && !plan_node.configuration_digest.empty()) {
+                snapshot_node->attributes["configuration_digest"] = plan_node.configuration_digest;
             }
         }
 
@@ -752,12 +745,8 @@ private:
     std::vector<provenance::NodeExecutionRecord> resumed_internal_records_;
 };
 
-void emit_runtime_diagnostic(RunContext& ctx,
-                             std::string code,
-                             std::string message,
-                             std::string node_id,
-                             std::string pin_id,
-                             std::string field_path,
+void emit_runtime_diagnostic(RunContext& ctx, std::string code, std::string message,
+                             std::string node_id, std::string pin_id, std::string field_path,
                              std::string suggestion) {
     diagnostics::Diagnostic diagnostic;
     diagnostic.severity = diagnostics::Severity::kError;
@@ -771,12 +760,8 @@ void emit_runtime_diagnostic(RunContext& ctx,
     ctx.diagnostic_sink().emit(std::move(diagnostic));
 }
 
-void emit_runtime_warning(RunContext& ctx,
-                          std::string code,
-                          std::string message,
-                          std::string node_id,
-                          std::string pin_id,
-                          std::string field_path,
+void emit_runtime_warning(RunContext& ctx, std::string code, std::string message,
+                          std::string node_id, std::string pin_id, std::string field_path,
                           std::string suggestion) {
     diagnostics::Diagnostic diagnostic;
     diagnostic.severity = diagnostics::Severity::kWarning;
@@ -804,34 +789,22 @@ std::string runtime_contract_diagnostic_code(const Status& status) {
     return "OO-RUNTIME-CONTRACT-001";
 }
 
-void emit_runtime_contract_diagnostic(RunContext& ctx,
-                                      const compiler::PlanNode& node,
+void emit_runtime_contract_diagnostic(RunContext& ctx, const compiler::PlanNode& node,
                                       const Status& status) {
-    emit_runtime_diagnostic(ctx,
-                            runtime_contract_diagnostic_code(status),
-                            status.message(),
+    emit_runtime_diagnostic(ctx, runtime_contract_diagnostic_code(status), status.message(),
                             status.node_id().empty() ? node.node_id : status.node_id(),
-                            status.pin_id(),
-                            status.field_path(),
-                            status.suggestion());
+                            status.pin_id(), status.field_path(), status.suggestion());
 }
 
 bool has_pin(const compiler::PlanNode& node, const std::string& pin_id) {
-    auto matches = [&](const compiler::PlanPinContract& pin) {
-        return pin.pin_id == pin_id;
-    };
-    return std::any_of(node.inputs.begin(), node.inputs.end(), matches)
-        || std::any_of(node.outputs.begin(), node.outputs.end(), matches);
+    auto matches = [&](const compiler::PlanPinContract& pin) { return pin.pin_id == pin_id; };
+    return std::any_of(node.inputs.begin(), node.inputs.end(), matches) ||
+           std::any_of(node.outputs.begin(), node.outputs.end(), matches);
 }
 
-ExecutionResult reject_plan(RunContext& ctx,
-                            const compiler::ExecutionPlan& plan,
-                            std::string code,
-                            std::string message,
-                            std::string node_id = {},
-                            std::string pin_id = {},
-                            std::string field_path = {},
-                            std::string suggestion = {}) {
+ExecutionResult reject_plan(RunContext& ctx, const compiler::ExecutionPlan& plan, std::string code,
+                            std::string message, std::string node_id = {}, std::string pin_id = {},
+                            std::string field_path = {}, std::string suggestion = {}) {
     ExecutionResult result;
     result.total_tasks = plan.nodes.size();
     result.failed = 1;
@@ -846,8 +819,7 @@ void append_u64_le(std::vector<std::uint8_t>& out, std::uint64_t value) {
     }
 }
 
-bool read_u64_le(const std::vector<std::uint8_t>& bytes,
-                 std::size_t& offset,
+bool read_u64_le(const std::vector<std::uint8_t>& bytes, std::size_t& offset,
                  std::uint64_t& value) {
     if (offset > bytes.size() || bytes.size() - offset < 8) return false;
     value = 0;
@@ -868,9 +840,7 @@ void append_bytes(std::vector<std::uint8_t>& out, const RunContext::DataPayload&
     out.insert(out.end(), data.begin(), data.end());
 }
 
-bool read_string(const std::vector<std::uint8_t>& bytes,
-                 std::size_t& offset,
-                 std::string& value) {
+bool read_string(const std::vector<std::uint8_t>& bytes, std::size_t& offset, std::string& value) {
     std::uint64_t size = 0;
     if (!read_u64_le(bytes, offset, size)) return false;
     if (size > bytes.size() - offset) return false;
@@ -880,37 +850,35 @@ bool read_string(const std::vector<std::uint8_t>& bytes,
     return true;
 }
 
-bool read_payload(const std::vector<std::uint8_t>& bytes,
-                  std::size_t& offset,
+bool read_payload(const std::vector<std::uint8_t>& bytes, std::size_t& offset,
                   RunContext::DataPayload& value) {
     std::uint64_t size = 0;
     if (!read_u64_le(bytes, offset, size)) return false;
     if (size > bytes.size() - offset) return false;
-    value.assign(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
-                 bytes.begin() + static_cast<std::ptrdiff_t>(offset + static_cast<std::size_t>(size)));
+    value.assign(
+        bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+        bytes.begin() + static_cast<std::ptrdiff_t>(offset + static_cast<std::size_t>(size)));
     offset += static_cast<std::size_t>(size);
     return true;
 }
 
 std::vector<compiler::PlanPinContract> sorted_pins(std::vector<compiler::PlanPinContract> pins) {
-    std::sort(pins.begin(), pins.end(), [](const auto& lhs, const auto& rhs) {
-        return lhs.pin_id < rhs.pin_id;
-    });
+    std::sort(pins.begin(), pins.end(),
+              [](const auto& lhs, const auto& rhs) { return lhs.pin_id < rhs.pin_id; });
     return pins;
 }
 
 std::vector<DataInputBinding> sorted_bindings(std::vector<DataInputBinding> bindings) {
     std::sort(bindings.begin(), bindings.end(), [](const auto& lhs, const auto& rhs) {
-        return std::tie(lhs.target_pin_id, lhs.source_node_id, lhs.source_pin_id,
-                        lhs.schema_id, lhs.source_type_id, lhs.target_type_id)
-             < std::tie(rhs.target_pin_id, rhs.source_node_id, rhs.source_pin_id,
-                        rhs.schema_id, rhs.source_type_id, rhs.target_type_id);
+        return std::tie(lhs.target_pin_id, lhs.source_node_id, lhs.source_pin_id, lhs.schema_id,
+                        lhs.source_type_id, lhs.target_type_id) <
+               std::tie(rhs.target_pin_id, rhs.source_node_id, rhs.source_pin_id, rhs.schema_id,
+                        rhs.source_type_id, rhs.target_type_id);
     });
     return bindings;
 }
 
-void feed_pin_contract(cache::FingerprintBuilder& builder,
-                       const std::string& prefix,
+void feed_pin_contract(cache::FingerprintBuilder& builder, const std::string& prefix,
                        const compiler::PlanPinContract& pin) {
     builder.feed_param(prefix + ".pin_id", pin.pin_id);
     builder.feed_param(prefix + ".schema_id", pin.schema_id);
@@ -921,11 +889,11 @@ void feed_pin_contract(cache::FingerprintBuilder& builder,
     builder.feed_param(prefix + ".dataset_mapping_id", pin.dataset_mapping_id);
 }
 
-void feed_runtime_field_binding(cache::FingerprintBuilder& builder,
-                                const std::string& prefix,
+void feed_runtime_field_binding(cache::FingerprintBuilder& builder, const std::string& prefix,
                                 const contracts::FieldBinding& binding) {
     builder.feed_param(prefix + ".target_field", binding.target_field);
-    builder.feed_param(prefix + ".source.type", std::string(contracts::to_string(binding.source.type)));
+    builder.feed_param(prefix + ".source.type",
+                       std::string(contracts::to_string(binding.source.type)));
     builder.feed_param(prefix + ".source.node_id", binding.source.node_id);
     builder.feed_param(prefix + ".source.field_path", binding.source.field_path);
     builder.feed_param(prefix + ".source.value", binding.source.value);
@@ -940,10 +908,10 @@ void feed_runtime_field_binding(cache::FingerprintBuilder& builder,
     }
 }
 
-void feed_runtime_connection_contract(cache::FingerprintBuilder& builder,
-                                      const std::string& prefix,
+void feed_runtime_connection_contract(cache::FingerprintBuilder& builder, const std::string& prefix,
                                       const compiler::PlanConnectionContract& connection) {
-    builder.feed_param(prefix + ".resolution", std::string(compiler::to_string(connection.resolution)));
+    builder.feed_param(prefix + ".resolution",
+                       std::string(compiler::to_string(connection.resolution)));
     builder.feed_param(prefix + ".upstream_schema_id", connection.upstream_schema_id);
     builder.feed_param(prefix + ".upstream_schema_version", connection.upstream_schema_version);
     builder.feed_param(prefix + ".downstream_schema_id", connection.downstream_schema_id);
@@ -956,8 +924,7 @@ void feed_runtime_connection_contract(cache::FingerprintBuilder& builder,
     builder.feed_param(prefix + ".field_binding_count",
                        static_cast<std::int64_t>(connection.field_bindings.size()));
     for (std::size_t i = 0; i < connection.field_bindings.size(); ++i) {
-        feed_runtime_field_binding(builder,
-                                   prefix + ".field_bindings." + std::to_string(i),
+        feed_runtime_field_binding(builder, prefix + ".field_bindings." + std::to_string(i),
                                    connection.field_bindings[i]);
     }
 }
@@ -968,9 +935,7 @@ Status feed_runtime_payload_cache_facts(cache::FingerprintBuilder& builder,
     if (artifact::is_artifact_descriptor_payload(payload)) {
         auto descriptor = artifact::artifact_descriptor_from_payload(payload);
         if (descriptor.is_error()) return descriptor.status();
-        artifact::feed_artifact_cache_facts(builder,
-                                            prefix + ".artifact",
-                                            descriptor.value());
+        artifact::feed_artifact_cache_facts(builder, prefix + ".artifact", descriptor.value());
         return Status::Ok();
     }
     builder.feed_param(prefix + ".payload_size", static_cast<std::int64_t>(payload.size()));
@@ -1001,13 +966,15 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
     builder.feed_param("node.adapter_id", node.adapter_id);
     builder.feed_param("node.adapter_version", node.adapter_version);
     builder.feed_param("node.dataset_mapping_id", node.dataset_mapping_id);
-    versioning::feed_version_lock(builder, "version_lock.node", versioning::make_version_lock(node));
+    versioning::feed_version_lock(builder, "version_lock.node",
+                                  versioning::make_version_lock(node));
     builder.feed_param("node.input_mode", node.input_mode);
     builder.feed_param("node.streaming_mode", node.streaming_mode);
     builder.feed_param("node.activation_mode",
                        std::string(blueprint::to_string(node.activation_mode)));
     if (!node.control.empty()) {
-        builder.feed_param("node.control.kind", std::string(blueprint::to_string(node.control.kind)));
+        builder.feed_param("node.control.kind",
+                           std::string(blueprint::to_string(node.control.kind)));
         builder.feed_param("node.control.version", static_cast<std::int64_t>(node.control.version));
         builder.feed_param("node.control.max_iterations",
                            static_cast<std::int64_t>(node.control.max_iterations));
@@ -1039,14 +1006,12 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
         builder.feed_param(prefix + ".schema_id", binding.schema_id);
         builder.feed_param(prefix + ".source_type_id", binding.source_type_id);
         builder.feed_param(prefix + ".target_type_id", binding.target_type_id);
-        if (!ctx.has_data(binding.source_node_id, binding.source_pin_id,
-                          binding.schema_id, binding.source_type_id)) {
+        if (!ctx.has_data(binding.source_node_id, binding.source_pin_id, binding.schema_id,
+                          binding.source_type_id)) {
             return Result<cache::CacheKey>::Error(Status::Error(
                 ErrorCode::kMissingDependency,
-                "Cannot build cache key before upstream payload is available",
-                "runtime",
-                node.node_id,
-                binding.target_pin_id,
+                "Cannot build cache key before upstream payload is available", "runtime",
+                node.node_id, binding.target_pin_id,
                 "cache.inputs." + binding.source_node_id + "." + binding.source_pin_id,
                 "Execute or restore upstream nodes before evaluating cache for this node."));
         }
@@ -1061,9 +1026,7 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
     for (const auto& edge : plan.edges) {
         if (edge.to_node_id != node.node_id || edge.kind != blueprint::EdgeKind::kData) continue;
         if (edge.connection.resolution == compiler::PlanConnectionResolution::kUnknown) continue;
-        feed_runtime_connection_contract(builder,
-                                         "connections." + edge.edge_id,
-                                         edge.connection);
+        feed_runtime_connection_contract(builder, "connections." + edge.edge_id, edge.connection);
     }
 
     auto fingerprint = builder.finalize_checked();
@@ -1082,18 +1045,14 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
 Result<cache::CacheEntry> build_runtime_node_cache_entry(const compiler::PlanNode& node,
                                                          RunContext& ctx) {
     auto outputs = sorted_pins(node.outputs);
-    outputs.erase(std::remove_if(outputs.begin(), outputs.end(), [](const auto& pin) {
-                      return pin.kind != blueprint::PinKind::kData;
-                  }),
-                  outputs.end());
+    outputs.erase(
+        std::remove_if(outputs.begin(), outputs.end(),
+                       [](const auto& pin) { return pin.kind != blueprint::PinKind::kData; }),
+        outputs.end());
     if (outputs.empty()) {
         return Result<cache::CacheEntry>::Error(Status::Error(
-            ErrorCode::kCacheError,
-            "Node has no declared outputs to cache",
-            "runtime",
-            node.node_id,
-            {},
-            "nodes." + node.node_id + ".outputs",
+            ErrorCode::kCacheError, "Node has no declared outputs to cache", "runtime",
+            node.node_id, {}, "nodes." + node.node_id + ".outputs",
             "Only nodes with declared output contracts are written to runtime cache."));
     }
 
@@ -1104,14 +1063,12 @@ Result<cache::CacheEntry> build_runtime_node_cache_entry(const compiler::PlanNod
         if (!ctx.has_data(node.node_id, output.pin_id, output.schema_id, output.type_id)) {
             return Result<cache::CacheEntry>::Error(Status::Error(
                 ErrorCode::kCacheError,
-                "Node executor succeeded but did not publish a declared output",
-                "runtime",
-                node.node_id,
-                output.pin_id,
-                "nodes." + node.node_id + ".outputs." + output.pin_id,
+                "Node executor succeeded but did not publish a declared output", "runtime",
+                node.node_id, output.pin_id, "nodes." + node.node_id + ".outputs." + output.pin_id,
                 "Publish every declared output before the executor returns success."));
         }
-        const auto payload = ctx.get_data(node.node_id, output.pin_id, output.schema_id, output.type_id);
+        const auto payload =
+            ctx.get_data(node.node_id, output.pin_id, output.schema_id, output.type_id);
         append_bytes(bytes, output.pin_id);
         append_bytes(bytes, output.schema_id);
         append_u64_le(bytes, static_cast<std::uint64_t>(output.contract_version));
@@ -1135,55 +1092,37 @@ Result<cache::CacheEntry> build_runtime_node_cache_entry(const compiler::PlanNod
 }
 
 Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
-                                        const cache::CacheEntry& entry,
-                                        RunContext& ctx) {
+                                        const cache::CacheEntry& entry, RunContext& ctx) {
     if (entry.content_type != kRuntimeNodeCacheContentType) {
-        return Status::Error(ErrorCode::kCacheCorrupt,
-                             "Runtime node cache content_type mismatch",
-                             "runtime",
-                             node.node_id,
-                             {},
-                             "cache.content_type",
+        return Status::Error(ErrorCode::kCacheCorrupt, "Runtime node cache content_type mismatch",
+                             "runtime", node.node_id, {}, "cache.content_type",
                              "Discard this entry and recompute the node.");
     }
     if (entry.schema_version != 1U && entry.schema_version != kRuntimeNodeCacheSchemaVersion) {
-        return Status::Error(ErrorCode::kCacheCorrupt,
-                             "Runtime node cache schema_version mismatch",
-                             "runtime",
-                             node.node_id,
-                             {},
-                             "cache.schema_version",
-                             "Discard this entry and rebuild it with the current runtime cache schema.");
+        return Status::Error(
+            ErrorCode::kCacheCorrupt, "Runtime node cache schema_version mismatch", "runtime",
+            node.node_id, {}, "cache.schema_version",
+            "Discard this entry and rebuild it with the current runtime cache schema.");
     }
     if (entry.data.size() < kRuntimeNodeCacheMagic.size() ||
-        !std::equal(kRuntimeNodeCacheMagic.begin(), kRuntimeNodeCacheMagic.end(), entry.data.begin())) {
-        return Status::Error(ErrorCode::kCacheCorrupt,
-                             "Runtime node cache payload magic mismatch",
-                             "runtime",
-                             node.node_id,
-                             {},
-                             "cache.data.magic",
+        !std::equal(kRuntimeNodeCacheMagic.begin(), kRuntimeNodeCacheMagic.end(),
+                    entry.data.begin())) {
+        return Status::Error(ErrorCode::kCacheCorrupt, "Runtime node cache payload magic mismatch",
+                             "runtime", node.node_id, {}, "cache.data.magic",
                              "Discard this entry and recompute the node.");
     }
 
     std::size_t offset = kRuntimeNodeCacheMagic.size();
     std::uint64_t output_count = 0;
     if (!read_u64_le(entry.data, offset, output_count)) {
-        return Status::Error(ErrorCode::kCacheCorrupt,
-                             "Runtime node cache payload is truncated",
-                             "runtime",
-                             node.node_id,
-                             {},
-                             "cache.data.output_count",
+        return Status::Error(ErrorCode::kCacheCorrupt, "Runtime node cache payload is truncated",
+                             "runtime", node.node_id, {}, "cache.data.output_count",
                              "Discard this entry and recompute the node.");
     }
     if (output_count != node.outputs.size()) {
         return Status::Error(ErrorCode::kCacheCorrupt,
                              "Runtime node cache output count does not match node contract",
-                             "runtime",
-                             node.node_id,
-                             {},
-                             "cache.data.output_count",
+                             "runtime", node.node_id, {}, "cache.data.output_count",
                              "Discard this entry and recompute the node.");
     }
 
@@ -1192,7 +1131,8 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
     for (const auto& output : node.outputs) outputs.emplace(output.pin_id, output);
 
     std::unordered_set<std::string> seen;
-    std::vector<std::tuple<std::string, std::string, std::string, RunContext::DataPayload>> restored;
+    std::vector<std::tuple<std::string, std::string, std::string, RunContext::DataPayload>>
+        restored;
     restored.reserve(node.outputs.size());
     for (std::uint64_t index = 0; index < output_count; ++index) {
         std::string pin_id;
@@ -1206,28 +1146,21 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
             !read_string(entry.data, offset, type_id) ||
             !read_payload(entry.data, offset, payload)) {
             return Status::Error(ErrorCode::kCacheCorrupt,
-                                 "Runtime node cache output record is truncated",
-                                 "runtime",
-                                 node.node_id,
-                                 pin_id,
-                                 "cache.data.outputs",
+                                 "Runtime node cache output record is truncated", "runtime",
+                                 node.node_id, pin_id, "cache.data.outputs",
                                  "Discard this entry and recompute the node.");
         }
         const auto it = outputs.find(pin_id);
         if (it == outputs.end() || !seen.insert(pin_id).second ||
-            it->second.schema_id != schema_id ||
-            it->second.type_id != type_id ||
+            it->second.schema_id != schema_id || it->second.type_id != type_id ||
             it->second.contract_version != contract_version) {
             return Status::Error(ErrorCode::kCacheCorrupt,
                                  "Runtime node cache output contract does not match current node",
-                                 "runtime",
-                                 node.node_id,
-                                 pin_id,
-                                 "cache.data.outputs." + pin_id,
+                                 "runtime", node.node_id, pin_id, "cache.data.outputs." + pin_id,
                                  "Discard this entry and recompute the node.");
         }
-        restored.emplace_back(std::move(pin_id), std::move(schema_id),
-                              std::move(type_id), std::move(payload));
+        restored.emplace_back(std::move(pin_id), std::move(schema_id), std::move(type_id),
+                              std::move(payload));
     }
     std::map<std::string, std::string> provenance_attributes;
     if (entry.schema_version >= 2U) {
@@ -1235,37 +1168,26 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
         if (!read_u64_le(entry.data, offset, attribute_count)) {
             return Status::Error(ErrorCode::kCacheCorrupt,
                                  "Runtime node cache provenance attributes are truncated",
-                                 "runtime",
-                                 node.node_id,
-                                 {},
-                                 "cache.data.attributes",
+                                 "runtime", node.node_id, {}, "cache.data.attributes",
                                  "Discard this entry and recompute the node.");
         }
         for (std::uint64_t index = 0; index < attribute_count; ++index) {
             std::string key;
             std::string value;
-            if (!read_string(entry.data, offset, key) ||
-                !read_string(entry.data, offset, value) ||
+            if (!read_string(entry.data, offset, key) || !read_string(entry.data, offset, value) ||
                 key.empty()) {
                 return Status::Error(ErrorCode::kCacheCorrupt,
                                      "Runtime node cache provenance attribute is invalid",
-                                     "runtime",
-                                     node.node_id,
-                                     {},
-                                     "cache.data.attributes",
+                                     "runtime", node.node_id, {}, "cache.data.attributes",
                                      "Discard this entry and recompute the node.");
             }
             provenance_attributes[std::move(key)] = std::move(value);
         }
     }
     if (offset != entry.data.size()) {
-        return Status::Error(ErrorCode::kCacheCorrupt,
-                             "Runtime node cache payload has trailing bytes",
-                             "runtime",
-                             node.node_id,
-                             {},
-                             "cache.data",
-                             "Discard this entry and recompute the node.");
+        return Status::Error(
+            ErrorCode::kCacheCorrupt, "Runtime node cache payload has trailing bytes", "runtime",
+            node.node_id, {}, "cache.data", "Discard this entry and recompute the node.");
     }
 
     for (auto& [pin_id, schema_id, type_id, payload] : restored) {
@@ -1274,7 +1196,6 @@ Status restore_runtime_node_cache_entry(const compiler::PlanNode& node,
     ctx.merge_node_provenance_attributes(node.node_id, std::move(provenance_attributes));
     return Status::Ok();
 }
-
 
 std::string connection_prefix(const compiler::PlanEdge& edge) {
     return "connection." + edge.edge_id;
@@ -1305,27 +1226,26 @@ std::map<std::string, std::string> connection_provenance_attributes(
 
 Status missing_upstream_payload_status(const compiler::PlanEdge& edge,
                                        const std::string& schema_id) {
-    return Status::Error(ErrorCode::kMissingDependency,
-                         "M13 connection upstream payload is not available",
-                         "runtime",
-                         edge.to_node_id,
-                         edge.to_pin_id,
-                         "edges." + edge.edge_id + ".source",
-                         "Execute upstream node first and ensure it writes schema " + schema_id + ".");
+    return Status::Error(
+        ErrorCode::kMissingDependency, "M13 connection upstream payload is not available",
+        "runtime", edge.to_node_id, edge.to_pin_id, "edges." + edge.edge_id + ".source",
+        "Execute upstream node first and ensure it writes schema " + schema_id + ".");
 }
 
 Status materialize_direct_connection(const compiler::PlanEdge& edge, RunContext& ctx) {
     const auto upstream_schema = edge.connection.upstream_schema_id.empty()
-        ? edge.schema_id
-        : edge.connection.upstream_schema_id;
+                                     ? edge.schema_id
+                                     : edge.connection.upstream_schema_id;
     const auto downstream_schema = edge.connection.downstream_schema_id.empty()
-        ? edge.schema_id
-        : edge.connection.downstream_schema_id;
+                                       ? edge.schema_id
+                                       : edge.connection.downstream_schema_id;
     if (!ctx.has_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id)) {
         return missing_upstream_payload_status(edge, upstream_schema);
     }
-    auto payload = ctx.get_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id);
-    ctx.put_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id, std::move(payload));
+    auto payload =
+        ctx.get_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id);
+    ctx.put_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id,
+                 std::move(payload));
     auto attrs = connection_provenance_attributes(edge);
     attrs[connection_prefix(edge) + ".materialized"] = "true";
     ctx.merge_node_provenance_attributes(edge.to_node_id, std::move(attrs));
@@ -1395,32 +1315,21 @@ JsonPathReadResult read_json_path(const nlohmann::json& root, const std::string&
     return JsonPathReadResult{JsonPathReadCode::kOk, *current, {}, traversed};
 }
 
-Status mapping_status(ErrorCode code,
-                      std::string message,
-                      const compiler::PlanEdge& edge,
-                      const contracts::FieldBinding& binding,
-                      std::string_view suffix,
+Status mapping_status(ErrorCode code, std::string message, const compiler::PlanEdge& edge,
+                      const contracts::FieldBinding& binding, std::string_view suffix,
                       std::string suggestion);
 
-Status write_json_path(nlohmann::json& root,
-                       const std::string& path,
-                       nlohmann::json value,
-                       const compiler::PlanEdge& edge,
-                       const contracts::FieldBinding& binding) {
+Status write_json_path(nlohmann::json& root, const std::string& path, nlohmann::json value,
+                       const compiler::PlanEdge& edge, const contracts::FieldBinding& binding) {
     if (path.empty() || path.front() == '.' || path.back() == '.') {
         return mapping_status(ErrorCode::kInvalidArgument,
-                              "M16 declarative mapping target path is invalid",
-                              edge,
-                              binding,
-                              ".target_field",
-                              "Use a non-empty dot path without empty segments.");
+                              "M16 declarative mapping target path is invalid", edge, binding,
+                              ".target_field", "Use a non-empty dot path without empty segments.");
     }
     if (!root.is_object()) {
         return mapping_status(ErrorCode::kTypeMismatch,
-                              "M16 declarative mapping target payload is not a JSON object",
-                              edge,
-                              binding,
-                              ".target_field",
+                              "M16 declarative mapping target payload is not a JSON object", edge,
+                              binding, ".target_field",
                               "Use object payloads for field-level mapping overlays.");
     }
 
@@ -1431,11 +1340,8 @@ Status write_json_path(nlohmann::json& root,
     while (std::getline(stream, token, '.')) {
         if (token.empty()) {
             return mapping_status(ErrorCode::kInvalidArgument,
-                                  "M16 declarative mapping target path is invalid",
-                                  edge,
-                                  binding,
-                                  ".target_field",
-                                  "Use dot paths without empty segments.");
+                                  "M16 declarative mapping target path is invalid", edge, binding,
+                                  ".target_field", "Use dot paths without empty segments.");
         }
         tokens.push_back(std::move(token));
     }
@@ -1452,12 +1358,11 @@ Status write_json_path(nlohmann::json& root,
             next = nlohmann::json::object();
         }
         if (!next.is_object()) {
-            return mapping_status(ErrorCode::kTypeMismatch,
-                                  "M16 declarative mapping target path traversed a non-object value",
-                                  edge,
-                                  binding,
-                                  ".target_field",
-                                  "Do not map into a child field of an existing scalar or array value.");
+            return mapping_status(
+                ErrorCode::kTypeMismatch,
+                "M16 declarative mapping target path traversed a non-object value", edge, binding,
+                ".target_field",
+                "Do not map into a child field of an existing scalar or array value.");
         }
         current = &next;
     }
@@ -1478,19 +1383,11 @@ std::string binding_field_path(const compiler::PlanEdge& edge,
     return path;
 }
 
-Status mapping_status(ErrorCode code,
-                      std::string message,
-                      const compiler::PlanEdge& edge,
-                      const contracts::FieldBinding& binding,
-                      std::string_view suffix,
+Status mapping_status(ErrorCode code, std::string message, const compiler::PlanEdge& edge,
+                      const contracts::FieldBinding& binding, std::string_view suffix,
                       std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "runtime",
-                         edge.to_node_id,
-                         edge.to_pin_id,
-                         binding_field_path(edge, binding, suffix),
-                         std::move(suggestion));
+    return Status::Error(code, std::move(message), "runtime", edge.to_node_id, edge.to_pin_id,
+                         binding_field_path(edge, binding, suffix), std::move(suggestion));
 }
 
 bool contains_nul(std::string_view text) noexcept {
@@ -1521,40 +1418,29 @@ struct MappingValue {
     nlohmann::json value;
 };
 
-Status json_path_status(const compiler::PlanEdge& edge,
-                        const contracts::FieldBinding& binding,
-                        const JsonPathReadResult& read,
-                        std::string_view suffix,
+Status json_path_status(const compiler::PlanEdge& edge, const contracts::FieldBinding& binding,
+                        const JsonPathReadResult& read, std::string_view suffix,
                         std::string_view operation_name) {
     if (read.code == JsonPathReadCode::kInvalidPath) {
         return mapping_status(ErrorCode::kInvalidArgument,
-                              "M16 declarative mapping path is invalid",
-                              edge,
-                              binding,
-                              suffix,
+                              "M16 declarative mapping path is invalid", edge, binding, suffix,
                               "Use a non-empty dot path without empty segments for " +
                                   std::string(operation_name) + ".");
     }
     if (read.code == JsonPathReadCode::kTypeMismatch) {
         return mapping_status(ErrorCode::kTypeMismatch,
-                              "M16 declarative mapping path traversed a non-container value",
-                              edge,
-                              binding,
-                              suffix,
-                              "Select through JSON objects or arrays only.");
+                              "M16 declarative mapping path traversed a non-container value", edge,
+                              binding, suffix, "Select through JSON objects or arrays only.");
     }
     return Status::Ok();
 }
 
 Status resolve_binding_source(const compiler::PlanEdge& edge,
                               const contracts::FieldBinding& binding,
-                              const nlohmann::json& source_json,
-                              MappingValue& output) {
+                              const nlohmann::json& source_json, MappingValue& output) {
     if (binding.target_field.empty()) {
         return mapping_status(ErrorCode::kInvalidArgument,
-                              "M16 declarative mapping target field is empty",
-                              edge,
-                              binding,
+                              "M16 declarative mapping target field is empty", edge, binding,
                               ".target_field",
                               "Regenerate the ExecutionPlan from validated field bindings.");
     }
@@ -1578,38 +1464,27 @@ Status resolve_binding_source(const compiler::PlanEdge& edge,
         return json_path_status(edge, binding, read, ".source.field_path", "upstream_field");
     }
     return mapping_status(ErrorCode::kNotImplemented,
-                          "M16 declarative binding source is not supported by Runtime",
-                          edge,
-                          binding,
-                          ".source.type",
+                          "M16 declarative binding source is not supported by Runtime", edge,
+                          binding, ".source.type",
                           "Use fixed_value or upstream_field here, or register an adapter.");
 }
 
-Status apply_numeric_mapping(nlohmann::json& value,
-                             double argument,
-                             contracts::MappingOperationKind kind,
-                             const compiler::PlanEdge& edge,
-                             const contracts::FieldBinding& binding,
-                             std::string_view suffix) {
+Status apply_numeric_mapping(nlohmann::json& value, double argument,
+                             contracts::MappingOperationKind kind, const compiler::PlanEdge& edge,
+                             const contracts::FieldBinding& binding, std::string_view suffix) {
     if (value.is_number()) {
         const double input = value.get<double>();
         if (!std::isfinite(input)) {
             return mapping_status(ErrorCode::kInvalidArgument,
-                                  "M16 numeric mapping input is not finite",
-                                  edge,
-                                  binding,
-                                  suffix,
+                                  "M16 numeric mapping input is not finite", edge, binding, suffix,
                                   "Reject NaN and Infinity before declarative mapping.");
         }
         const double output =
             kind == contracts::MappingOperationKind::kScale ? input * argument : input + argument;
         if (!std::isfinite(output)) {
             return mapping_status(ErrorCode::kInvalidArgument,
-                                  "M16 numeric mapping produced a non-finite value",
-                                  edge,
-                                  binding,
-                                  suffix,
-                                  "Use bounded numeric mapping parameters and inputs.");
+                                  "M16 numeric mapping produced a non-finite value", edge, binding,
+                                  suffix, "Use bounded numeric mapping parameters and inputs.");
         }
         value = output;
         return Status::Ok();
@@ -1620,63 +1495,49 @@ Status apply_numeric_mapping(nlohmann::json& value,
             element_suffix += ".value[";
             element_suffix += std::to_string(i);
             element_suffix += "]";
-            auto status = apply_numeric_mapping(value[i], argument, kind, edge, binding, element_suffix);
+            auto status =
+                apply_numeric_mapping(value[i], argument, kind, edge, binding, element_suffix);
             if (!status.ok()) return status;
         }
         return Status::Ok();
     }
-    return mapping_status(ErrorCode::kTypeMismatch,
-                          "M16 numeric mapping requires a number or numeric array",
-                          edge,
-                          binding,
-                          suffix,
-                          "Use scale/offset only for numeric JSON values or numeric arrays.");
+    return mapping_status(
+        ErrorCode::kTypeMismatch, "M16 numeric mapping requires a number or numeric array", edge,
+        binding, suffix, "Use scale/offset only for numeric JSON values or numeric arrays.");
 }
 
 Status apply_mapping_operations(const compiler::PlanEdge& edge,
-                                const contracts::FieldBinding& binding,
-                                MappingValue& current) {
+                                const contracts::FieldBinding& binding, MappingValue& current) {
     for (std::size_t i = 0; i < binding.mapping.operations.size(); ++i) {
         const auto& op = binding.mapping.operations[i];
         const auto op_suffix = ".mapping." + std::to_string(i);
         if (op.kind == contracts::MappingOperationKind::kUnknown) {
             return mapping_status(ErrorCode::kInvalidArgument,
-                                  "M16 declarative mapping operation kind is unknown",
-                                  edge,
-                                  binding,
-                                  op_suffix + ".kind",
+                                  "M16 declarative mapping operation kind is unknown", edge,
+                                  binding, op_suffix + ".kind",
                                   "Use a supported M16.1 declarative mapping operation.");
         }
         if (contracts::is_deferred_mapping_operation(op.kind)) {
-            return mapping_status(ErrorCode::kNotImplemented,
-                                  "M16 declarative mapping operation is deferred",
-                                  edge,
-                                  binding,
-                                  op_suffix + ".kind",
-                                  "Use an adapter for unit conversion, reshape, slice, merge, or split.");
+            return mapping_status(
+                ErrorCode::kNotImplemented, "M16 declarative mapping operation is deferred", edge,
+                binding, op_suffix + ".kind",
+                "Use an adapter for unit conversion, reshape, slice, merge, or split.");
         }
         if (!contracts::is_supported_declarative_mapping_operation(op.kind)) {
             return mapping_status(ErrorCode::kNotImplemented,
                                   "M16 declarative mapping operation is not supported by Runtime",
-                                  edge,
-                                  binding,
-                                  op_suffix + ".kind",
+                                  edge, binding, op_suffix + ".kind",
                                   "Use a registered adapter for unsupported mapping operations.");
         }
         if (contains_nul(op.argument)) {
             return mapping_status(ErrorCode::kInvalidArgument,
-                                  "M16 declarative mapping argument contains NUL",
-                                  edge,
-                                  binding,
-                                  op_suffix + ".argument",
-                                  "Use text-safe mapping arguments only.");
+                                  "M16 declarative mapping argument contains NUL", edge, binding,
+                                  op_suffix + ".argument", "Use text-safe mapping arguments only.");
         }
         if (contracts::mapping_operation_requires_argument(op.kind) && op.argument.empty()) {
             return mapping_status(ErrorCode::kInvalidArgument,
-                                  "M16 declarative mapping operation requires an argument",
-                                  edge,
-                                  binding,
-                                  op_suffix + ".argument",
+                                  "M16 declarative mapping operation requires an argument", edge,
+                                  binding, op_suffix + ".argument",
                                   "Provide the required mapping argument.");
         }
 
@@ -1708,27 +1569,20 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
             case contracts::MappingOperationKind::kOffset: {
                 if (!current.present) {
                     return mapping_status(ErrorCode::kMissingDependency,
-                                          "M16 numeric mapping input is missing",
-                                          edge,
-                                          binding,
+                                          "M16 numeric mapping input is missing", edge, binding,
                                           op_suffix + ".argument",
-                                          "Provide the upstream field before scale/offset or place default_value first.");
+                                          "Provide the upstream field before scale/offset or place "
+                                          "default_value first.");
                 }
                 const auto numeric_argument = parse_finite_double(op.argument);
                 if (!numeric_argument.has_value()) {
                     return mapping_status(ErrorCode::kInvalidArgument,
                                           "M16 numeric mapping argument must be a finite number",
-                                          edge,
-                                          binding,
-                                          op_suffix + ".argument",
+                                          edge, binding, op_suffix + ".argument",
                                           "Use a finite floating point value such as 1.0 or -3.5.");
                 }
-                auto status = apply_numeric_mapping(current.value,
-                                                    *numeric_argument,
-                                                    op.kind,
-                                                    edge,
-                                                    binding,
-                                                    op_suffix);
+                auto status = apply_numeric_mapping(current.value, *numeric_argument, op.kind, edge,
+                                                    binding, op_suffix);
                 if (!status.ok()) return status;
                 break;
             }
@@ -1746,43 +1600,37 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
 
 Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContext& ctx) {
     const auto upstream_schema = edge.connection.upstream_schema_id.empty()
-        ? edge.schema_id
-        : edge.connection.upstream_schema_id;
+                                     ? edge.schema_id
+                                     : edge.connection.upstream_schema_id;
     const auto downstream_schema = edge.connection.downstream_schema_id.empty()
-        ? edge.schema_id
-        : edge.connection.downstream_schema_id;
+                                       ? edge.schema_id
+                                       : edge.connection.downstream_schema_id;
     if (!ctx.has_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id)) {
         return missing_upstream_payload_status(edge, upstream_schema);
     }
-    const auto payload = ctx.get_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id);
+    const auto payload =
+        ctx.get_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id);
     const auto text = std::string(payload.begin(), payload.end());
     const auto source_json = nlohmann::json::parse(text, nullptr, false);
     if (source_json.is_discarded() || !source_json.is_object()) {
         return Status::Error(ErrorCode::kInvalidArgument,
-                             "M13 declarative mapping requires JSON object payload",
-                             "runtime",
-                             edge.to_node_id,
-                             edge.to_pin_id,
-                             "edges." + edge.edge_id + ".payload",
+                             "M13 declarative mapping requires JSON object payload", "runtime",
+                             edge.to_node_id, edge.to_pin_id, "edges." + edge.edge_id + ".payload",
                              "Use an adapter for binary or schema-private payloads.");
     }
 
     nlohmann::json target = nlohmann::json::object();
     if (ctx.has_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id)) {
-        const auto existing_payload = ctx.get_data(edge.to_node_id,
-                                                   edge.to_pin_id,
-                                                   downstream_schema,
-                                                   edge.to_type_id);
+        const auto existing_payload =
+            ctx.get_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id);
         const auto existing_text = std::string(existing_payload.begin(), existing_payload.end());
         target = nlohmann::json::parse(existing_text, nullptr, false);
         if (target.is_discarded() || !target.is_object()) {
-            return Status::Error(ErrorCode::kInvalidArgument,
-                                 "M16 declarative mapping target overlay requires JSON object payload",
-                                 "runtime",
-                                 edge.to_node_id,
-                                 edge.to_pin_id,
-                                 "edges." + edge.edge_id + ".target",
-                                 "Provide a UTF-8 JSON object as the node default payload.");
+            return Status::Error(
+                ErrorCode::kInvalidArgument,
+                "M16 declarative mapping target overlay requires JSON object payload", "runtime",
+                edge.to_node_id, edge.to_pin_id, "edges." + edge.edge_id + ".target",
+                "Provide a UTF-8 JSON object as the node default payload.");
         }
     }
     for (const auto& binding : edge.connection.field_bindings) {
@@ -1793,13 +1641,13 @@ Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContex
         if (!status.ok()) return status;
         if (!value.present) {
             return mapping_status(ErrorCode::kMissingDependency,
-                                  "M16 declarative mapping source field is missing",
-                                  edge,
-                                  binding,
+                                  "M16 declarative mapping source field is missing", edge, binding,
                                   ".source.field_path",
-                                  "Connect a payload that exposes the declared upstream field, add default_value, or use an adapter.");
+                                  "Connect a payload that exposes the declared upstream field, add "
+                                  "default_value, or use an adapter.");
         }
-        status = write_json_path(target, binding.target_field, std::move(value.value), edge, binding);
+        status =
+            write_json_path(target, binding.target_field, std::move(value.value), edge, binding);
         if (!status.ok()) return status;
     }
 
@@ -1812,52 +1660,40 @@ Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContex
     return Status::Ok();
 }
 
-Status materialize_adapter_connection(const compiler::PlanEdge& edge,
-                                      RunContext& ctx,
+Status materialize_adapter_connection(const compiler::PlanEdge& edge, RunContext& ctx,
                                       const ContractAdapterExecutorRegistry* registry) {
     if (edge.connection.adapter_id.empty()) {
-        return Status::Error(ErrorCode::kInvalidArgument,
-                             "M13 adapter connection requires adapter_id",
-                             "runtime",
-                             edge.to_node_id,
-                             edge.to_pin_id,
-                             "edges." + edge.edge_id + ".connection.adapter_id",
-                             "Regenerate the ExecutionPlan from GraphCompiler with an adapter choice.");
+        return Status::Error(
+            ErrorCode::kInvalidArgument, "M13 adapter connection requires adapter_id", "runtime",
+            edge.to_node_id, edge.to_pin_id, "edges." + edge.edge_id + ".connection.adapter_id",
+            "Regenerate the ExecutionPlan from GraphCompiler with an adapter choice.");
     }
     if (registry == nullptr) {
-        return Status::Error(ErrorCode::kInvalidArgument,
-                             "M13 adapter executor registry is not installed",
-                             "runtime",
-                             edge.to_node_id,
-                             edge.to_pin_id,
-                             "contract_adapter_executor_registry",
-                             "Install a ContractAdapterExecutorRegistry before executing adapter connections.");
+        return Status::Error(
+            ErrorCode::kInvalidArgument, "M13 adapter executor registry is not installed",
+            "runtime", edge.to_node_id, edge.to_pin_id, "contract_adapter_executor_registry",
+            "Install a ContractAdapterExecutorRegistry before executing adapter connections.");
     }
     const auto* executor = registry->find_executor(edge.connection.adapter_id);
     if (executor == nullptr) {
-        return Status::Error(ErrorCode::kInvalidArgument,
-                             "M13 adapter executor is not registered",
-                             "runtime",
-                             edge.to_node_id,
-                             edge.to_pin_id,
-                             "adapters." + edge.connection.adapter_id,
-                             "Register an executor for adapter " + edge.connection.adapter_id + ".");
+        return Status::Error(
+            ErrorCode::kInvalidArgument, "M13 adapter executor is not registered", "runtime",
+            edge.to_node_id, edge.to_pin_id, "adapters." + edge.connection.adapter_id,
+            "Register an executor for adapter " + edge.connection.adapter_id + ".");
     }
 
     auto status = (*executor)(edge, ctx);
     if (!status.ok()) return status;
 
     const auto downstream_schema = edge.connection.downstream_schema_id.empty()
-        ? edge.schema_id
-        : edge.connection.downstream_schema_id;
+                                       ? edge.schema_id
+                                       : edge.connection.downstream_schema_id;
     if (!ctx.has_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id)) {
-        return Status::Error(ErrorCode::kInvalidArgument,
-                             "M13 adapter did not write the expected downstream payload",
-                             "runtime",
-                             edge.to_node_id,
-                             edge.to_pin_id,
-                             "edges." + edge.edge_id + ".adapter_output",
-                             "Adapter output must match downstream schema " + downstream_schema + ".");
+        return Status::Error(
+            ErrorCode::kInvalidArgument,
+            "M13 adapter did not write the expected downstream payload", "runtime", edge.to_node_id,
+            edge.to_pin_id, "edges." + edge.edge_id + ".adapter_output",
+            "Adapter output must match downstream schema " + downstream_schema + ".");
     }
 
     auto attrs = connection_provenance_attributes(edge);
@@ -1866,8 +1702,7 @@ Status materialize_adapter_connection(const compiler::PlanEdge& edge,
     return Status::Ok();
 }
 
-Status materialize_m13_edge(const compiler::PlanEdge& edge,
-                            RunContext& ctx,
+Status materialize_m13_edge(const compiler::PlanEdge& edge, RunContext& ctx,
                             const ContractAdapterExecutorRegistry* registry,
                             AdapterMaterializationMode mode) {
     switch (edge.connection.resolution) {
@@ -1881,20 +1716,17 @@ Status materialize_m13_edge(const compiler::PlanEdge& edge,
             if (mode == AdapterMaterializationMode::kSkipAdapters) return Status::Ok();
             return materialize_adapter_connection(edge, ctx, registry);
         case compiler::PlanConnectionResolution::kRejected:
-            return Status::Error(ErrorCode::kInvalidArgument,
-                                 "M13 rejected connection cannot be executed",
-                                 "runtime",
-                                 edge.to_node_id,
-                                 edge.to_pin_id,
-                                 "edges." + edge.edge_id + ".connection.resolution",
-                                 "Regenerate the ExecutionPlan with a valid direct binding, mapping, or adapter.");
+            return Status::Error(
+                ErrorCode::kInvalidArgument, "M13 rejected connection cannot be executed",
+                "runtime", edge.to_node_id, edge.to_pin_id,
+                "edges." + edge.edge_id + ".connection.resolution",
+                "Regenerate the ExecutionPlan with a valid direct binding, mapping, or adapter.");
     }
     return Status::Ok();
 }
 
 Status materialize_m13_inputs_for_node(const compiler::PlanNode& node,
-                                       const IncomingEdgeMap& incoming_edges,
-                                       RunContext& ctx,
+                                       const IncomingEdgeMap& incoming_edges, RunContext& ctx,
                                        const ContractAdapterExecutorRegistry* registry,
                                        AdapterMaterializationMode mode) {
     const auto it = incoming_edges.find(node.node_id);
@@ -1909,40 +1741,38 @@ Status materialize_m13_inputs_for_node(const compiler::PlanNode& node,
 
 }  // namespace
 
-Status materialize_plan_node_inputs(
-    const compiler::ExecutionPlan& plan,
-    const compiler::PlanNode& node,
-    RunContext& context,
-    const ContractAdapterExecutorRegistry* adapter_registry) {
+Status materialize_plan_node_inputs(const compiler::ExecutionPlan& plan,
+                                    const compiler::PlanNode& node, RunContext& context,
+                                    const ContractAdapterExecutorRegistry* adapter_registry) {
     IncomingEdgeMap incoming_edges;
     for (const auto& edge : plan.edges) {
         if (edge.kind == blueprint::EdgeKind::kData && edge.to_node_id == node.node_id) {
             incoming_edges[node.node_id].push_back(&edge);
         }
     }
-    return materialize_m13_inputs_for_node(
-        node, incoming_edges, context, adapter_registry,
-        AdapterMaterializationMode::kExecuteAdapters);
+    return materialize_m13_inputs_for_node(node, incoming_edges, context, adapter_registry,
+                                           AdapterMaterializationMode::kExecuteAdapters);
 }
 
 std::string node_executor_key(const compiler::PlanNode& node) {
     if (node.plugin_id.empty() || node.plugin_version.empty()) {
         return node.manifest_node_id;
     }
-    return node.plugin_id + "@" + node.plugin_version + "::" +
-           node.manifest_node_id;
+    return node.plugin_id + "@" + node.plugin_version + "::" + node.manifest_node_id;
 }
 
 bool NodeExecutorRegistry::register_executor(std::string manifest_node_id, NodeExecutor executor,
                                              concurrency::TaskKind kind) {
     if (manifest_node_id.empty() || !executor) return false;
-    if (kind != concurrency::TaskKind::kCpuBound && kind != concurrency::TaskKind::kIoBound) return false;
+    if (kind != concurrency::TaskKind::kCpuBound && kind != concurrency::TaskKind::kIoBound)
+        return false;
     auto inserted = executors_.emplace(manifest_node_id, std::move(executor));
     if (inserted.second) task_kinds_.emplace(std::move(manifest_node_id), kind);
     return inserted.second;
 }
 
-const NodeExecutor* NodeExecutorRegistry::find_executor(std::string_view manifest_node_id) const noexcept {
+const NodeExecutor* NodeExecutorRegistry::find_executor(
+    std::string_view manifest_node_id) const noexcept {
     const auto it = executors_.find(std::string(manifest_node_id));
     if (it == executors_.end()) return nullptr;
     return &it->second;
@@ -1959,7 +1789,8 @@ const NodeExecutor* NodeExecutorRegistry::find_executor(
     return find_executor(node.manifest_node_id);
 }
 
-concurrency::TaskKind NodeExecutorRegistry::task_kind(const compiler::PlanNode& node) const noexcept {
+concurrency::TaskKind NodeExecutorRegistry::task_kind(
+    const compiler::PlanNode& node) const noexcept {
     auto found = task_kinds_.find(node_executor_key(node));
     if (found == task_kinds_.end()) found = task_kinds_.find(node.manifest_node_id);
     return found == task_kinds_.end() ? concurrency::TaskKind::kCpuBound : found->second;
@@ -1970,9 +1801,8 @@ void NodeExecutorRegistry::clear() noexcept {
     executors_.clear();
 }
 
-bool ContractAdapterExecutorRegistry::register_executor(
-    std::string adapter_id,
-    ContractAdapterExecutor executor) {
+bool ContractAdapterExecutorRegistry::register_executor(std::string adapter_id,
+                                                        ContractAdapterExecutor executor) {
     if (adapter_id.empty() || !executor) return false;
     auto inserted = executors_.emplace(std::move(adapter_id), std::move(executor));
     return inserted.second;
@@ -1985,18 +1815,13 @@ const ContractAdapterExecutor* ContractAdapterExecutorRegistry::find_executor(
     return &it->second;
 }
 
-void ContractAdapterExecutorRegistry::clear() noexcept {
-    executors_.clear();
-}
+void ContractAdapterExecutorRegistry::clear() noexcept { executors_.clear(); }
 
 // =============================================================================
 // execute — 主入口
 // =============================================================================
 
-ExecutionResult DAGExecutor::execute(
-    const SimpleExecutionPlan& plan,
-    RunContext& ctx)
-{
+ExecutionResult DAGExecutor::execute(const SimpleExecutionPlan& plan, RunContext& ctx) {
     ExecutionResult result;
     result.total_tasks = plan.nodes.size();
     if (plan.nodes.empty()) {
@@ -2025,8 +1850,8 @@ ExecutionResult DAGExecutor::execute(
     std::unordered_map<TaskId, std::function<void()>> callbacks;
     for (const auto& pnode : plan.nodes) {
         scheduler.register_task(pnode.id, pnode.dependencies);
-        callbacks[pnode.id]   = pnode.execute;
-        node_names[pnode.id]  = pnode.name.empty() ? ("#" + std::to_string(pnode.id)) : pnode.name;
+        callbacks[pnode.id] = pnode.execute;
+        node_names[pnode.id] = pnode.name.empty() ? ("#" + std::to_string(pnode.id)) : pnode.name;
     }
 
     // --- 2. 执行状态 ---
@@ -2035,18 +1860,18 @@ ExecutionResult DAGExecutor::execute(
     std::atomic<std::size_t> failed{0};
     std::atomic<std::size_t> cancelled{0};
     std::atomic<std::size_t> paused{0};
-    std::atomic<std::size_t> skipped{0};       // 缓存命中
+    std::atomic<std::size_t> skipped{0};  // 缓存命中
     std::atomic<std::size_t> skipped_resume{0};
 
     // 辅助：发出事件
     auto emit = [&](ExecutionEvent::Type type, TaskId id, std::string msg = "") {
         ExecutionEvent ev;
-        ev.type      = type;
-        ev.task_id   = id;
-        ev.run_id    = ctx.run_id();
+        ev.type = type;
+        ev.task_id = id;
+        ev.run_id = ctx.run_id();
         ev.node_name = node_names.count(id) ? node_names[id] : "";
-        ev.node_id   = ev.node_name;
-        ev.message   = std::move(msg);
+        ev.node_id = ev.node_name;
+        ev.message = std::move(msg);
         ev.timestamp = std::chrono::system_clock::now();
         ctx.emit_event(ev);
     };
@@ -2068,8 +1893,7 @@ ExecutionResult DAGExecutor::execute(
         if (ctx.should_skip_resume_completed_node(node_id)) {
             skipped_resume.fetch_add(1, std::memory_order_relaxed);
             const auto checkpoint = ctx.resume_checkpoint();
-            emit(ExecutionEvent::Type::kTaskSkippedByResume,
-                 id,
+            emit(ExecutionEvent::Type::kTaskSkippedByResume, id,
                  checkpoint.has_value() ? checkpoint->checkpoint_id : std::string{});
             scheduler.mark_completed(id, true);
             return;
@@ -2081,54 +1905,53 @@ ExecutionResult DAGExecutor::execute(
 
         // 缓存检查（M10：缓存命中 → SkippedByCache）
         if (cache) {
-            // 使用节点名 + 空 fingerprint 做查找（M10 完整实现需要从 ExecutionPlan 传入 fingerprint）
-            // MVP: cache 可用但 fingerprint 暂未从 plan 传入 → 跳过缓存
-            // M10 完成后：CacheKey ck{fingerprint, node_name, version}; if (cache->exists(ck)) → skip
+            // 使用节点名 + 空 fingerprint 做查找（M10 完整实现需要从 ExecutionPlan 传入
+            // fingerprint） MVP: cache 可用但 fingerprint 暂未从 plan 传入 → 跳过缓存 M10
+            // 完成后：CacheKey ck{fingerprint, node_name, version}; if (cache->exists(ck)) → skip
             // 当前阶段：保留接口，skipped_by_cache 计数为零（直到 M10 传入 fingerprint）
             (void)cache;
         }
 
         emit(ExecutionEvent::Type::kTaskStarted, id);
         running.fetch_add(1, std::memory_order_release);
-        const bool submitted = pool->submit_detached(concurrency::TaskPriority::kNormal,
-            [&, id]() {
-                bool ok = false;
-                std::string error_msg;
+        const bool submitted = pool->submit_detached(concurrency::TaskPriority::kNormal, [&, id]() {
+            bool ok = false;
+            std::string error_msg;
+            try {
+                auto& fn = callbacks[id];
+                if (fn) fn();
+                ok = true;
+            } catch (const std::exception& e) {
+                error_msg = e.what();
+                ok = false;
+            } catch (...) {
+                error_msg = "未知异常";
+                ok = false;
+            }
+
+            if (ok) {
+                succeeded.fetch_add(1, std::memory_order_relaxed);
+                emit(ExecutionEvent::Type::kTaskCompleted, id);
+            } else {
+                failed.fetch_add(1, std::memory_order_relaxed);
+                emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
+                // 生成诊断
                 try {
-                    auto& fn = callbacks[id];
-                    if (fn) fn();
-                    ok = true;
-                } catch (const std::exception& e) {
-                    error_msg = e.what();
-                    ok = false;
+                    auto status = Status::Error(ErrorCode::kTaskFailed, error_msg, "runtime",
+                                                std::to_string(id), "", "", "");
+                    auto diag = diagnostics::Diagnostic::from_status(status, ctx.run_id(),
+                                                                     std::to_string(id));
+                    ctx.diagnostic_sink().emit(std::move(diag));
                 } catch (...) {
-                    error_msg = "未知异常";
-                    ok = false;
+                    // The TaskFailed event above retains the original error;
+                    // stop further work if its detailed diagnostic cannot be recorded.
+                    ctx.request_cancel();
                 }
+            }
 
-                if (ok) {
-                    succeeded.fetch_add(1, std::memory_order_relaxed);
-                    emit(ExecutionEvent::Type::kTaskCompleted, id);
-                } else {
-                    failed.fetch_add(1, std::memory_order_relaxed);
-                    emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
-                    // 生成诊断
-                    try {
-                        auto status = Status::Error(ErrorCode::kTaskFailed,
-                            error_msg, "runtime", std::to_string(id), "", "", "");
-                        auto diag = diagnostics::Diagnostic::from_status(
-                            status, ctx.run_id(), std::to_string(id));
-                        ctx.diagnostic_sink().emit(std::move(diag));
-                    } catch (...) {
-                        // The TaskFailed event above retains the original error;
-                        // stop further work if its detailed diagnostic cannot be recorded.
-                        ctx.request_cancel();
-                    }
-                }
-
-                scheduler.mark_completed(id, ok);
-                running.fetch_sub(1, std::memory_order_release);
-            });
+            scheduler.mark_completed(id, ok);
+            running.fetch_sub(1, std::memory_order_release);
+        });
         if (!submitted) {
             failed.fetch_add(1, std::memory_order_relaxed);
             running.fetch_sub(1, std::memory_order_release);
@@ -2141,9 +1964,7 @@ ExecutionResult DAGExecutor::execute(
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.workflow_name);
     if (!mark_paused_boundary()) {
         auto initial = scheduler.take_ready_tasks();
-        record_scheduler_batch_trace(ctx,
-                                     initial.size(),
-                                     scheduler.pending_count(),
+        record_scheduler_batch_trace(ctx, initial.size(), scheduler.pending_count(),
                                      running.load(std::memory_order_acquire));
         for (auto id : initial) {
             if (ctx.pause_requested()) break;
@@ -2152,11 +1973,9 @@ ExecutionResult DAGExecutor::execute(
     }
 
     // --- 5. 主调度循环 ---
-    while (running.load(std::memory_order_acquire) > 0
-           || !scheduler.all_done())
-    {
-        if (ctx.cancellation_token().is_cancelled()
-            && running.load(std::memory_order_acquire) == 0) {
+    while (running.load(std::memory_order_acquire) > 0 || !scheduler.all_done()) {
+        if (ctx.cancellation_token().is_cancelled() &&
+            running.load(std::memory_order_acquire) == 0) {
             emit(ExecutionEvent::Type::kRunCancelled, 0);
             break;
         }
@@ -2165,9 +1984,7 @@ ExecutionResult DAGExecutor::execute(
         }
 
         auto batch = scheduler.take_ready_tasks();
-        record_scheduler_batch_trace(ctx,
-                                     batch.size(),
-                                     scheduler.pending_count(),
+        record_scheduler_batch_trace(ctx, batch.size(), scheduler.pending_count(),
                                      running.load(std::memory_order_acquire));
         for (auto id : batch) {
             if (ctx.pause_requested()) break;
@@ -2182,8 +1999,7 @@ ExecutionResult DAGExecutor::execute(
         cancelled.fetch_add(static_cast<std::size_t>(cancel_batch.size()),
                             std::memory_order_relaxed);
 
-        if (batch.empty() && cancel_batch.empty()
-            && running.load(std::memory_order_acquire) > 0) {
+        if (batch.empty() && cancel_batch.empty() && running.load(std::memory_order_acquire) > 0) {
             scheduler.wait_for_work(10);
         }
     }
@@ -2193,74 +2009,66 @@ ExecutionResult DAGExecutor::execute(
     for (auto id : final_cancel) {
         emit(ExecutionEvent::Type::kTaskCancelled, id);
     }
-    cancelled.fetch_add(static_cast<std::size_t>(final_cancel.size()),
-                        std::memory_order_relaxed);
+    cancelled.fetch_add(static_cast<std::size_t>(final_cancel.size()), std::memory_order_relaxed);
 
     // --- 6. 汇总结果 ---
     mark_paused_boundary();
 
-    result.succeeded         = succeeded.load();
-    result.failed            = failed.load();
-    result.cancelled         = cancelled.load();
-    result.paused            = paused.load();
-    result.skipped_by_cache  = skipped.load();
+    result.succeeded = succeeded.load();
+    result.failed = failed.load();
+    result.cancelled = cancelled.load();
+    result.paused = paused.load();
+    result.skipped_by_cache = skipped.load();
     result.skipped_by_resume = skipped_resume.load();
-    result.all_succeeded = (result.failed == 0
-                         && result.cancelled == 0
-                         && result.paused == 0
-                         && result.succeeded + result.skipped_by_cache
-                                + result.skipped_by_resume == result.total_tasks);
+    result.all_succeeded = (result.failed == 0 && result.cancelled == 0 && result.paused == 0 &&
+                            result.succeeded + result.skipped_by_cache + result.skipped_by_resume ==
+                                result.total_tasks);
 
     if (result.paused == 0) {
         emit(ExecutionEvent::Type::kRunCompleted, 0);
     }
-    ctx.logger().info("DAG 执行完成: " + plan.workflow_name
-                      + " (成功:" + std::to_string(result.succeeded)
-                      + " 跳过:" + std::to_string(result.skipped_by_cache)
-                      + " 失败:" + std::to_string(result.failed)
-                      + " 取消:" + std::to_string(result.cancelled) + ")");
+    ctx.logger().info("DAG 执行完成: " + plan.workflow_name +
+                      " (成功:" + std::to_string(result.succeeded) +
+                      " 跳过:" + std::to_string(result.skipped_by_cache) +
+                      " 失败:" + std::to_string(result.failed) +
+                      " 取消:" + std::to_string(result.cancelled) + ")");
 
     return result;
 }
 
-ExecutionResult DAGExecutor::execute(
-    const compiler::ExecutionPlan& plan,
-    RunContext& ctx)
-{
+ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunContext& ctx) {
     RuntimeSnapshotSession snapshot_session(ctx, plan);
-    auto reject = [&](std::string code,
-                      std::string message,
-                      std::string node_id = {},
-                      std::string pin_id = {},
-                      std::string field_path = {},
+    auto reject = [&](std::string code, std::string message, std::string node_id = {},
+                      std::string pin_id = {}, std::string field_path = {},
                       std::string suggestion = {}) {
-        auto result = reject_plan(ctx, plan, std::move(code), std::move(message),
-                                  std::move(node_id), std::move(pin_id),
-                                  std::move(field_path), std::move(suggestion));
+        auto result =
+            reject_plan(ctx, plan, std::move(code), std::move(message), std::move(node_id),
+                        std::move(pin_id), std::move(field_path), std::move(suggestion));
         snapshot_session.write(result);
         return result;
     };
 
     if (plan.nodes.empty()) {
-        return reject("OO-RUNTIME-PLAN-001", "ExecutionPlan has no nodes",
-                      {}, {}, "nodes", "Compile a non-empty graph before runtime execution.");
+        return reject("OO-RUNTIME-PLAN-001", "ExecutionPlan has no nodes", {}, {}, "nodes",
+                      "Compile a non-empty graph before runtime execution.");
     }
     if (plan.topological_order.empty()) {
-        return reject("OO-RUNTIME-PLAN-002", "ExecutionPlan missing topological_order",
-                      {}, {}, "topological_order", "Run GraphCompiler and preserve topological_order.");
+        return reject("OO-RUNTIME-PLAN-002", "ExecutionPlan missing topological_order", {}, {},
+                      "topological_order", "Run GraphCompiler and preserve topological_order.");
     }
 
     std::unordered_map<std::string, const compiler::PlanNode*> nodes;
     nodes.reserve(plan.nodes.size());
     for (const auto& node : plan.nodes) {
         if (node.node_id.empty()) {
-            return reject("OO-RUNTIME-PLAN-003", "ExecutionPlan node has empty node_id",
-                          {}, {}, "nodes[].node_id", "Every PlanNode must keep its graph node_id.");
+            return reject("OO-RUNTIME-PLAN-003", "ExecutionPlan node has empty node_id", {}, {},
+                          "nodes[].node_id", "Every PlanNode must keep its graph node_id.");
         }
         auto inserted = nodes.emplace(node.node_id, &node);
         if (!inserted.second) {
             return reject("OO-RUNTIME-PLAN-004", "ExecutionPlan has duplicate node_id",
-                          node.node_id, {}, "nodes[].node_id", "Ensure GraphCompiler emits unique node ids.");
+                          node.node_id, {}, "nodes[].node_id",
+                          "Ensure GraphCompiler emits unique node ids.");
         }
     }
 
@@ -2271,21 +2079,21 @@ ExecutionResult DAGExecutor::execute(
     for (std::size_t index = 0; index < plan.topological_order.size(); ++index) {
         const auto& node_id = plan.topological_order[index];
         if (nodes.find(node_id) == nodes.end()) {
-            return reject("OO-RUNTIME-PLAN-005",
-                          "topological_order references missing node", node_id, {},
-                          "topological_order", "Regenerate the ExecutionPlan from GraphCompiler.");
+            return reject("OO-RUNTIME-PLAN-005", "topological_order references missing node",
+                          node_id, {}, "topological_order",
+                          "Regenerate the ExecutionPlan from GraphCompiler.");
         }
         const auto inserted = topo_seen.insert(node_id);
         if (!inserted.second) {
-            return reject("OO-RUNTIME-PLAN-010",
-                          "topological_order contains duplicate node", node_id, {},
-                          "topological_order", "Ensure every PlanNode appears exactly once in topological_order.");
+            return reject("OO-RUNTIME-PLAN-010", "topological_order contains duplicate node",
+                          node_id, {}, "topological_order",
+                          "Ensure every PlanNode appears exactly once in topological_order.");
         }
         topo_index.emplace(node_id, index);
     }
     if (topo_seen.size() != nodes.size()) {
-        return reject("OO-RUNTIME-PLAN-006",
-                      "topological_order does not cover every node", {}, {}, "topological_order",
+        return reject("OO-RUNTIME-PLAN-006", "topological_order does not cover every node", {}, {},
+                      "topological_order",
                       "Ensure every PlanNode appears exactly once in topological_order.");
     }
 
@@ -2298,20 +2106,17 @@ ExecutionResult DAGExecutor::execute(
         const auto from_it = nodes.find(edge.from_node_id);
         const auto to_it = nodes.find(edge.to_node_id);
         if (from_it == nodes.end() || to_it == nodes.end()) {
-            return reject("OO-RUNTIME-PLAN-007",
-                          "ExecutionPlan edge references missing node",
-                          to_it == nodes.end() ? edge.to_node_id : edge.from_node_id,
-                          {}, "edges[].node_id", "Regenerate the ExecutionPlan from GraphCompiler.");
+            return reject("OO-RUNTIME-PLAN-007", "ExecutionPlan edge references missing node",
+                          to_it == nodes.end() ? edge.to_node_id : edge.from_node_id, {},
+                          "edges[].node_id", "Regenerate the ExecutionPlan from GraphCompiler.");
         }
         if (!has_pin(*from_it->second, edge.from_pin_id)) {
-            return reject("OO-RUNTIME-PLAN-008",
-                          "ExecutionPlan edge references missing source pin",
+            return reject("OO-RUNTIME-PLAN-008", "ExecutionPlan edge references missing source pin",
                           edge.from_node_id, edge.from_pin_id, "edges[].from_pin_id",
                           "Regenerate the ExecutionPlan from GraphCompiler.");
         }
         if (!has_pin(*to_it->second, edge.to_pin_id)) {
-            return reject("OO-RUNTIME-PLAN-009",
-                          "ExecutionPlan edge references missing target pin",
+            return reject("OO-RUNTIME-PLAN-009", "ExecutionPlan edge references missing target pin",
                           edge.to_node_id, edge.to_pin_id, "edges[].to_pin_id",
                           "Regenerate the ExecutionPlan from GraphCompiler.");
         }
@@ -2320,9 +2125,10 @@ ExecutionResult DAGExecutor::execute(
             const auto to_order = topo_index.at(edge.to_node_id);
             if (from_order >= to_order) {
                 return reject("OO-RUNTIME-PLAN-011",
-                              "ExecutionPlan data edge violates topological_order",
-                              edge.to_node_id, edge.to_pin_id, "topological_order",
-                              "Regenerate the ExecutionPlan so every data edge source appears before its target.");
+                              "ExecutionPlan data edge violates topological_order", edge.to_node_id,
+                              edge.to_pin_id, "topological_order",
+                              "Regenerate the ExecutionPlan so every data edge source appears "
+                              "before its target.");
             }
             dependencies[edge.to_node_id].push_back(edge.from_node_id);
             DataInputBinding binding;
@@ -2331,7 +2137,7 @@ ExecutionResult DAGExecutor::execute(
             binding.source_pin_id = edge.from_pin_id;
             binding.schema_id =
                 edge.connection.resolution != compiler::PlanConnectionResolution::kUnknown &&
-                    !edge.connection.upstream_schema_id.empty()
+                        !edge.connection.upstream_schema_id.empty()
                     ? edge.connection.upstream_schema_id
                     : edge.schema_id;
             binding.source_type_id = edge.from_type_id;
@@ -2424,8 +2230,7 @@ ExecutionResult DAGExecutor::execute(
         return true;
     };
 
-    auto debug_boundary = [&](const compiler::PlanNode& node,
-                              debug::DebugBoundaryKind kind,
+    auto debug_boundary = [&](const compiler::PlanNode& node, debug::DebugBoundaryKind kind,
                               bool cache_hit = false) {
         auto controller = ctx.debug_controller();
         if (!controller) return Status::Ok();
@@ -2454,8 +2259,8 @@ ExecutionResult DAGExecutor::execute(
                                           std::string(debug::to_string(kind)));
         ctx.set_node_provenance_attribute(node.node_id, "debug.breakpoint_hits",
                                           std::to_string(debug_status.breakpoint_hit_count));
-        if (cache_hit) ctx.set_node_provenance_attribute(
-            node.node_id, "debug.cache_hit_not_entered", "true");
+        if (cache_hit)
+            ctx.set_node_provenance_attribute(node.node_id, "debug.cache_hit_not_entered", "true");
         return status;
     };
 
@@ -2468,10 +2273,7 @@ ExecutionResult DAGExecutor::execute(
         }
 
         auto materialized = materialize_m13_inputs_for_node(
-            *node,
-            incoming_edges,
-            ctx,
-            contract_adapter_executor_registry_,
+            *node, incoming_edges, ctx, contract_adapter_executor_registry_,
             AdapterMaterializationMode::kSkipAdapters);
         if (!materialized.ok()) {
             failed.fetch_add(1, std::memory_order_relaxed);
@@ -2495,32 +2297,34 @@ ExecutionResult DAGExecutor::execute(
                 ctx.set_cache_key(node->node_id, *runtime_cache_key);
             } else {
                 auto status = built_key.status();
-                emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-KEY-001",
-                                     status.message(),
-                                     node->node_id,
-                                     status.pin_id(),
-                                     status.field_path(),
-                                     "Runtime will execute the node without using cache for this task.");
+                emit_runtime_warning(
+                    ctx, "OO-RUNTIME-CACHE-KEY-001", status.message(), node->node_id,
+                    status.pin_id(), status.field_path(),
+                    "Runtime will execute the node without using cache for this task.");
             }
         }
         if (skip_by_resume) {
             if (runtime_cache_store == nullptr) {
                 failed.fetch_add(1, std::memory_order_relaxed);
-                emit(ExecutionEvent::Type::kTaskFailed, id, "resume checkpoint requires cache store");
-                emit_runtime_diagnostic(ctx, "OO-RUNTIME-RESUME-001",
-                                        "Resume completed node cannot be restored without a runtime cache store",
-                                        node->node_id, {}, "resume.checkpoint",
-                                        "Provide the same cache_root used by the paused run or run without resume.");
+                emit(ExecutionEvent::Type::kTaskFailed, id,
+                     "resume checkpoint requires cache store");
+                emit_runtime_diagnostic(
+                    ctx, "OO-RUNTIME-RESUME-001",
+                    "Resume completed node cannot be restored without a runtime cache store",
+                    node->node_id, {}, "resume.checkpoint",
+                    "Provide the same cache_root used by the paused run or run without resume.");
                 scheduler.mark_completed(id, false);
                 return;
             }
             if (!runtime_cache_key.has_value()) {
                 failed.fetch_add(1, std::memory_order_relaxed);
-                emit(ExecutionEvent::Type::kTaskFailed, id, "resume checkpoint cache key unavailable");
-                emit_runtime_diagnostic(ctx, "OO-RUNTIME-RESUME-002",
-                                        "Resume completed node cache key could not be built",
-                                        node->node_id, {}, "resume.checkpoint",
-                                        "Restore upstream completed nodes first or discard the checkpoint.");
+                emit(ExecutionEvent::Type::kTaskFailed, id,
+                     "resume checkpoint cache key unavailable");
+                emit_runtime_diagnostic(
+                    ctx, "OO-RUNTIME-RESUME-002",
+                    "Resume completed node cache key could not be built", node->node_id, {},
+                    "resume.checkpoint",
+                    "Restore upstream completed nodes first or discard the checkpoint.");
                 scheduler.mark_completed(id, false);
                 return;
             }
@@ -2530,31 +2334,25 @@ ExecutionResult DAGExecutor::execute(
                 if (restored.ok()) {
                     skipped_resume.fetch_add(1, std::memory_order_relaxed);
                     const auto checkpoint = ctx.resume_checkpoint();
-                    emit(ExecutionEvent::Type::kTaskSkippedByResume,
-                         id,
+                    emit(ExecutionEvent::Type::kTaskSkippedByResume, id,
                          checkpoint.has_value() ? checkpoint->checkpoint_id : std::string{});
                     scheduler.mark_completed(id, true);
                     return;
                 }
                 failed.fetch_add(1, std::memory_order_relaxed);
                 emit(ExecutionEvent::Type::kTaskFailed, id, restored.message());
-                emit_runtime_warning(ctx, "OO-RUNTIME-RESUME-003",
-                                     restored.message(),
-                                     node->node_id,
-                                     restored.pin_id(),
-                                     restored.field_path(),
-                                     "Resume requires a valid runtime cache entry for every skipped completed node.");
+                emit_runtime_warning(ctx, "OO-RUNTIME-RESUME-003", restored.message(),
+                                     node->node_id, restored.pin_id(), restored.field_path(),
+                                     "Resume requires a valid runtime cache entry for every "
+                                     "skipped completed node.");
                 scheduler.mark_completed(id, false);
                 return;
             }
             auto status = cached.status();
             failed.fetch_add(1, std::memory_order_relaxed);
             emit(ExecutionEvent::Type::kTaskFailed, id, status.message());
-            emit_runtime_warning(ctx, "OO-RUNTIME-RESUME-004",
-                                 status.message(),
-                                 node->node_id,
-                                 status.pin_id(),
-                                 status.field_path(),
+            emit_runtime_warning(ctx, "OO-RUNTIME-RESUME-004", status.message(), node->node_id,
+                                 status.pin_id(), status.field_path(),
                                  "Resume requires a cache hit for every skipped completed node.");
             scheduler.mark_completed(id, false);
             return;
@@ -2565,26 +2363,23 @@ ExecutionResult DAGExecutor::execute(
                 auto restored = restore_runtime_node_cache_entry(*node, cached.value(), ctx);
                 if (restored.ok()) {
                     skipped.fetch_add(1, std::memory_order_relaxed);
-                    emit(ExecutionEvent::Type::kTaskSkippedByCache, id, runtime_cache_key->to_string());
+                    emit(ExecutionEvent::Type::kTaskSkippedByCache, id,
+                         runtime_cache_key->to_string());
                     (void)debug_boundary(*node, debug::DebugBoundaryKind::kAfterNode, true);
                     scheduler.mark_completed(id, true);
                     return;
                 }
-                emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-RESTORE-001",
-                                     restored.message(),
-                                     node->node_id,
-                                     restored.pin_id(),
-                                     restored.field_path(),
-                                     "Runtime will recompute the node and overwrite the invalid cache entry if execution succeeds.");
+                emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-RESTORE-001", restored.message(),
+                                     node->node_id, restored.pin_id(), restored.field_path(),
+                                     "Runtime will recompute the node and overwrite the invalid "
+                                     "cache entry if execution succeeds.");
             } else {
                 auto status = cached.status();
                 if (status.code() != ErrorCode::kFileNotFound) {
-                    emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-READ-001",
-                                         status.message(),
-                                         node->node_id,
-                                         status.pin_id(),
-                                         status.field_path(),
-                                         "Runtime will recompute the node because the cache entry is unavailable.");
+                    emit_runtime_warning(
+                        ctx, "OO-RUNTIME-CACHE-READ-001", status.message(), node->node_id,
+                        status.pin_id(), status.field_path(),
+                        "Runtime will recompute the node because the cache entry is unavailable.");
                 }
             }
         }
@@ -2597,19 +2392,17 @@ ExecutionResult DAGExecutor::execute(
             return;
         }
 
-        if (node->control.kind != blueprint::ControlNodeKind::kNone
-            && node->control.kind != blueprint::ControlNodeKind::kUnknown) {
+        if (node->control.kind != blueprint::ControlNodeKind::kNone &&
+            node->control.kind != blueprint::ControlNodeKind::kUnknown) {
             failed.fetch_add(1, std::memory_order_relaxed);
             emit(ExecutionEvent::Type::kTaskFailed, id,
                  "Framework control nodes require hybrid-token execution");
             emit_runtime_diagnostic(
-                ctx,
-                "OO-RUNTIME-HYBRID-REQUIRED-001",
+                ctx, "OO-RUNTIME-HYBRID-REQUIRED-001",
                 "Framework control nodes cannot execute through the dataflow DAG runtime",
-                node->node_id,
-                {},
-                "nodes." + node->node_id + ".control.kind",
-                "Compile the BlueprintDocument with execution_model=hybrid_token and execute ExecutionPlan v4.");
+                node->node_id, {}, "nodes." + node->node_id + ".control.kind",
+                "Compile the BlueprintDocument with execution_model=hybrid_token and execute "
+                "ExecutionPlan v4.");
             scheduler.mark_completed(id, false);
             return;
         }
@@ -2629,10 +2422,10 @@ ExecutionResult DAGExecutor::execute(
         if (!language_call_node && node_executor == nullptr) {
             failed.fetch_add(1, std::memory_order_relaxed);
             emit(ExecutionEvent::Type::kTaskFailed, id, "missing node executor");
-            emit_runtime_diagnostic(ctx, "OO-RUNTIME-EXECUTOR-001",
-                                    "No executor registered for manifest node",
-                                    node->node_id, {}, "nodes." + node->node_id + ".manifest_node_id",
-                                    "Register a runtime executor for " + node->manifest_node_id + ".");
+            emit_runtime_diagnostic(
+                ctx, "OO-RUNTIME-EXECUTOR-001", "No executor registered for manifest node",
+                node->node_id, {}, "nodes." + node->node_id + ".manifest_node_id",
+                "Register a runtime executor for " + node->manifest_node_id + ".");
             scheduler.mark_completed(id, false);
             return;
         }
@@ -2643,15 +2436,16 @@ ExecutionResult DAGExecutor::execute(
         auto* cache_store_for_write = runtime_cache_store;
         const auto* adapter_registry_for_node = contract_adapter_executor_registry_;
         auto* language_runtime_for_node = blueprint_language_runtime_;
-        const auto kind = language_call_node ? concurrency::TaskKind::kIoBound :
-            (node_executor_registry_ ? node_executor_registry_->task_kind(*node) :
-                                       concurrency::TaskKind::kCpuBound);
+        const auto kind = language_call_node
+                              ? concurrency::TaskKind::kIoBound
+                              : (node_executor_registry_ ? node_executor_registry_->task_kind(*node)
+                                                         : concurrency::TaskKind::kCpuBound);
         const auto submit = kind == concurrency::TaskKind::kIoBound
-            ? &concurrency::ThreadPool::submit_io_detached
-            : &concurrency::ThreadPool::submit_detached;
-        const bool submitted = (pool->*submit)(concurrency::TaskPriority::kNormal,
-            [&, id, node, node_executor, cache_key_for_write,
-             cache_store_for_write,
+                                ? &concurrency::ThreadPool::submit_io_detached
+                                : &concurrency::ThreadPool::submit_detached;
+        const bool submitted = (pool->*submit)(
+            concurrency::TaskPriority::kNormal,
+            [&, id, node, node_executor, cache_key_for_write, cache_store_for_write,
              adapter_registry_for_node, language_call_node, language_runtime_for_node]() {
                 bool ok = false;
                 bool cancelled_status = false;
@@ -2662,10 +2456,7 @@ ExecutionResult DAGExecutor::execute(
                 std::optional<Status> contract_error;
                 try {
                     auto adapter_status = materialize_m13_inputs_for_node(
-                        *node,
-                        incoming_edges,
-                        ctx,
-                        adapter_registry_for_node,
+                        *node, incoming_edges, ctx, adapter_registry_for_node,
                         AdapterMaterializationMode::kExecuteAdapters);
                     if (!adapter_status.ok()) {
                         contract_error = adapter_status;
@@ -2673,21 +2464,26 @@ ExecutionResult DAGExecutor::execute(
                     } else if (language_call_node) {
                         std::map<std::string, RunContext::DataPayload> inputs;
                         for (const auto& pin : node->inputs) {
-                            if (ctx.has_data(node->node_id, pin.pin_id,
-                                             pin.schema_id, pin.type_id)) {
-                                inputs[pin.pin_id] = ctx.get_data(
-                                    node->node_id, pin.pin_id, pin.schema_id, pin.type_id);
+                            if (ctx.has_data(node->node_id, pin.pin_id, pin.schema_id,
+                                             pin.type_id)) {
+                                inputs[pin.pin_id] = ctx.get_data(node->node_id, pin.pin_id,
+                                                                  pin.schema_id, pin.type_id);
                             }
                         }
-                        auto invocation_runtime = language_runtime_for_node->make_invocation_runtime();
+                        auto invocation_runtime =
+                            language_runtime_for_node->make_invocation_runtime();
                         const auto checkpoint = ctx.resume_checkpoint();
-                        const auto saved_call = checkpoint ? checkpoint->language_checkpoints.find(node->node_id)
-                            : std::map<std::string, std::string>::const_iterator{};
-                        auto invoked = checkpoint && saved_call != checkpoint->language_checkpoints.end()
-                            ? invocation_runtime->resume(saved_call->second, ctx, &call_error_location)
-                            : invocation_runtime->invoke(node->language.target_asset_id,
-                                plan.language.root_asset_id + "/" + node->node_id,
-                                std::move(inputs), ctx, &call_error_location);
+                        const auto saved_call =
+                            checkpoint ? checkpoint->language_checkpoints.find(node->node_id)
+                                       : std::map<std::string, std::string>::const_iterator{};
+                        auto invoked =
+                            checkpoint && saved_call != checkpoint->language_checkpoints.end()
+                                ? invocation_runtime->resume(saved_call->second, ctx,
+                                                             &call_error_location)
+                                : invocation_runtime->invoke(
+                                      node->language.target_asset_id,
+                                      plan.language.root_asset_id + "/" + node->node_id,
+                                      std::move(inputs), ctx, &call_error_location);
                         ok = invoked.ok();
                         if (!ok) {
                             contract_error = invoked.status();
@@ -2696,22 +2492,22 @@ ExecutionResult DAGExecutor::execute(
                         } else if (invoked.value().paused) {
                             call_paused = true;
                             ok = false;
-                            ctx.set_language_checkpoint(node->node_id, invoked.value().checkpoint_json);
+                            ctx.set_language_checkpoint(node->node_id,
+                                                        invoked.value().checkpoint_json);
                             ctx.request_pause("nested call paused");
                         } else {
                             call_recovered = invoked.value().completed_with_recovery;
                             if (call_recovered) recovered.store(true, std::memory_order_release);
-                            ctx.set_node_provenance_attribute(
-                                node->node_id, "language.frame_id",
-                                invoked.value().frame_id);
-                            ctx.set_node_provenance_attribute(
-                                node->node_id, "language.state_digest",
-                                invoked.value().state_digest);
+                            ctx.set_node_provenance_attribute(node->node_id, "language.frame_id",
+                                                              invoked.value().frame_id);
+                            ctx.set_node_provenance_attribute(node->node_id,
+                                                              "language.state_digest",
+                                                              invoked.value().state_digest);
                             for (const auto& pin : node->outputs) {
                                 const auto value = invoked.value().outputs.find(pin.pin_id);
                                 if (value != invoked.value().outputs.end()) {
-                                    ctx.put_data(node->node_id, pin.pin_id,
-                                                 pin.schema_id, pin.type_id, value->second);
+                                    ctx.put_data(node->node_id, pin.pin_id, pin.schema_id,
+                                                 pin.type_id, value->second);
                                 }
                             }
                         }
@@ -2726,32 +2522,32 @@ ExecutionResult DAGExecutor::execute(
                 }
 
                 if (call_paused) {
-                    // Leave this scheduler task pending: its continuation owns all unpublished outputs.
+                    // Leave this scheduler task pending: its continuation owns all unpublished
+                    // outputs.
                     running.fetch_sub(1, std::memory_order_release);
                     return;
                 }
                 if (ok) {
-                    if (!call_recovered && cache_store_for_write != nullptr && cache_key_for_write.has_value()
-                        && !node->outputs.empty()) {
+                    if (!call_recovered && cache_store_for_write != nullptr &&
+                        cache_key_for_write.has_value() && !node->outputs.empty()) {
                         auto entry = build_runtime_node_cache_entry(*node, ctx);
                         if (entry.ok()) {
-                            auto status = cache_store_for_write->put(*cache_key_for_write, entry.value());
+                            auto status =
+                                cache_store_for_write->put(*cache_key_for_write, entry.value());
                             if (!status.ok()) {
-                                emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-WRITE-001",
-                                                     status.message(),
-                                                     node->node_id,
-                                                     status.pin_id(),
-                                                     status.field_path(),
-                                                     "Execution result remains valid, but this node will not be reusable from cache until the write succeeds.");
+                                emit_runtime_warning(
+                                    ctx, "OO-RUNTIME-CACHE-WRITE-001", status.message(),
+                                    node->node_id, status.pin_id(), status.field_path(),
+                                    "Execution result remains valid, but this node will not be "
+                                    "reusable from cache until the write succeeds.");
                             }
                         } else {
                             auto status = entry.status();
-                            emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-PACK-001",
-                                                 status.message(),
-                                                 node->node_id,
-                                                 status.pin_id(),
+                            emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-PACK-001", status.message(),
+                                                 node->node_id, status.pin_id(),
                                                  status.field_path(),
-                                                 "Execution result remains valid, but Runtime will not cache incomplete node outputs.");
+                                                 "Execution result remains valid, but Runtime will "
+                                                 "not cache incomplete node outputs.");
                         }
                     }
                     succeeded.fetch_add(1, std::memory_order_relaxed);
@@ -2764,7 +2560,8 @@ ExecutionResult DAGExecutor::execute(
                     failed.fetch_add(1, std::memory_order_relaxed);
                     emit(ExecutionEvent::Type::kTaskFailed, id, error_msg);
                     if (contract_error.has_value() && !call_error_location.asset_id.empty()) {
-                        auto diagnostic = diagnostics::Diagnostic::from_status(*contract_error, ctx.run_id());
+                        auto diagnostic =
+                            diagnostics::Diagnostic::from_status(*contract_error, ctx.run_id());
                         diagnostic.asset_id = call_error_location.asset_id;
                         diagnostic.call_site_path = call_error_location.call_site_path;
                         diagnostic.node_id = call_error_location.node_id;
@@ -2773,15 +2570,16 @@ ExecutionResult DAGExecutor::execute(
                     } else if (contract_error.has_value()) {
                         emit_runtime_contract_diagnostic(ctx, *node, *contract_error);
                     } else {
-                        emit_runtime_diagnostic(ctx, "OO-RUNTIME-TASK-001",
-                                                error_msg.empty() ? "node executor failed" : error_msg,
-                                                node->node_id, {}, "nodes." + node->node_id,
-                                                "Inspect the node executor and its canonical inputs.");
+                        emit_runtime_diagnostic(
+                            ctx, "OO-RUNTIME-TASK-001",
+                            error_msg.empty() ? "node executor failed" : error_msg, node->node_id,
+                            {}, "nodes." + node->node_id,
+                            "Inspect the node executor and its canonical inputs.");
                     }
                 }
 
-                const auto after_debug = debug_boundary(
-                    *node, debug::DebugBoundaryKind::kAfterNode);
+                const auto after_debug =
+                    debug_boundary(*node, debug::DebugBoundaryKind::kAfterNode);
                 if (!after_debug.ok()) ctx.request_cancel();
                 scheduler.mark_completed(id, ok);
                 running.fetch_sub(1, std::memory_order_release);
@@ -2797,9 +2595,7 @@ ExecutionResult DAGExecutor::execute(
     emit(ExecutionEvent::Type::kRunStarted, 0, plan.id);
     if (!mark_paused_boundary()) {
         auto initial = scheduler.take_ready_tasks();
-        record_scheduler_batch_trace(ctx,
-                                     initial.size(),
-                                     scheduler.pending_count(),
+        record_scheduler_batch_trace(ctx, initial.size(), scheduler.pending_count(),
                                      running.load(std::memory_order_acquire));
         for (auto id : initial) {
             if (ctx.pause_requested()) break;
@@ -2808,8 +2604,8 @@ ExecutionResult DAGExecutor::execute(
     }
 
     while (running.load(std::memory_order_acquire) > 0 || !scheduler.all_done()) {
-        if (ctx.cancellation_token().is_cancelled()
-            && running.load(std::memory_order_acquire) == 0) {
+        if (ctx.cancellation_token().is_cancelled() &&
+            running.load(std::memory_order_acquire) == 0) {
             emit(ExecutionEvent::Type::kRunCancelled, 0);
             break;
         }
@@ -2818,9 +2614,7 @@ ExecutionResult DAGExecutor::execute(
         }
 
         auto batch = scheduler.take_ready_tasks();
-        record_scheduler_batch_trace(ctx,
-                                     batch.size(),
-                                     scheduler.pending_count(),
+        record_scheduler_batch_trace(ctx, batch.size(), scheduler.pending_count(),
                                      running.load(std::memory_order_acquire));
         for (auto id : batch) {
             if (ctx.pause_requested()) break;
@@ -2833,18 +2627,18 @@ ExecutionResult DAGExecutor::execute(
         }
         cancelled.fetch_add(cancel_batch.size(), std::memory_order_relaxed);
 
-        if (batch.empty() && cancel_batch.empty()
-            && running.load(std::memory_order_acquire) > 0) {
+        if (batch.empty() && cancel_batch.empty() && running.load(std::memory_order_acquire) > 0) {
             scheduler.wait_for_work(10);
-        } else if (batch.empty() && cancel_batch.empty()
-                   && scheduler.is_stranded(static_cast<std::size_t>(
-                       running.load(std::memory_order_acquire)))) {
+        } else if (batch.empty() && cancel_batch.empty() &&
+                   scheduler.is_stranded(
+                       static_cast<std::size_t>(running.load(std::memory_order_acquire)))) {
             const auto stranded = scheduler.pending_count();
             failed.fetch_add(stranded == 0 ? 1 : stranded, std::memory_order_relaxed);
-            emit_runtime_diagnostic(ctx, "OO-RUNTIME-SCHEDULER-001",
-                                    "Scheduler has pending tasks but no ready or running work",
-                                    {}, {}, "topological_order",
-                                    "Validate ExecutionPlan dependencies before runtime execution.");
+            emit_runtime_diagnostic(
+                ctx, "OO-RUNTIME-SCHEDULER-001",
+                "Scheduler has pending tasks but no ready or running work", {}, {},
+                "topological_order",
+                "Validate ExecutionPlan dependencies before runtime execution.");
             break;
         }
     }
@@ -2863,13 +2657,13 @@ ExecutionResult DAGExecutor::execute(
     result.paused = paused.load();
     result.skipped_by_cache = skipped.load();
     result.skipped_by_resume = skipped_resume.load();
-    result.completed_with_recovery = recovered.load(std::memory_order_acquire)
-        && result.failed == 0 && result.cancelled == 0 && result.paused == 0;
-    result.all_succeeded = (!result.completed_with_recovery && result.failed == 0
-                         && result.cancelled == 0
-                         && result.paused == 0
-                         && result.succeeded + result.skipped_by_cache
-                                + result.skipped_by_resume == result.total_tasks);
+    result.completed_with_recovery = recovered.load(std::memory_order_acquire) &&
+                                     result.failed == 0 && result.cancelled == 0 &&
+                                     result.paused == 0;
+    result.all_succeeded = (!result.completed_with_recovery && result.failed == 0 &&
+                            result.cancelled == 0 && result.paused == 0 &&
+                            result.succeeded + result.skipped_by_cache + result.skipped_by_resume ==
+                                result.total_tasks);
 
     if (result.paused == 0) {
         emit(ExecutionEvent::Type::kRunCompleted, 0);

@@ -1,17 +1,8 @@
-#include "openocean/app/openocean_engine.hpp"
-#include "openocean/app/control_contract.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/blueprint/graph.hpp"
-#include "openocean/contracts/field_binding.hpp"
-#include "openocean/diagnostics/severity.hpp"
-#include "openocean/version.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -19,6 +10,14 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include "openocean/app/control_contract.hpp"
+#include "openocean/app/openocean_engine.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/blueprint/graph.hpp"
+#include "openocean/contracts/field_binding.hpp"
+#include "openocean/diagnostics/severity.hpp"
+#include "openocean/version.hpp"
 
 namespace {
 
@@ -54,17 +53,10 @@ void print_usage(std::ostream& out) {
         << "  openocean_app_host interactive --workspace <dir> --plugin-store <dir>\n";
 }
 
-[[nodiscard]] openocean::Status host_status(openocean::ErrorCode code,
-                                            std::string message,
-                                            std::string field_path,
-                                            std::string suggestion) {
-    return openocean::Status::Error(code,
-                                    std::move(message),
-                                    "app_host",
-                                    {},
-                                    {},
-                                    std::move(field_path),
-                                    std::move(suggestion));
+[[nodiscard]] openocean::Status host_status(openocean::ErrorCode code, std::string message,
+                                            std::string field_path, std::string suggestion) {
+    return openocean::Status::Error(code, std::move(message), "app_host", {}, {},
+                                    std::move(field_path), std::move(suggestion));
 }
 
 [[nodiscard]] Json status_json(const openocean::Status& status) {
@@ -125,39 +117,40 @@ void print_usage(std::ostream& out) {
         {"snapshot_path", status.snapshot_path.string()},
         {"report_path", status.report_path.string()},
         {"trace_path", status.trace_path.string()},
-        {"trace_event_count", status.trace_summary.has_value()
-            ? status.trace_summary->event_count : 0U},
-        {"trace_dropped_telemetry_events", status.trace_summary.has_value()
-            ? status.trace_summary->dropped_telemetry_events : 0U},
-        {"trace_payload_digest", status.trace_summary.has_value()
-            ? status.trace_summary->payload_digest : std::string{}},
+        {"trace_event_count",
+         status.trace_summary.has_value() ? status.trace_summary->event_count : 0U},
+        {"trace_dropped_telemetry_events",
+         status.trace_summary.has_value() ? status.trace_summary->dropped_telemetry_events : 0U},
+        {"trace_payload_digest",
+         status.trace_summary.has_value() ? status.trace_summary->payload_digest : std::string{}},
         {"event_count", status.event_count},
         {"dropped_event_count", status.dropped_event_count},
-        {"execution", Json{
-            {"all_succeeded", status.execution.all_succeeded},
-            {"completed_with_recovery", status.execution.completed_with_recovery},
-            {"handled_failures", status.execution.handled_failures},
-            {"succeeded", status.execution.succeeded},
-            {"failed", status.execution.failed},
-            {"cancelled", status.execution.cancelled},
-            {"paused", status.execution.paused},
-            {"skipped_by_cache", status.execution.skipped_by_cache},
-            {"skipped_by_resume", status.execution.skipped_by_resume},
-            {"skipped_by_control", status.execution.skipped_by_control},
-        }},
+        {"execution",
+         Json{
+             {"all_succeeded", status.execution.all_succeeded},
+             {"completed_with_recovery", status.execution.completed_with_recovery},
+             {"handled_failures", status.execution.handled_failures},
+             {"succeeded", status.execution.succeeded},
+             {"failed", status.execution.failed},
+             {"cancelled", status.execution.cancelled},
+             {"paused", status.execution.paused},
+             {"skipped_by_cache", status.execution.skipped_by_cache},
+             {"skipped_by_resume", status.execution.skipped_by_resume},
+             {"skipped_by_control", status.execution.skipped_by_control},
+         }},
         {"diagnostics", std::move(diagnostics)},
     };
     if (status.simulation.has_value()) {
-        result["simulation"] = Json{
-            {"processed_events", status.simulation->processed_events},
-            {"emitted_events", status.simulation->emitted_events},
-            {"pending_events", status.simulation->pending_events},
-            {"checkpoint_path", status.simulation->checkpoint_path.string()},
-            {"external_event_log_path", status.simulation->external_event_log_path.string()},
-            {"external_event_log_digest", status.simulation->external_event_log_digest}};
-        result["simulation"]["current_time_ns"] =
-            status.simulation->current_time_ns.has_value()
-                ? Json(*status.simulation->current_time_ns) : Json(nullptr);
+        result["simulation"] =
+            Json{{"processed_events", status.simulation->processed_events},
+                 {"emitted_events", status.simulation->emitted_events},
+                 {"pending_events", status.simulation->pending_events},
+                 {"checkpoint_path", status.simulation->checkpoint_path.string()},
+                 {"external_event_log_path", status.simulation->external_event_log_path.string()},
+                 {"external_event_log_digest", status.simulation->external_event_log_digest}};
+        result["simulation"]["current_time_ns"] = status.simulation->current_time_ns.has_value()
+                                                      ? Json(*status.simulation->current_time_ns)
+                                                      : Json(nullptr);
     }
     return result;
 }
@@ -177,8 +170,7 @@ void print_usage(std::ostream& out) {
     };
 }
 
-[[nodiscard]] Json resource_status_json(
-    const openocean::app::EngineResourceStatus& status) {
+[[nodiscard]] Json resource_status_json(const openocean::app::EngineResourceStatus& status) {
     return Json{
         {"quiescent", status.quiescence_status.ok()},
         {"status", status_json(status.quiescence_status)},
@@ -235,9 +227,8 @@ void print_usage(std::ostream& out) {
     if (ec) normalized_workspace = fs::absolute(workspace_root).lexically_normal();
     openocean::app::EngineConfig config;
     config.workspace_root = normalized_workspace;
-    config.plugin_store_root = plugin_store_root.empty()
-        ? normalized_workspace / "plugin_store"
-        : plugin_store_root;
+    config.plugin_store_root =
+        plugin_store_root.empty() ? normalized_workspace / "plugin_store" : plugin_store_root;
     config.cache_root = normalized_workspace / "cache";
     config.snapshot_root = normalized_workspace / "snapshots";
     config.report_root = normalized_workspace / "reports";
@@ -248,8 +239,7 @@ void print_usage(std::ostream& out) {
     return config;
 }
 
-[[nodiscard]] fs::path resolve_path(const fs::path& workspace_root,
-                                    const Json& object,
+[[nodiscard]] fs::path resolve_path(const fs::path& workspace_root, const Json& object,
                                     std::string_view key) {
     if (!object.contains(key) || !object.at(key).is_string()) return {};
     fs::path path = object.at(key).get<std::string>();
@@ -257,32 +247,25 @@ void print_usage(std::ostream& out) {
     return path;
 }
 
-[[nodiscard]] openocean::Result<std::string> read_text_limited(
-    const fs::path& path,
-    std::string field_path) {
+[[nodiscard]] openocean::Result<std::string> read_text_limited(const fs::path& path,
+                                                               std::string field_path) {
     std::error_code ec;
     if (!fs::is_regular_file(path, ec) || ec) {
         return openocean::Result<std::string>::Error(host_status(
-            openocean::ErrorCode::kFileNotFound,
-            "file does not exist: " + path.string(),
-            std::move(field_path),
-            "Pass an existing regular file."));
+            openocean::ErrorCode::kFileNotFound, "file does not exist: " + path.string(),
+            std::move(field_path), "Pass an existing regular file."));
     }
     const auto size = fs::file_size(path, ec);
     if (ec || size > kMaxScenarioBytes) {
         return openocean::Result<std::string>::Error(host_status(
-            openocean::ErrorCode::kResourceExhausted,
-            "file is too large: " + path.string(),
-            std::move(field_path),
-            "Keep host JSON files within the supported size limit."));
+            openocean::ErrorCode::kResourceExhausted, "file is too large: " + path.string(),
+            std::move(field_path), "Keep host JSON files within the supported size limit."));
     }
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
-        return openocean::Result<std::string>::Error(host_status(
-            openocean::ErrorCode::kIoError,
-            "failed to open file: " + path.string(),
-            std::move(field_path),
-            "Check file permissions."));
+        return openocean::Result<std::string>::Error(
+            host_status(openocean::ErrorCode::kIoError, "failed to open file: " + path.string(),
+                        std::move(field_path), "Check file permissions."));
     }
     std::ostringstream buffer;
     buffer << file.rdbuf();
@@ -291,9 +274,7 @@ void print_usage(std::ostream& out) {
 
 [[nodiscard]] openocean::Status ensure_output_parent(const fs::path& path) {
     if (path.empty()) {
-        return host_status(openocean::ErrorCode::kInvalidArgument,
-                           "output path is required",
-                           "out",
+        return host_status(openocean::ErrorCode::kInvalidArgument, "output path is required", "out",
                            "Pass --out <result.json>.");
     }
     const auto parent = path.parent_path();
@@ -302,8 +283,7 @@ void print_usage(std::ostream& out) {
     if (fs::exists(parent, ec)) {
         if (!fs::is_directory(parent, ec) || ec) {
             return host_status(openocean::ErrorCode::kInvalidArgument,
-                               "output parent is not a directory: " + parent.string(),
-                               "out",
+                               "output parent is not a directory: " + parent.string(), "out",
                                "Choose an output path whose parent is a directory.");
         }
         return openocean::Status::Ok();
@@ -311,8 +291,7 @@ void print_usage(std::ostream& out) {
     fs::create_directories(parent, ec);
     if (ec) {
         return host_status(openocean::ErrorCode::kIoError,
-                           "failed to create output parent: " + parent.string(),
-                           "out",
+                           "failed to create output parent: " + parent.string(), "out",
                            "Choose a writable output directory.");
     }
     return openocean::Status::Ok();
@@ -324,8 +303,7 @@ void print_usage(std::ostream& out) {
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     if (!file.is_open()) {
         return host_status(openocean::ErrorCode::kIoError,
-                           "failed to open output file: " + path.string(),
-                           "out",
+                           "failed to open output file: " + path.string(), "out",
                            "Choose a writable output path.");
     }
     file << text;
@@ -339,9 +317,8 @@ void print_usage(std::ostream& out) {
     return value.dump();
 }
 
-[[nodiscard]] openocean::app::RunOptions run_options_from_command(
-    const fs::path& workspace_root,
-    const Json& command) {
+[[nodiscard]] openocean::app::RunOptions run_options_from_command(const fs::path& workspace_root,
+                                                                  const Json& command) {
     openocean::app::RunOptions options;
     options.run_id = command.value("run_id", std::string{});
     options.workflow_name = command.value("workflow_name", std::string{});
@@ -402,8 +379,7 @@ void print_usage(std::ostream& out) {
                 {"attributes", event.attributes}};
 }
 
-[[nodiscard]] std::optional<openocean::trace::TraceChannel> trace_channel(
-    std::string_view value) {
+[[nodiscard]] std::optional<openocean::trace::TraceChannel> trace_channel(std::string_view value) {
     using openocean::trace::TraceChannel;
     if (value == "runtime") return TraceChannel::kRuntime;
     if (value == "node") return TraceChannel::kNode;
@@ -419,79 +395,92 @@ void print_usage(std::ostream& out) {
 
 [[nodiscard]] openocean::debug::DebugBreakpoint parse_debug_breakpoint(const Json& value) {
     openocean::debug::DebugBreakpoint out;
-    out.breakpoint_id=value.value("breakpoint_id",std::string{});
-    const auto kind=value.value("kind",std::string{"before_node"});
-    out.kind=kind=="after_node"?openocean::debug::DebugBreakpointKind::kAfterNode:
-        kind=="event"?openocean::debug::DebugBreakpointKind::kEvent:
-        openocean::debug::DebugBreakpointKind::kBeforeNode;
-    out.asset_id=value.value("asset_id",std::string{});out.call_site_path=value.value("call_site_path",std::string{});
-    out.node_id=value.value("node_id",std::string{});out.interface_asset_id=value.value("interface_asset_id",std::string{});
-    out.method_id=value.value("method_id",std::string{});return out;
+    out.breakpoint_id = value.value("breakpoint_id", std::string{});
+    const auto kind = value.value("kind", std::string{"before_node"});
+    out.kind = kind == "after_node" ? openocean::debug::DebugBreakpointKind::kAfterNode
+               : kind == "event"    ? openocean::debug::DebugBreakpointKind::kEvent
+                                    : openocean::debug::DebugBreakpointKind::kBeforeNode;
+    out.asset_id = value.value("asset_id", std::string{});
+    out.call_site_path = value.value("call_site_path", std::string{});
+    out.node_id = value.value("node_id", std::string{});
+    out.interface_asset_id = value.value("interface_asset_id", std::string{});
+    out.method_id = value.value("method_id", std::string{});
+    return out;
 }
 
 [[nodiscard]] openocean::debug::DebugWatch parse_debug_watch(const Json& value) {
-    openocean::debug::DebugWatch out;out.watch_id=value.value("watch_id",std::string{});
-    const auto kind=value.value("kind",std::string{"node_input"});
-    if(kind=="node_output")out.kind=openocean::debug::DebugWatchKind::kNodeOutput;
-    else if(kind=="callable_parameter")out.kind=openocean::debug::DebugWatchKind::kCallableParameter;
-    else if(kind=="callable_return")out.kind=openocean::debug::DebugWatchKind::kCallableReturn;
-    else if(kind=="state_cell")out.kind=openocean::debug::DebugWatchKind::kStateCell;
-    else if(kind=="event_payload")out.kind=openocean::debug::DebugWatchKind::kEventPayload;
-    out.asset_id=value.value("asset_id",std::string{});out.call_site_path=value.value("call_site_path",std::string{});
-    out.node_id=value.value("node_id",std::string{});out.pin_id=value.value("pin_id",std::string{});
-    out.field_path=value.value("field_path",std::string{});out.state_id=value.value("state_id",std::string{});
-    out.interface_asset_id=value.value("interface_asset_id",std::string{});
-    out.method_id=value.value("method_id",std::string{});return out;
+    openocean::debug::DebugWatch out;
+    out.watch_id = value.value("watch_id", std::string{});
+    const auto kind = value.value("kind", std::string{"node_input"});
+    if (kind == "node_output")
+        out.kind = openocean::debug::DebugWatchKind::kNodeOutput;
+    else if (kind == "callable_parameter")
+        out.kind = openocean::debug::DebugWatchKind::kCallableParameter;
+    else if (kind == "callable_return")
+        out.kind = openocean::debug::DebugWatchKind::kCallableReturn;
+    else if (kind == "state_cell")
+        out.kind = openocean::debug::DebugWatchKind::kStateCell;
+    else if (kind == "event_payload")
+        out.kind = openocean::debug::DebugWatchKind::kEventPayload;
+    out.asset_id = value.value("asset_id", std::string{});
+    out.call_site_path = value.value("call_site_path", std::string{});
+    out.node_id = value.value("node_id", std::string{});
+    out.pin_id = value.value("pin_id", std::string{});
+    out.field_path = value.value("field_path", std::string{});
+    out.state_id = value.value("state_id", std::string{});
+    out.interface_asset_id = value.value("interface_asset_id", std::string{});
+    out.method_id = value.value("method_id", std::string{});
+    return out;
 }
 
 [[nodiscard]] openocean::debug::DebugSessionConfig parse_debug_config(const Json& command) {
     openocean::debug::DebugSessionConfig config;
-    config.debug_session_id=command.value("debug_session_id",std::string{});
-    config.pause_timeout=std::chrono::milliseconds(command.value("pause_timeout_ms",1800000LL));
-    for(const auto& value:command.value("breakpoints",Json::array()))config.breakpoints.push_back(parse_debug_breakpoint(value));
-    for(const auto& value:command.value("watches",Json::array()))config.watches.push_back(parse_debug_watch(value));
+    config.debug_session_id = command.value("debug_session_id", std::string{});
+    config.pause_timeout = std::chrono::milliseconds(command.value("pause_timeout_ms", 1800000LL));
+    for (const auto& value : command.value("breakpoints", Json::array()))
+        config.breakpoints.push_back(parse_debug_breakpoint(value));
+    for (const auto& value : command.value("watches", Json::array()))
+        config.watches.push_back(parse_debug_watch(value));
     return config;
 }
 
 [[nodiscard]] Json debug_status_json(const openocean::debug::DebugSessionStatus& value) {
-    return Json{{"debug_session_id",value.debug_session_id},{"run_id",value.run_id},
-        {"state",std::string(openocean::debug::to_string(value.state))},
-        {"pause_reason",std::string(openocean::debug::to_string(value.pause_reason))},
-        {"step_mode",std::string(openocean::debug::to_string(value.step_mode))},
-        {"breakpoint_id",value.breakpoint_id},{"breakpoint_hit_count",value.breakpoint_hit_count},
-        {"command_sequence",value.command_sequence},{"node_id",value.boundary.node_id},
-        {"boundary",std::string(openocean::debug::to_string(value.boundary.kind))},
-        {"message",value.message}};
+    return Json{{"debug_session_id", value.debug_session_id},
+                {"run_id", value.run_id},
+                {"state", std::string(openocean::debug::to_string(value.state))},
+                {"pause_reason", std::string(openocean::debug::to_string(value.pause_reason))},
+                {"step_mode", std::string(openocean::debug::to_string(value.step_mode))},
+                {"breakpoint_id", value.breakpoint_id},
+                {"breakpoint_hit_count", value.breakpoint_hit_count},
+                {"command_sequence", value.command_sequence},
+                {"node_id", value.boundary.node_id},
+                {"boundary", std::string(openocean::debug::to_string(value.boundary.kind))},
+                {"message", value.message}};
 }
 
-[[nodiscard]] openocean::Result<openocean::app::GraphPatch> parse_graph_patch(
-    const Json& command) {
+[[nodiscard]] openocean::Result<openocean::app::GraphPatch> parse_graph_patch(const Json& command) {
     if (!command.contains("operations") || !command.at("operations").is_array()) {
         return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
-            openocean::ErrorCode::kFieldMissing,
-            "apply_graph_patch requires operations array",
-            "commands[].operations",
-            "Provide at least one graph patch operation."));
+            openocean::ErrorCode::kFieldMissing, "apply_graph_patch requires operations array",
+            "commands[].operations", "Provide at least one graph patch operation."));
     }
 
     openocean::app::GraphPatch patch;
     if (auto revision = command.find("expected_revision"); revision != command.end()) {
         if (!revision->is_number_unsigned()) {
-            return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
-                openocean::ErrorCode::kTypeMismatch,
-                "graph patch expected_revision must be an unsigned integer",
-                "commands[].expected_revision",
-                "Use the revision returned by the last Blueprint document export."));
+            return openocean::Result<openocean::app::GraphPatch>::Error(
+                host_status(openocean::ErrorCode::kTypeMismatch,
+                            "graph patch expected_revision must be an unsigned integer",
+                            "commands[].expected_revision",
+                            "Use the revision returned by the last Blueprint document export."));
         }
         patch.expected_revision = revision->get<std::uint64_t>();
     }
     for (const auto& item : command.at("operations")) {
         if (!item.is_object()) {
             return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
-                openocean::ErrorCode::kTypeMismatch,
-                "graph patch operation must be an object",
-                "commands[].operations[]",
-                "Use object patch commands."));
+                openocean::ErrorCode::kTypeMismatch, "graph patch operation must be an object",
+                "commands[].operations[]", "Use object patch commands."));
         }
 
         const auto kind = item.value("kind", std::string{});
@@ -499,14 +488,11 @@ void print_usage(std::ostream& out) {
         if (kind == "add_node" || kind == "update_node") {
             if (!item.contains("node") || !item.at("node").is_object()) {
                 return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
-                    openocean::ErrorCode::kFieldMissing,
-                    "node patch requires node object",
-                    "commands[].operations[].node",
-                    "Provide a serialized Blueprint node."));
+                    openocean::ErrorCode::kFieldMissing, "node patch requires node object",
+                    "commands[].operations[].node", "Provide a serialized Blueprint node."));
             }
-            op.kind = kind == "add_node"
-                ? openocean::app::GraphPatchKind::kAddNode
-                : openocean::app::GraphPatchKind::kUpdateNode;
+            op.kind = kind == "add_node" ? openocean::app::GraphPatchKind::kAddNode
+                                         : openocean::app::GraphPatchKind::kUpdateNode;
             openocean::blueprint::from_json(item.at("node"), op.node);
         } else if (kind == "remove_node") {
             op.kind = openocean::app::GraphPatchKind::kRemoveNode;
@@ -514,10 +500,8 @@ void print_usage(std::ostream& out) {
         } else if (kind == "add_edge") {
             if (!item.contains("edge") || !item.at("edge").is_object()) {
                 return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
-                    openocean::ErrorCode::kFieldMissing,
-                    "add_edge requires edge object",
-                    "commands[].operations[].edge",
-                    "Provide a serialized Blueprint edge."));
+                    openocean::ErrorCode::kFieldMissing, "add_edge requires edge object",
+                    "commands[].operations[].edge", "Provide a serialized Blueprint edge."));
             }
             op.kind = openocean::app::GraphPatchKind::kAddEdge;
             openocean::blueprint::from_json(item.at("edge"), op.edge);
@@ -532,11 +516,11 @@ void print_usage(std::ostream& out) {
             op.kind = openocean::app::GraphPatchKind::kSetNodeMetadata;
             op.node_id = item.value("node_id", std::string{});
             if (!item.contains("metadata") || !item.at("metadata").is_object()) {
-                return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
-                    openocean::ErrorCode::kFieldMissing,
-                    "set_node_metadata requires metadata object",
-                    "commands[].operations[].metadata",
-                    "Provide serialized node authoring metadata."));
+                return openocean::Result<openocean::app::GraphPatch>::Error(
+                    host_status(openocean::ErrorCode::kFieldMissing,
+                                "set_node_metadata requires metadata object",
+                                "commands[].operations[].metadata",
+                                "Provide serialized node authoring metadata."));
             }
             openocean::blueprint::from_json(item.at("metadata"), op.node_metadata);
         } else if (kind == "set_edge_field_bindings") {
@@ -544,8 +528,8 @@ void print_usage(std::ostream& out) {
             op.edge_id = item.value("edge_id", std::string{});
             if (item.contains("field_bindings") && item.at("field_bindings").is_array()) {
                 for (const auto& binding_json : item.at("field_bindings")) {
-                    auto binding = openocean::contracts::FieldBinding::from_json(
-                        binding_json.dump());
+                    auto binding =
+                        openocean::contracts::FieldBinding::from_json(binding_json.dump());
                     if (binding.is_error()) {
                         return openocean::Result<openocean::app::GraphPatch>::Error(
                             binding.status());
@@ -560,19 +544,15 @@ void print_usage(std::ostream& out) {
             }
         } else {
             return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
-                openocean::ErrorCode::kInvalidArgument,
-                "unknown graph patch operation: " + kind,
-                "commands[].operations[].kind",
-                "Use a supported GraphPatchKind command."));
+                openocean::ErrorCode::kInvalidArgument, "unknown graph patch operation: " + kind,
+                "commands[].operations[].kind", "Use a supported GraphPatchKind command."));
         }
         patch.operations.push_back(std::move(op));
     }
     return openocean::Result<openocean::app::GraphPatch>::Ok(std::move(patch));
 }
 
-bool parse_probe_args(int argc,
-                      const char* const* argv,
-                      ProbeOptions& options,
+bool parse_probe_args(int argc, const char* const* argv, ProbeOptions& options,
                       std::string& error) {
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -600,9 +580,7 @@ bool parse_probe_args(int argc,
     return true;
 }
 
-bool parse_scenario_args(int argc,
-                         const char* const* argv,
-                         ScenarioOptions& options,
+bool parse_scenario_args(int argc, const char* const* argv, ScenarioOptions& options,
                          std::string& error) {
     if (argc < 3) {
         error = "scenario requires <scenario.json>";
@@ -641,9 +619,7 @@ bool parse_scenario_args(int argc,
     return true;
 }
 
-bool parse_interactive_args(int argc,
-                            const char* const* argv,
-                            InteractiveOptions& options,
+bool parse_interactive_args(int argc, const char* const* argv, InteractiveOptions& options,
                             std::string& error) {
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -732,8 +708,7 @@ bool parse_interactive_args(int argc,
     return Json{
         {"format", "openocean.app_host.control_contract"},
         {"format_version", 1},
-        {"contract_version",
-         std::string(openocean::app::kApplicationControlContractVersion)},
+        {"contract_version", std::string(openocean::app::kApplicationControlContractVersion)},
         {"framework_version", build.product_version},
         {"source_commit", build.source_commit},
         {"build_type", build.build_type},
@@ -777,8 +752,7 @@ bool parse_interactive_args(int argc,
     };
 }
 
-[[nodiscard]] Json adapter_recommendation_json(
-    const openocean::app::AdapterRecommendation& item) {
+[[nodiscard]] Json adapter_recommendation_json(const openocean::app::AdapterRecommendation& item) {
     return Json{{"node_template_id", item.node_template_id},
                 {"plugin_id", item.plugin_id},
                 {"plugin_version", item.plugin_version},
@@ -796,7 +770,7 @@ bool parse_interactive_args(int argc,
     return Json{
         {"session", session_json(result.session)},
         {"created_node_id", result.created_node_id},
-                {"updated_node_id", result.updated_node_id},
+        {"updated_node_id", result.updated_node_id},
         {"created_edge_id", result.created_edge_id},
         {"affected_binding_count", result.affected_binding_count},
         {"graph_json", result.graph_json},
@@ -839,8 +813,7 @@ int probe(const ProbeOptions& options) {
     return 0;
 }
 
-[[nodiscard]] Json command_failure(const std::string& command,
-                                   const openocean::Status& status) {
+[[nodiscard]] Json command_failure(const std::string& command, const openocean::Status& status) {
     return Json{
         {"command", command},
         {"ok", false},
@@ -852,8 +825,7 @@ int probe(const ProbeOptions& options) {
     return Json{{"command", std::move(command)}, {"ok", true}};
 }
 
-[[nodiscard]] Json interactive_failure(std::string id,
-                                       std::string command,
+[[nodiscard]] Json interactive_failure(std::string id, std::string command,
                                        const openocean::Status& status) {
     return Json{
         {"id", std::move(id)},
@@ -863,8 +835,7 @@ int probe(const ProbeOptions& options) {
     };
 }
 
-[[nodiscard]] Json interactive_success(std::string id,
-                                       std::string command,
+[[nodiscard]] Json interactive_success(std::string id, std::string command,
                                        Json result = Json::object()) {
     return Json{
         {"id", std::move(id)},
@@ -874,8 +845,7 @@ int probe(const ProbeOptions& options) {
     };
 }
 
-[[nodiscard]] Json interactive_response(std::string id,
-                                        const std::string& command,
+[[nodiscard]] Json interactive_response(std::string id, const std::string& command,
                                         Json command_result) {
     const auto ok = command_result.value("ok", false);
     const auto result_command = command_result.value("command", command);
@@ -894,23 +864,22 @@ int probe(const ProbeOptions& options) {
 
 [[nodiscard]] openocean::Status command_field_missing(const std::string& command,
                                                       const std::string& field) {
-    return host_status(openocean::ErrorCode::kFieldMissing,
-                       command + " requires " + field,
-                       "commands[]." + field,
-                       "Add the required command field.");
+    return host_status(openocean::ErrorCode::kFieldMissing, command + " requires " + field,
+                       "commands[]." + field, "Add the required command field.");
 }
 
 [[nodiscard]] Json project_summary_json(const openocean::app::ProjectSummary& summary) {
-    return Json{{"project_id", summary.project_id},
-                {"name", summary.name},
-                {"root", summary.root.string()},
-                {"mode", summary.mode == openocean::project::ProjectOpenMode::kReadWrite
-                    ? "read_write" : "read_only"},
-                {"journal_sequence", summary.journal_sequence},
-                {"active_asset_count", summary.active_asset_count},
-                {"transactions_since_autosave", summary.transactions_since_autosave},
-                {"autosave_healthy", summary.autosave_healthy},
-                {"autosave_error", summary.autosave_error}};
+    return Json{
+        {"project_id", summary.project_id},
+        {"name", summary.name},
+        {"root", summary.root.string()},
+        {"mode", summary.mode == openocean::project::ProjectOpenMode::kReadWrite ? "read_write"
+                                                                                 : "read_only"},
+        {"journal_sequence", summary.journal_sequence},
+        {"active_asset_count", summary.active_asset_count},
+        {"transactions_since_autosave", summary.transactions_since_autosave},
+        {"autosave_healthy", summary.autosave_healthy},
+        {"autosave_error", summary.autosave_error}};
 }
 
 [[nodiscard]] Json asset_summary_json(const openocean::project::WorkingAssetSummary& summary) {
@@ -941,14 +910,14 @@ int probe(const ProbeOptions& options) {
                 {"timestamp_utc_ms", record.timestamp_utc_ms},
                 {"relation", static_cast<std::uint32_t>(record.relation)},
                 {"target_transaction_id", record.target_transaction_id.has_value()
-                    ? Json(record.target_transaction_id->value()) : Json(nullptr)},
+                                              ? Json(record.target_transaction_id->value())
+                                              : Json(nullptr)},
                 {"previous_hash", record.previous_hash},
                 {"record_hash", record.record_hash},
                 {"affected_assets", std::move(affected)}};
 }
 
-[[nodiscard]] Json composite_asset_json(
-    const openocean::plugin::CompositeAssetSpec& asset) {
+[[nodiscard]] Json composite_asset_json(const openocean::plugin::CompositeAssetSpec& asset) {
     return Json{{"asset_path", asset.asset_path},
                 {"asset_id", asset.asset_id},
                 {"asset_type", asset.asset_type},
@@ -969,8 +938,7 @@ int probe(const ProbeOptions& options) {
                 {"field_path", binding.field_path}};
 }
 
-[[nodiscard]] Json dependency_json(
-    const openocean::plugin::PluginDependencySpec& dependency) {
+[[nodiscard]] Json dependency_json(const openocean::plugin::PluginDependencySpec& dependency) {
     return Json{{"plugin_id", dependency.plugin_id},
                 {"version", dependency.version},
                 {"package_digest", dependency.package_digest},
@@ -1006,8 +974,7 @@ int probe(const ProbeOptions& options) {
                 {"dependencies", std::move(dependencies)}};
 }
 
-[[nodiscard]] Json dependency_graph_json(
-    const openocean::app::CompositeDependencyGraph& graph) {
+[[nodiscard]] Json dependency_graph_json(const openocean::app::CompositeDependencyGraph& graph) {
     Json nodes = Json::array();
     for (const auto& node : graph.nodes) {
         nodes.push_back(Json{{"plugin_id", node.plugin_id},
@@ -1028,23 +995,21 @@ parse_composite_bindings(const Json& command) {
     }
     if (!command.at("public_bindings").is_array()) {
         return openocean::Result<decltype(bindings)>::Error(host_status(
-            openocean::ErrorCode::kTypeMismatch,
-            "public_bindings must be an array", "public_bindings",
-            "Provide explicit composite public port binding objects."));
+            openocean::ErrorCode::kTypeMismatch, "public_bindings must be an array",
+            "public_bindings", "Provide explicit composite public port binding objects."));
     }
     for (const auto& value : command.at("public_bindings")) {
         if (!value.is_object()) {
             return openocean::Result<decltype(bindings)>::Error(host_status(
-                openocean::ErrorCode::kTypeMismatch,
-                "composite public binding must be an object", "public_bindings[]",
-                "Provide one typed public port binding per item."));
+                openocean::ErrorCode::kTypeMismatch, "composite public binding must be an object",
+                "public_bindings[]", "Provide one typed public port binding per item."));
         }
         openocean::plugin::CompositePublicPortBinding binding;
         binding.public_pin_id = value.value("public_pin_id", std::string{});
         binding.direction = openocean::plugin::composite_port_direction_from_string(
             value.value("direction", std::string{}));
-        binding.kind = openocean::plugin::composite_port_kind_from_string(
-            value.value("kind", std::string{}));
+        binding.kind =
+            openocean::plugin::composite_port_kind_from_string(value.value("kind", std::string{}));
         binding.schema_id = value.value("schema_id", std::string{});
         binding.type_id = value.value("type_id", std::string{});
         binding.internal_asset_id = value.value("internal_asset_id", std::string{});
@@ -1067,11 +1032,15 @@ parse_blueprint_transaction(const Json& command) {
     auto transaction_id = value.value("transaction_id", std::string{});
     if (transaction_id.empty()) {
         auto generated = openocean::project::AssetId::generate();
-        if (generated.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(generated.status());
+        if (generated.is_error())
+            return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+                generated.status());
         transaction.transaction_id = std::move(generated).value();
     } else {
         auto parsed = openocean::project::AssetId::parse(transaction_id);
-        if (parsed.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(parsed.status());
+        if (parsed.is_error())
+            return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+                parsed.status());
         transaction.transaction_id = std::move(parsed).value();
     }
     transaction.author = value.value("author", std::string{"app_host"});
@@ -1084,42 +1053,57 @@ parse_blueprint_transaction(const Json& command) {
         transaction.expected_sequence = value["expected_sequence"].get<std::uint64_t>();
     }
     if (!value.contains("commands") || !value["commands"].is_array()) {
-        return openocean::Result<openocean::project::BlueprintTransaction>::Error(host_status(
-            openocean::ErrorCode::kFieldMissing, "transaction commands are required",
-            "transaction.commands", "Provide one or more asset commands."));
+        return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+            host_status(openocean::ErrorCode::kFieldMissing, "transaction commands are required",
+                        "transaction.commands", "Provide one or more asset commands."));
     }
     for (const auto& item : value["commands"]) {
-        if (!item.is_object()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(host_status(
-            openocean::ErrorCode::kTypeMismatch, "asset command must be an object",
-            "transaction.commands", "Use typed asset command objects."));
+        if (!item.is_object())
+            return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+                host_status(openocean::ErrorCode::kTypeMismatch, "asset command must be an object",
+                            "transaction.commands", "Use typed asset command objects."));
         auto asset_id = openocean::project::AssetId::parse(item.value("asset_id", std::string{}));
-        if (asset_id.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(asset_id.status());
+        if (asset_id.is_error())
+            return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+                asset_id.status());
         openocean::project::AssetCommand asset_command;
         asset_command.asset_id = std::move(asset_id).value();
         const auto kind = item.value("kind", std::string{});
         if (kind == "create" || kind == "replace_document") {
             asset_command.kind = kind == "create"
-                ? openocean::project::AssetCommandKind::kCreate
-                : openocean::project::AssetCommandKind::kReplaceDocument;
-            if (!item.contains("asset")) return openocean::Result<openocean::project::BlueprintTransaction>::Error(
-                command_field_missing(kind, "asset"));
+                                     ? openocean::project::AssetCommandKind::kCreate
+                                     : openocean::project::AssetCommandKind::kReplaceDocument;
+            if (!item.contains("asset"))
+                return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+                    command_field_missing(kind, "asset"));
             auto asset = openocean::project::BlueprintAsset::from_json(
-                item["asset"].is_string() ? item["asset"].get<std::string>() : item["asset"].dump());
-            if (asset.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(asset.status());
+                item["asset"].is_string() ? item["asset"].get<std::string>()
+                                          : item["asset"].dump());
+            if (asset.is_error())
+                return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+                    asset.status());
             asset_command.asset = std::move(asset).value();
         } else if (kind == "apply_graph_patch") {
             asset_command.kind = openocean::project::AssetCommandKind::kApplyGraphPatch;
             auto patch = parse_graph_patch(item);
-            if (patch.is_error()) return openocean::Result<openocean::project::BlueprintTransaction>::Error(patch.status());
+            if (patch.is_error())
+                return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+                    patch.status());
             asset_command.patch = std::move(patch).value();
-        } else if (kind == "rename") asset_command.kind = openocean::project::AssetCommandKind::kRename;
-        else if (kind == "delete") asset_command.kind = openocean::project::AssetCommandKind::kDelete;
-        else if (kind == "restore") asset_command.kind = openocean::project::AssetCommandKind::kRestore;
-        else if (kind == "set_metadata") asset_command.kind = openocean::project::AssetCommandKind::kSetMetadata;
-        else return openocean::Result<openocean::project::BlueprintTransaction>::Error(host_status(
-            openocean::ErrorCode::kInvalidArgument, "unknown asset command kind: " + kind,
-            "transaction.commands.kind", "Use a supported project asset command."));
-        if (item.contains("expected_revision")) asset_command.expected_revision = item["expected_revision"].get<std::uint64_t>();
+        } else if (kind == "rename")
+            asset_command.kind = openocean::project::AssetCommandKind::kRename;
+        else if (kind == "delete")
+            asset_command.kind = openocean::project::AssetCommandKind::kDelete;
+        else if (kind == "restore")
+            asset_command.kind = openocean::project::AssetCommandKind::kRestore;
+        else if (kind == "set_metadata")
+            asset_command.kind = openocean::project::AssetCommandKind::kSetMetadata;
+        else
+            return openocean::Result<openocean::project::BlueprintTransaction>::Error(host_status(
+                openocean::ErrorCode::kInvalidArgument, "unknown asset command kind: " + kind,
+                "transaction.commands.kind", "Use a supported project asset command."));
+        if (item.contains("expected_revision"))
+            asset_command.expected_revision = item["expected_revision"].get<std::uint64_t>();
         asset_command.relative_path = item.value("relative_path", std::string{});
         asset_command.display_name = item.value("display_name", std::string{});
         transaction.commands.push_back(std::move(asset_command));
@@ -1132,8 +1116,7 @@ parse_blueprint_transaction(const Json& command) {
                                                   const Json& command) {
     if (!command.is_object()) {
         return command_failure("", host_status(openocean::ErrorCode::kTypeMismatch,
-                                               "scenario command must be an object",
-                                               "commands[]",
+                                               "scenario command must be an object", "commands[]",
                                                "Use object commands."));
     }
     const auto name = command.value("command", std::string{});
@@ -1168,8 +1151,7 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "list_control_commands") {
         auto out = command_success(name);
-        out["contract_version"] =
-            std::string(openocean::app::kApplicationControlContractVersion);
+        out["contract_version"] = std::string(openocean::app::kApplicationControlContractVersion);
         out["commands"] = Json::array();
         for (const auto& descriptor : openocean::app::application_control_commands()) {
             out["commands"].push_back(control_command_json(descriptor));
@@ -1180,7 +1162,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "create_session") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto created = engine.create_session(session_id);
         if (created.is_error()) return command_failure(name, created.status());
         auto out = command_success(name);
@@ -1199,17 +1182,19 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "create_project" || name == "open_project") {
         const auto project_root = resolve_path(workspace_root, command, "project_root");
-        if (project_root.empty()) return command_failure(name, command_field_missing(name, "project_root"));
+        if (project_root.empty())
+            return command_failure(name, command_field_missing(name, "project_root"));
         openocean::Result<openocean::app::ProjectSummary> result = [&] {
             if (name == "create_project") {
                 const auto project_name = command.value("name", std::string{});
-                if (project_name.empty()) return openocean::Result<openocean::app::ProjectSummary>::Error(
-                    command_field_missing(name, "name"));
+                if (project_name.empty())
+                    return openocean::Result<openocean::app::ProjectSummary>::Error(
+                        command_field_missing(name, "name"));
                 return engine.create_project(project_root, project_name);
             }
             const auto mode = command.value("mode", std::string{"read_write"}) == "read_only"
-                ? openocean::project::ProjectOpenMode::kReadOnly
-                : openocean::project::ProjectOpenMode::kReadWrite;
+                                  ? openocean::project::ProjectOpenMode::kReadOnly
+                                  : openocean::project::ProjectOpenMode::kReadWrite;
             return engine.open_project(project_root, mode);
         }();
         if (result.is_error()) return command_failure(name, result.status());
@@ -1220,7 +1205,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "close_project") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         auto status = engine.close_project(project_id);
         return status.ok() ? std::optional<Json>(command_success(name))
                            : std::optional<Json>(command_failure(name, status));
@@ -1228,7 +1214,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "project_status") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         auto status = engine.project_status(project_id);
         if (status.is_error()) return command_failure(name, status.status());
         auto out = command_success(name);
@@ -1236,8 +1223,7 @@ parse_blueprint_transaction(const Json& command) {
         return out;
     }
 
-    if (name == "inspect_composite_package" ||
-        name == "resolve_package_dependency_graph") {
+    if (name == "inspect_composite_package" || name == "resolve_package_dependency_graph") {
         const auto plugin_id = command.value("plugin_id", std::string{});
         const auto plugin_version = command.value("plugin_version", std::string{});
         if (plugin_id.empty()) {
@@ -1277,13 +1263,13 @@ parse_blueprint_transaction(const Json& command) {
             asset_ids.push_back(asset_id.value());
         }
         auto out = command_success(name);
-        out["derivation"] = Json{
-            {"source_plugin_id", result.value().source_plugin_id},
-            {"source_plugin_version", result.value().source_plugin_version},
-            {"source_package_digest", result.value().source_package_digest},
-            {"root_asset_id", result.value().root_asset_id.value()},
-            {"asset_ids", std::move(asset_ids)},
-            {"transaction", transaction_result_json(result.value().transaction)}};
+        out["derivation"] =
+            Json{{"source_plugin_id", result.value().source_plugin_id},
+                 {"source_plugin_version", result.value().source_plugin_version},
+                 {"source_package_digest", result.value().source_package_digest},
+                 {"root_asset_id", result.value().root_asset_id.value()},
+                 {"asset_ids", std::move(asset_ids)},
+                 {"transaction", transaction_result_json(result.value().transaction)}};
         return out;
     }
 
@@ -1292,8 +1278,7 @@ parse_blueprint_transaction(const Json& command) {
         request.project_id = command.value("project_id", std::string{});
         request.source_plugin_id = command.value("source_plugin_id", std::string{});
         request.source_plugin_version = command.value("source_plugin_version", std::string{});
-        const auto project_root_asset_id =
-            command.value("project_root_asset_id", std::string{});
+        const auto project_root_asset_id = command.value("project_root_asset_id", std::string{});
         if (!project_root_asset_id.empty()) {
             auto parsed = openocean::project::AssetId::parse(project_root_asset_id);
             if (parsed.is_error()) return command_failure(name, parsed.status());
@@ -1311,21 +1296,23 @@ parse_blueprint_transaction(const Json& command) {
             return command_failure(name, command_field_missing(name, "project_id"));
         }
         if (request.source_plugin_id.empty() && request.project_root_asset_id.empty()) {
-            return command_failure(name, command_field_missing(
-                name, "source_plugin_id or project_root_asset_id"));
+            return command_failure(
+                name, command_field_missing(name, "source_plugin_id or project_root_asset_id"));
         }
         if (request.plugin_id.empty() || request.plugin_version.empty() ||
             request.display_name.empty() || request.output_path.empty()) {
-            return command_failure(name, command_field_missing(
-                name, "plugin_id/plugin_version/display_name/output_path"));
+            return command_failure(
+                name,
+                command_field_missing(name, "plugin_id/plugin_version/display_name/output_path"));
         }
         auto result = engine.build_composite_package(std::move(request));
         if (result.is_error()) return command_failure(name, result.status());
         auto out = command_success(name);
-        out["build"] = Json{{"package_path", result.value().package_path.generic_string()},
-                            {"package_digest", result.value().package_digest},
-                            {"validation", openocean::plugin::apkg_validation_report_to_json(
-                                result.value().validation)}};
+        out["build"] =
+            Json{{"package_path", result.value().package_path.generic_string()},
+                 {"package_digest", result.value().package_digest},
+                 {"validation",
+                  openocean::plugin::apkg_validation_report_to_json(result.value().validation)}};
         return out;
     }
 
@@ -1348,8 +1335,10 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "list_blueprint_assets") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
-        auto assets = engine.list_blueprint_assets(project_id, command.value("include_deleted", false));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
+        auto assets =
+            engine.list_blueprint_assets(project_id, command.value("include_deleted", false));
         if (assets.is_error()) return command_failure(name, assets.status());
         auto out = command_success(name);
         out["assets"] = Json::array();
@@ -1359,9 +1348,10 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "get_blueprint_asset") {
         const auto project_id = command.value("project_id", std::string{});
-        auto asset_id = openocean::project::AssetId::parse(
-            command.value("asset_id", std::string{}));
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto asset_id =
+            openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         if (!asset_id.ok()) return command_failure(name, asset_id.status());
         auto asset = engine.get_blueprint_asset(project_id, asset_id.value());
         if (!asset.ok()) return command_failure(name, asset.status());
@@ -1372,20 +1362,19 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "create_blueprint_asset") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         openocean::project::BlueprintAsset asset;
         if (command.contains("asset")) {
             auto parsed = openocean::project::BlueprintAsset::from_json(
-                command.at("asset").is_string()
-                    ? command.at("asset").get<std::string>()
-                    : command.at("asset").dump());
+                command.at("asset").is_string() ? command.at("asset").get<std::string>()
+                                                : command.at("asset").dump());
             if (!parsed.ok()) return command_failure(name, parsed.status());
             asset = std::move(parsed).value();
         } else {
             const auto requested_id = command.value("asset_id", std::string{});
-            auto asset_id = requested_id.empty()
-                ? openocean::project::AssetId::generate()
-                : openocean::project::AssetId::parse(requested_id);
+            auto asset_id = requested_id.empty() ? openocean::project::AssetId::generate()
+                                                 : openocean::project::AssetId::parse(requested_id);
             if (!asset_id.ok()) return command_failure(name, asset_id.status());
             asset.asset_id = std::move(asset_id).value();
             asset.asset_type = command.value("asset_type", std::string{"workflow_blueprint"});
@@ -1397,19 +1386,18 @@ parse_blueprint_transaction(const Json& command) {
             asset.document = std::move(document).value();
             if (command.contains("language")) {
                 try {
-                    asset.language = command.at("language").get<
-                        openocean::blueprint::BlueprintLanguageContract>();
+                    asset.language = command.at("language")
+                                         .get<openocean::blueprint::BlueprintLanguageContract>();
                 } catch (const Json::exception&) {
-                    return command_failure(name, host_status(
-                        openocean::ErrorCode::kSchemaViolation,
-                        "language contract is malformed", "language",
-                        "Use the typed Blueprint language contract schema."));
+                    return command_failure(
+                        name, host_status(openocean::ErrorCode::kSchemaViolation,
+                                          "language contract is malformed", "language",
+                                          "Use the typed Blueprint language contract schema."));
                 }
             }
         }
         auto relative_path = fs::path(command.value(
-            "relative_path",
-            "Assets/Blueprints/" + asset.asset_id.value() + ".oobp.json"));
+            "relative_path", "Assets/Blueprints/" + asset.asset_id.value() + ".oobp.json"));
         std::optional<std::uint64_t> expected_sequence;
         if (command.contains("expected_sequence")) {
             expected_sequence = command.at("expected_sequence").get<std::uint64_t>();
@@ -1426,12 +1414,12 @@ parse_blueprint_transaction(const Json& command) {
     }
 
     if (name == "rename_blueprint_asset" || name == "delete_blueprint_asset" ||
-        name == "restore_blueprint_asset" ||
-        name == "update_blueprint_language_contract") {
+        name == "restore_blueprint_asset" || name == "update_blueprint_language_contract") {
         const auto project_id = command.value("project_id", std::string{});
-        auto asset_id = openocean::project::AssetId::parse(
-            command.value("asset_id", std::string{}));
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto asset_id =
+            openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         if (!asset_id.ok()) return command_failure(name, asset_id.status());
         const auto author = command.value("author", std::string{"app_host"});
         std::optional<std::uint64_t> expected_revision;
@@ -1441,14 +1429,12 @@ parse_blueprint_transaction(const Json& command) {
         openocean::Result<openocean::project::TransactionResult> result = [&] {
             if (name == "rename_blueprint_asset") {
                 return engine.rename_blueprint_asset(
-                    project_id, asset_id.value(),
-                    command.value("display_name", std::string{}),
-                    command.value("relative_path", std::string{}),
-                    author, expected_revision);
+                    project_id, asset_id.value(), command.value("display_name", std::string{}),
+                    command.value("relative_path", std::string{}), author, expected_revision);
             }
             if (name == "delete_blueprint_asset") {
-                return engine.delete_blueprint_asset(
-                    project_id, asset_id.value(), author, expected_revision);
+                return engine.delete_blueprint_asset(project_id, asset_id.value(), author,
+                                                     expected_revision);
             }
             if (name == "restore_blueprint_asset") {
                 return engine.restore_blueprint_asset(project_id, asset_id.value(), author);
@@ -1458,16 +1444,14 @@ parse_blueprint_transaction(const Json& command) {
                     command_field_missing(name, "language"));
             }
             try {
-                auto language = command.at("language").get<
-                    openocean::blueprint::BlueprintLanguageContract>();
+                auto language =
+                    command.at("language").get<openocean::blueprint::BlueprintLanguageContract>();
                 return engine.update_blueprint_language_contract(
-                    project_id, asset_id.value(), std::move(language), author,
-                    expected_revision);
+                    project_id, asset_id.value(), std::move(language), author, expected_revision);
             } catch (const Json::exception&) {
-                return openocean::Result<openocean::project::TransactionResult>::Error(
-                    host_status(openocean::ErrorCode::kSchemaViolation,
-                                "language contract is malformed", "language",
-                                "Use the typed Blueprint language contract schema."));
+                return openocean::Result<openocean::project::TransactionResult>::Error(host_status(
+                    openocean::ErrorCode::kSchemaViolation, "language contract is malformed",
+                    "language", "Use the typed Blueprint language contract schema."));
             }
         }();
         if (!result.ok()) return command_failure(name, result.status());
@@ -1478,10 +1462,12 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "apply_blueprint_transaction") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         auto transaction = parse_blueprint_transaction(command);
         if (transaction.is_error()) return command_failure(name, transaction.status());
-        auto result = engine.apply_blueprint_transaction(project_id, std::move(transaction).value());
+        auto result =
+            engine.apply_blueprint_transaction(project_id, std::move(transaction).value());
         if (result.is_error()) return command_failure(name, result.status());
         auto out = command_success(name);
         out["transaction"] = transaction_result_json(result.value());
@@ -1490,11 +1476,12 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "undo_project_transaction" || name == "redo_project_transaction") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         const auto author = command.value("author", std::string{"app_host"});
         auto result = name == "undo_project_transaction"
-            ? engine.undo_project_transaction(project_id, author)
-            : engine.redo_project_transaction(project_id, author);
+                          ? engine.undo_project_transaction(project_id, author)
+                          : engine.redo_project_transaction(project_id, author);
         if (result.is_error()) return command_failure(name, result.status());
         auto out = command_success(name);
         out["transaction"] = transaction_result_json(result.value());
@@ -1503,21 +1490,26 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "project_history") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         auto history = engine.project_history(project_id);
         if (history.is_error()) return command_failure(name, history.status());
         auto out = command_success(name);
         out["transactions"] = Json::array();
-        for (const auto& record : history.value()) out["transactions"].push_back(transaction_record_json(record));
+        for (const auto& record : history.value())
+            out["transactions"].push_back(transaction_record_json(record));
         return out;
     }
 
     if (name == "bind_session_to_asset") {
         const auto session_id = command.value("session_id", std::string{});
         const auto project_id = command.value("project_id", std::string{});
-        auto asset_id = openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto asset_id =
+            openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         if (asset_id.is_error()) return command_failure(name, asset_id.status());
         auto status = engine.bind_session_to_asset(session_id, project_id, asset_id.value());
         return status.ok() ? std::optional<Json>(command_success(name))
@@ -1526,7 +1518,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "save_project_checkpoint") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         auto status = engine.save_project_checkpoint(project_id);
         return status.ok() ? std::optional<Json>(command_success(name))
                            : std::optional<Json>(command_failure(name, status));
@@ -1534,8 +1527,10 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "autosave_blueprint_asset") {
         const auto project_id = command.value("project_id", std::string{});
-        auto asset_id = openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto asset_id =
+            openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         if (asset_id.is_error()) return command_failure(name, asset_id.status());
         auto candidate = engine.autosave_blueprint_asset(project_id, asset_id.value());
         if (candidate.is_error()) return command_failure(name, candidate.status());
@@ -1549,27 +1544,31 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "project_recovery_candidates") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         auto candidates = engine.project_recovery_candidates(project_id);
         if (candidates.is_error()) return command_failure(name, candidates.status());
         auto out = command_success(name);
         out["candidates"] = Json::array();
         for (const auto& candidate : candidates.value()) {
             out["candidates"].push_back(Json{{"candidate_id", candidate.candidate_id.value()},
-                                              {"asset_id", candidate.asset_id.value()},
-                                              {"sequence", candidate.sequence},
-                                              {"transaction_hash", candidate.transaction_hash}});
+                                             {"asset_id", candidate.asset_id.value()},
+                                             {"sequence", candidate.sequence},
+                                             {"transaction_hash", candidate.transaction_hash}});
         }
         return out;
     }
 
     if (name == "recover_blueprint_asset" || name == "discard_project_recovery_candidate") {
         const auto project_id = command.value("project_id", std::string{});
-        auto candidate_id = openocean::project::AssetId::parse(command.value("candidate_id", std::string{}));
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto candidate_id =
+            openocean::project::AssetId::parse(command.value("candidate_id", std::string{}));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         if (candidate_id.is_error()) return command_failure(name, candidate_id.status());
         if (name == "discard_project_recovery_candidate") {
-            auto status = engine.discard_project_recovery_candidate(project_id, candidate_id.value());
+            auto status =
+                engine.discard_project_recovery_candidate(project_id, candidate_id.value());
             return status.ok() ? std::optional<Json>(command_success(name))
                                : std::optional<Json>(command_failure(name, status));
         }
@@ -1583,7 +1582,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "empty_project_trash") {
         const auto project_id = command.value("project_id", std::string{});
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         auto result = engine.empty_project_trash(project_id);
         if (result.is_error()) return command_failure(name, result.status());
         auto out = command_success(name);
@@ -1593,9 +1593,12 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "diff_blueprint_assets") {
         const auto project_id = command.value("project_id", std::string{});
-        auto before = openocean::project::AssetId::parse(command.value("before_asset_id", std::string{}));
-        auto after = openocean::project::AssetId::parse(command.value("after_asset_id", std::string{}));
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto before =
+            openocean::project::AssetId::parse(command.value("before_asset_id", std::string{}));
+        auto after =
+            openocean::project::AssetId::parse(command.value("after_asset_id", std::string{}));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         if (before.is_error()) return command_failure(name, before.status());
         if (after.is_error()) return command_failure(name, after.status());
         auto diff = engine.diff_blueprint_assets(project_id, before.value(), after.value());
@@ -1604,11 +1607,11 @@ parse_blueprint_transaction(const Json& command) {
         out["entries"] = Json::array();
         for (const auto& entry : diff.value().entries) {
             out["entries"].push_back(Json{{"kind", static_cast<std::uint32_t>(entry.kind)},
-                                            {"object_kind", entry.object_kind},
-                                            {"object_id", entry.object_id},
-                                            {"field_path", entry.field_path},
-                                            {"before_digest", entry.before_digest},
-                                            {"after_digest", entry.after_digest}});
+                                          {"object_kind", entry.object_kind},
+                                          {"object_id", entry.object_id},
+                                          {"field_path", entry.field_path},
+                                          {"before_digest", entry.before_digest},
+                                          {"after_digest", entry.after_digest}});
         }
         return out;
     }
@@ -1623,11 +1626,9 @@ parse_blueprint_transaction(const Json& command) {
         } else if (mode_text == "replace") {
             mode = openocean::plugin::PluginInstallMode::kReplaceExisting;
         } else {
-            return command_failure(name, host_status(
-                openocean::ErrorCode::kInvalidArgument,
-                "plugin install mode is invalid",
-                "mode",
-                "Use reject or replace."));
+            return command_failure(name, host_status(openocean::ErrorCode::kInvalidArgument,
+                                                     "plugin install mode is invalid", "mode",
+                                                     "Use reject or replace."));
         }
         auto installed = engine.install_plugin(apkg, mode);
         if (installed.is_error()) return command_failure(name, installed.status());
@@ -1664,8 +1665,10 @@ parse_blueprint_transaction(const Json& command) {
         const auto plugin_id = command.value("plugin_id", std::string{});
         const auto plugin_version = command.value("plugin_version", std::string{});
         const auto node_id = command.value("node_id", std::string{"sample_node"});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
-        if (plugin_id.empty()) return command_failure(name, command_field_missing(name, "plugin_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
+        if (plugin_id.empty())
+            return command_failure(name, command_field_missing(name, "plugin_id"));
 
         auto sample = engine.load_installed_sample(plugin_id, plugin_version);
         if (sample.is_error()) return command_failure(name, sample.status());
@@ -1674,10 +1677,11 @@ parse_blueprint_transaction(const Json& command) {
         const auto current_json = Json::parse(current.value(), nullptr, false);
         if (!current_json.is_object() || !current_json.contains("revision") ||
             !current_json["revision"].is_number_unsigned()) {
-            return command_failure(name, host_status(openocean::ErrorCode::kCacheCorrupt,
-                                                     "session Blueprint revision is invalid",
-                                                     "session.blueprint.revision",
-                                                     "Recreate the session before loading a sample."));
+            return command_failure(
+                name,
+                host_status(openocean::ErrorCode::kCacheCorrupt,
+                            "session Blueprint revision is invalid", "session.blueprint.revision",
+                            "Recreate the session before loading a sample."));
         }
         auto document = openocean::blueprint::BlueprintDocument::from_json(
             sample.value().blueprint_document_json);
@@ -1704,11 +1708,13 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "set_graph_json") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto graph_json = json_text_value(command, "graph_json");
         if (graph_json.empty()) {
             const auto graph_path = resolve_path(workspace_root, command, "graph_path");
-            if (graph_path.empty()) return command_failure(name, command_field_missing(name, "graph_json"));
+            if (graph_path.empty())
+                return command_failure(name, command_field_missing(name, "graph_json"));
             auto text = read_text_limited(graph_path, "commands[].graph_path");
             if (text.is_error()) return command_failure(name, text.status());
             graph_json = std::move(text).value();
@@ -1720,7 +1726,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "export_graph_json") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto exported = engine.export_graph_json(session_id);
         if (exported.is_error()) return command_failure(name, exported.status());
         auto out = command_success(name);
@@ -1737,7 +1744,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "set_blueprint_document_json") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto document_json = json_text_value(command, "blueprint_document_json");
         if (document_json.empty()) {
             const auto document_path = resolve_path(workspace_root, command, "document_path");
@@ -1756,7 +1764,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "export_blueprint_document_json") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto exported = engine.export_blueprint_document_json(session_id);
         if (exported.is_error()) return command_failure(name, exported.status());
         auto out = command_success(name);
@@ -1773,7 +1782,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "apply_graph_patch") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto patch = parse_graph_patch(command);
         if (patch.is_error()) return command_failure(name, patch.status());
         auto status = engine.apply_graph_patch(session_id, patch.value());
@@ -1785,9 +1795,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "list_blueprint_node_templates") {
         const auto project_id = command.value("project_id", std::string{});
-        auto templates = project_id.empty()
-            ? engine.list_blueprint_node_templates()
-            : engine.list_blueprint_node_templates(project_id);
+        auto templates = project_id.empty() ? engine.list_blueprint_node_templates()
+                                            : engine.list_blueprint_node_templates(project_id);
         if (templates.is_error()) return command_failure(name, templates.status());
         auto out = command_success(name);
         out["templates"] = Json::array();
@@ -1827,8 +1836,9 @@ parse_blueprint_transaction(const Json& command) {
         if (!sink_kind.ok()) return command_failure(name, sink_kind.status());
         request.sink_kind = sink_kind.value();
         if (command.contains("path") && !command.at("path").is_string())
-            return command_failure(name, host_status(openocean::ErrorCode::kTypeMismatch,
-                "sink path must be a string", "path", "Provide a relative output path."));
+            return command_failure(
+                name, host_status(openocean::ErrorCode::kTypeMismatch, "sink path must be a string",
+                                  "path", "Provide a relative output path."));
         if (command.contains("path") && command.at("path").is_string()) {
             request.path = command.at("path").get<std::string>();
         }
@@ -1841,7 +1851,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "validate_graph") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto result = engine.validate_graph(session_id);
         auto out = command_success(name);
         out["result"] = runner_result_json(result);
@@ -1851,7 +1862,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "run_blocking") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto options = run_options_from_command(workspace_root, command);
         auto result = engine.run_blocking(session_id, std::move(options));
         if (result.is_error()) return command_failure(name, result.status());
@@ -1863,7 +1875,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "start_run") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto options = run_options_from_command(workspace_root, command);
         auto handle = engine.start_run(session_id, std::move(options));
         if (handle.is_error()) return command_failure(name, handle.status());
@@ -1874,7 +1887,8 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "resume_run") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto options = run_options_from_command(workspace_root, command);
         auto handle = engine.resume_run(session_id, std::move(options));
         if (handle.is_error()) return command_failure(name, handle.status());
@@ -1906,20 +1920,20 @@ parse_blueprint_transaction(const Json& command) {
     if (name == "set_graph_execution_model") {
         const auto session_id = command.value("session_id", std::string{});
         const auto model_text = command.value("execution_model", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         if (model_text != "dataflow" && model_text != "hybrid_token") {
-            return command_failure(name, host_status(
-                openocean::ErrorCode::kInvalidArgument,
-                "execution_model must be dataflow or hybrid_token",
-                "execution_model", "Select one explicit graph execution model."));
+            return command_failure(
+                name, host_status(openocean::ErrorCode::kInvalidArgument,
+                                  "execution_model must be dataflow or hybrid_token",
+                                  "execution_model", "Select one explicit graph execution model."));
         }
         std::optional<std::uint64_t> expected_revision;
         if (command.contains("expected_revision")) {
             expected_revision = command.at("expected_revision").get<std::uint64_t>();
         }
         const auto status = engine.set_graph_execution_model(
-            session_id,
-            openocean::blueprint::graph_execution_model_from_string(model_text),
+            session_id, openocean::blueprint::graph_execution_model_from_string(model_text),
             expected_revision);
         if (!status.ok()) return command_failure(name, status);
         auto out = command_success(name);
@@ -1929,9 +1943,9 @@ parse_blueprint_transaction(const Json& command) {
     }
 
     if (name == "recommend_adapters") {
-        auto recommendations = engine.recommend_adapters(
-            command.value("source_schema_id", std::string{}),
-            command.value("target_schema_id", std::string{}));
+        auto recommendations =
+            engine.recommend_adapters(command.value("source_schema_id", std::string{}),
+                                      command.value("target_schema_id", std::string{}));
         if (recommendations.is_error()) {
             return command_failure(name, recommendations.status());
         }
@@ -1954,8 +1968,10 @@ parse_blueprint_transaction(const Json& command) {
             request.replace_node_id = command.value("node_id", std::string{});
             if (command.contains("expected_revision"))
                 request.expected_revision = command.at("expected_revision").get<std::uint64_t>();
-            if (request.replace_node_id.empty()) return command_failure(name, host_status(
-                openocean::ErrorCode::kFieldMissing, "node_id is required", "node_id", "Select a parent call site."));
+            if (request.replace_node_id.empty())
+                return command_failure(
+                    name, host_status(openocean::ErrorCode::kFieldMissing, "node_id is required",
+                                      "node_id", "Select a parent call site."));
         }
         auto mutation = engine.create_node_from_template(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
@@ -2045,64 +2061,92 @@ parse_blueprint_transaction(const Json& command) {
     }
 
     if (name == "start_debug_run") {
-        const auto session_id=command.value("session_id",std::string{});
-        if(session_id.empty())return command_failure(name,command_field_missing(name,"session_id"));
-        auto handle=engine.start_debug_run(session_id,parse_debug_config(command),
-                                           run_options_from_command(workspace_root,command));
-        if(!handle.ok())return command_failure(name,handle.status());
-        auto out=command_success(name);out["handle"]=run_handle_json(handle.value());
-        out["debug_session_id"]=command.value("debug_session_id",std::string{"debug."+handle.value().run_id});
+        const auto session_id = command.value("session_id", std::string{});
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
+        auto handle = engine.start_debug_run(session_id, parse_debug_config(command),
+                                             run_options_from_command(workspace_root, command));
+        if (!handle.ok()) return command_failure(name, handle.status());
+        auto out = command_success(name);
+        out["handle"] = run_handle_json(handle.value());
+        out["debug_session_id"] =
+            command.value("debug_session_id", std::string{"debug." + handle.value().run_id});
         return out;
     }
 
-    if (name == "debug_status" || name == "set_debug_breakpoints" ||
-        name == "set_debug_watches" || name == "debug_continue" ||
-        name == "debug_step_into" || name == "debug_step_over" ||
-        name == "debug_step_event" || name == "debug_call_stack" ||
-        name == "debug_watch_values" || name == "close_debug_session") {
-        const auto id=command.value("debug_session_id",std::string{});
-        if(id.empty())return command_failure(name,command_field_missing(name,"debug_session_id"));
-        auto out=command_success(name);
-        if(name=="debug_status"){
-            auto value=engine.debug_status(id);if(!value.ok())return command_failure(name,value.status());
-            out["debug"]=debug_status_json(value.value());
-        }else if(name=="set_debug_breakpoints"){
+    if (name == "debug_status" || name == "set_debug_breakpoints" || name == "set_debug_watches" ||
+        name == "debug_continue" || name == "debug_step_into" || name == "debug_step_over" ||
+        name == "debug_step_event" || name == "debug_call_stack" || name == "debug_watch_values" ||
+        name == "close_debug_session") {
+        const auto id = command.value("debug_session_id", std::string{});
+        if (id.empty())
+            return command_failure(name, command_field_missing(name, "debug_session_id"));
+        auto out = command_success(name);
+        if (name == "debug_status") {
+            auto value = engine.debug_status(id);
+            if (!value.ok()) return command_failure(name, value.status());
+            out["debug"] = debug_status_json(value.value());
+        } else if (name == "set_debug_breakpoints") {
             std::vector<openocean::debug::DebugBreakpoint> values;
-            for(const auto& value:command.value("breakpoints",Json::array()))values.push_back(parse_debug_breakpoint(value));
-            auto status=engine.set_debug_breakpoints(id,std::move(values));if(!status.ok())return command_failure(name,status);
-        }else if(name=="set_debug_watches"){
+            for (const auto& value : command.value("breakpoints", Json::array()))
+                values.push_back(parse_debug_breakpoint(value));
+            auto status = engine.set_debug_breakpoints(id, std::move(values));
+            if (!status.ok()) return command_failure(name, status);
+        } else if (name == "set_debug_watches") {
             std::vector<openocean::debug::DebugWatch> values;
-            for(const auto& value:command.value("watches",Json::array()))values.push_back(parse_debug_watch(value));
-            auto status=engine.set_debug_watches(id,std::move(values));if(!status.ok())return command_failure(name,status);
-        }else if(name=="debug_call_stack"){
-            auto stack=engine.debug_call_stack(id);if(!stack.ok())return command_failure(name,stack.status());
-            out["frames"]=Json::array();for(const auto& frame:stack.value())out["frames"].push_back(
-                Json{{"frame_id",frame.frame_id},{"asset_id",frame.asset_id},{"asset_digest",frame.asset_digest},
-                     {"call_site_path",frame.call_site_path},{"current_node_id",frame.current_node_id}});
-        }else if(name=="debug_watch_values"){
-            auto values=engine.debug_watch_values(id);if(!values.ok())return command_failure(name,values.status());
-            out["values"]=Json::array();for(const auto& value:values.value())out["values"].push_back(
-                Json{{"watch_id",value.watch_id},{"schema_id",value.schema_id},{"type_id",value.type_id},
-                     {"preview",value.preview},{"digest",value.digest},{"bytes",value.bytes},
-                     {"truncated",value.truncated},{"pending",value.pending},{"attributes",value.attributes}});
-        }else{
-            openocean::Status status=openocean::Status::Ok();
-            if(name=="debug_continue")status=engine.debug_continue(id);
-            else if(name=="debug_step_into")status=engine.debug_step_into(id);
-            else if(name=="debug_step_over")status=engine.debug_step_over(id);
-            else if(name=="debug_step_event")status=engine.debug_step_event(id);
-            else status=engine.close_debug_session(id);
-            if(!status.ok())return command_failure(name,status);
+            for (const auto& value : command.value("watches", Json::array()))
+                values.push_back(parse_debug_watch(value));
+            auto status = engine.set_debug_watches(id, std::move(values));
+            if (!status.ok()) return command_failure(name, status);
+        } else if (name == "debug_call_stack") {
+            auto stack = engine.debug_call_stack(id);
+            if (!stack.ok()) return command_failure(name, stack.status());
+            out["frames"] = Json::array();
+            for (const auto& frame : stack.value())
+                out["frames"].push_back(Json{{"frame_id", frame.frame_id},
+                                             {"asset_id", frame.asset_id},
+                                             {"asset_digest", frame.asset_digest},
+                                             {"call_site_path", frame.call_site_path},
+                                             {"current_node_id", frame.current_node_id}});
+        } else if (name == "debug_watch_values") {
+            auto values = engine.debug_watch_values(id);
+            if (!values.ok()) return command_failure(name, values.status());
+            out["values"] = Json::array();
+            for (const auto& value : values.value())
+                out["values"].push_back(Json{{"watch_id", value.watch_id},
+                                             {"schema_id", value.schema_id},
+                                             {"type_id", value.type_id},
+                                             {"preview", value.preview},
+                                             {"digest", value.digest},
+                                             {"bytes", value.bytes},
+                                             {"truncated", value.truncated},
+                                             {"pending", value.pending},
+                                             {"attributes", value.attributes}});
+        } else {
+            openocean::Status status = openocean::Status::Ok();
+            if (name == "debug_continue")
+                status = engine.debug_continue(id);
+            else if (name == "debug_step_into")
+                status = engine.debug_step_into(id);
+            else if (name == "debug_step_over")
+                status = engine.debug_step_over(id);
+            else if (name == "debug_step_event")
+                status = engine.debug_step_event(id);
+            else
+                status = engine.close_debug_session(id);
+            if (!status.ok()) return command_failure(name, status);
         }
-        out["debug_session_id"]=id;return out;
+        out["debug_session_id"] = id;
+        return out;
     }
 
     if (name == "validate_blueprint_asset" || name == "run_blueprint_asset" ||
         name == "inspect_function_signature" || name == "list_interface_bindings") {
         const auto project_id = command.value("project_id", std::string{});
-        auto asset_id = openocean::project::AssetId::parse(
-            command.value("asset_id", std::string{}));
-        if (project_id.empty()) return command_failure(name, command_field_missing(name, "project_id"));
+        auto asset_id =
+            openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
+        if (project_id.empty())
+            return command_failure(name, command_field_missing(name, "project_id"));
         if (!asset_id.ok()) return command_failure(name, asset_id.status());
         auto out = command_success(name);
         if (name == "validate_blueprint_asset") {
@@ -2233,24 +2277,26 @@ parse_blueprint_transaction(const Json& command) {
         query.event_name = command.value("event_name", std::string{});
         if (command.contains("channels")) {
             if (!command.at("channels").is_array()) {
-                return command_failure(name, host_status(
-                    openocean::ErrorCode::kTypeMismatch,
-                    "trace channels must be an array",
-                    "channels",
-                    "Use runtime, node, cache, process, artifact, scheduler, control, diagnostic, or debug."));
+                return command_failure(name,
+                                       host_status(openocean::ErrorCode::kTypeMismatch,
+                                                   "trace channels must be an array", "channels",
+                                                   "Use runtime, node, cache, process, artifact, "
+                                                   "scheduler, control, diagnostic, or debug."));
             }
             for (const auto& item : command.at("channels")) {
                 if (!item.is_string()) {
-                    return command_failure(name, host_status(
-                        openocean::ErrorCode::kTypeMismatch,
-                        "trace channel must be a string", "channels", "Use stable channel names."));
+                    return command_failure(name,
+                                           host_status(openocean::ErrorCode::kTypeMismatch,
+                                                       "trace channel must be a string", "channels",
+                                                       "Use stable channel names."));
                 }
                 const auto parsed = trace_channel(item.get<std::string>());
                 if (!parsed.has_value()) {
-                    return command_failure(name, host_status(
-                        openocean::ErrorCode::kInvalidArgument,
-                        "unknown trace channel: " + item.get<std::string>(),
-                        "channels", "Use a channel declared by the Trace contract."));
+                    return command_failure(
+                        name,
+                        host_status(openocean::ErrorCode::kInvalidArgument,
+                                    "unknown trace channel: " + item.get<std::string>(), "channels",
+                                    "Use a channel declared by the Trace contract."));
                 }
                 query.channels.push_back(*parsed);
             }
@@ -2289,33 +2335,31 @@ parse_blueprint_transaction(const Json& command) {
 
     if (name == "close_session") {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty()) return command_failure(name, command_field_missing(name, "session_id"));
+        if (session_id.empty())
+            return command_failure(name, command_field_missing(name, "session_id"));
         auto status = engine.close_session(session_id);
         if (!status.ok()) return command_failure(name, status);
         return command_success(name);
     }
 
-    return command_failure(name, host_status(openocean::ErrorCode::kInvalidArgument,
-                                             "unknown scenario command: " + name,
-                                             "commands[].command",
-                                             "Use a supported headless host command."));
+    return command_failure(
+        name,
+        host_status(openocean::ErrorCode::kInvalidArgument, "unknown scenario command: " + name,
+                    "commands[].command", "Use a supported headless host command."));
 }
 
 int run_scenario(const ScenarioOptions& options) {
     auto text = read_text_limited(options.scenario_path, "scenario");
     if (text.is_error()) {
-        std::cout << Json{{"ok", false}, {"status", status_json(text.status())}}.dump()
-                  << "\n";
+        std::cout << Json{{"ok", false}, {"status", status_json(text.status())}}.dump() << "\n";
         return 2;
     }
 
     auto scenario = Json::parse(text.value(), nullptr, false);
-    if (!scenario.is_object() ||
-        !scenario.contains("commands") ||
+    if (!scenario.is_object() || !scenario.contains("commands") ||
         !scenario.at("commands").is_array()) {
         auto status = host_status(openocean::ErrorCode::kJsonSyntax,
-                                  "scenario JSON must contain commands array",
-                                  "commands",
+                                  "scenario JSON must contain commands array", "commands",
                                   "Use {\"commands\":[...]}.");
         std::cout << Json{{"ok", false}, {"status", status_json(status)}}.dump() << "\n";
         return 2;
@@ -2323,8 +2367,7 @@ int run_scenario(const ScenarioOptions& options) {
 
     auto output_parent = ensure_output_parent(options.output_path);
     if (!output_parent.ok()) {
-        std::cout << Json{{"ok", false}, {"status", status_json(output_parent)}}.dump()
-                  << "\n";
+        std::cout << Json{{"ok", false}, {"status", status_json(output_parent)}}.dump() << "\n";
         return 2;
     }
 
@@ -2334,9 +2377,10 @@ int run_scenario(const ScenarioOptions& options) {
     result["ok"] = true;
     result["host"] = "openocean_app_host";
     result["workspace_root"] = options.workspace_root.string();
-    result["plugin_store_root"] = (options.plugin_store_root.empty()
-        ? options.workspace_root / "plugin_store"
-        : options.plugin_store_root).string();
+    result["plugin_store_root"] =
+        (options.plugin_store_root.empty() ? options.workspace_root / "plugin_store"
+                                           : options.plugin_store_root)
+            .string();
     result["commands"] = Json::array();
 
     std::size_t index = 0;
@@ -2356,8 +2400,7 @@ int run_scenario(const ScenarioOptions& options) {
 
     auto write_status = write_text(options.output_path, result.dump(2));
     if (!write_status.ok()) {
-        std::cout << Json{{"ok", false}, {"status", status_json(write_status)}}.dump()
-                  << "\n";
+        std::cout << Json{{"ok", false}, {"status", status_json(write_status)}}.dump() << "\n";
         return 2;
     }
     std::cout << Json{
@@ -2377,11 +2420,9 @@ int run_interactive(const InteractiveOptions& options) {
         Json response;
         if (line.size() > kMaxScenarioBytes) {
             response = interactive_failure(
-                "",
-                "",
+                "", "",
                 host_status(openocean::ErrorCode::kResourceExhausted,
-                            "interactive request line is too large",
-                            "stdin",
+                            "interactive request line is too large", "stdin",
                             "Keep each NDJSON command within the supported size limit."));
             std::cout << response.dump() << "\n" << std::flush;
             continue;
@@ -2389,22 +2430,22 @@ int run_interactive(const InteractiveOptions& options) {
 
         auto request = Json::parse(line, nullptr, false);
         if (!request.is_object()) {
-            response = interactive_failure(
-                "",
-                "",
-                host_status(openocean::ErrorCode::kJsonSyntax,
-                            "interactive request must be a JSON object",
-                            "stdin",
-                            "Send one JSON object per line."));
+            response = interactive_failure("", "",
+                                           host_status(openocean::ErrorCode::kJsonSyntax,
+                                                       "interactive request must be a JSON object",
+                                                       "stdin", "Send one JSON object per line."));
             std::cout << response.dump() << "\n" << std::flush;
             continue;
         }
 
         if ((request.contains("id") && !request["id"].is_string()) ||
             (request.contains("command") && !request["command"].is_string())) {
-            response = interactive_failure("", "", host_status(openocean::ErrorCode::kTypeMismatch,
-                "interactive id and command must be strings", "request",
-                "Send a string request id and command; the current host remains available."));
+            response = interactive_failure(
+                "", "",
+                host_status(
+                    openocean::ErrorCode::kTypeMismatch,
+                    "interactive id and command must be strings", "request",
+                    "Send a string request id and command; the current host remains available."));
             std::cout << response.dump() << "\n" << std::flush;
             continue;
         }
@@ -2412,33 +2453,28 @@ int run_interactive(const InteractiveOptions& options) {
         const auto command = request.value("command", std::string{});
         if (id.empty()) {
             response = interactive_failure(
-                "",
-                command,
-                host_status(openocean::ErrorCode::kFieldMissing,
-                            "interactive request requires id",
-                            "id",
-                            "Provide a non-empty string request id."));
+                "", command,
+                host_status(openocean::ErrorCode::kFieldMissing, "interactive request requires id",
+                            "id", "Provide a non-empty string request id."));
             std::cout << response.dump() << "\n" << std::flush;
             continue;
         }
         if (command.empty()) {
-            response = interactive_failure(
-                id,
-                "",
-                host_status(openocean::ErrorCode::kFieldMissing,
-                            "interactive request requires command",
-                            "command",
-                            "Provide a supported host command."));
+            response =
+                interactive_failure(id, "",
+                                    host_status(openocean::ErrorCode::kFieldMissing,
+                                                "interactive request requires command", "command",
+                                                "Provide a supported host command."));
             std::cout << response.dump() << "\n" << std::flush;
             continue;
         }
 
         if (command == "ping") {
-            response = interactive_success(id,
-                                           command,
-                                           Json{{"host", "openocean_app_host"},
-                                                {"mode", "interactive"},
-                                                {"version", openocean::library_version().to_string()}});
+            response =
+                interactive_success(id, command,
+                                    Json{{"host", "openocean_app_host"},
+                                         {"mode", "interactive"},
+                                         {"version", openocean::library_version().to_string()}});
             std::cout << response.dump() << "\n" << std::flush;
             continue;
         }
@@ -2452,23 +2488,25 @@ int run_interactive(const InteractiveOptions& options) {
         try {
             command_result = execute_command(engine, options.workspace_root, request);
         } catch (const Json::exception& error) {
-            response = interactive_failure(id, command, host_status(openocean::ErrorCode::kTypeMismatch,
-                error.what(), "request", "Correct the field types and retry this request."));
+            response = interactive_failure(
+                id, command,
+                host_status(openocean::ErrorCode::kTypeMismatch, error.what(), "request",
+                            "Correct the field types and retry this request."));
             std::cout << response.dump() << "\n" << std::flush;
             continue;
         } catch (const std::exception& error) {
-            response = interactive_failure(id, command, host_status(openocean::ErrorCode::kInternal,
-                error.what(), "command", "Inspect this command failure; it was not reported as success."));
+            response = interactive_failure(
+                id, command,
+                host_status(openocean::ErrorCode::kInternal, error.what(), "command",
+                            "Inspect this command failure; it was not reported as success."));
             std::cout << response.dump() << "\n" << std::flush;
             continue;
         }
         if (!command_result.has_value()) {
             response = interactive_failure(
-                id,
-                command,
+                id, command,
                 host_status(openocean::ErrorCode::kInternal,
-                            "interactive command produced no response",
-                            "command",
+                            "interactive command produced no response", "command",
                             "Report this host bug with the command payload."));
         } else {
             response = interactive_response(id, command, std::move(*command_result));

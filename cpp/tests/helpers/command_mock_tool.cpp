@@ -1,10 +1,11 @@
-#include "descendant_process.hpp"
 #include <chrono>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <string>
 #include <thread>
+
+#include "descendant_process.hpp"
 
 namespace {
 
@@ -14,8 +15,7 @@ int success(const char* input_path, const char* output_path) {
         std::cerr << "missing input";
         return 31;
     }
-    std::string payload((std::istreambuf_iterator<char>(input)),
-                        std::istreambuf_iterator<char>());
+    std::string payload((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
     if (!output) {
         std::cerr << "cannot open output";

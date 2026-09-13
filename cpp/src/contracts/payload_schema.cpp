@@ -1,23 +1,31 @@
 #include "openocean/contracts/payload_schema.hpp"
 
 #include <nlohmann/json.hpp>
-#include <stdexcept>
-
 #include <set>
+#include <stdexcept>
 
 namespace openocean::contracts {
 
 std::string_view to_string(PayloadValueType type) noexcept {
     switch (type) {
-        case PayloadValueType::kString: return "string";
-        case PayloadValueType::kFloat64: return "float64";
-        case PayloadValueType::kInt64: return "int64";
-        case PayloadValueType::kBool: return "bool";
-        case PayloadValueType::kJson: return "json";
-        case PayloadValueType::kArrayFloat64: return "array<float64>";
-        case PayloadValueType::kTensorFloat64: return "tensor<float64>";
-        case PayloadValueType::kArtifactRef: return "artifact_ref";
-        case PayloadValueType::kUnknown: return "unknown";
+        case PayloadValueType::kString:
+            return "string";
+        case PayloadValueType::kFloat64:
+            return "float64";
+        case PayloadValueType::kInt64:
+            return "int64";
+        case PayloadValueType::kBool:
+            return "bool";
+        case PayloadValueType::kJson:
+            return "json";
+        case PayloadValueType::kArrayFloat64:
+            return "array<float64>";
+        case PayloadValueType::kTensorFloat64:
+            return "tensor<float64>";
+        case PayloadValueType::kArtifactRef:
+            return "artifact_ref";
+        case PayloadValueType::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
@@ -35,17 +43,10 @@ PayloadValueType payload_value_type_from_string(std::string_view text) noexcept 
 }
 
 bool FieldSchema::operator==(const FieldSchema& rhs) const noexcept {
-    return id == rhs.id
-        && type == rhs.type
-        && required == rhs.required
-        && default_value == rhs.default_value
-        && unit == rhs.unit
-        && min == rhs.min
-        && max == rhs.max
-        && enum_values == rhs.enum_values
-        && shape == rhs.shape
-        && semantic_tags == rhs.semantic_tags
-        && description == rhs.description;
+    return id == rhs.id && type == rhs.type && required == rhs.required &&
+           default_value == rhs.default_value && unit == rhs.unit && min == rhs.min &&
+           max == rhs.max && enum_values == rhs.enum_values && shape == rhs.shape &&
+           semantic_tags == rhs.semantic_tags && description == rhs.description;
 }
 
 const FieldSchema* PayloadSchema::field(std::string_view id) const noexcept {
@@ -58,14 +59,11 @@ const FieldSchema* PayloadSchema::field(std::string_view id) const noexcept {
 ContractValidationResult PayloadSchema::validate() const {
     ContractValidationResult result;
     if (schema_id.empty()) {
-        result.add_error("OO-CONTRACT-SCHEMA-001",
-                         "payload schema requires schema_id",
-                         "schema_id",
+        result.add_error("OO-CONTRACT-SCHEMA-001", "payload schema requires schema_id", "schema_id",
                          "Assign a stable, versioned schema id before cross-node use.");
     }
     if (schema_version.empty()) {
-        result.add_error("OO-CONTRACT-SCHEMA-002",
-                         "payload schema requires schema_version",
+        result.add_error("OO-CONTRACT-SCHEMA-002", "payload schema requires schema_version",
                          "schema_version",
                          "Version schema changes so cache and snapshot facts remain auditable.");
     }
@@ -73,27 +71,20 @@ ContractValidationResult PayloadSchema::validate() const {
     std::set<std::string> seen;
     for (const auto& field_schema : fields) {
         if (field_schema.id.empty()) {
-            result.add_error("OO-CONTRACT-SCHEMA-003",
-                             "payload field requires id",
-                             "fields[].id",
+            result.add_error("OO-CONTRACT-SCHEMA-003", "payload field requires id", "fields[].id",
                              "Give every field a stable id.");
         } else if (!seen.insert(field_schema.id).second) {
-            result.add_error("OO-CONTRACT-SCHEMA-004",
-                             "payload schema contains duplicate field id",
-                             "fields." + field_schema.id,
-                             "Rename duplicate payload fields.");
+            result.add_error("OO-CONTRACT-SCHEMA-004", "payload schema contains duplicate field id",
+                             "fields." + field_schema.id, "Rename duplicate payload fields.");
         }
         if (field_schema.type == PayloadValueType::kUnknown) {
-            result.add_error("OO-CONTRACT-SCHEMA-005",
-                             "payload field has unknown type",
+            result.add_error("OO-CONTRACT-SCHEMA-005", "payload field has unknown type",
                              "fields." + field_schema.id + ".type",
                              "Use a supported payload field type.");
         }
         if (field_schema.min && field_schema.max && *field_schema.min > *field_schema.max) {
-            result.add_error("OO-CONTRACT-SCHEMA-006",
-                             "payload field min is greater than max",
-                             "fields." + field_schema.id,
-                             "Fix the field range.");
+            result.add_error("OO-CONTRACT-SCHEMA-006", "payload field min is greater than max",
+                             "fields." + field_schema.id, "Fix the field range.");
         }
     }
     return result;
@@ -173,10 +164,8 @@ Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexc
 }
 
 bool PayloadSchema::operator==(const PayloadSchema& rhs) const noexcept {
-    return schema_id == rhs.schema_id
-        && schema_version == rhs.schema_version
-        && description == rhs.description
-        && fields == rhs.fields;
+    return schema_id == rhs.schema_id && schema_version == rhs.schema_version &&
+           description == rhs.description && fields == rhs.fields;
 }
 
 }  // namespace openocean::contracts

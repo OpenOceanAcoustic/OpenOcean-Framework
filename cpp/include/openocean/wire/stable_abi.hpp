@@ -1,15 +1,15 @@
 #pragma once
 
-#include "openocean/artifact/artifact_transport.hpp"
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/contracts/payload_schema.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/artifact/artifact_transport.hpp"
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/contracts/payload_schema.hpp"
 
 namespace openocean::wire {
 
@@ -92,26 +92,19 @@ struct PayloadEnvelope {
 
 [[nodiscard]] std::string stable_abi_status_location();
 [[nodiscard]] Status validate_payload_envelope(const PayloadEnvelope& envelope);
-[[nodiscard]] std::string canonical_payload_schema_json(
-    const contracts::PayloadSchema& schema);
-[[nodiscard]] std::string interface_hash_for_schema(
-    const contracts::PayloadSchema& schema);
-[[nodiscard]] std::string payload_digest_for_bytes(
-    const std::vector<std::uint8_t>& payload);
+[[nodiscard]] std::string canonical_payload_schema_json(const contracts::PayloadSchema& schema);
+[[nodiscard]] std::string interface_hash_for_schema(const contracts::PayloadSchema& schema);
+[[nodiscard]] std::string payload_digest_for_bytes(const std::vector<std::uint8_t>& payload);
 
 [[nodiscard]] Result<std::vector<std::uint8_t>> encode_json_payload(
-    const contracts::PayloadSchema& schema,
-    std::string_view json_text,
+    const contracts::PayloadSchema& schema, std::string_view json_text,
     const BinaryCodecLimits& limits = {});
-[[nodiscard]] Result<std::string> decode_json_payload(
-    const contracts::PayloadSchema& schema,
-    const std::vector<std::uint8_t>& payload,
-    const BinaryCodecLimits& limits = {});
+[[nodiscard]] Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
+                                                      const std::vector<std::uint8_t>& payload,
+                                                      const BinaryCodecLimits& limits = {});
 
 [[nodiscard]] Result<PayloadEnvelope> make_inline_payload_envelope(
-    const contracts::PayloadSchema& schema,
-    std::string message_name,
-    std::string_view json_text,
+    const contracts::PayloadSchema& schema, std::string message_name, std::string_view json_text,
     const BinaryCodecLimits& limits = {});
 
 [[nodiscard]] std::string payload_envelope_to_json(const PayloadEnvelope& envelope);

@@ -1,11 +1,10 @@
-#include "openocean/schema/registry.hpp"
-#include "openocean/schema/validator.hpp"
-
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
-
 #include <string>
 #include <utility>
+
+#include "openocean/schema/registry.hpp"
+#include "openocean/schema/validator.hpp"
 
 using namespace openocean::schema;
 
@@ -53,8 +52,7 @@ TEST_CASE("Schema: nlohmann ADL conversion preserves fields", "[unit][schema]") 
 TEST_CASE("SchemaValidator: accepts matching JSON object", "[unit][schema]") {
     SchemaValidator validator;
     auto result = validator.validate_json(
-        source_schema(),
-        R"({"source_id":"src-1","active":true,"source_level_db":172.5})");
+        source_schema(), R"({"source_id":"src-1","active":true,"source_level_db":172.5})");
 
     REQUIRE(result.ok());
     REQUIRE(result.diagnostics.empty());
@@ -62,7 +60,8 @@ TEST_CASE("SchemaValidator: accepts matching JSON object", "[unit][schema]") {
 
 TEST_CASE("SchemaValidator: reports missing required field with field path", "[unit][schema]") {
     SchemaValidator validator;
-    auto result = validator.validate_json(source_schema(), R"({"active":true,"source_level_db":172.5})");
+    auto result =
+        validator.validate_json(source_schema(), R"({"active":true,"source_level_db":172.5})");
 
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.diagnostics.size() == 1);
@@ -73,8 +72,7 @@ TEST_CASE("SchemaValidator: reports missing required field with field path", "[u
 TEST_CASE("SchemaValidator: reports type mismatch with suggestion", "[unit][schema]") {
     SchemaValidator validator;
     auto result = validator.validate_json(
-        source_schema(),
-        R"({"source_id":"src-1","active":"yes","source_level_db":172.5})");
+        source_schema(), R"({"source_id":"src-1","active":"yes","source_level_db":172.5})");
 
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.diagnostics.size() == 1);

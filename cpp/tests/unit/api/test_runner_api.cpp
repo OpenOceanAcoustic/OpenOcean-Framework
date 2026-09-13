@@ -1,24 +1,23 @@
-#include "openocean/api/runner.hpp"
-#include "openocean/contracts/field_binding.hpp"
-#include "openocean/contracts/payload_schema.hpp"
-#include "openocean/concurrency/thread_pool.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/resource/resource_manager.hpp"
-#include "openocean/trace/trace_recorder.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
 #include <thread>
 #include <vector>
+
+#include "openocean/api/runner.hpp"
+#include "openocean/concurrency/thread_pool.hpp"
+#include "openocean/contracts/field_binding.hpp"
+#include "openocean/contracts/payload_schema.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/resource/resource_manager.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 
 using namespace openocean;
 using namespace openocean::api;
@@ -41,9 +40,7 @@ struct TempRoot {
     std::filesystem::path path;
 };
 
-blueprint::Pin graph_pin(std::string id,
-                         blueprint::PinDirection direction,
-                         std::string schema_id,
+blueprint::Pin graph_pin(std::string id, blueprint::PinDirection direction, std::string schema_id,
                          std::string type_id) {
     blueprint::Pin pin;
     pin.id = std::move(id);
@@ -65,11 +62,8 @@ blueprint::Node graph_node(std::string id, std::string manifest_node_id) {
     return node;
 }
 
-blueprint::Edge graph_edge(std::string id,
-                           std::string from_node_id,
-                           std::string from_pin_id,
-                           std::string to_node_id,
-                           std::string to_pin_id) {
+blueprint::Edge graph_edge(std::string id, std::string from_node_id, std::string from_pin_id,
+                           std::string to_node_id, std::string to_pin_id) {
     blueprint::Edge edge;
     edge.id = std::move(id);
     edge.from_node_id = std::move(from_node_id);
@@ -80,8 +74,7 @@ blueprint::Edge graph_edge(std::string id,
     return edge;
 }
 
-contracts::FieldSchema field(std::string id,
-                             contracts::PayloadValueType type,
+contracts::FieldSchema field(std::string id, contracts::PayloadValueType type,
                              bool required = true) {
     contracts::FieldSchema schema;
     schema.id = std::move(id);
@@ -100,16 +93,18 @@ contracts::PayloadSchema payload_schema(std::string schema_id,
 }
 
 contracts::PayloadSchema arithmetic_request_schema() {
-    return payload_schema("example.arithmetic.sum_request.v1", {
-        field("lhs", contracts::PayloadValueType::kInt64),
-        field("rhs", contracts::PayloadValueType::kInt64),
-    });
+    return payload_schema("example.arithmetic.sum_request.v1",
+                          {
+                              field("lhs", contracts::PayloadValueType::kInt64),
+                              field("rhs", contracts::PayloadValueType::kInt64),
+                          });
 }
 
 contracts::PayloadSchema arithmetic_result_schema() {
-    return payload_schema("example.arithmetic.sum_result.v1", {
-        field("sum", contracts::PayloadValueType::kInt64),
-    });
+    return payload_schema("example.arithmetic.sum_result.v1",
+                          {
+                              field("sum", contracts::PayloadValueType::kInt64),
+                          });
 }
 
 compiler::CompileOptions runner_compile_options(
@@ -130,18 +125,15 @@ blueprint::Graph arithmetic_graph() {
     graph.metadata.version = 1;
 
     auto literal = graph_node("literal_pair", "ExampleLiteralPair");
-    literal.outputs.push_back(graph_pin("out",
-                                        blueprint::PinDirection::kOutput,
+    literal.outputs.push_back(graph_pin("out", blueprint::PinDirection::kOutput,
                                         "example.arithmetic.sum_request.v1",
                                         "example.arithmetic.SumRequest"));
 
     auto adder = graph_node("adder", "ExampleAdder");
-    adder.inputs.push_back(graph_pin("in",
-                                     blueprint::PinDirection::kInput,
+    adder.inputs.push_back(graph_pin("in", blueprint::PinDirection::kInput,
                                      "example.arithmetic.sum_request.v1",
                                      "example.arithmetic.SumRequest"));
-    adder.outputs.push_back(graph_pin("out",
-                                      blueprint::PinDirection::kOutput,
+    adder.outputs.push_back(graph_pin("out", blueprint::PinDirection::kOutput,
                                       "example.arithmetic.sum_result.v1",
                                       "example.arithmetic.SumResult"));
 
@@ -165,41 +157,30 @@ runtime::NodeExecutorRegistry arithmetic_registry(
     std::chrono::milliseconds execution_delay = std::chrono::milliseconds{0}) {
     runtime::NodeExecutorRegistry registry;
     const bool literal_registered = registry.register_executor(
-        "ExampleLiteralPair",
-        [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
-        ctx.put_data(node.node_id,
-                     "out",
-                     "example.arithmetic.sum_request.v1",
-                     "example.arithmetic.SumRequest",
-                     json_payload({{"lhs", 1}, {"rhs", 1}}));
-    });
+        "ExampleLiteralPair", [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+            ctx.put_data(node.node_id, "out", "example.arithmetic.sum_request.v1",
+                         "example.arithmetic.SumRequest", json_payload({{"lhs", 1}, {"rhs", 1}}));
+        });
     REQUIRE(literal_registered);
 
     const bool adder_registered = registry.register_executor(
         "ExampleAdder",
-        [observed_sum, execution_delay](const compiler::PlanNode& node,
-                                        runtime::RunContext& ctx) {
-        if (!ctx.has_data(node.node_id,
-                          "in",
-                          "example.arithmetic.sum_request.v1",
-                          "example.arithmetic.SumRequest")) {
-            throw std::runtime_error("missing arithmetic input");
-        }
-        const auto payload = ctx.get_data(node.node_id,
-                                          "in",
-                                          "example.arithmetic.sum_request.v1",
-                                          "example.arithmetic.SumRequest");
-        const auto request = nlohmann::json::parse(payload_text(payload));
-        const auto sum = request.at("lhs").get<std::int64_t>() +
-                         request.at("rhs").get<std::int64_t>();
-        if (execution_delay.count() > 0) std::this_thread::sleep_for(execution_delay);
-        if (observed_sum != nullptr) *observed_sum = sum;
-        ctx.put_data(node.node_id,
-                     "out",
-                     "example.arithmetic.sum_result.v1",
-                     "example.arithmetic.SumResult",
-                     json_payload({{"sum", sum}}));
-    });
+        [observed_sum, execution_delay](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+            if (!ctx.has_data(node.node_id, "in", "example.arithmetic.sum_request.v1",
+                              "example.arithmetic.SumRequest")) {
+                throw std::runtime_error("missing arithmetic input");
+            }
+            const auto payload =
+                ctx.get_data(node.node_id, "in", "example.arithmetic.sum_request.v1",
+                             "example.arithmetic.SumRequest");
+            const auto request = nlohmann::json::parse(payload_text(payload));
+            const auto sum =
+                request.at("lhs").get<std::int64_t>() + request.at("rhs").get<std::int64_t>();
+            if (execution_delay.count() > 0) std::this_thread::sleep_for(execution_delay);
+            if (observed_sum != nullptr) *observed_sum = sum;
+            ctx.put_data(node.node_id, "out", "example.arithmetic.sum_result.v1",
+                         "example.arithmetic.SumResult", json_payload({{"sum", sum}}));
+        });
     REQUIRE(adder_registered);
     return registry;
 }
@@ -221,16 +202,13 @@ RunnerRequest arithmetic_request(const runtime::NodeExecutorRegistry* registry,
     return request;
 }
 
-bool has_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
-              std::string_view code) {
-    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
-        return diagnostic.code == code;
-    });
+bool has_code(const std::vector<diagnostics::Diagnostic>& diagnostics, std::string_view code) {
+    return std::any_of(diagnostics.begin(), diagnostics.end(),
+                       [&](const auto& diagnostic) { return diagnostic.code == code; });
 }
 
-const provenance::NodeExecutionRecord* find_snapshot_node(
-    const provenance::RunSnapshot& snapshot,
-    std::string_view node_id) {
+const provenance::NodeExecutionRecord* find_snapshot_node(const provenance::RunSnapshot& snapshot,
+                                                          std::string_view node_id) {
     for (const auto& node : snapshot.nodes) {
         if (node.node_id == node_id) return &node;
     }
@@ -239,8 +217,7 @@ const provenance::NodeExecutionRecord* find_snapshot_node(
 
 void write_paused_snapshot(const std::filesystem::path& path,
                            std::string graph_id = "runner_arithmetic_graph",
-                           std::string plan_id = {},
-                           std::string node_id = "literal_pair",
+                           std::string plan_id = {}, std::string node_id = "literal_pair",
                            bool completed = true,
                            std::map<std::string, std::string> attributes = {}) {
     provenance::RunSnapshot snapshot;
@@ -270,12 +247,12 @@ contracts::MappingOperation mapping_op(contracts::MappingOperationKind kind,
     return op;
 }
 
-contracts::FieldBinding upstream_binding(std::string target_field,
-                                         std::string source_field_path,
+contracts::FieldBinding upstream_binding(std::string target_field, std::string source_field_path,
                                          std::vector<contracts::MappingOperation> operations = {}) {
     contracts::FieldBinding binding;
     binding.target_field = std::move(target_field);
-    binding.source = contracts::BindingSource::upstream_field("producer", std::move(source_field_path));
+    binding.source =
+        contracts::BindingSource::upstream_field("producer", std::move(source_field_path));
     binding.mapping.operations = std::move(operations);
     return binding;
 }
@@ -288,17 +265,19 @@ contracts::FieldBinding fixed_binding(std::string target_field, std::string valu
 }
 
 contracts::PayloadSchema mapping_source_schema() {
-    return payload_schema("vendor.source.v1", {
-        field("receiver", contracts::PayloadValueType::kJson),
-    });
+    return payload_schema("vendor.source.v1",
+                          {
+                              field("receiver", contracts::PayloadValueType::kJson),
+                          });
 }
 
 contracts::PayloadSchema mapping_consumer_schema() {
-    return payload_schema("vendor.consumer.v1", {
-        field("selected_channel", contracts::PayloadValueType::kFloat64),
-        field("fallback_threshold", contracts::PayloadValueType::kFloat64),
-        field("fixed_label", contracts::PayloadValueType::kString),
-    });
+    return payload_schema("vendor.consumer.v1",
+                          {
+                              field("selected_channel", contracts::PayloadValueType::kFloat64),
+                              field("fallback_threshold", contracts::PayloadValueType::kFloat64),
+                              field("fixed_label", contracts::PayloadValueType::kString),
+                          });
 }
 
 blueprint::Graph mapping_graph() {
@@ -308,28 +287,22 @@ blueprint::Graph mapping_graph() {
     graph.metadata.version = 1;
 
     auto producer = graph_node("producer", "PayloadProducer");
-    producer.outputs.push_back(graph_pin("out",
-                                         blueprint::PinDirection::kOutput,
-                                         "vendor.source.v1",
-                                         "m13.source"));
+    producer.outputs.push_back(
+        graph_pin("out", blueprint::PinDirection::kOutput, "vendor.source.v1", "m13.source"));
 
     auto consumer = graph_node("consumer", "PayloadConsumer");
-    consumer.inputs.push_back(graph_pin("in",
-                                        blueprint::PinDirection::kInput,
-                                        "vendor.consumer.v1",
-                                        "m13.consumer"));
+    consumer.inputs.push_back(
+        graph_pin("in", blueprint::PinDirection::kInput, "vendor.consumer.v1", "m13.consumer"));
 
     auto edge = graph_edge("e_payload", "producer", "out", "consumer", "in");
     edge.field_bindings = {
-        upstream_binding("selected_channel",
-                         "receiver.channels",
+        upstream_binding("selected_channel", "receiver.channels",
                          {
                              mapping_op(contracts::MappingOperationKind::kSelect, "1"),
                              mapping_op(contracts::MappingOperationKind::kScale, "2.0"),
                              mapping_op(contracts::MappingOperationKind::kOffset, "1.0"),
                          }),
-        upstream_binding("fallback_threshold",
-                         "receiver.missing_threshold",
+        upstream_binding("fallback_threshold", "receiver.missing_threshold",
                          {mapping_op(contracts::MappingOperationKind::kDefaultValue, "12.5")}),
         fixed_binding("fixed_label", "\"static\""),
     };
@@ -343,41 +316,40 @@ blueprint::Graph mapping_graph() {
 runtime::NodeExecutorRegistry mapping_registry(double* selected_channel = nullptr) {
     runtime::NodeExecutorRegistry registry;
     const bool producer_registered = registry.register_executor(
-        "PayloadProducer",
-        [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
-        ctx.put_data(node.node_id,
-                     "out",
-                     "vendor.source.v1",
-                     "m13.source",
-                     json_payload({{"receiver", {{"channels", nlohmann::json::array({10.0, 20.0})}}}}));
-    });
+        "PayloadProducer", [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+            ctx.put_data(
+                node.node_id, "out", "vendor.source.v1", "m13.source",
+                json_payload({{"receiver", {{"channels", nlohmann::json::array({10.0, 20.0})}}}}));
+        });
     REQUIRE(producer_registered);
 
     const bool consumer_registered = registry.register_executor(
         "PayloadConsumer",
         [selected_channel](const compiler::PlanNode& node, runtime::RunContext& ctx) {
-        if (!ctx.has_data(node.node_id, "in", "vendor.consumer.v1", "m13.consumer")) {
-            throw std::runtime_error("missing mapped payload");
-        }
-        const auto payload = ctx.get_data(node.node_id, "in", "vendor.consumer.v1", "m13.consumer");
-        const auto input = nlohmann::json::parse(payload_text(payload));
-        if (selected_channel != nullptr) {
-            *selected_channel = input.at("selected_channel").get<double>();
-        }
-        if (input.at("fallback_threshold").get<double>() != 12.5) {
-            throw std::runtime_error("unexpected fallback_threshold");
-        }
-        if (input.at("fixed_label").get<std::string>() != "static") {
-            throw std::runtime_error("unexpected fixed_label");
-        }
-    });
+            if (!ctx.has_data(node.node_id, "in", "vendor.consumer.v1", "m13.consumer")) {
+                throw std::runtime_error("missing mapped payload");
+            }
+            const auto payload =
+                ctx.get_data(node.node_id, "in", "vendor.consumer.v1", "m13.consumer");
+            const auto input = nlohmann::json::parse(payload_text(payload));
+            if (selected_channel != nullptr) {
+                *selected_channel = input.at("selected_channel").get<double>();
+            }
+            if (input.at("fallback_threshold").get<double>() != 12.5) {
+                throw std::runtime_error("unexpected fallback_threshold");
+            }
+            if (input.at("fixed_label").get<std::string>() != "static") {
+                throw std::runtime_error("unexpected fixed_label");
+            }
+        });
     REQUIRE(consumer_registered);
     return registry;
 }
 
 }  // namespace
 
-TEST_CASE("Runner API: default run request is rejected defensively", "[unit][runner][m17][defensive]") {
+TEST_CASE("Runner API: default run request is rejected defensively",
+          "[unit][runner][m17][defensive]") {
     Runner runner;
     const RunnerRequest request;
 
@@ -423,11 +395,8 @@ TEST_CASE("Runner API: enum strings and type registry setter are stable",
 void run_trace_overhead_fixture(bool trace_enabled) {
     TempRoot temp;
     auto registry = arithmetic_registry(nullptr, std::chrono::milliseconds{200});
-    auto request = arithmetic_request(&registry,
-                                      temp.path / "cache",
-                                      temp.path / "snapshot.json");
-    request.run_id = trace_enabled ? "trace-overhead-enabled"
-                                   : "trace-overhead-disabled";
+    auto request = arithmetic_request(&registry, temp.path / "cache", temp.path / "snapshot.json");
+    request.run_id = trace_enabled ? "trace-overhead-enabled" : "trace-overhead-disabled";
     if (trace_enabled) {
         request.trace_config = trace::TraceSessionConfig{};
         request.trace_config->output_path = temp.path / "benchmark.ootrace";
@@ -438,8 +407,7 @@ void run_trace_overhead_fixture(bool trace_enabled) {
     REQUIRE(result.trace_summary.has_value() == trace_enabled);
 }
 
-TEST_CASE("Runner API: trace artifact and RunSnapshot facts stay linked",
-          "[unit][runner][trace]") {
+TEST_CASE("Runner API: trace artifact and RunSnapshot facts stay linked", "[unit][runner][trace]") {
     TempRoot temp;
     auto registry = arithmetic_registry();
     const auto snapshot_path = temp.path / "trace-snapshot.json";
@@ -460,17 +428,14 @@ TEST_CASE("Runner API: trace artifact and RunSnapshot facts stay linked",
 
     auto artifact = trace::read_trace_artifact(trace_path);
     REQUIRE(artifact.ok());
-    REQUIRE(std::any_of(artifact.value().events.begin(),
-                        artifact.value().events.end(),
+    REQUIRE(std::any_of(artifact.value().events.begin(), artifact.value().events.end(),
                         [](const auto& event) { return event.name == "run.started"; }));
-    REQUIRE(std::any_of(artifact.value().events.begin(),
-                        artifact.value().events.end(),
+    REQUIRE(std::any_of(artifact.value().events.begin(), artifact.value().events.end(),
                         [](const auto& event) {
                             return event.channel == trace::TraceChannel::kScheduler &&
                                    event.name == "scheduler.ready_batch";
                         }));
-    REQUIRE(std::any_of(artifact.value().events.begin(),
-                        artifact.value().events.end(),
+    REQUIRE(std::any_of(artifact.value().events.begin(), artifact.value().events.end(),
                         [](const auto& event) {
                             return event.name == "node.completed" && event.node_id == "adder";
                         }));
@@ -486,13 +451,11 @@ TEST_CASE("Runner API: trace artifact and RunSnapshot facts stay linked",
             std::to_string(result.trace_summary->event_count));
 }
 
-TEST_CASE("Runner trace overhead fixture disabled",
-          "[.benchmark][runner][trace]") {
+TEST_CASE("Runner trace overhead fixture disabled", "[.benchmark][runner][trace]") {
     run_trace_overhead_fixture(false);
 }
 
-TEST_CASE("Runner trace overhead fixture standard channels",
-          "[.benchmark][runner][trace]") {
+TEST_CASE("Runner trace overhead fixture standard channels", "[.benchmark][runner][trace]") {
     run_trace_overhead_fixture(true);
 }
 
@@ -521,25 +484,17 @@ TEST_CASE("Runner API: product infrastructure is injected into RunContext",
     resource::ResourceManager* observed_resources = nullptr;
 
     runtime::NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("ExampleLiteralPair", [&](const compiler::PlanNode& node,
+                                                                 runtime::RunContext& context) {
+        observed_pool = context.thread_pool();
+        observed_resources = &context.resource_manager();
+        context.put_data(node.node_id, "out", "example.arithmetic.sum_request.v1",
+                         "example.arithmetic.SumRequest", json_payload({{"lhs", 1}, {"rhs", 1}}));
+    }));
     REQUIRE(registry.register_executor(
-        "ExampleLiteralPair",
-        [&](const compiler::PlanNode& node, runtime::RunContext& context) {
-            observed_pool = context.thread_pool();
-            observed_resources = &context.resource_manager();
-            context.put_data(node.node_id,
-                             "out",
-                             "example.arithmetic.sum_request.v1",
-                             "example.arithmetic.SumRequest",
-                             json_payload({{"lhs", 1}, {"rhs", 1}}));
-        }));
-    REQUIRE(registry.register_executor(
-        "ExampleAdder",
-        [](const compiler::PlanNode& node, runtime::RunContext& context) {
-            context.put_data(node.node_id,
-                             "out",
-                             "example.arithmetic.sum_result.v1",
-                             "example.arithmetic.SumResult",
-                             json_payload({{"sum", 2}}));
+        "ExampleAdder", [](const compiler::PlanNode& node, runtime::RunContext& context) {
+            context.put_data(node.node_id, "out", "example.arithmetic.sum_result.v1",
+                             "example.arithmetic.SumResult", json_payload({{"sum", 2}}));
         }));
 
     auto request = arithmetic_request(&registry);
@@ -596,10 +551,8 @@ TEST_CASE("Runner API: compile failure does not execute Runtime",
     Runner runner;
     runtime::NodeExecutorRegistry registry;
     bool executed = false;
-    REQUIRE(registry.register_executor("NeverRuns", [&](const compiler::PlanNode&,
-                                                        runtime::RunContext&) {
-        executed = true;
-    }));
+    REQUIRE(registry.register_executor(
+        "NeverRuns", [&](const compiler::PlanNode&, runtime::RunContext&) { executed = true; }));
 
     RunnerRequest request;
     request.graph = arithmetic_graph();
@@ -622,14 +575,11 @@ TEST_CASE("Runner API: plan validation failure stops before Runtime",
     Runner runner;
     bool executed = false;
     runtime::NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("ExampleLiteralPair",
-                                       [&](const compiler::PlanNode&, runtime::RunContext&) {
-        executed = true;
-    }));
-    REQUIRE(registry.register_executor("ExampleAdder",
-                                       [&](const compiler::PlanNode&, runtime::RunContext&) {
-        executed = true;
-    }));
+    REQUIRE(registry.register_executor(
+        "ExampleLiteralPair",
+        [&](const compiler::PlanNode&, runtime::RunContext&) { executed = true; }));
+    REQUIRE(registry.register_executor(
+        "ExampleAdder", [&](const compiler::PlanNode&, runtime::RunContext&) { executed = true; }));
 
     auto request = arithmetic_request(&registry);
     request.run_id = "run-plan-validation";
@@ -644,8 +594,7 @@ TEST_CASE("Runner API: plan validation failure stops before Runtime",
     REQUIRE_FALSE(executed);
 }
 
-TEST_CASE("Runner API: run executes arithmetic payload graph end-to-end",
-          "[unit][runner][m17]") {
+TEST_CASE("Runner API: run executes arithmetic payload graph end-to-end", "[unit][runner][m17]") {
     Runner runner;
     std::int64_t observed_sum = 0;
     auto registry = arithmetic_registry(&observed_sum);
@@ -681,9 +630,8 @@ TEST_CASE("Runner API: snapshot write failure is separated from runtime success"
     TempRoot temp;
     std::int64_t observed_sum = 0;
     auto registry = arithmetic_registry(&observed_sum);
-    auto request = arithmetic_request(&registry,
-                                      {},
-                                      temp.path / "missing-parent" / "snapshot.json");
+    auto request =
+        arithmetic_request(&registry, {}, temp.path / "missing-parent" / "snapshot.json");
 
     auto result = runner.run(request);
 
@@ -722,19 +670,14 @@ TEST_CASE("Runner API: BlueprintDocument facts enter Snapshot and guard resume",
     int literal_calls = 0;
     runtime::NodeExecutorRegistry paused_registry;
     REQUIRE(paused_registry.register_executor(
-        "ExampleLiteralPair",
-        [&](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+        "ExampleLiteralPair", [&](const compiler::PlanNode& node, runtime::RunContext& ctx) {
             ++literal_calls;
-            ctx.put_data(node.node_id,
-                         "out",
-                         "example.arithmetic.sum_request.v1",
-                         "example.arithmetic.SumRequest",
-                         json_payload({{"lhs", 1}, {"rhs", 1}}));
+            ctx.put_data(node.node_id, "out", "example.arithmetic.sum_request.v1",
+                         "example.arithmetic.SumRequest", json_payload({{"lhs", 1}, {"rhs", 1}}));
             ctx.request_pause("document checkpoint");
         }));
     REQUIRE(paused_registry.register_executor(
-        "ExampleAdder",
-        [](const compiler::PlanNode&, runtime::RunContext&) {
+        "ExampleAdder", [](const compiler::PlanNode&, runtime::RunContext&) {
             throw std::runtime_error("adder must not run before pause");
         }));
 
@@ -754,24 +697,20 @@ TEST_CASE("Runner API: BlueprintDocument facts enter Snapshot and guard resume",
     auto snapshot = writer.read_json(paused_snapshot);
     REQUIRE(snapshot.ok());
     REQUIRE(snapshot.value().attributes.at("blueprint.format_version") == "2");
-    REQUIRE(snapshot.value().attributes.at("blueprint.content_digest") ==
-            document.content_digest);
+    REQUIRE(snapshot.value().attributes.at("blueprint.content_digest") == document.content_digest);
     REQUIRE(snapshot.value().attributes.at("blueprint.execution_digest") ==
             document.compute_execution_digest().value());
-    const auto literal = std::find_if(snapshot.value().nodes.begin(),
-                                      snapshot.value().nodes.end(),
-                                      [](const auto& node) {
-                                          return node.node_id == "literal_pair";
-                                      });
+    const auto literal =
+        std::find_if(snapshot.value().nodes.begin(), snapshot.value().nodes.end(),
+                     [](const auto& node) { return node.node_id == "literal_pair"; });
     REQUIRE(literal != snapshot.value().nodes.end());
     REQUIRE_FALSE(literal->attributes.at("configuration_digest").empty());
 
     auto changed = document;
     changed.node_payloads["literal_pair"] = nlohmann::json{{"lhs", 9}, {"rhs", 1}};
     REQUIRE(changed.refresh_content_digest().ok());
-    auto resume = arithmetic_request(&paused_registry,
-                                     cache_root,
-                                     temp.path / "document_resumed.json");
+    auto resume =
+        arithmetic_request(&paused_registry, cache_root, temp.path / "document_resumed.json");
     resume.graph = {};
     resume.blueprint_document = std::move(changed);
     resume.run_id = "run-document-resume-mismatch";
@@ -788,8 +727,7 @@ TEST_CASE("Runner API: BlueprintDocument facts enter Snapshot and guard resume",
     REQUIRE(has_code(rejected.diagnostics, "OO-RUNNER-REQUEST-005"));
 }
 
-TEST_CASE("Runner selects hybrid simulation and records scheduler facts",
-          "[runner][simulation]") {
+TEST_CASE("Runner selects hybrid simulation and records scheduler facts", "[runner][simulation]") {
     TempRoot temp;
     blueprint::Graph graph;
     graph.id = "runner-simulation-graph";
@@ -854,21 +792,16 @@ TEST_CASE("Runner API: resume restores completed nodes from paused snapshot and 
     int paused_literal_calls = 0;
     runtime::NodeExecutorRegistry paused_registry;
     REQUIRE(paused_registry.register_executor(
-        "ExampleLiteralPair",
-        [&](const compiler::PlanNode& node, runtime::RunContext& ctx) {
-        ++paused_literal_calls;
-        ctx.put_data(node.node_id,
-                     "out",
-                     "example.arithmetic.sum_request.v1",
-                     "example.arithmetic.SumRequest",
-                     json_payload({{"lhs", 1}, {"rhs", 1}}));
-        ctx.request_pause("operator checkpoint");
-    }));
+        "ExampleLiteralPair", [&](const compiler::PlanNode& node, runtime::RunContext& ctx) {
+            ++paused_literal_calls;
+            ctx.put_data(node.node_id, "out", "example.arithmetic.sum_request.v1",
+                         "example.arithmetic.SumRequest", json_payload({{"lhs", 1}, {"rhs", 1}}));
+            ctx.request_pause("operator checkpoint");
+        }));
     REQUIRE(paused_registry.register_executor(
-        "ExampleAdder",
-        [](const compiler::PlanNode&, runtime::RunContext&) {
-        throw std::runtime_error("adder should not run before pause");
-    }));
+        "ExampleAdder", [](const compiler::PlanNode&, runtime::RunContext&) {
+            throw std::runtime_error("adder should not run before pause");
+        }));
 
     auto pause_request = arithmetic_request(&paused_registry, cache_root, paused_snapshot);
     pause_request.run_id = "run-paused-arithmetic";
@@ -885,26 +818,19 @@ TEST_CASE("Runner API: resume restores completed nodes from paused snapshot and 
     std::int64_t observed_sum = 0;
     runtime::NodeExecutorRegistry resumed_registry;
     REQUIRE(resumed_registry.register_executor(
-        "ExampleLiteralPair",
-        [&](const compiler::PlanNode&, runtime::RunContext&) {
-        ++resumed_literal_calls;
-        throw std::runtime_error("completed literal must be restored from checkpoint cache");
-    }));
-    REQUIRE(resumed_registry.register_executor(
-        "ExampleAdder",
-        [&](const compiler::PlanNode& node, runtime::RunContext& ctx) {
-        const auto payload = ctx.get_data(node.node_id,
-                                          "in",
-                                          "example.arithmetic.sum_request.v1",
+        "ExampleLiteralPair", [&](const compiler::PlanNode&, runtime::RunContext&) {
+            ++resumed_literal_calls;
+            throw std::runtime_error("completed literal must be restored from checkpoint cache");
+        }));
+    REQUIRE(resumed_registry.register_executor("ExampleAdder", [&](const compiler::PlanNode& node,
+                                                                   runtime::RunContext& ctx) {
+        const auto payload = ctx.get_data(node.node_id, "in", "example.arithmetic.sum_request.v1",
                                           "example.arithmetic.SumRequest");
         const auto request = nlohmann::json::parse(payload_text(payload));
-        observed_sum = request.at("lhs").get<std::int64_t>() +
-                       request.at("rhs").get<std::int64_t>();
-        ctx.put_data(node.node_id,
-                     "out",
-                     "example.arithmetic.sum_result.v1",
-                     "example.arithmetic.SumResult",
-                     json_payload({{"sum", observed_sum}}));
+        observed_sum =
+            request.at("lhs").get<std::int64_t>() + request.at("rhs").get<std::int64_t>();
+        ctx.put_data(node.node_id, "out", "example.arithmetic.sum_result.v1",
+                     "example.arithmetic.SumResult", json_payload({{"sum", observed_sum}}));
     }));
 
     auto resume_request = arithmetic_request(&resumed_registry, cache_root, resumed_snapshot);
@@ -942,7 +868,8 @@ TEST_CASE("Runner API: resume rejects non-paused snapshots defensively",
     const auto completed = runner.run(request);
     REQUIRE(completed.ok());
 
-    auto resume_request = arithmetic_request(&registry, temp.path / "cache", temp.path / "bad_resume.json");
+    auto resume_request =
+        arithmetic_request(&registry, temp.path / "cache", temp.path / "bad_resume.json");
     resume_request.run_id = "run-bad-resume";
     resume_request.resume_snapshot_path = request.snapshot_path;
 
@@ -967,7 +894,8 @@ TEST_CASE("Runner API: resume requires a readable paused snapshot path",
     REQUIRE(has_code(missing_path_result.diagnostics, "OO-RUNNER-RESUME-000"));
 
     TempRoot temp;
-    auto unreadable = arithmetic_request(&registry, temp.path / "cache", temp.path / "resume-out.json");
+    auto unreadable =
+        arithmetic_request(&registry, temp.path / "cache", temp.path / "resume-out.json");
     unreadable.run_id = "run-resume-unreadable";
     unreadable.resume_snapshot_path = temp.path / "missing-snapshot.json";
     auto unreadable_result = runner.resume(unreadable);
@@ -983,7 +911,8 @@ TEST_CASE("Runner API: resume rejects stale or non-resumable checkpoint facts",
     auto registry = arithmetic_registry();
 
     auto run_resume = [&](const std::filesystem::path& snapshot_path, std::string run_id) {
-        auto request = arithmetic_request(&registry, temp.path / "cache", temp.path / (run_id + ".json"));
+        auto request =
+            arithmetic_request(&registry, temp.path / "cache", temp.path / (run_id + ".json"));
         request.run_id = std::move(run_id);
         request.resume_snapshot_path = snapshot_path;
         return runner.resume(request);
@@ -1002,11 +931,7 @@ TEST_CASE("Runner API: resume rejects stale or non-resumable checkpoint facts",
     REQUIRE(has_code(plan_mismatch.diagnostics, "OO-RUNNER-RESUME-004"));
 
     const auto not_resumable_path = temp.path / "not_resumable.json";
-    write_paused_snapshot(not_resumable_path,
-                          "runner_arithmetic_graph",
-                          {},
-                          "literal_pair",
-                          true,
+    write_paused_snapshot(not_resumable_path, "runner_arithmetic_graph", {}, "literal_pair", true,
                           {{"checkpoint.resumable", "false"}});
     auto not_resumable = run_resume(not_resumable_path, "resume-not-resumable");
     REQUIRE_FALSE(not_resumable.ok());
@@ -1019,18 +944,13 @@ TEST_CASE("Runner API: resume rejects stale or non-resumable checkpoint facts",
     REQUIRE(has_code(ghost_node.diagnostics, "OO-RUNNER-RESUME-005"));
 
     const auto no_completed_path = temp.path / "no_completed.json";
-    write_paused_snapshot(no_completed_path,
-                          "runner_arithmetic_graph",
-                          {},
-                          "literal_pair",
-                          false);
+    write_paused_snapshot(no_completed_path, "runner_arithmetic_graph", {}, "literal_pair", false);
     auto no_completed = run_resume(no_completed_path, "resume-no-completed");
     REQUIRE_FALSE(no_completed.ok());
     REQUIRE(has_code(no_completed.diagnostics, "OO-RUNNER-RESUME-006"));
 }
 
-TEST_CASE("Runner API: M16 edge mapping runs through product facade",
-          "[unit][runner][m17][m16]") {
+TEST_CASE("Runner API: M16 edge mapping runs through product facade", "[unit][runner][m17][m16]") {
     Runner runner;
     double selected_channel = 0.0;
     auto registry = mapping_registry(&selected_channel);
@@ -1111,7 +1031,8 @@ TEST_CASE("Runner persists a paused nested DAG continuation without replaying si
         ++first_effects;
         ctx.request_pause("pause inside child after first effect");
     }));
-    REQUIRE(executors.register_executor("SecondEffect", [&](const auto&, auto&) { ++second_effects; }));
+    REQUIRE(
+        executors.register_executor("SecondEffect", [&](const auto&, auto&) { ++second_effects; }));
     RunnerRequest request;
     request.precompiled_plan = plan;
     request.run_id = "nested-original";
@@ -1141,8 +1062,9 @@ TEST_CASE("Runner persists a paused nested DAG continuation without replaying si
     REQUIRE(second_effects == 1);
     const auto resumed_snapshot = writer.read_json(request.snapshot_path);
     REQUIRE(resumed_snapshot.ok());
-    const auto previous_effect = std::find_if(resumed_snapshot.value().nodes.begin(), resumed_snapshot.value().nodes.end(),
-        [](const auto& node) { return node.manifest_node_id == "FirstEffect"; });
+    const auto previous_effect =
+        std::find_if(resumed_snapshot.value().nodes.begin(), resumed_snapshot.value().nodes.end(),
+                     [](const auto& node) { return node.manifest_node_id == "FirstEffect"; });
     REQUIRE(previous_effect != resumed_snapshot.value().nodes.end());
     REQUIRE(previous_effect->completed);
     REQUIRE(previous_effect->attributes.at("language.source_node_id") == "first");
@@ -1173,8 +1095,9 @@ TEST_CASE("Runner persists a paused nested DAG continuation without replaying si
     }
     SECTION("forged internal source is rejected without replay") {
         auto altered = saved.value();
-        const auto source = std::find_if(altered.nodes.begin(), altered.nodes.end(),
-            [](const auto& node) { return node.manifest_node_id == "FirstEffect"; });
+        const auto source =
+            std::find_if(altered.nodes.begin(), altered.nodes.end(),
+                         [](const auto& node) { return node.manifest_node_id == "FirstEffect"; });
         REQUIRE(source != altered.nodes.end());
         source->attributes["language.asset_digest"] = "forged-source";
         REQUIRE(writer.write_json(altered, temp.path / "forged-source.json").ok());
@@ -1187,8 +1110,9 @@ TEST_CASE("Runner persists a paused nested DAG continuation without replaying si
     }
     SECTION("oversized internal observation is rejected without replay") {
         auto altered = saved.value();
-        const auto source = std::find_if(altered.nodes.begin(), altered.nodes.end(),
-            [](const auto& node) { return node.manifest_node_id == "FirstEffect"; });
+        const auto source =
+            std::find_if(altered.nodes.begin(), altered.nodes.end(),
+                         [](const auto& node) { return node.manifest_node_id == "FirstEffect"; });
         REQUIRE(source != altered.nodes.end());
         source->attributes["large"] = std::string(16U * 1024U * 1024U, 'x');
         REQUIRE(writer.write_json(altered, temp.path / "oversized-source.json").ok());
@@ -1229,7 +1153,8 @@ TEST_CASE("Runner rejects malformed fixed JSON strings before starting an execut
     request.precompiled_plan = compiled.plan;
     auto document = blueprint::BlueprintDocument::from_graph(request.graph);
     REQUIRE(document.ok());
-    document.value().node_payloads["literal_pair"] = {{"value", std::string(1, static_cast<char>(0xff))}};
+    document.value().node_payloads["literal_pair"] = {
+        {"value", std::string(1, static_cast<char>(0xff))}};
     request.graph = {};
     request.blueprint_document = std::move(document).value();
     const auto result = runner.run(request);

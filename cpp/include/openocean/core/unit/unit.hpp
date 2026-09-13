@@ -18,10 +18,10 @@ namespace core {
 
 /// @brief 语义标签：区分量纲相同但语义不同的单位。
 enum class UnitSemantic : std::uint8_t {
-    kNone   = 0,  ///< 无特殊语义
-    kDecibel = 1, ///< 分贝（无量纲，但对数尺度）
-    kDegree  = 2, ///< 角度（无量纲，但几何意义）
-    kNeper   = 3, ///< 奈培（无量纲，对数衰减）
+    kNone = 0,     ///< 无特殊语义
+    kDecibel = 1,  ///< 分贝（无量纲，但对数尺度）
+    kDegree = 2,   ///< 角度（无量纲，但几何意义）
+    kNeper = 3,    ///< 奈培（无量纲，对数衰减）
 };
 
 /// @brief 物理单位——SI 量纲 + 缩放因子 + 语义标签。
@@ -31,11 +31,31 @@ public:
 
     // ---- SI 基本单位 ----
     [[nodiscard]] static constexpr Unit dimensionless() noexcept { return Unit{}; }
-    [[nodiscard]] static constexpr Unit meters()      noexcept { Unit u; u.meter_ = 1;  return u; }
-    [[nodiscard]] static constexpr Unit seconds()     noexcept { Unit u; u.second_ = 1; return u; }
-    [[nodiscard]] static constexpr Unit kilograms()   noexcept { Unit u; u.kg_ = 1;     return u; }
-    [[nodiscard]] static constexpr Unit amperes()     noexcept { Unit u; u.ampere_ = 1; return u; }
-    [[nodiscard]] static constexpr Unit kelvin()      noexcept { Unit u; u.kelvin_ = 1; return u; }
+    [[nodiscard]] static constexpr Unit meters() noexcept {
+        Unit u;
+        u.meter_ = 1;
+        return u;
+    }
+    [[nodiscard]] static constexpr Unit seconds() noexcept {
+        Unit u;
+        u.second_ = 1;
+        return u;
+    }
+    [[nodiscard]] static constexpr Unit kilograms() noexcept {
+        Unit u;
+        u.kg_ = 1;
+        return u;
+    }
+    [[nodiscard]] static constexpr Unit amperes() noexcept {
+        Unit u;
+        u.ampere_ = 1;
+        return u;
+    }
+    [[nodiscard]] static constexpr Unit kelvin() noexcept {
+        Unit u;
+        u.kelvin_ = 1;
+        return u;
+    }
 
     // ---- 海洋声学常用单位 ----
     [[nodiscard]] static Unit meters_per_second() noexcept;
@@ -58,8 +78,8 @@ public:
         int m, int kg, int s, int a, int k, int scale_factor = 0,
         UnitSemantic semantic = UnitSemantic::kNone) noexcept {
         Unit u;
-        u.meter_  = static_cast<std::int8_t>(m);
-        u.kg_     = static_cast<std::int8_t>(kg);
+        u.meter_ = static_cast<std::int8_t>(m);
+        u.kg_ = static_cast<std::int8_t>(kg);
         u.second_ = static_cast<std::int8_t>(s);
         u.ampere_ = static_cast<std::int8_t>(a);
         u.kelvin_ = static_cast<std::int8_t>(k);
@@ -69,8 +89,8 @@ public:
     }
 
     // ---- 查询 ----
-    [[nodiscard]] constexpr int meter_exp()  const noexcept { return meter_; }
-    [[nodiscard]] constexpr int kg_exp()     const noexcept { return kg_; }
+    [[nodiscard]] constexpr int meter_exp() const noexcept { return meter_; }
+    [[nodiscard]] constexpr int kg_exp() const noexcept { return kg_; }
     [[nodiscard]] constexpr int second_exp() const noexcept { return second_; }
     [[nodiscard]] constexpr int ampere_exp() const noexcept { return ampere_; }
     [[nodiscard]] constexpr int kelvin_exp() const noexcept { return kelvin_; }
@@ -85,9 +105,9 @@ public:
 
     // ---- 比较（P0 修复：比较 semantic_ 标签） ----
     [[nodiscard]] bool operator==(const Unit& rhs) const noexcept {
-        return meter_ == rhs.meter_ && kg_ == rhs.kg_ && second_ == rhs.second_
-            && ampere_ == rhs.ampere_ && kelvin_ == rhs.kelvin_
-            && scale_factor_ == rhs.scale_factor_ && semantic_ == rhs.semantic_;
+        return meter_ == rhs.meter_ && kg_ == rhs.kg_ && second_ == rhs.second_ &&
+               ampere_ == rhs.ampere_ && kelvin_ == rhs.kelvin_ &&
+               scale_factor_ == rhs.scale_factor_ && semantic_ == rhs.semantic_;
     }
     [[nodiscard]] bool operator!=(const Unit& rhs) const noexcept { return !(*this == rhs); }
 

@@ -20,9 +20,9 @@ namespace concurrency {
 // =============================================================================
 
 enum class TaskPriority : int {
-    kLow    = 0,
+    kLow = 0,
     kNormal = 1,
-    kHigh   = 2,
+    kHigh = 2,
     kCritical = 3,  ///< 关键路径任务（如取消信号传播）
 };
 
@@ -31,10 +31,10 @@ enum class TaskPriority : int {
 // =============================================================================
 
 enum class RejectedPolicy : int {
-    kReturnError = 0,   ///< submit() 返回错误 / 空 future
-    kBlockCaller = 1,   ///< 阻塞等待队列有空位
-    kThrowInCaller = 2, ///< 在调用方线程直接执行（背压传播）
-    kDiscardOldest = 3, ///< 丢弃队列中最旧的低优先级任务
+    kReturnError = 0,    ///< submit() 返回错误 / 空 future
+    kBlockCaller = 1,    ///< 阻塞等待队列有空位
+    kThrowInCaller = 2,  ///< 在调用方线程直接执行（背压传播）
+    kDiscardOldest = 3,  ///< 丢弃队列中最旧的低优先级任务
 };
 
 // =============================================================================
@@ -42,9 +42,9 @@ enum class RejectedPolicy : int {
 // =============================================================================
 
 enum class TaskKind : int {
-    kCpuBound = 0,   ///< CPU 密集型（信号合成、矩阵运算）
-    kIoBound  = 1,   ///< IO 等待型（文件读写、外部进程）
-    kDefault  = 0,   ///< 默认 = CPU
+    kCpuBound = 0,  ///< CPU 密集型（信号合成、矩阵运算）
+    kIoBound = 1,   ///< IO 等待型（文件读写、外部进程）
+    kDefault = 0,   ///< 默认 = CPU
 };
 
 // =============================================================================

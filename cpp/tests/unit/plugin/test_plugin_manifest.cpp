@@ -1,7 +1,7 @@
-#include "openocean/plugin/manifest.hpp"
-
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+
+#include "openocean/plugin/manifest.hpp"
 
 using namespace openocean::plugin;
 

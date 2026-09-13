@@ -2,15 +2,15 @@
 /// @file project_workspace.hpp
 /// @brief Durable Blueprint authoring transactions and persistent Undo/Redo.
 
-#include "openocean/blueprint/patch.hpp"
-#include "openocean/project/project_store.hpp"
-
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "openocean/blueprint/patch.hpp"
+#include "openocean/project/project_store.hpp"
 
 namespace openocean::project {
 

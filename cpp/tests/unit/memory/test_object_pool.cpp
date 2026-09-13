@@ -8,14 +8,13 @@
 ///   - 统计正确性
 ///   - Debug 边界行为
 
-#include "openocean/memory/object_pool.hpp"
-#include "openocean/memory/pool_policy.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "openocean/memory/object_pool.hpp"
+#include "openocean/memory/pool_policy.hpp"
 
 using namespace openocean::memory;
 
@@ -51,8 +50,8 @@ TEST_CASE("ObjectPool: 基本 acquire 和 release", "[object_pool]") {
     ObjectPool<TestObject> pool(policy);
 
     auto ptr = pool.acquire(42);
-    REQUIRE(ptr);                         // 非空
-    REQUIRE(ptr->value == 42);            // 构造参数传递正确
+    REQUIRE(ptr);               // 非空
+    REQUIRE(ptr->value == 42);  // 构造参数传递正确
     REQUIRE(pool.stats().current_in_use == 1);
 
     ptr.reset();  // 手动归还
@@ -96,7 +95,7 @@ TEST_CASE("ObjectPool: 连续 acquire/release 复用对象", "[object_pool]") {
 
 TEST_CASE("ObjectPool: 超过 max_capacity 时返回空指针", "[object_pool]") {
     PoolPolicy policy;
-    policy.max_capacity   = 2;
+    policy.max_capacity = 2;
     policy.allow_overflow = false;
     ObjectPool<TestObject> pool(policy);
 
@@ -107,13 +106,13 @@ TEST_CASE("ObjectPool: 超过 max_capacity 时返回空指针", "[object_pool]")
     REQUIRE(pool.stats().current_in_use == 2);
 
     auto p3 = pool.acquire(3);  // 超出容量
-    REQUIRE_FALSE(p3);            // 应返回空
+    REQUIRE_FALSE(p3);          // 应返回空
     REQUIRE(pool.stats().overflow_count == 1);
 }
 
 TEST_CASE("ObjectPool: allow_overflow 时允许临时超限", "[object_pool]") {
     PoolPolicy policy;
-    policy.max_capacity   = 2;
+    policy.max_capacity = 2;
     policy.allow_overflow = true;
     ObjectPool<TestObject> pool(policy);
 
@@ -171,9 +170,9 @@ TEST_CASE("PooledPtr: 移动构造后源指针置空", "[object_pool][pooled_ptr
     TestObject* raw = p1.get();
 
     auto p2 = std::move(p1);
-    REQUIRE_FALSE(p1);            // 源为空
-    REQUIRE(p2);                  // 目标持有对象
-    REQUIRE(p2.get() == raw);     // 同一裸指针
+    REQUIRE_FALSE(p1);         // 源为空
+    REQUIRE(p2);               // 目标持有对象
+    REQUIRE(p2.get() == raw);  // 同一裸指针
 }
 
 TEST_CASE("PooledPtr: 移动赋值自动归还原先持有的对象", "[object_pool][pooled_ptr]") {
@@ -228,7 +227,7 @@ TEST_CASE("ObjectPool: 多线程并发 acquire/release", "[object_pool][thread]"
     ObjectPool<TestObject> pool(PoolPolicy{.max_capacity = 256});
 
     constexpr int kThreads = 4;
-    constexpr int kIters   = 1000;
+    constexpr int kIters = 1000;
 
     auto worker = [&pool]() {
         for (int i = 0; i < kIters; ++i) {

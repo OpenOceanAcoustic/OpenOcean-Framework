@@ -1,31 +1,26 @@
 #include "openocean/blueprint/patch.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
+#include <nlohmann/json.hpp>
 
 namespace openocean::blueprint {
 namespace {
 
-[[nodiscard]] Status patch_error(ErrorCode code,
-                                 std::string message,
-                                 std::string field_path,
+[[nodiscard]] Status patch_error(ErrorCode code, std::string message, std::string field_path,
                                  std::string suggestion) {
-    return Status::Error(code, std::move(message), "blueprint.patch", {}, {},
-                         std::move(field_path), std::move(suggestion));
+    return Status::Error(code, std::move(message), "blueprint.patch", {}, {}, std::move(field_path),
+                         std::move(suggestion));
 }
 
 }  // namespace
 
-Result<GraphPatchResult> apply_patch(const BlueprintDocument& document,
-                                    const GraphPatch& patch) {
-    if (patch.expected_revision.has_value() &&
-        *patch.expected_revision != document.revision) {
-        return Result<GraphPatchResult>::Error(patch_error(
-            ErrorCode::kInvalidArgument,
-            "Blueprint patch revision conflicts with the current document",
-            "patch.expected_revision",
-            "Reload the Blueprint document and retry against its current revision."));
+Result<GraphPatchResult> apply_patch(const BlueprintDocument& document, const GraphPatch& patch) {
+    if (patch.expected_revision.has_value() && *patch.expected_revision != document.revision) {
+        return Result<GraphPatchResult>::Error(
+            patch_error(ErrorCode::kInvalidArgument,
+                        "Blueprint patch revision conflicts with the current document",
+                        "patch.expected_revision",
+                        "Reload the Blueprint document and retry against its current revision."));
     }
 
     auto candidate = document;
@@ -33,9 +28,9 @@ Result<GraphPatchResult> apply_patch(const BlueprintDocument& document,
         switch (op.kind) {
             case GraphPatchKind::kAddNode:
                 if (!candidate.graph.add_node(op.node)) {
-                    return Result<GraphPatchResult>::Error(patch_error(
-                        ErrorCode::kInvalidArgument, "failed to add node",
-                        "patch.operations.node", "Use a non-empty unique node id."));
+                    return Result<GraphPatchResult>::Error(
+                        patch_error(ErrorCode::kInvalidArgument, "failed to add node",
+                                    "patch.operations.node", "Use a non-empty unique node id."));
                 }
                 break;
             case GraphPatchKind::kUpdateNode: {
@@ -58,9 +53,9 @@ Result<GraphPatchResult> apply_patch(const BlueprintDocument& document,
                 break;
             case GraphPatchKind::kAddEdge:
                 if (!candidate.graph.add_edge(op.edge)) {
-                    return Result<GraphPatchResult>::Error(patch_error(
-                        ErrorCode::kInvalidArgument, "failed to add edge",
-                        "patch.operations.edge", "Use a non-empty unique edge id."));
+                    return Result<GraphPatchResult>::Error(
+                        patch_error(ErrorCode::kInvalidArgument, "failed to add edge",
+                                    "patch.operations.edge", "Use a non-empty unique edge id."));
                 }
                 break;
             case GraphPatchKind::kRemoveEdge:
@@ -103,8 +98,7 @@ Result<GraphPatchResult> apply_patch(const BlueprintDocument& document,
                 auto* node = candidate.graph.find_node(op.node_id);
                 if (node == nullptr) {
                     return Result<GraphPatchResult>::Error(patch_error(
-                        ErrorCode::kPluginNotFound,
-                        "node does not exist: " + op.node_id,
+                        ErrorCode::kPluginNotFound, "node does not exist: " + op.node_id,
                         "patch.operations.node_id",
                         "Set editor metadata only on an existing node."));
                 }

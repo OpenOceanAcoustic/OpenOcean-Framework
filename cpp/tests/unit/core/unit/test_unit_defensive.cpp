@@ -1,11 +1,10 @@
-#include "openocean/core/unit/unit.hpp"
-#include "openocean/core/unit/unit_registry.hpp"
-
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-
 #include <cmath>
 #include <string>
+
+#include "openocean/core/unit/unit.hpp"
+#include "openocean/core/unit/unit_registry.hpp"
 
 using namespace openocean::core;
 

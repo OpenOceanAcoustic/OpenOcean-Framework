@@ -9,14 +9,14 @@
 ///
 /// 设计模式：Builder + Strategy (Policy) + Registry (异构查找)
 
-#include "openocean/core/value/value.hpp"
-#include "openocean/base/result.hpp"
-
 #include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/core/value/value.hpp"
 
 namespace openocean {
 namespace core {
@@ -62,7 +62,9 @@ public:
     void clear() noexcept;
 
     [[nodiscard]] bool operator==(const ParameterSet& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const ParameterSet& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const ParameterSet& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 
     [[nodiscard]] std::string to_json() const;
     /// Strict whole-object parse; rejects malformed/unsupported values and duplicate keys.
@@ -73,8 +75,12 @@ public:
 private:
     struct TransparentHash {
         using is_transparent = void;
-        std::size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
-        std::size_t operator()(const std::string& s) const noexcept { return std::hash<std::string>{}(s); }
+        std::size_t operator()(std::string_view sv) const noexcept {
+            return std::hash<std::string_view>{}(sv);
+        }
+        std::size_t operator()(const std::string& s) const noexcept {
+            return std::hash<std::string>{}(s);
+        }
     };
     std::unordered_map<std::string, Value, TransparentHash, std::equal_to<>> params_;
 };

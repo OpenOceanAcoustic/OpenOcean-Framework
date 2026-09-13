@@ -1,3 +1,16 @@
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <nlohmann/json.hpp>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
@@ -7,20 +20,6 @@
 #include "openocean/python/python_worker.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
-#include <algorithm>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <string>
-#include <string_view>
-#include <thread>
-#include <future>
-#include <vector>
 
 #ifndef OO_PYTHON_EXECUTABLE_PATH
 #define OO_PYTHON_EXECUTABLE_PATH ""
@@ -68,7 +67,9 @@ std::filesystem::path mock_worker_script() {
 
 void require_python_available() {
     if (python_executable().empty() || mock_worker_script().empty()) {
-        SKIP("Python interpreter was not found by CMake; M09 worker integration tests skipped with diagnostic.");
+        SKIP(
+            "Python interpreter was not found by CMake; M09 worker integration tests skipped with "
+            "diagnostic.");
     }
 }
 
@@ -116,17 +117,14 @@ std::string diagnostics_text(const std::vector<diagnostics::Diagnostic>& diagnos
 
 bool has_diagnostic_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
                          std::string_view code) {
-    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
-        return diagnostic.code == code;
-    });
+    return std::any_of(diagnostics.begin(), diagnostics.end(),
+                       [&](const auto& diagnostic) { return diagnostic.code == code; });
 }
 
-const provenance::NodeExecutionRecord* find_snapshot_node(
-    const provenance::RunSnapshot& snapshot,
-    std::string_view node_id) {
-    const auto it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [&](const auto& node) {
-        return node.node_id == node_id;
-    });
+const provenance::NodeExecutionRecord* find_snapshot_node(const provenance::RunSnapshot& snapshot,
+                                                          std::string_view node_id) {
+    const auto it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+                                 [&](const auto& node) { return node.node_id == node_id; });
     return it == snapshot.nodes.end() ? nullptr : &(*it);
 }
 
@@ -167,11 +165,8 @@ blueprint::Node graph_python_node(std::string id, std::string adapter_id) {
     return node;
 }
 
-blueprint::Edge graph_edge(std::string id,
-                           std::string from_node_id,
-                           std::string from_pin_id,
-                           std::string to_node_id,
-                           std::string to_pin_id) {
+blueprint::Edge graph_edge(std::string id, std::string from_node_id, std::string from_pin_id,
+                           std::string to_node_id, std::string to_pin_id) {
     blueprint::Edge edge;
     edge.id = std::move(id);
     edge.from_node_id = std::move(from_node_id);
@@ -193,16 +188,13 @@ blueprint::Graph python_blueprint_graph() {
     sink.outputs.push_back(graph_output_pin());
 
     graph.nodes = {source, sink};
-    graph.edges = {graph_edge("e_source_sink",
-                              "source_python",
-                              std::string(python::kPythonOutputPinId),
-                              "sink_python",
+    graph.edges = {graph_edge("e_source_sink", "source_python",
+                              std::string(python::kPythonOutputPinId), "sink_python",
                               std::string(python::kPythonInputPinId))};
     return graph;
 }
 
-compiler::ExecutionPlan single_python_plan(std::string plan_id,
-                                           std::string node_id,
+compiler::ExecutionPlan single_python_plan(std::string plan_id, std::string node_id,
                                            std::string adapter_id) {
     compiler::PlanNode node;
     node.node_id = std::move(node_id);
@@ -224,7 +216,8 @@ compiler::ExecutionPlan single_python_plan(std::string plan_id,
     return plan;
 }
 
-compiler::PlanPinContract plan_input_pin(std::string pin_id = std::string(python::kPythonInputPinId)) {
+compiler::PlanPinContract plan_input_pin(
+    std::string pin_id = std::string(python::kPythonInputPinId)) {
     return compiler::PlanPinContract{
         .pin_id = std::move(pin_id),
         .schema_id = std::string(python::kPythonJsonSchemaId),
@@ -238,7 +231,8 @@ compiler::PlanPinContract plan_input_pin(std::string pin_id = std::string(python
 
 }  // namespace
 
-TEST_CASE("PythonWorker contracts expose manifest schemas and pin types", "[python][unit][contract]") {
+TEST_CASE("PythonWorker contracts expose manifest schemas and pin types",
+          "[python][unit][contract]") {
     plugin::PluginManifestValidator validator;
     const auto manifest = python::python_plugin_manifest();
     const auto validation = validator.validate(manifest);
@@ -249,8 +243,7 @@ TEST_CASE("PythonWorker contracts expose manifest schemas and pin types", "[pyth
 
     const auto* node = manifest.find_node(python::kPythonExternalNodeId);
     REQUIRE(node != nullptr);
-    REQUIRE(std::find(node->input_schemas.begin(),
-                      node->input_schemas.end(),
+    REQUIRE(std::find(node->input_schemas.begin(), node->input_schemas.end(),
                       python::kPythonJsonSchemaId) != node->input_schemas.end());
 
     const auto schemas = python::python_schemas();
@@ -267,8 +260,7 @@ TEST_CASE("PythonWorker contracts expose manifest schemas and pin types", "[pyth
 
     auto registry = python::python_type_registry();
     REQUIRE(registry.find_type(python::kPythonJsonTypeId) != nullptr);
-    REQUIRE(registry.check_connection(python::kPythonJsonTypeId,
-                                      python::kPythonJsonTypeId).ok());
+    REQUIRE(registry.check_connection(python::kPythonJsonTypeId, python::kPythonJsonTypeId).ok());
 }
 
 TEST_CASE("PythonPipeContract: round trips explicit stdio pipe contract",
@@ -291,8 +283,7 @@ TEST_CASE("PythonPipeContract: round trips explicit stdio pipe contract",
     REQUIRE(decoded.value().max_message_bytes == 4096);
 }
 
-TEST_CASE("PythonPipeContract: rejects unsupported transport",
-          "[python][unit][defensive]") {
+TEST_CASE("PythonPipeContract: rejects unsupported transport", "[python][unit][defensive]") {
     python::PythonPipeContract contract;
     contract.transport = "argv";
 
@@ -401,8 +392,7 @@ TEST_CASE("PythonEnvResolver: resolves worker environment with stable fingerprin
     REQUIRE(resolved.value().fingerprint == second.value().fingerprint);
 }
 
-TEST_CASE("PythonEnvResolver: rejects missing interpreter",
-          "[python][unit][defensive]") {
+TEST_CASE("PythonEnvResolver: rejects missing interpreter", "[python][unit][defensive]") {
     TempDir temp;
     python::PythonEnvironmentSpec spec;
     spec.environment_id = "missing-python";
@@ -445,8 +435,7 @@ TEST_CASE("PythonWorkerSpec: rejects missing required fields", "[python][unit][d
     REQUIRE(status.field_path() == "python_executable");
 }
 
-TEST_CASE("PythonWorkerSpec: rejects invalid nested pipe protocol",
-          "[python][unit][defensive]") {
+TEST_CASE("PythonWorkerSpec: rejects invalid nested pipe protocol", "[python][unit][defensive]") {
     TempDir temp;
     auto spec = success_spec(temp.root);
     spec.pipe_contract.protocol_version = "openocean.python_worker.v0";
@@ -458,13 +447,11 @@ TEST_CASE("PythonWorkerSpec: rejects invalid nested pipe protocol",
     REQUIRE(status.field_path() == "pipe_contract.protocol_version");
 }
 
-TEST_CASE("PythonWorkerSpec: rejects unsafe worker launch fields",
-          "[python][unit][defensive]") {
+TEST_CASE("PythonWorkerSpec: rejects unsafe worker launch fields", "[python][unit][defensive]") {
     TempDir temp;
     auto base = success_spec(temp.root);
 
-    auto assert_invalid = [](const python::PythonWorkerSpec& spec,
-                             ErrorCode code,
+    auto assert_invalid = [](const python::PythonWorkerSpec& spec, ErrorCode code,
                              std::string_view field_path) {
         auto status = python::validate_python_worker_spec(spec);
         REQUIRE_FALSE(status.ok());
@@ -532,7 +519,8 @@ TEST_CASE("PythonWorkerProtocol: round trips request and response envelopes",
     REQUIRE(decoded_request.value().request_id == request.request_id);
     REQUIRE(decoded_request.value().inputs.at("input").schema_id == python::kPythonJsonSchemaId);
     REQUIRE(nlohmann::json::parse(text(decoded_request.value().inputs.at("input").payload))
-                .at("range_m").get<int>() == 1200);
+                .at("range_m")
+                .get<int>() == 1200);
 
     python::PythonWorkerResponse response;
     response.request_id = request.request_id;
@@ -582,14 +570,17 @@ TEST_CASE("PythonWorkerProtocol: rejects malformed request and response envelope
     REQUIRE(bad_payload_request.is_error());
     REQUIRE(bad_payload_request.status().code() == ErrorCode::kJsonSyntax);
 
-    REQUIRE(python::python_worker_request_from_json("[]").status().code() == ErrorCode::kTypeMismatch);
-    REQUIRE(python::python_worker_request_from_json(R"({"protocol":"openocean.python_worker.v1","kind":"run"})")
+    REQUIRE(python::python_worker_request_from_json("[]").status().code() ==
+            ErrorCode::kTypeMismatch);
+    REQUIRE(python::python_worker_request_from_json(
+                R"({"protocol":"openocean.python_worker.v1","kind":"run"})")
                 .status()
                 .code() == ErrorCode::kFieldMissing);
-    REQUIRE(python::python_worker_request_from_json(
-                R"({"protocol":"openocean.python_worker.v1","kind":"bad","request_id":"r","node_id":"n"})")
-                .status()
-                .field_path() == "kind");
+    REQUIRE(
+        python::python_worker_request_from_json(
+            R"({"protocol":"openocean.python_worker.v1","kind":"bad","request_id":"r","node_id":"n"})")
+            .status()
+            .field_path() == "kind");
 
     python::PythonWorkerResponse response;
     auto empty_response = python::python_worker_response_to_json(response);
@@ -610,8 +601,10 @@ TEST_CASE("PythonWorkerProtocol: rejects malformed request and response envelope
     REQUIRE(bad_payload_response.is_error());
     REQUIRE(bad_payload_response.status().code() == ErrorCode::kJsonSyntax);
 
-    REQUIRE(python::python_worker_response_from_json("[]").status().code() == ErrorCode::kTypeMismatch);
-    REQUIRE(python::python_worker_response_from_json(R"({"protocol":"openocean.python_worker.v1","kind":"result"})")
+    REQUIRE(python::python_worker_response_from_json("[]").status().code() ==
+            ErrorCode::kTypeMismatch);
+    REQUIRE(python::python_worker_response_from_json(
+                R"({"protocol":"openocean.python_worker.v1","kind":"result"})")
                 .status()
                 .code() == ErrorCode::kFieldMissing);
 }
@@ -648,8 +641,7 @@ TEST_CASE("PythonDataRef: rejects malformed inline and artifact payload metadata
     TempDir temp;
     auto spec = success_spec(temp.root);
 
-    auto assert_invalid = [&](python::PythonDataRef ref,
-                              ErrorCode code,
+    auto assert_invalid = [&](python::PythonDataRef ref, ErrorCode code,
                               std::string_view field_path) {
         auto status = python::validate_python_data_ref(ref, spec, "inputs.x");
         REQUIRE_FALSE(status.ok());
@@ -733,12 +725,8 @@ TEST_CASE("PythonProcess: isolates conflicting worker environments in parallel",
     auto request_alpha = request_with_input("run-alpha");
     auto request_beta = request_with_input("run-beta");
 
-    std::thread thread_alpha([&]() {
-        result_alpha = process.run(spec_alpha, request_alpha);
-    });
-    std::thread thread_beta([&]() {
-        result_beta = process.run(spec_beta, request_beta);
-    });
+    std::thread thread_alpha([&]() { result_alpha = process.run(spec_alpha, request_alpha); });
+    std::thread thread_beta([&]() { result_beta = process.run(spec_beta, request_beta); });
     thread_alpha.join();
     thread_beta.join();
 
@@ -800,7 +788,8 @@ TEST_CASE("PythonProcess: rejects missing and mismatched worker responses",
     REQUIRE(empty.status.code() == ErrorCode::kJsonSyntax);
     REQUIRE(empty.status.field_path() == "stdout");
 
-    auto mismatch = process.run(success_spec(temp.root, {"wrong-request-id"}), request_with_input());
+    auto mismatch =
+        process.run(success_spec(temp.root, {"wrong-request-id"}), request_with_input());
     REQUIRE_FALSE(mismatch.ok());
     REQUIRE(mismatch.status.code() == ErrorCode::kInvalidArgument);
     REQUIRE(mismatch.status.field_path() == "request_id");
@@ -852,9 +841,7 @@ TEST_CASE("PythonWorkerBridge: rejects oversized response", "[python][unit][defe
     runtime::NodeExecutorRegistry registry;
     REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
 
-    auto plan = single_python_plan("python_oversized_plan",
-                                   "external_python",
-                                   spec.cache_identity);
+    auto plan = single_python_plan("python_oversized_plan", "external_python", spec.cache_identity);
     runtime::DAGExecutor executor;
     executor.set_node_executor_registry(&registry);
     runtime::RunContext ctx("run-python-oversized", "python-worker");
@@ -873,8 +860,7 @@ TEST_CASE("PythonWorkerBridge: rejects cache identity mismatch", "[python][unit]
     runtime::NodeExecutorRegistry registry;
     REQUIRE(python::install_python_worker_node_executor(registry, options).ok());
 
-    auto plan = single_python_plan("python_cache_identity_plan",
-                                   "external_python",
+    auto plan = single_python_plan("python_cache_identity_plan", "external_python",
                                    "different-python-worker");
     runtime::DAGExecutor executor;
     executor.set_node_executor_registry(&registry);
@@ -926,10 +912,8 @@ TEST_CASE("PythonWorkerBridge: rejects executor configuration and response contr
         runtime::DAGExecutor executor;
         executor.set_node_executor_registry(&registry);
         runtime::RunContext ctx("run-python-no-spec", "python-worker");
-        auto result = executor.execute(single_python_plan("python_no_spec",
-                                                          "external_python",
-                                                          "mock-python-v1"),
-                                       ctx);
+        auto result = executor.execute(
+            single_python_plan("python_no_spec", "external_python", "mock-python-v1"), ctx);
         REQUIRE(result.failed == 1);
         REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-PYTHON-SPEC-001"));
     }
@@ -938,8 +922,7 @@ TEST_CASE("PythonWorkerBridge: rejects executor configuration and response contr
         auto spec = success_spec(temp.root);
         spec.output_pin_id = "missing_output";
         auto [result, diagnostics] = execute_with_spec(
-            spec,
-            single_python_plan("python_output_pin", "external_python", spec.cache_identity));
+            spec, single_python_plan("python_output_pin", "external_python", spec.cache_identity));
         REQUIRE(result.failed == 1);
         REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-SPEC-001"));
     }
@@ -947,8 +930,7 @@ TEST_CASE("PythonWorkerBridge: rejects executor configuration and response contr
     SECTION("worker returns ok=false diagnostics") {
         auto spec = success_spec(temp.root, {"okfalse"});
         auto [result, diagnostics] = execute_with_spec(
-            spec,
-            single_python_plan("python_okfalse", "external_python", spec.cache_identity));
+            spec, single_python_plan("python_okfalse", "external_python", spec.cache_identity));
         REQUIRE(result.failed == 1);
         REQUIRE(has_diagnostic_code(diagnostics, "OO-PYTHON-MOCK-FAIL"));
     }
@@ -973,7 +955,8 @@ TEST_CASE("PythonWorkerBridge: rejects executor configuration and response contr
 
     SECTION("artifact output references a missing file") {
         auto spec = success_spec(temp.root, {"bad-artifact"});
-        auto plan = single_python_plan("python_bad_artifact", "external_python", spec.cache_identity);
+        auto plan =
+            single_python_plan("python_bad_artifact", "external_python", spec.cache_identity);
         plan.nodes.front().outputs.front().schema_id = "TensorField";
         plan.nodes.front().outputs.front().type_id = "example.tensor_field";
         auto [result, diagnostics] = execute_with_spec(spec, plan);
@@ -995,7 +978,8 @@ TEST_CASE("PythonWorkerBridge: validates command input binding shape",
     executor.set_node_executor_registry(&registry);
 
     SECTION("multiple inputs are rejected") {
-        auto plan = single_python_plan("python_multi_input", "external_python", spec.cache_identity);
+        auto plan =
+            single_python_plan("python_multi_input", "external_python", spec.cache_identity);
         plan.nodes.front().inputs.push_back(plan_input_pin("input_a"));
         plan.nodes.front().inputs.push_back(plan_input_pin("input_b"));
         runtime::RunContext ctx("run-python-multi-input", "python-worker");
@@ -1005,7 +989,8 @@ TEST_CASE("PythonWorkerBridge: validates command input binding shape",
     }
 
     SECTION("single input without binding is rejected") {
-        auto plan = single_python_plan("python_missing_binding", "external_python", spec.cache_identity);
+        auto plan =
+            single_python_plan("python_missing_binding", "external_python", spec.cache_identity);
         plan.nodes.front().inputs.push_back(plan_input_pin());
         runtime::RunContext ctx("run-python-missing-binding", "python-worker");
         auto result = executor.execute(plan, ctx);
@@ -1048,12 +1033,10 @@ TEST_CASE("PythonWorkerBridge: installs Runtime executor and writes RunContext o
     auto result = executor.execute(plan, ctx);
 
     REQUIRE(result.all_succeeded);
-    REQUIRE(ctx.has_data("external_python",
-                         std::string(python::kPythonOutputPinId),
+    REQUIRE(ctx.has_data("external_python", std::string(python::kPythonOutputPinId),
                          std::string(python::kPythonJsonSchemaId),
                          std::string(python::kPythonJsonTypeId)));
-    const auto payload = ctx.get_data("external_python",
-                                      std::string(python::kPythonOutputPinId),
+    const auto payload = ctx.get_data("external_python", std::string(python::kPythonOutputPinId),
                                       std::string(python::kPythonJsonSchemaId),
                                       std::string(python::kPythonJsonTypeId));
     REQUIRE(nlohmann::json::parse(text(payload)).at("echo").at("bearing_deg").get<int>() == 42);
@@ -1097,10 +1080,8 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
     INFO(diagnostics_text(ctx.diagnostic_sink().collect_all()));
     REQUIRE(result.all_succeeded);
     REQUIRE(std::filesystem::is_regular_file(temp.root / "artifact_output.npy"));
-    const auto payload = ctx.get_data("artifact_python",
-                                      std::string(python::kPythonOutputPinId),
-                                      "TensorField",
-                                      "example.tensor_field");
+    const auto payload = ctx.get_data("artifact_python", std::string(python::kPythonOutputPinId),
+                                      "TensorField", "example.tensor_field");
     const auto descriptor = nlohmann::json::parse(text(payload));
     REQUIRE(descriptor.at("kind").get<std::string>() == "openocean.artifact_descriptor");
     REQUIRE(descriptor.at("descriptor_version").get<std::uint32_t>() == 1U);
@@ -1149,8 +1130,7 @@ TEST_CASE("PythonWorkerBridge: writes artifact descriptor payload into RunContex
     REQUIRE(node_record->attributes.at("artifact.output.output.transport.kind") == "file");
     REQUIRE(node_record->attributes.at("artifact.output.output.media_type") == "application/x-npy");
     REQUIRE(std::any_of(snapshot.outputs.begin(), snapshot.outputs.end(), [](const auto& output) {
-        return output.node_id == "artifact_python" &&
-               output.pin_id == "output" &&
+        return output.node_id == "artifact_python" && output.pin_id == "output" &&
                output.content_type == "application/vnd.openocean.artifact-descriptor+json" &&
                output.artifact_uri == "artifact://python/artifact_python/output";
     }));
@@ -1166,9 +1146,8 @@ TEST_CASE("PythonWorkerBridge: cache hit restores Python provenance facts into R
     spec.environment["OO_MOCK_ENV"] = "cache-alpha";
     auto identity = python::python_worker_effective_cache_identity(spec);
     REQUIRE(identity.ok());
-    auto plan = single_python_plan("python_cache_snapshot_plan",
-                                   "external_python",
-                                   identity.value());
+    auto plan =
+        single_python_plan("python_cache_snapshot_plan", "external_python", identity.value());
 
     python::PythonWorkerOptions first_options;
     first_options.specs_by_node_id["external_python"] = spec;
@@ -1202,9 +1181,10 @@ TEST_CASE("PythonWorkerBridge: cache hit restores Python provenance facts into R
     auto read = writer.read_json(snapshot_path);
     REQUIRE(read.ok());
     const auto snapshot = std::move(read).value();
-    REQUIRE(std::any_of(snapshot.cache_records.begin(), snapshot.cache_records.end(), [](const auto& record) {
-        return record.node_id == "external_python" && record.outcome == "hit";
-    }));
+    REQUIRE(std::any_of(snapshot.cache_records.begin(), snapshot.cache_records.end(),
+                        [](const auto& record) {
+                            return record.node_id == "external_python" && record.outcome == "hit";
+                        }));
     const auto* node_record = find_snapshot_node(snapshot, "external_python");
     REQUIRE(node_record != nullptr);
     REQUIRE(node_record->skipped_by_cache);
@@ -1238,15 +1218,15 @@ TEST_CASE("PythonWorker smoke: compiles and runs connected Blueprint Python.Exte
 
     INFO(diagnostics_text(ctx.diagnostic_sink().collect_all()));
     REQUIRE(result.all_succeeded);
-    const auto payload = ctx.get_data("sink_python",
-                                      std::string(python::kPythonOutputPinId),
+    const auto payload = ctx.get_data("sink_python", std::string(python::kPythonOutputPinId),
                                       std::string(python::kPythonJsonSchemaId),
                                       std::string(python::kPythonJsonTypeId));
     const auto parsed = nlohmann::json::parse(text(payload));
     REQUIRE(parsed.at("echo").at("echo").at("seed").get<int>() == 7);
 }
 
-TEST_CASE("Python worker cleanup owns descendants and inherited pipes", "[python][unit][process-tree]") {
+TEST_CASE("Python worker cleanup owns descendants and inherited pipes",
+          "[python][unit][process-tree]") {
     TempDir temp;
     auto spec = success_spec(temp.root);
     const auto script = temp.root / "descendant.py";
@@ -1278,7 +1258,8 @@ TEST_CASE("Python timeout includes a blocked stdin writer", "[python][unit][proc
     std::ofstream(spec.worker_script) << "import time; time.sleep(15)\n";
     spec.timeout = std::chrono::milliseconds(250);
     auto request = request_with_input();
-    request.inputs.begin()->second.payload = bytes(nlohmann::json({{"large", std::string(128 * 1024, 'x')}}).dump());
+    request.inputs.begin()->second.payload =
+        bytes(nlohmann::json({{"large", std::string(128 * 1024, 'x')}}).dump());
     const auto started = std::chrono::steady_clock::now();
     const auto result = python::PythonProcess{}.run(spec, request);
     CHECK(result.timed_out);
@@ -1293,10 +1274,14 @@ TEST_CASE("Python cancellation interrupts a blocked input pipe", "[python][unit]
     std::ofstream(spec.worker_script) << "import time; time.sleep(15)\n";
     spec.timeout = std::chrono::seconds(10);
     auto request = request_with_input();
-    request.inputs.begin()->second.payload = bytes(nlohmann::json({{"large", std::string(128 * 1024, 'x')}}).dump());
+    request.inputs.begin()->second.payload =
+        bytes(nlohmann::json({{"large", std::string(128 * 1024, 'x')}}).dump());
     concurrency::CancellationTokenSource cancelled;
     request.cancellation = cancelled.token();
-    std::jthread trigger([&] { std::this_thread::sleep_for(std::chrono::milliseconds(250)); cancelled.cancel(); });
+    std::jthread trigger([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        cancelled.cancel();
+    });
     const auto started = std::chrono::steady_clock::now();
     const auto result = python::PythonProcess{}.run(spec, request);
     CHECK(result.status.code() == ErrorCode::kCancelled);
@@ -1304,11 +1289,13 @@ TEST_CASE("Python cancellation interrupts a blocked input pipe", "[python][unit]
     CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
 }
 
-TEST_CASE("Python workers share cancellable admission with pooled workers", "[python][unit][worker-budget]") {
+TEST_CASE("Python workers share cancellable admission with pooled workers",
+          "[python][unit][worker-budget]") {
     TempDir temp;
     auto spec = success_spec(temp.root);
     auto budget = std::make_shared<process::ProcessWorkerBudget>(1);
-    auto reserved = budget->acquire(budget.get(), std::chrono::steady_clock::now() + std::chrono::seconds(1));
+    auto reserved =
+        budget->acquire(budget.get(), std::chrono::steady_clock::now() + std::chrono::seconds(1));
     REQUIRE(reserved.ok());
     auto held = std::move(reserved).value();
     auto request = request_with_input();
@@ -1316,7 +1303,8 @@ TEST_CASE("Python workers share cancellable admission with pooled workers", "[py
     request.budget_owner = &request;
     concurrency::CancellationTokenSource cancelled;
     request.cancellation = cancelled.token();
-    auto waiting = std::async(std::launch::async, [&] { return python::PythonProcess{}.run(spec, request); });
+    auto waiting =
+        std::async(std::launch::async, [&] { return python::PythonProcess{}.run(spec, request); });
     CHECK(waiting.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout);
     cancelled.cancel();
     CHECK(waiting.get().status.code() == ErrorCode::kCancelled);

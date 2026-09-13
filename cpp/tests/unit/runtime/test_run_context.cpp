@@ -1,11 +1,12 @@
 /// @file test_run_context.cpp
 /// @brief RunContext 的完整测试 — 验证所有基础设施对象聚合正确。
 
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
 #include <catch2/catch_test_macros.hpp>
-#include <vector>
 #include <stdexcept>
+#include <vector>
+
+#include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/runtime/run_context.hpp"
 
 using namespace openocean::runtime;
 namespace diagnostics = openocean::diagnostics;
@@ -19,7 +20,8 @@ TEST_CASE("RunContext: 构造", "[runtime]") {
 TEST_CASE("RunContext contains throwing event consumers and preserves the delivery failure",
           "[runtime][defensive]") {
     RunContext context("events-run", "events");
-    context.set_event_sink([](const ExecutionEvent&) { throw std::runtime_error("consumer failed"); });
+    context.set_event_sink(
+        [](const ExecutionEvent&) { throw std::runtime_error("consumer failed"); });
     REQUIRE_NOTHROW(context.emit_event(ExecutionEvent{}));
     REQUIRE(context.last_trace_status().is_error());
     REQUIRE(context.last_trace_status().location() == "runtime.events");
@@ -115,8 +117,7 @@ TEST_CASE("RunContext: cooperative pause records reason checkpoint and resume st
     REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kResuming);
 }
 
-TEST_CASE("RunContext: cancellation has priority over pause",
-          "[runtime][unit][defensive]") {
+TEST_CASE("RunContext: cancellation has priority over pause", "[runtime][unit][defensive]") {
     RunContext ctx("run-cancel-priority", "pause-workflow");
 
     ctx.request_pause("pause first");
@@ -132,8 +133,7 @@ TEST_CASE("RunContext: cancellation has priority over pause",
     REQUIRE(ctx.lifecycle_state() == RunLifecycleState::kCancelling);
 }
 
-TEST_CASE("RunContext: resume checkpoint skips completed nodes",
-          "[runtime][unit][defensive]") {
+TEST_CASE("RunContext: resume checkpoint skips completed nodes", "[runtime][unit][defensive]") {
     RunContext ctx("run-resume", "resume-workflow");
 
     ResumeCheckpoint checkpoint;

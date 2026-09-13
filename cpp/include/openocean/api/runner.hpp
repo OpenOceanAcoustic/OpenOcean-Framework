@@ -2,6 +2,12 @@
 /// @file runner.hpp
 /// @brief Product-facing Runner API for compile + execute + cache + snapshot.
 
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
@@ -9,14 +15,8 @@
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/runtime/run_control.hpp"
-#include "openocean/trace/trace_recorder.hpp"
 #include "openocean/simulation/runtime.hpp"
-
-#include <filesystem>
-#include <memory>
-#include <optional>
-#include <string>
-#include <vector>
+#include "openocean/trace/trace_recorder.hpp"
 
 namespace openocean {
 namespace api {
@@ -75,9 +75,7 @@ struct RunnerResult {
     Status trace_status = Status::Ok();
     std::optional<simulation::SimulationStatus> simulation_status;
 
-    [[nodiscard]] bool ok() const noexcept {
-        return status == RunnerStatus::kSucceeded;
-    }
+    [[nodiscard]] bool ok() const noexcept { return status == RunnerStatus::kSucceeded; }
 };
 
 class Runner {

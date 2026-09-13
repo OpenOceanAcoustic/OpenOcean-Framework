@@ -1,13 +1,13 @@
 #pragma once
 
-#include "manifest.hpp"
-#include "openocean/contracts/payload_schema.hpp"
-
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "manifest.hpp"
+#include "openocean/contracts/payload_schema.hpp"
 
 namespace openocean::plugin {
 
@@ -113,20 +113,16 @@ struct EditorExportResult {
     [[nodiscard]] bool ok() const noexcept { return validation.ok(); }
 };
 
-[[nodiscard]] contracts::ContractValidationResult
-validate_editor_plugin_spec(const EditorPluginSpec& spec,
-                            const EditorExportOptions& options = {});
+[[nodiscard]] contracts::ContractValidationResult validate_editor_plugin_spec(
+    const EditorPluginSpec& spec, const EditorExportOptions& options = {});
 
-[[nodiscard]] EditorExportResult
-export_editor_plugin(const EditorPluginSpec& spec,
-                     const EditorExportOptions& options = {});
+[[nodiscard]] EditorExportResult export_editor_plugin(const EditorPluginSpec& spec,
+                                                      const EditorExportOptions& options = {});
 
-[[nodiscard]] contracts::PayloadSchema
-export_editor_payload_schema(const EditorPayloadSpec& spec,
-                             const EditorExportOptions& options = {});
+[[nodiscard]] contracts::PayloadSchema export_editor_payload_schema(
+    const EditorPayloadSpec& spec, const EditorExportOptions& options = {});
 
-[[nodiscard]] std::string
-export_editor_payload_json(const EditorPayloadSpec& spec,
-                           const EditorExportOptions& options = {});
+[[nodiscard]] std::string export_editor_payload_json(const EditorPayloadSpec& spec,
+                                                     const EditorExportOptions& options = {});
 
 }  // namespace openocean::plugin

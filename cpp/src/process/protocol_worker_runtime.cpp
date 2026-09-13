@@ -1,22 +1,21 @@
 #include "openocean/process/protocol_worker_runtime.hpp"
 
-#include "openocean/artifact/artifact_transport.hpp"
-#include "openocean/artifact/shared_artifact_store.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
-#include "openocean/process/plugin_data_plane.hpp"
-#include "openocean/wire/stable_abi.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#include "openocean/artifact/artifact_transport.hpp"
+#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/process/plugin_data_plane.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 namespace openocean::process {
 
@@ -28,17 +27,10 @@ using Json = nlohmann::json;
     return value.find('\0') != std::string_view::npos;
 }
 
-[[nodiscard]] Status protocol_error(ErrorCode code,
-                                    std::string message,
-                                    std::string field_path,
+[[nodiscard]] Status protocol_error(ErrorCode code, std::string message, std::string field_path,
                                     std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "process.protocol_worker",
-                         {},
-                         {},
-                         std::move(field_path),
-                         std::move(suggestion));
+    return Status::Error(code, std::move(message), "process.protocol_worker", {}, {},
+                         std::move(field_path), std::move(suggestion));
 }
 
 [[nodiscard]] ProtocolWorkerPayload string_to_payload(std::string_view text) {
@@ -49,40 +41,33 @@ using Json = nlohmann::json;
     return std::string(payload.begin(), payload.end());
 }
 
-[[nodiscard]] Status validate_pin_id(std::string_view value,
-                                     std::string field_path) {
+[[nodiscard]] Status validate_pin_id(std::string_view value, std::string field_path) {
     if (value.empty() || contains_nul(value)) {
-        return protocol_error(ErrorCode::kInvalidArgument,
-                              "protocol worker pin id is invalid",
+        return protocol_error(ErrorCode::kInvalidArgument, "protocol worker pin id is invalid",
                               std::move(field_path),
                               "Use a non-empty pin id without embedded NUL bytes.");
     }
     return Status::Ok();
 }
 
-[[nodiscard]] Result<std::string> normalize_payload_json(
-    const ProtocolWorkerPayload& payload) {
+[[nodiscard]] Result<std::string> normalize_payload_json(const ProtocolWorkerPayload& payload) {
     if (payload.empty()) return Result<std::string>::Ok(Json::object().dump());
     auto text = payload_to_string(payload);
     auto parsed = Json::parse(text, nullptr, false);
     if (parsed.is_discarded()) {
         return Result<std::string>::Error(protocol_error(
-            ErrorCode::kJsonSyntax,
-            "protocol worker input payload is not valid JSON",
-            "payload",
+            ErrorCode::kJsonSyntax, "protocol worker input payload is not valid JSON", "payload",
             "Send a UTF-8 JSON value or use an artifact descriptor payload."));
     }
     return Result<std::string>::Ok(std::move(text));
 }
 
 [[nodiscard]] std::optional<ProtocolWorkerRuntimeSpec> spec_for_node(
-    const ProtocolWorkerRuntimeOptions& options,
-    const compiler::PlanNode& node) {
+    const ProtocolWorkerRuntimeOptions& options, const compiler::PlanNode& node) {
     const auto by_node = options.specs_by_node_id.find(node.node_id);
     if (by_node != options.specs_by_node_id.end()) return by_node->second;
 
-    const auto by_executor = options.specs_by_executor_key.find(
-        runtime::node_executor_key(node));
+    const auto by_executor = options.specs_by_executor_key.find(runtime::node_executor_key(node));
     if (by_executor != options.specs_by_executor_key.end()) {
         return by_executor->second;
     }
@@ -90,19 +75,17 @@ using Json = nlohmann::json;
     const auto by_manifest = options.specs_by_manifest_node_id.find(node.manifest_node_id);
     if (by_manifest != options.specs_by_manifest_node_id.end()) return by_manifest->second;
 
-    const auto by_default = options.specs_by_manifest_node_id.find(
-        options.default_manifest_node_id);
+    const auto by_default =
+        options.specs_by_manifest_node_id.find(options.default_manifest_node_id);
     if (by_default != options.specs_by_manifest_node_id.end()) return by_default->second;
 
     return std::nullopt;
 }
 
 [[nodiscard]] const compiler::PlanPinContract* find_output_pin(
-    const compiler::PlanNode& node,
-    std::string_view output_pin_id) noexcept {
-    const auto it = std::find_if(node.outputs.begin(), node.outputs.end(), [&](const auto& pin) {
-        return pin.pin_id == output_pin_id;
-    });
+    const compiler::PlanNode& node, std::string_view output_pin_id) noexcept {
+    const auto it = std::find_if(node.outputs.begin(), node.outputs.end(),
+                                 [&](const auto& pin) { return pin.pin_id == output_pin_id; });
     return it == node.outputs.end() ? nullptr : &(*it);
 }
 
@@ -142,10 +125,8 @@ void merge_json_overlay(Json& base, const Json& overlay) {
     return json_payload(*base);
 }
 
-void record_process_trace(const runtime::RunContext& context,
-                          const compiler::PlanNode& node,
-                          const ProtocolWorkerRuntimeSpec& spec,
-                          std::string name,
+void record_process_trace(const runtime::RunContext& context, const compiler::PlanNode& node,
+                          const ProtocolWorkerRuntimeSpec& spec, std::string name,
                           const ProtocolWorkerRuntimeResult* result = nullptr) {
     trace::TraceEvent event;
     event.channel = trace::TraceChannel::kProcess;
@@ -167,23 +148,21 @@ void record_process_trace(const runtime::RunContext& context,
 }
 
 [[nodiscard]] Result<ProtocolWorkerPayload> input_for_node(
-    const ProtocolWorkerRuntimeOptions& options,
-    const ProtocolWorkerRuntimeSpec& spec,
-    const compiler::PlanNode& node,
-    const runtime::RunContext& context) {
+    const ProtocolWorkerRuntimeOptions& options, const ProtocolWorkerRuntimeSpec& spec,
+    const compiler::PlanNode& node, const runtime::RunContext& context) {
     const auto default_it = options.default_inputs_by_node_id.find(node.node_id);
     const auto default_payload = default_it == options.default_inputs_by_node_id.end()
-        ? options.default_input_payload
-        : default_it->second;
+                                     ? options.default_input_payload
+                                     : default_it->second;
     const compiler::PlanPinContract* input = nullptr;
     for (const auto& candidate : node.inputs) {
         if (candidate.kind != blueprint::PinKind::kData) continue;
         if (input != nullptr) {
-            return Result<ProtocolWorkerPayload>::Error(protocol_error(
-                ErrorCode::kInvalidArgument,
-                "protocol worker node supports exactly one data input pin",
-                "inputs",
-                "Use one Stable ABI payload input; exec pins stay on the Framework control plane."));
+            return Result<ProtocolWorkerPayload>::Error(
+                protocol_error(ErrorCode::kInvalidArgument,
+                               "protocol worker node supports exactly one data input pin", "inputs",
+                               "Use one Stable ABI payload input; exec pins stay on the Framework "
+                               "control plane."));
         }
         input = &candidate;
     }
@@ -192,54 +171,42 @@ void record_process_trace(const runtime::RunContext& context,
     }
     if (input->pin_id != spec.input_pin_id) {
         return Result<ProtocolWorkerPayload>::Error(protocol_error(
-            ErrorCode::kInvalidArgument,
-            "protocol worker input pin does not match runtime spec",
+            ErrorCode::kInvalidArgument, "protocol worker input pin does not match runtime spec",
             "input_pin_id",
             "Set ProtocolWorkerRuntimeSpec::input_pin_id to the compiled input pin."));
     }
 
     if (context.has_data(node.node_id, input->pin_id, input->schema_id, input->type_id)) {
-        auto materialized = context.get_data(node.node_id,
-                                             input->pin_id,
-                                             input->schema_id,
-                                             input->type_id);
+        auto materialized =
+            context.get_data(node.node_id, input->pin_id, input->schema_id, input->type_id);
         materialized = overlay_payloads(default_payload, materialized);
         return Result<ProtocolWorkerPayload>::Ok(std::move(materialized));
     }
 
     const auto bindings = context.data_input_bindings(node.node_id);
-    const auto binding_it = std::find_if(bindings.begin(), bindings.end(), [&](const auto& binding) {
-        return binding.target_pin_id == input->pin_id;
-    });
+    const auto binding_it =
+        std::find_if(bindings.begin(), bindings.end(),
+                     [&](const auto& binding) { return binding.target_pin_id == input->pin_id; });
     if (binding_it == bindings.end()) {
         if (default_it != options.default_inputs_by_node_id.end()) {
             return Result<ProtocolWorkerPayload>::Ok(default_it->second);
         }
         return Result<ProtocolWorkerPayload>::Error(protocol_error(
-            ErrorCode::kMissingDependency,
-            "protocol worker input has no upstream data binding",
-            "edges",
-            "Connect the process worker input pin or provide a default input."));
+            ErrorCode::kMissingDependency, "protocol worker input has no upstream data binding",
+            "edges", "Connect the process worker input pin or provide a default input."));
     }
-    if (!context.has_data(binding_it->source_node_id,
-                          binding_it->source_pin_id,
-                          binding_it->schema_id,
-                          binding_it->source_type_id)) {
+    if (!context.has_data(binding_it->source_node_id, binding_it->source_pin_id,
+                          binding_it->schema_id, binding_it->source_type_id)) {
         return Result<ProtocolWorkerPayload>::Error(protocol_error(
-            ErrorCode::kMissingDependency,
-            "protocol worker upstream payload is missing",
-            "data",
+            ErrorCode::kMissingDependency, "protocol worker upstream payload is missing", "data",
             "Ensure the upstream node writes the protocol worker input payload."));
     }
     return Result<ProtocolWorkerPayload>::Ok(
-        context.get_data(binding_it->source_node_id,
-                         binding_it->source_pin_id,
-                         binding_it->schema_id,
-                         binding_it->source_type_id));
+        context.get_data(binding_it->source_node_id, binding_it->source_pin_id,
+                         binding_it->schema_id, binding_it->source_type_id));
 }
 
-void emit_protocol_diagnostic(runtime::RunContext& context,
-                              const compiler::PlanNode& node,
+void emit_protocol_diagnostic(runtime::RunContext& context, const compiler::PlanNode& node,
                               const Status& status) {
     diagnostics::Diagnostic diagnostic;
     diagnostic.severity = diagnostics::Severity::kError;
@@ -248,8 +215,7 @@ void emit_protocol_diagnostic(runtime::RunContext& context,
     if (status.code() == ErrorCode::kPluginVersionMismatch) {
         diagnostic.code = "OO-PROCESS-WORKER-PROTOCOL-001";
     }
-    if (status.code() == ErrorCode::kJsonSyntax ||
-        status.code() == ErrorCode::kParseError ||
+    if (status.code() == ErrorCode::kJsonSyntax || status.code() == ErrorCode::kParseError ||
         status.code() == ErrorCode::kTypeMismatch) {
         diagnostic.code = "OO-PROCESS-WORKER-PROTOCOL-002";
     }
@@ -268,8 +234,7 @@ void emit_protocol_diagnostic(runtime::RunContext& context,
     context.diagnostic_sink().emit(std::move(diagnostic));
 }
 
-void emit_worker_console_diagnostics(runtime::RunContext& context,
-                                     const compiler::PlanNode& node,
+void emit_worker_console_diagnostics(runtime::RunContext& context, const compiler::PlanNode& node,
                                      const ProtocolWorkerPayload& payload) {
     constexpr std::size_t kMaxDiagnostics = 64U;
     constexpr std::size_t kMaxMessageBytes = 4096U;
@@ -290,11 +255,16 @@ void emit_worker_console_diagnostics(runtime::RunContext& context,
 
         diagnostics::Diagnostic diagnostic;
         const auto severity = item.value("severity", "info");
-        if (severity == "debug") diagnostic.severity = diagnostics::Severity::kDebug;
-        else if (severity == "warning") diagnostic.severity = diagnostics::Severity::kWarning;
-        else if (severity == "error") diagnostic.severity = diagnostics::Severity::kError;
-        else if (severity == "fatal") diagnostic.severity = diagnostics::Severity::kFatal;
-        else diagnostic.severity = diagnostics::Severity::kInfo;
+        if (severity == "debug")
+            diagnostic.severity = diagnostics::Severity::kDebug;
+        else if (severity == "warning")
+            diagnostic.severity = diagnostics::Severity::kWarning;
+        else if (severity == "error")
+            diagnostic.severity = diagnostics::Severity::kError;
+        else if (severity == "fatal")
+            diagnostic.severity = diagnostics::Severity::kFatal;
+        else
+            diagnostic.severity = diagnostics::Severity::kInfo;
         diagnostic.code = item.value("code", "OO-PROCESS-WORKER-CONSOLE-001");
         if (diagnostic.code.empty()) diagnostic.code = "OO-PROCESS-WORKER-CONSOLE-001";
         diagnostic.message = std::move(message);
@@ -305,11 +275,10 @@ void emit_worker_console_diagnostics(runtime::RunContext& context,
     }
 }
 
-[[nodiscard]] std::vector<std::string> manifest_ids(
-    const ProtocolWorkerRuntimeOptions& options) {
+[[nodiscard]] std::vector<std::string> manifest_ids(const ProtocolWorkerRuntimeOptions& options) {
     std::vector<std::string> ids;
-    ids.reserve(options.specs_by_executor_key.size() +
-                options.specs_by_manifest_node_id.size() + 1U);
+    ids.reserve(options.specs_by_executor_key.size() + options.specs_by_manifest_node_id.size() +
+                1U);
     for (const auto& [id, _] : options.specs_by_executor_key) {
         if (!id.empty()) ids.push_back(id);
     }
@@ -337,16 +306,15 @@ Status validate_protocol_worker_runtime_spec(const ProtocolWorkerRuntimeSpec& sp
     if (!status.ok()) return status;
 
     if (spec.pool_key.protocol_version != spec.worker.protocol_version) {
-        return protocol_error(ErrorCode::kPluginVersionMismatch,
-                              "protocol worker key and spec protocol versions differ",
-                              "protocol_version",
-                              "Use one protocol version for the ProcessPoolKey and ProcessWorkerSpec.");
+        return protocol_error(
+            ErrorCode::kPluginVersionMismatch,
+            "protocol worker key and spec protocol versions differ", "protocol_version",
+            "Use one protocol version for the ProcessPoolKey and ProcessWorkerSpec.");
     }
     if (spec.pool_key.cache_identity != spec.worker.cache_identity) {
-        return protocol_error(ErrorCode::kInvalidArgument,
-                              "protocol worker key and spec cache identities differ",
-                              "cache_identity",
-                              "Use the same stable worker contract identity in key and spec.");
+        return protocol_error(
+            ErrorCode::kInvalidArgument, "protocol worker key and spec cache identities differ",
+            "cache_identity", "Use the same stable worker contract identity in key and spec.");
     }
     if (spec.pool_key.executable_digest != spec.worker.executable_digest) {
         return protocol_error(ErrorCode::kInvalidArgument,
@@ -368,9 +336,7 @@ std::string protocol_worker_effective_cache_identity(const ProcessPoolKey& key) 
 }
 
 std::map<std::string, std::string> protocol_worker_snapshot_attributes(
-    const ProtocolWorkerRuntimeSpec& spec,
-    const ProcessRunResult& result,
-    bool pooled) {
+    const ProtocolWorkerRuntimeSpec& spec, const ProcessRunResult& result, bool pooled) {
     auto attributes = process_pool_snapshot_attributes(spec.pool_key, result);
     for (const auto& [key, value] : spec.snapshot_attributes) {
         if (!key.empty()) attributes[key] = value;
@@ -379,14 +345,12 @@ std::map<std::string, std::string> protocol_worker_snapshot_attributes(
     attributes["process.worker.protocol"] = spec.pool_key.protocol_version;
     attributes["process.worker.cache_identity"] = spec.pool_key.cache_identity;
     attributes["process.worker.executable_digest"] = spec.pool_key.executable_digest;
-    attributes["process.worker.environment_fingerprint"] =
-        spec.pool_key.environment_fingerprint;
+    attributes["process.worker.environment_fingerprint"] = spec.pool_key.environment_fingerprint;
     attributes["process.worker.plugin_id"] = spec.pool_key.plugin_id;
     attributes["process.worker.plugin_version"] = spec.pool_key.plugin_version;
     attributes["process.worker.abi_version"] = spec.pool_key.abi_version;
     attributes["process.worker.manifest_node_id"] = spec.pool_key.manifest_node_id;
-    attributes["process.worker.stderr_bytes"] =
-        std::to_string(result.stderr_text.size());
+    attributes["process.worker.stderr_bytes"] = std::to_string(result.stderr_text.size());
     PluginDataPlaneFacts data_plane;
     data_plane.worker = spec.pool_key;
     auto materialized = materialize_plugin_data_plane(data_plane);
@@ -401,21 +365,18 @@ std::map<std::string, std::string> protocol_worker_snapshot_attributes(
 namespace {
 
 [[nodiscard]] std::optional<wire::PayloadEnvelope> merge_stable_envelope_attributes(
-    const Json& envelope_json,
-    std::map<std::string, std::string>& attributes) {
+    const Json& envelope_json, std::map<std::string, std::string>& attributes) {
     auto envelope = wire::payload_envelope_from_json(envelope_json.dump());
     if (envelope.is_error()) return std::nullopt;
     for (const auto& [key, value] :
-         plugin_data_plane_envelope_attributes(envelope.value(),
-                                               "process.worker.output")) {
+         plugin_data_plane_envelope_attributes(envelope.value(), "process.worker.output")) {
         attributes[key] = value;
     }
     return envelope.value();
 }
 
 [[nodiscard]] std::map<std::string, std::string> protocol_output_attributes(
-    const ProtocolWorkerRuntimeSpec& spec,
-    const ProtocolWorkerPayload& output_payload) {
+    const ProtocolWorkerRuntimeSpec& spec, const ProtocolWorkerPayload& output_payload) {
     std::map<std::string, std::string> attributes;
     const auto text = payload_to_string(output_payload);
     const auto parsed = Json::parse(text, nullptr, false);
@@ -487,13 +448,9 @@ namespace {
 }  // namespace
 
 ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
-    const ProtocolWorkerRuntimeSpec& spec,
-    const ProtocolWorkerPayload& input_payload,
-    std::string request_id,
-    std::string run_id,
-    std::string node_id,
-    ProcessPoolManager* pool_manager,
-    concurrency::CancellationToken cancellation) const {
+    const ProtocolWorkerRuntimeSpec& spec, const ProtocolWorkerPayload& input_payload,
+    std::string request_id, std::string run_id, std::string node_id,
+    ProcessPoolManager* pool_manager, concurrency::CancellationToken cancellation) const {
     ProtocolWorkerRuntimeResult result;
     result.pooled = spec.use_pool;
 
@@ -503,24 +460,21 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
         return result;
     }
     if (request_id.empty() || contains_nul(request_id)) {
-        result.status = protocol_error(ErrorCode::kInvalidArgument,
-                                       "protocol worker request_id is invalid",
-                                       "request_id",
-                                       "Use a non-empty request id without embedded NUL bytes.");
+        result.status =
+            protocol_error(ErrorCode::kInvalidArgument, "protocol worker request_id is invalid",
+                           "request_id", "Use a non-empty request id without embedded NUL bytes.");
         return result;
     }
     if (node_id.empty() || contains_nul(node_id)) {
-        result.status = protocol_error(ErrorCode::kInvalidArgument,
-                                       "protocol worker node_id is invalid",
-                                       "node_id",
-                                       "Use a non-empty node id without embedded NUL bytes.");
+        result.status =
+            protocol_error(ErrorCode::kInvalidArgument, "protocol worker node_id is invalid",
+                           "node_id", "Use a non-empty node id without embedded NUL bytes.");
         return result;
     }
     if (run_id.empty() || contains_nul(run_id)) {
-        result.status = protocol_error(ErrorCode::kInvalidArgument,
-                                       "protocol worker run_id is invalid",
-                                       "run_id",
-                                       "Use a non-empty stable run id without embedded NUL bytes.");
+        result.status =
+            protocol_error(ErrorCode::kInvalidArgument, "protocol worker run_id is invalid",
+                           "run_id", "Use a non-empty stable run id without embedded NUL bytes.");
         return result;
     }
 
@@ -560,8 +514,7 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
         if (pool_manager == nullptr) {
             result.status = protocol_error(
                 ErrorCode::kInvalidArgument,
-                "protocol worker pooling requires a ProcessPoolManager",
-                "pool_manager",
+                "protocol worker pooling requires a ProcessPoolManager", "pool_manager",
                 "Pass a live ProcessPoolManager or disable pooling for one-shot execution.");
             return result;
         }
@@ -575,8 +528,8 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
     one_shot_policy.max_requests_per_worker = 1;
     one_shot_policy.reset_after_run = false;
     ProcessPoolManager one_shot_pool(one_shot_policy,
-        pool_manager ? pool_manager->worker_budget() : nullptr,
-        pool_manager ? pool_manager->budget_owner() : nullptr);
+                                     pool_manager ? pool_manager->worker_budget() : nullptr,
+                                     pool_manager ? pool_manager->budget_owner() : nullptr);
     auto one_shot_result = execute_with_pool(one_shot_pool);
     one_shot_result.pooled = false;
     one_shot_pool.shutdown();
@@ -584,12 +537,12 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
 }
 
 Result<ProtocolWorkerSimulationSession> ProtocolWorkerSimulationSession::open(
-    const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool,
-    std::string run_id, std::string node_id, std::string init_payload_json,
+    const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool, std::string run_id,
+    std::string node_id, std::string init_payload_json,
     concurrency::CancellationToken cancellation) {
     if (spec.worker.protocol_version != kProcessWorkerProtocolV4 ||
-        spec.pool_key.protocol_version != kProcessWorkerProtocolV4 ||
-        run_id.empty() || node_id.empty() || contains_nul(run_id) || contains_nul(node_id)) {
+        spec.pool_key.protocol_version != kProcessWorkerProtocolV4 || run_id.empty() ||
+        node_id.empty() || contains_nul(run_id) || contains_nul(node_id)) {
         return Result<ProtocolWorkerSimulationSession>::Error(
             ErrorCode::kInvalidArgument,
             "stateful process session requires v4 protocol and valid run/node ids");
@@ -613,8 +566,7 @@ ProcessRunResult ProtocolWorkerSimulationSession::command(std::string command_na
                                                           std::string payload_json) {
     ProcessRunRequest request;
     request.cancellation = cancellation_;
-    request.request_id = run_id_ + "." + node_id_ + "." +
-                         std::to_string(++sequence_);
+    request.request_id = run_id_ + "." + node_id_ + "." + std::to_string(++sequence_);
     request.run_id = run_id_;
     request.node_id = node_id_;
     request.command = std::move(command_name);
@@ -632,8 +584,7 @@ ProcessRunResult ProtocolWorkerSimulationSession::checkpoint() {
     return command("sim_checkpoint", "{}");
 }
 
-ProcessRunResult ProtocolWorkerSimulationSession::restore(
-    std::string checkpoint_payload_json) {
+ProcessRunResult ProtocolWorkerSimulationSession::restore(std::string checkpoint_payload_json) {
     return command("sim_restore", std::move(checkpoint_payload_json));
 }
 
@@ -641,8 +592,8 @@ ProcessRunResult ProtocolWorkerSimulationSession::finalize() {
     if (finalized_) {
         ProcessRunResult result;
         result.status = protocol_error(ErrorCode::kInvalidArgument,
-                                       "simulation worker session is already finalized",
-                                       "session", "Finalize a session only once.");
+                                       "simulation worker session is already finalized", "session",
+                                       "Finalize a session only once.");
         return result;
     }
     auto result = command("sim_finalize", "{}");
@@ -654,23 +605,24 @@ namespace {
 
 class ProcessStatefulExecutor final : public simulation::StatefulExecutor {
 public:
-    ProcessStatefulExecutor(ProtocolWorkerRuntimeSpec spec,
-                            ProcessPoolManager* pool,
-                            std::string run_id,
-                            std::string instance_id,
+    ProcessStatefulExecutor(ProtocolWorkerRuntimeSpec spec, ProcessPoolManager* pool,
+                            std::string run_id, std::string instance_id,
                             concurrency::CancellationToken cancellation)
-        : spec_(std::move(spec)), pool_(pool), run_id_(std::move(run_id)),
-          instance_id_(std::move(instance_id)), cancellation_(std::move(cancellation)) {}
+        : spec_(std::move(spec)),
+          pool_(pool),
+          run_id_(std::move(run_id)),
+          instance_id_(std::move(instance_id)),
+          cancellation_(std::move(cancellation)) {}
 
-    Result<simulation::ActivationResult> activate(
-        const simulation::SimulationEvent& event,
-        runtime::RunContext& context) override {
+    Result<simulation::ActivationResult> activate(const simulation::SimulationEvent& event,
+                                                  runtime::RunContext& context) override {
         cancellation_ = context.cancellation_token();
         if (session_) session_->set_cancellation_token(cancellation_);
         auto status = ensure_session();
         if (!status.ok()) return Result<simulation::ActivationResult>::Error(status);
-        if (!session_) return Result<simulation::ActivationResult>::Error(Status::Error(
-            ErrorCode::kInternal, "successful initialization produced no worker session"));
+        if (!session_)
+            return Result<simulation::ActivationResult>::Error(Status::Error(
+                ErrorCode::kInternal, "successful initialization produced no worker session"));
         const std::string payload(event.payload.begin(), event.payload.end());
         auto response = session_->activate(payload.empty() ? "{}" : payload);
         if (!response.ok()) return Result<simulation::ActivationResult>::Error(response.status);
@@ -684,33 +636,31 @@ public:
     hashing::Digest state_digest() const override { return state_digest_; }
 
     Result<simulation::StateCheckpointPayload> checkpoint() const override {
-        if (!session_.has_value()) return Result<simulation::StateCheckpointPayload>::Error(
-            ErrorCode::kInvalidArgument, "stateful process session is not initialized");
+        if (!session_.has_value())
+            return Result<simulation::StateCheckpointPayload>::Error(
+                ErrorCode::kInvalidArgument, "stateful process session is not initialized");
         auto response = session_->checkpoint();
-        if (!response.ok()) return Result<simulation::StateCheckpointPayload>::Error(response.status);
+        if (!response.ok())
+            return Result<simulation::StateCheckpointPayload>::Error(response.status);
         const auto checkpoint_json = Json::parse(response.payload_json, nullptr, false);
-        if (!checkpoint_json.is_object() ||
-            !checkpoint_json.contains("schema_id") ||
-            !checkpoint_json.contains("schema_version") ||
-            !checkpoint_json.contains("state") ||
-            !checkpoint_json.contains("digest") ||
-            !checkpoint_json.at("state").is_string() ||
+        if (!checkpoint_json.is_object() || !checkpoint_json.contains("schema_id") ||
+            !checkpoint_json.contains("schema_version") || !checkpoint_json.contains("state") ||
+            !checkpoint_json.contains("digest") || !checkpoint_json.at("state").is_string() ||
             !checkpoint_json.at("digest").is_string()) {
             return Result<simulation::StateCheckpointPayload>::Error(
                 ErrorCode::kParseError, "v4 worker checkpoint payload is malformed");
         }
         hashing::HashBuilder state_builder;
         state_builder.update(checkpoint_json.at("state").get<std::string>());
-        if (state_builder.finalize().to_hex() !=
-            checkpoint_json.at("digest").get<std::string>()) {
+        if (state_builder.finalize().to_hex() != checkpoint_json.at("digest").get<std::string>()) {
             return Result<simulation::StateCheckpointPayload>::Error(
                 ErrorCode::kPluginError, "v4 worker checkpoint digest mismatch");
         }
         std::vector<std::uint8_t> bytes(response.payload_json.begin(), response.payload_json.end());
         hashing::HashBuilder builder;
         builder.update(bytes.data(), bytes.size());
-        return Result<simulation::StateCheckpointPayload>::Ok({
-            "openocean.process_worker.v4.state", 1, std::move(bytes), builder.finalize()});
+        return Result<simulation::StateCheckpointPayload>::Ok(
+            {"openocean.process_worker.v4.state", 1, std::move(bytes), builder.finalize()});
     }
 
     Status restore(const simulation::StateCheckpointPayload& payload) override {
@@ -718,8 +668,9 @@ public:
         if (!status.ok()) return status;
         status = ensure_session();
         if (!status.ok()) return status;
-        if (!session_) return Status::Error(ErrorCode::kInternal,
-            "successful initialization produced no worker session");
+        if (!session_)
+            return Status::Error(ErrorCode::kInternal,
+                                 "successful initialization produced no worker session");
         const std::string encoded(payload.bytes.begin(), payload.bytes.end());
         auto response = session_->restore(encoded);
         if (!response.ok()) return response.status;
@@ -737,10 +688,10 @@ public:
 private:
     Status ensure_session() {
         if (session_.has_value()) return Status::Ok();
-        if (pool_ == nullptr) return Status::Error(ErrorCode::kInvalidArgument,
-                                                   "stateful process pool is missing");
-        auto opened = ProtocolWorkerSimulationSession::open(
-            spec_, *pool_, run_id_, instance_id_, "{}", cancellation_);
+        if (pool_ == nullptr)
+            return Status::Error(ErrorCode::kInvalidArgument, "stateful process pool is missing");
+        auto opened = ProtocolWorkerSimulationSession::open(spec_, *pool_, run_id_, instance_id_,
+                                                            "{}", cancellation_);
         if (!opened.ok()) return opened.status();
         session_ = std::move(opened.value());
         return Status::Ok();
@@ -764,10 +715,8 @@ private:
 }  // namespace
 
 Status install_protocol_worker_stateful_executor(
-    simulation::StatefulExecutorFactoryRegistry& registry,
-    const ProtocolWorkerRuntimeSpec& spec,
-    ProcessPoolManager& pool_manager,
-    std::string run_id,
+    simulation::StatefulExecutorFactoryRegistry& registry, const ProtocolWorkerRuntimeSpec& spec,
+    ProcessPoolManager& pool_manager, std::string run_id,
     concurrency::CancellationToken cancellation) {
     auto status = validate_protocol_worker_runtime_spec(spec);
     if (!status.ok()) return status;
@@ -779,8 +728,8 @@ Status install_protocol_worker_stateful_executor(
     }
     auto counter = std::make_shared<std::atomic<std::uint64_t>>(0);
     return registry.register_factory(
-        spec.pool_key.manifest_node_id,
-        [spec, &pool_manager, run_id = std::move(run_id), counter, cancellation = std::move(cancellation)]() mutable {
+        spec.pool_key.manifest_node_id, [spec, &pool_manager, run_id = std::move(run_id), counter,
+                                         cancellation = std::move(cancellation)]() mutable {
             const auto serial = counter->fetch_add(1, std::memory_order_relaxed) + 1;
             return std::make_unique<ProcessStatefulExecutor>(
                 spec, &pool_manager, run_id,
@@ -788,9 +737,8 @@ Status install_protocol_worker_stateful_executor(
         });
 }
 
-Status install_protocol_worker_node_executor(
-    runtime::NodeExecutorRegistry& registry,
-    ProtocolWorkerRuntimeOptions options) {
+Status install_protocol_worker_node_executor(runtime::NodeExecutorRegistry& registry,
+                                             ProtocolWorkerRuntimeOptions options) {
     if (options.default_manifest_node_id.empty()) {
         return protocol_error(ErrorCode::kInvalidArgument,
                               "default protocol worker manifest node id is empty",
@@ -803,10 +751,11 @@ Status install_protocol_worker_node_executor(
                                        runtime::RunContext& context) {
         auto spec = spec_for_node(*executor_options, node);
         if (!spec.has_value()) {
-            auto status = protocol_error(ErrorCode::kInvalidArgument,
-                                         "no ProtocolWorkerRuntimeSpec registered for process worker node",
-                                         "protocol_worker_spec",
-                                         "Register a ProtocolWorkerRuntimeSpec by node_id or manifest_node_id.");
+            auto status = protocol_error(
+                ErrorCode::kInvalidArgument,
+                "no ProtocolWorkerRuntimeSpec registered for process worker node",
+                "protocol_worker_spec",
+                "Register a ProtocolWorkerRuntimeSpec by node_id or manifest_node_id.");
             emit_protocol_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
@@ -817,20 +766,20 @@ Status install_protocol_worker_node_executor(
             throw std::runtime_error(spec_status.message());
         }
         if (spec->pool_key.manifest_node_id != node.manifest_node_id) {
-            auto status = protocol_error(ErrorCode::kInvalidArgument,
-                                         "protocol worker pool key manifest_node_id does not match PlanNode",
-                                         "manifest_node_id",
-                                         "Use the compiled manifest node id in ProcessPoolKey.");
+            auto status = protocol_error(
+                ErrorCode::kInvalidArgument,
+                "protocol worker pool key manifest_node_id does not match PlanNode",
+                "manifest_node_id", "Use the compiled manifest node id in ProcessPoolKey.");
             emit_protocol_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
         if (node.plugin_id != spec->pool_key.plugin_id ||
             node.plugin_version != spec->pool_key.plugin_version ||
             node.abi_version != spec->pool_key.abi_version) {
-            auto status = protocol_error(ErrorCode::kInvalidArgument,
-                                         "protocol worker PlanNode version facts do not match ProcessPoolKey",
-                                         "version",
-                                         "Keep plugin_id, plugin_version and abi_version aligned with the pool key.");
+            auto status = protocol_error(
+                ErrorCode::kInvalidArgument,
+                "protocol worker PlanNode version facts do not match ProcessPoolKey", "version",
+                "Keep plugin_id, plugin_version and abi_version aligned with the pool key.");
             emit_protocol_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
@@ -841,19 +790,19 @@ Status install_protocol_worker_node_executor(
             node.adapter_id != expected_cache_identity) {
             auto status = protocol_error(
                 ErrorCode::kInvalidArgument,
-                "protocol worker cache identity must match PlanNode adapter_id",
-                "adapter_id",
-                "Set PlanNode::adapter_id to protocol_worker_effective_cache_identity(key) so cache keys include worker version, executable, environment and generation facts.");
+                "protocol worker cache identity must match PlanNode adapter_id", "adapter_id",
+                "Set PlanNode::adapter_id to protocol_worker_effective_cache_identity(key) so "
+                "cache keys include worker version, executable, environment and generation facts.");
             emit_protocol_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
 
         const auto* output = find_output_pin(node, spec->output_pin_id);
         if (output == nullptr) {
-            auto status = protocol_error(ErrorCode::kInvalidArgument,
-                                         "protocol worker output pin is not declared by the plan node",
-                                         "output_pin_id",
-                                         "Declare ProtocolWorkerRuntimeSpec::output_pin_id on the ExecutionPlan node.");
+            auto status = protocol_error(
+                ErrorCode::kInvalidArgument,
+                "protocol worker output pin is not declared by the plan node", "output_pin_id",
+                "Declare ProtocolWorkerRuntimeSpec::output_pin_id on the ExecutionPlan node.");
             emit_protocol_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
@@ -867,17 +816,11 @@ Status install_protocol_worker_node_executor(
 
         ProtocolWorkerRuntime runtime;
         record_process_trace(context, node, *spec, "process.worker.requested");
-        auto result = runtime.run(*spec,
-                                  input.value(),
-                                  context.run_id() + ":" + node.node_id,
-                                  context.run_id(),
-                                  node.node_id,
-                                  executor_options->pool_manager, context.cancellation_token());
-        record_process_trace(context,
-                             node,
-                             *spec,
-                             result.ok() ? "process.worker.completed"
-                                         : "process.worker.failed",
+        auto result = runtime.run(*spec, input.value(), context.run_id() + ":" + node.node_id,
+                                  context.run_id(), node.node_id, executor_options->pool_manager,
+                                  context.cancellation_token());
+        record_process_trace(context, node, *spec,
+                             result.ok() ? "process.worker.completed" : "process.worker.failed",
                              &result);
         context.merge_node_provenance_attributes(
             node.node_id,
@@ -887,13 +830,9 @@ Status install_protocol_worker_node_executor(
             throw std::runtime_error(result.status.message());
         }
         context.merge_node_provenance_attributes(
-            node.node_id,
-            protocol_output_attributes(*spec, result.output_payload));
+            node.node_id, protocol_output_attributes(*spec, result.output_payload));
         emit_worker_console_diagnostics(context, node, result.output_payload);
-        context.put_data(node.node_id,
-                         output->pin_id,
-                         output->schema_id,
-                         output->type_id,
+        context.put_data(node.node_id, output->pin_id, output->schema_id, output->type_id,
                          std::move(result.output_payload));
     };
 

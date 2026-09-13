@@ -2,15 +2,14 @@
 /// @file schema.hpp
 /// @brief Schema object for data and node parameter contracts.
 
-#include "field.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "field.hpp"
 
 namespace openocean {
 namespace schema {

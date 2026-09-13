@@ -1,15 +1,5 @@
 #pragma once
 
-#include "openocean/compiler/execution_plan.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
-#include "openocean/plugin/manifest.hpp"
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/schema/schema.hpp"
-#include "openocean/types/pin_type.hpp"
-#include "openocean/types/type_registry.hpp"
-
 #include <cstddef>
 #include <filesystem>
 #include <memory>
@@ -17,6 +7,16 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#include "openocean/base/status.hpp"
+#include "openocean/compiler/execution_plan.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/plugin/manifest.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/schema/schema.hpp"
+#include "openocean/types/pin_type.hpp"
+#include "openocean/types/type_registry.hpp"
 
 namespace openocean::nodes {
 
@@ -48,11 +48,8 @@ struct BuiltinNodeResult {
 
     static BuiltinNodeResult success() noexcept;
 
-    static BuiltinNodeResult failure(std::string code,
-                                     std::string message,
-                                     std::string node_id,
-                                     std::string pin_id = {},
-                                     std::string field_path = {},
+    static BuiltinNodeResult failure(std::string code, std::string message, std::string node_id,
+                                     std::string pin_id = {}, std::string field_path = {},
                                      std::string suggestion = {});
 };
 
@@ -88,7 +85,7 @@ private:
 
 [[nodiscard]] BuiltinNodeRegistry make_default_builtin_node_registry();
 [[nodiscard]] Status install_builtin_node_executors(runtime::NodeExecutorRegistry& registry,
-                                                   const BuiltinRuntimeOptions& options = {});
+                                                    const BuiltinRuntimeOptions& options = {});
 
 [[nodiscard]] plugin::PluginManifest builtin_plugin_manifest();
 [[nodiscard]] std::vector<schema::Schema> builtin_schemas();

@@ -1,12 +1,11 @@
 #include "openocean/project/blueprint_diff.hpp"
 
-#include "openocean/cache/fingerprint.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <string_view>
+
+#include "openocean/cache/fingerprint.hpp"
 
 namespace openocean::project {
 namespace {
@@ -22,13 +21,9 @@ using Json = nlohmann::json;
     return Result<std::string>::Ok("xxh256:" + digest.value().to_hex());
 }
 
-[[nodiscard]] Status append_entry(BlueprintDiff& result,
-                                  BlueprintDiffKind kind,
-                                  std::string object_kind,
-                                  std::string object_id,
-                                  std::string field_path,
-                                  const Json* before,
-                                  const Json* after) {
+[[nodiscard]] Status append_entry(BlueprintDiff& result, BlueprintDiffKind kind,
+                                  std::string object_kind, std::string object_id,
+                                  std::string field_path, const Json* before, const Json* after) {
     BlueprintDiffEntry entry;
     entry.kind = kind;
     entry.object_kind = std::move(object_kind);
@@ -48,40 +43,38 @@ using Json = nlohmann::json;
     return Status::Ok();
 }
 
-[[nodiscard]] Status diff_json(BlueprintDiff& result,
-                               std::string_view object_kind,
-                               std::string_view object_id,
-                               const std::string& path,
-                               const Json& before,
-                               const Json& after) {
+[[nodiscard]] Status diff_json(BlueprintDiff& result, std::string_view object_kind,
+                               std::string_view object_id, const std::string& path,
+                               const Json& before, const Json& after) {
     if (before == after) return Status::Ok();
     if (before.is_object() && after.is_object()) {
         std::map<std::string, std::pair<const Json*, const Json*>> fields;
-        for (auto it = before.begin(); it != before.end(); ++it) fields[it.key()].first = &it.value();
-        for (auto it = after.begin(); it != after.end(); ++it) fields[it.key()].second = &it.value();
+        for (auto it = before.begin(); it != before.end(); ++it)
+            fields[it.key()].first = &it.value();
+        for (auto it = after.begin(); it != after.end(); ++it)
+            fields[it.key()].second = &it.value();
         for (const auto& [key, values] : fields) {
             const auto field_path = path.empty() ? key : std::string(path).append(".").append(key);
             if (values.first == nullptr) {
-                auto status = append_entry(result, BlueprintDiffKind::kAdded,
-                                           std::string(object_kind), std::string(object_id),
-                                           field_path, nullptr, values.second);
+                auto status =
+                    append_entry(result, BlueprintDiffKind::kAdded, std::string(object_kind),
+                                 std::string(object_id), field_path, nullptr, values.second);
                 if (!status.ok()) return status;
             } else if (values.second == nullptr) {
-                auto status = append_entry(result, BlueprintDiffKind::kRemoved,
-                                           std::string(object_kind), std::string(object_id),
-                                           field_path, values.first, nullptr);
+                auto status =
+                    append_entry(result, BlueprintDiffKind::kRemoved, std::string(object_kind),
+                                 std::string(object_id), field_path, values.first, nullptr);
                 if (!status.ok()) return status;
             } else {
-                auto status = diff_json(result, object_kind, object_id, field_path,
-                                        *values.first, *values.second);
+                auto status = diff_json(result, object_kind, object_id, field_path, *values.first,
+                                        *values.second);
                 if (!status.ok()) return status;
             }
         }
         return Status::Ok();
     }
-    return append_entry(result, BlueprintDiffKind::kModified,
-                        std::string(object_kind), std::string(object_id), path,
-                        &before, &after);
+    return append_entry(result, BlueprintDiffKind::kModified, std::string(object_kind),
+                        std::string(object_id), path, &before, &after);
 }
 
 template <typename T>
@@ -91,8 +84,7 @@ template <typename T>
     return out;
 }
 
-[[nodiscard]] Status diff_index(BlueprintDiff& result,
-                                std::string_view object_kind,
+[[nodiscard]] Status diff_index(BlueprintDiff& result, std::string_view object_kind,
                                 std::string_view path_prefix,
                                 const std::map<std::string, Json>& before,
                                 const std::map<std::string, Json>& after) {
@@ -102,8 +94,8 @@ template <typename T>
     for (const auto& [id, pair] : values) {
         const auto path = std::string(path_prefix) + "." + id;
         if (pair.first == nullptr) {
-            auto status = append_entry(result, BlueprintDiffKind::kAdded,
-                                       std::string(object_kind), id, path, nullptr, pair.second);
+            auto status = append_entry(result, BlueprintDiffKind::kAdded, std::string(object_kind),
+                                       id, path, nullptr, pair.second);
             if (!status.ok()) return status;
         } else if (pair.second == nullptr) {
             auto status = append_entry(result, BlueprintDiffKind::kRemoved,
@@ -117,8 +109,7 @@ template <typename T>
     return Status::Ok();
 }
 
-[[nodiscard]] std::map<std::string, Json> json_map(
-    const std::map<std::string, Json>& input) {
+[[nodiscard]] std::map<std::string, Json> json_map(const std::map<std::string, Json>& input) {
     return input;
 }
 
@@ -132,32 +123,30 @@ Result<BlueprintDiff> diff_blueprints(const blueprint::BlueprintDocument& before
     if (!status.ok()) return Result<BlueprintDiff>::Error(std::move(status));
 
     BlueprintDiff result;
-    status = diff_index(result, "node", "graph.nodes",
-                        indexed_json(before.graph.nodes), indexed_json(after.graph.nodes));
+    status = diff_index(result, "node", "graph.nodes", indexed_json(before.graph.nodes),
+                        indexed_json(after.graph.nodes));
     if (!status.ok()) return Result<BlueprintDiff>::Error(std::move(status));
-    status = diff_index(result, "edge", "graph.edges",
-                        indexed_json(before.graph.edges), indexed_json(after.graph.edges));
+    status = diff_index(result, "edge", "graph.edges", indexed_json(before.graph.edges),
+                        indexed_json(after.graph.edges));
     if (!status.ok()) return Result<BlueprintDiff>::Error(std::move(status));
-    status = diff_index(result, "payload", "node_payloads",
-                        json_map(before.node_payloads), json_map(after.node_payloads));
+    status = diff_index(result, "payload", "node_payloads", json_map(before.node_payloads),
+                        json_map(after.node_payloads));
     if (!status.ok()) return Result<BlueprintDiff>::Error(std::move(status));
-    status = diff_index(result, "parameter", "parameters",
-                        json_map(before.parameters), json_map(after.parameters));
+    status = diff_index(result, "parameter", "parameters", json_map(before.parameters),
+                        json_map(after.parameters));
     if (!status.ok()) return Result<BlueprintDiff>::Error(std::move(status));
 
     const Json before_metadata = before.graph.metadata;
     const Json after_metadata = after.graph.metadata;
-    status = diff_json(result, "metadata", before.graph.id, "graph.metadata",
-                       before_metadata, after_metadata);
+    status = diff_json(result, "metadata", before.graph.id, "graph.metadata", before_metadata,
+                       after_metadata);
     if (!status.ok()) return Result<BlueprintDiff>::Error(std::move(status));
 
-    std::sort(result.entries.begin(), result.entries.end(),
-              [](const auto& lhs, const auto& rhs) {
-                  return std::tie(lhs.object_kind, lhs.object_id, lhs.field_path,
-                                  lhs.before_digest, lhs.after_digest) <
-                         std::tie(rhs.object_kind, rhs.object_id, rhs.field_path,
-                                  rhs.before_digest, rhs.after_digest);
-              });
+    std::sort(result.entries.begin(), result.entries.end(), [](const auto& lhs, const auto& rhs) {
+        return std::tie(lhs.object_kind, lhs.object_id, lhs.field_path, lhs.before_digest,
+                        lhs.after_digest) < std::tie(rhs.object_kind, rhs.object_id, rhs.field_path,
+                                                     rhs.before_digest, rhs.after_digest);
+    });
     return Result<BlueprintDiff>::Ok(std::move(result));
 }
 
@@ -175,15 +164,17 @@ Result<BlueprintDiff> diff_blueprint_assets(const BlueprintAsset& before,
 
     Json before_dependencies = Json::array();
     for (const auto& dependency : before.dependencies) {
-        before_dependencies.push_back(Json{{"asset_id", dependency.asset_id.value()},
-                                           {"expected_type", dependency.expected_type.value_or("")},
-                                           {"pinned_digest", dependency.pinned_digest.value_or("")}});
+        before_dependencies.push_back(
+            Json{{"asset_id", dependency.asset_id.value()},
+                 {"expected_type", dependency.expected_type.value_or("")},
+                 {"pinned_digest", dependency.pinned_digest.value_or("")}});
     }
     Json after_dependencies = Json::array();
     for (const auto& dependency : after.dependencies) {
-        after_dependencies.push_back(Json{{"asset_id", dependency.asset_id.value()},
-                                          {"expected_type", dependency.expected_type.value_or("")},
-                                          {"pinned_digest", dependency.pinned_digest.value_or("")}});
+        after_dependencies.push_back(
+            Json{{"asset_id", dependency.asset_id.value()},
+                 {"expected_type", dependency.expected_type.value_or("")},
+                 {"pinned_digest", dependency.pinned_digest.value_or("")}});
     }
     const Json before_asset = Json{{"asset_id", before.asset_id.value()},
                                    {"asset_type", before.asset_type},
@@ -195,16 +186,14 @@ Result<BlueprintDiff> diff_blueprint_assets(const BlueprintAsset& before,
                                   {"display_name", after.display_name},
                                   {"relative_path", std::string(after_path)},
                                   {"dependencies", std::move(after_dependencies)}};
-    status = diff_json(result, "asset", before.asset_id.value(), "asset",
-                       before_asset, after_asset);
+    status =
+        diff_json(result, "asset", before.asset_id.value(), "asset", before_asset, after_asset);
     if (!status.ok()) return Result<BlueprintDiff>::Error(std::move(status));
-    std::sort(result.entries.begin(), result.entries.end(),
-              [](const auto& lhs, const auto& rhs) {
-                  return std::tie(lhs.object_kind, lhs.object_id, lhs.field_path,
-                                  lhs.before_digest, lhs.after_digest) <
-                         std::tie(rhs.object_kind, rhs.object_id, rhs.field_path,
-                                  rhs.before_digest, rhs.after_digest);
-              });
+    std::sort(result.entries.begin(), result.entries.end(), [](const auto& lhs, const auto& rhs) {
+        return std::tie(lhs.object_kind, lhs.object_id, lhs.field_path, lhs.before_digest,
+                        lhs.after_digest) < std::tie(rhs.object_kind, rhs.object_id, rhs.field_path,
+                                                     rhs.before_digest, rhs.after_digest);
+    });
     return Result<BlueprintDiff>::Ok(std::move(result));
 }
 

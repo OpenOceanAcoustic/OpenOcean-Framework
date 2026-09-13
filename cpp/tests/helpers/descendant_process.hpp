@@ -25,7 +25,8 @@ inline bool spawn_test_descendant(const std::string& executable, const std::stri
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
     if (!CreateProcessA(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
-                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) return false;
+                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+        return false;
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
 #else

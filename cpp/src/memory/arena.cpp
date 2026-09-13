@@ -8,9 +8,7 @@
 namespace openocean {
 namespace memory {
 
-Arena::Arena(std::size_t block_size)
-    : block_size_(block_size)
-{
+Arena::Arena(std::size_t block_size) : block_size_(block_size) {
     // 预分配第一个块
     blocks_.push_back(std::make_unique<char[]>(block_size_));
     current_offset_ = 0;
@@ -19,14 +17,13 @@ Arena::Arena(std::size_t block_size)
 Arena::~Arena() = default;
 
 Arena::Arena(Arena&& other) noexcept
-    : block_size_(other.block_size_)
-    , used_(other.used_)
-    , peak_(other.peak_)
-    , total_allocs_(other.total_allocs_)
-    , blocks_(std::move(other.blocks_))
-    , current_offset_(other.current_offset_)
-    , large_blocks_(std::move(other.large_blocks_))
-{
+    : block_size_(other.block_size_),
+      used_(other.used_),
+      peak_(other.peak_),
+      total_allocs_(other.total_allocs_),
+      blocks_(std::move(other.blocks_)),
+      current_offset_(other.current_offset_),
+      large_blocks_(std::move(other.large_blocks_)) {
     other.used_ = 0;
     other.current_offset_ = 0;
 }
@@ -93,7 +90,8 @@ BufferView Arena::allocate(std::size_t bytes, std::size_t alignment) {
         }
     }
 
-    current_offset_ = static_cast<std::size_t>(static_cast<char*>(aligned) - base + static_cast<std::ptrdiff_t>(bytes));
+    current_offset_ = static_cast<std::size_t>(static_cast<char*>(aligned) - base +
+                                               static_cast<std::ptrdiff_t>(bytes));
     used_ += bytes;
     if (used_ > peak_) peak_ = used_;
     ++total_allocs_;
@@ -106,7 +104,7 @@ AllocationStats Arena::stats() const noexcept {
     AllocationStats s;
     s.bytes_allocated = used_;
     s.peak_bytes = peak_;
-    s.allocation_count = 0;   // Arena 不追踪活跃分配数
+    s.allocation_count = 0;  // Arena 不追踪活跃分配数
     s.total_allocations = total_allocs_;
     return s;
 }

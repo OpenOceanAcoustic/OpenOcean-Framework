@@ -1,7 +1,7 @@
-#include "openocean/resource/resource_ledger.hpp"
-
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+
+#include "openocean/resource/resource_ledger.hpp"
 
 namespace resource = openocean::resource;
 

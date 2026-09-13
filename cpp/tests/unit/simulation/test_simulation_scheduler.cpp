@@ -1,17 +1,15 @@
-#include "openocean/simulation/scheduler.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <limits>
 #include <string>
 #include <vector>
+
+#include "openocean/simulation/scheduler.hpp"
 
 using namespace openocean;
 
 namespace {
 
-simulation::SimulationEvent event(std::string id, std::int64_t time_ns,
-                                  std::int32_t priority = 0,
+simulation::SimulationEvent event(std::string id, std::int64_t time_ns, std::int32_t priority = 0,
                                   std::uint64_t sequence = 0) {
     return simulation::SimulationEvent{
         .event_id = std::move(id),
@@ -62,8 +60,7 @@ TEST_CASE("scheduler assigns and validates deterministic sequences",
     REQUIRE(after_replay.sequence == 9);
 
     simulation::DeterministicScheduler exhausted(limits());
-    REQUIRE(exhausted.enqueue(event("max", 0, 0,
-        std::numeric_limits<std::uint64_t>::max())).ok());
+    REQUIRE(exhausted.enqueue(event("max", 0, 0, std::numeric_limits<std::uint64_t>::max())).ok());
     REQUIRE_FALSE(exhausted.enqueue(event("overflow", 0)).ok());
 }
 
@@ -103,8 +100,7 @@ TEST_CASE("run loop collects emissions and checks pause and cancel at boundaries
             -> Result<std::vector<simulation::SimulationEvent>> {
             processed.push_back(current.event_id);
             if (current.event_id == "root") {
-                return Result<std::vector<simulation::SimulationEvent>>::Ok(
-                    {event("child", 1)});
+                return Result<std::vector<simulation::SimulationEvent>>::Ok({event("child", 1)});
             }
             return Result<std::vector<simulation::SimulationEvent>>::Ok({});
         },
@@ -116,10 +112,10 @@ TEST_CASE("run loop collects emissions and checks pause and cancel at boundaries
     REQUIRE(scheduler.pending_events() == 1);
 
     auto cancelled = scheduler.run(
-        [](const simulation::SimulationEvent&)
-            -> Result<std::vector<simulation::SimulationEvent>> {
+        [](const simulation::SimulationEvent&) -> Result<std::vector<simulation::SimulationEvent>> {
             return Result<std::vector<simulation::SimulationEvent>>::Ok({});
-        }, [] { return false; }, [] { return true; });
+        },
+        [] { return false; }, [] { return true; });
     REQUIRE(cancelled.value().state == simulation::SimulationRunState::kCancelled);
     REQUIRE(cancelled.value().processed_events == 0);
 }
@@ -131,10 +127,10 @@ TEST_CASE("run loop enforces event and zero-advance budgets",
     simulation::DeterministicScheduler scheduler(event_limited);
     REQUIRE(scheduler.enqueue(event("one", 0)).ok());
     REQUIRE(scheduler.enqueue(event("two", 1)).ok());
-    auto exhausted = scheduler.run([](const simulation::SimulationEvent&)
-        -> Result<std::vector<simulation::SimulationEvent>> {
-        return Result<std::vector<simulation::SimulationEvent>>::Ok({});
-    });
+    auto exhausted = scheduler.run(
+        [](const simulation::SimulationEvent&) -> Result<std::vector<simulation::SimulationEvent>> {
+            return Result<std::vector<simulation::SimulationEvent>>::Ok({});
+        });
     REQUIRE_FALSE(exhausted.ok());
     REQUIRE(exhausted.status().code() == ErrorCode::kResourceExhausted);
 
@@ -143,21 +139,23 @@ TEST_CASE("run loop enforces event and zero-advance budgets",
     simulation::DeterministicScheduler zero_scheduler(zero_limited);
     REQUIRE(zero_scheduler.enqueue(event("one", 0)).ok());
     REQUIRE(zero_scheduler.enqueue(event("two", 0)).ok());
-    REQUIRE_FALSE(zero_scheduler.run([](const simulation::SimulationEvent&)
-        -> Result<std::vector<simulation::SimulationEvent>> {
-        return Result<std::vector<simulation::SimulationEvent>>::Ok({});
-    }).ok());
+    REQUIRE_FALSE(zero_scheduler
+                      .run([](const simulation::SimulationEvent&)
+                               -> Result<std::vector<simulation::SimulationEvent>> {
+                          return Result<std::vector<simulation::SimulationEvent>>::Ok({});
+                      })
+                      .ok());
 }
 
 TEST_CASE("run loop admits each emitted event batch atomically",
           "[unit][simulation][scheduler][atomic]") {
     simulation::DeterministicScheduler scheduler(limits(1));
     REQUIRE(scheduler.enqueue(event("root", 0)).ok());
-    auto result = scheduler.run([](const simulation::SimulationEvent&)
-        -> Result<std::vector<simulation::SimulationEvent>> {
-        return Result<std::vector<simulation::SimulationEvent>>::Ok(
-            {event("first", 1), event("second", 1)});
-    });
+    auto result = scheduler.run(
+        [](const simulation::SimulationEvent&) -> Result<std::vector<simulation::SimulationEvent>> {
+            return Result<std::vector<simulation::SimulationEvent>>::Ok(
+                {event("first", 1), event("second", 1)});
+        });
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.status().code() == ErrorCode::kResourceExhausted);
     REQUIRE(scheduler.pending_events() == 0);
@@ -165,9 +163,11 @@ TEST_CASE("run loop admits each emitted event batch atomically",
 
 TEST_CASE("fixed-step clock generation honors horizon max steps and overflow",
           "[unit][simulation][scheduler][clock]") {
-    simulation::TimeDomainSpec domain{
-        .id = "clock", .mode = simulation::TimeDomainMode::kFixedStep,
-        .start_time_ns = 2, .step_ns = 3, .priority = -1};
+    simulation::TimeDomainSpec domain{.id = "clock",
+                                      .mode = simulation::TimeDomainMode::kFixedStep,
+                                      .start_time_ns = 2,
+                                      .step_ns = 3,
+                                      .priority = -1};
     auto bounded = limits();
     bounded.end_time_ns = 8;
     auto clocks = simulation::schedule_clock_domain(domain, bounded);

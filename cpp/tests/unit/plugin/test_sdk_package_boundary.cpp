@@ -1,5 +1,6 @@
-#include "openocean/plugin/sdk.hpp"
 #include <catch2/catch_test_macros.hpp>
+
+#include "openocean/plugin/sdk.hpp"
 
 TEST_CASE("Package SDK can construct and serialize a plugin without linking Runtime or Engine",
           "[unit][sdk][boundary]") {

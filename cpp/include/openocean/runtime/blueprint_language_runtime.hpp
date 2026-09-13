@@ -1,12 +1,12 @@
 #pragma once
 
-#include "openocean/compiler/execution_plan.hpp"
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/runtime/hybrid_checkpoint.hpp"
-
 #include <map>
 #include <mutex>
+
+#include "openocean/compiler/execution_plan.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/hybrid_checkpoint.hpp"
+#include "openocean/runtime/run_context.hpp"
 
 namespace openocean::runtime {
 
@@ -15,14 +15,12 @@ public:
     static constexpr std::size_t kDefaultRunBudget = 64U * 1024U * 1024U;
     [[nodiscard]] bool contains(std::string_view address) const;
     [[nodiscard]] std::optional<RunContext::DataPayload> read(std::string_view address) const;
-    [[nodiscard]] Status commit(
-        const std::map<std::string, RunContext::DataPayload>& writes,
-        std::size_t run_budget = kDefaultRunBudget);
+    [[nodiscard]] Status commit(const std::map<std::string, RunContext::DataPayload>& writes,
+                                std::size_t run_budget = kDefaultRunBudget);
     [[nodiscard]] std::string digest() const;
     [[nodiscard]] std::map<std::string, RunContext::DataPayload> snapshot() const;
-    [[nodiscard]] Status restore(
-        std::map<std::string, RunContext::DataPayload> values,
-        std::size_t run_budget = kDefaultRunBudget);
+    [[nodiscard]] Status restore(std::map<std::string, RunContext::DataPayload> values,
+                                 std::size_t run_budget = kDefaultRunBudget);
 
 private:
     friend class BlueprintLanguageRuntime;
@@ -50,21 +48,20 @@ struct LanguageInvocationResult {
 
 class BlueprintLanguageRuntime {
 public:
-    BlueprintLanguageRuntime(
-        const compiler::LanguageProgram& program,
-        const NodeExecutorRegistry& executors,
-        const ContractAdapterExecutorRegistry* adapters,
-        LanguageStateStore& state_store);
+    BlueprintLanguageRuntime(const compiler::LanguageProgram& program,
+                             const NodeExecutorRegistry& executors,
+                             const ContractAdapterExecutorRegistry* adapters,
+                             LanguageStateStore& state_store);
 
     // Calls on one interpreter are serialized. error_location is captured while its lock is held.
     [[nodiscard]] Result<LanguageInvocationResult> invoke(
-        std::string_view callable_asset_id,
-        std::string call_site_path,
-        std::map<std::string, RunContext::DataPayload> inputs,
-        RunContext& context, LanguageSourceLocation* error_location = nullptr);
+        std::string_view callable_asset_id, std::string call_site_path,
+        std::map<std::string, RunContext::DataPayload> inputs, RunContext& context,
+        LanguageSourceLocation* error_location = nullptr);
 
     [[nodiscard]] Result<LanguageInvocationResult> resume(
-        std::string_view checkpoint_json, RunContext& context, LanguageSourceLocation* error_location = nullptr);
+        std::string_view checkpoint_json, RunContext& context,
+        LanguageSourceLocation* error_location = nullptr);
 
     [[nodiscard]] LanguageSourceLocation failure_location() const;
     // Use one child interpreter per concurrently activated DAG call instance.
@@ -73,12 +70,9 @@ public:
 
 private:
     [[nodiscard]] Result<LanguageInvocationResult> invoke_frame(
-        std::string_view callable_asset_id,
-        std::string call_site_path,
-        std::map<std::string, RunContext::DataPayload> inputs,
-        RunContext& context,
-        std::map<std::string, RunContext::DataPayload>& pending_state,
-        std::size_t depth);
+        std::string_view callable_asset_id, std::string call_site_path,
+        std::map<std::string, RunContext::DataPayload> inputs, RunContext& context,
+        std::map<std::string, RunContext::DataPayload>& pending_state, std::size_t depth);
 
     const compiler::LanguageProgram& program_;
     const NodeExecutorRegistry& executors_;

@@ -2,17 +2,16 @@
 /// @file graph.hpp
 /// @brief Blueprint graph user-expression contract.
 
-#include "edge.hpp"
-#include "node.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
 #include <map>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "edge.hpp"
+#include "node.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
 
 namespace openocean {
 namespace blueprint {
@@ -23,8 +22,7 @@ enum class GraphExecutionModel : std::uint8_t {
 };
 
 [[nodiscard]] std::string_view to_string(GraphExecutionModel model) noexcept;
-[[nodiscard]] GraphExecutionModel graph_execution_model_from_string(
-    std::string_view text) noexcept;
+[[nodiscard]] GraphExecutionModel graph_execution_model_from_string(std::string_view text) noexcept;
 
 enum class UnhandledFailurePolicy : std::uint8_t {
     kGraphFailed = 0,
@@ -48,7 +46,9 @@ struct GraphMetadata {
     std::map<std::string, std::string> ui;
 
     [[nodiscard]] bool operator==(const GraphMetadata& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const GraphMetadata& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const GraphMetadata& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 struct SubGraph {
@@ -66,11 +66,8 @@ struct GraphValidationResult {
     std::vector<diagnostics::Diagnostic> diagnostics;
 
     [[nodiscard]] bool ok() const noexcept;
-    void add_error(std::string code,
-                   std::string message,
-                   std::string node_id = {},
-                   std::string pin_id = {},
-                   std::string field_path = {},
+    void add_error(std::string code, std::string message, std::string node_id = {},
+                   std::string pin_id = {}, std::string field_path = {},
                    std::string suggestion = {});
 };
 
@@ -87,7 +84,8 @@ public:
     [[nodiscard]] const Node* find_node(std::string_view node_id) const noexcept;
     [[nodiscard]] Node* find_node(std::string_view node_id) noexcept;
     [[nodiscard]] const Edge* find_edge(std::string_view edge_id) const noexcept;
-    [[nodiscard]] const Pin* find_pin(std::string_view node_id, std::string_view pin_id) const noexcept;
+    [[nodiscard]] const Pin* find_pin(std::string_view node_id,
+                                      std::string_view pin_id) const noexcept;
     [[nodiscard]] Pin* find_pin(std::string_view node_id, std::string_view pin_id) noexcept;
 
     [[nodiscard]] bool add_node(Node node);

@@ -1,11 +1,10 @@
-#include "openocean/project/project_workspace.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <nlohmann/json.hpp>
+
+#include "openocean/project/project_workspace.hpp"
 
 using namespace openocean;
 using namespace openocean::project;
@@ -18,7 +17,10 @@ struct TempRoot {
         path = std::filesystem::temp_directory_path() /
                ("openocean_project_recovery_" + std::to_string(stamp));
     }
-    ~TempRoot() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    ~TempRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
     std::filesystem::path path;
 };
 
@@ -39,13 +41,15 @@ BlueprintAsset asset_fixture() {
 }
 
 ProjectWorkspace workspace_fixture(const std::filesystem::path& root) {
-    auto store = ProjectStore::create(ProjectCreateOptions{
-        .root = root,
-        .name = "recovery",
-        .asset_id_generator = [] {
-            return Result<AssetId>::Ok(id("11111111-1111-4111-8111-111111111111"));
-        },
-    }).value();
+    auto store =
+        ProjectStore::create(
+            ProjectCreateOptions{
+                .root = root,
+                .name = "recovery",
+                .asset_id_generator =
+                    [] { return Result<AssetId>::Ok(id("11111111-1111-4111-8111-111111111111")); },
+            })
+            .value();
     REQUIRE(store.write_asset(asset_fixture(), "Assets/Blueprints/main.oobp.json").ok());
     return ProjectWorkspace::open(std::move(store)).value();
 }
@@ -88,8 +92,8 @@ TEST_CASE("ProjectWorkspace autosave never overwrites canonical asset and checkp
     REQUIRE(workspace.store().load_asset(asset_id).value().document.node_payloads.empty());
 
     REQUIRE(workspace.save_checkpoint().ok());
-    REQUIRE(workspace.store().load_asset(asset_id)
-                .value().document.node_payloads.at("value").at("value") == 9);
+    REQUIRE(workspace.store().load_asset(asset_id).value().document.node_payloads.at("value").at(
+                "value") == 9);
     REQUIRE(workspace.recovery_candidates().value().empty());
 }
 
@@ -106,8 +110,8 @@ TEST_CASE("ProjectWorkspace recovery appends history and restores selected autos
     auto recovered = workspace.recover(saved.candidate_id, "tester");
     REQUIRE(recovered.ok());
     REQUIRE(recovered.value().sequence == before_sequence + 1);
-    REQUIRE(workspace.load_working_asset(asset_id)
-                .value().document.node_payloads.at("value").at("value") == 4);
+    REQUIRE(workspace.load_working_asset(asset_id).value().document.node_payloads.at("value").at(
+                "value") == 4);
     REQUIRE(workspace.history().back().relation == TransactionRelation::kRecovery);
     REQUIRE(workspace.discard_recovery_candidate(saved.candidate_id).ok());
     REQUIRE(workspace.recovery_candidates().value().empty());
@@ -118,26 +122,29 @@ TEST_CASE("ProjectWorkspace rolls back prepared journal and rejects committed ta
     TempRoot temp;
     {
         auto workspace = workspace_fixture(temp.path);
-        const auto prepared = temp.path / ".openocean/journal" /
+        const auto prepared =
+            temp.path / ".openocean/journal" /
             "00000000000000000001-33333333-3333-4333-8333-333333333333.ootxn.json";
-        std::ofstream(prepared) << R"({"format":"openocean.blueprint_transaction","format_version":1,"state":"prepared"})";
+        std::ofstream(prepared)
+            << R"({"format":"openocean.blueprint_transaction","format_version":1,"state":"prepared"})";
     }
     {
         auto store = ProjectStore::open(temp.path, ProjectOpenMode::kReadWrite);
         REQUIRE(store.ok());
         auto recovered = ProjectWorkspace::open(std::move(store).value());
-        const auto recovery_message = recovered.is_error()
-            ? recovered.status().message() : std::string("ok");
+        const auto recovery_message =
+            recovered.is_error() ? recovered.status().message() : std::string("ok");
         INFO(recovery_message);
         REQUIRE(recovered.ok());
         REQUIRE(recovered.value().sequence() == 0);
-        REQUIRE(std::filesystem::exists(temp.path / ".openocean/journal" /
+        REQUIRE(std::filesystem::exists(
+            temp.path / ".openocean/journal" /
             "00000000000000000001-33333333-3333-4333-8333-333333333333.ootxn.json.aborted"));
         set_value(recovered.value(), 2, "44444444-4444-4444-8444-444444444444");
     }
 
     const auto committed = temp.path / ".openocean/journal" /
-        "00000000000000000001-44444444-4444-4444-8444-444444444444.ootxn.json";
+                           "00000000000000000001-44444444-4444-4444-8444-444444444444.ootxn.json";
     auto text = nlohmann::json::parse([&] {
         std::ifstream input(committed);
         return std::string(std::istreambuf_iterator<char>(input), {});

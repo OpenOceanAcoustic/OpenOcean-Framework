@@ -1,9 +1,8 @@
-#include "openocean/report/html_report.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <string>
 #include <utility>
+
+#include "openocean/report/html_report.hpp"
 
 using namespace openocean;
 
@@ -42,17 +41,14 @@ TEST_CASE("HtmlReportBuilder: renders RunSnapshot sections and escapes untrusted
     node.attributes["field_binding"] = "scale";
     snapshot.nodes.push_back(std::move(node));
 
-    snapshot.cache_records.push_back(provenance::CacheRecord{
-        "adder", "adder@cache:abc", "miss", "computed", 30
-    });
-    snapshot.inputs.push_back(provenance::InputDigest{
-        "input-1", "adder", "in", "sha256:input", "application/json",
-        "example.arithmetic.sum_request.v1", 32, ""
-    });
-    snapshot.outputs.push_back(provenance::OutputDigest{
-        "output-1", "adder", "out", "sha256:output", "application/json",
-        "example.arithmetic.sum_result.v1", 16, "artifacts/out.json"
-    });
+    snapshot.cache_records.push_back(
+        provenance::CacheRecord{"adder", "adder@cache:abc", "miss", "computed", 30});
+    snapshot.inputs.push_back(provenance::InputDigest{"input-1", "adder", "in", "sha256:input",
+                                                      "application/json",
+                                                      "example.arithmetic.sum_request.v1", 32, ""});
+    snapshot.outputs.push_back(
+        provenance::OutputDigest{"output-1", "adder", "out", "sha256:output", "application/json",
+                                 "example.arithmetic.sum_result.v1", 16, "artifacts/out.json"});
 
     const auto html = report::HtmlReportBuilder{}.render(snapshot);
 
@@ -69,8 +65,7 @@ TEST_CASE("HtmlReportBuilder: renders RunSnapshot sections and escapes untrusted
     REQUIRE(html.find("<b>diagnostic</b>") == std::string::npos);
 }
 
-TEST_CASE("escape_html: escapes special HTML characters",
-          "[unit][report][m18][defensive]") {
+TEST_CASE("escape_html: escapes special HTML characters", "[unit][report][m18][defensive]") {
     REQUIRE(report::escape_html("<tag attr=\"a&b\">'x'</tag>") ==
             "&lt;tag attr=&quot;a&amp;b&quot;&gt;&#39;x&#39;&lt;/tag&gt;");
 }

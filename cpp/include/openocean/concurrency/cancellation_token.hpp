@@ -40,9 +40,7 @@ public:
     }
 
     /// @brief 隐式布尔转换：等价于 is_cancelled()。
-    [[nodiscard]] explicit operator bool() const noexcept {
-        return is_cancelled();
-    }
+    [[nodiscard]] explicit operator bool() const noexcept { return is_cancelled(); }
 
 private:
     friend class CancellationTokenSource;
@@ -66,14 +64,10 @@ public:
 
     /// @brief 发射取消信号。
     /// 幂等：多次调用安全，第二次无效果。
-    void cancel() noexcept {
-        cancelled_->store(true, std::memory_order_release);
-    }
+    void cancel() noexcept { cancelled_->store(true, std::memory_order_release); }
 
     /// @brief 获取关联的只读令牌。
-    [[nodiscard]] CancellationToken token() const noexcept {
-        return CancellationToken(cancelled_);
-    }
+    [[nodiscard]] CancellationToken token() const noexcept { return CancellationToken(cancelled_); }
 
     /// @brief 是否已发射取消信号。
     [[nodiscard]] bool is_cancelled() const noexcept {

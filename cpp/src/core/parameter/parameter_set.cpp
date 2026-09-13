@@ -1,25 +1,33 @@
 /// @file parameter_set.cpp — ParameterSet 实现（M01，透明哈希）。
 #include "openocean/core/parameter/parameter_set.hpp"
+
 #include <memory>
-#include "openocean/core/value/json_value_detail.hpp"
 #include <stdexcept>
 
-namespace openocean { namespace core {
+#include "openocean/core/value/json_value_detail.hpp"
 
-void ParameterSet::set(const std::string& key, Value value) { if (!key.empty()) params_[key] = std::move(value); }
+namespace openocean {
+namespace core {
 
-void ParameterSet::set_parameter_set(const std::string& key, const std::shared_ptr<ParameterSet>& ps) {
+void ParameterSet::set(const std::string& key, Value value) {
+    if (!key.empty()) params_[key] = std::move(value);
+}
+
+void ParameterSet::set_parameter_set(const std::string& key,
+                                     const std::shared_ptr<ParameterSet>& ps) {
     if (key.empty() || !ps) return;
     // 嵌套存储为 JSON 字符串
     params_[key] = Value::from_string(ps->to_json());
 }
 
 const Value* ParameterSet::get(std::string_view key) const noexcept {
-    auto it = params_.find(key); return (it != params_.end()) ? &it->second : nullptr;
+    auto it = params_.find(key);
+    return (it != params_.end()) ? &it->second : nullptr;
 }
 
 Value ParameterSet::get_or(std::string_view key, Value default_value) const {
-    auto* v = get(key); return v ? Value(*v) : std::move(default_value);
+    auto* v = get(key);
+    return v ? Value(*v) : std::move(default_value);
 }
 
 const Value* ParameterSet::get_path(const std::string& dot_path) const {
@@ -45,23 +53,27 @@ const Value* ParameterSet::get_path(const std::string& dot_path) const {
     }
 }
 
-bool ParameterSet::contains(std::string_view key) const noexcept { return params_.find(key) != params_.end(); }
+bool ParameterSet::contains(std::string_view key) const noexcept {
+    return params_.find(key) != params_.end();
+}
 
 std::vector<std::string> ParameterSet::keys() const {
-    std::vector<std::string> r; r.reserve(params_.size());
-    for (auto& [k,_] : params_) r.push_back(k);
+    std::vector<std::string> r;
+    r.reserve(params_.size());
+    for (auto& [k, _] : params_) r.push_back(k);
     return r;
 }
 
 bool ParameterSet::erase(const std::string& key) noexcept { return params_.erase(key) > 0; }
 void ParameterSet::clear() noexcept { params_.clear(); }
 
-bool ParameterSet::operator==(const ParameterSet& rhs) const noexcept { return params_ == rhs.params_; }
+bool ParameterSet::operator==(const ParameterSet& rhs) const noexcept {
+    return params_ == rhs.params_;
+}
 
 std::string ParameterSet::to_json() const {
     auto json = nlohmann::json::object();
-    for (const auto& [key, value] : params_)
-        json[key] = detail::parse_value_json(value.to_json());
+    for (const auto& [key, value] : params_) json[key] = detail::parse_value_json(value.to_json());
     return json.dump();
 }
 
@@ -86,4 +98,5 @@ ParameterSet ParameterSet::from_json(std::string_view json) {
     return std::move(result).value();
 }
 
-}} // namespace
+}  // namespace core
+}  // namespace openocean

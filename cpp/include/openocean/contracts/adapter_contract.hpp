@@ -1,13 +1,13 @@
 #pragma once
 
-#include "artifact_ref.hpp"
-#include "contract_validation.hpp"
-#include "openocean/base/result.hpp"
-
 #include <map>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "artifact_ref.hpp"
+#include "contract_validation.hpp"
+#include "openocean/base/result.hpp"
 
 namespace openocean::contracts {
 
@@ -27,15 +27,16 @@ struct AdapterManifest {
     [[nodiscard]] static Result<AdapterManifest> from_json(std::string_view json_text) noexcept;
 
     [[nodiscard]] bool operator==(const AdapterManifest& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const AdapterManifest& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const AdapterManifest& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 class AdapterRegistry {
 public:
     [[nodiscard]] ContractValidationResult register_adapter(AdapterManifest manifest);
     [[nodiscard]] std::vector<const AdapterManifest*> find_adapters(
-        std::string_view input_schema_id,
-        std::string_view output_schema_id) const;
+        std::string_view input_schema_id, std::string_view output_schema_id) const;
     [[nodiscard]] const AdapterManifest* find_by_id(std::string_view adapter_id) const noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return adapters_.size(); }
 
@@ -58,10 +59,9 @@ struct ContractDryRunResult {
     ContractValidationResult validation;
 };
 
-[[nodiscard]] ContractDryRunResult dry_run_connection(
-    std::string_view upstream_schema_id,
-    std::string_view downstream_schema_id,
-    const AdapterRegistry& registry,
-    bool lossy_conversion_confirmed);
+[[nodiscard]] ContractDryRunResult dry_run_connection(std::string_view upstream_schema_id,
+                                                      std::string_view downstream_schema_id,
+                                                      const AdapterRegistry& registry,
+                                                      bool lossy_conversion_confirmed);
 
 }  // namespace openocean::contracts

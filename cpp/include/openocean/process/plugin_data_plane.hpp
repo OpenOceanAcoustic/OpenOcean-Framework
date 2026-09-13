@@ -1,15 +1,15 @@
 #pragma once
 
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/contracts/contract_validation.hpp"
 #include "openocean/process/process_pool.hpp"
 #include "openocean/wire/stable_abi.hpp"
-
-#include <map>
-#include <optional>
-#include <string>
-#include <vector>
 
 namespace openocean::process {
 
@@ -33,7 +33,6 @@ struct PluginDataPlaneMaterialization {
     const PluginDataPlaneFacts& facts);
 
 [[nodiscard]] std::map<std::string, std::string> plugin_data_plane_envelope_attributes(
-    const wire::PayloadEnvelope& envelope,
-    std::string_view prefix);
+    const wire::PayloadEnvelope& envelope, std::string_view prefix);
 
 }  // namespace openocean::process

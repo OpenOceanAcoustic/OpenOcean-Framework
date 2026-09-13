@@ -17,8 +17,7 @@ void Scheduler::register_task(TaskId id, const std::vector<TaskId>& dependencies
 
     auto& info = tasks_[id];
     info.dependencies = dependencies;
-    info.remaining.store(static_cast<int>(dependencies.size()),
-                         std::memory_order_release);
+    info.remaining.store(static_cast<int>(dependencies.size()), std::memory_order_release);
 
     // 构建反向依赖边（dep → 被谁依赖）
     for (auto dep_id : dependencies) {
@@ -142,9 +141,7 @@ std::size_t Scheduler::ready_count() const noexcept {
     return ready_list_.size();
 }
 
-bool Scheduler::all_done() const noexcept {
-    return pending_count() == 0;
-}
+bool Scheduler::all_done() const noexcept { return pending_count() == 0; }
 
 bool Scheduler::is_stranded(std::size_t active_workers) const noexcept {
     std::unique_lock<std::mutex> lock(mutex_);
@@ -155,9 +152,8 @@ bool Scheduler::is_stranded(std::size_t active_workers) const noexcept {
 
 bool Scheduler::wait_for_work(int timeout_ms) {
     std::unique_lock<std::mutex> lock(mutex_);
-    return cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this] {
-        return !ready_list_.empty() || !cancelled_list_.empty();
-    });
+    return cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                        [this] { return !ready_list_.empty() || !cancelled_list_.empty(); });
 }
 
 }  // namespace runtime

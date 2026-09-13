@@ -22,8 +22,7 @@ struct AppControlCommandDescriptor {
     bool requires_write_lock = false;
 };
 
-[[nodiscard]] const std::vector<AppControlCommandDescriptor>&
-application_control_commands();
+[[nodiscard]] const std::vector<AppControlCommandDescriptor>& application_control_commands();
 [[nodiscard]] const AppControlCommandDescriptor* find_application_control_command(
     std::string_view name) noexcept;
 [[nodiscard]] bool is_application_control_command(std::string_view name) noexcept;

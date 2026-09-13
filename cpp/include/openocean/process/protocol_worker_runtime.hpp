@@ -1,5 +1,11 @@
 #pragma once
 
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
@@ -8,20 +14,12 @@
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/simulation/stateful_executor.hpp"
 
-#include <filesystem>
-#include <map>
-#include <string>
-#include <string_view>
-#include <unordered_map>
-
 namespace openocean::process {
 
 using ProtocolWorkerPayload = runtime::RunContext::DataPayload;
 
-inline constexpr std::string_view kProtocolWorkerManifestNodeId =
-    "Process.ProtocolWorker";
-inline constexpr std::string_view kProtocolWorkerPluginId =
-    "openocean.process";
+inline constexpr std::string_view kProtocolWorkerManifestNodeId = "Process.ProtocolWorker";
+inline constexpr std::string_view kProtocolWorkerPluginId = "openocean.process";
 inline constexpr std::string_view kProtocolWorkerInputPinId = "input";
 inline constexpr std::string_view kProtocolWorkerOutputPinId = "output";
 
@@ -46,13 +44,9 @@ struct ProtocolWorkerRuntimeResult {
 class ProtocolWorkerRuntime {
 public:
     [[nodiscard]] ProtocolWorkerRuntimeResult run(
-        const ProtocolWorkerRuntimeSpec& spec,
-        const ProtocolWorkerPayload& input_payload,
-        std::string request_id,
-        std::string run_id,
-        std::string node_id,
-        ProcessPoolManager* pool_manager,
-        concurrency::CancellationToken cancellation = {}) const;
+        const ProtocolWorkerRuntimeSpec& spec, const ProtocolWorkerPayload& input_payload,
+        std::string request_id, std::string run_id, std::string node_id,
+        ProcessPoolManager* pool_manager, concurrency::CancellationToken cancellation = {}) const;
 };
 
 class ProtocolWorkerSimulationSession {
@@ -61,11 +55,12 @@ public:
     ProtocolWorkerSimulationSession(const ProtocolWorkerSimulationSession&) = delete;
     ProtocolWorkerSimulationSession& operator=(const ProtocolWorkerSimulationSession&) = delete;
     ProtocolWorkerSimulationSession(ProtocolWorkerSimulationSession&&) noexcept = default;
-    ProtocolWorkerSimulationSession& operator=(ProtocolWorkerSimulationSession&&) noexcept = default;
+    ProtocolWorkerSimulationSession& operator=(ProtocolWorkerSimulationSession&&) noexcept =
+        default;
 
     [[nodiscard]] static Result<ProtocolWorkerSimulationSession> open(
-        const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool,
-        std::string run_id, std::string node_id, std::string init_payload_json = "{}",
+        const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool, std::string run_id,
+        std::string node_id, std::string init_payload_json = "{}",
         concurrency::CancellationToken cancellation = {});
     void set_cancellation_token(concurrency::CancellationToken cancellation) {
         cancellation_ = std::move(cancellation);
@@ -92,34 +87,25 @@ struct ProtocolWorkerRuntimeOptions {
     std::unordered_map<std::string, ProtocolWorkerRuntimeSpec> specs_by_executor_key;
     std::unordered_map<std::string, ProtocolWorkerRuntimeSpec> specs_by_manifest_node_id;
     std::unordered_map<std::string, ProtocolWorkerPayload> default_inputs_by_node_id;
-    ProtocolWorkerPayload default_input_payload =
-        ProtocolWorkerPayload{'{', '}'};
-    std::string default_manifest_node_id =
-        std::string(kProtocolWorkerManifestNodeId);
+    ProtocolWorkerPayload default_input_payload = ProtocolWorkerPayload{'{', '}'};
+    std::string default_manifest_node_id = std::string(kProtocolWorkerManifestNodeId);
     ProcessPoolManager* pool_manager = nullptr;
     bool require_cache_identity = true;
 };
 
-[[nodiscard]] Status validate_protocol_worker_runtime_spec(
-    const ProtocolWorkerRuntimeSpec& spec);
+[[nodiscard]] Status validate_protocol_worker_runtime_spec(const ProtocolWorkerRuntimeSpec& spec);
 
-[[nodiscard]] std::string protocol_worker_effective_cache_identity(
-    const ProcessPoolKey& key);
+[[nodiscard]] std::string protocol_worker_effective_cache_identity(const ProcessPoolKey& key);
 
-[[nodiscard]] std::map<std::string, std::string>
-protocol_worker_snapshot_attributes(const ProtocolWorkerRuntimeSpec& spec,
-                                    const ProcessRunResult& result,
-                                    bool pooled);
+[[nodiscard]] std::map<std::string, std::string> protocol_worker_snapshot_attributes(
+    const ProtocolWorkerRuntimeSpec& spec, const ProcessRunResult& result, bool pooled);
 
-[[nodiscard]] Status install_protocol_worker_node_executor(
-    runtime::NodeExecutorRegistry& registry,
-    ProtocolWorkerRuntimeOptions options);
+[[nodiscard]] Status install_protocol_worker_node_executor(runtime::NodeExecutorRegistry& registry,
+                                                           ProtocolWorkerRuntimeOptions options);
 
 [[nodiscard]] Status install_protocol_worker_stateful_executor(
-    simulation::StatefulExecutorFactoryRegistry& registry,
-    const ProtocolWorkerRuntimeSpec& spec,
-    ProcessPoolManager& pool_manager,
-    std::string run_id,
+    simulation::StatefulExecutorFactoryRegistry& registry, const ProtocolWorkerRuntimeSpec& spec,
+    ProcessPoolManager& pool_manager, std::string run_id,
     concurrency::CancellationToken cancellation = {});
 
 }  // namespace openocean::process

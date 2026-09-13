@@ -1,16 +1,15 @@
 #pragma once
 
-#include "openocean/blueprint/document.hpp"
-#include "openocean/project/asset_id.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <cstdint>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/blueprint/document.hpp"
+#include "openocean/project/asset_id.hpp"
 
 namespace openocean::project {
 

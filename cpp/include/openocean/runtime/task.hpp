@@ -30,13 +30,13 @@ using TaskId = std::uint64_t;
 ///                          | → SkippedByCache
 /// @endcode
 enum class TaskState : int {
-    kPending   = 0,   ///< 等待依赖满足
-    kReady     = 1,   ///< 所有依赖满足，等待调度
-    kRunning   = 2,   ///< 正在执行
-    kSucceeded = 3,   ///< 执行成功
-    kFailed    = 4,   ///< 执行失败
-    kCancelled = 5,   ///< 被取消
-    kSkippedByCache = 6, ///< 缓存命中，跳过执行
+    kPending = 0,         ///< 等待依赖满足
+    kReady = 1,           ///< 所有依赖满足，等待调度
+    kRunning = 2,         ///< 正在执行
+    kSucceeded = 3,       ///< 执行成功
+    kFailed = 4,          ///< 执行失败
+    kCancelled = 5,       ///< 被取消
+    kSkippedByCache = 6,  ///< 缓存命中，跳过执行
     kPaused = 7,
 };
 
@@ -51,11 +51,11 @@ enum class TaskState : int {
 ///
 /// 包含执行函数和元数据。任务对象将在 ObjectPool 中复用。
 struct Task {
-    TaskId id = 0;                 ///< 唯一 ID
-    std::string node_name;         ///< 对应节点的显示名称
+    TaskId id = 0;          ///< 唯一 ID
+    std::string node_name;  ///< 对应节点的显示名称
     TaskState state = TaskState::kPending;
-    std::function<void()> execute; ///< 执行体（由运行时注入）
-    std::size_t dependency_count = 0; ///< 剩余未完成的依赖数
+    std::function<void()> execute;     ///< 执行体（由运行时注入）
+    std::size_t dependency_count = 0;  ///< 剩余未完成的依赖数
 
     /// @brief reset 钩子（供 ObjectPool 复用）。
     void reset() noexcept {

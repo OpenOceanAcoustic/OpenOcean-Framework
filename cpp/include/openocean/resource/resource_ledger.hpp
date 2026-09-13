@@ -1,13 +1,13 @@
 #pragma once
 
-#include "openocean/base/status.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/status.hpp"
 
 namespace openocean::resource {
 
@@ -60,8 +60,7 @@ public:
     ResourceLedger(ResourceLedger&&) = delete;
     ResourceLedger& operator=(ResourceLedger&&) = delete;
 
-    [[nodiscard]] Status record(std::string label,
-                                const ResourceObservation& observation) noexcept;
+    [[nodiscard]] Status record(std::string label, const ResourceObservation& observation) noexcept;
     [[nodiscard]] ResourceLedgerSummary summary() const;
     [[nodiscard]] Status verify_quiescent() const;
     [[nodiscard]] std::string to_json() const;

@@ -1,22 +1,17 @@
 #include "openocean/process/plugin_data_plane.hpp"
 
-#include "openocean/cache/fingerprint.hpp"
-
 #include <cstdint>
 #include <utility>
+
+#include "openocean/cache/fingerprint.hpp"
 
 namespace openocean::process {
 
 namespace {
 
-void add_error(contracts::ContractValidationResult& result,
-               std::string code,
-               std::string message,
-               std::string field_path,
-               std::string suggestion = {}) {
-    result.add_error(std::move(code),
-                     std::move(message),
-                     std::move(field_path),
+void add_error(contracts::ContractValidationResult& result, std::string code, std::string message,
+               std::string field_path, std::string suggestion = {}) {
+    result.add_error(std::move(code), std::move(message), std::move(field_path),
                      std::move(suggestion));
 }
 
@@ -27,8 +22,7 @@ void merge_prefixed(std::map<std::string, std::string>& target,
     }
 }
 
-void feed_worker_facts(cache::FingerprintBuilder& builder,
-                       const ProcessPoolKey& key) {
+void feed_worker_facts(cache::FingerprintBuilder& builder, const ProcessPoolKey& key) {
     builder.feed_param("worker.plugin_id", key.plugin_id);
     builder.feed_param("worker.plugin_version", key.plugin_version);
     builder.feed_param("worker.abi_version", key.abi_version);
@@ -40,8 +34,7 @@ void feed_worker_facts(cache::FingerprintBuilder& builder,
     builder.feed_param("worker.generation", static_cast<std::int64_t>(key.generation));
 }
 
-void feed_envelope_facts(cache::FingerprintBuilder& builder,
-                         std::string_view prefix,
+void feed_envelope_facts(cache::FingerprintBuilder& builder, std::string_view prefix,
                          const wire::PayloadEnvelope& envelope) {
     const std::string p(prefix);
     builder.feed_param(p + ".stable_abi_version", envelope.stable_abi_version);
@@ -54,8 +47,7 @@ void feed_envelope_facts(cache::FingerprintBuilder& builder,
     builder.feed_param(p + ".transport", envelope.transport);
 }
 
-void merge_worker_attributes(std::map<std::string, std::string>& attrs,
-                             const ProcessPoolKey& key) {
+void merge_worker_attributes(std::map<std::string, std::string>& attrs, const ProcessPoolKey& key) {
     attrs["data_plane.worker.plugin_id"] = key.plugin_id;
     attrs["data_plane.worker.plugin_version"] = key.plugin_version;
     attrs["data_plane.worker.abi_version"] = key.abi_version;
@@ -70,8 +62,7 @@ void merge_worker_attributes(std::map<std::string, std::string>& attrs,
 }  // namespace
 
 std::map<std::string, std::string> plugin_data_plane_envelope_attributes(
-    const wire::PayloadEnvelope& envelope,
-    std::string_view prefix) {
+    const wire::PayloadEnvelope& envelope, std::string_view prefix) {
     const std::string p(prefix);
     std::map<std::string, std::string> attrs;
     attrs[p + ".stable_abi_version"] = envelope.stable_abi_version;
@@ -85,15 +76,11 @@ std::map<std::string, std::string> plugin_data_plane_envelope_attributes(
     return attrs;
 }
 
-PluginDataPlaneMaterialization materialize_plugin_data_plane(
-    const PluginDataPlaneFacts& facts) {
+PluginDataPlaneMaterialization materialize_plugin_data_plane(const PluginDataPlaneFacts& facts) {
     PluginDataPlaneMaterialization materialized;
     auto worker_status = validate_process_pool_key(facts.worker);
     if (!worker_status.ok()) {
-        add_error(materialized.validation,
-                  "OO-DATA-PLANE-001",
-                  worker_status.message(),
-                  "worker",
+        add_error(materialized.validation, "OO-DATA-PLANE-001", worker_status.message(), "worker",
                   worker_status.suggestion());
     }
 
@@ -105,16 +92,12 @@ PluginDataPlaneMaterialization materialize_plugin_data_plane(
     if (facts.input_envelope.has_value()) {
         auto status = wire::validate_payload_envelope(*facts.input_envelope);
         if (!status.ok()) {
-            add_error(materialized.validation,
-                      "OO-DATA-PLANE-002",
-                      status.message(),
-                      "input_envelope",
-                      status.suggestion());
+            add_error(materialized.validation, "OO-DATA-PLANE-002", status.message(),
+                      "input_envelope", status.suggestion());
         } else {
-            merge_prefixed(materialized.snapshot_attributes,
-                           plugin_data_plane_envelope_attributes(
-                               *facts.input_envelope,
-                               "data_plane.input"));
+            merge_prefixed(
+                materialized.snapshot_attributes,
+                plugin_data_plane_envelope_attributes(*facts.input_envelope, "data_plane.input"));
             feed_envelope_facts(builder, "input", *facts.input_envelope);
         }
     }
@@ -122,16 +105,12 @@ PluginDataPlaneMaterialization materialize_plugin_data_plane(
     if (facts.output_envelope.has_value()) {
         auto status = wire::validate_payload_envelope(*facts.output_envelope);
         if (!status.ok()) {
-            add_error(materialized.validation,
-                      "OO-DATA-PLANE-003",
-                      status.message(),
-                      "output_envelope",
-                      status.suggestion());
+            add_error(materialized.validation, "OO-DATA-PLANE-003", status.message(),
+                      "output_envelope", status.suggestion());
         } else {
             merge_prefixed(materialized.snapshot_attributes,
-                           plugin_data_plane_envelope_attributes(
-                               *facts.output_envelope,
-                               "data_plane.output.envelope"));
+                           plugin_data_plane_envelope_attributes(*facts.output_envelope,
+                                                                 "data_plane.output.envelope"));
             feed_envelope_facts(builder, "output.envelope", *facts.output_envelope);
         }
     }
@@ -141,16 +120,13 @@ PluginDataPlaneMaterialization materialize_plugin_data_plane(
         const auto prefix = "data_plane.output.artifact." + std::to_string(i);
         auto status = artifact::validate_artifact_descriptor(descriptor);
         if (!status.ok()) {
-            add_error(materialized.validation,
-                      "OO-DATA-PLANE-004",
-                      status.message(),
-                      prefix,
+            add_error(materialized.validation, "OO-DATA-PLANE-004", status.message(), prefix,
                       status.suggestion());
             continue;
         }
         const auto attrs = artifact::is_shared_memory_descriptor(descriptor)
-            ? artifact::shared_artifact_snapshot_attributes(descriptor, prefix)
-            : artifact::artifact_snapshot_attributes(descriptor, prefix);
+                               ? artifact::shared_artifact_snapshot_attributes(descriptor, prefix)
+                               : artifact::artifact_snapshot_attributes(descriptor, prefix);
         merge_prefixed(materialized.snapshot_attributes, attrs);
         artifact::feed_artifact_cache_facts(builder, prefix, descriptor);
     }
@@ -164,14 +140,10 @@ PluginDataPlaneMaterialization materialize_plugin_data_plane(
     if (materialized.validation.ok()) {
         const auto fingerprint = builder.finalize_checked();
         if (fingerprint.is_error()) {
-            add_error(materialized.validation,
-                      "OO-DATA-PLANE-005",
-                      fingerprint.status().message(),
-                      "cache_identity_fragment",
-                      fingerprint.status().suggestion());
+            add_error(materialized.validation, "OO-DATA-PLANE-005", fingerprint.status().message(),
+                      "cache_identity_fragment", fingerprint.status().suggestion());
         } else {
-            materialized.cache_identity_fragment =
-                "xxh256:" + fingerprint.value().to_hex();
+            materialized.cache_identity_fragment = "xxh256:" + fingerprint.value().to_hex();
             materialized.snapshot_attributes["data_plane.cache_identity_fragment"] =
                 materialized.cache_identity_fragment;
         }

@@ -31,9 +31,6 @@
 ///   - Work stealing 保持负载均衡（idle worker 从 busy worker 偷任务）
 ///   - 原子操作 + memory_order 精确控制（无锁路径热优化）
 
-#include "thread_pool_options.hpp"
-#include "cancellation_token.hpp"
-
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -54,6 +51,9 @@
 #include <utility>
 #include <vector>
 
+#include "cancellation_token.hpp"
+#include "thread_pool_options.hpp"
+
 namespace openocean {
 namespace concurrency {
 
@@ -63,25 +63,25 @@ namespace concurrency {
 
 struct ThreadPoolStats {
     // 任务计数
-    std::size_t tasks_submitted    = 0;
-    std::size_t tasks_completed    = 0;
-    std::size_t tasks_failed       = 0;
-    std::size_t tasks_rejected     = 0;
-    std::size_t tasks_timed_out    = 0;
+    std::size_t tasks_submitted = 0;
+    std::size_t tasks_completed = 0;
+    std::size_t tasks_failed = 0;
+    std::size_t tasks_rejected = 0;
+    std::size_t tasks_timed_out = 0;
 
     // 队列
-    std::size_t global_queue_size  = 0;
+    std::size_t global_queue_size = 0;
     std::size_t total_local_queue_size = 0;  ///< 所有 worker 本地队列总和
 
     // 线程
-    std::size_t cpu_workers        = 0;
-    std::size_t io_workers         = 0;
+    std::size_t cpu_workers = 0;
+    std::size_t io_workers = 0;
     std::size_t active_cpu_workers = 0;  ///< 当前正在执行任务的 CPU worker
-    std::size_t active_io_workers  = 0;
+    std::size_t active_io_workers = 0;
 
     // Work stealing
-    std::size_t steal_attempts     = 0;
-    std::size_t steal_successes    = 0;
+    std::size_t steal_attempts = 0;
+    std::size_t steal_successes = 0;
 };
 
 // =============================================================================
@@ -110,20 +110,18 @@ public:
 
     /// @brief 提交 CPU 任务，返回 Future<T>。
     template <typename F, typename... Args>
-    [[nodiscard]] auto submit(TaskPriority priority, F&& fn, Args&&... args)
-        -> std::future<decltype(fn(args...))>
-    {
-        return submit_impl(TaskKind::kCpuBound, priority,
-                          std::forward<F>(fn), std::forward<Args>(args)...);
+    [[nodiscard]] auto submit(TaskPriority priority, F&& fn,
+                              Args&&... args) -> std::future<decltype(fn(args...))> {
+        return submit_impl(TaskKind::kCpuBound, priority, std::forward<F>(fn),
+                           std::forward<Args>(args)...);
     }
 
     /// @brief 提交 IO 任务（路由到 IO worker），返回 Future<T>。
     template <typename F, typename... Args>
-    [[nodiscard]] auto submit_io(TaskPriority priority, F&& fn, Args&&... args)
-        -> std::future<decltype(fn(args...))>
-    {
-        return submit_impl(TaskKind::kIoBound, priority,
-                          std::forward<F>(fn), std::forward<Args>(args)...);
+    [[nodiscard]] auto submit_io(TaskPriority priority, F&& fn,
+                                 Args&&... args) -> std::future<decltype(fn(args...))> {
+        return submit_impl(TaskKind::kIoBound, priority, std::forward<F>(fn),
+                           std::forward<Args>(args)...);
     }
 
     // -------------------------------------------------------------------------
@@ -142,9 +140,8 @@ public:
 
     /// @brief 提交可取消的 CPU 任务。
     /// 任务执行前检查 token；若已取消，任务直接跳过。
-    [[nodiscard]] bool submit_cancellable(TaskPriority priority,
-                                           TaskFunction fn,
-                                           CancellationToken token);
+    [[nodiscard]] bool submit_cancellable(TaskPriority priority, TaskFunction fn,
+                                          CancellationToken token);
 
     // -------------------------------------------------------------------------
     // 生命周期
@@ -166,7 +163,9 @@ public:
     // -------------------------------------------------------------------------
 
     [[nodiscard]] ThreadPoolStats stats() const noexcept;
-    [[nodiscard]] std::size_t active_workers() const noexcept { return cpu_workers_.size() + io_workers_.size(); }
+    [[nodiscard]] std::size_t active_workers() const noexcept {
+        return cpu_workers_.size() + io_workers_.size();
+    }
     [[nodiscard]] bool is_stopped() const noexcept { return stopped_.load(); }
     [[nodiscard]] const ThreadPoolOptions& options() const noexcept { return options_; }
 
@@ -205,8 +204,8 @@ private:
 
     /// @brief 通用提交模板（由 submit / submit_io 调用）。
     template <typename F, typename... Args>
-    auto submit_impl(TaskKind kind, TaskPriority priority, F&& fn, Args&&... args)
-        -> std::future<decltype(fn(args...))>;
+    auto submit_impl(TaskKind kind, TaskPriority priority, F&& fn,
+                     Args&&... args) -> std::future<decltype(fn(args...))>;
 
     /// @brief 入队到合适的队列（本地优先 → 全局 → 拒绝策略）。
     [[nodiscard]] bool enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn);
@@ -289,9 +288,8 @@ private:
 // =============================================================================
 
 template <typename F, typename... Args>
-auto ThreadPool::submit_impl(TaskKind kind, TaskPriority priority, F&& fn, Args&&... args)
-    -> std::future<decltype(fn(args...))>
-{
+auto ThreadPool::submit_impl(TaskKind kind, TaskPriority priority, F&& fn,
+                             Args&&... args) -> std::future<decltype(fn(args...))> {
     using ReturnType = decltype(fn(args...));
 
     // 打包
@@ -299,9 +297,7 @@ auto ThreadPool::submit_impl(TaskKind kind, TaskPriority priority, F&& fn, Args&
         std::bind(std::forward<F>(fn), std::forward<Args>(args)...));
     auto future = packaged->get_future();
 
-    TaskFunction wrapper = [packaged]() mutable {
-        (*packaged)();
-    };
+    TaskFunction wrapper = [packaged]() mutable { (*packaged)(); };
 
     if (!enqueue(kind, priority, std::move(wrapper))) {
         // 入队失败（池满/关闭）→ 返回无效 future。

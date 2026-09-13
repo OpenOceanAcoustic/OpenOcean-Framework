@@ -1,3 +1,15 @@
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <iostream>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <thread>
+#include <vector>
+
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/concurrency/thread_pool.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -6,19 +18,6 @@
 #include "openocean/resource/resource_ledger.hpp"
 #include "openocean/trace/trace_recorder.hpp"
 #include "openocean/version.hpp"
-
-#include <nlohmann/json.hpp>
-
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <future>
-#include <iostream>
-#include <string>
-#include <thread>
-#include <vector>
 
 #ifndef OO_GIT_COMMIT
 #define OO_GIT_COMMIT "unknown"
@@ -55,17 +54,25 @@ bool parse_options(int argc, char** argv, Options& options) {
             return true;
         };
         std::string text;
-        if (arg == "--profile" && value(text)) options.profile = text;
-        else if (arg == "--worker" && value(text)) options.worker = text;
-        else if (arg == "--output" && value(text)) options.output = text;
-        else if (arg == "--seed" && value(text)) options.seed = std::stoull(text);
-        else if (arg == "--duration-ms" && value(text)) options.duration_ms = std::stoull(text);
-        else if (arg == "--test-override") options.test_override = true;
-        else return false;
+        if (arg == "--profile" && value(text))
+            options.profile = text;
+        else if (arg == "--worker" && value(text))
+            options.worker = text;
+        else if (arg == "--output" && value(text))
+            options.output = text;
+        else if (arg == "--seed" && value(text))
+            options.seed = std::stoull(text);
+        else if (arg == "--duration-ms" && value(text))
+            options.duration_ms = std::stoull(text);
+        else if (arg == "--test-override")
+            options.test_override = true;
+        else
+            return false;
     }
     const auto required_duration = profile_duration_ms(options.profile);
     if (required_duration == 0 || options.worker.empty() || options.output.empty()) return false;
-    if (!options.test_override && options.duration_ms != 0 && options.duration_ms != required_duration) {
+    if (!options.test_override && options.duration_ms != 0 &&
+        options.duration_ms != required_duration) {
         return false;
     }
     if (!options.test_override) options.duration_ms = required_duration;
@@ -142,16 +149,14 @@ Json observation_json(const openocean::resource::ResourceObservation& value) {
 }
 
 openocean::resource::ResourceObservation observe(
-    std::size_t active_runs,
-    const openocean::concurrency::ThreadPool& threads,
+    std::size_t active_runs, const openocean::concurrency::ThreadPool& threads,
     const openocean::process::ProcessPoolManager& processes) {
     openocean::resource::ResourceObservation value;
     value.active_runs = active_runs;
     const auto thread_stats = threads.stats();
-    value.queued_thread_tasks = thread_stats.global_queue_size +
-                                thread_stats.total_local_queue_size;
-    value.active_thread_tasks = thread_stats.active_cpu_workers +
-                                thread_stats.active_io_workers;
+    value.queued_thread_tasks =
+        thread_stats.global_queue_size + thread_stats.total_local_queue_size;
+    value.active_thread_tasks = thread_stats.active_cpu_workers + thread_stats.active_io_workers;
     const auto process_stats = processes.stats();
     value.active_process_workers = process_stats.active_workers;
     value.idle_process_workers = process_stats.idle_workers;
@@ -195,8 +200,8 @@ int main(int argc, char** argv) try {
         return 2;
     }
 
-    const auto evidence_root = options.output.parent_path() /
-        (options.output.stem().string() + ".evidence");
+    const auto evidence_root =
+        options.output.parent_path() / (options.output.stem().string() + ".evidence");
     std::error_code ec;
     fs::remove_all(evidence_root, ec);
     fs::create_directories(evidence_root, ec);
@@ -253,8 +258,10 @@ int main(int argc, char** argv) try {
                     }
                     const auto id = request_sequence.fetch_add(1);
                     auto failed = lease.value().run(request("fault-" + std::to_string(id), fault));
-                    if (!failed.ok()) counts[1] = 1;
-                    else counts[2] = 1;
+                    if (!failed.ok())
+                        counts[1] = 1;
+                    else
+                        counts[2] = 1;
                     lease.value().invalidate();
 
                     auto healthy_lease = processes.acquire(key, spec);
@@ -264,8 +271,7 @@ int main(int argc, char** argv) try {
                     }
                     const auto healthy_id = request_sequence.fetch_add(1);
                     auto healthy = healthy_lease.value().run(request(
-                        "healthy-" + std::to_string(healthy_id),
-                        Json{{"lhs", 20}, {"rhs", 22}}));
+                        "healthy-" + std::to_string(healthy_id), Json{{"lhs", 20}, {"rhs", 22}}));
                     if (!healthy.ok()) ++counts[2];
                     return counts;
                 }));
@@ -322,8 +328,8 @@ int main(int argc, char** argv) try {
     snapshot.metadata.plan_id = "pbe02.reliability.v1";
     snapshot.metadata.workflow_name = "PBE-02 Reliability " + options.profile;
     snapshot.metadata.outcome = unexpected == 0 && quiescence.ok()
-        ? openocean::provenance::RunOutcome::kSucceeded
-        : openocean::provenance::RunOutcome::kFailed;
+                                    ? openocean::provenance::RunOutcome::kSucceeded
+                                    : openocean::provenance::RunOutcome::kFailed;
     snapshot.metadata.started_unix_millis = 1;
     snapshot.metadata.finished_unix_millis = 2;
     snapshot.attributes = {
@@ -335,15 +341,16 @@ int main(int argc, char** argv) try {
         {"resource.final.quiescent", quiescence.ok() ? "true" : "false"},
     };
     const auto snapshot_path = evidence_root / "snapshot.json";
-    const auto snapshot_status = openocean::provenance::ProvenanceWriter{}.write_json(
-        snapshot, snapshot_path);
+    const auto snapshot_status =
+        openocean::provenance::ProvenanceWriter{}.write_json(snapshot, snapshot_path);
     if (!snapshot_status.ok()) ++unexpected;
 
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started);
-    const bool certified = !options.test_override &&
-                           elapsed.count() >= static_cast<std::int64_t>(profile_duration_ms(options.profile)) &&
-                           unexpected == 0 && quiescence.ok() && trace_summary.ok() && snapshot_status.ok();
+    const bool certified =
+        !options.test_override &&
+        elapsed.count() >= static_cast<std::int64_t>(profile_duration_ms(options.profile)) &&
+        unexpected == 0 && quiescence.ok() && trace_summary.ok() && snapshot_status.ok();
     Json report{
         {"format", "openocean.reliability_report"},
         {"format_version", 1},
@@ -354,21 +361,24 @@ int main(int argc, char** argv) try {
         {"iterations", iterations},
         {"certified", certified},
         {"test_override", options.test_override},
-        {"faults", Json{
-            {"injected", injected},
-            {"expected", expected_failures},
-            {"unexpected", unexpected},
-        }},
+        {"faults",
+         Json{
+             {"injected", injected},
+             {"expected", expected_failures},
+             {"unexpected", unexpected},
+         }},
         {"peak_resources", observation_json(resources.peak)},
         {"final_resources", observation_json(resources.current.observation)},
-        {"trace", Json{
-            {"path", trace_config.output_path.generic_string()},
-            {"digest", trace_summary.ok() ? trace_summary.value().payload_digest : ""},
-        }},
-        {"snapshot", Json{
-            {"path", snapshot_path.generic_string()},
-            {"digest", snapshot_status.ok() ? digest_file(snapshot_path) : ""},
-        }},
+        {"trace",
+         Json{
+             {"path", trace_config.output_path.generic_string()},
+             {"digest", trace_summary.ok() ? trace_summary.value().payload_digest : ""},
+         }},
+        {"snapshot",
+         Json{
+             {"path", snapshot_path.generic_string()},
+             {"digest", snapshot_status.ok() ? digest_file(snapshot_path) : ""},
+         }},
     };
     if (!write_json_atomic(options.output, report)) return 4;
     std::cout << report.dump() << '\n';

@@ -10,16 +10,16 @@
 /// @see core/value/value.hpp — Value 类型安全变体
 /// @see core/value/value_policy.hpp — ValuePolicy 行为策略
 
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-#include "value_policy.hpp"
-
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "value_policy.hpp"
 
 namespace openocean {
 namespace core {
@@ -78,8 +78,7 @@ public:
     DefaultValueFactory() noexcept = default;
 
     /// @brief 使用自定义策略构造。
-    explicit DefaultValueFactory(ValuePolicy policy) noexcept
-        : policy_(std::move(policy)) {}
+    explicit DefaultValueFactory(ValuePolicy policy) noexcept : policy_(std::move(policy)) {}
 
     // ---- ValueFactory 接口实现 ----
     [[nodiscard]] Value create_null() const noexcept override;

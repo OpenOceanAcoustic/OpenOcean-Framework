@@ -1,20 +1,18 @@
-#include "openocean/process/process_pool.hpp"
-
-#include "openocean/artifact/artifact_transport.hpp"
-#include "openocean/artifact/shared_artifact_store.hpp"
-#include "openocean/wire/stable_abi.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
 #include <thread>
-#include <future>
+
+#include "openocean/artifact/artifact_transport.hpp"
+#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/process/process_pool.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 using namespace openocean;
 using namespace openocean::artifact;
@@ -87,8 +85,7 @@ ProcessWorkerSpec make_spec(const std::filesystem::path& root) {
     return spec;
 }
 
-ProcessWorkerSpec make_v2_spec(const std::filesystem::path& root,
-                               SharedArtifactStore& store) {
+ProcessWorkerSpec make_v2_spec(const std::filesystem::path& root, SharedArtifactStore& store) {
     auto spec = make_spec(root);
     spec.protocol_version = kProcessWorkerProtocolV2;
     spec.cache_identity = "cache.sum.shared.v1";
@@ -205,7 +202,8 @@ TEST_CASE("Process pool validates keys and worker specs", "[unit][process]") {
     REQUIRE(validate_process_pool_policy(policy).field_path() == "max_requests_per_worker");
 }
 
-TEST_CASE("Process pool leases expose safe moved and invalid states", "[unit][process][defensive]") {
+TEST_CASE("Process pool leases expose safe moved and invalid states",
+          "[unit][process][defensive]") {
     require_worker_available();
     TempRoot root;
 
@@ -313,13 +311,13 @@ TEST_CASE("Process pool v2 mediates framework-owned shared artifacts", "[unit][p
     const std::string text = "openocean-shared";
     auto lease = pool.acquire(key, spec);
     REQUIRE(lease.ok());
-    auto result = lease.value().run(run_request("shared-artifact",
-                                                {{"mode", "shared_artifact"},
-                                                 {"run_id", "run-shared"},
-                                                 {"node_id", "sum_node"},
-                                                 {"artifact_id", "shared_bytes"},
-                                                 {"text", text},
-                                                 {"digest", "sha256:mock-digest"}}));
+    auto result =
+        lease.value().run(run_request("shared-artifact", {{"mode", "shared_artifact"},
+                                                          {"run_id", "run-shared"},
+                                                          {"node_id", "sum_node"},
+                                                          {"artifact_id", "shared_bytes"},
+                                                          {"text", text},
+                                                          {"digest", "sha256:mock-digest"}}));
     REQUIRE(result.ok());
 
     const auto payload = nlohmann::json::parse(result.payload_json);
@@ -354,13 +352,11 @@ TEST_CASE("Process pool v3 carries Stable ABI payload envelopes", "[unit][proces
     policy.reset_after_run = true;
 
     const auto schema = stable_sum_schema();
-    auto envelope = wire::make_inline_payload_envelope(
-        schema,
-        "SumRequest",
-        R"({"lhs":1.0,"rhs":1.0})");
+    auto envelope =
+        wire::make_inline_payload_envelope(schema, "SumRequest", R"({"lhs":1.0,"rhs":1.0})");
     REQUIRE(envelope.ok());
-    const auto envelope_json = nlohmann::json::parse(
-        wire::payload_envelope_to_json(envelope.value()));
+    const auto envelope_json =
+        nlohmann::json::parse(wire::payload_envelope_to_json(envelope.value()));
 
     ProcessPoolManager pool(policy);
     const auto key = make_v3_key(23);
@@ -370,9 +366,8 @@ TEST_CASE("Process pool v3 carries Stable ABI payload envelopes", "[unit][proces
 
     auto lease = pool.acquire(key, spec);
     REQUIRE(lease.ok());
-    auto result = lease.value().run(run_request("stable-envelope",
-                                                {{"mode", "stable_envelope"},
-                                                 {"envelope", envelope_json}}));
+    auto result = lease.value().run(
+        run_request("stable-envelope", {{"mode", "stable_envelope"}, {"envelope", envelope_json}}));
     REQUIRE(result.ok());
     const auto payload = nlohmann::json::parse(result.payload_json);
     REQUIRE(payload.at("mode") == "stable_envelope");
@@ -424,8 +419,7 @@ TEST_CASE("Process worker keeps request run and node identities distinct",
     auto lease = pool.acquire(make_key(), make_spec(root.path));
     REQUIRE(lease.ok());
 
-    auto request = run_request("run-stable:node-activation:42",
-                               {{"mode", "request_identity"}});
+    auto request = run_request("run-stable:node-activation:42", {{"mode", "request_identity"}});
     request.run_id = "run-stable";
     request.node_id = "node-activation";
     const auto result = lease.value().run(request);
@@ -471,8 +465,8 @@ TEST_CASE("Process pool applies declared worker environment", "[unit][process][e
     ProcessPoolManager pool;
     auto lease = pool.acquire(key, spec);
     REQUIRE(lease.ok());
-    auto result = lease.value().run(run_request(
-        "environment", {{"mode", "echo_env"}, {"name", "OPENOCEAN_TEST_ENV"}}));
+    auto result = lease.value().run(
+        run_request("environment", {{"mode", "echo_env"}, {"name", "OPENOCEAN_TEST_ENV"}}));
     REQUIRE(result.ok());
     REQUIRE(nlohmann::json::parse(result.payload_json).at("value") == "isolated-value");
 }
@@ -592,8 +586,8 @@ TEST_CASE("Process pool destroys unsafe workers before reuse", "[unit][process]"
         {
             auto lease = pool.acquire(key, spec);
             REQUIRE(lease.ok());
-            auto result = lease.value().run(
-                run_request("reset-failure", {{"mode", "reset_failure"}}));
+            auto result =
+                lease.value().run(run_request("reset-failure", {{"mode", "reset_failure"}}));
             REQUIRE(result.ok());
             first_worker = result.worker_id;
         }
@@ -621,8 +615,8 @@ TEST_CASE("Process pool destroys unsafe workers before reuse", "[unit][process]"
         {
             auto lease = pool.acquire(key, spec);
             REQUIRE(lease.ok());
-            auto result = lease.value().run(
-                run_request("health-failure", {{"mode", "health_failure"}}));
+            auto result =
+                lease.value().run(run_request("health-failure", {{"mode", "health_failure"}}));
             REQUIRE(result.ok());
             first_worker = result.worker_id;
         }
@@ -656,9 +650,9 @@ TEST_CASE("Wrong worker field types cannot escape cleanup or leak reservations",
     {
         auto lease = pool.acquire(key, spec);
         REQUIRE(lease.ok());
-        const auto result = lease.value().run(run_request("wrong-types", {
-            {"mode", fault == "run" ? "wrong_field_type" : "malformed_control"},
-            {"fault_kind", fault}}));
+        const auto result = lease.value().run(run_request(
+            "wrong-types", {{"mode", fault == "run" ? "wrong_field_type" : "malformed_control"},
+                            {"fault_kind", fault}}));
         if (fault == "run") {
             REQUIRE_FALSE(result.ok());
             CHECK(result.status.code() == ErrorCode::kTypeMismatch);
@@ -719,8 +713,7 @@ TEST_CASE("PBE02 process fault matrix returns to a healthy quiescent pool",
           "[unit][process][reliability][defensive]") {
     require_worker_available();
 
-    const auto run_v1_fault = [](const nlohmann::json& fault_payload,
-                                 ErrorCode expected_code,
+    const auto run_v1_fault = [](const nlohmann::json& fault_payload, ErrorCode expected_code,
                                  std::size_t stderr_limit = 8U * 1024U) {
         TempRoot root;
         ProcessPoolPolicy policy;
@@ -744,8 +737,7 @@ TEST_CASE("PBE02 process fault matrix returns to a healthy quiescent pool",
             auto lease = pool.acquire(key, spec);
             REQUIRE(lease.ok());
             CHECK_FALSE(lease.value().reused());
-            auto healthy = lease.value().run(
-                run_request("healthy", {{"lhs", 20}, {"rhs", 22}}));
+            auto healthy = lease.value().run(run_request("healthy", {{"lhs", 20}, {"rhs", 22}}));
             REQUIRE(healthy.ok());
             CHECK(nlohmann::json::parse(healthy.payload_json).at("result") == 42);
         }
@@ -758,13 +750,11 @@ TEST_CASE("PBE02 process fault matrix returns to a healthy quiescent pool",
         run_v1_fault({{"mode", "abrupt_exit"}}, ErrorCode::kRuntimeError);
     }
     SECTION("stderr overflow") {
-        run_v1_fault({{"mode", "stderr_overflow"}, {"bytes", 4096}},
-                     ErrorCode::kResourceExhausted,
+        run_v1_fault({{"mode", "stderr_overflow"}, {"bytes", 4096}}, ErrorCode::kResourceExhausted,
                      128);
     }
 
-    const auto run_v2_fault = [](const nlohmann::json& fault_payload,
-                                 ErrorCode expected_code,
+    const auto run_v2_fault = [](const nlohmann::json& fault_payload, ErrorCode expected_code,
                                  std::size_t budget_bytes) {
         TempRoot root;
         SharedArtifactBudget budget;
@@ -806,37 +796,34 @@ TEST_CASE("PBE02 process fault matrix returns to a healthy quiescent pool",
 
     SECTION("incomplete artifact commit") {
         run_v2_fault({{"mode", "incomplete_artifact_commit"}, {"text", "abc"}},
-                     ErrorCode::kMissingDependency,
-                     1024);
+                     ErrorCode::kMissingDependency, 1024);
     }
     SECTION("artifact byte count mismatch") {
         run_v2_fault({{"mode", "shared_artifact_bytes_mismatch"}, {"text", "abc"}},
-                     ErrorCode::kInvalidArgument,
-                     1024);
+                     ErrorCode::kInvalidArgument, 1024);
     }
     SECTION("artifact digest mismatch") {
         run_v2_fault({{"mode", "shared_artifact_digest_mismatch"}, {"text", "abc"}},
-                     ErrorCode::kInvalidArgument,
-                     1024);
+                     ErrorCode::kInvalidArgument, 1024);
     }
     SECTION("legacy shared layout is rejected before allocation") {
-        run_v2_fault({{"mode", "shared_artifact"}, {"text", "abc"},
+        run_v2_fault({{"mode", "shared_artifact"},
+                      {"text", "abc"},
                       {"shared_layout", "openocean.shared.v1"}},
                      ErrorCode::kPluginVersionMismatch, 1024);
     }
     SECTION("missing shared layout is rejected before allocation") {
-        run_v2_fault({{"mode", "shared_artifact"}, {"text", "abc"},
-                      {"shared_layout", ""}},
+        run_v2_fault({{"mode", "shared_artifact"}, {"text", "abc"}, {"shared_layout", ""}},
                      ErrorCode::kPluginVersionMismatch, 1024);
     }
     SECTION("artifact allocation budget exhaustion") {
         run_v2_fault({{"mode", "shared_artifact"}, {"text", std::string(64, 'x')}},
-                     ErrorCode::kResourceExhausted,
-                     16);
+                     ErrorCode::kResourceExhausted, 16);
     }
 }
 
-TEST_CASE("Process pool destroys descendants on timeout and malformed protocol", "[unit][process][process-tree]") {
+TEST_CASE("Process pool destroys descendants on timeout and malformed protocol",
+          "[unit][process][process-tree]") {
     require_worker_available();
     TempRoot root;
     for (const auto* mode : {"tree_timeout", "tree_bad_json"}) {
@@ -857,7 +844,8 @@ TEST_CASE("Process pool destroys descendants on timeout and malformed protocol",
     }
 }
 
-TEST_CASE("Shared worker budget counts idle workers across run managers", "[unit][process][worker-budget]") {
+TEST_CASE("Shared worker budget counts idle workers across run managers",
+          "[unit][process][worker-budget]") {
     require_worker_available();
     TempRoot first_root, second_root;
     auto budget = std::make_shared<ProcessWorkerBudget>(1);
@@ -879,12 +867,12 @@ TEST_CASE("Shared worker budget counts idle workers across run managers", "[unit
     CHECK(cancelled_lease.status().code() == ErrorCode::kCancelled);
     CHECK(budget->stats().active_workers == 1);
     first_lease.value() = WorkerLease{};
-    CHECK(budget->stats().active_workers == 1); // idle still consumes capacity
+    CHECK(budget->stats().active_workers == 1);  // idle still consumes capacity
     {
         auto lease = second.acquire(make_key(8), make_spec(second_root.path));
         REQUIRE(lease.ok());
         CHECK(budget->stats().peak_workers == 1);
-        CHECK(first.stats().idle_workers == 0); // another run can reclaim idle capacity
+        CHECK(first.stats().idle_workers == 0);  // another run can reclaim idle capacity
         CHECK(first.stats().workers_destroyed == 1);
     }
     first.shutdown();
@@ -893,7 +881,8 @@ TEST_CASE("Shared worker budget counts idle workers across run managers", "[unit
     CHECK(budget->stats().cleanup_failures == 0);
 }
 
-TEST_CASE("Pool cancellation destroys the active worker tree and releases its budget", "[unit][process][process-tree][worker-budget]") {
+TEST_CASE("Pool cancellation destroys the active worker tree and releases its budget",
+          "[unit][process][process-tree][worker-budget]") {
     require_worker_available();
     TempRoot root;
     auto budget = std::make_shared<ProcessWorkerBudget>(1);
@@ -905,7 +894,10 @@ TEST_CASE("Pool cancellation destroys the active worker tree and releases its bu
     request.timeout = 10s;
     concurrency::CancellationTokenSource cancelled;
     request.cancellation = cancelled.token();
-    std::jthread trigger([&] { std::this_thread::sleep_for(250ms); cancelled.cancel(); });
+    std::jthread trigger([&] {
+        std::this_thread::sleep_for(250ms);
+        cancelled.cancel();
+    });
     const auto started = std::chrono::steady_clock::now();
     const auto result = lease.value().run(request);
     CHECK(result.status.code() == ErrorCode::kCancelled);
@@ -917,7 +909,8 @@ TEST_CASE("Pool cancellation destroys the active worker tree and releases its bu
     CHECK_FALSE(std::filesystem::exists(marker));
 }
 
-TEST_CASE("Pool shutdown interrupts a shared budget waiter", "[unit][process][worker-budget][shutdown]") {
+TEST_CASE("Pool shutdown interrupts a shared budget waiter",
+          "[unit][process][worker-budget][shutdown]") {
     require_worker_available();
     TempRoot root;
     auto budget = std::make_shared<ProcessWorkerBudget>(1);
@@ -926,16 +919,18 @@ TEST_CASE("Pool shutdown interrupts a shared budget waiter", "[unit][process][wo
     ProcessPoolPolicy policy;
     policy.lease_timeout = 10s;
     ProcessPoolManager pool(policy, budget);
-    auto waiting = std::async(std::launch::async, [&] { return pool.acquire(make_key(), make_spec(root.path)); });
+    auto waiting = std::async(std::launch::async,
+                              [&] { return pool.acquire(make_key(), make_spec(root.path)); });
     CHECK(waiting.wait_for(100ms) == std::future_status::timeout);
     pool.shutdown();
     REQUIRE(waiting.wait_for(1s) == std::future_status::ready);
     CHECK(waiting.get().status().code() == ErrorCode::kCancelled);
     CHECK(pool.stats().workers_started == 0);
-    CHECK(budget->stats().active_workers == 1); // another owner's reservation is retained
+    CHECK(budget->stats().active_workers == 1);  // another owner's reservation is retained
 }
 
-TEST_CASE("Pool shutdown cancels an active request without a caller token", "[unit][process][worker-budget][shutdown]") {
+TEST_CASE("Pool shutdown cancels an active request without a caller token",
+          "[unit][process][worker-budget][shutdown]") {
     require_worker_available();
     TempRoot root;
     auto budget = std::make_shared<ProcessWorkerBudget>(1);
@@ -948,7 +943,8 @@ TEST_CASE("Pool shutdown cancels an active request without a caller token", "[un
     auto running = std::async(std::launch::async, [&] { return lease.value().run(request); });
     const auto deadline = std::chrono::steady_clock::now() + 2s;
     while (!std::filesystem::exists(marker.string() + ".started") &&
-           std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(10ms);
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(10ms);
     REQUIRE(std::filesystem::exists(marker.string() + ".started"));
     pool.shutdown();
     REQUIRE(running.wait_for(1s) == std::future_status::ready);

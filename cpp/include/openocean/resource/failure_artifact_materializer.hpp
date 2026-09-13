@@ -1,12 +1,12 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
+
+#include "openocean/base/result.hpp"
 
 namespace openocean::resource {
 
@@ -55,8 +55,7 @@ private:
 };
 
 [[nodiscard]] Result<FailureArtifactReport> finalize_failure_resources(
-    ResourceManager& manager,
-    const std::filesystem::path& artifact_root,
+    ResourceManager& manager, const std::filesystem::path& artifact_root,
     FailureArtifactLimits limits = {});
 
 }  // namespace openocean::resource

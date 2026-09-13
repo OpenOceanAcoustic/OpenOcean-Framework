@@ -1,7 +1,7 @@
-#include "openocean/blueprint/patch.hpp"
-
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+
+#include "openocean/blueprint/patch.hpp"
 
 using namespace openocean;
 
@@ -37,11 +37,10 @@ TEST_CASE("Blueprint patch applies atomically and increments semantic revision",
     REQUIRE(applied.value().document.node_payloads.at("node").at("value") == 9);
     REQUIRE(original.node_payloads.empty());
 
-    auto repeated = blueprint::apply_patch(applied.value().document,
-                                           blueprint::GraphPatch{
-                                               .expected_revision = 1,
-                                               .operations = {payload},
-                                           });
+    auto repeated = blueprint::apply_patch(applied.value().document, blueprint::GraphPatch{
+                                                                         .expected_revision = 1,
+                                                                         .operations = {payload},
+                                                                     });
     REQUIRE(repeated.ok());
     REQUIRE_FALSE(repeated.value().changed);
     REQUIRE(repeated.value().document.revision == 1);
@@ -88,8 +87,7 @@ TEST_CASE("Blueprint patch updates node editor metadata atomically",
     metadata.node_metadata.ui["collapsed"] = "false";
 
     auto applied = blueprint::apply_patch(
-        original,
-        blueprint::GraphPatch{.expected_revision = 0, .operations = {metadata}});
+        original, blueprint::GraphPatch{.expected_revision = 0, .operations = {metadata}});
     REQUIRE(applied.ok());
     REQUIRE(applied.value().document.revision == 1);
     const auto* node = applied.value().document.graph.find_node("node");
@@ -97,28 +95,38 @@ TEST_CASE("Blueprint patch updates node editor metadata atomically",
     REQUIRE(node->metadata.position_x == 120.5);
     REQUIRE(node->metadata.comment == "moved in Studio");
     REQUIRE(applied.value().document.content_digest != original.content_digest);
-    REQUIRE(applied.value().document.compute_execution_digest().value() ==
-            original_execution);
+    REQUIRE(applied.value().document.compute_execution_digest().value() == original_execution);
 
     metadata.node_id = "missing";
     auto rejected = blueprint::apply_patch(
-        original,
-        blueprint::GraphPatch{.expected_revision = 0, .operations = {metadata}});
+        original, blueprint::GraphPatch{.expected_revision = 0, .operations = {metadata}});
     REQUIRE(rejected.is_error());
     REQUIRE(original.revision == 0);
 }
 
-
-TEST_CASE("Blueprint structural patch preserves node and pin diagnostics and permits missing values", "[unit][blueprint][patch][defensive]") {
-    auto document=fixture();
-    blueprint::GraphPatchOperation update;update.kind=blueprint::GraphPatchKind::kUpdateNode;update.node=document.graph.nodes.front();
-    blueprint::Pin required;required.id="value";required.direction=blueprint::PinDirection::kInput;
-    required.kind=blueprint::PinKind::kData;required.schema_id="number";required.type_id="number";
+TEST_CASE(
+    "Blueprint structural patch preserves node and pin diagnostics and permits missing values",
+    "[unit][blueprint][patch][defensive]") {
+    auto document = fixture();
+    blueprint::GraphPatchOperation update;
+    update.kind = blueprint::GraphPatchKind::kUpdateNode;
+    update.node = document.graph.nodes.front();
+    blueprint::Pin required;
+    required.id = "value";
+    required.direction = blueprint::PinDirection::kInput;
+    required.kind = blueprint::PinKind::kData;
+    required.schema_id = "number";
+    required.type_id = "number";
     update.node.inputs.push_back(required);
-    auto draft=blueprint::apply_patch(document,{.expected_revision=0,.operations={update}});
-    REQUIRE(draft.ok());CHECK(draft.value().document.node_payloads.empty());
-    update.node.inputs.front().direction=blueprint::PinDirection::kOutput;
-    auto invalid=blueprint::apply_patch(draft.value().document,{.expected_revision=1,.operations={update}});
-    REQUIRE_FALSE(invalid.ok());CHECK(invalid.status().node_id()=="node");CHECK(invalid.status().pin_id()=="value");
-    CHECK(draft.value().document.graph.nodes.front().inputs.front().direction==blueprint::PinDirection::kInput);
+    auto draft = blueprint::apply_patch(document, {.expected_revision = 0, .operations = {update}});
+    REQUIRE(draft.ok());
+    CHECK(draft.value().document.node_payloads.empty());
+    update.node.inputs.front().direction = blueprint::PinDirection::kOutput;
+    auto invalid = blueprint::apply_patch(draft.value().document,
+                                          {.expected_revision = 1, .operations = {update}});
+    REQUIRE_FALSE(invalid.ok());
+    CHECK(invalid.status().node_id() == "node");
+    CHECK(invalid.status().pin_id() == "value");
+    CHECK(draft.value().document.graph.nodes.front().inputs.front().direction ==
+          blueprint::PinDirection::kInput);
 }

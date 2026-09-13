@@ -1,6 +1,5 @@
-#include <openocean/hashing/hash_builder.hpp>
-
 #include <limits>
+#include <openocean/hashing/hash_builder.hpp>
 #include <string_view>
 
 int main(int argc, char** argv) {

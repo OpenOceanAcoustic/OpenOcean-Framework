@@ -2,11 +2,6 @@
 /// @file artifact_transport.hpp
 /// @brief M15 artifact descriptor transport and lineage helpers.
 
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/cache/fingerprint.hpp"
-#include "openocean/contracts/artifact_ref.hpp"
-
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -14,10 +9,14 @@
 #include <string_view>
 #include <vector>
 
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/cache/fingerprint.hpp"
+#include "openocean/contracts/artifact_ref.hpp"
+
 namespace openocean::artifact {
 
-inline constexpr std::string_view kArtifactDescriptorKind =
-    "openocean.artifact_descriptor";
+inline constexpr std::string_view kArtifactDescriptorKind = "openocean.artifact_descriptor";
 inline constexpr std::uint32_t kArtifactDescriptorVersion = 1;
 inline constexpr std::string_view kArtifactDescriptorContentType =
     "application/vnd.openocean.artifact-descriptor+json";
@@ -78,29 +77,23 @@ struct ResolvedArtifactDescriptor {
 [[nodiscard]] bool is_artifact_descriptor_payload(
     const std::vector<std::uint8_t>& payload) noexcept;
 
-[[nodiscard]] std::string artifact_descriptor_to_json(
-    const ArtifactDescriptor& descriptor);
+[[nodiscard]] std::string artifact_descriptor_to_json(const ArtifactDescriptor& descriptor);
 // Malformed authoring/wire fields return structured errors; allocation failures
 // may propagate to the owning execution boundary rather than calling terminate.
-[[nodiscard]] Result<ArtifactDescriptor> artifact_descriptor_from_json(
-    std::string_view json_text);
+[[nodiscard]] Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_text);
 [[nodiscard]] Result<ArtifactDescriptor> artifact_descriptor_from_payload(
     const std::vector<std::uint8_t>& payload);
 
-[[nodiscard]] Status validate_artifact_descriptor(
-    const ArtifactDescriptor& descriptor,
-    const ArtifactPathPolicy& policy = {});
+[[nodiscard]] Status validate_artifact_descriptor(const ArtifactDescriptor& descriptor,
+                                                  const ArtifactPathPolicy& policy = {});
 
 [[nodiscard]] Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(
-    const ArtifactDescriptor& descriptor,
-    const ArtifactPathPolicy& policy);
+    const ArtifactDescriptor& descriptor, const ArtifactPathPolicy& policy);
 
 [[nodiscard]] std::map<std::string, std::string> artifact_snapshot_attributes(
-    const ArtifactDescriptor& descriptor,
-    std::string_view prefix);
+    const ArtifactDescriptor& descriptor, std::string_view prefix);
 
-void feed_artifact_cache_facts(cache::FingerprintBuilder& builder,
-                               std::string_view prefix,
+void feed_artifact_cache_facts(cache::FingerprintBuilder& builder, std::string_view prefix,
                                const ArtifactDescriptor& descriptor);
 
 [[nodiscard]] Result<cache::Fingerprint> artifact_semantic_fingerprint(

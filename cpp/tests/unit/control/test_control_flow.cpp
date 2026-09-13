@@ -1,16 +1,14 @@
-#include "openocean/control/control_flow.hpp"
-
-#include "openocean/concurrency/cancellation_token.hpp"
-#include "openocean/concurrency/pause_token.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <chrono>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/concurrency/pause_token.hpp"
+#include "openocean/control/control_flow.hpp"
 
 using namespace openocean;
 
@@ -101,11 +99,14 @@ TEST_CASE("ForEachNode: cancellation stops before next item", "[control][unit][d
         text_value("c"),
     };
 
-    auto result = node.execute(values, [&](const control::ForEachItem&) {
-        ++body_calls;
-        source.cancel();
-        return control::ControlResult<control::ControlValue>::Ok(text_value("partial"));
-    }, options);
+    auto result = node.execute(
+        values,
+        [&](const control::ForEachItem&) {
+            ++body_calls;
+            source.cancel();
+            return control::ControlResult<control::ControlValue>::Ok(text_value("partial"));
+        },
+        options);
 
     REQUIRE(result.ok());
     REQUIRE(body_calls == 1);
@@ -127,11 +128,14 @@ TEST_CASE("ForEachNode: pause stops at the next item boundary", "[control][unit]
         text_value("c"),
     };
 
-    auto result = node.execute(values, [&](const control::ForEachItem&) {
-        ++body_calls;
-        pause_source.request_pause("operator pause");
-        return control::ControlResult<control::ControlValue>::Ok(text_value("partial"));
-    }, options);
+    auto result = node.execute(
+        values,
+        [&](const control::ForEachItem&) {
+            ++body_calls;
+            pause_source.request_pause("operator pause");
+            return control::ControlResult<control::ControlValue>::Ok(text_value("partial"));
+        },
+        options);
 
     REQUIRE(result.ok());
     REQUIRE(body_calls == 1);
@@ -141,8 +145,7 @@ TEST_CASE("ForEachNode: pause stops at the next item boundary", "[control][unit]
     REQUIRE(result.value().state.attribute("stop_reason") == "operator pause");
 }
 
-TEST_CASE("ForEachNode: cancellation has priority over pause",
-          "[control][unit][defensive]") {
+TEST_CASE("ForEachNode: cancellation has priority over pause", "[control][unit][defensive]") {
     concurrency::CancellationTokenSource cancel_source;
     concurrency::PauseTokenSource pause_source;
     control::ControlRunOptions options;
@@ -152,13 +155,15 @@ TEST_CASE("ForEachNode: cancellation has priority over pause",
     control::ForEachNode node("cancel_over_pause");
     int body_calls = 0;
 
-    auto result = node.execute({text_value("a"), text_value("b")},
-                               [&](const control::ForEachItem&) {
-        ++body_calls;
-        pause_source.request_pause("pause loses");
-        cancel_source.cancel();
-        return control::ControlResult<control::ControlValue>::Ok(text_value("partial"));
-    }, options);
+    auto result = node.execute(
+        {text_value("a"), text_value("b")},
+        [&](const control::ForEachItem&) {
+            ++body_calls;
+            pause_source.request_pause("pause loses");
+            cancel_source.cancel();
+            return control::ControlResult<control::ControlValue>::Ok(text_value("partial"));
+        },
+        options);
 
     REQUIRE(result.ok());
     REQUIRE(body_calls == 1);
@@ -172,12 +177,15 @@ TEST_CASE("WhileNode: runs until predicate stops", "[control][unit]") {
     options.max_iterations = 8;
     int predicate_calls = 0;
 
-    auto result = node.execute([&](const control::IterationState&) {
-        return control::ControlResult<bool>::Ok(predicate_calls++ < 3);
-    }, [&](control::IterationState& state) {
-        state.set_attribute("last_iteration", std::to_string(state.iterations()));
-        return Status::Ok();
-    }, options);
+    auto result = node.execute(
+        [&](const control::IterationState&) {
+            return control::ControlResult<bool>::Ok(predicate_calls++ < 3);
+        },
+        [&](control::IterationState& state) {
+            state.set_attribute("last_iteration", std::to_string(state.iterations()));
+            return Status::Ok();
+        },
+        options);
 
     REQUIRE(result.ok());
     REQUIRE(result.value().status == control::ControlRunStatus::kCompleted);
@@ -186,20 +194,20 @@ TEST_CASE("WhileNode: runs until predicate stops", "[control][unit]") {
     REQUIRE(result.value().state.attribute("last_iteration") == "2");
 }
 
-TEST_CASE("WhileNode: pause stops at the next iteration boundary",
-          "[control][unit][defensive]") {
+TEST_CASE("WhileNode: pause stops at the next iteration boundary", "[control][unit][defensive]") {
     concurrency::PauseTokenSource pause_source;
     control::WhileNode node("while_pause");
     control::ControlRunOptions options;
     options.max_iterations = 8;
     options.pause = pause_source.token();
 
-    auto result = node.execute([](const control::IterationState&) {
-        return control::ControlResult<bool>::Ok(true);
-    }, [&](control::IterationState&) {
-        pause_source.request_pause("pause after iteration");
-        return Status::Ok();
-    }, options);
+    auto result = node.execute(
+        [](const control::IterationState&) { return control::ControlResult<bool>::Ok(true); },
+        [&](control::IterationState&) {
+            pause_source.request_pause("pause after iteration");
+            return Status::Ok();
+        },
+        options);
 
     REQUIRE(result.ok());
     REQUIRE(result.value().status == control::ControlRunStatus::kPaused);
@@ -213,12 +221,13 @@ TEST_CASE("WhileNode: max iteration guard prevents infinite loops", "[control][u
     options.max_iterations = 2;
     int body_calls = 0;
 
-    auto result = node.execute([](const control::IterationState&) {
-        return control::ControlResult<bool>::Ok(true);
-    }, [&](control::IterationState&) {
-        ++body_calls;
-        return Status::Ok();
-    }, options);
+    auto result = node.execute(
+        [](const control::IterationState&) { return control::ControlResult<bool>::Ok(true); },
+        [&](control::IterationState&) {
+            ++body_calls;
+            return Status::Ok();
+        },
+        options);
 
     REQUIRE(result.ok());
     REQUIRE(body_calls == 2);
@@ -232,11 +241,12 @@ TEST_CASE("WhileNode: body failure propagates diagnostic status", "[control][uni
     control::ControlRunOptions options;
     options.max_iterations = 4;
 
-    auto result = node.execute([](const control::IterationState&) {
-        return control::ControlResult<bool>::Ok(true);
-    }, [](control::IterationState&) {
-        return Status::Error(ErrorCode::kRuntimeError, "model diverged");
-    }, options);
+    auto result = node.execute(
+        [](const control::IterationState&) { return control::ControlResult<bool>::Ok(true); },
+        [](control::IterationState&) {
+            return Status::Error(ErrorCode::kRuntimeError, "model diverged");
+        },
+        options);
 
     REQUIRE(result.is_error());
     REQUIRE(result.status().code() == ErrorCode::kRuntimeError);
@@ -250,12 +260,13 @@ TEST_CASE("StopCondition: max elapsed stops long running loop", "[control][unit]
     options.max_iterations = 1000;
     options.max_elapsed = std::chrono::milliseconds(1);
 
-    auto result = node.execute([](const control::IterationState&) {
-        return control::ControlResult<bool>::Ok(true);
-    }, [](control::IterationState&) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        return Status::Ok();
-    }, options);
+    auto result = node.execute(
+        [](const control::IterationState&) { return control::ControlResult<bool>::Ok(true); },
+        [](control::IterationState&) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            return Status::Ok();
+        },
+        options);
 
     REQUIRE(result.ok());
     REQUIRE(result.value().status == control::ControlRunStatus::kStopped);
@@ -268,14 +279,14 @@ TEST_CASE("SubWorkflowNode: returns outputs and records provenance", "[control][
     control::ControlMap inputs;
     inputs["range"] = control::ControlValue::from_int64(1200);
 
-    auto result = node.execute(inputs, [](const control::ControlMap& received,
-                                          control::IterationState& state) {
-        state.set_attribute("model", "mock-compute");
-        control::ControlMap outputs;
-        outputs["tl"] = control::ControlValue::from_double(61.5);
-        outputs["range_echo"] = received.at("range");
-        return control::ControlResult<control::ControlMap>::Ok(std::move(outputs));
-    });
+    auto result = node.execute(
+        inputs, [](const control::ControlMap& received, control::IterationState& state) {
+            state.set_attribute("model", "mock-compute");
+            control::ControlMap outputs;
+            outputs["tl"] = control::ControlValue::from_double(61.5);
+            outputs["range_echo"] = received.at("range");
+            return control::ControlResult<control::ControlMap>::Ok(std::move(outputs));
+        });
 
     REQUIRE(result.ok());
     REQUIRE(result.value().workflow_id == "wf-parameter-sweep");
@@ -289,10 +300,9 @@ TEST_CASE("SubWorkflowNode: failure carries workflow context", "[control][unit][
     control::SubWorkflowNode node("bad_subgraph", "wf-inversion");
     control::ControlMap inputs;
 
-    auto result = node.execute(inputs, [](const control::ControlMap&,
-                                          control::IterationState&) {
-        return control::ControlResult<control::ControlMap>::Error(
-            ErrorCode::kInvalidArgument, "missing observed signal");
+    auto result = node.execute(inputs, [](const control::ControlMap&, control::IterationState&) {
+        return control::ControlResult<control::ControlMap>::Error(ErrorCode::kInvalidArgument,
+                                                                  "missing observed signal");
     });
 
     REQUIRE(result.is_error());
@@ -334,8 +344,7 @@ TEST_CASE("ControlValue: scalar conversions and JSON rejection are defensive",
     REQUIRE(control::ControlValue::from_bool(true).as_double() == 1.0);
     REQUIRE(control::ControlValue::from_int64(7).as_double() == 7.0);
     REQUIRE(control::ControlValue::from_double(3.75).as_int64() == 3);
-    REQUIRE(control::ControlValue::from_double(1.5).describe().find("1.5") !=
-            std::string::npos);
+    REQUIRE(control::ControlValue::from_double(1.5).describe().find("1.5") != std::string::npos);
 
     REQUIRE(control::control_value_to_json(null_value).is_null());
     REQUIRE(control::control_value_from_json(nlohmann::json::array()).is_error());
@@ -345,8 +354,7 @@ TEST_CASE("ControlValue: scalar conversions and JSON rejection are defensive",
                 .is_error());
 }
 
-TEST_CASE("IfNode: validates ids, handlers, and child failures",
-          "[control][unit][defensive]") {
+TEST_CASE("IfNode: validates ids, handlers, and child failures", "[control][unit][defensive]") {
     control::IfNode missing_id("");
     auto ok_branch = [] {
         return control::ControlResult<control::ControlValue>::Ok(text_value("ok"));
@@ -358,8 +366,8 @@ TEST_CASE("IfNode: validates ids, handlers, and child failures",
     REQUIRE(node.execute(false, ok_branch, {}).is_error());
 
     auto failed_branch = [] {
-        return control::ControlResult<control::ControlValue>::Error(
-            ErrorCode::kRuntimeError, "branch failed");
+        return control::ControlResult<control::ControlValue>::Error(ErrorCode::kRuntimeError,
+                                                                    "branch failed");
     };
     auto result = node.execute(true, failed_branch, ok_branch);
     REQUIRE(result.is_error());
@@ -370,28 +378,42 @@ TEST_CASE("IfNode: validates ids, handlers, and child failures",
 TEST_CASE("ForEachNode: validates guards and propagates body failures",
           "[control][unit][defensive]") {
     control::ForEachNode missing_id("");
-    REQUIRE(missing_id.execute({text_value("x")}, [](const control::ForEachItem&) {
-        return control::ControlResult<control::ControlValue>::Ok(text_value("unused"));
-    }).is_error());
+    REQUIRE(missing_id
+                .execute({text_value("x")},
+                         [](const control::ForEachItem&) {
+                             return control::ControlResult<control::ControlValue>::Ok(
+                                 text_value("unused"));
+                         })
+                .is_error());
 
     control::ForEachNode node("foreach_defensive");
     REQUIRE(node.execute({text_value("x")}, {}).is_error());
 
     control::ControlRunOptions zero_iterations;
     zero_iterations.max_iterations = 0;
-    REQUIRE(node.execute({text_value("x")}, [](const control::ForEachItem&) {
-        return control::ControlResult<control::ControlValue>::Ok(text_value("unused"));
-    }, zero_iterations).is_error());
+    REQUIRE(node.execute(
+                    {text_value("x")},
+                    [](const control::ForEachItem&) {
+                        return control::ControlResult<control::ControlValue>::Ok(
+                            text_value("unused"));
+                    },
+                    zero_iterations)
+                .is_error());
 
     control::ControlRunOptions bad_elapsed;
     bad_elapsed.max_elapsed = std::chrono::milliseconds{0};
-    REQUIRE(node.execute({text_value("x")}, [](const control::ForEachItem&) {
-        return control::ControlResult<control::ControlValue>::Ok(text_value("unused"));
-    }, bad_elapsed).is_error());
+    REQUIRE(node.execute(
+                    {text_value("x")},
+                    [](const control::ForEachItem&) {
+                        return control::ControlResult<control::ControlValue>::Ok(
+                            text_value("unused"));
+                    },
+                    bad_elapsed)
+                .is_error());
 
     auto failed = node.execute({text_value("x")}, [](const control::ForEachItem&) {
-        return control::ControlResult<control::ControlValue>::Error(
-            ErrorCode::kRuntimeError, "body failed");
+        return control::ControlResult<control::ControlValue>::Error(ErrorCode::kRuntimeError,
+                                                                    "body failed");
     });
     REQUIRE(failed.is_error());
     REQUIRE(failed.status().node_id() == "foreach_defensive");
@@ -401,30 +423,39 @@ TEST_CASE("ForEachNode: validates guards and propagates body failures",
 TEST_CASE("WhileNode: validates handlers, cancellation, and predicate failures",
           "[control][unit][defensive]") {
     control::WhileNode missing_id("");
-    REQUIRE(missing_id.execute([](const control::IterationState&) {
-        return control::ControlResult<bool>::Ok(false);
-    }, [](control::IterationState&) { return Status::Ok(); }).is_error());
+    REQUIRE(missing_id
+                .execute(
+                    [](const control::IterationState&) {
+                        return control::ControlResult<bool>::Ok(false);
+                    },
+                    [](control::IterationState&) { return Status::Ok(); })
+                .is_error());
 
     control::WhileNode node("while_defensive");
     REQUIRE(node.execute({}, [](control::IterationState&) { return Status::Ok(); }).is_error());
-    REQUIRE(node.execute([](const control::IterationState&) {
-        return control::ControlResult<bool>::Ok(false);
-    }, {}).is_error());
+    REQUIRE(node.execute(
+                    [](const control::IterationState&) {
+                        return control::ControlResult<bool>::Ok(false);
+                    },
+                    {})
+                .is_error());
 
     concurrency::CancellationTokenSource cancel_source;
     cancel_source.cancel();
     control::ControlRunOptions cancelled;
     cancelled.cancellation = cancel_source.token();
-    auto cancelled_result = node.execute([](const control::IterationState&) {
-        return control::ControlResult<bool>::Ok(true);
-    }, [](control::IterationState&) { return Status::Ok(); }, cancelled);
+    auto cancelled_result = node.execute(
+        [](const control::IterationState&) { return control::ControlResult<bool>::Ok(true); },
+        [](control::IterationState&) { return Status::Ok(); }, cancelled);
     REQUIRE(cancelled_result.ok());
     REQUIRE(cancelled_result.value().status == control::ControlRunStatus::kCancelled);
 
-    auto predicate_failure = node.execute([](const control::IterationState&) {
-        return control::ControlResult<bool>::Error(ErrorCode::kRuntimeError,
-                                                   "predicate failed");
-    }, [](control::IterationState&) { return Status::Ok(); });
+    auto predicate_failure = node.execute(
+        [](const control::IterationState&) {
+            return control::ControlResult<bool>::Error(ErrorCode::kRuntimeError,
+                                                       "predicate failed");
+        },
+        [](control::IterationState&) { return Status::Ok(); });
     REQUIRE(predicate_failure.is_error());
     REQUIRE(predicate_failure.status().field_path() == "predicate");
 }
@@ -433,25 +464,33 @@ TEST_CASE("SubWorkflowNode: validates node id, workflow id, and handler presence
           "[control][unit][defensive]") {
     control::ControlMap inputs;
     control::SubWorkflowNode missing_node("", "wf");
-    REQUIRE(missing_node.execute(inputs, [](const control::ControlMap&,
-                                            control::IterationState&) {
-        return control::ControlResult<control::ControlMap>::Ok(control::ControlMap{});
-    }).is_error());
+    REQUIRE(missing_node
+                .execute(inputs,
+                         [](const control::ControlMap&, control::IterationState&) {
+                             return control::ControlResult<control::ControlMap>::Ok(
+                                 control::ControlMap{});
+                         })
+                .is_error());
 
     control::SubWorkflowNode missing_workflow("sub", "");
-    REQUIRE(missing_workflow.execute(inputs, [](const control::ControlMap&,
-                                                control::IterationState&) {
-        return control::ControlResult<control::ControlMap>::Ok(control::ControlMap{});
-    }).is_error());
+    REQUIRE(missing_workflow
+                .execute(inputs,
+                         [](const control::ControlMap&, control::IterationState&) {
+                             return control::ControlResult<control::ControlMap>::Ok(
+                                 control::ControlMap{});
+                         })
+                .is_error());
 
     control::SubWorkflowNode missing_handler("sub", "wf");
     REQUIRE(missing_handler.execute(inputs, {}).is_error());
 }
 
 TEST_CASE("ControlValue rejects nonrepresentable integer conversion", "[control][defensive]") {
-    for (const auto value : {9223372036854775808.0, -18446744073709551616.0,
-                            std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+    for (const auto value :
+         {9223372036854775808.0, -18446744073709551616.0, std::numeric_limits<double>::infinity(),
+          std::numeric_limits<double>::quiet_NaN()})
         REQUIRE_THROWS_AS(control::ControlValue::from_double(value).as_int64(), std::out_of_range);
     REQUIRE(control::ControlValue::from_double(3.5).as_int64() == 3);
-    REQUIRE(control::ControlValue::from_double(-9223372036854775808.0).as_int64() == std::numeric_limits<std::int64_t>::min());
+    REQUIRE(control::ControlValue::from_double(-9223372036854775808.0).as_int64() ==
+            std::numeric_limits<std::int64_t>::min());
 }

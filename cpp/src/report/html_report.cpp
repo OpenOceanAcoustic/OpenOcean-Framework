@@ -1,9 +1,9 @@
 #include "openocean/report/html_report.hpp"
 
-#include "openocean/diagnostics/severity.hpp"
-
 #include <sstream>
 #include <string>
+
+#include "openocean/diagnostics/severity.hpp"
 
 namespace openocean {
 namespace report {
@@ -21,9 +21,7 @@ void append_header_cell(std::ostringstream& out, std::string_view value) {
     out << "<th>" << escape_html(value) << "</th>";
 }
 
-void append_metadata_row(std::ostringstream& out,
-                         std::string_view key,
-                         std::string_view value) {
+void append_metadata_row(std::ostringstream& out, std::string_view key, std::string_view value) {
     out << "<tr>";
     append_header_cell(out, key);
     append_cell(out, value);
@@ -66,8 +64,8 @@ std::string join_map(const Map& values) {
 }
 
 void append_empty_row(std::ostringstream& out, std::string_view message, int columns) {
-    out << "<tr><td colspan=\"" << columns << "\" class=\"empty\">"
-        << escape_html(message) << "</td></tr>\n";
+    out << "<tr><td colspan=\"" << columns << "\" class=\"empty\">" << escape_html(message)
+        << "</td></tr>\n";
 }
 
 void append_diagnostics(std::ostringstream& out,
@@ -219,12 +217,24 @@ std::string escape_html(std::string_view text) {
     escaped.reserve(text.size());
     for (const char ch : text) {
         switch (ch) {
-            case '&': escaped += "&amp;"; break;
-            case '<': escaped += "&lt;"; break;
-            case '>': escaped += "&gt;"; break;
-            case '"': escaped += "&quot;"; break;
-            case '\'': escaped += "&#39;"; break;
-            default: escaped.push_back(ch); break;
+            case '&':
+                escaped += "&amp;";
+                break;
+            case '<':
+                escaped += "&lt;";
+                break;
+            case '>':
+                escaped += "&gt;";
+                break;
+            case '"':
+                escaped += "&quot;";
+                break;
+            case '\'':
+                escaped += "&#39;";
+                break;
+            default:
+                escaped.push_back(ch);
+                break;
         }
     }
     return escaped;
@@ -236,10 +246,12 @@ std::string HtmlReportBuilder::render(const provenance::RunSnapshot& snapshot) {
         << "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
         << "<title>OpenOcean RunSnapshot Report</title>\n"
         << "<style>"
-        << "body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:24px;color:#18202a;background:#f7f8fa;}"
+        << "body{font-family:system-ui,-apple-system,Segoe "
+           "UI,sans-serif;margin:24px;color:#18202a;background:#f7f8fa;}"
         << "h1{font-size:24px;margin:0 0 16px;}h2{font-size:18px;margin:28px 0 10px;}"
         << "section{margin:0 0 22px;}table{border-collapse:collapse;width:100%;background:#fff;}"
-        << "th,td{border:1px solid #d9dee7;padding:7px 9px;text-align:left;vertical-align:top;font-size:13px;}"
+        << "th,td{border:1px solid #d9dee7;padding:7px "
+           "9px;text-align:left;vertical-align:top;font-size:13px;}"
         << "th{background:#eef2f6;font-weight:650;}.empty{color:#657286;font-style:italic;}"
         << ".summary{max-width:960px;}.status{font-weight:700;}"
         << "</style></head><body>\n";
@@ -251,7 +263,8 @@ std::string HtmlReportBuilder::render(const provenance::RunSnapshot& snapshot) {
     append_metadata_row(out, "Graph Id", snapshot.metadata.graph_id);
     append_metadata_row(out, "Plan Id", snapshot.metadata.plan_id);
     append_metadata_row(out, "Workflow", snapshot.metadata.workflow_name);
-    append_metadata_row(out, "Outcome", std::string(provenance::to_string(snapshot.metadata.outcome)));
+    append_metadata_row(out, "Outcome",
+                        std::string(provenance::to_string(snapshot.metadata.outcome)));
     append_metadata_row(out, "Started Unix Millis",
                         std::to_string(snapshot.metadata.started_unix_millis));
     append_metadata_row(out, "Finished Unix Millis",

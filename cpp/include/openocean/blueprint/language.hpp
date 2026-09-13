@@ -1,14 +1,13 @@
 #pragma once
 
-#include "openocean/base/status.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/status.hpp"
 
 namespace openocean::blueprint {
 
@@ -16,16 +15,25 @@ enum class CallableKind : std::uint8_t { kNone = 0, kPureFunction, kProcedure, k
 enum class FunctionParameterDirection : std::uint8_t { kInput = 0, kOutput };
 enum class InterfaceMethodKind : std::uint8_t { kFunction = 0, kEvent };
 enum class LanguageNodeKind : std::uint8_t {
-    kNone = 0, kEntry, kReturn, kCall, kInterfaceCall,
-    kEventEntry, kEventEmit, kStateRead, kStateWrite
+    kNone = 0,
+    kEntry,
+    kReturn,
+    kCall,
+    kInterfaceCall,
+    kEventEntry,
+    kEventEmit,
+    kStateRead,
+    kStateWrite
 };
 
 [[nodiscard]] std::string_view to_string(CallableKind value) noexcept;
 [[nodiscard]] CallableKind callable_kind_from_string(std::string_view value) noexcept;
 [[nodiscard]] std::string_view to_string(FunctionParameterDirection value) noexcept;
-[[nodiscard]] FunctionParameterDirection function_parameter_direction_from_string(std::string_view value) noexcept;
+[[nodiscard]] FunctionParameterDirection function_parameter_direction_from_string(
+    std::string_view value) noexcept;
 [[nodiscard]] std::string_view to_string(InterfaceMethodKind value) noexcept;
-[[nodiscard]] InterfaceMethodKind interface_method_kind_from_string(std::string_view value) noexcept;
+[[nodiscard]] InterfaceMethodKind interface_method_kind_from_string(
+    std::string_view value) noexcept;
 [[nodiscard]] std::string_view to_string(LanguageNodeKind value) noexcept;
 [[nodiscard]] LanguageNodeKind language_node_kind_from_string(std::string_view value) noexcept;
 

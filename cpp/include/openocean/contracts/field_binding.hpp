@@ -1,13 +1,13 @@
 #pragma once
 
-#include "contract_validation.hpp"
-#include "payload_schema.hpp"
-#include "openocean/base/result.hpp"
-
 #include <map>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "contract_validation.hpp"
+#include "openocean/base/result.hpp"
+#include "payload_schema.hpp"
 
 namespace openocean::contracts {
 
@@ -37,7 +37,9 @@ struct BindingSource {
     [[nodiscard]] static BindingSource adapter_output(std::string field_path);
 
     [[nodiscard]] bool operator==(const BindingSource& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const BindingSource& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const BindingSource& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 enum class MappingOperationKind {
@@ -55,7 +57,8 @@ enum class MappingOperationKind {
 };
 
 [[nodiscard]] std::string_view to_string(MappingOperationKind kind) noexcept;
-[[nodiscard]] MappingOperationKind mapping_operation_kind_from_string(std::string_view text) noexcept;
+[[nodiscard]] MappingOperationKind mapping_operation_kind_from_string(
+    std::string_view text) noexcept;
 [[nodiscard]] bool is_supported_declarative_mapping_operation(MappingOperationKind kind) noexcept;
 [[nodiscard]] bool is_deferred_mapping_operation(MappingOperationKind kind) noexcept;
 [[nodiscard]] bool mapping_operation_requires_argument(MappingOperationKind kind) noexcept;
@@ -65,7 +68,9 @@ struct MappingOperation {
     std::string argument;
 
     [[nodiscard]] bool operator==(const MappingOperation& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const MappingOperation& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const MappingOperation& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 struct MappingExpression {
@@ -73,7 +78,9 @@ struct MappingExpression {
 
     [[nodiscard]] ContractValidationResult validate() const;
     [[nodiscard]] bool operator==(const MappingExpression& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const MappingExpression& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const MappingExpression& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 struct FieldBinding {
@@ -88,7 +95,9 @@ struct FieldBinding {
     [[nodiscard]] static Result<FieldBinding> from_json(std::string_view json_text) noexcept;
 
     [[nodiscard]] bool operator==(const FieldBinding& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const FieldBinding& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const FieldBinding& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 }  // namespace openocean::contracts

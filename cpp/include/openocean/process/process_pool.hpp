@@ -1,20 +1,20 @@
 #pragma once
 
-#include "openocean/concurrency/cancellation_token.hpp"
-#include <functional>
-#include "openocean/artifact/shared_artifact_store.hpp"
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/concurrency/cancellation_token.hpp"
 
 namespace openocean::process {
 
@@ -131,9 +131,7 @@ public:
 private:
     friend class ProcessPoolManager;
 
-    WorkerLease(std::shared_ptr<void> state,
-                std::shared_ptr<void> worker,
-                ProcessPoolKey key,
+    WorkerLease(std::shared_ptr<void> state, std::shared_ptr<void> worker, ProcessPoolKey key,
                 bool reused) noexcept;
 
     void release() noexcept;
@@ -154,6 +152,7 @@ public:
     ProcessWorkerPermit& operator=(ProcessWorkerPermit&&) noexcept = default;
     // Keep the capacity charged when the OS did not confirm cleanup.
     void mark_cleanup_failed() noexcept;
+
 private:
     friend class ProcessWorkerBudget;
     explicit ProcessWorkerPermit(std::shared_ptr<void> state) : state_(std::move(state)) {}
@@ -175,6 +174,7 @@ public:
     [[nodiscard]] Result<ProcessWorkerPermit> acquire(
         const void* owner, std::chrono::steady_clock::time_point deadline,
         const concurrency::CancellationToken& cancellation = {});
+
 private:
     friend class ProcessPoolManager;
     void attach_owner(const void* owner, std::function<bool()> reclaim_idle);
@@ -198,9 +198,9 @@ public:
     ProcessPoolManager(ProcessPoolManager&&) = delete;
     ProcessPoolManager& operator=(ProcessPoolManager&&) = delete;
 
-    [[nodiscard]] Result<WorkerLease> acquire(const ProcessPoolKey& key,
-                                              const ProcessWorkerSpec& spec,
-                                              const concurrency::CancellationToken& cancellation = {});
+    [[nodiscard]] Result<WorkerLease> acquire(
+        const ProcessPoolKey& key, const ProcessWorkerSpec& spec,
+        const concurrency::CancellationToken& cancellation = {});
     [[nodiscard]] ProcessPoolStats stats() const;
     [[nodiscard]] const void* budget_owner() const noexcept;
     [[nodiscard]] std::shared_ptr<ProcessWorkerBudget> worker_budget() const;
@@ -214,7 +214,6 @@ private:
 [[nodiscard]] Status validate_process_pool_key(const ProcessPoolKey& key);
 [[nodiscard]] Status validate_process_pool_policy(const ProcessPoolPolicy& policy);
 [[nodiscard]] std::map<std::string, std::string> process_pool_snapshot_attributes(
-    const ProcessPoolKey& key,
-    const ProcessRunResult& result);
+    const ProcessPoolKey& key, const ProcessRunResult& result);
 
 }  // namespace openocean::process

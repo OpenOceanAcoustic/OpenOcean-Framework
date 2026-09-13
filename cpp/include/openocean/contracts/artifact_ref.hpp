@@ -1,13 +1,13 @@
 #pragma once
 
-#include "contract_validation.hpp"
-#include "openocean/base/result.hpp"
-
 #include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "contract_validation.hpp"
+#include "openocean/base/result.hpp"
 
 namespace openocean::contracts {
 

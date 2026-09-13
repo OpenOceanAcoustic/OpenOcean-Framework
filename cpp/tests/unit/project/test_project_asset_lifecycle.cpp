@@ -1,9 +1,8 @@
-#include "openocean/project/project_workspace.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <chrono>
 #include <filesystem>
+
+#include "openocean/project/project_workspace.hpp"
 
 using namespace openocean;
 using namespace openocean::project;
@@ -13,10 +12,13 @@ namespace {
 struct TempRoot {
     TempRoot() {
         path = std::filesystem::temp_directory_path() /
-               ("openocean_asset_lifecycle_" + std::to_string(
-                    std::chrono::steady_clock::now().time_since_epoch().count()));
+               ("openocean_asset_lifecycle_" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     }
-    ~TempRoot() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    ~TempRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
     std::filesystem::path path;
 };
 
@@ -33,19 +35,20 @@ BlueprintAsset asset() {
 }
 
 ProjectWorkspace workspace(const std::filesystem::path& root) {
-    auto store = ProjectStore::create(ProjectCreateOptions{
-        .root = root,
-        .name = "lifecycle",
-        .asset_id_generator = [] {
-            return Result<AssetId>::Ok(id("11111111-1111-4111-8111-111111111111"));
-        },
-    }).value();
+    auto store =
+        ProjectStore::create(
+            ProjectCreateOptions{
+                .root = root,
+                .name = "lifecycle",
+                .asset_id_generator =
+                    [] { return Result<AssetId>::Ok(id("11111111-1111-4111-8111-111111111111")); },
+            })
+            .value();
     REQUIRE(store.write_asset(asset(), "Assets/Blueprints/main.oobp.json").ok());
     return ProjectWorkspace::open(std::move(store)).value();
 }
 
-TransactionResult apply_command(ProjectWorkspace& workspace_value,
-                                AssetCommand command,
+TransactionResult apply_command(ProjectWorkspace& workspace_value, AssetCommand command,
                                 std::string_view transaction_id) {
     BlueprintTransaction transaction;
     transaction.transaction_id = id(transaction_id);
@@ -89,8 +92,8 @@ TEST_CASE("Project delete moves asset to trash and restore keeps identity",
     REQUIRE(value.save_checkpoint().ok());
     REQUIRE(value.store().load_asset(asset_id).is_error());
     REQUIRE(value.store().registry().find(asset_id)->deleted);
-    REQUIRE(std::filesystem::exists(temp.path / ".openocean/trash" /
-                                    asset_id.value() / "main.oobp.json"));
+    REQUIRE(std::filesystem::exists(temp.path / ".openocean/trash" / asset_id.value() /
+                                    "main.oobp.json"));
 
     AssetCommand restore;
     restore.kind = AssetCommandKind::kRestore;
@@ -114,8 +117,7 @@ TEST_CASE("Emptying project trash is explicit, durable, and cannot be undone",
         apply_command(value, std::move(remove), "33333333-3333-4333-8333-333333333333");
         REQUIRE(value.save_checkpoint().ok());
         REQUIRE(value.empty_trash().value() == 1);
-        REQUIRE_FALSE(std::filesystem::exists(temp.path / ".openocean/trash" /
-                                              asset_id.value()));
+        REQUIRE_FALSE(std::filesystem::exists(temp.path / ".openocean/trash" / asset_id.value()));
         REQUIRE(value.undo("tester").is_error());
     }
 

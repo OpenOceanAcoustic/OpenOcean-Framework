@@ -7,13 +7,12 @@
 ///   3. 整数以大端序写入，双精度浮点规范化后写入。
 
 #include "openocean/cache/fingerprint.hpp"
-#include "openocean/hashing/hash_builder.hpp"
 
 #include <nlohmann/json.hpp>
 
-#define XXH_INLINE_ALL
-#include "xxhash.h"
+#include "openocean/hashing/hash_builder.hpp"
 
+#define XXH_INLINE_ALL
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -23,6 +22,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
+
+#include "xxhash.h"
 
 namespace openocean {
 namespace cache {
@@ -35,27 +36,21 @@ namespace cache {
 //       key="a",  value="bc" → "a"  + 0xFF01 + "bc"+ 0xFF02
 // 二者哈希不同，不会碰撞。
 // ---------------------------------------------------------------------------
-static constexpr std::uint8_t kSepKeyValue  = 0xFF;
-static constexpr std::uint8_t kSepAfterKey  = 0x01;
-static constexpr std::uint8_t kSepAfterVal  = 0x02;
-static constexpr std::uint8_t kSepPlugin    = 0x03;
-static constexpr std::uint8_t kSepSchema    = 0x04;
-static constexpr std::uint8_t kSepUpstream  = 0x05;
-static constexpr std::uint8_t kTagString    = 0x10;
-static constexpr std::uint8_t kTagInt64     = 0x11;
-static constexpr std::uint8_t kTagDouble    = 0x12;
-static constexpr std::uint8_t kTagDigest    = 0x13;
+static constexpr std::uint8_t kSepKeyValue = 0xFF;
+static constexpr std::uint8_t kSepAfterKey = 0x01;
+static constexpr std::uint8_t kSepAfterVal = 0x02;
+static constexpr std::uint8_t kSepPlugin = 0x03;
+static constexpr std::uint8_t kSepSchema = 0x04;
+static constexpr std::uint8_t kSepUpstream = 0x05;
+static constexpr std::uint8_t kTagString = 0x10;
+static constexpr std::uint8_t kTagInt64 = 0x11;
+static constexpr std::uint8_t kTagDouble = 0x12;
+static constexpr std::uint8_t kTagDigest = 0x13;
 
-Status invalid_fingerprint_input(std::string message,
-                                 std::string field_path,
+Status invalid_fingerprint_input(std::string message, std::string field_path,
                                  std::string suggestion) {
-    return Status::Error(ErrorCode::kInvalidArgument,
-                         std::move(message),
-                         "cache",
-                         {},
-                         {},
-                         std::move(field_path),
-                         std::move(suggestion));
+    return Status::Error(ErrorCode::kInvalidArgument, std::move(message), "cache", {}, {},
+                         std::move(field_path), std::move(suggestion));
 }
 
 std::string hex_u64(std::uint64_t value) {
@@ -64,8 +59,7 @@ std::string hex_u64(std::uint64_t value) {
     return out.str();
 }
 
-Status append_canonical_json(const nlohmann::json& value,
-                             std::string field_path,
+Status append_canonical_json(const nlohmann::json& value, std::string field_path,
                              std::string& out) {
     if (value.is_null()) {
         out += "n;";
@@ -86,9 +80,9 @@ Status append_canonical_json(const nlohmann::json& value,
     if (value.is_number_float()) {
         const double number = value.get<double>();
         if (!std::isfinite(number)) {
-            return invalid_fingerprint_input("JSON float must be finite",
-                                             std::move(field_path),
-                                             "Reject NaN and Infinity before creating cache fingerprints.");
+            return invalid_fingerprint_input(
+                "JSON float must be finite", std::move(field_path),
+                "Reject NaN and Infinity before creating cache fingerprints.");
         }
         double normalized = number == 0.0 ? 0.0 : number;
         std::uint64_t bits = 0;
@@ -106,9 +100,8 @@ Status append_canonical_json(const nlohmann::json& value,
     if (value.is_array()) {
         out += "a:" + std::to_string(value.size()) + '[';
         for (std::size_t i = 0; i < value.size(); ++i) {
-            auto status = append_canonical_json(value[i],
-                                                field_path + '[' + std::to_string(i) + ']',
-                                                out);
+            auto status =
+                append_canonical_json(value[i], field_path + '[' + std::to_string(i) + ']', out);
             if (!status.ok()) return status;
         }
         out += "];";
@@ -125,7 +118,8 @@ Status append_canonical_json(const nlohmann::json& value,
             out += "k:" + std::to_string(key.size()) + ':';
             out += key;
             out += '=';
-            auto status = append_canonical_json(value.at(key), std::string(field_path).append(".").append(key), out);
+            auto status = append_canonical_json(
+                value.at(key), std::string(field_path).append(".").append(key), out);
             if (!status.ok()) return status;
         }
         out += "};";
@@ -140,8 +134,7 @@ Status append_canonical_json(const nlohmann::json& value,
 // feed_param 系列 — 仅存储，不计算哈希
 // ---------------------------------------------------------------------------
 
-void FingerprintBuilder::feed_param(const std::string& key,
-                                    const std::string& value) {
+void FingerprintBuilder::feed_param(const std::string& key, const std::string& value) {
     params_[key] = TypedParam{ParamKind::kString, value};
 }
 
@@ -158,8 +151,7 @@ void FingerprintBuilder::feed_plugin_version(const std::string& plugin_name,
     plugin_versions_[plugin_name] = version;
 }
 
-void FingerprintBuilder::feed_schema_version(const std::string& schema_name,
-                                             int version) {
+void FingerprintBuilder::feed_schema_version(const std::string& schema_name, int version) {
     schema_versions_[schema_name] = version;
 }
 
@@ -167,8 +159,7 @@ void FingerprintBuilder::feed_upstream_digest(const hashing::Digest& upstream) {
     upstream_digests_.push_back(upstream);
 }
 
-void FingerprintBuilder::feed_environment(const std::string& key,
-                                           const std::string& value) {
+void FingerprintBuilder::feed_environment(const std::string& key, const std::string& value) {
     environment_[key] = value;
 }
 
@@ -188,9 +179,9 @@ void FingerprintBuilder::feed_binary_blob(const void* data, std::size_t size_byt
 
 Status FingerprintBuilder::feed_json(const std::string& domain, const nlohmann::json& value) {
     if (domain.empty()) {
-        return invalid_fingerprint_input("JSON fingerprint domain is empty",
-                                         "json.domain",
-                                         "Use a stable non-empty domain name for JSON payload fingerprints.");
+        return invalid_fingerprint_input(
+            "JSON fingerprint domain is empty", "json.domain",
+            "Use a stable non-empty domain name for JSON payload fingerprints.");
     }
     std::string canonical;
     auto status = append_canonical_json(value, "json." + domain, canonical);
@@ -202,38 +193,38 @@ Status FingerprintBuilder::feed_json(const std::string& domain, const nlohmann::
 Status FingerprintBuilder::validate() const {
     for (const auto& [key, param] : params_) {
         if (key.empty()) {
-            return invalid_fingerprint_input("fingerprint parameter key is empty",
-                                             "params",
+            return invalid_fingerprint_input("fingerprint parameter key is empty", "params",
                                              "Use stable non-empty parameter names.");
         }
         if (param.kind == ParamKind::kDouble) {
             const auto value = std::get<double>(param.value);
             if (!std::isfinite(value)) {
-                return invalid_fingerprint_input("fingerprint double parameter must be finite",
-                                                 "params." + key,
-                                                 "Reject NaN and Infinity before creating cache fingerprints.");
+                return invalid_fingerprint_input(
+                    "fingerprint double parameter must be finite", "params." + key,
+                    "Reject NaN and Infinity before creating cache fingerprints.");
             }
         }
     }
     for (const auto& [name, version] : plugin_versions_) {
         if (name.empty() || version.empty()) {
-            return invalid_fingerprint_input("plugin version entry must have name and version",
-                                             "plugin_versions." + name,
-                                             "Declare stable plugin name and version before caching.");
+            return invalid_fingerprint_input(
+                "plugin version entry must have name and version", "plugin_versions." + name,
+                "Declare stable plugin name and version before caching.");
         }
     }
     for (const auto& [name, version] : schema_versions_) {
         if (name.empty() || version <= 0) {
-            return invalid_fingerprint_input("schema version entry must have name and positive version",
-                                             "schema_versions." + name,
-                                             "Declare stable schema name and positive contract version.");
+            return invalid_fingerprint_input(
+                "schema version entry must have name and positive version",
+                "schema_versions." + name,
+                "Declare stable schema name and positive contract version.");
         }
     }
     for (const auto& [key, value] : environment_) {
         if (key.empty() || value.empty()) {
-            return invalid_fingerprint_input("environment fingerprint entry must have key and value",
-                                             "environment." + key,
-                                             "Use stable non-empty environment keys and values.");
+            return invalid_fingerprint_input(
+                "environment fingerprint entry must have key and value", "environment." + key,
+                "Use stable non-empty environment keys and values.");
         }
     }
     return Status::Ok();
@@ -254,31 +245,31 @@ void FingerprintBuilder::feed_sorted_params(hashing::HashBuilder& builder) const
 
         // 写入 value（类型标签 + 值 + 分隔符）
         switch (param.kind) {
-        case ParamKind::kString: {
-            const auto& s = std::get<std::string>(param.value);
-            builder.update(&kTagString, 1);
-            builder.update_canonical_u64(s.size());
-            builder.update(s.data(), s.size());
-            break;
-        }
-        case ParamKind::kInt64: {
-            auto v = std::get<std::int64_t>(param.value);
-            builder.update(&kTagInt64, 1);
-            builder.update_canonical_u64(static_cast<std::uint64_t>(v));
-            break;
-        }
-        case ParamKind::kDouble: {
-            auto v = std::get<double>(param.value);
-            builder.update(&kTagDouble, 1);
-            builder.update_canonical_f64(v);
-            break;
-        }
-        case ParamKind::kDigest: {
-            auto& d = std::get<hashing::Digest>(param.value);
-            builder.update(&kTagDigest, 1);
-            builder.update(d.bytes.data(), d.bytes.size());
-            break;
-        }
+            case ParamKind::kString: {
+                const auto& s = std::get<std::string>(param.value);
+                builder.update(&kTagString, 1);
+                builder.update_canonical_u64(s.size());
+                builder.update(s.data(), s.size());
+                break;
+            }
+            case ParamKind::kInt64: {
+                auto v = std::get<std::int64_t>(param.value);
+                builder.update(&kTagInt64, 1);
+                builder.update_canonical_u64(static_cast<std::uint64_t>(v));
+                break;
+            }
+            case ParamKind::kDouble: {
+                auto v = std::get<double>(param.value);
+                builder.update(&kTagDouble, 1);
+                builder.update_canonical_f64(v);
+                break;
+            }
+            case ParamKind::kDigest: {
+                auto& d = std::get<hashing::Digest>(param.value);
+                builder.update(&kTagDigest, 1);
+                builder.update(d.bytes.data(), d.bytes.size());
+                break;
+            }
         }
         builder.update(&kSepKeyValue, 1);
         builder.update(&kSepAfterVal, 1);

@@ -9,8 +9,7 @@ namespace types {
 
 class TypeRelation {
 public:
-    [[nodiscard]] static TypeCheckResult check(const PinType& source,
-                                               const PinType& target,
+    [[nodiscard]] static TypeCheckResult check(const PinType& source, const PinType& target,
                                                const TypeCheckContext& context = {});
 };
 

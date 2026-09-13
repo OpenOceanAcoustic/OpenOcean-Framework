@@ -1,8 +1,8 @@
 #include "openocean/simulation/stateful_executor.hpp"
 
-#include "openocean/hashing/hash_builder.hpp"
-
 #include <utility>
+
+#include "openocean/hashing/hash_builder.hpp"
 
 namespace openocean::simulation {
 namespace {
@@ -27,17 +27,19 @@ Status StateCheckpointPayload::validate(std::size_t max_bytes) const {
     if (invalid_text(schema_id)) return invalid("checkpoint state schema id is invalid");
     if (schema_version == 0) return invalid("checkpoint state schema version must be positive");
     if (bytes.empty()) return invalid("checkpoint state bytes are empty");
-    if (bytes.size() > max_bytes) return Status::Error(
-        ErrorCode::kResourceExhausted, "checkpoint state exceeds byte limit", "simulation");
+    if (bytes.size() > max_bytes)
+        return Status::Error(ErrorCode::kResourceExhausted, "checkpoint state exceeds byte limit",
+                             "simulation");
     if (digest_of(bytes) != digest) return invalid("checkpoint state digest mismatch");
     return Status::Ok();
 }
 
-Status StatefulExecutorFactoryRegistry::register_factory(
-    std::string manifest_node_id, Factory factory) {
+Status StatefulExecutorFactoryRegistry::register_factory(std::string manifest_node_id,
+                                                         Factory factory) {
     if (invalid_text(manifest_node_id)) return invalid("manifest node id is invalid");
     if (!factory) return invalid("stateful executor factory is null");
-    if (factories_.contains(manifest_node_id)) return invalid("stateful executor factory is duplicate");
+    if (factories_.contains(manifest_node_id))
+        return invalid("stateful executor factory is duplicate");
     factories_.emplace(std::move(manifest_node_id), std::move(factory));
     return Status::Ok();
 }
@@ -45,11 +47,13 @@ Status StatefulExecutorFactoryRegistry::register_factory(
 Result<std::unique_ptr<StatefulExecutor>> StatefulExecutorFactoryRegistry::create(
     const std::string& manifest_node_id) const {
     const auto found = factories_.find(manifest_node_id);
-    if (found == factories_.end()) return Result<std::unique_ptr<StatefulExecutor>>::Error(
-        ErrorCode::kPluginNotFound, "stateful executor factory is not registered");
+    if (found == factories_.end())
+        return Result<std::unique_ptr<StatefulExecutor>>::Error(
+            ErrorCode::kPluginNotFound, "stateful executor factory is not registered");
     auto instance = found->second();
-    if (!instance) return Result<std::unique_ptr<StatefulExecutor>>::Error(
-        ErrorCode::kPluginError, "stateful executor factory returned null");
+    if (!instance)
+        return Result<std::unique_ptr<StatefulExecutor>>::Error(
+            ErrorCode::kPluginError, "stateful executor factory returned null");
     return Result<std::unique_ptr<StatefulExecutor>>::Ok(std::move(instance));
 }
 

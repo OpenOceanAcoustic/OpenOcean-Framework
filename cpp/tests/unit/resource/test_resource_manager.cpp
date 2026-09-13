@@ -1,9 +1,10 @@
 /// @file test_resource_manager.cpp
 /// @brief ResourceManager 的完整测试。
 
-#include "openocean/resource/resource_manager.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+
+#include "openocean/resource/resource_manager.hpp"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -13,16 +14,16 @@
 using namespace openocean::resource;
 
 namespace {
-    bool dir_exists(const std::string& path) {
+bool dir_exists(const std::string& path) {
 #ifdef _WIN32
-        DWORD attr = GetFileAttributesA(path.c_str());
-        return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY));
+    DWORD attr = GetFileAttributesA(path.c_str());
+    return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY));
 #else
-        struct stat st;
-        return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 #endif
-    }
 }
+}  // namespace
 
 TEST_CASE("ResourceManager: 默认构造", "[resource]") {
     ResourceManager rm;

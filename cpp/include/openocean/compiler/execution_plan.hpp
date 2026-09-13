@@ -2,19 +2,18 @@
 /// @file execution_plan.hpp
 /// @brief Compile-only execution plan emitted from a Blueprint Graph.
 
+#include <cstdint>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
+#include <vector>
+
 #include "openocean/blueprint/edge.hpp"
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/blueprint/node.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/simulation/contracts.hpp"
-
-#include <nlohmann/json.hpp>
-
-#include <cstdint>
-#include <map>
-#include <string>
-#include <string_view>
-#include <vector>
 
 namespace openocean {
 namespace compiler {
@@ -30,7 +29,9 @@ struct PlanPinContract {
     blueprint::ExecPinSemantics exec{};
 
     [[nodiscard]] bool operator==(const PlanPinContract& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const PlanPinContract& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const PlanPinContract& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 enum class PlanConnectionResolution {
@@ -58,7 +59,9 @@ struct PlanConnectionContract {
     bool adapter_requires_confirmation = false;
 
     [[nodiscard]] bool operator==(const PlanConnectionContract& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const PlanConnectionContract& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const PlanConnectionContract& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 struct PlanNode {
@@ -119,8 +122,7 @@ enum class OutcomeRouteKind : std::uint8_t {
 };
 
 [[nodiscard]] std::string_view to_string(OutcomeRouteKind kind) noexcept;
-[[nodiscard]] OutcomeRouteKind outcome_route_kind_from_string(
-    std::string_view text) noexcept;
+[[nodiscard]] OutcomeRouteKind outcome_route_kind_from_string(std::string_view text) noexcept;
 
 struct CompiledOutcomeRoute {
     std::string source_node_id;
@@ -184,8 +186,7 @@ struct CompiledCallable {
     std::vector<PlanEdge> edges;
     std::vector<std::string> topological_order;
     std::vector<blueprint::StateCellSpec> state_cells;
-    blueprint::GraphExecutionModel execution_model =
-        blueprint::GraphExecutionModel::kDataflow;
+    blueprint::GraphExecutionModel execution_model = blueprint::GraphExecutionModel::kDataflow;
     CompiledControlFlow control_flow;
     std::map<std::string, nlohmann::json> node_payloads;
     std::vector<CompiledCallablePortBinding> public_bindings;
@@ -261,7 +262,9 @@ struct ExecutionPlan {
 
     [[nodiscard]] bool empty() const noexcept;
     [[nodiscard]] bool operator==(const ExecutionPlan& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const ExecutionPlan& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const ExecutionPlan& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static ExecutionPlan from_json(std::string_view json_text);

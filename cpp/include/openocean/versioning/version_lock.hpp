@@ -2,14 +2,14 @@
 /// @file version_lock.hpp
 /// @brief M19 reproducibility facts for cache keys and RunSnapshot attributes.
 
-#include "openocean/cache/fingerprint.hpp"
-#include "openocean/compiler/execution_plan.hpp"
-
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/cache/fingerprint.hpp"
+#include "openocean/compiler/execution_plan.hpp"
 
 namespace openocean {
 namespace versioning {
@@ -50,8 +50,7 @@ struct VersionLockSet {
 
 [[nodiscard]] VersionLock make_version_lock(const compiler::PlanNode& node);
 [[nodiscard]] VersionLockSet make_version_locks(const compiler::ExecutionPlan& plan);
-void feed_version_lock(cache::FingerprintBuilder& builder,
-                       std::string_view prefix,
+void feed_version_lock(cache::FingerprintBuilder& builder, std::string_view prefix,
                        const VersionLock& lock);
 
 }  // namespace versioning

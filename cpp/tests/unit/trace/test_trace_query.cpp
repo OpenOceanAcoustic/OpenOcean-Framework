@@ -1,14 +1,12 @@
-#include "openocean/trace/trace_recorder.hpp"
-
 #include <catch2/catch_test_macros.hpp>
+
+#include "openocean/trace/trace_recorder.hpp"
 
 namespace trace = openocean::trace;
 
 namespace {
 
-trace::TraceEvent make_event(std::uint64_t sequence,
-                             trace::TraceChannel channel,
-                             std::string name,
+trace::TraceEvent make_event(std::uint64_t sequence, trace::TraceChannel channel, std::string name,
                              std::string node_id) {
     trace::TraceEvent event;
     event.sequence = sequence;
@@ -34,8 +32,7 @@ trace::TraceArtifact fixture() {
 
 }  // namespace
 
-TEST_CASE("Trace query pages matching events without losing sequence position",
-          "[trace][query]") {
+TEST_CASE("Trace query pages matching events without losing sequence position", "[trace][query]") {
     trace::TraceEventQuery query;
     query.after_sequence = 1;
     query.limit = 1;
@@ -59,8 +56,7 @@ TEST_CASE("Trace query pages matching events without losing sequence position",
     REQUIRE(second.value().exhausted);
 }
 
-TEST_CASE("Trace query combines channel node and event-name filters",
-          "[trace][query]") {
+TEST_CASE("Trace query combines channel node and event-name filters", "[trace][query]") {
     trace::TraceEventQuery query;
     query.channels = {trace::TraceChannel::kNode};
     query.node_id = "node-a";
@@ -88,8 +84,7 @@ TEST_CASE("Trace query rejects unsafe limits and invalid artifact ordering",
     REQUIRE_FALSE(trace::query_trace_artifact(unordered, {}).ok());
 }
 
-TEST_CASE("Trace query preserves cursor when no later event matches",
-          "[trace][query]") {
+TEST_CASE("Trace query preserves cursor when no later event matches", "[trace][query]") {
     trace::TraceEventQuery query;
     query.after_sequence = 5;
     query.event_name = "missing";

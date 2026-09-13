@@ -1,13 +1,5 @@
 #include "openocean/plugin/sdk.hpp"
 
-#include "openocean/hashing/hash_builder.hpp"
-#include "openocean/io/path_encoding.hpp"
-#include "openocean/io/yaml.hpp"
-#include "openocean/project/models.hpp"
-#include "openocean/wire/stable_abi.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <archive.h>
 #include <archive_entry.h>
 
@@ -16,16 +8,23 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
-#include <functional>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
+
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/path_encoding.hpp"
+#include "openocean/io/yaml.hpp"
+#include "openocean/project/models.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 namespace openocean::plugin {
 
@@ -37,27 +36,17 @@ inline constexpr std::uint64_t kMaxSdkLogBytesPerRun = 16ULL * 1024ULL * 1024U;
 inline constexpr std::uint64_t kMaxApkgArchiveBytes = 512ULL * 1024ULL * 1024U;
 inline constexpr std::size_t kMaxApkgArchiveEntries = 4096U;
 
-[[nodiscard]] std::string owned(std::string_view value) {
-    return std::string(value);
-}
+[[nodiscard]] std::string owned(std::string_view value) { return std::string(value); }
 
-[[nodiscard]] Status sdk_status(ErrorCode code,
-                                std::string message,
-                                std::string field_path,
+[[nodiscard]] Status sdk_status(ErrorCode code, std::string message, std::string field_path,
                                 std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "plugin.sdk",
-                         {},
-                         {},
-                         std::move(field_path),
+    return Status::Error(code, std::move(message), "plugin.sdk", {}, {}, std::move(field_path),
                          std::move(suggestion));
 }
 
-[[nodiscard]] Status validation_status(
-    const contracts::ContractValidationResult& validation,
-    std::string message,
-    std::string fallback_field = "sdk.validation") {
+[[nodiscard]] Status validation_status(const contracts::ContractValidationResult& validation,
+                                       std::string message,
+                                       std::string fallback_field = "sdk.validation") {
     std::string field = std::move(fallback_field);
     std::string suggestion = "Inspect SDK validation diagnostics.";
     if (!validation.diagnostics.empty()) {
@@ -67,28 +56,19 @@ inline constexpr std::size_t kMaxApkgArchiveEntries = 4096U;
             message += ": " + validation.diagnostics.front().message;
         }
     }
-    return sdk_status(ErrorCode::kInvalidArgument,
-                      std::move(message),
-                      std::move(field),
+    return sdk_status(ErrorCode::kInvalidArgument, std::move(message), std::move(field),
                       std::move(suggestion));
 }
 
-void add_error(contracts::ContractValidationResult& result,
-               std::string code,
-               std::string message,
-               std::string field_path,
-               std::string suggestion = {}) {
-    result.add_error(std::move(code),
-                     std::move(message),
-                     std::move(field_path),
+void add_error(contracts::ContractValidationResult& result, std::string code, std::string message,
+               std::string field_path, std::string suggestion = {}) {
+    result.add_error(std::move(code), std::move(message), std::move(field_path),
                      std::move(suggestion));
 }
 
-[[nodiscard]] std::vector<EditorFieldSpec> stable_fields(
-    const EditorPayloadSpec& payload) {
+[[nodiscard]] std::vector<EditorFieldSpec> stable_fields(const EditorPayloadSpec& payload) {
     auto fields = payload.fields;
-    std::stable_sort(fields.begin(), fields.end(), [](const auto& lhs,
-                                                      const auto& rhs) {
+    std::stable_sort(fields.begin(), fields.end(), [](const auto& lhs, const auto& rhs) {
         return lhs.display_order < rhs.display_order;
     });
     return fields;
@@ -98,25 +78,22 @@ void add_error(contracts::ContractValidationResult& result,
     std::string token;
     token.reserve(value.size());
     for (const char ch : value) {
-        const bool ok = (ch >= 'a' && ch <= 'z') ||
-                        (ch >= 'A' && ch <= 'Z') ||
-                        (ch >= '0' && ch <= '9');
+        const bool ok =
+            (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
         token.push_back(ok ? ch : '_');
     }
     if (token.empty()) token = "openocean_plugin";
     return token;
 }
 
-[[nodiscard]] std::string bounded_stub_token(
-    const PluginStubDescriptor& descriptor) {
+[[nodiscard]] std::string bounded_stub_token(const PluginStubDescriptor& descriptor) {
     constexpr std::size_t kReadablePrefixBytes = 20U;
     constexpr std::size_t kDigestCharacters = 20U;
 
     const auto identity = !descriptor.manifest_node_id.empty()
                               ? std::string_view(descriptor.manifest_node_id)
-                          : !descriptor.schema_id.empty()
-                              ? std::string_view(descriptor.schema_id)
-                              : std::string_view(descriptor.name);
+                          : !descriptor.schema_id.empty() ? std::string_view(descriptor.schema_id)
+                                                          : std::string_view(descriptor.name);
     auto prefix = safe_token(identity);
     if (prefix.size() > kReadablePrefixBytes) {
         prefix.resize(kReadablePrefixBytes);
@@ -140,9 +117,7 @@ void add_error(contracts::ContractValidationResult& result,
 }
 
 [[nodiscard]] bool path_has_parent_ref(const std::filesystem::path& path) {
-    return std::any_of(path.begin(), path.end(), [](const auto& part) {
-        return part == "..";
-    });
+    return std::any_of(path.begin(), path.end(), [](const auto& part) { return part == ".."; });
 }
 
 [[nodiscard]] std::string rel_string(const std::filesystem::path& path) {
@@ -151,10 +126,7 @@ void add_error(contracts::ContractValidationResult& result,
 
 [[nodiscard]] bool unsafe_relative_path(const std::filesystem::path& path) {
     const auto text = rel_string(path);
-    return text.empty() ||
-           text.size() > 240U ||
-           contains_nul(text) ||
-           path.is_absolute() ||
+    return text.empty() || text.size() > 240U || contains_nul(text) || path.is_absolute() ||
            path_has_parent_ref(path);
 }
 
@@ -199,12 +171,10 @@ void add_error(contracts::ContractValidationResult& result,
 [[nodiscard]] std::string read_binary_file_content(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) return {};
-    return std::string(std::istreambuf_iterator<char>(file),
-                       std::istreambuf_iterator<char>());
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 }
 
-[[nodiscard]] std::string package_digest(
-    const std::map<std::string, std::string>& file_digests) {
+[[nodiscard]] std::string package_digest(const std::map<std::string, std::string>& file_digests) {
     hashing::HashBuilder builder;
     builder.update("openocean.sdk.apkg.v1");
     for (const auto& [path, digest] : file_digests) {
@@ -216,14 +186,11 @@ void add_error(contracts::ContractValidationResult& result,
     return "xxh256:" + builder.finalize().to_hex();
 }
 
-[[nodiscard]] std::filesystem::path interface_file_path(
-    const contracts::PayloadSchema& schema) {
-    return std::filesystem::path("interfaces") /
-           (safe_token(schema.schema_id) + ".json");
+[[nodiscard]] std::filesystem::path interface_file_path(const contracts::PayloadSchema& schema) {
+    return std::filesystem::path("interfaces") / (safe_token(schema.schema_id) + ".json");
 }
 
-[[nodiscard]] OrderedJson interface_metadata_json(
-    const contracts::PayloadSchema& schema) {
+[[nodiscard]] OrderedJson interface_metadata_json(const contracts::PayloadSchema& schema) {
     OrderedJson metadata;
     metadata["format"] = "openocean.stable_interface.v1";
     metadata["stable_abi_version"] = std::string(wire::kStableAbiVersion);
@@ -231,17 +198,14 @@ void add_error(contracts::ContractValidationResult& result,
     metadata["schema_id"] = schema.schema_id;
     metadata["schema_version"] = schema.schema_version;
     metadata["interface_hash"] = wire::interface_hash_for_schema(schema);
-    auto canonical = OrderedJson::parse(wire::canonical_payload_schema_json(schema),
-                                        nullptr,
-                                        false);
-    metadata["canonical_schema"] = canonical.is_discarded()
-                                       ? OrderedJson::object()
-                                       : std::move(canonical);
+    auto canonical =
+        OrderedJson::parse(wire::canonical_payload_schema_json(schema), nullptr, false);
+    metadata["canonical_schema"] =
+        canonical.is_discarded() ? OrderedJson::object() : std::move(canonical);
     return metadata;
 }
 
-[[nodiscard]] OrderedJson interface_package_entry(
-    const contracts::PayloadSchema& schema) {
+[[nodiscard]] OrderedJson interface_package_entry(const contracts::PayloadSchema& schema) {
     return OrderedJson{
         {"schema_id", schema.schema_id},
         {"schema_version", schema.schema_version},
@@ -277,13 +241,10 @@ void add_error(contracts::ContractValidationResult& result,
     out << "- plugin_id: " << package.spec.plugin_id << "\n";
     out << "- plugin_version: " << package.spec.version << "\n";
     out << "- minimum_level: " << to_string(package.sdk_log.minimum_level) << "\n";
-    out << "- relative_log_path: " << rel_string(package.sdk_log.relative_log_path)
-        << "\n";
+    out << "- relative_log_path: " << rel_string(package.sdk_log.relative_log_path) << "\n";
     out << "- max_bytes_per_run: " << package.sdk_log.max_bytes_per_run << "\n";
-    out << "- capture_stdout: " << (package.sdk_log.capture_stdout ? "true" : "false")
-        << "\n";
-    out << "- capture_stderr: " << (package.sdk_log.capture_stderr ? "true" : "false")
-        << "\n\n";
+    out << "- capture_stdout: " << (package.sdk_log.capture_stdout ? "true" : "false") << "\n";
+    out << "- capture_stderr: " << (package.sdk_log.capture_stderr ? "true" : "false") << "\n\n";
     out << "Use this log only for development inspection. Do not store the only "
            "copy of payloads, artifacts, or reproducibility facts in logs.\n";
     out << "Large outputs should be returned as framework-owned artifacts and "
@@ -303,13 +264,11 @@ void add_error(contracts::ContractValidationResult& result,
     return out.str();
 }
 
-[[nodiscard]] Status write_text_file(const std::filesystem::path& path,
-                                     std::string_view content) {
+[[nodiscard]] Status write_text_file(const std::filesystem::path& path, std::string_view content) {
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     if (ec) {
-        return sdk_status(ErrorCode::kIoError,
-                          "failed to create SDK output directory",
+        return sdk_status(ErrorCode::kIoError, "failed to create SDK output directory",
                           io::path_to_utf8(path.parent_path()),
                           "Choose a writable package directory.");
     }
@@ -318,16 +277,12 @@ void add_error(contracts::ContractValidationResult& result,
     {
         std::ofstream file(temp, std::ios::binary | std::ios::trunc);
         if (!file.is_open()) {
-            return sdk_status(ErrorCode::kIoError,
-                              "failed to open SDK output file",
-                              io::path_to_utf8(path),
-                              "Choose a writable package directory.");
+            return sdk_status(ErrorCode::kIoError, "failed to open SDK output file",
+                              io::path_to_utf8(path), "Choose a writable package directory.");
         }
-        file.write(content.data(),
-                   static_cast<std::streamsize>(content.size()));
+        file.write(content.data(), static_cast<std::streamsize>(content.size()));
         if (!file.good()) {
-            return sdk_status(ErrorCode::kIoError,
-                              "failed to write SDK output file",
+            return sdk_status(ErrorCode::kIoError, "failed to write SDK output file",
                               io::path_to_utf8(path),
                               "Check available disk space and permissions.");
         }
@@ -345,10 +300,8 @@ void add_error(contracts::ContractValidationResult& result,
     }
     if (ec) {
         std::filesystem::remove(temp, ec);
-        return sdk_status(ErrorCode::kIoError,
-                          "failed to commit SDK output file",
-                          io::path_to_utf8(path),
-                          "Check package directory permissions.");
+        return sdk_status(ErrorCode::kIoError, "failed to commit SDK output file",
+                          io::path_to_utf8(path), "Check package directory permissions.");
     }
     return Status::Ok();
 }
@@ -361,43 +314,39 @@ void add_error(contracts::ContractValidationResult& result,
 #ifndef _WIN32
     if (file.kind == GeneratedFileKind::kRuntimeBinary) {
         std::error_code ec;
-        std::filesystem::permissions(path, std::filesystem::perms::owner_exec |
-            std::filesystem::perms::group_exec | std::filesystem::perms::others_exec,
-            std::filesystem::perm_options::add, ec);
-        if (ec) return sdk_status(ErrorCode::kIoError,
-            "failed to set packaged runtime executable permissions", rel_string(file.relative_path),
-            "Use a filesystem supporting executable plugin files.");
+        std::filesystem::permissions(path,
+                                     std::filesystem::perms::owner_exec |
+                                         std::filesystem::perms::group_exec |
+                                         std::filesystem::perms::others_exec,
+                                     std::filesystem::perm_options::add, ec);
+        if (ec)
+            return sdk_status(ErrorCode::kIoError,
+                              "failed to set packaged runtime executable permissions",
+                              rel_string(file.relative_path),
+                              "Use a filesystem supporting executable plugin files.");
     }
 #endif
     return Status::Ok();
 }
 
-
-[[nodiscard]] Result<std::string> read_text_file(
-    const std::filesystem::path& path,
-    std::string field_path) {
+[[nodiscard]] Result<std::string> read_text_file(const std::filesystem::path& path,
+                                                 std::string field_path) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec) || ec) {
-        return Result<std::string>::Error(sdk_status(
-            ErrorCode::kFileNotFound,
-            "SDK package file is missing",
-            std::move(field_path),
-            "Rebuild the .apkg directory package."));
+        return Result<std::string>::Error(
+            sdk_status(ErrorCode::kFileNotFound, "SDK package file is missing",
+                       std::move(field_path), "Rebuild the .apkg directory package."));
     }
     if (!std::filesystem::is_regular_file(path, ec) || ec) {
-        return Result<std::string>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "SDK package path is not a regular file",
-            std::move(field_path),
-            "Use regular files inside the .apkg package."));
+        return Result<std::string>::Error(
+            sdk_status(ErrorCode::kInvalidArgument, "SDK package path is not a regular file",
+                       std::move(field_path), "Use regular files inside the .apkg package."));
     }
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
-        return Result<std::string>::Error(sdk_status(
-            ErrorCode::kIoError,
-            "failed to open SDK package file",
-            std::move(field_path),
-            "Check package permissions."));
+        return Result<std::string>::Error(
+            sdk_status(ErrorCode::kIoError, "failed to open SDK package file",
+                       std::move(field_path), "Check package permissions."));
     }
     std::ostringstream buffer;
     buffer << file.rdbuf();
@@ -406,23 +355,23 @@ void add_error(contracts::ContractValidationResult& result,
 
 [[nodiscard]] std::string python_type_for(contracts::PayloadValueType type) {
     switch (type) {
-    case contracts::PayloadValueType::kString:
-        return "str";
-    case contracts::PayloadValueType::kFloat64:
-        return "float";
-    case contracts::PayloadValueType::kInt64:
-        return "int";
-    case contracts::PayloadValueType::kBool:
-        return "bool";
-    case contracts::PayloadValueType::kJson:
-        return "dict[str, object]";
-    case contracts::PayloadValueType::kArrayFloat64:
-    case contracts::PayloadValueType::kTensorFloat64:
-        return "list[float]";
-    case contracts::PayloadValueType::kArtifactRef:
-        return "str";
-    case contracts::PayloadValueType::kUnknown:
-        return "object";
+        case contracts::PayloadValueType::kString:
+            return "str";
+        case contracts::PayloadValueType::kFloat64:
+            return "float";
+        case contracts::PayloadValueType::kInt64:
+            return "int";
+        case contracts::PayloadValueType::kBool:
+            return "bool";
+        case contracts::PayloadValueType::kJson:
+            return "dict[str, object]";
+        case contracts::PayloadValueType::kArrayFloat64:
+        case contracts::PayloadValueType::kTensorFloat64:
+            return "list[float]";
+        case contracts::PayloadValueType::kArtifactRef:
+            return "str";
+        case contracts::PayloadValueType::kUnknown:
+            return "object";
     }
     return "object";
 }
@@ -457,11 +406,10 @@ void add_error(contracts::ContractValidationResult& result,
 
 [[nodiscard]] bool is_python_keyword(std::string_view value) noexcept {
     static constexpr std::string_view keywords[] = {
-        "False", "None", "True", "and", "as", "assert", "async", "await",
-        "break", "class", "continue", "def", "del", "elif", "else", "except",
-        "finally", "for", "from", "global", "if", "import", "in", "is",
-        "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try",
-        "while", "with", "yield",
+        "False", "None",     "True",  "and",    "as",   "assert", "async",  "await",    "break",
+        "class", "continue", "def",   "del",    "elif", "else",   "except", "finally",  "for",
+        "from",  "global",   "if",    "import", "in",   "is",     "lambda", "nonlocal", "not",
+        "or",    "pass",     "raise", "return", "try",  "while",  "with",   "yield",
     };
     return std::find(std::begin(keywords), std::end(keywords), value) != std::end(keywords);
 }
@@ -622,9 +570,7 @@ void add_error(contracts::ContractValidationResult& result,
 }
 
 [[nodiscard]] EditorPayloadSpec core_chain_request_payload() {
-    auto number = [](std::string id,
-                     std::string display_name,
-                     std::string default_value,
+    auto number = [](std::string id, std::string display_name, std::string default_value,
                      std::size_t order) {
         EditorFieldSpec spec;
         spec.id = std::move(id);
@@ -710,16 +656,16 @@ void add_error(contracts::ContractValidationResult& result,
 
 std::string_view to_string(PluginStubTarget target) noexcept {
     switch (target) {
-    case PluginStubTarget::kCppSdk:
-        return "cpp_sdk";
-    case PluginStubTarget::kPythonPydantic:
-        return "python_pydantic";
-    case PluginStubTarget::kCommandExecutable:
-        return "command_executable";
-    case PluginStubTarget::kProcessWorker:
-        return "process_worker";
-    case PluginStubTarget::kUnknown:
-        return "unknown";
+        case PluginStubTarget::kCppSdk:
+            return "cpp_sdk";
+        case PluginStubTarget::kPythonPydantic:
+            return "python_pydantic";
+        case PluginStubTarget::kCommandExecutable:
+            return "command_executable";
+        case PluginStubTarget::kProcessWorker:
+            return "process_worker";
+        case PluginStubTarget::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
@@ -732,38 +678,37 @@ PluginStubTarget plugin_stub_target_from_string(std::string_view text) noexcept 
     return PluginStubTarget::kUnknown;
 }
 
-std::filesystem::path generated_stub_relative_path(
-    const PluginStubDescriptor& descriptor) {
+std::filesystem::path generated_stub_relative_path(const PluginStubDescriptor& descriptor) {
     const auto name = bounded_stub_token(descriptor);
     switch (descriptor.target) {
-    case PluginStubTarget::kCppSdk:
-        return std::filesystem::path("stubs") / "cpp" / (name + ".hpp");
-    case PluginStubTarget::kPythonPydantic:
-        return std::filesystem::path("stubs") / "python" / (name + ".py");
-    case PluginStubTarget::kCommandExecutable:
-        return std::filesystem::path("stubs") / "command" / (name + ".json");
-    case PluginStubTarget::kProcessWorker:
-        return std::filesystem::path("stubs") / "process" / (name + ".json");
-    case PluginStubTarget::kUnknown:
-        break;
+        case PluginStubTarget::kCppSdk:
+            return std::filesystem::path("stubs") / "cpp" / (name + ".hpp");
+        case PluginStubTarget::kPythonPydantic:
+            return std::filesystem::path("stubs") / "python" / (name + ".py");
+        case PluginStubTarget::kCommandExecutable:
+            return std::filesystem::path("stubs") / "command" / (name + ".json");
+        case PluginStubTarget::kProcessWorker:
+            return std::filesystem::path("stubs") / "process" / (name + ".json");
+        case PluginStubTarget::kUnknown:
+            break;
     }
     return {};
 }
 
 std::string_view to_string(SdkExecutorKind kind) noexcept {
     switch (kind) {
-    case SdkExecutorKind::kInProcessCpp:
-        return "in_process_cpp";
-    case SdkExecutorKind::kPythonPydantic:
-        return "python_pydantic";
-    case SdkExecutorKind::kCommandExecutable:
-        return "command_executable";
-    case SdkExecutorKind::kProcessWorker:
-        return "process_worker";
-    case SdkExecutorKind::kBlueprintProgram:
-        return "blueprint_program";
-    case SdkExecutorKind::kUnknown:
-        return "unknown";
+        case SdkExecutorKind::kInProcessCpp:
+            return "in_process_cpp";
+        case SdkExecutorKind::kPythonPydantic:
+            return "python_pydantic";
+        case SdkExecutorKind::kCommandExecutable:
+            return "command_executable";
+        case SdkExecutorKind::kProcessWorker:
+            return "process_worker";
+        case SdkExecutorKind::kBlueprintProgram:
+            return "blueprint_program";
+        case SdkExecutorKind::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
@@ -779,76 +724,66 @@ SdkExecutorKind sdk_executor_kind_from_string(std::string_view text) noexcept {
 
 std::string_view to_string(GeneratedFileKind kind) noexcept {
     switch (kind) {
-    case GeneratedFileKind::kPackageMetadata:
-        return "package_metadata";
-    case GeneratedFileKind::kPackageSpec:
-        return "package_spec";
-    case GeneratedFileKind::kManifestJson:
-        return "manifest_json";
-    case GeneratedFileKind::kSchemaJson:
-        return "schema_json";
-    case GeneratedFileKind::kInterfaceJson:
-        return "interface_json";
-    case GeneratedFileKind::kEditorJson:
-        return "editor_json";
-    case GeneratedFileKind::kEditorYaml:
-        return "editor_yaml";
-    case GeneratedFileKind::kCppStub:
-        return "cpp_stub";
-    case GeneratedFileKind::kPythonStub:
-        return "python_stub";
-    case GeneratedFileKind::kCommandStub:
-        return "command_stub";
-    case GeneratedFileKind::kProcessWorkerStub:
-        return "process_worker_stub";
-    case GeneratedFileKind::kRuntimeBinary:
-        return "runtime_binary";
-    case GeneratedFileKind::kSampleGraph:
-        return "sample_graph";
-    case GeneratedFileKind::kSamplePayload:
-        return "sample_payload";
-    case GeneratedFileKind::kDeveloperLog:
-        return "developer_log";
-    case GeneratedFileKind::kLicense:
-        return "license";
-    case GeneratedFileKind::kDigestJson:
-        return "digest_json";
-    case GeneratedFileKind::kBlueprintAsset:
-        return "blueprint_asset";
-    case GeneratedFileKind::kDependencyLock:
-        return "dependency_lock";
-    case GeneratedFileKind::kBundledPackage:
-        return "bundled_package";
-    case GeneratedFileKind::kUnknown:
-        return "unknown";
+        case GeneratedFileKind::kPackageMetadata:
+            return "package_metadata";
+        case GeneratedFileKind::kPackageSpec:
+            return "package_spec";
+        case GeneratedFileKind::kManifestJson:
+            return "manifest_json";
+        case GeneratedFileKind::kSchemaJson:
+            return "schema_json";
+        case GeneratedFileKind::kInterfaceJson:
+            return "interface_json";
+        case GeneratedFileKind::kEditorJson:
+            return "editor_json";
+        case GeneratedFileKind::kEditorYaml:
+            return "editor_yaml";
+        case GeneratedFileKind::kCppStub:
+            return "cpp_stub";
+        case GeneratedFileKind::kPythonStub:
+            return "python_stub";
+        case GeneratedFileKind::kCommandStub:
+            return "command_stub";
+        case GeneratedFileKind::kProcessWorkerStub:
+            return "process_worker_stub";
+        case GeneratedFileKind::kRuntimeBinary:
+            return "runtime_binary";
+        case GeneratedFileKind::kSampleGraph:
+            return "sample_graph";
+        case GeneratedFileKind::kSamplePayload:
+            return "sample_payload";
+        case GeneratedFileKind::kDeveloperLog:
+            return "developer_log";
+        case GeneratedFileKind::kLicense:
+            return "license";
+        case GeneratedFileKind::kDigestJson:
+            return "digest_json";
+        case GeneratedFileKind::kBlueprintAsset:
+            return "blueprint_asset";
+        case GeneratedFileKind::kDependencyLock:
+            return "dependency_lock";
+        case GeneratedFileKind::kBundledPackage:
+            return "bundled_package";
+        case GeneratedFileKind::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
 
 namespace {
 
-[[nodiscard]] GeneratedFileKind generated_file_kind_from_string(
-    std::string_view value) noexcept {
-    for (const auto kind : {GeneratedFileKind::kPackageMetadata,
-                            GeneratedFileKind::kPackageSpec,
-                            GeneratedFileKind::kManifestJson,
-                            GeneratedFileKind::kSchemaJson,
-                            GeneratedFileKind::kInterfaceJson,
-                            GeneratedFileKind::kEditorJson,
-                            GeneratedFileKind::kEditorYaml,
-                            GeneratedFileKind::kCppStub,
-                            GeneratedFileKind::kPythonStub,
-                            GeneratedFileKind::kCommandStub,
-                            GeneratedFileKind::kProcessWorkerStub,
-                            GeneratedFileKind::kRuntimeBinary,
-                            GeneratedFileKind::kSampleGraph,
-                            GeneratedFileKind::kSamplePayload,
-                            GeneratedFileKind::kDeveloperLog,
-                            GeneratedFileKind::kLicense,
-                            GeneratedFileKind::kDigestJson,
-                            GeneratedFileKind::kBlueprintAsset,
-                            GeneratedFileKind::kDependencyLock,
-                            GeneratedFileKind::kBundledPackage}) {
+[[nodiscard]] GeneratedFileKind generated_file_kind_from_string(std::string_view value) noexcept {
+    for (const auto kind :
+         {GeneratedFileKind::kPackageMetadata,   GeneratedFileKind::kPackageSpec,
+          GeneratedFileKind::kManifestJson,      GeneratedFileKind::kSchemaJson,
+          GeneratedFileKind::kInterfaceJson,     GeneratedFileKind::kEditorJson,
+          GeneratedFileKind::kEditorYaml,        GeneratedFileKind::kCppStub,
+          GeneratedFileKind::kPythonStub,        GeneratedFileKind::kCommandStub,
+          GeneratedFileKind::kProcessWorkerStub, GeneratedFileKind::kRuntimeBinary,
+          GeneratedFileKind::kSampleGraph,       GeneratedFileKind::kSamplePayload,
+          GeneratedFileKind::kDeveloperLog,      GeneratedFileKind::kLicense,
+          GeneratedFileKind::kDigestJson,        GeneratedFileKind::kBlueprintAsset,
+          GeneratedFileKind::kDependencyLock,    GeneratedFileKind::kBundledPackage}) {
         if (to_string(kind) == value) return kind;
     }
     return GeneratedFileKind::kUnknown;
@@ -856,44 +791,38 @@ namespace {
 
 }  // namespace
 
-[[nodiscard]] Status archive_status(std::string message,
-                                    archive* handle,
+[[nodiscard]] Status archive_status(std::string message, archive* handle,
                                     std::string field = "archive_path") {
     const char* detail = handle == nullptr ? nullptr : archive_error_string(handle);
     if (detail != nullptr && *detail != '\0') message += ": " + std::string(detail);
-    return sdk_status(ErrorCode::kIoError,
-                      std::move(message),
-                      std::move(field),
+    return sdk_status(ErrorCode::kIoError, std::move(message), std::move(field),
                       "Rebuild the APKG archive and verify filesystem permissions.");
 }
 
-[[nodiscard]] std::filesystem::path archive_staging_path(
-    const std::filesystem::path&) {
+[[nodiscard]] std::filesystem::path archive_staging_path(const std::filesystem::path&) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    return std::filesystem::temp_directory_path() /
-           ("openocean_apkg_" + std::to_string(stamp));
+    return std::filesystem::temp_directory_path() / ("openocean_apkg_" + std::to_string(stamp));
 }
 
 std::string_view to_string(CertificationFaultKind kind) noexcept {
     switch (kind) {
-    case CertificationFaultKind::kWorkerCrash:
-        return "worker_crash";
-    case CertificationFaultKind::kRunTimeout:
-        return "run_timeout";
-    case CertificationFaultKind::kMalformedJson:
-        return "malformed_json";
-    case CertificationFaultKind::kRequestIdMismatch:
-        return "request_id_mismatch";
-    case CertificationFaultKind::kOutputLimit:
-        return "output_limit";
-    case CertificationFaultKind::kUnknown:
-        return "unknown";
+        case CertificationFaultKind::kWorkerCrash:
+            return "worker_crash";
+        case CertificationFaultKind::kRunTimeout:
+            return "run_timeout";
+        case CertificationFaultKind::kMalformedJson:
+            return "malformed_json";
+        case CertificationFaultKind::kRequestIdMismatch:
+            return "request_id_mismatch";
+        case CertificationFaultKind::kOutputLimit:
+            return "output_limit";
+        case CertificationFaultKind::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
 
-CertificationFaultKind certification_fault_kind_from_string(
-    std::string_view text) noexcept {
+CertificationFaultKind certification_fault_kind_from_string(std::string_view text) noexcept {
     if (text == "worker_crash") return CertificationFaultKind::kWorkerCrash;
     if (text == "run_timeout") return CertificationFaultKind::kRunTimeout;
     if (text == "malformed_json") return CertificationFaultKind::kMalformedJson;
@@ -908,23 +837,19 @@ contracts::ContractValidationResult validate_certification_fault_fixture(
     const CertificationFaultFixture& fixture) {
     contracts::ContractValidationResult result;
     if (fixture.format != kCertificationFaultFixtureFormat) {
-        add_error(result, "OO-SDK-CERT-001",
-                  "certification fault fixture format is unsupported",
+        add_error(result, "OO-SDK-CERT-001", "certification fault fixture format is unsupported",
                   "certification_fault_fixture.format",
                   "Use openocean.apkg.certification_fault_fixture.");
     }
     if (fixture.format_version != kCertificationFaultFixtureVersion) {
-        add_error(result, "OO-SDK-CERT-002",
-                  "certification fault fixture version is unsupported",
+        add_error(result, "OO-SDK-CERT-002", "certification fault fixture version is unsupported",
                   "certification_fault_fixture.format_version",
                   "Use certification fault fixture version 1.");
     }
 
-    const auto healthy = OrderedJson::parse(fixture.healthy_payload_json,
-                                            nullptr, false);
+    const auto healthy = OrderedJson::parse(fixture.healthy_payload_json, nullptr, false);
     if (fixture.healthy_payload_json.size() > 64ULL * 1024U ||
-        contains_nul(fixture.healthy_payload_json) ||
-        !healthy.is_object()) {
+        contains_nul(fixture.healthy_payload_json) || !healthy.is_object()) {
         add_error(result, "OO-SDK-CERT-003",
                   "healthy recovery payload must be a bounded JSON object",
                   "certification_fault_fixture.healthy_payload",
@@ -940,52 +865,39 @@ contracts::ContractValidationResult validate_certification_fault_fixture(
     std::set<std::string> ids;
     for (std::size_t index = 0; index < fixture.cases.size(); ++index) {
         const auto& fault = fixture.cases[index];
-        const auto base = "certification_fault_fixture.cases[" +
-                          std::to_string(index) + "]";
-        const bool valid_id = !fault.id.empty() && fault.id.size() <= 128U &&
-            !contains_nul(fault.id) &&
+        const auto base = "certification_fault_fixture.cases[" + std::to_string(index) + "]";
+        const bool valid_id =
+            !fault.id.empty() && fault.id.size() <= 128U && !contains_nul(fault.id) &&
             std::all_of(fault.id.begin(), fault.id.end(), [](unsigned char ch) {
                 return std::isalnum(ch) != 0 || ch == '.' || ch == '_' || ch == '-';
             });
         if (!valid_id) {
-            add_error(result, "OO-SDK-CERT-005",
-                      "certification fault case id is invalid",
-                      base + ".id",
-                      "Use 1 to 128 ASCII letters, digits, '.', '_' or '-'.");
+            add_error(result, "OO-SDK-CERT-005", "certification fault case id is invalid",
+                      base + ".id", "Use 1 to 128 ASCII letters, digits, '.', '_' or '-'.");
         } else if (!ids.insert(fault.id).second) {
-            add_error(result, "OO-SDK-CERT-006",
-                      "certification fault case id is duplicated",
-                      base + ".id",
-                      "Use a unique stable id for every fault case.");
+            add_error(result, "OO-SDK-CERT-006", "certification fault case id is duplicated",
+                      base + ".id", "Use a unique stable id for every fault case.");
         }
         if (fault.kind == CertificationFaultKind::kUnknown) {
-            add_error(result, "OO-SDK-CERT-007",
-                      "certification fault kind is unknown",
-                      base + ".kind",
-                      "Use a supported certification fault kind.");
+            add_error(result, "OO-SDK-CERT-007", "certification fault kind is unknown",
+                      base + ".kind", "Use a supported certification fault kind.");
         }
-        const auto payload = OrderedJson::parse(fault.payload_json,
-                                                nullptr, false);
-        if (fault.payload_json.size() > 64ULL * 1024U ||
-            contains_nul(fault.payload_json) ||
+        const auto payload = OrderedJson::parse(fault.payload_json, nullptr, false);
+        if (fault.payload_json.size() > 64ULL * 1024U || contains_nul(fault.payload_json) ||
             !payload.is_object()) {
             add_error(result, "OO-SDK-CERT-008",
                       "certification fault payload must be a bounded JSON object",
-                      base + ".payload",
-                      "Declare a JSON object no larger than 64 KiB.");
+                      base + ".payload", "Declare a JSON object no larger than 64 KiB.");
         }
         if (fault.timeout_ms == 0U || fault.timeout_ms > 60ULL * 1000U) {
             add_error(result, "OO-SDK-CERT-009",
                       "certification fault timeout is outside the allowed range",
-                      base + ".timeout_ms",
-                      "Use a timeout from 1 to 60000 milliseconds.");
+                      base + ".timeout_ms", "Use a timeout from 1 to 60000 milliseconds.");
         }
-        if (fault.max_message_bytes == 0U ||
-            fault.max_message_bytes > 16ULL * 1024ULL * 1024U) {
+        if (fault.max_message_bytes == 0U || fault.max_message_bytes > 16ULL * 1024ULL * 1024U) {
             add_error(result, "OO-SDK-CERT-010",
                       "certification fault message limit is outside the allowed range",
-                      base + ".max_message_bytes",
-                      "Use a positive limit no larger than 16 MiB.");
+                      base + ".max_message_bytes", "Use a positive limit no larger than 16 MiB.");
         }
     }
     return result;
@@ -996,8 +908,7 @@ nlohmann::ordered_json certification_fault_fixture_to_json(
     OrderedJson value;
     value["format"] = fixture.format;
     value["format_version"] = fixture.format_version;
-    value["healthy_payload"] = OrderedJson::parse(
-        fixture.healthy_payload_json, nullptr, false);
+    value["healthy_payload"] = OrderedJson::parse(fixture.healthy_payload_json, nullptr, false);
     value["cases"] = OrderedJson::array();
     for (const auto& fault : fixture.cases) {
         value["cases"].push_back(OrderedJson{
@@ -1011,16 +922,12 @@ nlohmann::ordered_json certification_fault_fixture_to_json(
     return value;
 }
 
-Result<CertificationFaultFixture> certification_fault_fixture_from_json(
-    std::string_view text) {
+Result<CertificationFaultFixture> certification_fault_fixture_from_json(std::string_view text) {
     const auto value = OrderedJson::parse(text, nullptr, false);
-    if (!value.is_object() || !value.contains("cases") ||
-        !value.at("cases").is_array()) {
+    if (!value.is_object() || !value.contains("cases") || !value.at("cases").is_array()) {
         return Result<CertificationFaultFixture>::Error(sdk_status(
-            ErrorCode::kJsonSyntax,
-            "certification fault fixture is not a valid JSON object",
-            "certification_fault_fixture",
-            "Regenerate the fixture with the OpenOcean SDK."));
+            ErrorCode::kJsonSyntax, "certification fault fixture is not a valid JSON object",
+            "certification_fault_fixture", "Regenerate the fixture with the OpenOcean SDK."));
     }
 
     CertificationFaultFixture fixture;
@@ -1035,17 +942,15 @@ Result<CertificationFaultFixture> certification_fault_fixture_from_json(
         for (const auto& item : value.at("cases")) {
             if (!item.is_object()) {
                 return Result<CertificationFaultFixture>::Error(sdk_status(
-                    ErrorCode::kSchemaViolation,
-                    "certification fault case must be a JSON object",
+                    ErrorCode::kSchemaViolation, "certification fault case must be a JSON object",
                     "certification_fault_fixture.cases",
                     "Regenerate the fixture with the OpenOcean SDK."));
             }
             CertificationFaultCase fault;
             fault.id = item.value("id", std::string{});
-            fault.kind = certification_fault_kind_from_string(
-                item.value("kind", std::string{}));
-            fault.payload_json = item.contains("payload")
-                ? item.at("payload").dump() : std::string{};
+            fault.kind = certification_fault_kind_from_string(item.value("kind", std::string{}));
+            fault.payload_json =
+                item.contains("payload") ? item.at("payload").dump() : std::string{};
             fault.timeout_ms = item.value("timeout_ms", std::uint64_t{0});
             fault.max_message_bytes = item.value("max_message_bytes", std::size_t{0});
             fixture.cases.push_back(std::move(fault));
@@ -1053,35 +958,33 @@ Result<CertificationFaultFixture> certification_fault_fixture_from_json(
     } catch (const nlohmann::json::exception& exception) {
         return Result<CertificationFaultFixture>::Error(sdk_status(
             ErrorCode::kSchemaViolation,
-            "certification fault fixture field type is invalid: " +
-                std::string(exception.what()),
-            "certification_fault_fixture",
-            "Regenerate the fixture with the OpenOcean SDK."));
+            "certification fault fixture field type is invalid: " + std::string(exception.what()),
+            "certification_fault_fixture", "Regenerate the fixture with the OpenOcean SDK."));
     }
 
     const auto validation = validate_certification_fault_fixture(fixture);
     if (!validation.ok()) {
-        return Result<CertificationFaultFixture>::Error(validation_status(
-            validation, "certification fault fixture failed validation",
-            "certification_fault_fixture"));
+        return Result<CertificationFaultFixture>::Error(
+            validation_status(validation, "certification fault fixture failed validation",
+                              "certification_fault_fixture"));
     }
     return Result<CertificationFaultFixture>::Ok(std::move(fixture));
 }
 
 std::string_view to_string(SdkLogLevel level) noexcept {
     switch (level) {
-    case SdkLogLevel::kTrace:
-        return "trace";
-    case SdkLogLevel::kDebug:
-        return "debug";
-    case SdkLogLevel::kInfo:
-        return "info";
-    case SdkLogLevel::kWarning:
-        return "warning";
-    case SdkLogLevel::kError:
-        return "error";
-    case SdkLogLevel::kUnknown:
-        return "unknown";
+        case SdkLogLevel::kTrace:
+            return "trace";
+        case SdkLogLevel::kDebug:
+            return "debug";
+        case SdkLogLevel::kInfo:
+            return "info";
+        case SdkLogLevel::kWarning:
+            return "warning";
+        case SdkLogLevel::kError:
+            return "error";
+        case SdkLogLevel::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
@@ -1096,41 +999,30 @@ SdkLogLevel sdk_log_level_from_string(std::string_view text) noexcept {
 }
 
 bool PluginStubDescriptor::operator==(const PluginStubDescriptor& rhs) const noexcept {
-    return target == rhs.target
-        && name == rhs.name
-        && plugin_id == rhs.plugin_id
-        && plugin_version == rhs.plugin_version
-        && manifest_node_id == rhs.manifest_node_id
-        && schema_id == rhs.schema_id
-        && schema_version == rhs.schema_version
-        && entrypoint == rhs.entrypoint
-        && transport == rhs.transport
-        && protocol == rhs.protocol
-        && body_json == rhs.body_json
-        && field_order == rhs.field_order
-        && requires_shared_artifacts == rhs.requires_shared_artifacts;
+    return target == rhs.target && name == rhs.name && plugin_id == rhs.plugin_id &&
+           plugin_version == rhs.plugin_version && manifest_node_id == rhs.manifest_node_id &&
+           schema_id == rhs.schema_id && schema_version == rhs.schema_version &&
+           entrypoint == rhs.entrypoint && transport == rhs.transport && protocol == rhs.protocol &&
+           body_json == rhs.body_json && field_order == rhs.field_order &&
+           requires_shared_artifacts == rhs.requires_shared_artifacts;
 }
 
 bool GeneratedFile::operator==(const GeneratedFile& rhs) const noexcept {
-    return kind == rhs.kind &&
-           rel_string(relative_path) == rel_string(rhs.relative_path) &&
+    return kind == rhs.kind && rel_string(relative_path) == rel_string(rhs.relative_path) &&
            content == rhs.content;
 }
 
 bool SdkLogOptions::operator==(const SdkLogOptions& rhs) const noexcept {
-    return enabled == rhs.enabled
-        && minimum_level == rhs.minimum_level
-        && capture_stdout == rhs.capture_stdout
-        && capture_stderr == rhs.capture_stderr
-        && include_payload_summary == rhs.include_payload_summary
-        && include_artifact_summary == rhs.include_artifact_summary
-        && max_bytes_per_run == rhs.max_bytes_per_run
-        && rel_string(relative_log_path) == rel_string(rhs.relative_log_path)
-        && attributes == rhs.attributes;
+    return enabled == rhs.enabled && minimum_level == rhs.minimum_level &&
+           capture_stdout == rhs.capture_stdout && capture_stderr == rhs.capture_stderr &&
+           include_payload_summary == rhs.include_payload_summary &&
+           include_artifact_summary == rhs.include_artifact_summary &&
+           max_bytes_per_run == rhs.max_bytes_per_run &&
+           rel_string(relative_log_path) == rel_string(rhs.relative_log_path) &&
+           attributes == rhs.attributes;
 }
 
-SdkPayloadBuilder::SdkPayloadBuilder(std::string schema_id,
-                                     std::string schema_version) {
+SdkPayloadBuilder::SdkPayloadBuilder(std::string schema_id, std::string schema_version) {
     spec_.schema_id = std::move(schema_id);
     spec_.schema_version = std::move(schema_version);
 }
@@ -1146,10 +1038,8 @@ SdkPayloadBuilder& SdkPayloadBuilder::field(EditorFieldSpec spec) {
     return *this;
 }
 
-SdkPayloadBuilder& SdkPayloadBuilder::field(std::string id,
-                                            contracts::PayloadValueType type,
-                                            bool required,
-                                            std::size_t display_order) {
+SdkPayloadBuilder& SdkPayloadBuilder::field(std::string id, contracts::PayloadValueType type,
+                                            bool required, std::size_t display_order) {
     EditorFieldSpec spec;
     spec.id = std::move(id);
     spec.display_name = spec.id;
@@ -1159,22 +1049,17 @@ SdkPayloadBuilder& SdkPayloadBuilder::field(std::string id,
     return field(std::move(spec));
 }
 
-EditorPayloadSpec SdkPayloadBuilder::build() const {
-    return spec_;
-}
+EditorPayloadSpec SdkPayloadBuilder::build() const { return spec_; }
 
-EditorPayloadSpec opaque_json_payload(std::string schema_id,
-                                      std::string schema_version,
-                                      std::string field_id,
-                                      std::string description) {
+EditorPayloadSpec opaque_json_payload(std::string schema_id, std::string schema_version,
+                                      std::string field_id, std::string description) {
     EditorFieldSpec payload;
     payload.id = field_id.empty() ? "payload" : std::move(field_id);
     payload.display_name = payload.id;
     payload.type = contracts::PayloadValueType::kJson;
     payload.required = true;
-    payload.description = description.empty()
-        ? "Opaque JSON payload owned by the plugin."
-        : std::move(description);
+    payload.description =
+        description.empty() ? "Opaque JSON payload owned by the plugin." : std::move(description);
     payload.semantic_tags = {"openocean.sdk.payload_mode:opaque_json"};
     payload.display_order = 1;
 
@@ -1184,18 +1069,17 @@ EditorPayloadSpec opaque_json_payload(std::string schema_id,
     return builder.build();
 }
 
-EditorPayloadSpec artifact_payload(std::string schema_id,
-                                   std::string schema_version,
-                                   std::string field_id,
-                                   std::string description) {
+EditorPayloadSpec artifact_payload(std::string schema_id, std::string schema_version,
+                                   std::string field_id, std::string description) {
     EditorFieldSpec artifact;
     artifact.id = field_id.empty() ? "artifact" : std::move(field_id);
     artifact.display_name = artifact.id;
     artifact.type = contracts::PayloadValueType::kArtifactRef;
     artifact.required = true;
-    artifact.description = description.empty()
-        ? "ArtifactDescriptor payload for large or externally materialized data."
-        : std::move(description);
+    artifact.description =
+        description.empty()
+            ? "ArtifactDescriptor payload for large or externally materialized data."
+            : std::move(description);
     artifact.semantic_tags = {"openocean.sdk.payload_mode:artifact"};
     artifact.display_order = 1;
 
@@ -1237,13 +1121,9 @@ SdkNodeBuilder& SdkNodeBuilder::streaming_mode(StreamingMode mode) {
     return *this;
 }
 
-EditorNodeSpec SdkNodeBuilder::build() const {
-    return spec_;
-}
+EditorNodeSpec SdkNodeBuilder::build() const { return spec_; }
 
-PluginSdkBuilder::PluginSdkBuilder(std::string plugin_id,
-                                   std::string name,
-                                   std::string version) {
+PluginSdkBuilder::PluginSdkBuilder(std::string plugin_id, std::string name, std::string version) {
     spec_.plugin_id = std::move(plugin_id);
     spec_.name = std::move(name);
     spec_.version = std::move(version);
@@ -1269,12 +1149,9 @@ PluginSdkBuilder& PluginSdkBuilder::node(EditorNodeSpec node) {
     return *this;
 }
 
-EditorPluginSpec PluginSdkBuilder::build() const {
-    return spec_;
-}
+EditorPluginSpec PluginSdkBuilder::build() const { return spec_; }
 
-InterfaceBindBuilder::InterfaceBindBuilder(std::string plugin_id,
-                                           std::string name,
+InterfaceBindBuilder::InterfaceBindBuilder(std::string plugin_id, std::string name,
                                            std::string version) {
     spec_.plugin_id = std::move(plugin_id);
     spec_.name = std::move(name);
@@ -1287,8 +1164,7 @@ InterfaceBindBuilder& InterfaceBindBuilder::abi_version(std::string value) {
     return *this;
 }
 
-InterfaceBindBuilder& InterfaceBindBuilder::runtime_requirement(
-    RuntimeRequirement requirement) {
+InterfaceBindBuilder& InterfaceBindBuilder::runtime_requirement(RuntimeRequirement requirement) {
     spec_.runtime_requirements.push_back(std::move(requirement));
     return *this;
 }
@@ -1298,26 +1174,22 @@ InterfaceBindBuilder& InterfaceBindBuilder::payload(EditorPayloadSpec payload) {
     return *this;
 }
 
-InterfaceBindBuilder& InterfaceBindBuilder::opaque_json_payload(
-    std::string schema_id,
-    std::string schema_version,
-    std::string field_id,
-    std::string description) {
-    return payload(openocean::plugin::opaque_json_payload(std::move(schema_id),
-                                                          std::move(schema_version),
-                                                          std::move(field_id),
-                                                          std::move(description)));
+InterfaceBindBuilder& InterfaceBindBuilder::opaque_json_payload(std::string schema_id,
+                                                                std::string schema_version,
+                                                                std::string field_id,
+                                                                std::string description) {
+    return payload(
+        openocean::plugin::opaque_json_payload(std::move(schema_id), std::move(schema_version),
+                                               std::move(field_id), std::move(description)));
 }
 
-InterfaceBindBuilder& InterfaceBindBuilder::artifact_payload(
-    std::string schema_id,
-    std::string schema_version,
-    std::string field_id,
-    std::string description) {
-    return payload(openocean::plugin::artifact_payload(std::move(schema_id),
-                                                       std::move(schema_version),
-                                                       std::move(field_id),
-                                                       std::move(description)));
+InterfaceBindBuilder& InterfaceBindBuilder::artifact_payload(std::string schema_id,
+                                                             std::string schema_version,
+                                                             std::string field_id,
+                                                             std::string description) {
+    return payload(
+        openocean::plugin::artifact_payload(std::move(schema_id), std::move(schema_version),
+                                            std::move(field_id), std::move(description)));
 }
 
 InterfaceBindBuilder& InterfaceBindBuilder::node(EditorNodeSpec node) {
@@ -1356,10 +1228,9 @@ InterfaceBindBuilder& InterfaceBindBuilder::certification_fault_fixture(
     return *this;
 }
 
-InterfaceBindBuilder& InterfaceBindBuilder::node_role(std::string node_id,
-                                                       PluginNodeRole role) {
+InterfaceBindBuilder& InterfaceBindBuilder::node_role(std::string node_id, PluginNodeRole role) {
     const auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
-        [&](const auto& item) { return item.node_id == node_id; });
+                                 [&](const auto& item) { return item.node_id == node_id; });
     if (it == package_nodes_.end()) {
         package_nodes_.push_back(PackageNodeContract{std::move(node_id), role, std::nullopt});
     } else {
@@ -1369,41 +1240,40 @@ InterfaceBindBuilder& InterfaceBindBuilder::node_role(std::string node_id,
     return *this;
 }
 
-InterfaceBindBuilder& InterfaceBindBuilder::node_activation_mode(
-    std::string node_id, PluginNodeActivationMode mode) {
+InterfaceBindBuilder& InterfaceBindBuilder::node_activation_mode(std::string node_id,
+                                                                 PluginNodeActivationMode mode) {
     const auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
-        [&](const auto& item) { return item.node_id == node_id; });
+                                 [&](const auto& item) { return item.node_id == node_id; });
     if (it == package_nodes_.end()) {
-        package_nodes_.push_back(PackageNodeContract{
-            std::move(node_id), PluginNodeRole::kAlgorithm, std::nullopt, mode});
+        package_nodes_.push_back(PackageNodeContract{std::move(node_id), PluginNodeRole::kAlgorithm,
+                                                     std::nullopt, mode});
     } else {
         it->activation_mode = mode;
     }
     return *this;
 }
 
-InterfaceBindBuilder& InterfaceBindBuilder::exec_outcome(
-    std::string node_id,
-    std::string outcome_id,
-    std::string display_name,
-    blueprint::ExecOutcomeClass outcome_class,
-    bool terminal_allowed) {
+InterfaceBindBuilder& InterfaceBindBuilder::exec_outcome(std::string node_id,
+                                                         std::string outcome_id,
+                                                         std::string display_name,
+                                                         blueprint::ExecOutcomeClass outcome_class,
+                                                         bool terminal_allowed) {
     auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
-        [&](const auto& item) { return item.node_id == node_id; });
+                           [&](const auto& item) { return item.node_id == node_id; });
     if (it == package_nodes_.end()) {
-        package_nodes_.push_back(PackageNodeContract{
-            std::move(node_id), PluginNodeRole::kAlgorithm, std::nullopt,
-            PluginNodeActivationMode::kExecAction, {}});
+        package_nodes_.push_back(PackageNodeContract{std::move(node_id),
+                                                     PluginNodeRole::kAlgorithm,
+                                                     std::nullopt,
+                                                     PluginNodeActivationMode::kExecAction,
+                                                     {}});
         it = std::prev(package_nodes_.end());
     }
     it->activation_mode = PluginNodeActivationMode::kExecAction;
     const auto existing = std::find_if(
         it->exec_outcomes.begin(), it->exec_outcomes.end(),
-        [&](const PluginExecOutcomeContract& outcome) {
-            return outcome.outcome_id == outcome_id;
-        });
-    PluginExecOutcomeContract outcome{std::move(outcome_id), std::move(display_name),
-                                      outcome_class, terminal_allowed};
+        [&](const PluginExecOutcomeContract& outcome) { return outcome.outcome_id == outcome_id; });
+    PluginExecOutcomeContract outcome{std::move(outcome_id), std::move(display_name), outcome_class,
+                                      terminal_allowed};
     if (existing == it->exec_outcomes.end()) {
         it->exec_outcomes.push_back(std::move(outcome));
     } else {
@@ -1412,13 +1282,13 @@ InterfaceBindBuilder& InterfaceBindBuilder::exec_outcome(
     return *this;
 }
 
-InterfaceBindBuilder& InterfaceBindBuilder::adapter_contract(
-    std::string node_id, AdapterContract contract) {
+InterfaceBindBuilder& InterfaceBindBuilder::adapter_contract(std::string node_id,
+                                                             AdapterContract contract) {
     const auto it = std::find_if(package_nodes_.begin(), package_nodes_.end(),
-        [&](const auto& item) { return item.node_id == node_id; });
+                                 [&](const auto& item) { return item.node_id == node_id; });
     if (it == package_nodes_.end()) {
-        package_nodes_.push_back(PackageNodeContract{
-            std::move(node_id), PluginNodeRole::kAdapter, std::move(contract)});
+        package_nodes_.push_back(
+            PackageNodeContract{std::move(node_id), PluginNodeRole::kAdapter, std::move(contract)});
     } else {
         it->role = PluginNodeRole::kAdapter;
         it->adapter = std::move(contract);
@@ -1426,8 +1296,8 @@ InterfaceBindBuilder& InterfaceBindBuilder::adapter_contract(
     return *this;
 }
 
-InterfaceBindBuilder& InterfaceBindBuilder::native_worker(
-    std::filesystem::path source_executable, std::string package_entrypoint) {
+InterfaceBindBuilder& InterfaceBindBuilder::native_worker(std::filesystem::path source_executable,
+                                                          std::string package_entrypoint) {
     executor_kind_ = SdkExecutorKind::kProcessWorker;
     shared_artifacts_ = true;
     package_execution_.kind = PackageExecutionKind::kNativeWorker;
@@ -1441,10 +1311,9 @@ InterfaceBindBuilder& InterfaceBindBuilder::native_worker(
     return *this;
 }
 
-InterfaceBindBuilder& InterfaceBindBuilder::generic_cli(
-    std::filesystem::path source_executable,
-    GenericCliMapping mapping,
-    std::string package_entrypoint) {
+InterfaceBindBuilder& InterfaceBindBuilder::generic_cli(std::filesystem::path source_executable,
+                                                        GenericCliMapping mapping,
+                                                        std::string package_entrypoint) {
     executor_kind_ = SdkExecutorKind::kCommandExecutable;
     shared_artifacts_ = false;
     package_execution_.kind = PackageExecutionKind::kGenericCli;
@@ -1459,21 +1328,16 @@ InterfaceBindBuilder& InterfaceBindBuilder::generic_cli(
     return *this;
 }
 
-EditorPluginSpec InterfaceBindBuilder::build_spec() const {
-    return spec_;
-}
+EditorPluginSpec InterfaceBindBuilder::build_spec() const { return spec_; }
 
 PluginSdkPackage InterfaceBindBuilder::build_package() const {
-    auto package = build_sdk_package_from_spec(spec_,
-                                               executor_kind_,
-                                               command_entrypoint_,
-                                               shared_artifacts_,
-                                               sdk_log_);
+    auto package = build_sdk_package_from_spec(spec_, executor_kind_, command_entrypoint_,
+                                               shared_artifacts_, sdk_log_);
     package.certification_fault_fixture = certification_fault_fixture_;
     package.license_text = license_text_;
     if (package.certification_fault_fixture.has_value()) {
-        package.stubs.validation.merge(validate_certification_fault_fixture(
-            *package.certification_fault_fixture));
+        package.stubs.validation.merge(
+            validate_certification_fault_fixture(*package.certification_fault_fixture));
     }
     return package;
 }
@@ -1484,8 +1348,8 @@ PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
     out.nodes = package_nodes_;
     if (out.nodes.empty()) {
         for (const auto& node_contract : spec_.nodes) {
-            out.nodes.push_back(PackageNodeContract{
-                node_contract.id, PluginNodeRole::kAlgorithm, std::nullopt});
+            out.nodes.push_back(
+                PackageNodeContract{node_contract.id, PluginNodeRole::kAlgorithm, std::nullopt});
         }
     }
     for (auto& node_contract : out.nodes) {
@@ -1493,16 +1357,15 @@ PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
             node_contract.exec_outcomes.clear();
             continue;
         }
-        const auto ensure_outcome = [&](PluginExecOutcomeContract required,
-                                        std::size_t position) {
+        const auto ensure_outcome = [&](PluginExecOutcomeContract required, std::size_t position) {
             // Explicit declarations own both their ID and semantic class. Never
             // overwrite a success named "failed" while supplying defaults.
-            const auto found = std::find_if(
-                node_contract.exec_outcomes.begin(), node_contract.exec_outcomes.end(),
-                [&](const PluginExecOutcomeContract& existing) {
-                    return existing.outcome_class == required.outcome_class ||
-                           existing.outcome_id == required.outcome_id;
-                });
+            const auto found =
+                std::find_if(node_contract.exec_outcomes.begin(), node_contract.exec_outcomes.end(),
+                             [&](const PluginExecOutcomeContract& existing) {
+                                 return existing.outcome_class == required.outcome_class ||
+                                        existing.outcome_id == required.outcome_id;
+                             });
             if (found != node_contract.exec_outcomes.end()) return;
             node_contract.exec_outcomes.insert(
                 node_contract.exec_outcomes.begin() +
@@ -1519,12 +1382,18 @@ PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
 
 std::string_view to_string(PluginNodeRole role) noexcept {
     switch (role) {
-    case PluginNodeRole::kAlgorithm: return "algorithm";
-    case PluginNodeRole::kAdapter: return "adapter";
-    case PluginNodeRole::kSource: return "source";
-    case PluginNodeRole::kSink: return "sink";
-    case PluginNodeRole::kVisualization: return "visualization";
-    case PluginNodeRole::kUnknown: return "unknown";
+        case PluginNodeRole::kAlgorithm:
+            return "algorithm";
+        case PluginNodeRole::kAdapter:
+            return "adapter";
+        case PluginNodeRole::kSource:
+            return "source";
+        case PluginNodeRole::kSink:
+            return "sink";
+        case PluginNodeRole::kVisualization:
+            return "visualization";
+        case PluginNodeRole::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
@@ -1540,15 +1409,17 @@ PluginNodeRole plugin_node_role_from_string(std::string_view text) noexcept {
 
 std::string_view to_string(PluginNodeActivationMode mode) noexcept {
     switch (mode) {
-    case PluginNodeActivationMode::kExecAction: return "exec_action";
-    case PluginNodeActivationMode::kPureData: return "pure_data";
-    case PluginNodeActivationMode::kUnknown: return "unknown";
+        case PluginNodeActivationMode::kExecAction:
+            return "exec_action";
+        case PluginNodeActivationMode::kPureData:
+            return "pure_data";
+        case PluginNodeActivationMode::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
 
-PluginNodeActivationMode plugin_node_activation_mode_from_string(
-    std::string_view text) noexcept {
+PluginNodeActivationMode plugin_node_activation_mode_from_string(std::string_view text) noexcept {
     if (text == "exec_action") return PluginNodeActivationMode::kExecAction;
     if (text == "pure_data") return PluginNodeActivationMode::kPureData;
     return PluginNodeActivationMode::kUnknown;
@@ -1556,10 +1427,14 @@ PluginNodeActivationMode plugin_node_activation_mode_from_string(
 
 std::string_view to_string(PackageExecutionKind kind) noexcept {
     switch (kind) {
-    case PackageExecutionKind::kNativeWorker: return "native_worker";
-    case PackageExecutionKind::kGenericCli: return "generic_cli";
-    case PackageExecutionKind::kBlueprintProgram: return "blueprint_program";
-    case PackageExecutionKind::kUnknown: return "unknown";
+        case PackageExecutionKind::kNativeWorker:
+            return "native_worker";
+        case PackageExecutionKind::kGenericCli:
+            return "generic_cli";
+        case PackageExecutionKind::kBlueprintProgram:
+            return "blueprint_program";
+        case PackageExecutionKind::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
@@ -1573,15 +1448,17 @@ PackageExecutionKind package_execution_kind_from_string(std::string_view text) n
 
 std::string_view to_string(CompositePortDirection direction) noexcept {
     switch (direction) {
-    case CompositePortDirection::kInput: return "input";
-    case CompositePortDirection::kOutput: return "output";
-    case CompositePortDirection::kUnknown: return "unknown";
+        case CompositePortDirection::kInput:
+            return "input";
+        case CompositePortDirection::kOutput:
+            return "output";
+        case CompositePortDirection::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
 
-CompositePortDirection composite_port_direction_from_string(
-    std::string_view text) noexcept {
+CompositePortDirection composite_port_direction_from_string(std::string_view text) noexcept {
     if (text == "input") return CompositePortDirection::kInput;
     if (text == "output") return CompositePortDirection::kOutput;
     return CompositePortDirection::kUnknown;
@@ -1589,10 +1466,14 @@ CompositePortDirection composite_port_direction_from_string(
 
 std::string_view to_string(CompositePortKind kind) noexcept {
     switch (kind) {
-    case CompositePortKind::kData: return "data";
-    case CompositePortKind::kExec: return "exec";
-    case CompositePortKind::kEvent: return "event";
-    case CompositePortKind::kUnknown: return "unknown";
+        case CompositePortKind::kData:
+            return "data";
+        case CompositePortKind::kExec:
+            return "exec";
+        case CompositePortKind::kEvent:
+            return "event";
+        case CompositePortKind::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
@@ -1609,24 +1490,23 @@ namespace {
 [[nodiscard]] bool valid_digest(std::string_view value) noexcept {
     if (value.starts_with("xxh256:")) value.remove_prefix(7U);
     return value.size() == 64U && std::all_of(value.begin(), value.end(), [](char ch) {
-        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-    });
+               return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+           });
 }
 
 [[nodiscard]] std::optional<std::string> runtime_path_key(std::string_view value) {
     const auto path = io::path_from_utf8(value);
     if (unsafe_relative_path(path) || !value.starts_with("runtime/") ||
-        value.find('\\') != std::string_view::npos ||
-        value.find(':') != std::string_view::npos ||
-        value != rel_string(path.lexically_normal())) return std::nullopt;
+        value.find('\\') != std::string_view::npos || value.find(':') != std::string_view::npos ||
+        value != rel_string(path.lexically_normal()))
+        return std::nullopt;
     std::string key(value);
     std::transform(key.begin(), key.end(), key.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return key;
 }
 
-[[nodiscard]] OrderedJson composite_binding_json(
-    const CompositePublicPortBinding& binding) {
+[[nodiscard]] OrderedJson composite_binding_json(const CompositePublicPortBinding& binding) {
     return OrderedJson{{"public_pin_id", binding.public_pin_id},
                        {"direction", owned(to_string(binding.direction))},
                        {"kind", owned(to_string(binding.kind))},
@@ -1638,12 +1518,10 @@ namespace {
                        {"field_path", binding.field_path}};
 }
 
-[[nodiscard]] CompositePublicPortBinding composite_binding_from_json(
-    const OrderedJson& json) {
+[[nodiscard]] CompositePublicPortBinding composite_binding_from_json(const OrderedJson& json) {
     CompositePublicPortBinding binding;
     binding.public_pin_id = json.value("public_pin_id", "");
-    binding.direction = composite_port_direction_from_string(
-        json.value("direction", ""));
+    binding.direction = composite_port_direction_from_string(json.value("direction", ""));
     binding.kind = composite_port_kind_from_string(json.value("kind", ""));
     binding.schema_id = json.value("schema_id", "");
     binding.type_id = json.value("type_id", "");
@@ -1662,10 +1540,8 @@ namespace {
 }
 
 [[nodiscard]] PluginDependencySpec dependency_from_json(const OrderedJson& json) {
-    return PluginDependencySpec{json.value("plugin_id", ""),
-                                json.value("version", ""),
-                                json.value("package_digest", ""),
-                                json.value("interface_hash", "")};
+    return PluginDependencySpec{json.value("plugin_id", ""), json.value("version", ""),
+                                json.value("package_digest", ""), json.value("interface_hash", "")};
 }
 
 [[nodiscard]] OrderedJson composite_asset_json(const CompositeAssetSpec& asset) {
@@ -1677,10 +1553,8 @@ namespace {
 }
 
 [[nodiscard]] CompositeAssetSpec composite_asset_from_json(const OrderedJson& json) {
-    return CompositeAssetSpec{json.value("asset_path", ""),
-                              json.value("asset_id", ""),
-                              json.value("asset_type", ""),
-                              json.value("content_digest", ""),
+    return CompositeAssetSpec{json.value("asset_path", ""), json.value("asset_id", ""),
+                              json.value("asset_type", ""), json.value("content_digest", ""),
                               json.value("execution_digest", "")};
 }
 
@@ -1705,8 +1579,7 @@ namespace {
     return json;
 }
 
-[[nodiscard]] CompositeProgramSpec composite_program_from_json(
-    const OrderedJson& json) {
+[[nodiscard]] CompositeProgramSpec composite_program_from_json(const OrderedJson& json) {
     CompositeProgramSpec composite;
     composite.root_asset_path = json.value("root_asset_path", "");
     composite.root_asset_id = json.value("root_asset_id", "");
@@ -1766,8 +1639,8 @@ namespace {
     field.group = json.value("group", "");
     field.parent_path = json.value("parent_path", "");
     field.visibility = json.value("visibility", "normal");
-    field.importance = editor_field_importance_from_string(
-        json.value("importance", field.visibility));
+    field.importance =
+        editor_field_importance_from_string(json.value("importance", field.visibility));
     field.widget = json.value("widget", "");
     field.connectable = json.value("connectable", true);
     return field;
@@ -1789,10 +1662,8 @@ namespace {
     group.parent_path = json.value("parent_path", "");
     group.display_name = json.value("display_name", group.path);
     group.display_order = json.value("display_order", std::size_t{0});
-    group.importance = editor_field_importance_from_string(
-        json.value("importance", "normal"));
-    group.expansion = editor_group_expansion_from_string(
-        json.value("expansion", "auto"));
+    group.importance = editor_field_importance_from_string(json.value("importance", "normal"));
+    group.expansion = editor_group_expansion_from_string(json.value("expansion", "auto"));
     group.description = json.value("description", "");
     return group;
 }
@@ -1817,8 +1688,10 @@ namespace {
                          {"description", payload.description},
                          {"fields", OrderedJson::array()},
                          {"groups", OrderedJson::array()}};
-        for (const auto& field : payload.fields) item["fields"].push_back(package_field_json(field));
-        for (const auto& group : payload.groups) item["groups"].push_back(package_group_json(group));
+        for (const auto& field : payload.fields)
+            item["fields"].push_back(package_field_json(field));
+        for (const auto& group : payload.groups)
+            item["groups"].push_back(package_group_json(group));
         json["payloads"].push_back(std::move(item));
     }
     for (const auto& node : spec.nodes) {
@@ -1878,12 +1751,12 @@ namespace {
 
 }  // namespace
 
-Result<PackageRuntimeFile> lock_package_runtime_file(
-    const std::filesystem::path& source, std::string relative_path) {
+Result<PackageRuntimeFile> lock_package_runtime_file(const std::filesystem::path& source,
+                                                     std::string relative_path) {
     std::error_code ec;
     const auto size = std::filesystem::file_size(source, ec);
-    if (!runtime_path_key(relative_path) || contains_nul(io::path_to_utf8(source)) ||
-        ec || size > 2ULL * 1024ULL * 1024ULL * 1024ULL) {
+    if (!runtime_path_key(relative_path) || contains_nul(io::path_to_utf8(source)) || ec ||
+        size > 2ULL * 1024ULL * 1024ULL * 1024ULL) {
         return Result<PackageRuntimeFile>::Error(sdk_status(
             ErrorCode::kInvalidArgument, "Runtime file is missing or exceeds the 2 GiB limit",
             "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
@@ -1891,31 +1764,39 @@ Result<PackageRuntimeFile> lock_package_runtime_file(
     std::ifstream input(source, std::ios::binary);
     std::string content(static_cast<std::size_t>(size), '\0');
     if (!input.read(content.data(), static_cast<std::streamsize>(size)) ||
-        input.peek() != std::char_traits<char>::eof()) return Result<PackageRuntimeFile>::Error(sdk_status(
-        ErrorCode::kIoError, "Cannot read stable runtime file", "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
+        input.peek() != std::char_traits<char>::eof())
+        return Result<PackageRuntimeFile>::Error(sdk_status(
+            ErrorCode::kIoError, "Cannot read stable runtime file", "execution.runtime_files",
+            "Regenerate the explicit runtime dependency lock."));
     const auto digest = digest_text(content);
-    return Result<PackageRuntimeFile>::Ok(PackageRuntimeFile{source, std::move(relative_path), digest});
+    return Result<PackageRuntimeFile>::Ok(
+        PackageRuntimeFile{source, std::move(relative_path), digest});
 }
 
-Result<std::vector<GeneratedFile>> read_package_runtime_files(const PackageExecutionSpec& execution) {
+Result<std::vector<GeneratedFile>> read_package_runtime_files(
+    const PackageExecutionSpec& execution) {
     std::vector<GeneratedFile> files;
     std::uint64_t total = 0;
     std::set<std::string> paths;
-    if (execution.runtime_files.size() > 256U) return Result<std::vector<GeneratedFile>>::Error(sdk_status(
-        ErrorCode::kInvalidArgument, "Runtime closure exceeds 256 files", "execution.runtime_files", "Reduce the explicit closure."));
+    if (execution.runtime_files.size() > 256U)
+        return Result<std::vector<GeneratedFile>>::Error(
+            sdk_status(ErrorCode::kInvalidArgument, "Runtime closure exceeds 256 files",
+                       "execution.runtime_files", "Reduce the explicit closure."));
     for (const auto& file : execution.runtime_files) {
         const auto key = runtime_path_key(file.relative_path);
-        if (!key || !paths.insert(*key).second ||
-            !file.digest.starts_with("xxh256:") || !valid_digest(file.digest)) {
-            return Result<std::vector<GeneratedFile>>::Error(sdk_status(ErrorCode::kInvalidArgument,
-                "Invalid explicit runtime file path or digest", "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
+        if (!key || !paths.insert(*key).second || !file.digest.starts_with("xxh256:") ||
+            !valid_digest(file.digest)) {
+            return Result<std::vector<GeneratedFile>>::Error(sdk_status(
+                ErrorCode::kInvalidArgument, "Invalid explicit runtime file path or digest",
+                "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
         }
         std::error_code ec;
         const auto size = std::filesystem::file_size(file.source_path, ec);
         constexpr auto limit = 2ULL * 1024ULL * 1024ULL * 1024ULL;
-        if (contains_nul(io::path_to_utf8(file.source_path)) || ec || size > limit - total) return Result<std::vector<GeneratedFile>>::Error(sdk_status(
-            ErrorCode::kInvalidArgument, "Runtime closure is missing a file or exceeds 2 GiB",
-            "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
+        if (contains_nul(io::path_to_utf8(file.source_path)) || ec || size > limit - total)
+            return Result<std::vector<GeneratedFile>>::Error(sdk_status(
+                ErrorCode::kInvalidArgument, "Runtime closure is missing a file or exceeds 2 GiB",
+                "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
         total += size;
         std::ifstream input(file.source_path, std::ios::binary);
         std::string content(static_cast<std::size_t>(size), '\0');
@@ -1926,34 +1807,41 @@ Result<std::vector<GeneratedFile>> read_package_runtime_files(const PackageExecu
                 "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
         }
         files.push_back(GeneratedFile{GeneratedFileKind::kRuntimeBinary,
-            io::path_from_utf8(file.relative_path), std::move(content)});
+                                      io::path_from_utf8(file.relative_path), std::move(content)});
     }
     return Result<std::vector<GeneratedFile>>::Ok(std::move(files));
 }
 
-contracts::ContractValidationResult validate_plugin_package_spec(
-    const PluginPackageSpec& spec) {
+contracts::ContractValidationResult validate_plugin_package_spec(const PluginPackageSpec& spec) {
     contracts::ContractValidationResult result;
-    if (spec.format != kPluginPackageSpecFormat &&
-        spec.format != kPluginPackageSpecV2Format) {
+    if (spec.format != kPluginPackageSpecFormat && spec.format != kPluginPackageSpecV2Format) {
         add_error(result, "package_spec.format", "unsupported package spec format", "format");
     }
     result.merge(validate_editor_plugin_spec(spec.plugin.spec));
     std::set<std::string> runtime_paths;
     bool has_entrypoint = spec.execution.runtime_files.empty();
     if (spec.execution.runtime_files.size() > 256U ||
-        (spec.execution.kind == PackageExecutionKind::kBlueprintProgram && !spec.execution.runtime_files.empty())) {
-        add_error(result, "package_spec.runtime_files", "Runtime closure must contain at most 256 files and belongs to process execution", "execution.runtime_files");
+        (spec.execution.kind == PackageExecutionKind::kBlueprintProgram &&
+         !spec.execution.runtime_files.empty())) {
+        add_error(result, "package_spec.runtime_files",
+                  "Runtime closure must contain at most 256 files and belongs to process execution",
+                  "execution.runtime_files");
     }
     for (const auto& file : spec.execution.runtime_files) {
         const auto key = runtime_path_key(file.relative_path);
-        if (!key || !runtime_paths.insert(*key).second ||
-            !file.digest.starts_with("xxh256:") || !valid_digest(file.digest)) {
-            add_error(result, "package_spec.runtime_file", "Runtime file requires a unique safe runtime path and canonical content digest", "execution.runtime_files");
+        if (!key || !runtime_paths.insert(*key).second || !file.digest.starts_with("xxh256:") ||
+            !valid_digest(file.digest)) {
+            add_error(
+                result, "package_spec.runtime_file",
+                "Runtime file requires a unique safe runtime path and canonical content digest",
+                "execution.runtime_files");
         }
         has_entrypoint = has_entrypoint || file.relative_path == spec.execution.entrypoint;
     }
-    if (!has_entrypoint) add_error(result, "package_spec.runtime_entrypoint", "An explicit runtime closure must include the executable entrypoint", "execution.runtime_files");
+    if (!has_entrypoint)
+        add_error(result, "package_spec.runtime_entrypoint",
+                  "An explicit runtime closure must include the executable entrypoint",
+                  "execution.runtime_files");
 
     if (spec.execution.kind == PackageExecutionKind::kUnknown) {
         add_error(result, "package_spec.execution_kind", "execution kind is required",
@@ -1963,8 +1851,7 @@ contracts::ContractValidationResult validate_plugin_package_spec(
         const std::filesystem::path entrypoint(spec.execution.entrypoint);
         if (unsafe_relative_path(entrypoint)) {
             add_error(result, "package_spec.entrypoint",
-                      "entrypoint must be a safe package-relative path",
-                      "execution.entrypoint");
+                      "entrypoint must be a safe package-relative path", "execution.entrypoint");
         }
         if (spec.execution.composite.has_value()) {
             add_error(result, "package_spec.composite_execution",
@@ -1988,8 +1875,7 @@ contracts::ContractValidationResult validate_plugin_package_spec(
         } else {
             const auto& composite = *spec.execution.composite;
             const std::filesystem::path asset_path(composite.root_asset_path);
-            if (unsafe_relative_path(asset_path) ||
-                asset_path.extension() != ".json" ||
+            if (unsafe_relative_path(asset_path) || asset_path.extension() != ".json" ||
                 !composite.root_asset_path.ends_with(".oobp.json")) {
                 add_error(result, "package_spec.composite_asset_path",
                           "composite root asset must be a safe .oobp.json package path",
@@ -2017,8 +1903,7 @@ contracts::ContractValidationResult validate_plugin_package_spec(
             bool root_declared = composite.assets.empty();
             for (std::size_t index = 0; index < composite.assets.size(); ++index) {
                 const auto& asset = composite.assets[index];
-                const auto path = "execution.composite.assets[" +
-                                  std::to_string(index) + "]";
+                const auto path = "execution.composite.assets[" + std::to_string(index) + "]";
                 const std::filesystem::path package_path(asset.asset_path);
                 if (unsafe_relative_path(package_path) ||
                     !asset.asset_path.ends_with(".oobp.json")) {
@@ -2033,8 +1918,7 @@ contracts::ContractValidationResult validate_plugin_package_spec(
                     add_error(result, "package_spec.composite_asset",
                               "composite asset identity or type is invalid", path);
                 }
-                if (!valid_digest(asset.content_digest) ||
-                    !valid_digest(asset.execution_digest)) {
+                if (!valid_digest(asset.content_digest) || !valid_digest(asset.execution_digest)) {
                     add_error(result, "package_spec.composite_asset_digest",
                               "composite asset digests must be canonical hashes", path);
                 }
@@ -2045,8 +1929,8 @@ contracts::ContractValidationResult validate_plugin_package_spec(
                 }
                 if (asset.asset_id == composite.root_asset_id) {
                     root_declared = asset.asset_path == composite.root_asset_path &&
-                        asset.content_digest == composite.content_digest &&
-                        asset.execution_digest == composite.execution_digest;
+                                    asset.content_digest == composite.content_digest &&
+                                    asset.execution_digest == composite.execution_digest;
                 }
             }
             if (!root_declared) {
@@ -2058,8 +1942,8 @@ contracts::ContractValidationResult validate_plugin_package_spec(
             std::set<std::pair<CompositePortDirection, std::string>> public_pins;
             for (std::size_t index = 0; index < composite.public_bindings.size(); ++index) {
                 const auto& binding = composite.public_bindings[index];
-                const auto path = "execution.composite.public_bindings[" +
-                                  std::to_string(index) + "]";
+                const auto path =
+                    "execution.composite.public_bindings[" + std::to_string(index) + "]";
                 if (binding.public_pin_id.empty() || contains_nul(binding.public_pin_id) ||
                     binding.direction == CompositePortDirection::kUnknown ||
                     binding.kind == CompositePortKind::kUnknown ||
@@ -2083,8 +1967,7 @@ contracts::ContractValidationResult validate_plugin_package_spec(
             std::set<std::pair<std::string, std::string>> dependencies;
             for (std::size_t index = 0; index < composite.dependencies.size(); ++index) {
                 const auto& dependency = composite.dependencies[index];
-                const auto path = "execution.composite.dependencies[" +
-                                  std::to_string(index) + "]";
+                const auto path = "execution.composite.dependencies[" + std::to_string(index) + "]";
                 if (dependency.plugin_id.empty() || dependency.version.empty() ||
                     contains_nul(dependency.plugin_id) || contains_nul(dependency.version)) {
                     add_error(result, "package_spec.dependency_identity",
@@ -2105,16 +1988,13 @@ contracts::ContractValidationResult validate_plugin_package_spec(
     }
     if (!spec.execution.cli.wrapper_script.empty()) {
         add_error(result, "package_spec.cli_script_forbidden",
-                  "arbitrary CLI wrapper scripts are forbidden",
-                  "execution.cli.wrapper_script",
+                  "arbitrary CLI wrapper scripts are forbidden", "execution.cli.wrapper_script",
                   "Use declarative argv/stdin/file mappings.");
     }
     if (spec.execution.kind == PackageExecutionKind::kGenericCli) {
-        if (!spec.execution.cli.stdout_json &&
-            spec.execution.cli.output_file_field.empty()) {
+        if (!spec.execution.cli.stdout_json && spec.execution.cli.output_file_field.empty()) {
             add_error(result, "package_spec.cli_output",
-                      "generic CLI must declare stdout JSON or an output file",
-                      "execution.cli");
+                      "generic CLI must declare stdout JSON or an output file", "execution.cli");
         }
         for (std::size_t i = 0; i < spec.execution.cli.argv_template.size(); ++i) {
             const auto& argument = spec.execution.cli.argv_template[i];
@@ -2155,23 +2035,21 @@ contracts::ContractValidationResult validate_plugin_package_spec(
             std::set<std::string> outcome_ids;
             bool has_success = false;
             bool has_failure = false;
-            for (std::size_t outcome_index = 0;
-                 outcome_index < node.exec_outcomes.size(); ++outcome_index) {
+            for (std::size_t outcome_index = 0; outcome_index < node.exec_outcomes.size();
+                 ++outcome_index) {
                 const auto& outcome = node.exec_outcomes[outcome_index];
-                const auto outcome_path = path + ".exec_outcomes[" +
-                                          std::to_string(outcome_index) + "]";
-                if (outcome.outcome_id.empty() ||
-                    !outcome_ids.insert(outcome.outcome_id).second ||
+                const auto outcome_path =
+                    path + ".exec_outcomes[" + std::to_string(outcome_index) + "]";
+                if (outcome.outcome_id.empty() || !outcome_ids.insert(outcome.outcome_id).second ||
                     outcome.outcome_class == blueprint::ExecOutcomeClass::kNone) {
                     add_error(result, "package_spec.exec_outcome",
-                              "exec outcome requires a unique id and semantic class",
-                              outcome_path);
+                              "exec outcome requires a unique id and semantic class", outcome_path);
                 }
-                has_success = has_success ||
-                    outcome.outcome_class == blueprint::ExecOutcomeClass::kSuccess;
+                has_success =
+                    has_success || outcome.outcome_class == blueprint::ExecOutcomeClass::kSuccess;
                 has_failure = has_failure ||
-                    (outcome.outcome_class == blueprint::ExecOutcomeClass::kFailure &&
-                     !outcome.terminal_allowed);
+                              (outcome.outcome_class == blueprint::ExecOutcomeClass::kFailure &&
+                               !outcome.terminal_allowed);
                 if (outcome.outcome_class == blueprint::ExecOutcomeClass::kFailure &&
                     outcome.terminal_allowed) {
                     add_error(result, "package_spec.failure_outcome_terminal",
@@ -2180,36 +2058,34 @@ contracts::ContractValidationResult validate_plugin_package_spec(
                 }
             }
             if (!has_success || !has_failure) {
-                add_error(result, "package_spec.base_exec_outcomes",
-                          "exec_action requires success and nonterminal failure outcomes",
-                          path + ".exec_outcomes",
-                          "Declare explicit success and failure classes independently of outcome IDs.");
+                add_error(
+                    result, "package_spec.base_exec_outcomes",
+                    "exec_action requires success and nonterminal failure outcomes",
+                    path + ".exec_outcomes",
+                    "Declare explicit success and failure classes independently of outcome IDs.");
             }
         } else if (!node.exec_outcomes.empty()) {
             add_error(result, "package_spec.pure_data_exec_outcomes",
-                      "pure_data nodes cannot declare exec outcomes",
-                      path + ".exec_outcomes");
+                      "pure_data nodes cannot declare exec outcomes", path + ".exec_outcomes");
         }
         if (node.role == PluginNodeRole::kAdapter && !node.adapter.has_value()) {
             add_error(result, "package_spec.adapter_contract", "adapter role requires a contract",
                       path + ".adapter");
         }
         if (node.adapter.has_value() &&
-            (node.adapter->source_schema_id.empty() ||
-             node.adapter->target_schema_id.empty())) {
+            (node.adapter->source_schema_id.empty() || node.adapter->target_schema_id.empty())) {
             add_error(result, "package_spec.adapter_schema",
-                      "adapter source and target schema ids are required",
-                      path + ".adapter",
+                      "adapter source and target schema ids are required", path + ".adapter",
                       "Declare both sides of the adapter contract explicitly.");
         }
         if (node.role != PluginNodeRole::kAdapter && node.adapter.has_value()) {
-            add_error(result, "package_spec.adapter_role", "only adapter nodes may declare adapter contracts",
-                      path + ".adapter");
+            add_error(result, "package_spec.adapter_role",
+                      "only adapter nodes may declare adapter contracts", path + ".adapter");
         }
     }
     if (spec.plugin.certification_fault_fixture.has_value()) {
-        result.merge(validate_certification_fault_fixture(
-            *spec.plugin.certification_fault_fixture));
+        result.merge(
+            validate_certification_fault_fixture(*spec.plugin.certification_fault_fixture));
     }
     if (declared_nodes.size() != manifest_nodes.size()) {
         add_error(result, "package_spec.node_roles_incomplete",
@@ -2219,26 +2095,30 @@ contracts::ContractValidationResult validate_plugin_package_spec(
 }
 
 nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec) {
-    OrderedJson json{{"format", spec.format},
-                     {"plugin", editor_spec_json(spec.plugin.spec)},
-                     {"license", spec.plugin.license_text},
-                     {"nodes", OrderedJson::array()},
-                     {"execution", OrderedJson{{"kind", owned(to_string(spec.execution.kind))},
-                                                {"entrypoint", spec.execution.entrypoint},
-                                                {"source_executable", io::path_to_utf8(spec.execution.source_executable)},
-                                                {"timeout_ms", spec.execution.timeout_ms},
-                                                {"max_stdout_bytes", spec.execution.max_stdout_bytes},
-                                                {"max_stderr_bytes", spec.execution.max_stderr_bytes},
-                                                {"cli", OrderedJson{{"argv_template", spec.execution.cli.argv_template},
-                                                                    {"stdin_json", spec.execution.cli.stdin_json},
-                                                                    {"stdout_json", spec.execution.cli.stdout_json},
-                                                                    {"input_artifact_field", spec.execution.cli.input_artifact_field},
-                                                                    {"output_file_field", spec.execution.cli.output_file_field}}}}}};
+    OrderedJson json{
+        {"format", spec.format},
+        {"plugin", editor_spec_json(spec.plugin.spec)},
+        {"license", spec.plugin.license_text},
+        {"nodes", OrderedJson::array()},
+        {"execution",
+         OrderedJson{
+             {"kind", owned(to_string(spec.execution.kind))},
+             {"entrypoint", spec.execution.entrypoint},
+             {"source_executable", io::path_to_utf8(spec.execution.source_executable)},
+             {"timeout_ms", spec.execution.timeout_ms},
+             {"max_stdout_bytes", spec.execution.max_stdout_bytes},
+             {"max_stderr_bytes", spec.execution.max_stderr_bytes},
+             {"cli", OrderedJson{{"argv_template", spec.execution.cli.argv_template},
+                                 {"stdin_json", spec.execution.cli.stdin_json},
+                                 {"stdout_json", spec.execution.cli.stdout_json},
+                                 {"input_artifact_field", spec.execution.cli.input_artifact_field},
+                                 {"output_file_field", spec.execution.cli.output_file_field}}}}}};
     json["execution"]["runtime_files"] = OrderedJson::array();
     for (const auto& file : spec.execution.runtime_files) {
-        json["execution"]["runtime_files"].push_back(OrderedJson{
-            {"source_path", io::path_to_utf8(file.source_path)},
-            {"relative_path", file.relative_path}, {"digest", file.digest}});
+        json["execution"]["runtime_files"].push_back(
+            OrderedJson{{"source_path", io::path_to_utf8(file.source_path)},
+                        {"relative_path", file.relative_path},
+                        {"digest", file.digest}});
     }
     for (const auto& node : spec.nodes) {
         OrderedJson item{{"node_id", node.node_id},
@@ -2257,21 +2137,20 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
         if (maybe_adapter.has_value()) {
             const auto& adapter = *maybe_adapter;
             item["adapter"] = OrderedJson{{"source_schema_id", adapter.source_schema_id},
-                                           {"target_schema_id", adapter.target_schema_id},
-                                           {"lossless", adapter.lossless},
-                                           {"deterministic", adapter.deterministic},
-                                           {"stateful", adapter.stateful},
-                                           {"streaming", adapter.streaming}};
+                                          {"target_schema_id", adapter.target_schema_id},
+                                          {"lossless", adapter.lossless},
+                                          {"deterministic", adapter.deterministic},
+                                          {"stateful", adapter.stateful},
+                                          {"streaming", adapter.streaming}};
         }
         json["nodes"].push_back(std::move(item));
     }
     if (spec.execution.composite.has_value()) {
-        json["execution"]["composite"] = composite_program_json(
-            *spec.execution.composite);
+        json["execution"]["composite"] = composite_program_json(*spec.execution.composite);
     }
     if (spec.plugin.certification_fault_fixture.has_value()) {
-        json["certification_fault_fixture"] = certification_fault_fixture_to_json(
-            *spec.plugin.certification_fault_fixture);
+        json["certification_fault_fixture"] =
+            certification_fault_fixture_to_json(*spec.plugin.certification_fault_fixture);
     }
     return json;
 }
@@ -2286,16 +2165,18 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
         const auto& execution = json.at("execution");
         spec.execution.kind = package_execution_kind_from_string(execution.value("kind", ""));
         spec.execution.entrypoint = execution.value("entrypoint", "");
-        spec.execution.source_executable = io::path_from_utf8(
-            execution.value("source_executable", std::string{}));
+        spec.execution.source_executable =
+            io::path_from_utf8(execution.value("source_executable", std::string{}));
         for (const auto& file : execution.value("runtime_files", OrderedJson::array())) {
             spec.execution.runtime_files.push_back(PackageRuntimeFile{
                 io::path_from_utf8(file.value("source_path", "")),
                 file.at("relative_path").get<std::string>(), file.at("digest").get<std::string>()});
         }
         spec.execution.timeout_ms = execution.value("timeout_ms", std::uint64_t{30000});
-        spec.execution.max_stdout_bytes = execution.value("max_stdout_bytes", std::size_t{1024ULL * 1024U});
-        spec.execution.max_stderr_bytes = execution.value("max_stderr_bytes", std::size_t{256ULL * 1024U});
+        spec.execution.max_stdout_bytes =
+            execution.value("max_stdout_bytes", std::size_t{1024ULL * 1024U});
+        spec.execution.max_stderr_bytes =
+            execution.value("max_stderr_bytes", std::size_t{256ULL * 1024U});
         const auto cli = execution.value("cli", OrderedJson::object());
         spec.execution.cli.argv_template = cli.value("argv_template", std::vector<std::string>{});
         spec.execution.cli.stdin_json = cli.value("stdin_json", false);
@@ -2304,17 +2185,16 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
         spec.execution.cli.output_file_field = cli.value("output_file_field", "");
         spec.execution.cli.wrapper_script = cli.value("wrapper_script", "");
         if (execution.contains("composite") && execution["composite"].is_object()) {
-            spec.execution.composite = composite_program_from_json(
-                execution["composite"]);
+            spec.execution.composite = composite_program_from_json(execution["composite"]);
         }
         const auto sdk_kind = spec.execution.kind == PackageExecutionKind::kNativeWorker
-            ? SdkExecutorKind::kProcessWorker
-            : spec.execution.kind == PackageExecutionKind::kGenericCli
-                ? SdkExecutorKind::kCommandExecutable
-                : SdkExecutorKind::kInProcessCpp;
-        spec.plugin = build_sdk_package_from_spec(spec.plugin.spec, sdk_kind,
-                                                  spec.execution.entrypoint,
-                                                  spec.execution.kind == PackageExecutionKind::kNativeWorker);
+                                  ? SdkExecutorKind::kProcessWorker
+                              : spec.execution.kind == PackageExecutionKind::kGenericCli
+                                  ? SdkExecutorKind::kCommandExecutable
+                                  : SdkExecutorKind::kInProcessCpp;
+        spec.plugin =
+            build_sdk_package_from_spec(spec.plugin.spec, sdk_kind, spec.execution.entrypoint,
+                                        spec.execution.kind == PackageExecutionKind::kNativeWorker);
         spec.plugin.license_text = json.value("license", "");
         if (json.contains("certification_fault_fixture")) {
             auto fixture = certification_fault_fixture_from_json(
@@ -2344,12 +2224,10 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
             }
             if (item.contains("adapter")) {
                 const auto& adapter = item["adapter"];
-                node.adapter = AdapterContract{adapter.value("source_schema_id", ""),
-                                               adapter.value("target_schema_id", ""),
-                                               adapter.value("lossless", false),
-                                               adapter.value("deterministic", true),
-                                               adapter.value("stateful", false),
-                                               adapter.value("streaming", false)};
+                node.adapter = AdapterContract{
+                    adapter.value("source_schema_id", ""), adapter.value("target_schema_id", ""),
+                    adapter.value("lossless", false),      adapter.value("deterministic", true),
+                    adapter.value("stateful", false),      adapter.value("streaming", false)};
             }
             spec.nodes.push_back(std::move(node));
         }
@@ -2366,15 +2244,13 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
     }
 }
 
-contracts::ContractValidationResult validate_stub_package(
-    const PluginStubPackage& package) {
+contracts::ContractValidationResult validate_stub_package(const PluginStubPackage& package) {
     contracts::ContractValidationResult result = package.validation;
     if (package.descriptors.empty()) {
-        add_error(result,
-                  "OO-SDK-STUB-001",
-                  "stub package must contain at least one descriptor",
-                  "descriptors",
-                  "Generate SDK, Python, or command descriptors before publishing a plugin package.");
+        add_error(
+            result, "OO-SDK-STUB-001", "stub package must contain at least one descriptor",
+            "descriptors",
+            "Generate SDK, Python, or command descriptors before publishing a plugin package.");
         return result;
     }
 
@@ -2384,73 +2260,52 @@ contracts::ContractValidationResult validate_stub_package(
         const auto base = "descriptors[" + std::to_string(index) + "]";
 
         if (descriptor.target == PluginStubTarget::kUnknown) {
-            add_error(result,
-                      "OO-SDK-STUB-002",
-                      "stub target is unknown",
-                      base + ".target",
+            add_error(result, "OO-SDK-STUB-002", "stub target is unknown", base + ".target",
                       "Use cpp_sdk, python_pydantic, command_executable, or process_worker.");
         }
         if (descriptor.name.empty()) {
-            add_error(result,
-                      "OO-SDK-STUB-003",
-                      "stub descriptor name is required",
-                      base + ".name",
+            add_error(result, "OO-SDK-STUB-003", "stub descriptor name is required", base + ".name",
                       "Give every generated stub a stable name.");
         } else if (!names.insert(descriptor.name).second) {
-            add_error(result,
-                      "OO-SDK-STUB-004",
-                      "duplicate stub descriptor name: " + descriptor.name,
-                      base + ".name",
+            add_error(result, "OO-SDK-STUB-004",
+                      "duplicate stub descriptor name: " + descriptor.name, base + ".name",
                       "Use unique descriptor names inside one package.");
         }
         if (descriptor.plugin_id.empty()) {
-            add_error(result,
-                      "OO-SDK-STUB-005",
-                      "stub descriptor plugin_id is required",
-                      base + ".plugin_id",
-                      "Copy plugin_id from the exported plugin spec.");
+            add_error(result, "OO-SDK-STUB-005", "stub descriptor plugin_id is required",
+                      base + ".plugin_id", "Copy plugin_id from the exported plugin spec.");
         }
         if (descriptor.plugin_version.empty()) {
-            add_error(result,
-                      "OO-SDK-STUB-006",
-                      "stub descriptor plugin_version is required",
+            add_error(result, "OO-SDK-STUB-006", "stub descriptor plugin_version is required",
                       base + ".plugin_version",
                       "Copy plugin version from the exported plugin spec.");
         }
         if (descriptor.entrypoint.empty()) {
-            add_error(result,
-                      "OO-SDK-STUB-007",
-                      "stub descriptor entrypoint is required",
+            add_error(result, "OO-SDK-STUB-007", "stub descriptor entrypoint is required",
                       base + ".entrypoint",
                       "Declare the generated class, factory, or executable token.");
         }
         if (descriptor.body_json.empty()) {
-            add_error(result,
-                      "OO-SDK-STUB-008",
-                      "stub descriptor body_json is required",
+            add_error(result, "OO-SDK-STUB-008", "stub descriptor body_json is required",
                       base + ".body_json",
                       "Generate ordered JSON metadata for editor and SDK audit.");
         } else {
             const auto parsed = OrderedJson::parse(descriptor.body_json, nullptr, false);
             if (parsed.is_discarded() || !parsed.is_object()) {
-                add_error(result,
-                          "OO-SDK-STUB-009",
-                          "stub descriptor body_json must be a JSON object",
-                          base + ".body_json",
+                add_error(result, "OO-SDK-STUB-009",
+                          "stub descriptor body_json must be a JSON object", base + ".body_json",
                           "Serialize stub metadata as a JSON object.");
             }
         }
         if (descriptor.target == PluginStubTarget::kPythonPydantic) {
             if (descriptor.schema_id.empty() || descriptor.schema_version.empty()) {
-                add_error(result,
-                          "OO-SDK-STUB-010",
+                add_error(result, "OO-SDK-STUB-010",
                           "python payload stub requires schema_id and schema_version",
                           base + ".schema_id",
                           "Bind generated Pydantic classes to a payload schema contract.");
             }
             if (descriptor.field_order.empty()) {
-                add_error(result,
-                          "OO-SDK-STUB-011",
+                add_error(result, "OO-SDK-STUB-011",
                           "python payload stub requires ordered field metadata",
                           base + ".field_order",
                           "Keep editor display order stable in generated stubs.");
@@ -2459,16 +2314,14 @@ contracts::ContractValidationResult validate_stub_package(
         if ((descriptor.target == PluginStubTarget::kCommandExecutable ||
              descriptor.target == PluginStubTarget::kProcessWorker) &&
             descriptor.manifest_node_id.empty()) {
-            add_error(result,
-                      "OO-SDK-STUB-012",
+            add_error(result, "OO-SDK-STUB-012",
                       "process executable stub requires manifest_node_id",
                       base + ".manifest_node_id",
                       "Bind the executable contract to the node it implements.");
         }
         if (descriptor.requires_shared_artifacts &&
             descriptor.target != PluginStubTarget::kProcessWorker) {
-            add_error(result,
-                      "OO-SDK-STUB-013",
+            add_error(result, "OO-SDK-STUB-013",
                       "shared artifact capability requires a process worker stub",
                       base + ".requires_shared_artifacts",
                       "Use executor_kind(process_worker) for framework-owned shared artifacts.");
@@ -2477,55 +2330,38 @@ contracts::ContractValidationResult validate_stub_package(
     return result;
 }
 
-contracts::ContractValidationResult validate_sdk_log_options(
-    const SdkLogOptions& options) {
+contracts::ContractValidationResult validate_sdk_log_options(const SdkLogOptions& options) {
     contracts::ContractValidationResult result;
     if (options.minimum_level == SdkLogLevel::kUnknown) {
-        add_error(result,
-                  "OO-SDK-LOG-001",
-                  "SDK developer log level is unknown",
-                  "sdk_log.minimum_level",
-                  "Use trace, debug, info, warning, or error.");
+        add_error(result, "OO-SDK-LOG-001", "SDK developer log level is unknown",
+                  "sdk_log.minimum_level", "Use trace, debug, info, warning, or error.");
     }
-    if (options.max_bytes_per_run == 0U ||
-        options.max_bytes_per_run > kMaxSdkLogBytesPerRun) {
-        add_error(result,
-                  "OO-SDK-LOG-002",
+    if (options.max_bytes_per_run == 0U || options.max_bytes_per_run > kMaxSdkLogBytesPerRun) {
+        add_error(result, "OO-SDK-LOG-002",
                   "SDK developer log byte budget is outside the allowed range",
-                  "sdk_log.max_bytes_per_run",
-                  "Use a value between 1 byte and 16 MiB per run.");
+                  "sdk_log.max_bytes_per_run", "Use a value between 1 byte and 16 MiB per run.");
     }
     if (unsafe_relative_path(options.relative_log_path) ||
         !path_is_under_logs(options.relative_log_path)) {
-        add_error(result,
-                  "OO-SDK-LOG-003",
+        add_error(result, "OO-SDK-LOG-003",
                   "SDK developer log path must be a safe relative path under logs/",
                   "sdk_log.relative_log_path",
                   "Use a package-local path such as logs/openocean_sdk.log.");
     }
     if (options.attributes.size() > 32U) {
-        add_error(result,
-                  "OO-SDK-LOG-004",
-                  "SDK developer log attributes exceed the v1 limit",
-                  "sdk_log.attributes",
-                  "Keep SDK log attributes small and declarative.");
+        add_error(result, "OO-SDK-LOG-004", "SDK developer log attributes exceed the v1 limit",
+                  "sdk_log.attributes", "Keep SDK log attributes small and declarative.");
     }
     std::size_t index = 0;
     for (const auto& [key, value] : options.attributes) {
         const auto base = "sdk_log.attributes[" + std::to_string(index) + "]";
         if (key.empty() || key.size() > 64U || contains_nul(key)) {
-            add_error(result,
-                      "OO-SDK-LOG-005",
-                      "SDK developer log attribute key is invalid",
-                      base + ".key",
-                      "Use short UTF-8 keys without NUL bytes.");
+            add_error(result, "OO-SDK-LOG-005", "SDK developer log attribute key is invalid",
+                      base + ".key", "Use short UTF-8 keys without NUL bytes.");
         }
         if (value.size() > 256U || contains_nul(value)) {
-            add_error(result,
-                      "OO-SDK-LOG-006",
-                      "SDK developer log attribute value is invalid",
-                      base + ".value",
-                      "Use short UTF-8 values without NUL bytes.");
+            add_error(result, "OO-SDK-LOG-006", "SDK developer log attribute value is invalid",
+                      base + ".value", "Use short UTF-8 values without NUL bytes.");
         }
         ++index;
     }
@@ -2536,10 +2372,7 @@ contracts::ContractValidationResult validate_generated_files(
     const std::vector<GeneratedFile>& files) {
     contracts::ContractValidationResult result;
     if (files.empty()) {
-        add_error(result,
-                  "OO-SDK-FILE-001",
-                  "SDK generated file set must not be empty",
-                  "files",
+        add_error(result, "OO-SDK-FILE-001", "SDK generated file set must not be empty", "files",
                   "Generate manifest, schema, stubs, and package metadata before packaging.");
         return result;
     }
@@ -2550,31 +2383,21 @@ contracts::ContractValidationResult validate_generated_files(
         const auto base = "files[" + std::to_string(index) + "]";
         const auto path = rel_string(file.relative_path);
         if (file.kind == GeneratedFileKind::kUnknown) {
-            add_error(result,
-                      "OO-SDK-FILE-002",
-                      "generated file kind is unknown",
-                      base + ".kind",
+            add_error(result, "OO-SDK-FILE-002", "generated file kind is unknown", base + ".kind",
                       "Use a declared SDK generated file kind.");
         }
         if (unsafe_relative_path(file.relative_path)) {
-            add_error(result,
-                      "OO-SDK-FILE-003",
-                      "generated file path is unsafe: " + path,
+            add_error(result, "OO-SDK-FILE-003", "generated file path is unsafe: " + path,
                       base + ".relative_path",
-                      "Use a non-empty relative path without absolute roots or parent-directory traversal.");
+                      "Use a non-empty relative path without absolute roots or parent-directory "
+                      "traversal.");
         } else if (!paths.insert(path).second) {
-            add_error(result,
-                      "OO-SDK-FILE-004",
-                      "duplicate generated file path: " + path,
-                      base + ".relative_path",
-                      "Every generated file path must be unique.");
+            add_error(result, "OO-SDK-FILE-004", "duplicate generated file path: " + path,
+                      base + ".relative_path", "Every generated file path must be unique.");
         }
         if (file.kind != GeneratedFileKind::kRuntimeBinary &&
-            file.kind != GeneratedFileKind::kBundledPackage &&
-            contains_nul(file.content)) {
-            add_error(result,
-                      "OO-SDK-FILE-005",
-                      "generated file content contains NUL bytes",
+            file.kind != GeneratedFileKind::kBundledPackage && contains_nul(file.content)) {
+            add_error(result, "OO-SDK-FILE-005", "generated file content contains NUL bytes",
                       base + ".content",
                       "Only runtime binaries and validated bundled APKG files may be binary.");
         }
@@ -2616,10 +2439,9 @@ PluginStubDescriptor build_cpp_sdk_stub_descriptor(const EditorPluginSpec& spec)
     return descriptor;
 }
 
-PluginStubDescriptor build_python_pydantic_stub_descriptor(
-    const EditorPluginSpec& plugin,
-    const EditorPayloadSpec& payload,
-    std::string class_name) {
+PluginStubDescriptor build_python_pydantic_stub_descriptor(const EditorPluginSpec& plugin,
+                                                           const EditorPayloadSpec& payload,
+                                                           std::string class_name) {
     const auto fields = stable_fields(payload);
     OrderedJson body;
     body["target"] = owned(to_string(PluginStubTarget::kPythonPydantic));
@@ -2654,10 +2476,9 @@ PluginStubDescriptor build_python_pydantic_stub_descriptor(
     return descriptor;
 }
 
-PluginStubDescriptor build_command_executable_stub_descriptor(
-    const EditorPluginSpec& plugin,
-    const EditorNodeSpec& node,
-    std::string executable_token) {
+PluginStubDescriptor build_command_executable_stub_descriptor(const EditorPluginSpec& plugin,
+                                                              const EditorNodeSpec& node,
+                                                              std::string executable_token) {
     OrderedJson body;
     body["target"] = owned(to_string(PluginStubTarget::kCommandExecutable));
     body["plugin_id"] = plugin.plugin_id;
@@ -2687,11 +2508,10 @@ PluginStubDescriptor build_command_executable_stub_descriptor(
     return descriptor;
 }
 
-PluginStubDescriptor build_process_worker_stub_descriptor(
-    const EditorPluginSpec& plugin,
-    const EditorNodeSpec& node,
-    std::string executable_token,
-    bool shared_artifacts) {
+PluginStubDescriptor build_process_worker_stub_descriptor(const EditorPluginSpec& plugin,
+                                                          const EditorNodeSpec& node,
+                                                          std::string executable_token,
+                                                          bool shared_artifacts) {
     constexpr auto protocol = "openocean.process_worker.v3";
     OrderedJson body;
     body["target"] = owned(to_string(PluginStubTarget::kProcessWorker));
@@ -2702,19 +2522,17 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     body["executable"] = executable_token;
     body["arguments"] = OrderedJson::array();
     body["node"] = node_json(node);
-    body["pool"] = OrderedJson{{"required", true},
-                               {"worker_concurrency", "process_per_request_lane"}};
+    body["pool"] =
+        OrderedJson{{"required", true}, {"worker_concurrency", "process_per_request_lane"}};
     body["capabilities"] = OrderedJson{
         {"shared_artifacts", shared_artifacts},
-        {"shared_artifact_layouts", shared_artifacts
-            ? OrderedJson::array({"openocean.shared.v2"})
-            : OrderedJson::array()},
-        {"artifact_transports", shared_artifacts
-            ? OrderedJson::array({"shared_memory", "file"})
-            : OrderedJson::array({"file"})},
+        {"shared_artifact_layouts",
+         shared_artifacts ? OrderedJson::array({"openocean.shared.v2"}) : OrderedJson::array()},
+        {"artifact_transports", shared_artifacts ? OrderedJson::array({"shared_memory", "file"})
+                                                 : OrderedJson::array({"file"})},
     };
-    body["cache_identity_hint"] = plugin.plugin_id + ":" + node.id + ":" +
-                                  plugin.version + ":" + protocol;
+    body["cache_identity_hint"] =
+        plugin.plugin_id + ":" + node.id + ":" + plugin.version + ":" + protocol;
 
     PluginStubDescriptor descriptor;
     descriptor.target = PluginStubTarget::kProcessWorker;
@@ -2731,10 +2549,8 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     return descriptor;
 }
 
-[[nodiscard]] OrderedJson sample_pin(std::string id,
-                                     std::string display_name,
-                                     std::string direction,
-                                     std::string schema_id) {
+[[nodiscard]] OrderedJson sample_pin(std::string id, std::string display_name,
+                                     std::string direction, std::string schema_id) {
     OrderedJson pin;
     pin["id"] = std::move(id);
     pin["display_name"] = std::move(display_name);
@@ -2765,31 +2581,26 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     graph_node["plugin_version"] = plugin.version;
     graph_node["abi_version"] = plugin.abi_version;
     graph_node["contract_version"] = 1;
-    graph_node["input_mode"] = node.input_modes.empty()
-        ? "memory"
-        : owned(to_string(node.input_modes.front()));
-    graph_node["streaming_mode"] = node.streaming_modes.empty()
-        ? "none"
-        : owned(to_string(node.streaming_modes.front()));
+    graph_node["input_mode"] =
+        node.input_modes.empty() ? "memory" : owned(to_string(node.input_modes.front()));
+    graph_node["streaming_mode"] =
+        node.streaming_modes.empty() ? "none" : owned(to_string(node.streaming_modes.front()));
     graph_node["metadata"] = OrderedJson{
         {"position_x", 0.0},
         {"position_y", 0.0},
-        {"comment", "SDK-generated smoke node. Runtime host patches installed-worker cache identity."},
+        {"comment",
+         "SDK-generated smoke node. Runtime host patches installed-worker cache identity."},
         {"ui", OrderedJson::object()},
     };
     graph_node["inputs"] = OrderedJson::array();
     if (!node.input_schema_ids.empty()) {
-        graph_node["inputs"].push_back(sample_pin("input",
-                                                  "Input",
-                                                  "input",
-                                                  node.input_schema_ids.front()));
+        graph_node["inputs"].push_back(
+            sample_pin("input", "Input", "input", node.input_schema_ids.front()));
     }
     graph_node["outputs"] = OrderedJson::array();
     if (!node.output_schema_ids.empty()) {
-        graph_node["outputs"].push_back(sample_pin("output",
-                                                   "Output",
-                                                   "output",
-                                                   node.output_schema_ids.front()));
+        graph_node["outputs"].push_back(
+            sample_pin("output", "Output", "output", node.output_schema_ids.front()));
     }
 
     graph["nodes"] = OrderedJson::array({std::move(graph_node)});
@@ -2798,17 +2609,14 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     return graph;
 }
 
-void set_sample_field(OrderedJson& root,
-                      std::string_view field_path,
-                      OrderedJson value) {
+void set_sample_field(OrderedJson& root, std::string_view field_path, OrderedJson value) {
     auto* current = &root;
     std::size_t offset = 0;
     while (offset < field_path.size()) {
         const auto separator = field_path.find('.', offset);
         const auto terminal = separator == std::string_view::npos;
-        const auto segment = field_path.substr(
-            offset,
-            terminal ? field_path.size() - offset : separator - offset);
+        const auto segment =
+            field_path.substr(offset, terminal ? field_path.size() - offset : separator - offset);
         if (terminal) {
             (*current)[std::string(segment)] = std::move(value);
             return;
@@ -2825,9 +2633,7 @@ void set_sample_field(OrderedJson& root,
     for (const auto& field : stable_fields(payload)) {
         OrderedJson value;
         if (!field.default_value.empty()) {
-            const auto parsed = OrderedJson::parse(field.default_value,
-                                                   nullptr,
-                                                   false);
+            const auto parsed = OrderedJson::parse(field.default_value, nullptr, false);
             if (parsed.is_discarded()) {
                 value = field.default_value;
             } else {
@@ -2835,27 +2641,27 @@ void set_sample_field(OrderedJson& root,
             }
         } else {
             switch (field.type) {
-            case contracts::PayloadValueType::kString:
-            case contracts::PayloadValueType::kArtifactRef:
-                value = "";
-                break;
-            case contracts::PayloadValueType::kFloat64:
-            case contracts::PayloadValueType::kInt64:
-                value = 0;
-                break;
-            case contracts::PayloadValueType::kBool:
-                value = false;
-                break;
-            case contracts::PayloadValueType::kJson:
-                value = OrderedJson::object();
-                break;
-            case contracts::PayloadValueType::kArrayFloat64:
-            case contracts::PayloadValueType::kTensorFloat64:
-                value = OrderedJson::array();
-                break;
-            case contracts::PayloadValueType::kUnknown:
-                value = nullptr;
-                break;
+                case contracts::PayloadValueType::kString:
+                case contracts::PayloadValueType::kArtifactRef:
+                    value = "";
+                    break;
+                case contracts::PayloadValueType::kFloat64:
+                case contracts::PayloadValueType::kInt64:
+                    value = 0;
+                    break;
+                case contracts::PayloadValueType::kBool:
+                    value = false;
+                    break;
+                case contracts::PayloadValueType::kJson:
+                    value = OrderedJson::object();
+                    break;
+                case contracts::PayloadValueType::kArrayFloat64:
+                case contracts::PayloadValueType::kTensorFloat64:
+                    value = OrderedJson::array();
+                    break;
+                case contracts::PayloadValueType::kUnknown:
+                    value = nullptr;
+                    break;
             }
         }
         set_sample_field(sample, field.id, std::move(value));
@@ -2863,20 +2669,14 @@ void set_sample_field(OrderedJson& root,
     return sample;
 }
 
-InterfaceBindBuilder interface_bind(std::string plugin_id,
-                                    std::string name,
-                                    std::string version) {
-    return InterfaceBindBuilder(std::move(plugin_id),
-                                std::move(name),
-                                std::move(version));
+InterfaceBindBuilder interface_bind(std::string plugin_id, std::string name, std::string version) {
+    return InterfaceBindBuilder(std::move(plugin_id), std::move(name), std::move(version));
 }
 
-PluginSdkPackage build_sdk_package_from_spec(
-    const EditorPluginSpec& spec,
-    SdkExecutorKind executor_kind,
-    const std::string& command_entrypoint,
-    bool shared_artifacts,
-    SdkLogOptions sdk_log) {
+PluginSdkPackage build_sdk_package_from_spec(const EditorPluginSpec& spec,
+                                             SdkExecutorKind executor_kind,
+                                             const std::string& command_entrypoint,
+                                             bool shared_artifacts, SdkLogOptions sdk_log) {
     PluginSdkPackage package;
     package.spec = spec;
     package.sdk_log = std::move(sdk_log);
@@ -2885,24 +2685,19 @@ PluginSdkPackage build_sdk_package_from_spec(
     package.stubs.validation.merge(validate_sdk_log_options(package.sdk_log));
 
     if (executor_kind == SdkExecutorKind::kUnknown) {
-        add_error(package.stubs.validation,
-                  "OO-SDK-BIND-001",
-                  "interface_bind executor kind is unknown",
-                  "executor_kind",
+        add_error(package.stubs.validation, "OO-SDK-BIND-001",
+                  "interface_bind executor kind is unknown", "executor_kind",
                   "Use in_process_cpp, python_pydantic, or command_executable.");
     }
     if ((executor_kind == SdkExecutorKind::kCommandExecutable ||
          executor_kind == SdkExecutorKind::kProcessWorker) &&
         command_entrypoint.empty()) {
-        add_error(package.stubs.validation,
-                  "OO-SDK-BIND-002",
-                  "process executor entrypoint is required",
-                  "command_entrypoint",
+        add_error(package.stubs.validation, "OO-SDK-BIND-002",
+                  "process executor entrypoint is required", "command_entrypoint",
                   "Declare the executable token used by generated process stubs.");
     }
     if (shared_artifacts && executor_kind != SdkExecutorKind::kProcessWorker) {
-        add_error(package.stubs.validation,
-                  "OO-SDK-BIND-003",
+        add_error(package.stubs.validation, "OO-SDK-BIND-003",
                   "shared artifact capability requires process_worker executor kind",
                   "shared_artifacts",
                   "Set executor_kind(process_worker) before enabling shared artifacts.");
@@ -2915,33 +2710,25 @@ PluginSdkPackage build_sdk_package_from_spec(
     package.stubs.descriptors.push_back(build_cpp_sdk_stub_descriptor(package.spec));
     for (const auto& payload : package.spec.payloads) {
         auto class_name = safe_token(payload.schema_id);
-        if (class_name.empty() ||
-            !((class_name.front() >= 'a' && class_name.front() <= 'z') ||
-              (class_name.front() >= 'A' && class_name.front() <= 'Z') ||
-              class_name.front() == '_')) {
+        if (class_name.empty() || !((class_name.front() >= 'a' && class_name.front() <= 'z') ||
+                                    (class_name.front() >= 'A' && class_name.front() <= 'Z') ||
+                                    class_name.front() == '_')) {
             class_name.insert(0, "Payload_");
         }
         class_name += "_Model";
         package.stubs.descriptors.push_back(
-            build_python_pydantic_stub_descriptor(package.spec,
-                                                  payload,
-                                                  std::move(class_name)));
+            build_python_pydantic_stub_descriptor(package.spec, payload, std::move(class_name)));
     }
     for (const auto& node : package.spec.nodes) {
         if (executor_kind == SdkExecutorKind::kBlueprintProgram) {
             continue;
         }
         if (executor_kind == SdkExecutorKind::kProcessWorker) {
-            package.stubs.descriptors.push_back(
-                build_process_worker_stub_descriptor(package.spec,
-                                                     node,
-                                                     command_entrypoint,
-                                                     shared_artifacts));
+            package.stubs.descriptors.push_back(build_process_worker_stub_descriptor(
+                package.spec, node, command_entrypoint, shared_artifacts));
         } else {
             package.stubs.descriptors.push_back(
-                build_command_executable_stub_descriptor(package.spec,
-                                                         node,
-                                                         command_entrypoint));
+                build_command_executable_stub_descriptor(package.spec, node, command_entrypoint));
         }
     }
     package.stubs.validation.merge(validate_stub_package(package.stubs));
@@ -2953,31 +2740,29 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
     std::vector<GeneratedFile> files;
     if (!package.ok()) return files;
 
-    files.push_back(GeneratedFile{GeneratedFileKind::kManifestJson,
-                                  "manifest.json",
+    files.push_back(GeneratedFile{GeneratedFileKind::kManifestJson, "manifest.json",
                                   package.manifest().to_json()});
 
     for (const auto& payload : package.export_result.payloads) {
         const auto schema_name = safe_token(payload.schema.schema_id);
         files.push_back(GeneratedFile{GeneratedFileKind::kSchemaJson,
-                                      std::filesystem::path("schemas") /
-                                          (schema_name + ".json"),
+                                      std::filesystem::path("schemas") / (schema_name + ".json"),
                                       payload.schema.to_json()});
         files.push_back(GeneratedFile{GeneratedFileKind::kInterfaceJson,
                                       interface_file_path(payload.schema),
                                       interface_metadata_json(payload.schema).dump()});
-        files.push_back(GeneratedFile{GeneratedFileKind::kEditorJson,
-                                      std::filesystem::path("editor") /
-                                          "payloads" / (schema_name + ".json"),
-                                      payload.editor_json});
+        files.push_back(
+            GeneratedFile{GeneratedFileKind::kEditorJson,
+                          std::filesystem::path("editor") / "payloads" / (schema_name + ".json"),
+                          payload.editor_json});
         const auto editor_json = nlohmann::json::parse(payload.editor_json, nullptr, false);
         if (!editor_json.is_discarded()) {
             auto editor_yaml = io::json_to_yaml(editor_json);
             if (editor_yaml.ok()) {
-                files.push_back(GeneratedFile{GeneratedFileKind::kEditorYaml,
-                                              std::filesystem::path("editor") /
-                                                  "payloads" / (schema_name + ".yaml"),
-                                              std::move(editor_yaml).value()});
+                files.push_back(GeneratedFile{
+                    GeneratedFileKind::kEditorYaml,
+                    std::filesystem::path("editor") / "payloads" / (schema_name + ".yaml"),
+                    std::move(editor_yaml).value()});
             }
         }
     }
@@ -2986,8 +2771,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
     auto runtime_destination = [&](const std::filesystem::path& executable) {
         if (!package.package_spec_json.empty()) {
             const auto spec = OrderedJson::parse(package.package_spec_json, nullptr, false);
-            if (spec.is_object() && spec.contains("execution") &&
-                spec["execution"].is_object()) {
+            if (spec.is_object() && spec.contains("execution") && spec["execution"].is_object()) {
                 const auto entrypoint = spec["execution"].value("entrypoint", std::string{});
                 const auto destination = io::path_from_utf8(entrypoint);
                 if (!entrypoint.empty() && !unsafe_relative_path(destination)) return destination;
@@ -2998,7 +2782,8 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
 
     auto explicitly_supplied = [&](const std::filesystem::path& executable) {
         const auto destination = runtime_destination(executable);
-        return std::any_of(options.additional_files.begin(), options.additional_files.end(),
+        return std::any_of(
+            options.additional_files.begin(), options.additional_files.end(),
             [&](const GeneratedFile& file) { return file.relative_path == destination; });
     };
 
@@ -3007,7 +2792,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         const auto executable = io::path_from_utf8(descriptor.entrypoint);
         std::error_code ec;
         if (body.is_object() && (explicitly_supplied(executable) ||
-            (std::filesystem::is_regular_file(executable, ec) && !ec))) {
+                                 (std::filesystem::is_regular_file(executable, ec) && !ec))) {
             body["executable"] = rel_string(runtime_destination(executable));
         }
         return body.is_object() ? body.dump() : descriptor.body_json;
@@ -3020,18 +2805,15 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
             source += "#pragma once\n";
             source += "#include <openocean/plugin/sdk.hpp>\n\n";
             source += "namespace openocean::generated_plugin {\n";
-            source += "inline constexpr const char* kPluginId = \"" +
-                      descriptor.plugin_id + "\";\n";
+            source +=
+                "inline constexpr const char* kPluginId = \"" + descriptor.plugin_id + "\";\n";
             source += "inline constexpr const char* kPluginVersion = \"" +
                       descriptor.plugin_version + "\";\n";
             source += "}  // namespace openocean::generated_plugin\n";
-            files.push_back(GeneratedFile{GeneratedFileKind::kCppStub,
-                                          relative_path,
-                                          std::move(source)});
+            files.push_back(
+                GeneratedFile{GeneratedFileKind::kCppStub, relative_path, std::move(source)});
         } else if (descriptor.target == PluginStubTarget::kPythonPydantic) {
-            const auto body = OrderedJson::parse(descriptor.body_json,
-                                                nullptr,
-                                                false);
+            const auto body = OrderedJson::parse(descriptor.body_json, nullptr, false);
             std::string source;
             if (body.is_object() && body.contains("class_source") &&
                 body["class_source"].is_string()) {
@@ -3039,49 +2821,42 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
             } else {
                 source = "# invalid pydantic descriptor\n";
             }
-            files.push_back(GeneratedFile{GeneratedFileKind::kPythonStub,
-                                          relative_path,
-                                          std::move(source)});
+            files.push_back(
+                GeneratedFile{GeneratedFileKind::kPythonStub, relative_path, std::move(source)});
         } else if (descriptor.target == PluginStubTarget::kCommandExecutable) {
-            files.push_back(GeneratedFile{GeneratedFileKind::kCommandStub,
-                                          relative_path,
-                                          packaged_stub(descriptor)});
-            const auto executable = io::path_from_utf8(descriptor.entrypoint);
-            std::error_code ec;
-            if (!executable.empty() && !explicitly_supplied(executable) && std::filesystem::is_regular_file(executable, ec) &&
-                !ec && !unsafe_relative_path(executable.filename())) {
-                files.push_back(GeneratedFile{
-                    GeneratedFileKind::kRuntimeBinary,
-                    runtime_destination(executable),
-                    read_binary_file_content(executable)});
-            }
-        } else if (descriptor.target == PluginStubTarget::kProcessWorker) {
-            files.push_back(GeneratedFile{GeneratedFileKind::kProcessWorkerStub,
-                                          relative_path,
+            files.push_back(GeneratedFile{GeneratedFileKind::kCommandStub, relative_path,
                                           packaged_stub(descriptor)});
             const auto executable = io::path_from_utf8(descriptor.entrypoint);
             std::error_code ec;
             if (!executable.empty() && !explicitly_supplied(executable) &&
-                std::filesystem::is_regular_file(executable, ec) &&
-                !ec &&
+                std::filesystem::is_regular_file(executable, ec) && !ec &&
                 !unsafe_relative_path(executable.filename())) {
-                files.push_back(GeneratedFile{
-                    GeneratedFileKind::kRuntimeBinary,
-                    runtime_destination(executable),
-                    read_binary_file_content(executable)});
+                files.push_back(GeneratedFile{GeneratedFileKind::kRuntimeBinary,
+                                              runtime_destination(executable),
+                                              read_binary_file_content(executable)});
+            }
+        } else if (descriptor.target == PluginStubTarget::kProcessWorker) {
+            files.push_back(GeneratedFile{GeneratedFileKind::kProcessWorkerStub, relative_path,
+                                          packaged_stub(descriptor)});
+            const auto executable = io::path_from_utf8(descriptor.entrypoint);
+            std::error_code ec;
+            if (!executable.empty() && !explicitly_supplied(executable) &&
+                std::filesystem::is_regular_file(executable, ec) && !ec &&
+                !unsafe_relative_path(executable.filename())) {
+                files.push_back(GeneratedFile{GeneratedFileKind::kRuntimeBinary,
+                                              runtime_destination(executable),
+                                              read_binary_file_content(executable)});
             }
         }
     }
 
     if (!package.license_text.empty()) {
-        files.push_back(GeneratedFile{GeneratedFileKind::kLicense,
-                                      "LICENSE.txt",
-                                      package.license_text});
+        files.push_back(
+            GeneratedFile{GeneratedFileKind::kLicense, "LICENSE.txt", package.license_text});
     }
 
     if (!package.package_spec_json.empty()) {
-        files.push_back(GeneratedFile{GeneratedFileKind::kPackageSpec,
-                                      "package-spec.json",
+        files.push_back(GeneratedFile{GeneratedFileKind::kPackageSpec, "package-spec.json",
                                       package.package_spec_json});
     }
 
@@ -3089,8 +2864,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         const auto& node = package.spec.nodes.front();
         auto graph = sample_graph_for(package.spec, node);
         files.push_back(GeneratedFile{GeneratedFileKind::kSampleGraph,
-                                      std::filesystem::path("samples") /
-                                          "graph.json",
+                                      std::filesystem::path("samples") / "graph.json",
                                       graph.dump()});
     }
 
@@ -3098,12 +2872,10 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         const auto& payload = package.spec.payloads.front();
         auto sample = sample_payload_for(payload);
         files.push_back(GeneratedFile{GeneratedFileKind::kSamplePayload,
-                                      std::filesystem::path("samples") /
-                                          "input.json",
+                                      std::filesystem::path("samples") / "input.json",
                                       sample.dump()});
         files.push_back(GeneratedFile{GeneratedFileKind::kSamplePayload,
-                                      std::filesystem::path("samples") /
-                                          "test_payload.json",
+                                      std::filesystem::path("samples") / "test_payload.json",
                                       sample.dump()});
     }
 
@@ -3112,8 +2884,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
                                       std::filesystem::path("logs") / "README.md",
                                       sdk_log_readme(package)});
         files.push_back(GeneratedFile{GeneratedFileKind::kDeveloperLog,
-                                      std::filesystem::path("logs") /
-                                          "openocean_sdk.log.example",
+                                      std::filesystem::path("logs") / "openocean_sdk.log.example",
                                       sdk_log_example(package)});
     }
 
@@ -3121,13 +2892,11 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         files.push_back(GeneratedFile{
             GeneratedFileKind::kManifestJson,
             std::filesystem::path(kCertificationFaultFixturePath),
-            certification_fault_fixture_to_json(
-                *package.certification_fault_fixture).dump(),
+            certification_fault_fixture_to_json(*package.certification_fault_fixture).dump(),
         });
     }
 
-    files.insert(files.end(), options.additional_files.begin(),
-                 options.additional_files.end());
+    files.insert(files.end(), options.additional_files.begin(), options.additional_files.end());
 
     return files;
 }
@@ -3142,39 +2911,33 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
             "cannot build .apkg from invalid SDK package"));
     }
     if (package.certification_fault_fixture.has_value()) {
-        const auto fixture_validation = validate_certification_fault_fixture(
-            *package.certification_fault_fixture);
+        const auto fixture_validation =
+            validate_certification_fault_fixture(*package.certification_fault_fixture);
         if (!fixture_validation.ok()) {
-            return Result<ApkgPackage>::Error(validation_status(
-                fixture_validation,
-                "cannot build .apkg with an invalid certification fault fixture",
-                "certification_fault_fixture"));
+            return Result<ApkgPackage>::Error(
+                validation_status(fixture_validation,
+                                  "cannot build .apkg with an invalid certification fault fixture",
+                                  "certification_fault_fixture"));
         }
     }
     if (package_root.empty() || package_root.extension() != ".apkg") {
         return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "SDK package root must use .apkg directory extension",
-            "package_root",
-            "Use a directory path such as openocean.example-1.0.0.apkg."));
+            ErrorCode::kInvalidArgument, "SDK package root must use .apkg directory extension",
+            "package_root", "Use a directory path such as openocean.example-1.0.0.apkg."));
     }
 
     std::error_code ec;
     if (std::filesystem::exists(package_root, ec) && !ec) {
         if (!std::filesystem::is_directory(package_root, ec) || ec) {
             return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kInvalidArgument,
-                "SDK package root exists and is not a directory",
-                "package_root",
-                "Choose a fresh .apkg directory path."));
+                ErrorCode::kInvalidArgument, "SDK package root exists and is not a directory",
+                "package_root", "Choose a fresh .apkg directory path."));
         }
         if (std::filesystem::directory_iterator(package_root, ec) !=
             std::filesystem::directory_iterator()) {
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kInvalidArgument,
-                "SDK package root already contains files",
-                "package_root",
-                "Build into a fresh .apkg directory."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kInvalidArgument, "SDK package root already contains files",
+                           "package_root", "Build into a fresh .apkg directory."));
         }
     }
 
@@ -3204,8 +2967,7 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
         metadata["certification"] = OrderedJson{
             {"fault_fixture_path", owned(kCertificationFaultFixturePath)},
             {"fault_fixture_format", package.certification_fault_fixture->format},
-            {"fault_fixture_version",
-             package.certification_fault_fixture->format_version},
+            {"fault_fixture_version", package.certification_fault_fixture->format_version},
         };
     }
     metadata["files"] = OrderedJson::array();
@@ -3223,25 +2985,20 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
             metadata["capabilities"]["shared_artifacts"] = true;
         }
     }
-    files.insert(files.begin(),
-                 GeneratedFile{GeneratedFileKind::kPackageMetadata,
-                               "package.json",
-                               metadata.dump()});
+    files.insert(files.begin(), GeneratedFile{GeneratedFileKind::kPackageMetadata, "package.json",
+                                              metadata.dump()});
 
     auto validation = validate_generated_files(files);
     if (!validation.ok()) {
-        return Result<ApkgPackage>::Error(validation_status(
-            validation,
-            "SDK generated files failed validation"));
+        return Result<ApkgPackage>::Error(
+            validation_status(validation, "SDK generated files failed validation"));
     }
 
     std::filesystem::create_directories(package_root, ec);
     if (ec) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kIoError,
-            "failed to create .apkg package root",
-            "package_root",
-            "Choose a writable package directory."));
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kIoError, "failed to create .apkg package root", "package_root",
+                       "Choose a writable package directory."));
     }
 
     std::map<std::string, std::string> digests;
@@ -3261,12 +3018,9 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
         digest_json["files"][path] = digest;
     }
     const auto digest_content = digest_json.dump();
-    auto status = write_text_file(package_root / "digests.json",
-                                  digest_content);
+    auto status = write_text_file(package_root / "digests.json", digest_content);
     if (!status.ok()) return Result<ApkgPackage>::Error(std::move(status));
-    files.push_back(GeneratedFile{GeneratedFileKind::kDigestJson,
-                                  "digests.json",
-                                  digest_content});
+    files.push_back(GeneratedFile{GeneratedFileKind::kDigestJson, "digests.json", digest_content});
 
     ApkgPackage built;
     built.package_root = package_root;
@@ -3278,46 +3032,39 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
     return Result<ApkgPackage>::Ok(std::move(built));
 }
 
-Result<ApkgPackage> pack_apkg_archive(
-    const std::filesystem::path& package_root,
-    const std::filesystem::path& archive_path) {
+Result<ApkgPackage> pack_apkg_archive(const std::filesystem::path& package_root,
+                                      const std::filesystem::path& archive_path) {
     if (archive_path.empty() || archive_path.extension() != ".apkg") {
         return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "compressed APKG path must use the .apkg extension",
-            "archive_path",
-            "Choose a fresh file path ending in .apkg."));
+            ErrorCode::kInvalidArgument, "compressed APKG path must use the .apkg extension",
+            "archive_path", "Choose a fresh file path ending in .apkg."));
     }
     auto inspected = inspect_apkg_package(package_root);
     if (inspected.is_error()) return inspected;
     std::error_code ec;
     if (std::filesystem::exists(archive_path, ec)) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "compressed APKG output already exists",
-            "archive_path",
-            "Choose a fresh output file."));
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kInvalidArgument, "compressed APKG output already exists",
+                       "archive_path", "Choose a fresh output file."));
     }
     std::filesystem::create_directories(archive_path.parent_path(), ec);
     if (ec) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kIoError, "failed to create APKG output directory",
-            "archive_path", "Choose a writable output directory."));
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kIoError, "failed to create APKG output directory",
+                       "archive_path", "Choose a writable output directory."));
     }
 
     archive* writer = archive_write_new();
     if (writer == nullptr) {
-        return Result<ApkgPackage>::Error(archive_status(
-            "failed to allocate APKG archive writer", nullptr));
+        return Result<ApkgPackage>::Error(
+            archive_status("failed to allocate APKG archive writer", nullptr));
     }
     archive_write_set_format_zip(writer);
     archive_write_set_options(writer, "zip:compression=deflate");
 #ifdef _WIN32
-    const auto archive_open_result =
-        archive_write_open_filename_w(writer, archive_path.c_str());
+    const auto archive_open_result = archive_write_open_filename_w(writer, archive_path.c_str());
 #else
-    const auto archive_open_result =
-        archive_write_open_filename(writer, archive_path.c_str());
+    const auto archive_open_result = archive_write_open_filename(writer, archive_path.c_str());
 #endif
     if (archive_open_result != ARCHIVE_OK) {
         auto status = archive_status("failed to open compressed APKG output", writer);
@@ -3331,9 +3078,9 @@ Result<ApkgPackage> pack_apkg_archive(
             archive_write_close(writer);
             archive_write_free(writer);
             std::filesystem::remove(archive_path, ec);
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kInvalidArgument, "APKG contains an unsafe archive path",
-                rel_string(file.relative_path), "Only package safe relative files."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kInvalidArgument, "APKG contains an unsafe archive path",
+                           rel_string(file.relative_path), "Only package safe relative files."));
         }
         archive_entry* entry = archive_entry_new();
         const auto relative = rel_string(file.relative_path);
@@ -3342,13 +3089,13 @@ Result<ApkgPackage> pack_apkg_archive(
         archive_entry_set_perm(entry, file.kind == GeneratedFileKind::kRuntimeBinary ? 0755 : 0644);
         archive_entry_set_size(entry, static_cast<la_int64_t>(file.content.size()));
         const bool header_ok = archive_write_header(writer, entry) == ARCHIVE_OK;
-        const auto written = header_ok && !file.content.empty()
-                                 ? archive_write_data(writer, file.content.data(), file.content.size())
-                                 : static_cast<la_ssize_t>(file.content.size());
+        const auto written =
+            header_ok && !file.content.empty()
+                ? archive_write_data(writer, file.content.data(), file.content.size())
+                : static_cast<la_ssize_t>(file.content.size());
         archive_entry_free(entry);
         if (!header_ok || written != static_cast<la_ssize_t>(file.content.size())) {
-            auto status = archive_status("failed to write compressed APKG entry", writer,
-                                         relative);
+            auto status = archive_status("failed to write compressed APKG entry", writer, relative);
             archive_write_close(writer);
             archive_write_free(writer);
             std::filesystem::remove(archive_path, ec);
@@ -3366,60 +3113,58 @@ Result<ApkgPackage> pack_apkg_archive(
     return Result<ApkgPackage>::Ok(std::move(package));
 }
 
-Result<ApkgPackage> build_composite_apkg_archive(
-    const PluginPackageSpec& spec,
-    const std::filesystem::path& archive_path,
-    const CompositeApkgBuildOptions& options) {
+Result<ApkgPackage> build_composite_apkg_archive(const PluginPackageSpec& spec,
+                                                 const std::filesystem::path& archive_path,
+                                                 const CompositeApkgBuildOptions& options) {
     const auto validation = validate_plugin_package_spec(spec);
     if (!validation.ok()) {
-        return Result<ApkgPackage>::Error(validation_status(
-            validation, "cannot build composite APKG from invalid package spec"));
+        return Result<ApkgPackage>::Error(
+            validation_status(validation, "cannot build composite APKG from invalid package spec"));
     }
     if (spec.execution.kind != PackageExecutionKind::kBlueprintProgram ||
         !spec.execution.composite.has_value()) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "composite APKG build requires blueprint_program execution",
-            "execution.kind",
-            "Declare a PackageSpec v2 composite program."));
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kInvalidArgument,
+                       "composite APKG build requires blueprint_program execution",
+                       "execution.kind", "Declare a PackageSpec v2 composite program."));
     }
     if (options.authoring_root.empty()) {
         return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument, "composite authoring root is required",
-            "authoring_root", "Pass the project or export root containing the root asset."));
+            ErrorCode::kInvalidArgument, "composite authoring root is required", "authoring_root",
+            "Pass the project or export root containing the root asset."));
     }
 
     std::error_code ec;
-    const auto authoring_root =
-        std::filesystem::weakly_canonical(options.authoring_root, ec);
+    const auto authoring_root = std::filesystem::weakly_canonical(options.authoring_root, ec);
     if (ec || !std::filesystem::is_directory(authoring_root, ec) || ec) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument, "composite authoring root is invalid",
-            "authoring_root", "Pass an existing local authoring directory."));
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kInvalidArgument, "composite authoring root is invalid",
+                       "authoring_root", "Pass an existing local authoring directory."));
     }
     const auto& composite = *spec.execution.composite;
     ApkgBuildOptions build_options;
     build_options.include_samples = false;
     auto asset_specs = composite.assets;
     if (asset_specs.empty()) {
-        asset_specs.push_back(CompositeAssetSpec{
-            composite.root_asset_path, composite.root_asset_id, {},
-            composite.content_digest, composite.execution_digest});
+        asset_specs.push_back(CompositeAssetSpec{composite.root_asset_path,
+                                                 composite.root_asset_id,
+                                                 {},
+                                                 composite.content_digest,
+                                                 composite.execution_digest});
     }
     std::optional<project::BlueprintAsset> root_asset;
     for (std::size_t index = 0; index < asset_specs.size(); ++index) {
         const auto& declared = asset_specs[index];
-        const auto field_path = "execution.composite.assets[" +
-                                std::to_string(index) + "]";
-        const auto asset_path = std::filesystem::weakly_canonical(
-            authoring_root / declared.asset_path, ec);
+        const auto field_path = "execution.composite.assets[" + std::to_string(index) + "]";
+        const auto asset_path =
+            std::filesystem::weakly_canonical(authoring_root / declared.asset_path, ec);
         if (ec || !std::filesystem::is_regular_file(asset_path, ec) || ec ||
             !path_is_within(asset_path, authoring_root)) {
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kInvalidArgument,
-                "composite Blueprint asset is missing or escapes the authoring root",
-                field_path + ".asset_path",
-                "Package every declared .oobp.json below the authoring root."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kInvalidArgument,
+                           "composite Blueprint asset is missing or escapes the authoring root",
+                           field_path + ".asset_path",
+                           "Package every declared .oobp.json below the authoring root."));
         }
         auto asset_text = read_text_file(asset_path, field_path + ".asset_path");
         if (asset_text.is_error()) {
@@ -3431,17 +3176,16 @@ Result<ApkgPackage> build_composite_apkg_archive(
         if (execution_digest.is_error()) {
             return Result<ApkgPackage>::Error(execution_digest.status());
         }
-        const auto expected_type = declared.asset_type.empty()
-            ? asset.value().asset_type : declared.asset_type;
+        const auto expected_type =
+            declared.asset_type.empty() ? asset.value().asset_type : declared.asset_type;
         if (asset.value().asset_id.value() != declared.asset_id ||
             asset.value().asset_type != expected_type ||
             asset.value().document.content_digest != declared.content_digest ||
             execution_digest.value() != declared.execution_digest) {
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kCacheCorrupt,
-                "composite Blueprint asset facts do not match PackageSpec",
-                field_path,
-                "Refresh the composite PackageSpec from the current Blueprint assets."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kCacheCorrupt,
+                           "composite Blueprint asset facts do not match PackageSpec", field_path,
+                           "Refresh the composite PackageSpec from the current Blueprint assets."));
         }
         if (declared.asset_id == composite.root_asset_id) {
             root_asset = std::move(asset).value();
@@ -3466,20 +3210,24 @@ Result<ApkgPackage> build_composite_apkg_archive(
                 ErrorCode::kMissingDependency, "public binding must target the root asset",
                 path + ".internal_asset_id", "Expose nested interfaces through the root asset."));
         }
-        const auto* pin = root_asset->document.graph.find_pin(
-            binding.internal_node_id, binding.internal_pin_id);
+        const auto* pin =
+            root_asset->document.graph.find_pin(binding.internal_node_id, binding.internal_pin_id);
         const auto expected_direction = binding.direction == CompositePortDirection::kInput
-            ? blueprint::PinDirection::kOutput : blueprint::PinDirection::kInput;
-        const auto expected_kind = binding.kind == CompositePortKind::kExec
-            ? blueprint::PinKind::kExec : (binding.kind == CompositePortKind::kEvent
-                ? blueprint::PinKind::kEvent : blueprint::PinKind::kData);
-        if (pin == nullptr || pin->direction != expected_direction ||
-            pin->kind != expected_kind || (expected_kind == blueprint::PinKind::kData &&
-                (pin->schema_id != binding.schema_id || pin->type_id != binding.type_id))) {
+                                            ? blueprint::PinDirection::kOutput
+                                            : blueprint::PinDirection::kInput;
+        const auto expected_kind =
+            binding.kind == CompositePortKind::kExec
+                ? blueprint::PinKind::kExec
+                : (binding.kind == CompositePortKind::kEvent ? blueprint::PinKind::kEvent
+                                                             : blueprint::PinKind::kData);
+        if (pin == nullptr || pin->direction != expected_direction || pin->kind != expected_kind ||
+            (expected_kind == blueprint::PinKind::kData &&
+             (pin->schema_id != binding.schema_id || pin->type_id != binding.type_id))) {
             return Result<ApkgPackage>::Error(Status::Error(
                 ErrorCode::kTypeMismatch, "public binding does not match the internal pin contract",
                 "plugin.sdk", binding.internal_node_id, binding.internal_pin_id, path,
-                "Map public inputs to internal outputs and public outputs to internal inputs; match kind, schema and type."));
+                "Map public inputs to internal outputs and public outputs to internal inputs; "
+                "match kind, schema and type."));
         }
     }
 
@@ -3508,9 +3256,9 @@ Result<ApkgPackage> build_composite_apkg_archive(
         const auto store_root =
             std::filesystem::weakly_canonical(options.dependency_store_root, ec);
         if (ec || !std::filesystem::is_directory(store_root, ec) || ec) {
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kInvalidArgument, "dependency store root is invalid",
-                "dependency_store_root", "Pass an existing plugin store."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kInvalidArgument, "dependency store root is invalid",
+                           "dependency_store_root", "Pass an existing plugin store."));
         }
         auto registry_text = read_text_file(store_root / "registry.json", "registry.json");
         if (registry_text.is_error()) {
@@ -3519,13 +3267,12 @@ Result<ApkgPackage> build_composite_apkg_archive(
         const auto registry = OrderedJson::parse(registry_text.value(), nullptr, false);
         if (!registry.is_object() || !registry.contains("packages") ||
             !registry["packages"].is_array()) {
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kCacheCorrupt, "dependency store registry is malformed",
-                "registry.json", "Rebuild the plugin registry before bundling."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kCacheCorrupt, "dependency store registry is malformed",
+                           "registry.json", "Rebuild the plugin registry before bundling."));
         }
 
-        const auto dependency_identity = [](std::string_view plugin_id,
-                                            std::string_view version) {
+        const auto dependency_identity = [](std::string_view plugin_id, std::string_view version) {
             return std::string(plugin_id) + "@" + std::string(version);
         };
         const auto root_dependency_key =
@@ -3533,9 +3280,9 @@ Result<ApkgPackage> build_composite_apkg_archive(
         std::vector<std::pair<PluginDependencySpec, std::size_t>> pending;
         pending.reserve(composite.dependencies.size());
         std::transform(composite.dependencies.begin(), composite.dependencies.end(),
-            std::back_inserter(pending), [](const PluginDependencySpec& dependency) {
-                return std::pair<PluginDependencySpec, std::size_t>{dependency, 1U};
-            });
+                       std::back_inserter(pending), [](const PluginDependencySpec& dependency) {
+                           return std::pair<PluginDependencySpec, std::size_t>{dependency, 1U};
+                       });
         std::map<std::string, PluginDependencySpec> resolved;
         std::map<std::string, std::vector<std::string>> dependency_graph;
         for (const auto& dependency : composite.dependencies) {
@@ -3550,16 +3297,16 @@ Result<ApkgPackage> build_composite_apkg_archive(
             const auto dependency_key =
                 dependency_identity(dependency.plugin_id, dependency.version);
             if (dependency_key == root_dependency_key) {
-                return Result<ApkgPackage>::Error(sdk_status(
-                    ErrorCode::kInvalidArgument,
-                    "composite dependency graph contains a cycle to the root package",
-                    dependency_key, "Remove recursive package dependencies."));
+                return Result<ApkgPackage>::Error(
+                    sdk_status(ErrorCode::kInvalidArgument,
+                               "composite dependency graph contains a cycle to the root package",
+                               dependency_key, "Remove recursive package dependencies."));
             }
             if (depth > options.max_dependency_depth) {
-                return Result<ApkgPackage>::Error(sdk_status(
-                    ErrorCode::kResourceExhausted,
-                    "composite dependency depth exceeds build budget",
-                    dependency_key, "Flatten or split the dependency graph."));
+                return Result<ApkgPackage>::Error(
+                    sdk_status(ErrorCode::kResourceExhausted,
+                               "composite dependency depth exceeds build budget", dependency_key,
+                               "Flatten or split the dependency graph."));
             }
             const auto resolved_it = resolved.find(dependency_key);
             if (resolved_it != resolved.end()) {
@@ -3575,8 +3322,7 @@ Result<ApkgPackage> build_composite_apkg_archive(
             }
             const OrderedJson* match = nullptr;
             for (const auto& entry : registry["packages"]) {
-                if (!entry.is_object() ||
-                    entry.value("plugin_id", "") != dependency.plugin_id ||
+                if (!entry.is_object() || entry.value("plugin_id", "") != dependency.plugin_id ||
                     entry.value("plugin_version", "") != dependency.version) {
                     continue;
                 }
@@ -3584,31 +3330,30 @@ Result<ApkgPackage> build_composite_apkg_archive(
                     return Result<ApkgPackage>::Error(sdk_status(
                         ErrorCode::kCacheCorrupt,
                         "dependency store contains duplicate package identities",
-                        "registry.json.packages",
-                        "Rebuild the plugin registry before bundling."));
+                        "registry.json.packages", "Rebuild the plugin registry before bundling."));
                 }
                 match = &entry;
             }
             if (match == nullptr) {
-                return Result<ApkgPackage>::Error(sdk_status(
-                    ErrorCode::kPluginNotFound, "locked dependency is not installed",
-                    dependency.plugin_id,
-                    "Install the exact dependency before using --bundle-dependencies."));
+                return Result<ApkgPackage>::Error(
+                    sdk_status(ErrorCode::kPluginNotFound, "locked dependency is not installed",
+                               dependency.plugin_id,
+                               "Install the exact dependency before using --bundle-dependencies."));
             }
             if (match->value("package_digest", "") != dependency.package_digest) {
-                return Result<ApkgPackage>::Error(sdk_status(
-                    ErrorCode::kPluginVersionMismatch,
-                    "installed dependency digest does not match dependency lock",
-                    dependency.plugin_id,
-                    "Install the exact locked dependency version and digest."));
+                return Result<ApkgPackage>::Error(
+                    sdk_status(ErrorCode::kPluginVersionMismatch,
+                               "installed dependency digest does not match dependency lock",
+                               dependency.plugin_id,
+                               "Install the exact locked dependency version and digest."));
             }
             bool interface_match = false;
             if (match->contains("interfaces") && (*match)["interfaces"].is_array()) {
                 for (const auto& interface_entry : (*match)["interfaces"]) {
-                    interface_match = interface_match ||
+                    interface_match =
+                        interface_match ||
                         (interface_entry.is_object() &&
-                         interface_entry.value("interface_hash", "") ==
-                             dependency.interface_hash);
+                         interface_entry.value("interface_hash", "") == dependency.interface_hash);
                 }
             }
             if (!interface_match) {
@@ -3618,15 +3363,14 @@ Result<ApkgPackage> build_composite_apkg_archive(
                     dependency.plugin_id,
                     "Rebuild the composite against the installed dependency interface."));
             }
-            const auto install_root = io::path_from_utf8(
-                match->value("install_root", std::string{}));
+            const auto install_root =
+                io::path_from_utf8(match->value("install_root", std::string{}));
             if (!std::filesystem::is_directory(install_root, ec) || ec ||
                 !path_is_within(install_root, store_root)) {
-                return Result<ApkgPackage>::Error(sdk_status(
-                    ErrorCode::kCacheCorrupt,
-                    "dependency install root is missing or escapes the plugin store",
-                    dependency.plugin_id,
-                    "Repair the plugin store before bundling."));
+                return Result<ApkgPackage>::Error(
+                    sdk_status(ErrorCode::kCacheCorrupt,
+                               "dependency install root is missing or escapes the plugin store",
+                               dependency.plugin_id, "Repair the plugin store before bundling."));
             }
             if (++bundled_count > options.max_package_count) {
                 return Result<ApkgPackage>::Error(sdk_status(
@@ -3634,7 +3378,8 @@ Result<ApkgPackage> build_composite_apkg_archive(
                     "dependencies", "Reduce the dependency graph size."));
             }
             const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
-            const auto temporary_archive = std::filesystem::temp_directory_path() /
+            const auto temporary_archive =
+                std::filesystem::temp_directory_path() /
                 ("openocean-composite-dependency-" + std::to_string(nonce) + "-" +
                  std::to_string(bundled_count) + ".apkg");
             std::filesystem::remove(temporary_archive, ec);
@@ -3647,18 +3392,16 @@ Result<ApkgPackage> build_composite_apkg_archive(
                 std::filesystem::remove(temporary_archive, ec);
                 return Result<ApkgPackage>::Error(sdk_status(
                     ErrorCode::kCacheCorrupt,
-                    "bundled dependency changed after registry validation",
-                    dependency.plugin_id,
+                    "bundled dependency changed after registry validation", dependency.plugin_id,
                     "Reinstall the dependency from a validated APKG."));
             }
-            const auto package_spec_it = std::find_if(
-                packed.value().files.begin(), packed.value().files.end(),
-                [](const GeneratedFile& file) {
-                    return rel_string(file.relative_path) == "package-spec.json";
-                });
+            const auto package_spec_it =
+                std::find_if(packed.value().files.begin(), packed.value().files.end(),
+                             [](const GeneratedFile& file) {
+                                 return rel_string(file.relative_path) == "package-spec.json";
+                             });
             if (package_spec_it != packed.value().files.end()) {
-                auto dependency_spec =
-                    plugin_package_spec_from_json(package_spec_it->content);
+                auto dependency_spec = plugin_package_spec_from_json(package_spec_it->content);
                 if (dependency_spec.is_error()) {
                     std::filesystem::remove(temporary_archive, ec);
                     return Result<ApkgPackage>::Error(dependency_spec.status());
@@ -3669,8 +3412,7 @@ Result<ApkgPackage> build_composite_apkg_archive(
                     for (const auto& transitive :
                          dependency_spec.value().execution.composite->dependencies) {
                         dependency_graph[dependency_key].push_back(
-                            dependency_identity(transitive.plugin_id,
-                                                transitive.version));
+                            dependency_identity(transitive.plugin_id, transitive.version));
                         pending.emplace_back(transitive, depth + 1U);
                     }
                 }
@@ -3678,24 +3420,23 @@ Result<ApkgPackage> build_composite_apkg_archive(
             auto archive_content = read_binary_file_content(temporary_archive);
             std::filesystem::remove(temporary_archive, ec);
             if (archive_content.empty()) {
-                return Result<ApkgPackage>::Error(sdk_status(
-                    ErrorCode::kIoError, "bundled dependency archive is empty",
-                    dependency.plugin_id, "Retry the composite build."));
+                return Result<ApkgPackage>::Error(
+                    sdk_status(ErrorCode::kIoError, "bundled dependency archive is empty",
+                               dependency.plugin_id, "Retry the composite build."));
             }
             const auto archive_size = static_cast<std::uint64_t>(archive_content.size());
             if (archive_size > options.max_total_uncompressed_bytes - bundled_bytes) {
-                return Result<ApkgPackage>::Error(sdk_status(
-                    ErrorCode::kResourceExhausted,
-                    "bundled dependency bytes exceed aggregate budget",
-                    "dependencies", "Reduce bundled dependencies or use reference mode."));
+                return Result<ApkgPackage>::Error(
+                    sdk_status(ErrorCode::kResourceExhausted,
+                               "bundled dependency bytes exceed aggregate budget", "dependencies",
+                               "Reduce bundled dependencies or use reference mode."));
             }
             bundled_bytes += archive_size;
             resolved.emplace(dependency_key, dependency);
             build_options.additional_files.push_back(GeneratedFile{
                 GeneratedFileKind::kBundledPackage,
-                std::filesystem::path("dependencies") /
-                    (safe_token(dependency.plugin_id) + "-" +
-                     safe_token(dependency.version) + ".apkg"),
+                std::filesystem::path("dependencies") / (safe_token(dependency.plugin_id) + "-" +
+                                                         safe_token(dependency.version) + ".apkg"),
                 std::move(archive_content),
             });
         }
@@ -3706,8 +3447,8 @@ Result<ApkgPackage> build_composite_apkg_archive(
             const auto state = visit_state[key];
             if (state == 1) {
                 return sdk_status(ErrorCode::kInvalidArgument,
-                                  "composite dependency graph contains a cycle",
-                                  key, "Remove recursive package dependencies.");
+                                  "composite dependency graph contains a cycle", key,
+                                  "Remove recursive package dependencies.");
             }
             if (state == 2) return Status::Ok();
             visit_state[key] = 1;
@@ -3727,16 +3468,15 @@ Result<ApkgPackage> build_composite_apkg_archive(
         }
     }
 
-    auto package = build_sdk_package_from_spec(
-        spec.plugin.spec, SdkExecutorKind::kBlueprintProgram, {}, false,
-        spec.plugin.sdk_log);
+    auto package = build_sdk_package_from_spec(spec.plugin.spec, SdkExecutorKind::kBlueprintProgram,
+                                               {}, false, spec.plugin.sdk_log);
     package.license_text = spec.plugin.license_text;
     package.certification_fault_fixture = spec.plugin.certification_fault_fixture;
     package.package_spec_json = plugin_package_spec_to_json(spec).dump();
 
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto staging = std::filesystem::temp_directory_path() /
-        ("openocean-composite-build-" + std::to_string(nonce) + ".apkg");
+                         ("openocean-composite-build-" + std::to_string(nonce) + ".apkg");
     std::filesystem::remove_all(staging, ec);
     auto built = build_apkg_package(package, staging, build_options);
     if (built.is_error()) {
@@ -3754,9 +3494,9 @@ Result<ApkgPackage> build_composite_apkg_archive(
     std::error_code ec;
     std::filesystem::create_directories(staging, ec);
     if (ec) {
-        return Result<std::filesystem::path>::Error(sdk_status(
-            ErrorCode::kIoError, "failed to create APKG extraction staging directory",
-            "archive_path", "Verify temporary directory permissions."));
+        return Result<std::filesystem::path>::Error(
+            sdk_status(ErrorCode::kIoError, "failed to create APKG extraction staging directory",
+                       "archive_path", "Verify temporary directory permissions."));
     }
     archive* reader = archive_read_new();
     archive_read_support_format_zip(reader);
@@ -3786,19 +3526,18 @@ Result<ApkgPackage> build_composite_apkg_archive(
         const auto key = rel_string(relative.lexically_normal());
         const auto type = archive_entry_filetype(entry);
         const auto declared_size = archive_entry_size(entry);
-        if (raw == nullptr || key.empty() || unsafe_relative_path(relative) ||
-            type != AE_IFREG || archive_entry_symlink(entry) != nullptr ||
-            archive_entry_hardlink(entry) != nullptr || !paths.insert(key).second ||
-            ++entries > kMaxApkgArchiveEntries || declared_size < 0 ||
+        if (raw == nullptr || key.empty() || unsafe_relative_path(relative) || type != AE_IFREG ||
+            archive_entry_symlink(entry) != nullptr || archive_entry_hardlink(entry) != nullptr ||
+            !paths.insert(key).second || ++entries > kMaxApkgArchiveEntries || declared_size < 0 ||
             total_bytes + static_cast<std::uint64_t>(declared_size) > kMaxApkgArchiveBytes) {
             archive_read_close(reader);
             archive_read_free(reader);
             std::filesystem::remove_all(staging, ec);
-            return Result<std::filesystem::path>::Error(sdk_status(
-                ErrorCode::kInvalidArgument,
-                "compressed APKG contains an unsafe or unsupported entry",
-                key.empty() ? "archive.entry" : key,
-                "Use unique regular relative files within APKG limits."));
+            return Result<std::filesystem::path>::Error(
+                sdk_status(ErrorCode::kInvalidArgument,
+                           "compressed APKG contains an unsafe or unsupported entry",
+                           key.empty() ? "archive.entry" : key,
+                           "Use unique regular relative files within APKG limits."));
         }
         total_bytes += static_cast<std::uint64_t>(declared_size);
         const auto output = staging / relative.lexically_normal();
@@ -3824,9 +3563,9 @@ Result<ApkgPackage> build_composite_apkg_archive(
     archive_read_free(reader);
     if (ec || entries == 0) {
         std::filesystem::remove_all(staging, ec);
-        return Result<std::filesystem::path>::Error(sdk_status(
-            ErrorCode::kIoError, "failed to extract compressed APKG",
-            "archive_path", "Rebuild the archive and verify temporary storage."));
+        return Result<std::filesystem::path>::Error(
+            sdk_status(ErrorCode::kIoError, "failed to extract compressed APKG", "archive_path",
+                       "Rebuild the archive and verify temporary storage."));
     }
     return Result<std::filesystem::path>::Ok(staging);
 }
@@ -3845,48 +3584,33 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
         return result;
     }
     if (!std::filesystem::exists(package_root, ec) ||
-        !std::filesystem::is_directory(package_root, ec) ||
-        ec) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kFileNotFound,
-            ".apkg package root does not exist",
-            "package_root",
-            "Pass a generated .apkg directory package."));
+        !std::filesystem::is_directory(package_root, ec) || ec) {
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kFileNotFound, ".apkg package root does not exist",
+                       "package_root", "Pass a generated .apkg directory package."));
     }
 
-    auto package_text = read_text_file(package_root / "package.json",
-                                       "package.json");
+    auto package_text = read_text_file(package_root / "package.json", "package.json");
     if (package_text.is_error()) return Result<ApkgPackage>::Error(package_text.status());
-    auto manifest_text = read_text_file(package_root / "manifest.json",
-                                        "manifest.json");
+    auto manifest_text = read_text_file(package_root / "manifest.json", "manifest.json");
     if (manifest_text.is_error()) return Result<ApkgPackage>::Error(manifest_text.status());
-    auto digests_text = read_text_file(package_root / "digests.json",
-                                       "digests.json");
+    auto digests_text = read_text_file(package_root / "digests.json", "digests.json");
     if (digests_text.is_error()) return Result<ApkgPackage>::Error(digests_text.status());
 
-    const auto package_json = OrderedJson::parse(package_text.value(),
-                                                nullptr,
-                                                false);
+    const auto package_json = OrderedJson::parse(package_text.value(), nullptr, false);
     if (!package_json.is_object() ||
         package_json.value("format", "") != "openocean.apkg.directory.v1") {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kJsonSyntax,
-            ".apkg package metadata is invalid",
-            "package.json",
-            "Regenerate package.json with the SDK builder."));
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kJsonSyntax, ".apkg package metadata is invalid", "package.json",
+                       "Regenerate package.json with the SDK builder."));
     }
-    const auto digest_json = OrderedJson::parse(digests_text.value(),
-                                               nullptr,
-                                               false);
+    const auto digest_json = OrderedJson::parse(digests_text.value(), nullptr, false);
     if (!digest_json.is_object() ||
         digest_json.value("format", "") != "openocean.apkg.digests.v1" ||
-        !digest_json.contains("files") ||
-        !digest_json["files"].is_object()) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kJsonSyntax,
-            ".apkg digest metadata is invalid",
-            "digests.json",
-            "Regenerate digests.json with the SDK builder."));
+        !digest_json.contains("files") || !digest_json["files"].is_object()) {
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kJsonSyntax, ".apkg digest metadata is invalid", "digests.json",
+                       "Regenerate digests.json with the SDK builder."));
     }
 
     std::map<std::string, std::string> digests;
@@ -3896,40 +3620,32 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
         for (const auto& entry : package_json["files"]) {
             if (!entry.is_object()) continue;
             const auto path = entry.value("path", std::string{});
-            const auto kind = generated_file_kind_from_string(
-                entry.value("kind", std::string{}));
+            const auto kind = generated_file_kind_from_string(entry.value("kind", std::string{}));
             if (path.empty() || kind == GeneratedFileKind::kUnknown ||
                 !declared_kinds.emplace(path, kind).second) {
                 return Result<ApkgPackage>::Error(sdk_status(
-                    ErrorCode::kCacheCorrupt,
-                    ".apkg file kind metadata is invalid or duplicated",
-                    "package.json.files",
-                    "Rebuild the package with the official builder."));
+                    ErrorCode::kCacheCorrupt, ".apkg file kind metadata is invalid or duplicated",
+                    "package.json.files", "Rebuild the package with the official builder."));
             }
         }
     }
-    for (auto it = digest_json["files"].begin();
-         it != digest_json["files"].end();
-         ++it) {
+    for (auto it = digest_json["files"].begin(); it != digest_json["files"].end(); ++it) {
         const std::filesystem::path rel = it.key();
         if (unsafe_relative_path(rel) || !it.value().is_string()) {
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kInvalidArgument,
-                ".apkg digest entry is unsafe",
-                "digests.json.files." + it.key(),
-                "Use relative text file paths inside package digests."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kInvalidArgument, ".apkg digest entry is unsafe",
+                           "digests.json.files." + it.key(),
+                           "Use relative text file paths inside package digests."));
         }
         const auto expected = it.value().get<std::string>();
         const auto actual = digest_file(package_root / rel);
         if (actual.empty() || actual != expected) {
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kCacheCorrupt,
-                ".apkg file digest mismatch",
-                "digests.json.files." + it.key(),
-                "Rebuild the .apkg package before installing it."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kCacheCorrupt, ".apkg file digest mismatch",
+                           "digests.json.files." + it.key(),
+                           "Rebuild the .apkg package before installing it."));
         }
-        auto file_text = read_text_file(package_root / rel,
-                                        "digests.json.files." + it.key());
+        auto file_text = read_text_file(package_root / rel, "digests.json.files." + it.key());
         if (file_text.is_error()) return Result<ApkgPackage>::Error(file_text.status());
         GeneratedFile file;
         if (rel == "package.json") {
@@ -3938,10 +3654,8 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
             const auto kind_it = declared_kinds.find(it.key());
             if (kind_it == declared_kinds.end()) {
                 return Result<ApkgPackage>::Error(sdk_status(
-                    ErrorCode::kCacheCorrupt,
-                    ".apkg digest file is missing declared kind metadata",
-                    "package.json.files",
-                    "Rebuild the package with the official builder."));
+                    ErrorCode::kCacheCorrupt, ".apkg digest file is missing declared kind metadata",
+                    "package.json.files", "Rebuild the package with the official builder."));
             }
             file.kind = kind_it->second;
         }
@@ -3951,37 +3665,29 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
         digests[it.key()] = expected;
     }
 
-    files.push_back(GeneratedFile{GeneratedFileKind::kDigestJson,
-                                  "digests.json",
+    files.push_back(GeneratedFile{GeneratedFileKind::kDigestJson, "digests.json",
                                   std::move(digests_text).value()});
 
-    const auto expected_package_digest =
-        digest_json.value("package_digest", std::string{});
+    const auto expected_package_digest = digest_json.value("package_digest", std::string{});
     const auto actual_package_digest = package_digest(digests);
-    if (expected_package_digest.empty() ||
-        expected_package_digest != actual_package_digest) {
+    if (expected_package_digest.empty() || expected_package_digest != actual_package_digest) {
         return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kCacheCorrupt,
-            ".apkg package digest mismatch",
-            "digests.json.package_digest",
-            "Rebuild the .apkg package before installing it."));
+            ErrorCode::kCacheCorrupt, ".apkg package digest mismatch",
+            "digests.json.package_digest", "Rebuild the .apkg package before installing it."));
     }
 
     auto manifest = PluginManifest::from_json(manifest_text.value());
     PluginManifestValidator validator;
     if (!validator.validate(manifest).ok()) {
-        return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kPluginError,
-            ".apkg manifest failed validation",
-            "manifest.json",
-            "Fix the plugin manifest before installing the package."));
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kPluginError, ".apkg manifest failed validation", "manifest.json",
+                       "Fix the plugin manifest before installing the package."));
     }
 
     if (package_json.value("stable_abi_version", "") != wire::kStableAbiVersion ||
         package_json.value("payload_encoding", "") != wire::kStablePayloadEncoding) {
         return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kPluginVersionMismatch,
-            ".apkg stable ABI metadata is unsupported",
+            ErrorCode::kPluginVersionMismatch, ".apkg stable ABI metadata is unsupported",
             "package.json.stable_abi_version",
             "Rebuild the package with OpenOcean stable ABI v1 metadata."));
     }
@@ -3989,50 +3695,39 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
     if (interfaces_it == package_json.end() || !interfaces_it->is_array() ||
         interfaces_it->empty()) {
         return Result<ApkgPackage>::Error(sdk_status(
-            ErrorCode::kFieldMissing,
-            ".apkg package is missing stable interface metadata",
+            ErrorCode::kFieldMissing, ".apkg package is missing stable interface metadata",
             "package.json.interfaces",
             "Regenerate the package so every payload schema has an interface hash."));
     }
     for (std::size_t i = 0; i < interfaces_it->size(); ++i) {
         const auto& entry = (*interfaces_it)[i];
-        const auto field_path =
-            "package.json.interfaces[" + std::to_string(i) + "]";
+        const auto field_path = "package.json.interfaces[" + std::to_string(i) + "]";
         if (!entry.is_object()) {
             return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kTypeMismatch,
-                ".apkg interface entry must be an object",
-                field_path,
+                ErrorCode::kTypeMismatch, ".apkg interface entry must be an object", field_path,
                 "Use schema_id/schema_version/interface_hash/path for interface entries."));
         }
         const auto path = entry.value("path", std::string{});
         const auto schema_id = entry.value("schema_id", std::string{});
         const auto schema_version = entry.value("schema_version", std::string{});
         const auto interface_hash = entry.value("interface_hash", std::string{});
-        if (path.empty() || schema_id.empty() || schema_version.empty() ||
-            interface_hash.empty()) {
+        if (path.empty() || schema_id.empty() || schema_version.empty() || interface_hash.empty()) {
             return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kFieldMissing,
-                ".apkg interface entry is incomplete",
-                field_path,
+                ErrorCode::kFieldMissing, ".apkg interface entry is incomplete", field_path,
                 "Record schema id, version, interface hash, and interface file path."));
         }
         const std::filesystem::path rel = path;
         if (unsafe_relative_path(rel) || digests.find(path) == digests.end()) {
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kInvalidArgument,
-                ".apkg interface path is not covered by digests",
-                field_path + ".path",
-                "Only reference generated interface files inside the package."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kInvalidArgument,
+                           ".apkg interface path is not covered by digests", field_path + ".path",
+                           "Only reference generated interface files inside the package."));
         }
-        auto interface_text = read_text_file(package_root / rel,
-                                            field_path + ".path");
+        auto interface_text = read_text_file(package_root / rel, field_path + ".path");
         if (interface_text.is_error()) {
             return Result<ApkgPackage>::Error(interface_text.status());
         }
-        const auto interface_json = OrderedJson::parse(interface_text.value(),
-                                                      nullptr,
-                                                      false);
+        const auto interface_json = OrderedJson::parse(interface_text.value(), nullptr, false);
         if (!interface_json.is_object() ||
             interface_json.value("format", "") != "openocean.stable_interface.v1" ||
             interface_json.value("stable_abi_version", "") != wire::kStableAbiVersion ||
@@ -4042,11 +3737,10 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
             interface_json.value("interface_hash", "") != interface_hash ||
             !interface_json.contains("canonical_schema") ||
             !interface_json["canonical_schema"].is_object()) {
-            return Result<ApkgPackage>::Error(sdk_status(
-                ErrorCode::kPluginVersionMismatch,
-                ".apkg interface metadata does not match package index",
-                field_path,
-                "Rebuild the package from the same interface_bind declaration."));
+            return Result<ApkgPackage>::Error(
+                sdk_status(ErrorCode::kPluginVersionMismatch,
+                           ".apkg interface metadata does not match package index", field_path,
+                           "Rebuild the package from the same interface_bind declaration."));
         }
     }
 
@@ -4060,13 +3754,10 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
 }
 
 Result<InstalledPluginPackage> install_single_apkg_package(
-    const std::filesystem::path& package_root,
-    const PluginInstallOptions& options) {
+    const std::filesystem::path& package_root, const PluginInstallOptions& options) {
     if (options.plugin_store_root.empty()) {
         return Result<InstalledPluginPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "plugin store root is required",
-            "plugin_store_root",
+            ErrorCode::kInvalidArgument, "plugin store root is required", "plugin_store_root",
             "Pass a writable plugin store root for SDK installation."));
     }
 
@@ -4074,11 +3765,10 @@ Result<InstalledPluginPackage> install_single_apkg_package(
     const auto plugin_store_root =
         std::filesystem::absolute(options.plugin_store_root, ec).lexically_normal();
     if (ec || plugin_store_root.empty()) {
-        return Result<InstalledPluginPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "plugin store root could not be resolved to an absolute path",
-            "plugin_store_root",
-            "Pass a valid local plugin store path."));
+        return Result<InstalledPluginPackage>::Error(
+            sdk_status(ErrorCode::kInvalidArgument,
+                       "plugin store root could not be resolved to an absolute path",
+                       "plugin_store_root", "Pass a valid local plugin store path."));
     }
 
     auto inspected = inspect_apkg_package(package_root);
@@ -4092,11 +3782,11 @@ Result<InstalledPluginPackage> install_single_apkg_package(
     const bool replacing = std::filesystem::exists(install_root, ec) && !ec;
     if (replacing) {
         if (options.mode == PluginInstallMode::kRejectExisting) {
-            return Result<InstalledPluginPackage>::Error(sdk_status(
-                ErrorCode::kPluginVersionMismatch,
-                "plugin package version is already installed",
-                "plugin_id",
-                "Install a different plugin version or explicitly choose replacement outside SDK v1 defaults."));
+            return Result<InstalledPluginPackage>::Error(
+                sdk_status(ErrorCode::kPluginVersionMismatch,
+                           "plugin package version is already installed", "plugin_id",
+                           "Install a different plugin version or explicitly choose replacement "
+                           "outside SDK v1 defaults."));
         }
     }
 
@@ -4106,21 +3796,17 @@ Result<InstalledPluginPackage> install_single_apkg_package(
     const auto staging_root = staging_parent / ("i-" + transaction_token);
     std::filesystem::create_directories(staging_root, ec);
     if (ec) {
-        return Result<InstalledPluginPackage>::Error(sdk_status(
-            ErrorCode::kIoError,
-            "failed to create isolated plugin staging root",
-            io::path_to_utf8(staging_root),
-            "Choose a writable plugin store root."));
+        return Result<InstalledPluginPackage>::Error(
+            sdk_status(ErrorCode::kIoError, "failed to create isolated plugin staging root",
+                       io::path_to_utf8(staging_root), "Choose a writable plugin store root."));
     }
 
     for (const auto& file : package.files) {
         if (unsafe_relative_path(file.relative_path)) {
             std::filesystem::remove_all(staging_root, ec);
             return Result<InstalledPluginPackage>::Error(sdk_status(
-                ErrorCode::kInvalidArgument,
-                "SDK package contains unsafe install path",
-                rel_string(file.relative_path),
-                "Rebuild the package with safe relative paths."));
+                ErrorCode::kInvalidArgument, "SDK package contains unsafe install path",
+                rel_string(file.relative_path), "Rebuild the package with safe relative paths."));
         }
         auto status = write_generated_file(staging_root, file);
         if (!status.ok()) {
@@ -4144,7 +3830,8 @@ Result<InstalledPluginPackage> install_single_apkg_package(
     }
 
     OrderedJson package_metadata = OrderedJson::object();
-    const auto metadata_file = std::find_if(package.files.begin(), package.files.end(),
+    const auto metadata_file = std::find_if(
+        package.files.begin(), package.files.end(),
         [](const GeneratedFile& file) { return rel_string(file.relative_path) == "package.json"; });
     if (metadata_file != package.files.end()) {
         package_metadata = OrderedJson::parse(metadata_file->content, nullptr, false);
@@ -4155,20 +3842,18 @@ Result<InstalledPluginPackage> install_single_apkg_package(
     bool registry_match_found = false;
     for (const auto& entry : registry["packages"]) {
         const bool matches = entry.is_object() &&
-            entry.value("plugin_id", "") == package.manifest.plugin_id &&
-            entry.value("plugin_version", "") == package.manifest.version;
+                             entry.value("plugin_id", "") == package.manifest.plugin_id &&
+                             entry.value("plugin_version", "") == package.manifest.version;
         registry_match_found = registry_match_found || matches;
         if (matches && options.mode == PluginInstallMode::kRejectExisting) {
-            return Result<InstalledPluginPackage>::Error(sdk_status(
-                ErrorCode::kPluginVersionMismatch,
-                "plugin package version is already registered",
-                "registry.json.packages",
-                "Install a different plugin version or use a clean plugin store."));
+            return Result<InstalledPluginPackage>::Error(
+                sdk_status(ErrorCode::kPluginVersionMismatch,
+                           "plugin package version is already registered", "registry.json.packages",
+                           "Install a different plugin version or use a clean plugin store."));
         }
         if (matches && options.mode == PluginInstallMode::kEnsureExisting) {
             std::filesystem::remove_all(staging_root, ec);
-            if (!replacing ||
-                entry.value("package_digest", "") != package.package_digest) {
+            if (!replacing || entry.value("package_digest", "") != package.package_digest) {
                 return Result<InstalledPluginPackage>::Error(sdk_status(
                     ErrorCode::kPluginVersionMismatch,
                     "installed plugin identity does not match the immutable package digest",
@@ -4185,24 +3870,22 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         }
         if (!matches) retained_packages.push_back(entry);
     }
-    if (options.mode == PluginInstallMode::kEnsureExisting && replacing &&
-        !registry_match_found) {
+    if (options.mode == PluginInstallMode::kEnsureExisting && replacing && !registry_match_found) {
         std::filesystem::remove_all(staging_root, ec);
-        return Result<InstalledPluginPackage>::Error(sdk_status(
-            ErrorCode::kCacheCorrupt,
-            "plugin install directory exists without a matching registry entry",
-            io::path_to_utf8(install_root),
-            "Repair the plugin store before ensuring bundled packages."));
+        return Result<InstalledPluginPackage>::Error(
+            sdk_status(ErrorCode::kCacheCorrupt,
+                       "plugin install directory exists without a matching registry entry",
+                       io::path_to_utf8(install_root),
+                       "Repair the plugin store before ensuring bundled packages."));
     }
     registry["packages"] = std::move(retained_packages);
     const auto previous_generation = registry.value("generation", std::uint64_t{0});
     if (previous_generation == std::numeric_limits<std::uint64_t>::max()) {
         std::filesystem::remove_all(staging_root, ec);
-        return Result<InstalledPluginPackage>::Error(sdk_status(
-            ErrorCode::kResourceExhausted,
-            "plugin store generation is exhausted",
-            "registry.json.generation",
-            "Create a new plugin store and reinstall validated packages."));
+        return Result<InstalledPluginPackage>::Error(
+            sdk_status(ErrorCode::kResourceExhausted, "plugin store generation is exhausted",
+                       "registry.json.generation",
+                       "Create a new plugin store and reinstall validated packages."));
     }
     const auto store_generation = previous_generation + 1U;
     registry["generation"] = store_generation;
@@ -4217,8 +3900,7 @@ Result<InstalledPluginPackage> install_single_apkg_package(
             std::filesystem::remove_all(staging_root, ec);
             return Result<InstalledPluginPackage>::Error(sdk_status(
                 ErrorCode::kIoError, "failed to stage existing plugin replacement",
-                io::path_to_utf8(install_root),
-                "Close plugin files and retry installation."));
+                io::path_to_utf8(install_root), "Close plugin files and retry installation."));
         }
     }
     std::filesystem::rename(staging_root, install_root, ec);
@@ -4230,8 +3912,7 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         std::filesystem::remove_all(staging_root, ec);
         return Result<InstalledPluginPackage>::Error(sdk_status(
             ErrorCode::kIoError, "failed to atomically publish plugin package",
-            io::path_to_utf8(install_root),
-            "Verify plugin store permissions and retry."));
+            io::path_to_utf8(install_root), "Verify plugin store permissions and retry."));
     }
     const auto rollback_install = [&] {
         std::error_code rollback_ec;
@@ -4260,11 +3941,9 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         {"generation", store_generation},
     };
     registry_entry["stable_abi_version"] =
-        package_metadata.value("stable_abi_version",
-                               std::string(wire::kStableAbiVersion));
+        package_metadata.value("stable_abi_version", std::string(wire::kStableAbiVersion));
     registry_entry["payload_encoding"] =
-        package_metadata.value("payload_encoding",
-                               std::string(wire::kStablePayloadEncoding));
+        package_metadata.value("payload_encoding", std::string(wire::kStablePayloadEncoding));
     registry_entry["interfaces"] =
         package_metadata.contains("interfaces") && package_metadata["interfaces"].is_array()
             ? package_metadata["interfaces"]
@@ -4286,10 +3965,8 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         std::vector<PluginManifest> manifests;
         for (const auto& entry : registry["packages"]) {
             if (!entry.is_object()) continue;
-            const auto root = io::path_from_utf8(
-                entry.value("install_root", std::string{}));
-            auto text = read_text_file(root / "manifest.json",
-                                       "registry.json.packages.manifest");
+            const auto root = io::path_from_utf8(entry.value("install_root", std::string{}));
+            auto text = read_text_file(root / "manifest.json", "registry.json.packages.manifest");
             if (text.is_error()) continue;
             auto manifest = PluginManifest::from_json(text.value());
             if (!manifest.plugin_id.empty()) manifests.push_back(std::move(manifest));
@@ -4307,8 +3984,7 @@ Result<InstalledPluginPackage> install_single_apkg_package(
                 rollback_install();
                 return Result<InstalledPluginPackage>::Error(sdk_status(
                     ErrorCode::kPluginVersionMismatch,
-                    "plugin store and hot reload generations diverged",
-                    "registry.json.generation",
+                    "plugin store and hot reload generations diverged", "registry.json.generation",
                     "Reopen the Engine against a clean plugin store."));
             }
         }
@@ -4333,22 +4009,19 @@ struct CompositeInstallCandidate {
     bool is_root = false;
 };
 
-[[nodiscard]] std::string package_identity(std::string_view plugin_id,
-                                           std::string_view version) {
+[[nodiscard]] std::string package_identity(std::string_view plugin_id, std::string_view version) {
     return std::string(plugin_id) + "@" + std::string(version);
 }
 
-[[nodiscard]] const GeneratedFile* package_file(const ApkgPackage& package,
-                                                std::string_view path) {
-    const auto it = std::find_if(package.files.begin(), package.files.end(),
-                                 [&](const GeneratedFile& file) {
-                                     return rel_string(file.relative_path) == path;
-                                 });
+[[nodiscard]] const GeneratedFile* package_file(const ApkgPackage& package, std::string_view path) {
+    const auto it = std::find_if(
+        package.files.begin(), package.files.end(),
+        [&](const GeneratedFile& file) { return rel_string(file.relative_path) == path; });
     return it == package.files.end() ? nullptr : &(*it);
 }
 
 [[nodiscard]] bool package_has_interface_hash(const ApkgPackage& package,
-                                               std::string_view interface_hash) {
+                                              std::string_view interface_hash) {
     const auto* file = package_file(package, "package.json");
     if (file == nullptr) return false;
     const auto metadata = OrderedJson::parse(file->content, nullptr, false);
@@ -4356,16 +4029,14 @@ struct CompositeInstallCandidate {
         !metadata["interfaces"].is_array()) {
         return false;
     }
-    return std::any_of(metadata["interfaces"].begin(),
-                       metadata["interfaces"].end(),
+    return std::any_of(metadata["interfaces"].begin(), metadata["interfaces"].end(),
                        [&](const OrderedJson& entry) {
                            return entry.is_object() &&
-                               entry.value("interface_hash", "") == interface_hash;
+                                  entry.value("interface_hash", "") == interface_hash;
                        });
 }
 
-[[nodiscard]] Result<OrderedJson> read_plugin_registry(
-    const std::filesystem::path& store_root) {
+[[nodiscard]] Result<OrderedJson> read_plugin_registry(const std::filesystem::path& store_root) {
     const auto registry_path = store_root / "registry.json";
     std::error_code ec;
     if (!std::filesystem::exists(registry_path, ec) || ec) {
@@ -4379,20 +4050,18 @@ struct CompositeInstallCandidate {
     auto text = read_text_file(registry_path, "registry.json");
     if (text.is_error()) return Result<OrderedJson>::Error(text.status());
     auto registry = OrderedJson::parse(text.value(), nullptr, false);
-    if (!registry.is_object() ||
-        registry.value("format", "") != "openocean.plugin_store.v1" ||
+    if (!registry.is_object() || registry.value("format", "") != "openocean.plugin_store.v1" ||
         !registry.contains("packages") || !registry["packages"].is_array()) {
-        return Result<OrderedJson>::Error(sdk_status(
-            ErrorCode::kCacheCorrupt, "plugin store registry is malformed",
-            "registry.json", "Repair the registry before installing packages."));
+        return Result<OrderedJson>::Error(
+            sdk_status(ErrorCode::kCacheCorrupt, "plugin store registry is malformed",
+                       "registry.json", "Repair the registry before installing packages."));
     }
     return Result<OrderedJson>::Ok(std::move(registry));
 }
 
-[[nodiscard]] const OrderedJson* registry_package(
-    const OrderedJson& registry,
-    std::string_view plugin_id,
-    std::string_view version) {
+[[nodiscard]] const OrderedJson* registry_package(const OrderedJson& registry,
+                                                  std::string_view plugin_id,
+                                                  std::string_view version) {
     const OrderedJson* match = nullptr;
     for (const auto& entry : registry["packages"]) {
         if (!entry.is_object() || entry.value("plugin_id", "") != plugin_id ||
@@ -4407,21 +4076,20 @@ struct CompositeInstallCandidate {
 
 }  // namespace
 
-Result<InstalledPluginPackage> install_apkg_package(
-    const std::filesystem::path& package_root,
-    const PluginInstallOptions& options) {
+Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path& package_root,
+                                                    const PluginInstallOptions& options) {
     if (options.plugin_store_root.empty()) {
-        return Result<InstalledPluginPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument, "plugin store root is required",
-            "plugin_store_root", "Pass a writable plugin store root."));
+        return Result<InstalledPluginPackage>::Error(
+            sdk_status(ErrorCode::kInvalidArgument, "plugin store root is required",
+                       "plugin_store_root", "Pass a writable plugin store root."));
     }
     std::error_code ec;
     const auto store_root =
         std::filesystem::absolute(options.plugin_store_root, ec).lexically_normal();
     if (ec || store_root.empty()) {
-        return Result<InstalledPluginPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument, "plugin store root is invalid",
-            "plugin_store_root", "Pass a valid local plugin store path."));
+        return Result<InstalledPluginPackage>::Error(
+            sdk_status(ErrorCode::kInvalidArgument, "plugin store root is invalid",
+                       "plugin_store_root", "Pass a valid local plugin store path."));
     }
 
     auto root_package = inspect_apkg_package(package_root);
@@ -4431,9 +4099,7 @@ Result<InstalledPluginPackage> install_apkg_package(
     const auto* root_spec_file = package_file(root_package.value(), "package-spec.json");
     const bool has_bundled_dependencies = std::any_of(
         root_package.value().files.begin(), root_package.value().files.end(),
-        [](const GeneratedFile& file) {
-            return file.kind == GeneratedFileKind::kBundledPackage;
-        });
+        [](const GeneratedFile& file) { return file.kind == GeneratedFileKind::kBundledPackage; });
     if (root_spec_file == nullptr && !has_bundled_dependencies) {
         return install_single_apkg_package(package_root, options);
     }
@@ -4442,8 +4108,7 @@ Result<InstalledPluginPackage> install_apkg_package(
         if (parsed_root_spec.is_error()) {
             return Result<InstalledPluginPackage>::Error(parsed_root_spec.status());
         }
-        if (parsed_root_spec.value().execution.kind !=
-                PackageExecutionKind::kBlueprintProgram &&
+        if (parsed_root_spec.value().execution.kind != PackageExecutionKind::kBlueprintProgram &&
             !has_bundled_dependencies) {
             return install_single_apkg_package(package_root, options);
         }
@@ -4452,12 +4117,12 @@ Result<InstalledPluginPackage> install_apkg_package(
     const auto transaction_token =
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     const auto extraction_root = std::filesystem::temp_directory_path() /
-        ("openocean-composite-install-" + transaction_token);
+                                 ("openocean-composite-install-" + transaction_token);
     std::filesystem::create_directories(extraction_root, ec);
     if (ec) {
-        return Result<InstalledPluginPackage>::Error(sdk_status(
-            ErrorCode::kIoError, "failed to create dependency validation staging root",
-            "plugin_store_root", "Verify temporary directory permissions."));
+        return Result<InstalledPluginPackage>::Error(
+            sdk_status(ErrorCode::kIoError, "failed to create dependency validation staging root",
+                       "plugin_store_root", "Verify temporary directory permissions."));
     }
     const auto cleanup = [&] {
         std::error_code cleanup_ec;
@@ -4485,13 +4150,13 @@ Result<InstalledPluginPackage> install_apkg_package(
             if (file.kind != GeneratedFileKind::kBundledPackage) continue;
             if (candidates.size() >= kMaxCompositeInstallPackages) {
                 cleanup();
-                return Result<InstalledPluginPackage>::Error(sdk_status(
-                    ErrorCode::kResourceExhausted,
-                    "composite dependency package count exceeds install budget",
-                    "dependencies", "Reduce the bundled dependency graph."));
+                return Result<InstalledPluginPackage>::Error(
+                    sdk_status(ErrorCode::kResourceExhausted,
+                               "composite dependency package count exceeds install budget",
+                               "dependencies", "Reduce the bundled dependency graph."));
             }
-            const auto nested_path = extraction_root /
-                ("dependency-" + std::to_string(candidates.size()) + ".apkg");
+            const auto nested_path =
+                extraction_root / ("dependency-" + std::to_string(candidates.size()) + ".apkg");
             auto write_status = write_text_file(nested_path, file.content);
             if (!write_status.ok()) {
                 cleanup();
@@ -4506,14 +4171,12 @@ Result<InstalledPluginPackage> install_apkg_package(
                                                      nested.value().manifest.version);
             const auto existing = candidates.find(nested_key);
             if (existing != candidates.end()) {
-                if (existing->second.package.package_digest !=
-                    nested.value().package_digest) {
+                if (existing->second.package.package_digest != nested.value().package_digest) {
                     cleanup();
                     return Result<InstalledPluginPackage>::Error(sdk_status(
                         ErrorCode::kPluginVersionMismatch,
                         "bundled dependencies contain the same version with different digests",
-                        nested_key,
-                        "Bundle one immutable digest for each plugin id and version."));
+                        nested_key, "Bundle one immutable digest for each plugin id and version."));
                 }
                 continue;
             }
@@ -4539,23 +4202,22 @@ Result<InstalledPluginPackage> install_apkg_package(
     visit = [&](const std::string& key, std::size_t depth) -> Status {
         if (depth > kMaxCompositeInstallDepth) {
             return sdk_status(ErrorCode::kResourceExhausted,
-                              "composite dependency depth exceeds install budget",
-                              key, "Flatten or split the dependency graph.");
+                              "composite dependency depth exceeds install budget", key,
+                              "Flatten or split the dependency graph.");
         }
         const auto state = visit_state[key];
         if (state == 1) {
             return sdk_status(ErrorCode::kInvalidArgument,
-                              "composite dependency graph contains a cycle",
-                              key, "Remove recursive package dependencies.");
+                              "composite dependency graph contains a cycle", key,
+                              "Remove recursive package dependencies.");
         }
         if (state == 2) return Status::Ok();
         visit_state[key] = 1;
 
         const auto candidate_it = candidates.find(key);
         if (candidate_it == candidates.end()) {
-            return sdk_status(ErrorCode::kPluginNotFound,
-                              "dependency candidate is unavailable", key,
-                              "Install or bundle the exact dependency.");
+            return sdk_status(ErrorCode::kPluginNotFound, "dependency candidate is unavailable",
+                              key, "Install or bundle the exact dependency.");
         }
         const auto* candidate_spec_file =
             package_file(candidate_it->second.package, "package-spec.json");
@@ -4566,8 +4228,7 @@ Result<InstalledPluginPackage> install_apkg_package(
             parsed_candidate_spec = std::move(spec_result).value();
         }
         if (parsed_candidate_spec.has_value() &&
-            parsed_candidate_spec->execution.kind ==
-                PackageExecutionKind::kBlueprintProgram &&
+            parsed_candidate_spec->execution.kind == PackageExecutionKind::kBlueprintProgram &&
             parsed_candidate_spec->execution.composite.has_value()) {
             for (const auto& dependency :
                  parsed_candidate_spec->execution.composite->dependencies) {
@@ -4576,14 +4237,12 @@ Result<InstalledPluginPackage> install_apkg_package(
                 const auto bundled_it = candidates.find(dependency_key);
                 if (bundled_it != candidates.end()) {
                     referenced_bundles.insert(dependency_key);
-                    if (bundled_it->second.package.package_digest !=
-                            dependency.package_digest ||
+                    if (bundled_it->second.package.package_digest != dependency.package_digest ||
                         !package_has_interface_hash(bundled_it->second.package,
                                                     dependency.interface_hash)) {
                         return sdk_status(
                             ErrorCode::kPluginVersionMismatch,
-                            "bundled dependency does not match the exact lock",
-                            dependency_key,
+                            "bundled dependency does not match the exact lock", dependency_key,
                             "Rebuild the bundle from the locked package and interface.");
                     }
                     auto status = visit(dependency_key, depth + 1U);
@@ -4591,30 +4250,26 @@ Result<InstalledPluginPackage> install_apkg_package(
                     continue;
                 }
 
-                const auto* installed = registry_package(
-                    registry, dependency.plugin_id, dependency.version);
+                const auto* installed =
+                    registry_package(registry, dependency.plugin_id, dependency.version);
                 if (installed == nullptr ||
-                    installed->value("package_digest", "") !=
-                        dependency.package_digest) {
-                    return sdk_status(ErrorCode::kPluginNotFound,
-                                      "locked dependency is neither bundled nor installed",
-                                      dependency_key,
-                                      "Install the exact dependency or rebuild with bundling enabled.");
+                    installed->value("package_digest", "") != dependency.package_digest) {
+                    return sdk_status(
+                        ErrorCode::kPluginNotFound,
+                        "locked dependency is neither bundled nor installed", dependency_key,
+                        "Install the exact dependency or rebuild with bundling enabled.");
                 }
                 bool interface_match = false;
-                if (installed->contains("interfaces") &&
-                    (*installed)["interfaces"].is_array()) {
+                if (installed->contains("interfaces") && (*installed)["interfaces"].is_array()) {
                     for (const auto& entry : (*installed)["interfaces"]) {
                         interface_match = interface_match ||
-                            (entry.is_object() &&
-                             entry.value("interface_hash", "") ==
-                                 dependency.interface_hash);
+                                          (entry.is_object() && entry.value("interface_hash", "") ==
+                                                                    dependency.interface_hash);
                     }
                 }
                 if (!interface_match) {
                     return sdk_status(ErrorCode::kPluginVersionMismatch,
-                                      "installed dependency interface hash drifted",
-                                      dependency_key,
+                                      "installed dependency interface hash drifted", dependency_key,
                                       "Install the exact locked interface.");
                 }
             }
@@ -4632,10 +4287,10 @@ Result<InstalledPluginPackage> install_apkg_package(
     for (const auto& [key, candidate] : candidates) {
         if (!candidate.is_root && referenced_bundles.find(key) == referenced_bundles.end()) {
             cleanup();
-            return Result<InstalledPluginPackage>::Error(sdk_status(
-                ErrorCode::kInvalidArgument,
-                "composite package contains an unreferenced bundled dependency",
-                key, "Remove undeclared packages from the bundle."));
+            return Result<InstalledPluginPackage>::Error(
+                sdk_status(ErrorCode::kInvalidArgument,
+                           "composite package contains an unreferenced bundled dependency", key,
+                           "Remove undeclared packages from the bundle."));
         }
     }
 
@@ -4643,37 +4298,33 @@ Result<InstalledPluginPackage> install_apkg_package(
     std::optional<InstalledPluginPackage> installed_root;
     for (const auto& key : install_order) {
         const auto& candidate = candidates.at(key);
-        const auto* existing = registry_package(
-            registry, candidate.package.manifest.plugin_id,
-            candidate.package.manifest.version);
+        const auto* existing = registry_package(registry, candidate.package.manifest.plugin_id,
+                                                candidate.package.manifest.version);
         if (existing != nullptr) {
-            if (existing->value("package_digest", "") !=
-                candidate.package.package_digest) {
+            if (existing->value("package_digest", "") != candidate.package.package_digest) {
                 cleanup();
                 return Result<InstalledPluginPackage>::Error(sdk_status(
                     ErrorCode::kPluginVersionMismatch,
-                    "installed package identity conflicts with immutable bundle digest",
-                    key, "Install the composite into a clean store or use a new version."));
+                    "installed package identity conflicts with immutable bundle digest", key,
+                    "Install the composite into a clean store or use a new version."));
             }
             if (candidate.is_root) {
                 if (options.mode == PluginInstallMode::kEnsureExisting) {
                     InstalledPluginPackage ensured;
-                    ensured.install_root = io::path_from_utf8(existing->value(
-                        "install_root", std::string{}));
+                    ensured.install_root =
+                        io::path_from_utf8(existing->value("install_root", std::string{}));
                     ensured.manifest = candidate.package.manifest;
                     ensured.package_digest = candidate.package.package_digest;
-                    ensured.generation = existing->value(
-                        "generation", std::uint64_t{0});
+                    ensured.generation = existing->value("generation", std::uint64_t{0});
                     ensured.already_installed = true;
                     cleanup();
-                    return Result<InstalledPluginPackage>::Ok(
-                        std::move(ensured));
+                    return Result<InstalledPluginPackage>::Ok(std::move(ensured));
                 }
                 cleanup();
-                return Result<InstalledPluginPackage>::Error(sdk_status(
-                    ErrorCode::kPluginVersionMismatch,
-                    "composite root package version is already installed",
-                    key, "Build a new immutable version."));
+                return Result<InstalledPluginPackage>::Error(
+                    sdk_status(ErrorCode::kPluginVersionMismatch,
+                               "composite root package version is already installed", key,
+                               "Build a new immutable version."));
             }
             continue;
         }
@@ -4702,42 +4353,36 @@ Result<InstalledPluginPackage> install_apkg_package(
 
     cleanup();
     if (!installed_root.has_value()) {
-        return Result<InstalledPluginPackage>::Error(sdk_status(
-            ErrorCode::kInternal, "composite root package was not published",
-            root_key, "Retry installation into a clean plugin store."));
+        return Result<InstalledPluginPackage>::Error(
+            sdk_status(ErrorCode::kInternal, "composite root package was not published", root_key,
+                       "Retry installation into a clean plugin store."));
     }
     return Result<InstalledPluginPackage>::Ok(std::move(*installed_root));
 }
 
-Result<RemovedPluginPackage> uninstall_apkg_package(
-    std::string_view plugin_id,
-    std::string_view plugin_version,
-    const PluginInstallOptions& options) {
+Result<RemovedPluginPackage> uninstall_apkg_package(std::string_view plugin_id,
+                                                    std::string_view plugin_version,
+                                                    const PluginInstallOptions& options) {
     if (options.plugin_store_root.empty()) {
-        return Result<RemovedPluginPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "plugin store root is required",
-            "plugin_store_root",
-            "Pass the Engine-owned plugin store root."));
+        return Result<RemovedPluginPackage>::Error(
+            sdk_status(ErrorCode::kInvalidArgument, "plugin store root is required",
+                       "plugin_store_root", "Pass the Engine-owned plugin store root."));
     }
     if (plugin_id.empty() || plugin_version.empty() || contains_nul(plugin_id) ||
         contains_nul(plugin_version)) {
-        return Result<RemovedPluginPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "plugin identity is invalid",
-            "plugin_id",
-            "Provide a non-empty plugin id and version without NUL bytes."));
+        return Result<RemovedPluginPackage>::Error(
+            sdk_status(ErrorCode::kInvalidArgument, "plugin identity is invalid", "plugin_id",
+                       "Provide a non-empty plugin id and version without NUL bytes."));
     }
 
     std::error_code ec;
     const auto plugin_store_root =
         std::filesystem::absolute(options.plugin_store_root, ec).lexically_normal();
     if (ec || plugin_store_root.empty()) {
-        return Result<RemovedPluginPackage>::Error(sdk_status(
-            ErrorCode::kInvalidArgument,
-            "plugin store root could not be resolved to an absolute path",
-            "plugin_store_root",
-            "Pass a valid local plugin store path."));
+        return Result<RemovedPluginPackage>::Error(
+            sdk_status(ErrorCode::kInvalidArgument,
+                       "plugin store root could not be resolved to an absolute path",
+                       "plugin_store_root", "Pass a valid local plugin store path."));
     }
 
     const auto registry_path = plugin_store_root / "registry.json";
@@ -4750,9 +4395,7 @@ Result<RemovedPluginPackage> uninstall_apkg_package(
         registry.value("format", std::string{}) != "openocean.plugin_store.v1" ||
         !registry.contains("packages") || !registry["packages"].is_array()) {
         return Result<RemovedPluginPackage>::Error(sdk_status(
-            ErrorCode::kCacheCorrupt,
-            "plugin store registry is malformed",
-            "registry.json",
+            ErrorCode::kCacheCorrupt, "plugin store registry is malformed", "registry.json",
             "Restore or rebuild the plugin store registry before uninstalling."));
     }
 
@@ -4760,13 +4403,12 @@ Result<RemovedPluginPackage> uninstall_apkg_package(
     std::optional<OrderedJson> removed_entry;
     for (const auto& entry : registry["packages"]) {
         const bool matches = entry.is_object() &&
-            entry.value("plugin_id", std::string{}) == plugin_id &&
-            entry.value("plugin_version", std::string{}) == plugin_version;
+                             entry.value("plugin_id", std::string{}) == plugin_id &&
+                             entry.value("plugin_version", std::string{}) == plugin_version;
         if (matches) {
             if (removed_entry.has_value()) {
                 return Result<RemovedPluginPackage>::Error(sdk_status(
-                    ErrorCode::kCacheCorrupt,
-                    "plugin store contains duplicate package identities",
+                    ErrorCode::kCacheCorrupt, "plugin store contains duplicate package identities",
                     "registry.json.packages",
                     "Rebuild the registry from installed package directories."));
             }
@@ -4776,31 +4418,28 @@ Result<RemovedPluginPackage> uninstall_apkg_package(
         }
     }
     if (!removed_entry.has_value()) {
-        return Result<RemovedPluginPackage>::Error(sdk_status(
-            ErrorCode::kPluginNotFound,
-            "plugin package is not installed",
-            "registry.json.packages",
-            "Refresh the plugin list before uninstalling."));
+        return Result<RemovedPluginPackage>::Error(
+            sdk_status(ErrorCode::kPluginNotFound, "plugin package is not installed",
+                       "registry.json.packages", "Refresh the plugin list before uninstalling."));
     }
 
-    const auto install_root = io::path_from_utf8(
-        removed_entry->value("install_root", std::string{}));
+    const auto install_root =
+        io::path_from_utf8(removed_entry->value("install_root", std::string{}));
     if (install_root.empty() || !std::filesystem::is_directory(install_root, ec) || ec ||
         !path_is_within(install_root, plugin_store_root)) {
-        return Result<RemovedPluginPackage>::Error(sdk_status(
-            ErrorCode::kCacheCorrupt,
-            "registered plugin install root is missing or escapes the plugin store",
-            "registry.json.packages.install_root",
-            "Repair the registry without deleting arbitrary filesystem paths."));
+        return Result<RemovedPluginPackage>::Error(
+            sdk_status(ErrorCode::kCacheCorrupt,
+                       "registered plugin install root is missing or escapes the plugin store",
+                       "registry.json.packages.install_root",
+                       "Repair the registry without deleting arbitrary filesystem paths."));
     }
 
     const auto previous_generation = registry.value("generation", std::uint64_t{0});
     if (previous_generation == std::numeric_limits<std::uint64_t>::max()) {
-        return Result<RemovedPluginPackage>::Error(sdk_status(
-            ErrorCode::kResourceExhausted,
-            "plugin store generation is exhausted",
-            "registry.json.generation",
-            "Create a new plugin store and reinstall validated packages."));
+        return Result<RemovedPluginPackage>::Error(
+            sdk_status(ErrorCode::kResourceExhausted, "plugin store generation is exhausted",
+                       "registry.json.generation",
+                       "Create a new plugin store and reinstall validated packages."));
     }
     const auto generation = previous_generation + 1U;
     registry["packages"] = std::move(retained);
@@ -4812,19 +4451,16 @@ Result<RemovedPluginPackage> uninstall_apkg_package(
     const auto staged_removal = staging_parent / ("u-" + transaction_token);
     std::filesystem::create_directories(staging_parent, ec);
     if (ec) {
-        return Result<RemovedPluginPackage>::Error(sdk_status(
-            ErrorCode::kIoError,
-            "failed to create uninstall staging directory",
-            io::path_to_utf8(staging_parent),
-            "Close plugin files and verify plugin store permissions."));
+        return Result<RemovedPluginPackage>::Error(
+            sdk_status(ErrorCode::kIoError, "failed to create uninstall staging directory",
+                       io::path_to_utf8(staging_parent),
+                       "Close plugin files and verify plugin store permissions."));
     }
     std::filesystem::rename(install_root, staged_removal, ec);
     if (ec) {
         std::filesystem::remove_all(staging_parent, ec);
         return Result<RemovedPluginPackage>::Error(sdk_status(
-            ErrorCode::kIoError,
-            "failed to stage plugin removal",
-            io::path_to_utf8(install_root),
+            ErrorCode::kIoError, "failed to stage plugin removal", io::path_to_utf8(install_root),
             "Stop active runs using this plugin and retry."));
     }
 
@@ -4844,17 +4480,14 @@ Result<RemovedPluginPackage> uninstall_apkg_package(
         for (const auto& entry : registry["packages"]) {
             if (!entry.is_object()) continue;
             auto text = read_text_file(
-                io::path_from_utf8(entry.value("install_root", std::string{})) /
-                    "manifest.json",
+                io::path_from_utf8(entry.value("install_root", std::string{})) / "manifest.json",
                 "registry.json.packages.manifest");
             if (text.is_error()) continue;
             auto manifest = PluginManifest::from_json(text.value());
             if (!manifest.plugin_id.empty()) manifests.push_back(std::move(manifest));
         }
-        auto installed_generation = options.hot_reload->install_generation(
-            std::move(manifests));
-        if (installed_generation.is_error() ||
-            installed_generation.value() != generation) {
+        auto installed_generation = options.hot_reload->install_generation(std::move(manifests));
+        if (installed_generation.is_error() || installed_generation.value() != generation) {
             (void)write_text_file(registry_path, registry_text.value());
             restore_install();
             return Result<RemovedPluginPackage>::Error(
@@ -4884,23 +4517,22 @@ PluginSdkPackage build_arithmetic_example_plugin_package() {
     auto node = arithmetic_node();
 
     PluginSdkPackage package;
-    package.spec = PluginSdkBuilder(owned(kArithmeticExamplePluginId),
-                                    "OpenOcean Arithmetic SDK Example",
-                                    owned(kArithmeticExamplePluginVersion))
-        .abi_version("m14")
-        .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.14"})
-        .payload(request)
-        .payload(result)
-        .node(node)
-        .build();
+    package.spec =
+        PluginSdkBuilder(owned(kArithmeticExamplePluginId), "OpenOcean Arithmetic SDK Example",
+                         owned(kArithmeticExamplePluginVersion))
+            .abi_version("m14")
+            .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.14"})
+            .payload(request)
+            .payload(result)
+            .node(node)
+            .build();
 
     package.export_result = export_editor_plugin(package.spec);
     package.stubs.descriptors = {
         build_cpp_sdk_stub_descriptor(package.spec),
         build_python_pydantic_stub_descriptor(package.spec, request, "SumRequestPayload"),
         build_python_pydantic_stub_descriptor(package.spec, result, "SumResultPayload"),
-        build_command_executable_stub_descriptor(package.spec,
-                                                 node,
+        build_command_executable_stub_descriptor(package.spec, node,
                                                  "${OPENOCEAN_PLUGIN_EXECUTABLE}"),
     };
     package.stubs.validation = validate_stub_package(package.stubs);
@@ -4924,54 +4556,38 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
     CertificationFaultFixture fault_fixture;
     fault_fixture.healthy_payload_json = R"({"lhs":20,"rhs":22})";
     fault_fixture.cases = {
-        CertificationFaultCase{"crash",
-                               CertificationFaultKind::kWorkerCrash,
-                               R"({"mode":"abrupt_exit"})",
-                               1000,
-                               1024ULL * 1024U},
-        CertificationFaultCase{"timeout",
-                               CertificationFaultKind::kRunTimeout,
-                               R"({"mode":"sleep","ms":500})",
-                               50,
-                               1024ULL * 1024U},
-        CertificationFaultCase{"bad-json",
-                               CertificationFaultKind::kMalformedJson,
-                               R"({"mode":"bad_json"})",
-                               1000,
-                               1024ULL * 1024U},
-        CertificationFaultCase{"request-id",
-                               CertificationFaultKind::kRequestIdMismatch,
-                               R"({"mode":"mismatch"})",
-                               1000,
-                               1024ULL * 1024U},
-        CertificationFaultCase{"output-limit",
-                               CertificationFaultKind::kOutputLimit,
-                               R"({"mode":"large_output","bytes":2048})",
-                               1000,
-                               256},
+        CertificationFaultCase{"crash", CertificationFaultKind::kWorkerCrash,
+                               R"({"mode":"abrupt_exit"})", 1000, 1024ULL * 1024U},
+        CertificationFaultCase{"timeout", CertificationFaultKind::kRunTimeout,
+                               R"({"mode":"sleep","ms":500})", 50, 1024ULL * 1024U},
+        CertificationFaultCase{"bad-json", CertificationFaultKind::kMalformedJson,
+                               R"({"mode":"bad_json"})", 1000, 1024ULL * 1024U},
+        CertificationFaultCase{"request-id", CertificationFaultKind::kRequestIdMismatch,
+                               R"({"mode":"mismatch"})", 1000, 1024ULL * 1024U},
+        CertificationFaultCase{"output-limit", CertificationFaultKind::kOutputLimit,
+                               R"({"mode":"large_output","bytes":2048})", 1000, 256},
     };
 
-    const auto packaged_worker = std::filesystem::path("runtime") /
-                                 std::filesystem::path(worker_entrypoint).filename();
-    auto builder = interface_bind(owned(kCoreChainPluginId),
-                                  "OpenOcean CoreChain APKG Gate",
+    const auto packaged_worker =
+        std::filesystem::path("runtime") / std::filesystem::path(worker_entrypoint).filename();
+    auto builder = interface_bind(owned(kCoreChainPluginId), "OpenOcean CoreChain APKG Gate",
                                   owned(kCoreChainPluginVersion))
-        .abi_version("openocean.process.abi.v1")
-        .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
-        .payload(core_chain_request_payload())
-        .payload(core_chain_result_payload())
-        .node(core_chain_node())
-        .executor_kind(SdkExecutorKind::kProcessWorker)
-        .shared_artifact_capability(false);
+                       .abi_version("openocean.process.abi.v1")
+                       .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
+                       .payload(core_chain_request_payload())
+                       .payload(core_chain_result_payload())
+                       .node(core_chain_node())
+                       .executor_kind(SdkExecutorKind::kProcessWorker)
+                       .shared_artifact_capability(false);
     builder.command_entrypoint(std::move(worker_entrypoint));
     builder.sdk_log(std::move(log));
     builder.certification_fault_fixture(std::move(fault_fixture));
     auto package = builder.build_package();
     PluginPackageSpec package_spec;
     package_spec.plugin = package;
-    package_spec.nodes.push_back(PackageNodeContract{
-        owned(kCoreChainNodeId), PluginNodeRole::kAlgorithm, std::nullopt,
-        PluginNodeActivationMode::kExecAction});
+    package_spec.nodes.push_back(PackageNodeContract{owned(kCoreChainNodeId),
+                                                     PluginNodeRole::kAlgorithm, std::nullopt,
+                                                     PluginNodeActivationMode::kExecAction});
     package_spec.execution.kind = PackageExecutionKind::kNativeWorker;
     package_spec.execution.entrypoint = rel_string(packaged_worker);
     package.package_spec_json = plugin_package_spec_to_json(package_spec).dump();

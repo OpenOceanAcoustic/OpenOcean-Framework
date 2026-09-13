@@ -1,14 +1,13 @@
 #include "openocean/plugin/sdk_authoring.hpp"
 
-#include "openocean/hashing/hash_builder.hpp"
-#include "openocean/wire/stable_abi.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <utility>
+
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 namespace openocean::plugin {
 
@@ -16,9 +15,7 @@ namespace {
 
 using OrderedJson = nlohmann::ordered_json;
 
-[[nodiscard]] std::string owned(std::string_view value) {
-    return std::string(value);
-}
+[[nodiscard]] std::string owned(std::string_view value) { return std::string(value); }
 
 [[nodiscard]] std::string rel_string(const std::filesystem::path& path) {
     return path.generic_string();
@@ -35,117 +32,107 @@ using OrderedJson = nlohmann::ordered_json;
     std::string token;
     token.reserve(value.size());
     for (const char ch : value) {
-        const bool ok = (ch >= 'a' && ch <= 'z') ||
-                        (ch >= 'A' && ch <= 'Z') ||
-                        (ch >= '0' && ch <= '9');
+        const bool ok =
+            (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
         token.push_back(ok ? ch : '_');
     }
     if (token.empty()) token = "openocean_plugin";
     return token;
 }
 
-void add_error(contracts::ContractValidationResult& result,
-               std::string code,
-               std::string message,
-               std::string field_path,
-               std::string suggestion = {}) {
-    result.add_error(std::move(code),
-                     std::move(message),
-                     std::move(field_path),
+void add_error(contracts::ContractValidationResult& result, std::string code, std::string message,
+               std::string field_path, std::string suggestion = {}) {
+    result.add_error(std::move(code), std::move(message), std::move(field_path),
                      std::move(suggestion));
 }
 
 [[nodiscard]] std::string role_for_kind(GeneratedFileKind kind) {
     switch (kind) {
-    case GeneratedFileKind::kPackageMetadata:
-        return "package_metadata";
-    case GeneratedFileKind::kPackageSpec:
-        return "package_spec";
-    case GeneratedFileKind::kManifestJson:
-        return "manifest";
-    case GeneratedFileKind::kSchemaJson:
-        return "payload_schema";
-    case GeneratedFileKind::kInterfaceJson:
-        return "stable_interface";
-    case GeneratedFileKind::kEditorJson:
-        return "editor_payload_json";
-    case GeneratedFileKind::kEditorYaml:
-        return "editor_payload_yaml";
-    case GeneratedFileKind::kCppStub:
-        return "cpp_stub";
-    case GeneratedFileKind::kPythonStub:
-        return "python_stub";
-    case GeneratedFileKind::kCommandStub:
-        return "command_stub";
-    case GeneratedFileKind::kProcessWorkerStub:
-        return "process_worker_stub";
-    case GeneratedFileKind::kRuntimeBinary:
-        return "runtime_binary";
-    case GeneratedFileKind::kSampleGraph:
-        return "sample_graph";
-    case GeneratedFileKind::kSamplePayload:
-        return "sample_payload";
-    case GeneratedFileKind::kDeveloperLog:
-        return "developer_log";
-    case GeneratedFileKind::kLicense:
-        return "legal_license";
-    case GeneratedFileKind::kDigestJson:
-        return "digest";
-    case GeneratedFileKind::kBlueprintAsset:
-        return "blueprint_asset";
-    case GeneratedFileKind::kDependencyLock:
-        return "dependency_lock";
-    case GeneratedFileKind::kBundledPackage:
-        return "bundled_package";
-    case GeneratedFileKind::kUnknown:
-        break;
+        case GeneratedFileKind::kPackageMetadata:
+            return "package_metadata";
+        case GeneratedFileKind::kPackageSpec:
+            return "package_spec";
+        case GeneratedFileKind::kManifestJson:
+            return "manifest";
+        case GeneratedFileKind::kSchemaJson:
+            return "payload_schema";
+        case GeneratedFileKind::kInterfaceJson:
+            return "stable_interface";
+        case GeneratedFileKind::kEditorJson:
+            return "editor_payload_json";
+        case GeneratedFileKind::kEditorYaml:
+            return "editor_payload_yaml";
+        case GeneratedFileKind::kCppStub:
+            return "cpp_stub";
+        case GeneratedFileKind::kPythonStub:
+            return "python_stub";
+        case GeneratedFileKind::kCommandStub:
+            return "command_stub";
+        case GeneratedFileKind::kProcessWorkerStub:
+            return "process_worker_stub";
+        case GeneratedFileKind::kRuntimeBinary:
+            return "runtime_binary";
+        case GeneratedFileKind::kSampleGraph:
+            return "sample_graph";
+        case GeneratedFileKind::kSamplePayload:
+            return "sample_payload";
+        case GeneratedFileKind::kDeveloperLog:
+            return "developer_log";
+        case GeneratedFileKind::kLicense:
+            return "legal_license";
+        case GeneratedFileKind::kDigestJson:
+            return "digest";
+        case GeneratedFileKind::kBlueprintAsset:
+            return "blueprint_asset";
+        case GeneratedFileKind::kDependencyLock:
+            return "dependency_lock";
+        case GeneratedFileKind::kBundledPackage:
+            return "bundled_package";
+        case GeneratedFileKind::kUnknown:
+            break;
     }
     return "unknown";
 }
 
 [[nodiscard]] bool is_required_for_package(GeneratedFileKind kind) noexcept {
     switch (kind) {
-    case GeneratedFileKind::kPackageSpec:
-    case GeneratedFileKind::kManifestJson:
-    case GeneratedFileKind::kSchemaJson:
-    case GeneratedFileKind::kInterfaceJson:
-    case GeneratedFileKind::kEditorJson:
-    case GeneratedFileKind::kCppStub:
-    case GeneratedFileKind::kPythonStub:
-    case GeneratedFileKind::kCommandStub:
-    case GeneratedFileKind::kProcessWorkerStub:
-    case GeneratedFileKind::kSampleGraph:
-    case GeneratedFileKind::kSamplePayload:
-    case GeneratedFileKind::kBlueprintAsset:
-    case GeneratedFileKind::kDependencyLock:
-        return true;
-    case GeneratedFileKind::kPackageMetadata:
-    case GeneratedFileKind::kEditorYaml:
-    case GeneratedFileKind::kRuntimeBinary:
-    case GeneratedFileKind::kDeveloperLog:
-    case GeneratedFileKind::kLicense:
-    case GeneratedFileKind::kDigestJson:
-    case GeneratedFileKind::kBundledPackage:
-    case GeneratedFileKind::kUnknown:
-        return false;
+        case GeneratedFileKind::kPackageSpec:
+        case GeneratedFileKind::kManifestJson:
+        case GeneratedFileKind::kSchemaJson:
+        case GeneratedFileKind::kInterfaceJson:
+        case GeneratedFileKind::kEditorJson:
+        case GeneratedFileKind::kCppStub:
+        case GeneratedFileKind::kPythonStub:
+        case GeneratedFileKind::kCommandStub:
+        case GeneratedFileKind::kProcessWorkerStub:
+        case GeneratedFileKind::kSampleGraph:
+        case GeneratedFileKind::kSamplePayload:
+        case GeneratedFileKind::kBlueprintAsset:
+        case GeneratedFileKind::kDependencyLock:
+            return true;
+        case GeneratedFileKind::kPackageMetadata:
+        case GeneratedFileKind::kEditorYaml:
+        case GeneratedFileKind::kRuntimeBinary:
+        case GeneratedFileKind::kDeveloperLog:
+        case GeneratedFileKind::kLicense:
+        case GeneratedFileKind::kDigestJson:
+        case GeneratedFileKind::kBundledPackage:
+        case GeneratedFileKind::kUnknown:
+            return false;
     }
     return false;
 }
 
-void read_schema_facts(SdkAuthoringArtifact& artifact,
-                       const OrderedJson& json) {
+void read_schema_facts(SdkAuthoringArtifact& artifact, const OrderedJson& json) {
     if (!json.is_object()) return;
     artifact.schema_id = json.value("schema_id", std::string{});
     artifact.schema_version = json.value("schema_version", std::string{});
 }
 
-void read_interface_facts(SdkAuthoringArtifact& artifact,
-                          const OrderedJson& json,
-                          contracts::ContractValidationResult& validation,
-                          std::size_t index) {
+void read_interface_facts(SdkAuthoringArtifact& artifact, const OrderedJson& json,
+                          contracts::ContractValidationResult& validation, std::size_t index) {
     if (!json.is_object()) {
-        add_error(validation,
-                  "OO-SDK-AUTHORING-004",
+        add_error(validation, "OO-SDK-AUTHORING-004",
                   "stable interface artifact must be a JSON object",
                   "artifacts[" + std::to_string(index) + "].content",
                   "Regenerate the interface metadata from the SDK package.");
@@ -155,36 +142,29 @@ void read_interface_facts(SdkAuthoringArtifact& artifact,
     artifact.schema_version = json.value("schema_version", std::string{});
     artifact.interface_hash = json.value("interface_hash", std::string{});
     if (json.value("stable_abi_version", std::string{}) != wire::kStableAbiVersion) {
-        add_error(validation,
-                  "OO-SDK-AUTHORING-005",
+        add_error(validation, "OO-SDK-AUTHORING-005",
                   "stable interface artifact uses an unsupported stable ABI version",
                   "artifacts[" + std::to_string(index) + "].stable_abi_version",
                   "Regenerate the package with the current OpenOcean SDK.");
     }
     if (json.value("payload_encoding", std::string{}) != wire::kStablePayloadEncoding) {
-        add_error(validation,
-                  "OO-SDK-AUTHORING-006",
+        add_error(validation, "OO-SDK-AUTHORING-006",
                   "stable interface artifact uses an unsupported payload encoding",
                   "artifacts[" + std::to_string(index) + "].payload_encoding",
                   "Use the OpenOcean stable payload v1 encoding.");
     }
     if (artifact.schema_id.empty() || artifact.interface_hash.empty()) {
-        add_error(validation,
-                  "OO-SDK-AUTHORING-007",
+        add_error(validation, "OO-SDK-AUTHORING-007",
                   "stable interface artifact is missing schema or hash facts",
                   "artifacts[" + std::to_string(index) + "]",
                   "Interface files must include schema_id, schema_version, and interface_hash.");
     }
 }
 
-void read_stub_facts(SdkAuthoringArtifact& artifact,
-                     const OrderedJson& json,
-                     contracts::ContractValidationResult& validation,
-                     std::size_t index) {
+void read_stub_facts(SdkAuthoringArtifact& artifact, const OrderedJson& json,
+                     contracts::ContractValidationResult& validation, std::size_t index) {
     if (!json.is_object()) {
-        add_error(validation,
-                  "OO-SDK-AUTHORING-008",
-                  "stub artifact must be a JSON object",
+        add_error(validation, "OO-SDK-AUTHORING-008", "stub artifact must be a JSON object",
                   "artifacts[" + std::to_string(index) + "].content",
                   "Regenerate command/process stubs from the SDK package.");
         return;
@@ -192,10 +172,8 @@ void read_stub_facts(SdkAuthoringArtifact& artifact,
     artifact.protocol = json.value("protocol", std::string{});
     if (json.contains("node") && json["node"].is_object()) {
         const auto& node = json["node"];
-        if (artifact.schema_id.empty() &&
-            node.contains("input_schema_ids") &&
-            node["input_schema_ids"].is_array() &&
-            !node["input_schema_ids"].empty() &&
+        if (artifact.schema_id.empty() && node.contains("input_schema_ids") &&
+            node["input_schema_ids"].is_array() && !node["input_schema_ids"].empty() &&
             node["input_schema_ids"].front().is_string()) {
             artifact.schema_id = node["input_schema_ids"].front().get<std::string>();
         }
@@ -203,9 +181,7 @@ void read_stub_facts(SdkAuthoringArtifact& artifact,
 }
 
 [[nodiscard]] SdkAuthoringArtifact artifact_from_file(
-    const GeneratedFile& file,
-    contracts::ContractValidationResult& validation,
-    std::size_t index) {
+    const GeneratedFile& file, contracts::ContractValidationResult& validation, std::size_t index) {
     SdkAuthoringArtifact artifact;
     artifact.kind = file.kind;
     artifact.relative_path = file.relative_path;
@@ -219,8 +195,7 @@ void read_stub_facts(SdkAuthoringArtifact& artifact,
         file.kind == GeneratedFileKind::kProcessWorkerStub) {
         const auto json = OrderedJson::parse(file.content, nullptr, false);
         if (json.is_discarded()) {
-            add_error(validation,
-                      "OO-SDK-AUTHORING-009",
+            add_error(validation, "OO-SDK-AUTHORING-009",
                       "generated JSON artifact cannot be parsed",
                       "artifacts[" + std::to_string(index) + "].content",
                       "Regenerate the SDK package artifact.");
@@ -247,41 +222,37 @@ void read_stub_facts(SdkAuthoringArtifact& artifact,
 }
 
 [[nodiscard]] std::filesystem::path editor_json_path(std::string_view schema_id) {
-    return std::filesystem::path("editor") / "payloads" /
-           (safe_token(schema_id) + ".json");
+    return std::filesystem::path("editor") / "payloads" / (safe_token(schema_id) + ".json");
 }
 
 void require_path(const std::set<std::string>& paths,
                   contracts::ContractValidationResult& validation,
-                  const std::filesystem::path& path,
-                  std::string field_path) {
+                  const std::filesystem::path& path, std::string field_path) {
     const auto text = rel_string(path);
     if (text.empty()) return;
     if (!paths.contains(text)) {
-        add_error(validation,
-                  "OO-SDK-AUTHORING-003",
+        add_error(validation, "OO-SDK-AUTHORING-003",
                   "SDK authoring output is missing required generated file: " + text,
                   std::move(field_path),
                   "Regenerate SDK files before building or installing the package.");
     }
 }
 
-void validate_required_paths(const PluginSdkPackage& package,
-                             const std::set<std::string>& paths,
+void validate_required_paths(const PluginSdkPackage& package, const std::set<std::string>& paths,
                              contracts::ContractValidationResult& validation) {
     require_path(paths, validation, "manifest.json", "files.manifest");
 
     for (const auto& payload : package.export_result.payloads) {
         const auto base = "payloads." + payload.schema.schema_id;
         require_path(paths, validation, schema_path(payload.schema.schema_id), base + ".schema");
-        require_path(paths, validation, interface_path(payload.schema.schema_id), base + ".interface");
-        require_path(paths, validation, editor_json_path(payload.schema.schema_id), base + ".editor_json");
+        require_path(paths, validation, interface_path(payload.schema.schema_id),
+                     base + ".interface");
+        require_path(paths, validation, editor_json_path(payload.schema.schema_id),
+                     base + ".editor_json");
     }
 
     for (const auto& descriptor : package.stubs.descriptors) {
-        require_path(paths,
-                     validation,
-                     generated_stub_relative_path(descriptor),
+        require_path(paths, validation, generated_stub_relative_path(descriptor),
                      "stubs." + descriptor.name);
     }
 
@@ -294,18 +265,14 @@ void validate_required_paths(const PluginSdkPackage& package,
     }
     if (package.sdk_log.enabled) {
         require_path(paths, validation, "logs/README.md", "sdk_log.readme");
-        require_path(paths,
-                     validation,
-                     "logs/openocean_sdk.log.example",
-                     "sdk_log.example");
+        require_path(paths, validation, "logs/openocean_sdk.log.example", "sdk_log.example");
     }
 }
 
 }  // namespace
 
-SdkAuthoringIndex build_sdk_authoring_index(
-    const PluginSdkPackage& package,
-    const std::vector<GeneratedFile>& files) {
+SdkAuthoringIndex build_sdk_authoring_index(const PluginSdkPackage& package,
+                                            const std::vector<GeneratedFile>& files) {
     SdkAuthoringIndex index;
     index.plugin_id = package.spec.plugin_id;
     index.plugin_version = package.spec.version;
@@ -314,10 +281,8 @@ SdkAuthoringIndex build_sdk_authoring_index(
     index.validation = validate_generated_files(files);
 
     if (!package.ok()) {
-        add_error(index.validation,
-                  "OO-SDK-AUTHORING-001",
-                  "cannot build SDK authoring index for invalid package",
-                  "package",
+        add_error(index.validation, "OO-SDK-AUTHORING-001",
+                  "cannot build SDK authoring index for invalid package", "package",
                   "Fix SDK package validation diagnostics first.");
     }
 
@@ -329,10 +294,8 @@ SdkAuthoringIndex build_sdk_authoring_index(
     }
 
     if (files.empty()) {
-        add_error(index.validation,
-                  "OO-SDK-AUTHORING-002",
-                  "SDK authoring index requires at least one generated file",
-                  "files",
+        add_error(index.validation, "OO-SDK-AUTHORING-002",
+                  "SDK authoring index requires at least one generated file", "files",
                   "Call generate_sdk_files before building the authoring index.");
         return index;
     }
@@ -341,14 +304,11 @@ SdkAuthoringIndex build_sdk_authoring_index(
     return index;
 }
 
-const SdkAuthoringArtifact* find_authoring_artifact(
-    const SdkAuthoringIndex& index,
-    std::string_view relative_path) noexcept {
-    const auto it = std::find_if(index.artifacts.begin(),
-                                 index.artifacts.end(),
-                                 [&](const auto& artifact) {
-                                     return rel_string(artifact.relative_path) == relative_path;
-                                 });
+const SdkAuthoringArtifact* find_authoring_artifact(const SdkAuthoringIndex& index,
+                                                    std::string_view relative_path) noexcept {
+    const auto it = std::find_if(
+        index.artifacts.begin(), index.artifacts.end(),
+        [&](const auto& artifact) { return rel_string(artifact.relative_path) == relative_path; });
     return it == index.artifacts.end() ? nullptr : &(*it);
 }
 

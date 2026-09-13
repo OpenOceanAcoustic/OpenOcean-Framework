@@ -1,9 +1,8 @@
-#include "openocean/schema/migration_registry.hpp"
-
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
-
 #include <stdexcept>
+
+#include "openocean/schema/migration_registry.hpp"
 
 using namespace openocean;
 using namespace openocean::schema;
@@ -96,8 +95,8 @@ TEST_CASE("M19 MigrationRegistry: rejects nondeterministic and throwing migratio
     };
     REQUIRE(throwing_registry.register_migration(std::move(throwing)).ok());
 
-    auto thrown = throwing_registry.migrate("math.payload", "1.0.0", "1.1.0",
-                                            nlohmann::json::object());
+    auto thrown =
+        throwing_registry.migrate("math.payload", "1.0.0", "1.1.0", nlohmann::json::object());
     REQUIRE(thrown.is_error());
     REQUIRE(thrown.status().code() == ErrorCode::kPluginError);
 
@@ -107,12 +106,12 @@ TEST_CASE("M19 MigrationRegistry: rejects nondeterministic and throwing migratio
     result_error.from_version = "1.0.0";
     result_error.to_version = "1.1.0";
     result_error.migrate = [](const nlohmann::json&) {
-        return Result<nlohmann::json>::Error(Status::Error(ErrorCode::kSchemaViolation,
-                                                           "bad migration"));
+        return Result<nlohmann::json>::Error(
+            Status::Error(ErrorCode::kSchemaViolation, "bad migration"));
     };
     REQUIRE(result_error_registry.register_migration(std::move(result_error)).ok());
-    auto returned_error = result_error_registry.migrate("math.payload", "1.0.0", "1.1.0",
-                                                        nlohmann::json::object());
+    auto returned_error =
+        result_error_registry.migrate("math.payload", "1.0.0", "1.1.0", nlohmann::json::object());
     REQUIRE(returned_error.is_error());
     REQUIRE(returned_error.status().code() == ErrorCode::kSchemaViolation);
 
@@ -121,12 +120,10 @@ TEST_CASE("M19 MigrationRegistry: rejects nondeterministic and throwing migratio
     unknown_throw.schema_id = "math.payload";
     unknown_throw.from_version = "1.0.0";
     unknown_throw.to_version = "1.1.0";
-    unknown_throw.migrate = [](const nlohmann::json&) -> Result<nlohmann::json> {
-        throw 7;
-    };
+    unknown_throw.migrate = [](const nlohmann::json&) -> Result<nlohmann::json> { throw 7; };
     REQUIRE(unknown_throw_registry.register_migration(std::move(unknown_throw)).ok());
-    auto unknown = unknown_throw_registry.migrate("math.payload", "1.0.0", "1.1.0",
-                                                  nlohmann::json::object());
+    auto unknown =
+        unknown_throw_registry.migrate("math.payload", "1.0.0", "1.1.0", nlohmann::json::object());
     REQUIRE(unknown.is_error());
     REQUIRE(unknown.status().code() == ErrorCode::kPluginError);
 }

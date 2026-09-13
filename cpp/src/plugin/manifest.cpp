@@ -1,11 +1,11 @@
 #include "openocean/plugin/manifest.hpp"
-#include "openocean/io/yaml.hpp"
-#include "openocean/versioning/version_contract.hpp"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <nlohmann/json.hpp>
 #include <unordered_set>
+
+#include "openocean/io/yaml.hpp"
+#include "openocean/versioning/version_contract.hpp"
 
 namespace openocean {
 namespace plugin {
@@ -61,18 +61,14 @@ bool RuntimeRequirement::operator==(const RuntimeRequirement& rhs) const noexcep
 }
 
 const NodeManifest* PluginManifest::find_node(std::string_view node_id) const noexcept {
-    auto it = std::find_if(nodes.begin(), nodes.end(), [&](const NodeManifest& node) {
-        return node.id == node_id;
-    });
+    auto it = std::find_if(nodes.begin(), nodes.end(),
+                           [&](const NodeManifest& node) { return node.id == node_id; });
     return it == nodes.end() ? nullptr : &(*it);
 }
 
 bool PluginManifest::operator==(const PluginManifest& rhs) const noexcept {
-    return plugin_id == rhs.plugin_id &&
-           name == rhs.name &&
-           version == rhs.version &&
-           abi_version == rhs.abi_version &&
-           runtime_requirements == rhs.runtime_requirements &&
+    return plugin_id == rhs.plugin_id && name == rhs.name && version == rhs.version &&
+           abi_version == rhs.abi_version && runtime_requirements == rhs.runtime_requirements &&
            nodes == rhs.nodes;
 }
 
@@ -123,7 +119,8 @@ void from_json(const nlohmann::json& j, NodeManifest& node) {
     }
     if (auto modes_it = j.find("input_modes"); modes_it != j.end() && modes_it->is_array()) {
         for (const auto& mode : *modes_it) {
-            if (mode.is_string()) node.input_modes.push_back(input_mode_from_string(mode.get<std::string>()));
+            if (mode.is_string())
+                node.input_modes.push_back(input_mode_from_string(mode.get<std::string>()));
         }
     }
     if (auto modes_it = j.find("streaming_modes"); modes_it != j.end() && modes_it->is_array()) {
@@ -217,10 +214,8 @@ bool ManifestValidationResult::ok() const noexcept {
     return true;
 }
 
-void ManifestValidationResult::add_error(std::string code,
-                                         std::string message,
-                                         std::string field_path,
-                                         std::string suggestion) {
+void ManifestValidationResult::add_error(std::string code, std::string message,
+                                         std::string field_path, std::string suggestion) {
     auto diag = diagnostics::Diagnostic::error(std::move(code), std::move(message));
     diag.field_path = std::move(field_path);
     diag.suggestion = std::move(suggestion);
@@ -265,29 +260,32 @@ ManifestValidationResult PluginManifestRegistry::register_manifest(PluginManifes
     auto validation = validator_.validate(manifest);
     if (!validation.ok()) return validation;
     if (find_manifest(manifest.plugin_id, manifest.version) != nullptr) {
-        validation.add_error("OO-PLUGIN-REGISTRY-001",
-                             "plugin version already registered: " + manifest.plugin_id + "@" + manifest.version,
-                             "plugin_id",
-                             "Register each plugin_id + version pair once, or clear the registry.");
+        validation.add_error(
+            "OO-PLUGIN-REGISTRY-001",
+            "plugin version already registered: " + manifest.plugin_id + "@" + manifest.version,
+            "plugin_id", "Register each plugin_id + version pair once, or clear the registry.");
         return validation;
     }
     manifests_.push_back(std::move(manifest));
     return validation;
 }
 
-const PluginManifest* PluginManifestRegistry::find_manifest(std::string_view plugin_id) const noexcept {
+const PluginManifest* PluginManifestRegistry::find_manifest(
+    std::string_view plugin_id) const noexcept {
     return find_latest_manifest(plugin_id);
 }
 
-const PluginManifest* PluginManifestRegistry::find_manifest(std::string_view plugin_id,
-                                                            std::string_view version) const noexcept {
-    auto it = std::find_if(manifests_.begin(), manifests_.end(), [&](const PluginManifest& manifest) {
-        return manifest.plugin_id == plugin_id && manifest.version == version;
-    });
+const PluginManifest* PluginManifestRegistry::find_manifest(
+    std::string_view plugin_id, std::string_view version) const noexcept {
+    auto it =
+        std::find_if(manifests_.begin(), manifests_.end(), [&](const PluginManifest& manifest) {
+            return manifest.plugin_id == plugin_id && manifest.version == version;
+        });
     return it == manifests_.end() ? nullptr : &(*it);
 }
 
-const PluginManifest* PluginManifestRegistry::find_latest_manifest(std::string_view plugin_id) const noexcept {
+const PluginManifest* PluginManifestRegistry::find_latest_manifest(
+    std::string_view plugin_id) const noexcept {
     const PluginManifest* latest = nullptr;
     for (const auto& manifest : manifests_) {
         if (manifest.plugin_id != plugin_id) continue;
@@ -317,9 +315,8 @@ const NodeManifest* PluginManifestRegistry::find_node(std::string_view node_id) 
 const NodeManifest* PluginManifestRegistry::find_node(std::string_view plugin_id,
                                                       std::string_view version,
                                                       std::string_view node_id) const noexcept {
-    const auto* manifest = version.empty()
-        ? find_latest_manifest(plugin_id)
-        : find_manifest(plugin_id, version);
+    const auto* manifest =
+        version.empty() ? find_latest_manifest(plugin_id) : find_manifest(plugin_id, version);
     return manifest == nullptr ? nullptr : manifest->find_node(node_id);
 }
 

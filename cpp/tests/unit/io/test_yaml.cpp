@@ -1,7 +1,7 @@
-#include "openocean/io/yaml.hpp"
-
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+
+#include "openocean/io/yaml.hpp"
 
 using namespace openocean;
 

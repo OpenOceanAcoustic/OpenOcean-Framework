@@ -1,11 +1,12 @@
 /// @file test_arena.cpp
 /// @brief Arena 线性分配器的完整单元测试。
 
-#include "openocean/memory/arena.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <cstring>
 #include <thread>
 #include <vector>
+
+#include "openocean/memory/arena.hpp"
 
 using namespace openocean::memory;
 
@@ -65,7 +66,7 @@ TEST_CASE("Arena: reset 后重用内存", "[arena]") {
 }
 
 TEST_CASE("Arena: 超大对象单独分配", "[arena]") {
-    Arena arena(256);  // block 很小
+    Arena arena(256);                    // block 很小
     auto buf = arena.allocate(1024, 8);  // 超出 block_size
     REQUIRE(buf.valid());
     REQUIRE(buf.size_bytes == 1024);

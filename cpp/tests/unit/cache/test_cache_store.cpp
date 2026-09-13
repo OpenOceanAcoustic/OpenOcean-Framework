@@ -1,14 +1,10 @@
 /// @file test_cache_store.cpp
 /// @brief FileCacheStore 的完整测试。
 
-#include "openocean/cache/cache_store.hpp"
-#include "openocean/cache/cache_policy.hpp"
-#include "openocean/cache/cache_key.hpp"
-#include "openocean/cache/fingerprint.hpp"
-#include <catch2/catch_test_macros.hpp>
 #include <atomic>
-#include <cstdio>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -17,57 +13,62 @@
 #include <system_error>
 #include <thread>
 
+#include "openocean/cache/cache_key.hpp"
+#include "openocean/cache/cache_policy.hpp"
+#include "openocean/cache/cache_store.hpp"
+#include "openocean/cache/fingerprint.hpp"
+
 using namespace openocean::cache;
 using openocean::ErrorCode;
 
 namespace {
-    struct TempCacheRoot {
-        TempCacheRoot() {
-            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-            path = std::filesystem::temp_directory_path() /
-                   ("openocean_cache_store_" + std::to_string(stamp));
-            std::filesystem::create_directories(path);
-        }
-
-        ~TempCacheRoot() {
-            std::error_code ec;
-            std::filesystem::remove_all(path, ec);
-        }
-
-        std::filesystem::path path;
-    };
-
-    CacheKey make_key(const std::string& name, const std::string& ver) {
-        FingerprintBuilder fb;
-        fb.feed_plugin_version(name, ver);
-        return CacheKey{fb.finalize().digest, name, ver};
+struct TempCacheRoot {
+    TempCacheRoot() {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() /
+               ("openocean_cache_store_" + std::to_string(stamp));
+        std::filesystem::create_directories(path);
     }
 
-    void set_data(CacheEntry& entry, std::initializer_list<std::uint8_t> data) {
-        entry.data.clear();
-        entry.data.reserve(data.size());
-        for (auto byte : data) {
-            entry.data.push_back(byte);
-        }
+    ~TempCacheRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
     }
 
-    CacheEntry cache_entry(std::initializer_list<std::uint8_t> data, std::string content_type) {
-        CacheEntry entry;
-        set_data(entry, data);
-        entry.content_type = std::move(content_type);
-        entry.producer = "test_cache_store";
-        return entry;
-    }
+    std::filesystem::path path;
+};
 
-    std::filesystem::path only_cache_file(const std::filesystem::path& root) {
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".cache") {
-                return entry.path();
-            }
-        }
-        return {};
+CacheKey make_key(const std::string& name, const std::string& ver) {
+    FingerprintBuilder fb;
+    fb.feed_plugin_version(name, ver);
+    return CacheKey{fb.finalize().digest, name, ver};
+}
+
+void set_data(CacheEntry& entry, std::initializer_list<std::uint8_t> data) {
+    entry.data.clear();
+    entry.data.reserve(data.size());
+    for (auto byte : data) {
+        entry.data.push_back(byte);
     }
 }
+
+CacheEntry cache_entry(std::initializer_list<std::uint8_t> data, std::string content_type) {
+    CacheEntry entry;
+    set_data(entry, data);
+    entry.content_type = std::move(content_type);
+    entry.producer = "test_cache_store";
+    return entry;
+}
+
+std::filesystem::path only_cache_file(const std::filesystem::path& root) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".cache") {
+            return entry.path();
+        }
+    }
+    return {};
+}
+}  // namespace
 
 TEST_CASE("FileCacheStore: 构造创建目录", "[cache]") {
     TempCacheRoot temp;
@@ -315,10 +316,10 @@ TEST_CASE("FileCacheStore: concurrent put and get does not corrupt an entry", "[
             for (int round = 0; round < 20; ++round) {
                 CacheEntry entry;
                 set_data(entry, {
-                    static_cast<std::uint8_t>(i),
-                    static_cast<std::uint8_t>(round),
-                    static_cast<std::uint8_t>(i + round),
-                });
+                                    static_cast<std::uint8_t>(i),
+                                    static_cast<std::uint8_t>(round),
+                                    static_cast<std::uint8_t>(i + round),
+                                });
                 entry.content_type = "application/octet-stream";
                 entry.producer = "thread-" + std::to_string(i);
                 if (store.put(key, entry).is_error()) ok.store(false);
@@ -390,7 +391,8 @@ TEST_CASE("FileCacheStore: node name path traversal is sanitized", "[cache]") {
     REQUIRE_FALSE(std::filesystem::exists(sibling));
 }
 
-TEST_CASE("FileCacheStore TTL arithmetic handles maximum durations and future stamps", "[cache][defensive]") {
+TEST_CASE("FileCacheStore TTL arithmetic handles maximum durations and future stamps",
+          "[cache][defensive]") {
     TempCacheRoot temp;
     FileCacheStore store(temp.path.string(), CachePolicy{.ttl = std::chrono::seconds::max()});
     auto entry = cache_entry({0x41}, "application/octet-stream");

@@ -16,7 +16,9 @@ struct ConversionRule {
     std::string suggestion;
 
     [[nodiscard]] bool operator==(const ConversionRule& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const ConversionRule& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const ConversionRule& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 }  // namespace types

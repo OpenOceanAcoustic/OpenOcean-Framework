@@ -1,14 +1,12 @@
-#include "openocean/artifact/shared_artifact_store.hpp"
-
-#include "openocean/hashing/hash_builder.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
 #include <atomic>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <limits>
 #include <memory>
 #include <vector>
+
+#include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/hashing/hash_builder.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -32,19 +30,25 @@ namespace {
 
 // A genuine legacy allocation has no header and only eight raw payload bytes.
 struct RawSharedFixture {
-    const std::string name = "Local\\OpenOcean_1_legacy_" + std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string name =
+        "Local\\OpenOcean_1_legacy_" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
 #ifdef _WIN32
-    HANDLE handle = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
-                                      0, 8, name.c_str());
+    HANDLE handle =
+        CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 8, name.c_str());
     bool valid() const { return handle != nullptr; }
-    ~RawSharedFixture() { if (handle) CloseHandle(handle); }
+    ~RawSharedFixture() {
+        if (handle) CloseHandle(handle);
+    }
 #else
     const std::string posix_name = "/" + name.substr(std::string_view("Local\\").size());
     int handle = ::shm_open(posix_name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
     bool valid() const { return handle >= 0 && ::ftruncate(handle, 8) == 0; }
     ~RawSharedFixture() {
-        if (handle >= 0) { ::close(handle); ::shm_unlink(posix_name.c_str()); }
+        if (handle >= 0) {
+            ::close(handle);
+            ::shm_unlink(posix_name.c_str());
+        }
     }
 #endif
 };
@@ -95,15 +99,18 @@ TEST_CASE("SharedArtifactStore allocates commits and reads shared artifacts",
     const std::string text = "openocean-shared";
     std::memcpy(mapping.value().data(), text.data(), 16U);
 
-    REQUIRE(store.commit(SharedArtifactCommitRequest{
-        allocated.value().lease_id, "sha256:test-digest", 16U}).ok());
+    REQUIRE(store
+                .commit(SharedArtifactCommitRequest{allocated.value().lease_id,
+                                                    "sha256:test-digest", 16U})
+                .ok());
 
     auto descriptor = store.descriptor_for_lease(allocated.value().lease_id);
     REQUIRE(descriptor.ok());
     REQUIRE(descriptor.value().artifact.digest == "sha256:test-digest");
     REQUIRE(descriptor.value().transport.attributes.at("producer_digest_verified") == "false");
-    REQUIRE(descriptor.value().transport.attributes.at("verified_content_digest").starts_with(
-        "openocean-hash256:"));
+    REQUIRE(descriptor.value()
+                .transport.attributes.at("verified_content_digest")
+                .starts_with("openocean-hash256:"));
     REQUIRE(descriptor.value().attributes.at("dtype") == "complex64");
     REQUIRE(descriptor.value().attributes.at("shape") == "[2,2]");
 
@@ -116,8 +123,7 @@ TEST_CASE("SharedArtifactStore allocates commits and reads shared artifacts",
 
     auto read_mapping = store.map_for_read(descriptor.value());
     REQUIRE(read_mapping.ok());
-    REQUIRE(std::string(reinterpret_cast<const char*>(read_mapping.value().data()), 16U) ==
-            text);
+    REQUIRE(std::string(reinterpret_cast<const char*>(read_mapping.value().data()), 16U) == text);
 
     auto attrs = shared_artifact_snapshot_attributes(descriptor.value(), "artifact.0");
     REQUIRE(attrs.at("artifact.0.transport.kind") == "shared_memory");
@@ -139,8 +145,8 @@ TEST_CASE("SharedArtifactStore enforces budgets and defensive request validation
 
     auto invalid = request(4);
     invalid.node_id = std::string("node\0bad", 8);
-    auto validation = validate_shared_artifact_allocation_request(
-        invalid, budget, SharedArtifactStats{});
+    auto validation =
+        validate_shared_artifact_allocation_request(invalid, budget, SharedArtifactStats{});
     REQUIRE_FALSE(validation.ok());
     REQUIRE(validation.field_path() == "node_id");
 }
@@ -151,25 +157,22 @@ TEST_CASE("SharedArtifactStore exposes only Framework-owned named mappings to wo
     auto allocated = store.allocate(request(8));
     REQUIRE(allocated.ok());
 
-    auto external = map_named_shared_artifact_for_write(
-        allocated.value().shared_name, allocated.value().bytes);
+    auto external =
+        map_named_shared_artifact_for_write(allocated.value().shared_name, allocated.value().bytes);
     REQUIRE(external.ok());
     const std::string value = "worker42";
     std::memcpy(external.value().data(), value.data(), value.size());
     REQUIRE(store.commit({allocated.value().lease_id, "sha256:worker", 8}).ok());
 
-    auto mapped = store.map_for_read(
-        store.descriptor_for_lease(allocated.value().lease_id).value());
+    auto mapped =
+        store.map_for_read(store.descriptor_for_lease(allocated.value().lease_id).value());
     REQUIRE(mapped.ok());
-    REQUIRE(std::string(reinterpret_cast<const char*>(mapped.value().data()), 8U) ==
-            value);
+    REQUIRE(std::string(reinterpret_cast<const char*>(mapped.value().data()), 8U) == value);
 
-    auto external_read = map_named_shared_artifact_for_read(
-        allocated.value().shared_name, allocated.value().bytes);
+    auto external_read =
+        map_named_shared_artifact_for_read(allocated.value().shared_name, allocated.value().bytes);
     REQUIRE(external_read.ok());
-    REQUIRE(std::string(
-                reinterpret_cast<const char*>(external_read.value().data()), 8U) ==
-            value);
+    REQUIRE(std::string(reinterpret_cast<const char*>(external_read.value().data()), 8U) == value);
 
     REQUIRE_FALSE(map_named_shared_artifact_for_write("Local\\OtherProduct", 8).ok());
     REQUIRE_FALSE(map_named_shared_artifact_for_write("Local\\OpenOcean_invalid", 0).ok());
@@ -341,12 +344,14 @@ TEST_CASE("SharedArtifactStore verifies bytes at commit and detects subsequent c
     hash.update(writer.value().data(), writer.value().size());
     const auto digest = "openocean-hash256:" + hash.finalize().to_hex();
     REQUIRE_FALSE(store.commit({allocation.value().lease_id, "openocean-hash256:bad", 8}).ok());
-    REQUIRE_FALSE(store.commit({allocation.value().lease_id,
-                               "openocean-hash256:" + std::string(64, '0'), 8}).ok());
+    REQUIRE_FALSE(
+        store.commit({allocation.value().lease_id, "openocean-hash256:" + std::string(64, '0'), 8})
+            .ok());
     REQUIRE_FALSE(store.descriptor_for_lease(allocation.value().lease_id).ok());
     REQUIRE(store.commit({allocation.value().lease_id, digest, 8}).ok());
-    REQUIRE(store.descriptor_for_lease(allocation.value().lease_id).value().transport.attributes.at(
-                "producer_digest_verified") == "true");
+    REQUIRE(store.descriptor_for_lease(allocation.value().lease_id)
+                .value()
+                .transport.attributes.at("producer_digest_verified") == "true");
     REQUIRE_FALSE(store.commit({allocation.value().lease_id, "legacy:new", 8}).ok());
     auto descriptor = store.descriptor_for_lease(allocation.value().lease_id);
     REQUIRE(descriptor.ok());
@@ -526,7 +531,8 @@ TEST_CASE("SharedArtifactStore transfers multi-page payloads and external views 
 
 TEST_CASE("SharedArtifactStore returns engine budget after platform allocation failure",
           "[unit][artifact][shared][budget]") {
-    auto ledger = std::make_shared<SharedArtifactBudgetLedger>(std::numeric_limits<std::size_t>::max());
+    auto ledger =
+        std::make_shared<SharedArtifactBudgetLedger>(std::numeric_limits<std::size_t>::max());
     SharedArtifactStore store({}, 1, ledger);
     auto oversized = store.allocate(request(std::numeric_limits<std::size_t>::max()));
     REQUIRE_FALSE(oversized.ok());
@@ -566,8 +572,9 @@ TEST_CASE("SharedArtifactStore publishes explicit layout and rejects legacy or c
     REQUIRE_FALSE(store.commit({allocation.value().lease_id, "legacy:payload", 8}).ok());
 }
 
-TEST_CASE("SharedArtifactStore includes layout overhead and rejects size overflow before allocation",
-          "[unit][artifact][shared][layout][budget]") {
+TEST_CASE(
+    "SharedArtifactStore includes layout overhead and rejects size overflow before allocation",
+    "[unit][artifact][shared][layout][budget]") {
     auto ledger = std::make_shared<SharedArtifactBudgetLedger>(allocation_budget_for(8) - 1);
     SharedArtifactStore store({}, 1, ledger);
     REQUIRE_FALSE(store.allocate(request(8)).ok());
@@ -584,9 +591,13 @@ TEST_CASE("SharedArtifactStore validates external descriptor layout identity",
     auto descriptor = allocation.value().descriptor;
     REQUIRE(validate_shared_artifact_layout(descriptor).ok());
     SECTION("missing layout") { descriptor.transport.attributes.erase("layout_version"); }
-    SECTION("old layout") { descriptor.transport.attributes["layout_version"] = "openocean.shared.v1"; }
+    SECTION("old layout") {
+        descriptor.transport.attributes["layout_version"] = "openocean.shared.v1";
+    }
     SECTION("raw offset") { descriptor.transport.attributes["offset"] = "0"; }
-    SECTION("generation disagrees with mapping identity") { descriptor.transport.attributes["generation"] = "14"; }
+    SECTION("generation disagrees with mapping identity") {
+        descriptor.transport.attributes["generation"] = "14";
+    }
     SECTION("logical size") { descriptor.transport.attributes["bytes"] = "7"; }
     SECTION("physical size") { descriptor.transport.attributes["mapping_bytes"] = "8"; }
     REQUIRE_FALSE(validate_shared_artifact_layout(descriptor).ok());
@@ -622,7 +633,8 @@ TEST_CASE("SharedArtifactStore rejects genuine raw v1 OS mappings on both platfo
     REQUIRE_FALSE(map_named_shared_artifact_for_read(legacy.name, 8).ok());
 }
 
-TEST_CASE("SharedArtifactStore accepts nested frame identities without using them as OS names", "[artifact][shared][nested]") {
+TEST_CASE("SharedArtifactStore accepts nested frame identities without using them as OS names",
+          "[artifact][shared][nested]") {
     SharedArtifactBudget budget;
     budget.max_node_bytes = 8;
     SharedArtifactStore store(budget, 31);

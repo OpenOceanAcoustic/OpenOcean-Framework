@@ -1,7 +1,6 @@
 #include "openocean/compiler/execution_plan.hpp"
 
 #include <nlohmann/json.hpp>
-
 #include <utility>
 
 namespace openocean {
@@ -9,11 +8,16 @@ namespace compiler {
 
 std::string_view to_string(PlanConnectionResolution resolution) noexcept {
     switch (resolution) {
-        case PlanConnectionResolution::kDirectBinding: return "direct_binding";
-        case PlanConnectionResolution::kDeclarativeMapping: return "declarative_mapping";
-        case PlanConnectionResolution::kAdapter: return "adapter";
-        case PlanConnectionResolution::kRejected: return "rejected";
-        case PlanConnectionResolution::kUnknown: return "unknown";
+        case PlanConnectionResolution::kDirectBinding:
+            return "direct_binding";
+        case PlanConnectionResolution::kDeclarativeMapping:
+            return "declarative_mapping";
+        case PlanConnectionResolution::kAdapter:
+            return "adapter";
+        case PlanConnectionResolution::kRejected:
+            return "rejected";
+        case PlanConnectionResolution::kUnknown:
+            return "unknown";
     }
     return "unknown";
 }
@@ -28,9 +32,12 @@ PlanConnectionResolution plan_connection_resolution_from_string(std::string_view
 
 std::string_view to_string(OutcomeRouteKind kind) noexcept {
     switch (kind) {
-        case OutcomeRouteKind::kExplicitSuccessor: return "explicit_successor";
-        case OutcomeRouteKind::kGraphFailed: return "graph_failed";
-        case OutcomeRouteKind::kActivationComplete: return "activation_complete";
+        case OutcomeRouteKind::kExplicitSuccessor:
+            return "explicit_successor";
+        case OutcomeRouteKind::kGraphFailed:
+            return "graph_failed";
+        case OutcomeRouteKind::kActivationComplete:
+            return "activation_complete";
     }
     return "activation_complete";
 }
@@ -42,90 +49,61 @@ OutcomeRouteKind outcome_route_kind_from_string(std::string_view text) noexcept 
 }
 
 bool PlanPinContract::operator==(const PlanPinContract& rhs) const noexcept {
-    return pin_id == rhs.pin_id &&
-           kind == rhs.kind &&
-           schema_id == rhs.schema_id &&
-           contract_version == rhs.contract_version &&
-           type_id == rhs.type_id &&
-           adapter_id == rhs.adapter_id &&
-           dataset_mapping_id == rhs.dataset_mapping_id &&
+    return pin_id == rhs.pin_id && kind == rhs.kind && schema_id == rhs.schema_id &&
+           contract_version == rhs.contract_version && type_id == rhs.type_id &&
+           adapter_id == rhs.adapter_id && dataset_mapping_id == rhs.dataset_mapping_id &&
            exec == rhs.exec;
 }
 
 bool PlanConnectionContract::operator==(const PlanConnectionContract& rhs) const noexcept {
-    return resolution == rhs.resolution &&
-           upstream_schema_id == rhs.upstream_schema_id &&
+    return resolution == rhs.resolution && upstream_schema_id == rhs.upstream_schema_id &&
            upstream_schema_version == rhs.upstream_schema_version &&
            downstream_schema_id == rhs.downstream_schema_id &&
            downstream_schema_version == rhs.downstream_schema_version &&
-           field_bindings == rhs.field_bindings &&
-           adapter_id == rhs.adapter_id &&
-           adapter_version == rhs.adapter_version &&
-           adapter_lossy == rhs.adapter_lossy &&
+           field_bindings == rhs.field_bindings && adapter_id == rhs.adapter_id &&
+           adapter_version == rhs.adapter_version && adapter_lossy == rhs.adapter_lossy &&
            adapter_requires_confirmation == rhs.adapter_requires_confirmation;
 }
 
 bool PlanNode::operator==(const PlanNode& rhs) const noexcept {
-    return node_id == rhs.node_id &&
-           manifest_node_id == rhs.manifest_node_id &&
-           plugin_id == rhs.plugin_id &&
-           plugin_version == rhs.plugin_version &&
-           abi_version == rhs.abi_version &&
-           contract_version == rhs.contract_version &&
-           adapter_id == rhs.adapter_id &&
-           adapter_version == rhs.adapter_version &&
-           dataset_mapping_id == rhs.dataset_mapping_id &&
-           input_mode == rhs.input_mode &&
+    return node_id == rhs.node_id && manifest_node_id == rhs.manifest_node_id &&
+           plugin_id == rhs.plugin_id && plugin_version == rhs.plugin_version &&
+           abi_version == rhs.abi_version && contract_version == rhs.contract_version &&
+           adapter_id == rhs.adapter_id && adapter_version == rhs.adapter_version &&
+           dataset_mapping_id == rhs.dataset_mapping_id && input_mode == rhs.input_mode &&
            streaming_mode == rhs.streaming_mode &&
-           configuration_digest == rhs.configuration_digest &&
-           inputs == rhs.inputs &&
-           outputs == rhs.outputs &&
-           control == rhs.control &&
-           language == rhs.language &&
-           execution == rhs.execution &&
-           activation_mode == rhs.activation_mode;
+           configuration_digest == rhs.configuration_digest && inputs == rhs.inputs &&
+           outputs == rhs.outputs && control == rhs.control && language == rhs.language &&
+           execution == rhs.execution && activation_mode == rhs.activation_mode;
 }
 
 bool PlanEdge::operator==(const PlanEdge& rhs) const noexcept {
-    return edge_id == rhs.edge_id &&
-           from_node_id == rhs.from_node_id &&
-           from_pin_id == rhs.from_pin_id &&
-           to_node_id == rhs.to_node_id &&
-           to_pin_id == rhs.to_pin_id &&
-           kind == rhs.kind &&
-           schema_id == rhs.schema_id &&
-           contract_version == rhs.contract_version &&
-           from_type_id == rhs.from_type_id &&
-           to_type_id == rhs.to_type_id &&
-           connection == rhs.connection;
+    return edge_id == rhs.edge_id && from_node_id == rhs.from_node_id &&
+           from_pin_id == rhs.from_pin_id && to_node_id == rhs.to_node_id &&
+           to_pin_id == rhs.to_pin_id && kind == rhs.kind && schema_id == rhs.schema_id &&
+           contract_version == rhs.contract_version && from_type_id == rhs.from_type_id &&
+           to_type_id == rhs.to_type_id && connection == rhs.connection;
 }
 
 bool ExecutionPlan::empty() const noexcept {
-    return id.empty() && graph_id.empty() && nodes.empty() && edges.empty() && topological_order.empty();
+    return id.empty() && graph_id.empty() && nodes.empty() && edges.empty() &&
+           topological_order.empty();
 }
 
 bool LanguageProgram::empty() const noexcept {
-    return root_asset_id.empty() && digest.empty() && callables.empty() &&
-           call_sites.empty() && composite_call_sites.empty() &&
-           interface_bindings.empty();
+    return root_asset_id.empty() && digest.empty() && callables.empty() && call_sites.empty() &&
+           composite_call_sites.empty() && interface_bindings.empty();
 }
 
 bool ExecutionPlan::operator==(const ExecutionPlan& rhs) const noexcept {
-    return id == rhs.id &&
-           graph_id == rhs.graph_id &&
-           version == rhs.version &&
+    return id == rhs.id && graph_id == rhs.graph_id && version == rhs.version &&
            blueprint_authoring_digest == rhs.blueprint_authoring_digest &&
            blueprint_digest == rhs.blueprint_digest &&
-           blueprint_revision == rhs.blueprint_revision &&
-           execution_model == rhs.execution_model &&
+           blueprint_revision == rhs.blueprint_revision && execution_model == rhs.execution_model &&
            context_schema_version == rhs.context_schema_version &&
-           control_policy == rhs.control_policy &&
-           nodes == rhs.nodes &&
-           edges == rhs.edges &&
-           topological_order == rhs.topological_order &&
-           simulation == rhs.simulation &&
-           language == rhs.language &&
-           control_flow == rhs.control_flow;
+           control_policy == rhs.control_policy && nodes == rhs.nodes && edges == rhs.edges &&
+           topological_order == rhs.topological_order && simulation == rhs.simulation &&
+           language == rhs.language && control_flow == rhs.control_flow;
 }
 
 std::string ExecutionPlan::to_json() const {
@@ -143,10 +121,8 @@ ExecutionPlan ExecutionPlan::from_json(std::string_view json_text) {
 
 void to_json(nlohmann::json& j, const PlanPinContract& pin) {
     j = nlohmann::json{
-        {"pin_id", pin.pin_id},
-        {"kind", std::string(blueprint::to_string(pin.kind))},
-        {"schema_id", pin.schema_id},
-        {"contract_version", pin.contract_version},
+        {"pin_id", pin.pin_id},       {"kind", std::string(blueprint::to_string(pin.kind))},
+        {"schema_id", pin.schema_id}, {"contract_version", pin.contract_version},
         {"type_id", pin.type_id},
     };
     if (!pin.adapter_id.empty()) j["adapter_id"] = pin.adapter_id;
@@ -185,7 +161,8 @@ void to_json(nlohmann::json& j, const PlanConnectionContract& connection) {
         j["field_bindings"] = nlohmann::json::array();
         for (const auto& binding : connection.field_bindings) {
             auto binding_json = nlohmann::json::parse(binding.to_json(), nullptr, false);
-            if (!binding_json.is_discarded()) j["field_bindings"].push_back(std::move(binding_json));
+            if (!binding_json.is_discarded())
+                j["field_bindings"].push_back(std::move(binding_json));
         }
     }
 }
@@ -270,8 +247,8 @@ void from_json(const nlohmann::json& j, PlanNode& node) {
     }
     node.language = j.value("language", blueprint::LanguageNodeSpec{});
     node.execution = j.value("execution", simulation::NodeExecutionSpec{});
-    node.activation_mode = blueprint::node_activation_mode_from_string(
-        j.value("activation_mode", "exec_action"));
+    node.activation_mode =
+        blueprint::node_activation_mode_from_string(j.value("activation_mode", "exec_action"));
 }
 
 void to_json(nlohmann::json& j, const CompiledControlSuccessor& value) {
@@ -307,10 +284,9 @@ void from_json(const nlohmann::json& j, CompiledOutcomeRoute& value) {
     value.source_node_id = j.value("source_node_id", "");
     value.source_pin_id = j.value("source_pin_id", "");
     value.outcome_id = j.value("outcome_id", "");
-    value.outcome_class = blueprint::exec_outcome_class_from_string(
-        j.value("outcome_class", "none"));
-    value.route_kind = outcome_route_kind_from_string(
-        j.value("route_kind", "activation_complete"));
+    value.outcome_class =
+        blueprint::exec_outcome_class_from_string(j.value("outcome_class", "none"));
+    value.route_kind = outcome_route_kind_from_string(j.value("route_kind", "activation_complete"));
     value.successor_edge_id = j.value("successor_edge_id", "");
     value.target_node_id = j.value("target_node_id", "");
     value.target_pin_id = j.value("target_pin_id", "");
@@ -353,22 +329,16 @@ void from_json(const nlohmann::json& j, CompiledControlFlow& value) {
     value.entry_node_id = j.value("entry_node_id", "");
     value.successors = j.value("successors", std::vector<CompiledControlSuccessor>{});
     value.loops = j.value("loops", std::vector<CompiledLoop>{});
-    value.outcome_routes = j.value(
-        "outcome_routes", std::vector<CompiledOutcomeRoute>{});
+    value.outcome_routes = j.value("outcome_routes", std::vector<CompiledOutcomeRoute>{});
 }
 
 void to_json(nlohmann::json& j, const PlanEdge& edge) {
     j = nlohmann::json{
-        {"edge_id", edge.edge_id},
-        {"from_node_id", edge.from_node_id},
-        {"from_pin_id", edge.from_pin_id},
-        {"to_node_id", edge.to_node_id},
-        {"to_pin_id", edge.to_pin_id},
-        {"kind", std::string(blueprint::to_string(edge.kind))},
-        {"schema_id", edge.schema_id},
-        {"contract_version", edge.contract_version},
-        {"from_type_id", edge.from_type_id},
-        {"to_type_id", edge.to_type_id},
+        {"edge_id", edge.edge_id},           {"from_node_id", edge.from_node_id},
+        {"from_pin_id", edge.from_pin_id},   {"to_node_id", edge.to_node_id},
+        {"to_pin_id", edge.to_pin_id},       {"kind", std::string(blueprint::to_string(edge.kind))},
+        {"schema_id", edge.schema_id},       {"contract_version", edge.contract_version},
+        {"from_type_id", edge.from_type_id}, {"to_type_id", edge.to_type_id},
     };
     if (edge.connection.resolution != PlanConnectionResolution::kUnknown) {
         j["connection"] = edge.connection;
@@ -396,9 +366,11 @@ void to_json(nlohmann::json& j, const CompiledCallablePortBinding& v) {
     j = {{"public_pin_id", v.public_pin_id},
          {"direction", std::string(blueprint::to_string(v.direction))},
          {"kind", std::string(blueprint::to_string(v.kind))},
-         {"schema_id", v.schema_id}, {"type_id", v.type_id},
+         {"schema_id", v.schema_id},
+         {"type_id", v.type_id},
          {"internal_node_id", v.internal_node_id},
-         {"internal_pin_id", v.internal_pin_id}, {"field_path", v.field_path}};
+         {"internal_pin_id", v.internal_pin_id},
+         {"field_path", v.field_path}};
 }
 void from_json(const nlohmann::json& j, CompiledCallablePortBinding& v) {
     v.public_pin_id = j.value("public_pin_id", "");
@@ -411,11 +383,16 @@ void from_json(const nlohmann::json& j, CompiledCallablePortBinding& v) {
     v.field_path = j.value("field_path", "");
 }
 void to_json(nlohmann::json& j, const CompiledCallable& v) {
-    j = {{"asset_id", v.asset_id}, {"asset_digest", v.asset_digest},
-         {"signature", v.signature}, {"nodes", v.nodes}, {"edges", v.edges},
-         {"topological_order", v.topological_order}, {"state_cells", v.state_cells},
+    j = {{"asset_id", v.asset_id},
+         {"asset_digest", v.asset_digest},
+         {"signature", v.signature},
+         {"nodes", v.nodes},
+         {"edges", v.edges},
+         {"topological_order", v.topological_order},
+         {"state_cells", v.state_cells},
          {"execution_model", std::string(blueprint::to_string(v.execution_model))},
-         {"control_flow", v.control_flow}, {"node_payloads", v.node_payloads},
+         {"control_flow", v.control_flow},
+         {"node_payloads", v.node_payloads},
          {"public_bindings", v.public_bindings},
          {"max_call_depth", v.max_call_depth}};
 }
@@ -427,18 +404,18 @@ void from_json(const nlohmann::json& j, CompiledCallable& v) {
     v.edges = j.value("edges", std::vector<PlanEdge>{});
     v.topological_order = j.value("topological_order", std::vector<std::string>{});
     v.state_cells = j.value("state_cells", std::vector<blueprint::StateCellSpec>{});
-    v.execution_model = blueprint::graph_execution_model_from_string(
-        j.value("execution_model", "dataflow"));
+    v.execution_model =
+        blueprint::graph_execution_model_from_string(j.value("execution_model", "dataflow"));
     v.control_flow = j.value("control_flow", CompiledControlFlow{});
-    v.node_payloads = j.value(
-        "node_payloads", std::map<std::string, nlohmann::json>{});
-    v.public_bindings = j.value(
-        "public_bindings", std::vector<CompiledCallablePortBinding>{});
+    v.node_payloads = j.value("node_payloads", std::map<std::string, nlohmann::json>{});
+    v.public_bindings = j.value("public_bindings", std::vector<CompiledCallablePortBinding>{});
     v.max_call_depth = j.value("max_call_depth", 64U);
 }
 void to_json(nlohmann::json& j, const PlanCallSite& v) {
-    j = {{"node_id", v.node_id}, {"target_asset_id", v.target_asset_id},
-         {"interface_asset_id", v.interface_asset_id}, {"method_id", v.method_id}};
+    j = {{"node_id", v.node_id},
+         {"target_asset_id", v.target_asset_id},
+         {"interface_asset_id", v.interface_asset_id},
+         {"method_id", v.method_id}};
 }
 void from_json(const nlohmann::json& j, PlanCallSite& v) {
     v.node_id = j.value("node_id", "");
@@ -459,8 +436,10 @@ void from_json(const nlohmann::json& j, CompiledPackageDependency& v) {
     v.interface_hash = j.value("interface_hash", "");
 }
 void to_json(nlohmann::json& j, const CompositeCallSite& v) {
-    j = {{"node_id", v.node_id}, {"plugin_id", v.plugin_id},
-         {"plugin_version", v.plugin_version}, {"package_digest", v.package_digest},
+    j = {{"node_id", v.node_id},
+         {"plugin_id", v.plugin_id},
+         {"plugin_version", v.plugin_version},
+         {"package_digest", v.package_digest},
          {"root_asset_id", v.root_asset_id},
          {"dependency_lock_digest", v.dependency_lock_digest},
          {"dependencies", v.dependencies},
@@ -473,12 +452,12 @@ void from_json(const nlohmann::json& j, CompositeCallSite& v) {
     v.package_digest = j.value("package_digest", "");
     v.root_asset_id = j.value("root_asset_id", "");
     v.dependency_lock_digest = j.value("dependency_lock_digest", "");
-    v.dependencies = j.value(
-        "dependencies", std::vector<CompiledPackageDependency>{});
+    v.dependencies = j.value("dependencies", std::vector<CompiledPackageDependency>{});
     v.max_call_depth = j.value("max_call_depth", 64U);
 }
 void to_json(nlohmann::json& j, const CompiledInterfaceBinding& v) {
-    j = {{"interface_asset_id", v.interface_asset_id}, {"method_id", v.method_id},
+    j = {{"interface_asset_id", v.interface_asset_id},
+         {"method_id", v.method_id},
          {"implementation_asset_id", v.implementation_asset_id},
          {"implementation_digest", v.implementation_digest}};
 }
@@ -489,8 +468,10 @@ void from_json(const nlohmann::json& j, CompiledInterfaceBinding& v) {
     v.implementation_digest = j.value("implementation_digest", "");
 }
 void to_json(nlohmann::json& j, const LanguageProgram& v) {
-    j = {{"root_asset_id", v.root_asset_id}, {"digest", v.digest},
-         {"callables", v.callables}, {"call_sites", v.call_sites},
+    j = {{"root_asset_id", v.root_asset_id},
+         {"digest", v.digest},
+         {"callables", v.callables},
+         {"call_sites", v.call_sites},
          {"composite_call_sites", v.composite_call_sites},
          {"interface_bindings", v.interface_bindings}};
 }
@@ -499,8 +480,7 @@ void from_json(const nlohmann::json& j, LanguageProgram& v) {
     v.digest = j.value("digest", "");
     v.callables = j.value("callables", std::vector<CompiledCallable>{});
     v.call_sites = j.value("call_sites", std::vector<PlanCallSite>{});
-    v.composite_call_sites = j.value(
-        "composite_call_sites", std::vector<CompositeCallSite>{});
+    v.composite_call_sites = j.value("composite_call_sites", std::vector<CompositeCallSite>{});
     v.interface_bindings = j.value("interface_bindings", std::vector<CompiledInterfaceBinding>{});
 }
 
@@ -532,11 +512,10 @@ void from_json(const nlohmann::json& j, ExecutionPlan& plan) {
     plan.blueprint_authoring_digest = j.value("blueprint_authoring_digest", "");
     plan.blueprint_digest = j.value("blueprint_digest", "");
     plan.blueprint_revision = j.value("blueprint_revision", 0ULL);
-    plan.execution_model = blueprint::graph_execution_model_from_string(
-        j.value("execution_model", "dataflow"));
+    plan.execution_model =
+        blueprint::graph_execution_model_from_string(j.value("execution_model", "dataflow"));
     plan.context_schema_version = j.value("context_schema_version", 0U);
-    plan.control_policy = j.value(
-        "control_policy", blueprint::GraphControlPolicy{});
+    plan.control_policy = j.value("control_policy", blueprint::GraphControlPolicy{});
     plan.nodes.clear();
     plan.edges.clear();
     plan.topological_order.clear();

@@ -1,18 +1,17 @@
 #include "openocean/runtime/hybrid_checkpoint.hpp"
 
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+#include <nlohmann/json.hpp>
+#include <set>
+#include <tuple>
+
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/versioning/version_lock.hpp"
 #include "openocean/wire/stable_abi.hpp"
-
-#include <nlohmann/json.hpp>
-
-#include <algorithm>
-#include <fstream>
-#include <iterator>
-#include <set>
-#include <tuple>
 
 namespace openocean::runtime {
 namespace {
@@ -25,8 +24,7 @@ constexpr std::size_t kMaxScopedDataEntries = 4096;
 constexpr std::size_t kMaxLoopFrames = 4096;
 constexpr std::size_t kMaxStorageKeyBytes = 4096;
 
-Status checkpoint_error(ErrorCode code, std::string message,
-                        std::string field = {}) {
+Status checkpoint_error(ErrorCode code, std::string message, std::string field = {}) {
     return Status::Error(code, std::move(message),
                          field.empty() ? "runtime.hybrid_checkpoint" : std::move(field));
 }
@@ -44,8 +42,8 @@ ContextSegmentKind segment_kind_from_string(std::string_view value) noexcept {
 OrderedJson context_json(const ContextAddress& address) {
     OrderedJson result = OrderedJson::array();
     for (const auto& segment : address.segments()) {
-        result.push_back({{"kind", std::string(to_string(segment.kind))},
-                          {"value", segment.value}});
+        result.push_back(
+            {{"kind", std::string(to_string(segment.kind))}, {"value", segment.value}});
     }
     return result;
 }
@@ -69,8 +67,7 @@ Result<ContextAddress> context_from_json(const OrderedJson& json) noexcept {
         return ContextAddress::from_segments(std::move(segments));
     } catch (const std::exception& error) {
         return Result<ContextAddress>::Error(checkpoint_error(
-            ErrorCode::kJsonSyntax,
-            std::string("Invalid checkpoint context: ") + error.what()));
+            ErrorCode::kJsonSyntax, std::string("Invalid checkpoint context: ") + error.what()));
     }
 }
 
@@ -84,7 +81,8 @@ OrderedJson token_json(const ExecutionToken& token) {
                      {"sequence", token.sequence},
                      {"priority", token.priority}};
     json["simulation_time_ns"] = token.simulation_time_ns.has_value()
-        ? OrderedJson(*token.simulation_time_ns) : OrderedJson(nullptr);
+                                     ? OrderedJson(*token.simulation_time_ns)
+                                     : OrderedJson(nullptr);
     return json;
 }
 
@@ -105,15 +103,14 @@ Result<ExecutionToken> token_from_json(const OrderedJson& json) noexcept {
             token.simulation_time_ns = json["simulation_time_ns"].get<std::int64_t>();
         }
         if (token.activation_id.empty() || token.target_node_id.empty()) {
-            return Result<ExecutionToken>::Error(checkpoint_error(
-                ErrorCode::kSchemaViolation,
-                "Checkpoint token requires activation_id and target_node_id"));
+            return Result<ExecutionToken>::Error(
+                checkpoint_error(ErrorCode::kSchemaViolation,
+                                 "Checkpoint token requires activation_id and target_node_id"));
         }
         return Result<ExecutionToken>::Ok(std::move(token));
     } catch (const std::exception& error) {
         return Result<ExecutionToken>::Error(checkpoint_error(
-            ErrorCode::kJsonSyntax,
-            std::string("Invalid checkpoint token: ") + error.what()));
+            ErrorCode::kJsonSyntax, std::string("Invalid checkpoint token: ") + error.what()));
     }
 }
 
@@ -133,23 +130,25 @@ OrderedJson payload_json(const HybridExecutionCheckpoint& checkpoint) {
                      {"loops", OrderedJson::array()},
                      {"scoped_data", OrderedJson::array()},
                      {"succeeded_nodes", checkpoint.succeeded_nodes},
-                     {"handled_failure_nodes", checkpoint.handled_failure_nodes}, {"nested_recovery", checkpoint.nested_recovery}};
-    json["pending_call"] = checkpoint.pending_call ? token_json(*checkpoint.pending_call) : OrderedJson(nullptr);
+                     {"handled_failure_nodes", checkpoint.handled_failure_nodes},
+                     {"nested_recovery", checkpoint.nested_recovery}};
+    json["pending_call"] =
+        checkpoint.pending_call ? token_json(*checkpoint.pending_call) : OrderedJson(nullptr);
     json["language_checkpoint_json"] = checkpoint.language_checkpoint_json;
     for (const auto& token : checkpoint.pending_tokens) {
         json["pending_tokens"].push_back(token_json(token));
     }
     for (const auto& loop : checkpoint.loops) {
         json["loops"].push_back({{"node_id", loop.node_id},
-                                  {"parent", context_json(loop.parent)},
-                                  {"items_json", loop.items_json},
-                                  {"index", loop.index},
-                                  {"elapsed_ms", loop.elapsed_ms}});
+                                 {"parent", context_json(loop.parent)},
+                                 {"items_json", loop.items_json},
+                                 {"index", loop.index},
+                                 {"elapsed_ms", loop.elapsed_ms}});
     }
     for (const auto& [key, bytes] : checkpoint.scoped_data) {
         json["scoped_data"].push_back({{"storage_key", key},
-                                        {"bytes", bytes.size()},
-                                        {"base64", wire::base64_encode(bytes)}});
+                                       {"bytes", bytes.size()},
+                                       {"base64", wire::base64_encode(bytes)}});
     }
     return json;
 }
@@ -173,8 +172,7 @@ Status validate_checkpoint(const HybridExecutionCheckpoint& checkpoint) {
         return checkpoint_error(ErrorCode::kSchemaViolation,
                                 "Hybrid checkpoint identity facts are incomplete");
     }
-    if (checkpoint.pending_tokens.size() > 1'000'000U ||
-        checkpoint.loops.size() > kMaxLoopFrames ||
+    if (checkpoint.pending_tokens.size() > 1'000'000U || checkpoint.loops.size() > kMaxLoopFrames ||
         checkpoint.scoped_data.size() > kMaxScopedDataEntries) {
         return checkpoint_error(ErrorCode::kResourceExhausted,
                                 "Hybrid checkpoint exceeds structural limits");
@@ -194,11 +192,15 @@ Status validate_checkpoint(const HybridExecutionCheckpoint& checkpoint) {
     std::set<std::string> loop_keys;
     for (const auto& loop : checkpoint.loops) {
         // Bound conversion to the signed, nanosecond steady-clock duration used by restore.
-        if (loop.elapsed_ms > 1'000'000'000'000ULL) return checkpoint_error(ErrorCode::kResourceExhausted,
-            "Hybrid checkpoint loop elapsed time exceeds the supported clock range");
-        if (loop.node_id.empty() || !loop_keys.insert(loop.parent.canonical() + "|" + loop.node_id).second) {
-            return checkpoint_error(ErrorCode::kSchemaViolation,
-                                    "Hybrid checkpoint contains an invalid or duplicate loop frame");
+        if (loop.elapsed_ms > 1'000'000'000'000ULL)
+            return checkpoint_error(
+                ErrorCode::kResourceExhausted,
+                "Hybrid checkpoint loop elapsed time exceeds the supported clock range");
+        if (loop.node_id.empty() ||
+            !loop_keys.insert(loop.parent.canonical() + "|" + loop.node_id).second) {
+            return checkpoint_error(
+                ErrorCode::kSchemaViolation,
+                "Hybrid checkpoint contains an invalid or duplicate loop frame");
         }
     }
     return Status::Ok();
@@ -207,8 +209,8 @@ Status validate_checkpoint(const HybridExecutionCheckpoint& checkpoint) {
 }  // namespace
 
 std::string hybrid_version_lock_digest(const compiler::ExecutionPlan& plan) {
-    const auto attributes = versioning::make_version_locks(plan)
-        .to_snapshot_attributes("version_lock");
+    const auto attributes =
+        versioning::make_version_locks(plan).to_snapshot_attributes("version_lock");
     hashing::HashBuilder builder;
     builder.update("openocean.hybrid_version_lock.v1");
     for (const auto& [key, value] : attributes) {
@@ -228,12 +230,10 @@ Result<std::string> serialize_hybrid_checkpoint(
         normalized.succeeded_nodes.erase(
             std::unique(normalized.succeeded_nodes.begin(), normalized.succeeded_nodes.end()),
             normalized.succeeded_nodes.end());
-        std::sort(normalized.handled_failure_nodes.begin(),
-                  normalized.handled_failure_nodes.end());
-        normalized.handled_failure_nodes.erase(
-            std::unique(normalized.handled_failure_nodes.begin(),
-                        normalized.handled_failure_nodes.end()),
-            normalized.handled_failure_nodes.end());
+        std::sort(normalized.handled_failure_nodes.begin(), normalized.handled_failure_nodes.end());
+        normalized.handled_failure_nodes.erase(std::unique(normalized.handled_failure_nodes.begin(),
+                                                           normalized.handled_failure_nodes.end()),
+                                               normalized.handled_failure_nodes.end());
         const auto validation = validate_checkpoint(normalized);
         if (!validation.ok()) return Result<std::string>::Error(validation);
         auto json = payload_json(normalized);
@@ -251,8 +251,7 @@ Result<std::string> serialize_hybrid_checkpoint(
     }
 }
 
-Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(
-    std::string_view json_text) noexcept {
+Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(std::string_view json_text) noexcept {
     try {
         if (json_text.empty() || json_text.size() > kMaxCheckpointBytes) {
             return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
@@ -273,8 +272,7 @@ Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(
         HybridExecutionCheckpoint checkpoint;
         checkpoint.format = json.value("format", "");
         checkpoint.version = json.value("version", std::uint32_t{0});
-        checkpoint.context_schema_version =
-            json.value("context_schema_version", std::uint32_t{0});
+        checkpoint.context_schema_version = json.value("context_schema_version", std::uint32_t{0});
         checkpoint.source_run_id = json.value("source_run_id", "");
         checkpoint.plan_id = json.value("plan_id", "");
         checkpoint.plan_digest = json.value("plan_digest", "");
@@ -285,8 +283,7 @@ Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(
             json.value("next_activation_sequence", std::uint64_t{0});
         checkpoint.processed_tokens = json.value("processed_tokens", std::uint64_t{0});
         checkpoint.nested_recovery = json.at("nested_recovery").get<bool>();
-        checkpoint.succeeded_nodes =
-            json.value("succeeded_nodes", std::vector<std::string>{});
+        checkpoint.succeeded_nodes = json.value("succeeded_nodes", std::vector<std::string>{});
         checkpoint.handled_failure_nodes =
             json.value("handled_failure_nodes", std::vector<std::string>{});
         checkpoint.payload_digest = claimed_digest;
@@ -297,8 +294,9 @@ Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(
             checkpoint.pending_call = std::move(token).value();
         }
         if (!checkpoint.language_checkpoint_json.empty() && !checkpoint.pending_call)
-            return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kSchemaViolation,
-                "Nested language checkpoint requires a suspended call token"));
+            return Result<HybridExecutionCheckpoint>::Error(
+                checkpoint_error(ErrorCode::kSchemaViolation,
+                                 "Nested language checkpoint requires a suspended call token"));
 
         const auto& tokens = json.at("pending_tokens");
         if (!tokens.is_array() || tokens.size() > 1'000'000U) {
@@ -320,8 +318,7 @@ Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(
         for (const auto& item : loops) {
             auto parent = context_from_json(item.at("parent"));
             if (!parent.ok()) return Result<HybridExecutionCheckpoint>::Error(parent.status());
-            checkpoint.loops.push_back({item.value("node_id", ""),
-                                        std::move(parent).value(),
+            checkpoint.loops.push_back({item.value("node_id", ""), std::move(parent).value(),
                                         item.value("items_json", "[]"),
                                         item.value("index", std::uint64_t{0}),
                                         item.value("elapsed_ms", std::uint64_t{0})});
@@ -338,18 +335,18 @@ Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(
             if (!bytes.ok()) return Result<HybridExecutionCheckpoint>::Error(bytes.status());
             if (bytes.value().size() != item.value("bytes", std::size_t{0}) ||
                 !checkpoint.scoped_data.emplace(key, std::move(bytes).value()).second) {
-                return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
-                    ErrorCode::kSchemaViolation,
-                    "Hybrid checkpoint scoped-data length or key is invalid"));
+                return Result<HybridExecutionCheckpoint>::Error(
+                    checkpoint_error(ErrorCode::kSchemaViolation,
+                                     "Hybrid checkpoint scoped-data length or key is invalid"));
             }
         }
         const auto validation = validate_checkpoint(checkpoint);
         if (!validation.ok()) return Result<HybridExecutionCheckpoint>::Error(validation);
         return Result<HybridExecutionCheckpoint>::Ok(std::move(checkpoint));
     } catch (const std::exception& error) {
-        return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
-            ErrorCode::kJsonSyntax,
-            std::string("Invalid hybrid checkpoint JSON: ") + error.what()));
+        return Result<HybridExecutionCheckpoint>::Error(
+            checkpoint_error(ErrorCode::kJsonSyntax,
+                             std::string("Invalid hybrid checkpoint JSON: ") + error.what()));
     }
 }
 
@@ -374,52 +371,56 @@ Result<HybridExecutionCheckpoint> read_hybrid_checkpoint(
     try {
         std::error_code ec;
         if (!std::filesystem::is_regular_file(path, ec) || ec) {
-            return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
-                ErrorCode::kFileNotFound, "Hybrid checkpoint file is missing"));
+            return Result<HybridExecutionCheckpoint>::Error(
+                checkpoint_error(ErrorCode::kFileNotFound, "Hybrid checkpoint file is missing"));
         }
         const auto size = std::filesystem::file_size(path, ec);
         if (ec || size == 0 || size > kMaxCheckpointBytes) {
-            return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
-                ErrorCode::kResourceExhausted,
-                "Hybrid checkpoint file is empty, unreadable, or oversized"));
+            return Result<HybridExecutionCheckpoint>::Error(
+                checkpoint_error(ErrorCode::kResourceExhausted,
+                                 "Hybrid checkpoint file is empty, unreadable, or oversized"));
         }
         std::ifstream input(path, std::ios::binary);
         if (!input) {
-            return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
-                ErrorCode::kIoError, "Unable to open hybrid checkpoint file"));
+            return Result<HybridExecutionCheckpoint>::Error(
+                checkpoint_error(ErrorCode::kIoError, "Unable to open hybrid checkpoint file"));
         }
-        std::string text((std::istreambuf_iterator<char>(input)),
-                         std::istreambuf_iterator<char>());
+        std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
         return parse_hybrid_checkpoint(text);
     } catch (const std::exception& error) {
         return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
-            ErrorCode::kIoError,
-            std::string("Unable to read hybrid checkpoint: ") + error.what()));
+            ErrorCode::kIoError, std::string("Unable to read hybrid checkpoint: ") + error.what()));
     }
 }
 
 namespace {
 OrderedJson encode_language_bytes(const std::map<std::string, std::vector<std::uint8_t>>& values) {
     OrderedJson result = OrderedJson::array();
-    for (const auto& [key, bytes] : values) result.push_back({{"key", key}, {"base64", wire::base64_encode(bytes)}});
+    for (const auto& [key, bytes] : values)
+        result.push_back({{"key", key}, {"base64", wire::base64_encode(bytes)}});
     return result;
 }
 
-Status decode_language_bytes(const OrderedJson& json, std::map<std::string, std::vector<std::uint8_t>>& values,
+Status decode_language_bytes(const OrderedJson& json,
+                             std::map<std::string, std::vector<std::uint8_t>>& values,
                              std::size_t& total) {
     if (!json.is_array() || json.size() > kMaxScopedDataEntries)
-        return checkpoint_error(ErrorCode::kResourceExhausted, "Language checkpoint value map exceeds entry limit");
+        return checkpoint_error(ErrorCode::kResourceExhausted,
+                                "Language checkpoint value map exceeds entry limit");
     for (const auto& entry : json) {
         const auto key = entry.at("key").get<std::string>();
         if (key.empty() || key.size() > kMaxStorageKeyBytes)
-            return checkpoint_error(ErrorCode::kSchemaViolation, "Language checkpoint value key is invalid");
+            return checkpoint_error(ErrorCode::kSchemaViolation,
+                                    "Language checkpoint value key is invalid");
         auto bytes = wire::base64_decode(entry.at("base64").get<std::string>());
         if (!bytes.ok()) return bytes.status();
         if (bytes.value().size() > kMaxScopedDataBytes - std::min(total, kMaxScopedDataBytes))
-            return checkpoint_error(ErrorCode::kResourceExhausted, "Language checkpoint values exceed 64 MiB");
+            return checkpoint_error(ErrorCode::kResourceExhausted,
+                                    "Language checkpoint values exceed 64 MiB");
         total += bytes.value().size();
         if (!values.emplace(key, std::move(bytes).value()).second)
-            return checkpoint_error(ErrorCode::kSchemaViolation, "Language checkpoint contains duplicate value keys");
+            return checkpoint_error(ErrorCode::kSchemaViolation,
+                                    "Language checkpoint contains duplicate value keys");
     }
     return Status::Ok();
 }
@@ -430,76 +431,95 @@ std::string language_checkpoint_digest(const OrderedJson& json) {
     builder.update(json.dump());
     return builder.finalize().to_hex();
 }
-}
+}  // namespace
 
-Result<std::string> serialize_language_checkpoint(const LanguageExecutionCheckpoint& checkpoint) noexcept {
+Result<std::string> serialize_language_checkpoint(
+    const LanguageExecutionCheckpoint& checkpoint) noexcept {
     try {
-        OrderedJson json{{"format", checkpoint.format}, {"version", checkpoint.version},
-            {"source_run_id", checkpoint.source_run_id}, {"program_identity", checkpoint.program_identity},
-            {"program_digest", checkpoint.program_digest}, {"frames", OrderedJson::array()},
-            {"owned_node_ids", checkpoint.owned_node_ids},
-            {"owned_frame_sources", checkpoint.owned_frame_sources},
-            {"scoped_data", encode_language_bytes(checkpoint.scoped_data)},
-            {"pending_state", encode_language_bytes(checkpoint.pending_state)},
-            {"committed_state", encode_language_bytes(checkpoint.committed_state)},
-            {"invocation_counters", checkpoint.invocation_counters}};
-        for (const auto& frame : checkpoint.frames) json["frames"].push_back({
-            {"asset_id", frame.asset_id}, {"asset_digest", frame.asset_digest},
-            {"frame_id", frame.frame_id}, {"call_site_path", frame.call_site_path},
-            {"instance_key", frame.instance_key}, {"next_node", frame.next_node},
-            {"finished", frame.finished}, {"completed_with_recovery", frame.completed_with_recovery},
-            {"waiting_node_id", frame.waiting_node_id},
-            {"inputs", encode_language_bytes(frame.inputs)}, {"outputs", encode_language_bytes(frame.outputs)},
-            {"hybrid_checkpoint_json", frame.hybrid_checkpoint_json},
-            {"owned_node_begin", frame.owned_node_begin},
-            {"previous_state", encode_language_bytes(frame.previous_state)},
-            {"absent_state", frame.absent_state}});
+        OrderedJson json{{"format", checkpoint.format},
+                         {"version", checkpoint.version},
+                         {"source_run_id", checkpoint.source_run_id},
+                         {"program_identity", checkpoint.program_identity},
+                         {"program_digest", checkpoint.program_digest},
+                         {"frames", OrderedJson::array()},
+                         {"owned_node_ids", checkpoint.owned_node_ids},
+                         {"owned_frame_sources", checkpoint.owned_frame_sources},
+                         {"scoped_data", encode_language_bytes(checkpoint.scoped_data)},
+                         {"pending_state", encode_language_bytes(checkpoint.pending_state)},
+                         {"committed_state", encode_language_bytes(checkpoint.committed_state)},
+                         {"invocation_counters", checkpoint.invocation_counters}};
+        for (const auto& frame : checkpoint.frames)
+            json["frames"].push_back(
+                {{"asset_id", frame.asset_id},
+                 {"asset_digest", frame.asset_digest},
+                 {"frame_id", frame.frame_id},
+                 {"call_site_path", frame.call_site_path},
+                 {"instance_key", frame.instance_key},
+                 {"next_node", frame.next_node},
+                 {"finished", frame.finished},
+                 {"completed_with_recovery", frame.completed_with_recovery},
+                 {"waiting_node_id", frame.waiting_node_id},
+                 {"inputs", encode_language_bytes(frame.inputs)},
+                 {"outputs", encode_language_bytes(frame.outputs)},
+                 {"hybrid_checkpoint_json", frame.hybrid_checkpoint_json},
+                 {"owned_node_begin", frame.owned_node_begin},
+                 {"previous_state", encode_language_bytes(frame.previous_state)},
+                 {"absent_state", frame.absent_state}});
         json["payload_digest"] = language_checkpoint_digest(json);
         auto text = json.dump();
         auto validation = parse_language_checkpoint(text);
         if (!validation.ok()) return Result<std::string>::Error(validation.status());
         return Result<std::string>::Ok(std::move(text));
     } catch (const std::exception& error) {
-        return Result<std::string>::Error(checkpoint_error(ErrorCode::kSchemaViolation, error.what()));
+        return Result<std::string>::Error(
+            checkpoint_error(ErrorCode::kSchemaViolation, error.what()));
     }
 }
 
 Result<LanguageExecutionCheckpoint> parse_language_checkpoint(std::string_view text) noexcept {
     try {
         if (text.empty() || text.size() > kMaxCheckpointBytes)
-            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kResourceExhausted,
-                "Language checkpoint is empty or exceeds 128 MiB"));
+            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(
+                ErrorCode::kResourceExhausted, "Language checkpoint is empty or exceeds 128 MiB"));
         auto json = OrderedJson::parse(text);
         if (json.at("format") != "openocean.language_execution_checkpoint" ||
             json.at("version") != kLanguageCheckpointVersion)
-            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kPluginVersionMismatch,
-                "Unsupported language checkpoint format or version"));
+            return Result<LanguageExecutionCheckpoint>::Error(
+                checkpoint_error(ErrorCode::kPluginVersionMismatch,
+                                 "Unsupported language checkpoint format or version"));
         const auto claimed = json.at("payload_digest").get<std::string>();
         json.erase("payload_digest");
         if (claimed != language_checkpoint_digest(json))
-            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kCacheCorrupt,
-                "Language checkpoint digest mismatch"));
+            return Result<LanguageExecutionCheckpoint>::Error(
+                checkpoint_error(ErrorCode::kCacheCorrupt, "Language checkpoint digest mismatch"));
         LanguageExecutionCheckpoint result;
         result.payload_digest = claimed;
         result.source_run_id = json.at("source_run_id").get<std::string>();
         result.program_identity = json.at("program_identity").get<std::string>();
         result.program_digest = json.at("program_digest").get<std::string>();
         if (result.source_run_id.empty() || result.program_identity.empty())
-            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kSchemaViolation,
-                "Language checkpoint identity is incomplete"));
+            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(
+                ErrorCode::kSchemaViolation, "Language checkpoint identity is incomplete"));
         const auto& frames = json.at("frames");
         if (!frames.is_array() || frames.empty() || frames.size() > 64)
-            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kResourceExhausted,
-                "Language checkpoint frame depth is invalid"));
+            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(
+                ErrorCode::kResourceExhausted, "Language checkpoint frame depth is invalid"));
         result.owned_node_ids = json.at("owned_node_ids").get<std::vector<std::string>>();
-        result.owned_frame_sources = json.at("owned_frame_sources").get<std::map<std::string, std::pair<std::string, std::string>>>();
-        if (result.owned_frame_sources.size() > 65536) return Result<LanguageExecutionCheckpoint>::Error(
-            checkpoint_error(ErrorCode::kResourceExhausted, "Language checkpoint frame source table exceeds entry limit"));
-        const std::set<std::string> owned_nodes(result.owned_node_ids.begin(), result.owned_node_ids.end());
+        result.owned_frame_sources =
+            json.at("owned_frame_sources")
+                .get<std::map<std::string, std::pair<std::string, std::string>>>();
+        if (result.owned_frame_sources.size() > 65536)
+            return Result<LanguageExecutionCheckpoint>::Error(
+                checkpoint_error(ErrorCode::kResourceExhausted,
+                                 "Language checkpoint frame source table exceeds entry limit"));
+        const std::set<std::string> owned_nodes(result.owned_node_ids.begin(),
+                                                result.owned_node_ids.end());
         if (owned_nodes.size() != result.owned_node_ids.size() || owned_nodes.size() > 65536 ||
-            std::any_of(owned_nodes.begin(), owned_nodes.end(), [](const auto& key) { return key.empty() || key.size() > kMaxStorageKeyBytes; }))
-            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kSchemaViolation,
-                "Language checkpoint owned node ledger is invalid"));
+            std::any_of(owned_nodes.begin(), owned_nodes.end(), [](const auto& key) {
+                return key.empty() || key.size() > kMaxStorageKeyBytes;
+            }))
+            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(
+                ErrorCode::kSchemaViolation, "Language checkpoint owned node ledger is invalid"));
         std::size_t total = 0;
         std::set<std::string> frame_ids;
         for (const auto& entry : frames) {
@@ -515,8 +535,10 @@ Result<LanguageExecutionCheckpoint> parse_language_checkpoint(std::string_view t
             frame.waiting_node_id = entry.at("waiting_node_id").get<std::string>();
             frame.hybrid_checkpoint_json = entry.at("hybrid_checkpoint_json").get<std::string>();
             if (frame.asset_id.empty() || frame.asset_digest.empty() || frame.frame_id.empty() ||
-                frame.call_site_path.empty() || frame.instance_key.empty() || !frame_ids.insert(frame.frame_id).second)
-                return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kSchemaViolation,
+                frame.call_site_path.empty() || frame.instance_key.empty() ||
+                !frame_ids.insert(frame.frame_id).second)
+                return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(
+                    ErrorCode::kSchemaViolation,
                     "Language checkpoint frame identity is invalid or duplicated"));
             auto status = decode_language_bytes(entry.at("inputs"), frame.inputs, total);
             if (!status.ok()) return Result<LanguageExecutionCheckpoint>::Error(status);
@@ -526,26 +548,36 @@ Result<LanguageExecutionCheckpoint> parse_language_checkpoint(std::string_view t
             frame.absent_state = entry.at("absent_state").get<std::vector<std::string>>();
             status = decode_language_bytes(entry.at("previous_state"), frame.previous_state, total);
             if (!status.ok()) return Result<LanguageExecutionCheckpoint>::Error(status);
-            const std::set<std::string> absent(frame.absent_state.begin(), frame.absent_state.end());
-            if (frame.owned_node_begin > result.owned_node_ids.size() || absent.size() != frame.absent_state.size() ||
-                absent.size() > kMaxScopedDataEntries || std::any_of(absent.begin(), absent.end(), [&](const auto& key) {
-                    return key.empty() || key.size() > kMaxStorageKeyBytes || frame.previous_state.contains(key);
-                })) return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kSchemaViolation,
-                    "Language checkpoint rollback journal is invalid"));
+            const std::set<std::string> absent(frame.absent_state.begin(),
+                                               frame.absent_state.end());
+            if (frame.owned_node_begin > result.owned_node_ids.size() ||
+                absent.size() != frame.absent_state.size() ||
+                absent.size() > kMaxScopedDataEntries ||
+                std::any_of(absent.begin(), absent.end(), [&](const auto& key) {
+                    return key.empty() || key.size() > kMaxStorageKeyBytes ||
+                           frame.previous_state.contains(key);
+                }))
+                return Result<LanguageExecutionCheckpoint>::Error(
+                    checkpoint_error(ErrorCode::kSchemaViolation,
+                                     "Language checkpoint rollback journal is invalid"));
             result.frames.push_back(std::move(frame));
         }
         for (auto [name, destination] : {std::pair{"scoped_data", &result.scoped_data},
-              std::pair{"pending_state", &result.pending_state}, std::pair{"committed_state", &result.committed_state}}) {
+                                         std::pair{"pending_state", &result.pending_state},
+                                         std::pair{"committed_state", &result.committed_state}}) {
             const auto status = decode_language_bytes(json.at(name), *destination, total);
             if (!status.ok()) return Result<LanguageExecutionCheckpoint>::Error(status);
         }
-        result.invocation_counters = json.at("invocation_counters").get<std::map<std::string, std::uint64_t>>();
+        result.invocation_counters =
+            json.at("invocation_counters").get<std::map<std::string, std::uint64_t>>();
         if (result.invocation_counters.size() > kMaxScopedDataEntries)
-            return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kResourceExhausted,
-                "Language checkpoint invocation counter map is oversized"));
+            return Result<LanguageExecutionCheckpoint>::Error(
+                checkpoint_error(ErrorCode::kResourceExhausted,
+                                 "Language checkpoint invocation counter map is oversized"));
         return Result<LanguageExecutionCheckpoint>::Ok(std::move(result));
     } catch (const std::exception& error) {
-        return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kSchemaViolation, error.what()));
+        return Result<LanguageExecutionCheckpoint>::Error(
+            checkpoint_error(ErrorCode::kSchemaViolation, error.what()));
     }
 }
 

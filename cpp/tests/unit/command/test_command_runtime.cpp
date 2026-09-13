@@ -1,5 +1,18 @@
-#include "openocean/cache/cache_store.hpp"
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <nlohmann/json.hpp>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
 #include "openocean/blueprint/graph.hpp"
+#include "openocean/cache/cache_store.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
@@ -7,20 +20,6 @@
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
-#include <algorithm>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
-#include <string>
-#include <string_view>
-#include <vector>
-#include <thread>
-#include <future>
 
 #ifndef OO_COMMAND_MOCK_TOOL_PATH
 #error "OO_COMMAND_MOCK_TOOL_PATH must be defined by CMake"
@@ -54,9 +53,7 @@ std::string text(const command::DataPayload& payload) {
     return std::string(payload.begin(), payload.end());
 }
 
-std::filesystem::path mock_tool_path() {
-    return std::filesystem::path(OO_COMMAND_MOCK_TOOL_PATH);
-}
+std::filesystem::path mock_tool_path() { return std::filesystem::path(OO_COMMAND_MOCK_TOOL_PATH); }
 
 command::CommandSpec success_spec(const std::filesystem::path& staging_root) {
     command::CommandSpec spec;
@@ -146,25 +143,21 @@ std::string diagnostics_text(const std::vector<diagnostics::Diagnostic>& diagnos
 
 bool has_diagnostic_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
                          std::string_view code) {
-    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
-        return diagnostic.code == code;
-    });
+    return std::any_of(diagnostics.begin(), diagnostics.end(),
+                       [&](const auto& diagnostic) { return diagnostic.code == code; });
 }
 
-const provenance::NodeExecutionRecord* find_snapshot_node(
-    const provenance::RunSnapshot& snapshot,
-    std::string_view node_id) {
-    const auto it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [&](const auto& record) {
-        return record.node_id == node_id;
-    });
+const provenance::NodeExecutionRecord* find_snapshot_node(const provenance::RunSnapshot& snapshot,
+                                                          std::string_view node_id) {
+    const auto it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+                                 [&](const auto& record) { return record.node_id == node_id; });
     return it == snapshot.nodes.end() ? nullptr : &(*it);
 }
 
 template <typename Range>
 bool contains_text(const Range& values, std::string_view expected) {
-    return std::any_of(values.begin(), values.end(), [&](const auto& value) {
-        return value == expected;
-    });
+    return std::any_of(values.begin(), values.end(),
+                       [&](const auto& value) { return value == expected; });
 }
 
 blueprint::Pin graph_input_pin() {
@@ -204,11 +197,8 @@ blueprint::Node graph_command_node(std::string id, std::string adapter_id) {
     return node;
 }
 
-blueprint::Edge graph_edge(std::string id,
-                           std::string from_node_id,
-                           std::string from_pin_id,
-                           std::string to_node_id,
-                           std::string to_pin_id) {
+blueprint::Edge graph_edge(std::string id, std::string from_node_id, std::string from_pin_id,
+                           std::string to_node_id, std::string to_pin_id) {
     blueprint::Edge edge;
     edge.id = std::move(id);
     edge.from_node_id = std::move(from_node_id);
@@ -230,17 +220,16 @@ blueprint::Graph command_blueprint_graph() {
     sink.outputs.push_back(graph_output_pin());
 
     graph.nodes = {source, sink};
-    graph.edges = {graph_edge("e_source_sink",
-                              "source_command",
-                              std::string(command::kCommandOutputPinId),
-                              "sink_command",
+    graph.edges = {graph_edge("e_source_sink", "source_command",
+                              std::string(command::kCommandOutputPinId), "sink_command",
                               std::string(command::kCommandInputPinId))};
     return graph;
 }
 
 }  // namespace
 
-TEST_CASE("CommandRuntime contracts expose manifest schemas and pin types", "[command][unit][contract]") {
+TEST_CASE("CommandRuntime contracts expose manifest schemas and pin types",
+          "[command][unit][contract]") {
     plugin::PluginManifestValidator validator;
     const auto manifest = command::command_plugin_manifest();
     const auto validation = validator.validate(manifest);
@@ -256,9 +245,8 @@ TEST_CASE("CommandRuntime contracts expose manifest schemas and pin types", "[co
     REQUIRE(contains_text(node->input_schemas, command::kCommandJsonSchemaId));
     REQUIRE(contains_text(node->output_schemas, command::kCommandJsonSchemaId));
     REQUIRE(contains_text(node->output_schemas, command::kCommandArtifactSchemaId));
-    REQUIRE(std::any_of(node->input_modes.begin(), node->input_modes.end(), [](const auto mode) {
-        return mode == plugin::InputMode::kMemory;
-    }));
+    REQUIRE(std::any_of(node->input_modes.begin(), node->input_modes.end(),
+                        [](const auto mode) { return mode == plugin::InputMode::kMemory; }));
 
     const auto schemas = command::command_schemas();
     const auto has_schema = [&](std::string_view name) {
@@ -292,8 +280,8 @@ TEST_CASE("CommandRuntime contracts expose manifest schemas and pin types", "[co
     auto registry = command::command_type_registry();
     REQUIRE(registry.find_type(command::kCommandJsonTypeId) != nullptr);
     REQUIRE(registry.find_type(command::kCommandArtifactTypeId) != nullptr);
-    const auto check = registry.check_connection(command::kCommandJsonTypeId,
-                                                 command::kCommandJsonTypeId);
+    const auto check =
+        registry.check_connection(command::kCommandJsonTypeId, command::kCommandJsonTypeId);
     REQUIRE(check.ok());
 }
 
@@ -315,7 +303,8 @@ TEST_CASE("CommandRuntime: runs mock executable through isolated staging", "[com
     REQUIRE(parsed.at("echo").at("range_m").get<int>() == 1200);
 }
 
-TEST_CASE("CommandRuntime: preserves stderr without failing successful command", "[command][unit]") {
+TEST_CASE("CommandRuntime: preserves stderr without failing successful command",
+          "[command][unit]") {
     TempDir temp;
     auto spec = success_spec(temp.root);
     spec.arguments = {"stderr-success", "{input}", "{output}"};
@@ -407,8 +396,7 @@ TEST_CASE("CommandRuntime: spec validation rejects unsafe and incomplete contrac
     TempDir temp;
     auto base = success_spec(temp.root);
 
-    auto require_invalid = [](const command::CommandSpec& spec,
-                              ErrorCode code,
+    auto require_invalid = [](const command::CommandSpec& spec, ErrorCode code,
                               std::string_view field_path) {
         const auto status = command::validate_command_spec(spec);
         REQUIRE_FALSE(status.ok());
@@ -480,7 +468,8 @@ TEST_CASE("CommandRuntime: rejects missing executable before staging process out
     REQUIRE(result.status.field_path() == "executable");
 }
 
-TEST_CASE("CommandRuntime: rejects malformed JSON input before launch", "[command][unit][defensive]") {
+TEST_CASE("CommandRuntime: rejects malformed JSON input before launch",
+          "[command][unit][defensive]") {
     TempDir temp;
     auto spec = success_spec(temp.root);
 
@@ -492,7 +481,8 @@ TEST_CASE("CommandRuntime: rejects malformed JSON input before launch", "[comman
     REQUIRE(result.status.field_path() == "input");
 }
 
-TEST_CASE("CommandRuntime: rejects malformed JSON output from command", "[command][unit][defensive]") {
+TEST_CASE("CommandRuntime: rejects malformed JSON output from command",
+          "[command][unit][defensive]") {
     TempDir temp;
     auto spec = success_spec(temp.root);
     spec.arguments = {"malformed-output", "{input}", "{output}"};
@@ -601,8 +591,7 @@ TEST_CASE("CommandRuntime: validates artifact output without loading payload",
     REQUIRE(std::filesystem::file_size(result.output_path) > 0U);
 }
 
-TEST_CASE("CommandRuntime: rejects empty artifact output",
-          "[command][unit][artifact][defensive]") {
+TEST_CASE("CommandRuntime: rejects empty artifact output", "[command][unit][artifact][defensive]") {
     TempDir temp;
     auto spec = artifact_spec(temp.root);
     spec.arguments = {"empty-artifact", "{input}", "{output}"};
@@ -760,19 +749,18 @@ TEST_CASE("CommandRuntime smoke: compiles and runs connected Blueprint command n
 
     INFO(diagnostics_text(ctx.diagnostic_sink().collect_all()));
     REQUIRE(result.all_succeeded);
-    REQUIRE(ctx.has_data("sink_command",
-                         std::string(command::kCommandOutputPinId),
+    REQUIRE(ctx.has_data("sink_command", std::string(command::kCommandOutputPinId),
                          std::string(command::kCommandJsonSchemaId),
                          std::string(command::kCommandJsonTypeId)));
-    const auto payload = ctx.get_data("sink_command",
-                                      std::string(command::kCommandOutputPinId),
+    const auto payload = ctx.get_data("sink_command", std::string(command::kCommandOutputPinId),
                                       std::string(command::kCommandJsonSchemaId),
                                       std::string(command::kCommandJsonTypeId));
     const auto parsed = nlohmann::json::parse(text(payload));
     REQUIRE(parsed.at("echo").at("echo").at("seed").get<int>() == 7);
 }
 
-TEST_CASE("CommandRuntime adapter: executes command node from ExecutionPlan", "[command][unit][runtime]") {
+TEST_CASE("CommandRuntime adapter: executes command node from ExecutionPlan",
+          "[command][unit][runtime]") {
     TempDir temp;
     auto spec = success_spec(temp.root);
     command::CommandRuntimeOptions options;
@@ -817,20 +805,17 @@ TEST_CASE("CommandRuntime adapter: publishes artifact descriptor into RunContext
 
     INFO(diagnostics_text(ctx.diagnostic_sink().collect_all()));
     REQUIRE(result.all_succeeded);
-    REQUIRE(ctx.has_data("external_command_artifact",
-                         "output",
+    REQUIRE(ctx.has_data("external_command_artifact", "output",
                          std::string(command::kCommandArtifactSchemaId),
                          std::string(command::kCommandArtifactTypeId)));
-    const auto payload = ctx.get_data("external_command_artifact",
-                                      "output",
+    const auto payload = ctx.get_data("external_command_artifact", "output",
                                       std::string(command::kCommandArtifactSchemaId),
                                       std::string(command::kCommandArtifactTypeId));
     const auto descriptor = nlohmann::json::parse(text(payload));
     REQUIRE(descriptor.at("kind").get<std::string>() == "openocean.artifact_descriptor");
     REQUIRE(descriptor.at("descriptor_version").get<std::uint32_t>() == 1U);
     const auto& artifact = descriptor.at("artifact");
-    REQUIRE(artifact.at("artifact_id").get<std::string>() ==
-            "external_command_artifact.output");
+    REQUIRE(artifact.at("artifact_id").get<std::string>() == "external_command_artifact.output");
     REQUIRE(artifact.at("schema_id").get<std::string>() == command::kCommandArtifactSchemaId);
     REQUIRE(artifact.at("schema_version").get<std::string>() == "1");
     REQUIRE(artifact.at("media_type").get<std::string>() ==
@@ -848,8 +833,7 @@ TEST_CASE("CommandRuntime adapter: publishes artifact descriptor into RunContext
     REQUIRE(transport.at("root_id").get<std::string>() == "command.staging_directory");
     REQUIRE(transport.at("path").get<std::string>() == "artifact_output.bin");
     REQUIRE(transport.at("content_encoding").get<std::string>() == "binary");
-    REQUIRE(descriptor.at("attributes").at("command.staging_kept").get<std::string>() ==
-            "true");
+    REQUIRE(descriptor.at("attributes").at("command.staging_kept").get<std::string>() == "true");
 
     REQUIRE(ctx.last_run_snapshot_status().ok());
     provenance::ProvenanceWriter writer;
@@ -862,14 +846,14 @@ TEST_CASE("CommandRuntime adapter: publishes artifact descriptor into RunContext
     REQUIRE(node_record->attributes.at("artifact.output.output.media_type") ==
             "application/vnd.openocean.mock-artifact");
     REQUIRE(std::any_of(snapshot.outputs.begin(), snapshot.outputs.end(), [](const auto& output) {
-        return output.node_id == "external_command_artifact" &&
-               output.pin_id == "output" &&
+        return output.node_id == "external_command_artifact" && output.pin_id == "output" &&
                output.content_type == "application/vnd.openocean.artifact-descriptor+json" &&
                output.artifact_uri == "artifact://command/external_command_artifact/output";
     }));
 }
 
-TEST_CASE("CommandRuntime adapter: emits diagnostic on command failure", "[command][unit][runtime]") {
+TEST_CASE("CommandRuntime adapter: emits diagnostic on command failure",
+          "[command][unit][runtime]") {
     TempDir temp;
     auto spec = success_spec(temp.root);
     spec.arguments = {"fail"};
@@ -1007,21 +991,17 @@ TEST_CASE("CommandRuntime adapter: validates command input bindings",
 
         command::CommandRuntimeOptions exec_options;
         exec_options.specs_by_node_id["external_command"] = success_spec(temp.root);
-        exec_options.default_inputs_by_node_id["external_command"] =
-            bytes("{\"value\":2}");
+        exec_options.default_inputs_by_node_id["external_command"] = bytes("{\"value\":2}");
         runtime::NodeExecutorRegistry exec_registry;
-        REQUIRE(command::install_command_node_executor(
-            exec_registry, exec_options).ok());
+        REQUIRE(command::install_command_node_executor(exec_registry, exec_options).ok());
         runtime::DAGExecutor exec_executor;
         exec_executor.set_node_executor_registry(&exec_registry);
-        runtime::RunContext exec_context(
-            "run-command-exec-input", "command-runtime");
+        runtime::RunContext exec_context("run-command-exec-input", "command-runtime");
 
         const auto exec_result = exec_executor.execute(plan, exec_context);
 
         REQUIRE(exec_result.all_succeeded);
-        REQUIRE(exec_context.has_data(
-            "external_command", "output", "CommandJson", "command.json"));
+        REQUIRE(exec_context.has_data("external_command", "output", "CommandJson", "command.json"));
     }
 }
 
@@ -1067,16 +1047,18 @@ TEST_CASE("CommandRuntime adapter: command output participates in cache and RunS
     auto read = writer.read_json(snapshot_path);
     REQUIRE(read.ok());
     auto snapshot = std::move(read).value();
-    REQUIRE(std::any_of(snapshot.cache_records.begin(), snapshot.cache_records.end(), [](const auto& record) {
-        return record.node_id == "external_command" && record.outcome == "hit";
-    }));
+    REQUIRE(std::any_of(snapshot.cache_records.begin(), snapshot.cache_records.end(),
+                        [](const auto& record) {
+                            return record.node_id == "external_command" && record.outcome == "hit";
+                        }));
     REQUIRE(std::any_of(snapshot.outputs.begin(), snapshot.outputs.end(), [](const auto& output) {
         return output.node_id == "external_command" && output.pin_id == "output" &&
                output.digest.size() == 64;
     }));
 }
 
-TEST_CASE("ProcessRunner owns descendants after timeout and normal parent exit", "[command][unit][process-tree]") {
+TEST_CASE("ProcessRunner owns descendants after timeout and normal parent exit",
+          "[command][unit][process-tree]") {
     TempDir temp;
     for (const auto* mode : {"tree-timeout", "tree-exit"}) {
         const auto marker = temp.root / mode;
@@ -1106,7 +1088,10 @@ TEST_CASE("ProcessRunner cancellation stops owned descendants", "[command][unit]
     request.timeout = std::chrono::seconds(10);
     concurrency::CancellationTokenSource cancelled;
     request.cancellation = cancelled.token();
-    std::jthread trigger([&] { std::this_thread::sleep_for(std::chrono::milliseconds(250)); cancelled.cancel(); });
+    std::jthread trigger([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        cancelled.cancel();
+    });
     const auto started = std::chrono::steady_clock::now();
     const auto result = command::ProcessRunner{}.run(request);
     REQUIRE(result.is_error());
@@ -1117,10 +1102,12 @@ TEST_CASE("ProcessRunner cancellation stops owned descendants", "[command][unit]
     CHECK_FALSE(std::filesystem::exists(marker));
 }
 
-TEST_CASE("One-shot commands share admission with pooled workers", "[command][unit][worker-budget]") {
+TEST_CASE("One-shot commands share admission with pooled workers",
+          "[command][unit][worker-budget]") {
     TempDir temp;
     auto budget = std::make_shared<process::ProcessWorkerBudget>(1);
-    auto reserved = budget->acquire(budget.get(), std::chrono::steady_clock::now() + std::chrono::seconds(1));
+    auto reserved =
+        budget->acquire(budget.get(), std::chrono::steady_clock::now() + std::chrono::seconds(1));
     REQUIRE(reserved.ok());
     auto held = std::move(reserved).value();
     command::ProcessRunRequest request;
@@ -1131,7 +1118,8 @@ TEST_CASE("One-shot commands share admission with pooled workers", "[command][un
     request.budget_owner = &request;
     concurrency::CancellationTokenSource cancelled;
     request.cancellation = cancelled.token();
-    auto waiting = std::async(std::launch::async, [&] { return command::ProcessRunner{}.run(request); });
+    auto waiting =
+        std::async(std::launch::async, [&] { return command::ProcessRunner{}.run(request); });
     CHECK(waiting.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout);
     cancelled.cancel();
     CHECK(waiting.get().status().code() == ErrorCode::kCancelled);

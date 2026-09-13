@@ -1,23 +1,28 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+
 namespace openocean::plugin {
 
 enum class ApkgValidationProfile : std::uint8_t {
-    kStatic = 0, kInstall, kHealth, kSmoke, kFault, kResource, kFull,
+    kStatic = 0,
+    kInstall,
+    kHealth,
+    kSmoke,
+    kFault,
+    kResource,
+    kFull,
 };
 
 [[nodiscard]] std::string_view to_string(ApkgValidationProfile profile) noexcept;

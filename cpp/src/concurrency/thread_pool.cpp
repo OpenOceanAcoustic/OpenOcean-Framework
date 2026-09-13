@@ -22,8 +22,8 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
 #include <processthreadsapi.h>
+#include <windows.h>
 #else
 #include <pthread.h>
 #endif
@@ -39,8 +39,7 @@ thread_local std::size_t tls_current_worker_id = kNoWorker;
 class WorkerScope {
 public:
     WorkerScope(const ThreadPool* pool, std::size_t worker_id) noexcept
-        : previous_pool_(tls_current_pool)
-        , previous_worker_id_(tls_current_worker_id) {
+        : previous_pool_(tls_current_pool), previous_worker_id_(tls_current_worker_id) {
         tls_current_pool = pool;
         tls_current_worker_id = worker_id;
     }
@@ -63,7 +62,7 @@ private:
 void ThreadPool::set_thread_name(const std::string& name) {
 #ifdef _WIN32
     // Resolve the optional API at runtime so older supported hosts still load.
-    using SetDescription = HRESULT (WINAPI*)(HANDLE, PCWSTR);
+    using SetDescription = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     const auto kernel = GetModuleHandleW(L"kernel32.dll");
     if (kernel == nullptr) return;
     const auto address = GetProcAddress(kernel, "SetThreadDescription");
@@ -71,7 +70,7 @@ void ThreadPool::set_thread_name(const std::string& name) {
     const auto set_description = reinterpret_cast<SetDescription>(address);
     const std::wstring wide_name(name.begin(), name.end());
     const auto result = set_description(GetCurrentThread(), wide_name.c_str());
-    if (FAILED(result)) return; // Naming is optional observability, never an execution failure.
+    if (FAILED(result)) return;  // Naming is optional observability, never an execution failure.
 #elif defined(__linux__)
     pthread_setname_np(pthread_self(), name.substr(0, 15).c_str());
 #else
@@ -85,9 +84,7 @@ void ThreadPool::set_thread_name(const std::string& name) {
 // =============================================================================
 
 ThreadPool::ThreadPool(ThreadPoolOptions options)
-    : options_(std::move(options))
-    , rng_(std::random_device{}())
-{
+    : options_(std::move(options)), rng_(std::random_device{}()) {
     // 自动检测 worker 数
     if (options_.num_workers == 0) {
         auto hw = std::thread::hardware_concurrency();
@@ -100,7 +97,7 @@ ThreadPool::ThreadPool(ThreadPoolOptions options)
     }
 
     std::size_t cpu_n = options_.num_workers;
-    std::size_t io_n  = options_.num_io_workers;
+    std::size_t io_n = options_.num_io_workers;
 
     // 预分配
     local_queues_.resize(cpu_n);
@@ -188,8 +185,8 @@ bool ThreadPool::wait_idle(std::chrono::milliseconds timeout) {
     auto deadline = now() + timeout;
 
     // 快速路径：已经没有待处理任务
-    if (pending_count_.load(std::memory_order_acquire) == 0
-        && active_count_.load(std::memory_order_acquire) == 0) {
+    if (pending_count_.load(std::memory_order_acquire) == 0 &&
+        active_count_.load(std::memory_order_acquire) == 0) {
         return true;
     }
 
@@ -197,15 +194,15 @@ bool ThreadPool::wait_idle(std::chrono::milliseconds timeout) {
     if (timeout.count() == 0) {
         // 无超时：无限等待
         idle_cv_.wait(lock, [this] {
-            return pending_count_.load(std::memory_order_acquire) == 0
-                && active_count_.load(std::memory_order_acquire) == 0;
+            return pending_count_.load(std::memory_order_acquire) == 0 &&
+                   active_count_.load(std::memory_order_acquire) == 0;
         });
         return true;
     }
 
     return idle_cv_.wait_until(lock, deadline, [this] {
-        return pending_count_.load(std::memory_order_acquire) == 0
-            && active_count_.load(std::memory_order_acquire) == 0;
+        return pending_count_.load(std::memory_order_acquire) == 0 &&
+               active_count_.load(std::memory_order_acquire) == 0;
     });
 }
 
@@ -214,8 +211,8 @@ bool ThreadPool::wait_idle(std::chrono::milliseconds timeout) {
 // =============================================================================
 
 void ThreadPool::notify_idle_if_idle() noexcept {
-    if (pending_count_.load(std::memory_order_acquire) == 0
-        && active_count_.load(std::memory_order_acquire) == 0) {
+    if (pending_count_.load(std::memory_order_acquire) == 0 &&
+        active_count_.load(std::memory_order_acquire) == 0) {
         idle_cv_.notify_all();
     }
 }
@@ -223,9 +220,7 @@ void ThreadPool::notify_idle_if_idle() noexcept {
 void ThreadPool::rollback_pending_submission() noexcept {
     auto current = pending_count_.load(std::memory_order_acquire);
     while (current > 0) {
-        if (pending_count_.compare_exchange_weak(current,
-                                                 current - 1,
-                                                 std::memory_order_acq_rel,
+        if (pending_count_.compare_exchange_weak(current, current - 1, std::memory_order_acq_rel,
                                                  std::memory_order_acquire)) {
             break;
         }
@@ -267,8 +262,7 @@ std::size_t ThreadPool::discard_queued_tasks() {
         const auto queued_now = current > active_now ? current - active_now : 0;
         const auto decrement = std::min(discarded, queued_now);
         if (decrement == 0) break;
-        if (pending_count_.compare_exchange_weak(current,
-                                                 current - decrement,
+        if (pending_count_.compare_exchange_weak(current, current - decrement,
                                                  std::memory_order_acq_rel,
                                                  std::memory_order_acquire)) {
             discarded = decrement;
@@ -281,8 +275,8 @@ std::size_t ThreadPool::discard_queued_tasks() {
 }
 
 bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) {
-    if (!fn || stopped_.load(std::memory_order_acquire)
-        || drain_aborted_.load(std::memory_order_acquire)) {
+    if (!fn || stopped_.load(std::memory_order_acquire) ||
+        drain_aborted_.load(std::memory_order_acquire)) {
         rejected_.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
@@ -293,8 +287,8 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
     // 增加待处理计数
     pending_count_.fetch_add(1, std::memory_order_release);
 
-    if (stopped_.load(std::memory_order_acquire)
-        || drain_aborted_.load(std::memory_order_acquire)) {
+    if (stopped_.load(std::memory_order_acquire) ||
+        drain_aborted_.load(std::memory_order_acquire)) {
         rejected_.fetch_add(1, std::memory_order_relaxed);
         rollback_pending_submission();
         return false;
@@ -305,12 +299,11 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
         auto& lq = local_queues_[tls_current_worker_id];
         std::size_t cur_size = lq.size.load(std::memory_order_relaxed);
 
-        if (options_.local_queue_size == 0
-            || cur_size < options_.local_queue_size) {
+        if (options_.local_queue_size == 0 || cur_size < options_.local_queue_size) {
             {
                 std::lock_guard<std::mutex> lock(lq.mutex);
-                if (stopped_.load(std::memory_order_acquire)
-                    || drain_aborted_.load(std::memory_order_acquire)) {
+                if (stopped_.load(std::memory_order_acquire) ||
+                    drain_aborted_.load(std::memory_order_acquire)) {
                     rejected_.fetch_add(1, std::memory_order_relaxed);
                     rollback_pending_submission();
                     return false;
@@ -329,39 +322,38 @@ bool ThreadPool::enqueue(TaskKind kind, TaskPriority priority, TaskFunction fn) 
     {
         std::lock_guard<std::mutex> lock(global_mutex_);
 
-        if (stopped_.load(std::memory_order_acquire)
-            || drain_aborted_.load(std::memory_order_acquire)) {
+        if (stopped_.load(std::memory_order_acquire) ||
+            drain_aborted_.load(std::memory_order_acquire)) {
             rejected_.fetch_add(1, std::memory_order_relaxed);
             rollback_pending_submission();
             return false;
         }
 
-        if (options_.max_global_queue_size > 0
-            && global_queue_.size() >= options_.max_global_queue_size) {
-
+        if (options_.max_global_queue_size > 0 &&
+            global_queue_.size() >= options_.max_global_queue_size) {
             // 拒绝策略
             switch (options_.rejected_policy) {
-            case RejectedPolicy::kReturnError:
-                rejected_.fetch_add(1, std::memory_order_relaxed);
-                rollback_pending_submission();
-                return false;
+                case RejectedPolicy::kReturnError:
+                    rejected_.fetch_add(1, std::memory_order_relaxed);
+                    rollback_pending_submission();
+                    return false;
 
-            case RejectedPolicy::kDiscardOldest:
-                // 丢弃队列中最旧的低优先级任务
-                if (!global_queue_.empty()) {
-                    // 注意：std::priority_queue 不支持删最旧，改为用 deque
-                    // 目前简化：直接拒绝
-                }
-                rejected_.fetch_add(1, std::memory_order_relaxed);
-                rollback_pending_submission();
-                return false;
+                case RejectedPolicy::kDiscardOldest:
+                    // 丢弃队列中最旧的低优先级任务
+                    if (!global_queue_.empty()) {
+                        // 注意：std::priority_queue 不支持删最旧，改为用 deque
+                        // 目前简化：直接拒绝
+                    }
+                    rejected_.fetch_add(1, std::memory_order_relaxed);
+                    rollback_pending_submission();
+                    return false;
 
-            case RejectedPolicy::kBlockCaller:
-            case RejectedPolicy::kThrowInCaller:
-                // 无法在 enqueue 内 throw（模板调用方在 submit 中处理）
-                rejected_.fetch_add(1, std::memory_order_relaxed);
-                rollback_pending_submission();
-                return false;
+                case RejectedPolicy::kBlockCaller:
+                case RejectedPolicy::kThrowInCaller:
+                    // 无法在 enqueue 内 throw（模板调用方在 submit 中处理）
+                    rejected_.fetch_add(1, std::memory_order_relaxed);
+                    rollback_pending_submission();
+                    return false;
             }
         }
 
@@ -398,9 +390,8 @@ bool ThreadPool::submit_io_detached(TaskPriority priority, TaskFunction fn) {
 // submit_cancellable
 // =============================================================================
 
-bool ThreadPool::submit_cancellable(TaskPriority priority,
-                                     TaskFunction fn,
-                                     CancellationToken token) {
+bool ThreadPool::submit_cancellable(TaskPriority priority, TaskFunction fn,
+                                    CancellationToken token) {
     if (token.is_cancelled()) return false;  // 已取消，直接跳过
 
     auto wrapper = [fn = std::move(fn), token = std::move(token)]() mutable {
@@ -455,8 +446,8 @@ void ThreadPool::cpu_worker_loop(std::size_t worker_id) {
     auto& local_q = local_queues_[worker_id];
 
     while (true) {
-        if (stopped_.load(std::memory_order_acquire)
-            && drain_aborted_.load(std::memory_order_acquire)) {
+        if (stopped_.load(std::memory_order_acquire) &&
+            drain_aborted_.load(std::memory_order_acquire)) {
             return;
         }
 
@@ -487,18 +478,17 @@ void ThreadPool::cpu_worker_loop(std::size_t worker_id) {
         if (!task) {
             std::unique_lock<std::mutex> lock(global_mutex_);
             cpu_cv_.wait_for(lock, std::chrono::milliseconds(10), [this, &local_q, worker_id] {
-                return stopped_.load(std::memory_order_acquire)
-                    || global_cpu_count_ > 0
-                    || local_q.size.load(std::memory_order_relaxed) > 0
-                    || has_stealable_cpu_work(worker_id);
+                return stopped_.load(std::memory_order_acquire) || global_cpu_count_ > 0 ||
+                       local_q.size.load(std::memory_order_relaxed) > 0 ||
+                       has_stealable_cpu_work(worker_id);
             });
 
             if (stopped_.load(std::memory_order_acquire)) {
                 if (drain_aborted_.load(std::memory_order_acquire)) return;
                 // 停止前最后检查一次本地队列是否有遗留任务
                 std::lock_guard<std::mutex> ll(local_q.mutex);
-                if (local_q.tasks.empty() && global_cpu_count_ == 0
-                    && !has_stealable_cpu_work(worker_id)) {
+                if (local_q.tasks.empty() && global_cpu_count_ == 0 &&
+                    !has_stealable_cpu_work(worker_id)) {
                     return;  // 无任务 → 退出
                 }
                 // 还有任务 → 继续执行（drain）
@@ -520,8 +510,8 @@ void ThreadPool::io_worker_loop(std::size_t worker_id) {
     set_thread_name(options_.thread_name_prefix + "-io-" + std::to_string(worker_id));
 
     while (true) {
-        if (stopped_.load(std::memory_order_acquire)
-            && drain_aborted_.load(std::memory_order_acquire)) {
+        if (stopped_.load(std::memory_order_acquire) &&
+            drain_aborted_.load(std::memory_order_acquire)) {
             return;
         }
 
@@ -531,8 +521,7 @@ void ThreadPool::io_worker_loop(std::size_t worker_id) {
         {
             std::unique_lock<std::mutex> lock(global_mutex_);
             io_cv_.wait_for(lock, std::chrono::milliseconds(10), [this] {
-                return stopped_.load(std::memory_order_acquire)
-                    || global_io_count_ > 0;
+                return stopped_.load(std::memory_order_acquire) || global_io_count_ > 0;
             });
 
             if (stopped_.load(std::memory_order_acquire)) {
@@ -617,15 +606,15 @@ std::optional<ThreadPool::TaskEntry> ThreadPool::pop_global_task_locked(TaskKind
 
 ThreadPoolStats ThreadPool::stats() const noexcept {
     ThreadPoolStats s;
-    s.tasks_submitted    = submitted_.load(std::memory_order_relaxed);
-    s.tasks_completed    = completed_.load(std::memory_order_relaxed);
-    s.tasks_failed       = failed_.load(std::memory_order_relaxed);
-    s.tasks_rejected     = rejected_.load(std::memory_order_relaxed);
-    s.tasks_timed_out    = timed_out_.load(std::memory_order_relaxed);
-    s.cpu_workers        = cpu_workers_.size();
-    s.io_workers         = io_workers_.size();
+    s.tasks_submitted = submitted_.load(std::memory_order_relaxed);
+    s.tasks_completed = completed_.load(std::memory_order_relaxed);
+    s.tasks_failed = failed_.load(std::memory_order_relaxed);
+    s.tasks_rejected = rejected_.load(std::memory_order_relaxed);
+    s.tasks_timed_out = timed_out_.load(std::memory_order_relaxed);
+    s.cpu_workers = cpu_workers_.size();
+    s.io_workers = io_workers_.size();
     s.active_cpu_workers = active_cpu_count_.load(std::memory_order_relaxed);
-    s.active_io_workers  = active_io_count_.load(std::memory_order_relaxed);
+    s.active_io_workers = active_io_count_.load(std::memory_order_relaxed);
 
     {
         std::lock_guard<std::mutex> lock(global_mutex_);

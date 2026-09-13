@@ -7,25 +7,25 @@
 ///   - 文件级存储，并发读安全。
 ///   - 缓存损坏时自动检测并丢弃（通过校验和）。
 
-#include "cache_key.hpp"
-#include "cache_policy.hpp"
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
+#include "cache_key.hpp"
+#include "cache_policy.hpp"
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+
 namespace openocean {
 namespace cache {
 
 /// @brief 缓存条目（原始字节）。
 struct CacheEntry {
-    std::vector<std::uint8_t> data;  ///< 缓存数据
-    std::string content_type;         ///< MIME 类型或自定义标签
-    std::string producer;             ///< 生成该缓存条目的节点/插件/运行器标识
+    std::vector<std::uint8_t> data;    ///< 缓存数据
+    std::string content_type;          ///< MIME 类型或自定义标签
+    std::string producer;              ///< 生成该缓存条目的节点/插件/运行器标识
     std::uint32_t schema_version = 1;  ///< 缓存文件载荷语义版本
     std::int64_t created_unix_millis = 0;  ///< Unix epoch 毫秒；0 表示 put() 时填充
 };

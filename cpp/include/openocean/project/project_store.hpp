@@ -1,11 +1,11 @@
 #pragma once
 
-#include "openocean/project/asset_registry.hpp"
-
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
+
+#include "openocean/project/asset_registry.hpp"
 
 namespace openocean::project {
 
@@ -33,8 +33,7 @@ public:
     [[nodiscard]] static Result<ProjectStore> create(const ProjectCreateOptions& options);
     [[nodiscard]] static Result<ProjectStore> open(const std::filesystem::path& root,
                                                    ProjectOpenMode mode);
-    [[nodiscard]] static Result<BlueprintAsset> read_asset_file(
-        const std::filesystem::path& path);
+    [[nodiscard]] static Result<BlueprintAsset> read_asset_file(const std::filesystem::path& path);
 
     [[nodiscard]] ProjectOpenMode mode() const noexcept;
     [[nodiscard]] const std::filesystem::path& root() const noexcept;

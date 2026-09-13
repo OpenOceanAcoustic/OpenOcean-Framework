@@ -1,11 +1,10 @@
 #include "openocean/project/asset_registry.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <functional>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <utility>
 
@@ -15,25 +14,22 @@ namespace {
 
 using Json = nlohmann::json;
 
-[[nodiscard]] Status registry_error(ErrorCode code,
-                                    std::string message,
-                                    std::string field) {
-    return Status::Error(code, std::move(message), "project.registry", {}, {},
-                         std::move(field), "Rebuild the registry from validated project assets.");
+[[nodiscard]] Status registry_error(ErrorCode code, std::string message, std::string field) {
+    return Status::Error(code, std::move(message), "project.registry", {}, {}, std::move(field),
+                         "Rebuild the registry from validated project assets.");
 }
 
 [[nodiscard]] std::string folded_path(std::string value) {
     std::replace(value.begin(), value.end(), '\\', '/');
-    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
-        return static_cast<char>(std::tolower(ch));
-    });
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return value;
 }
 
 [[nodiscard]] bool safe_relative_path(std::string_view text) {
     if (text.empty() || text.find('\0') != std::string_view::npos ||
-        text.find('\\') != std::string_view::npos ||
-        text.find(':') != std::string_view::npos) return false;
+        text.find('\\') != std::string_view::npos || text.find(':') != std::string_view::npos)
+        return false;
     const std::filesystem::path path(text);
     if (path.is_absolute() || path.has_root_name() || path.has_root_directory()) return false;
     for (const auto& component : path) {
@@ -55,7 +51,9 @@ using Json = nlohmann::json;
 }
 
 [[nodiscard]] Result<AssetRegistryEntry> parse_entry(const Json& value) {
-    if (!value.is_object()) return Result<AssetRegistryEntry>::Error(registry_error(ErrorCode::kTypeMismatch, "Registry entry must be an object", "entries"));
+    if (!value.is_object())
+        return Result<AssetRegistryEntry>::Error(registry_error(
+            ErrorCode::kTypeMismatch, "Registry entry must be an object", "entries"));
     try {
         auto id = AssetId::parse(value.value("asset_id", ""));
         if (id.is_error()) return Result<AssetRegistryEntry>::Error(id.status());
@@ -66,35 +64,53 @@ using Json = nlohmann::json;
         entry.document_digest = value.value("document_digest", "");
         entry.revision = value.value("revision", std::uint64_t{0});
         entry.deleted = value.value("deleted", false);
-        if (!value.contains("dependencies") || !value["dependencies"].is_array()) return Result<AssetRegistryEntry>::Error(registry_error(ErrorCode::kTypeMismatch, "Registry dependencies must be an array", "dependencies"));
+        if (!value.contains("dependencies") || !value["dependencies"].is_array())
+            return Result<AssetRegistryEntry>::Error(
+                registry_error(ErrorCode::kTypeMismatch, "Registry dependencies must be an array",
+                               "dependencies"));
         for (const auto& item : value["dependencies"]) {
-            if (!item.is_string()) return Result<AssetRegistryEntry>::Error(registry_error(ErrorCode::kTypeMismatch, "Registry dependency must be an AssetId string", "dependencies"));
+            if (!item.is_string())
+                return Result<AssetRegistryEntry>::Error(registry_error(
+                    ErrorCode::kTypeMismatch, "Registry dependency must be an AssetId string",
+                    "dependencies"));
             auto dependency = AssetId::parse(item.get<std::string>());
-            if (dependency.is_error()) return Result<AssetRegistryEntry>::Error(dependency.status());
+            if (dependency.is_error())
+                return Result<AssetRegistryEntry>::Error(dependency.status());
             entry.dependencies.push_back(std::move(dependency).value());
         }
         auto status = entry.validate();
         if (!status.ok()) return Result<AssetRegistryEntry>::Error(std::move(status));
         return Result<AssetRegistryEntry>::Ok(std::move(entry));
     } catch (const Json::exception&) {
-        return Result<AssetRegistryEntry>::Error(registry_error(ErrorCode::kTypeMismatch, "Registry entry field type mismatch", "entries"));
+        return Result<AssetRegistryEntry>::Error(registry_error(
+            ErrorCode::kTypeMismatch, "Registry entry field type mismatch", "entries"));
     }
 }
 
 }  // namespace
 
 Status AssetRegistryEntry::validate() const {
-    if (asset_id.empty()) return registry_error(ErrorCode::kFieldMissing, "Registry asset id is required", "asset_id");
-    if (!safe_relative_path(relative_path)) return registry_error(ErrorCode::kInvalidArgument, "Registry path must be normalized and project-relative", "relative_path");
+    if (asset_id.empty())
+        return registry_error(ErrorCode::kFieldMissing, "Registry asset id is required",
+                              "asset_id");
+    if (!safe_relative_path(relative_path))
+        return registry_error(ErrorCode::kInvalidArgument,
+                              "Registry path must be normalized and project-relative",
+                              "relative_path");
     if (asset_type != "blueprint" && asset_type != "workflow_blueprint" &&
         asset_type != "function_blueprint" && asset_type != "blueprint_interface") {
-        return registry_error(ErrorCode::kSchemaViolation,
-                              "Unsupported registry asset type", "asset_type");
+        return registry_error(ErrorCode::kSchemaViolation, "Unsupported registry asset type",
+                              "asset_type");
     }
-    if (document_digest.empty() || document_digest.find('\0') != std::string::npos) return registry_error(ErrorCode::kFieldMissing, "Registry document digest is required", "document_digest");
+    if (document_digest.empty() || document_digest.find('\0') != std::string::npos)
+        return registry_error(ErrorCode::kFieldMissing, "Registry document digest is required",
+                              "document_digest");
     std::set<AssetId> seen;
     for (const auto& dependency : dependencies) {
-        if (dependency.empty() || !seen.insert(dependency).second) return registry_error(ErrorCode::kSchemaViolation, "Registry contains an invalid or duplicate dependency", "dependencies");
+        if (dependency.empty() || !seen.insert(dependency).second)
+            return registry_error(ErrorCode::kSchemaViolation,
+                                  "Registry contains an invalid or duplicate dependency",
+                                  "dependencies");
     }
     return Status::Ok();
 }
@@ -102,11 +118,16 @@ Status AssetRegistryEntry::validate() const {
 Status AssetRegistry::insert(AssetRegistryEntry entry) {
     auto status = entry.validate();
     if (!status.ok()) return status;
-    if (entries_.contains(entry.asset_id)) return registry_error(ErrorCode::kSchemaViolation, "Duplicate AssetId in registry", "asset_id");
+    if (entries_.contains(entry.asset_id))
+        return registry_error(ErrorCode::kSchemaViolation, "Duplicate AssetId in registry",
+                              "asset_id");
     const auto candidate_path = folded_path(entry.relative_path);
     for (const auto& [unused, existing] : entries_) {
         (void)unused;
-        if (folded_path(existing.relative_path) == candidate_path) return registry_error(ErrorCode::kSchemaViolation, "Duplicate case-insensitive asset path in registry", "relative_path");
+        if (folded_path(existing.relative_path) == candidate_path)
+            return registry_error(ErrorCode::kSchemaViolation,
+                                  "Duplicate case-insensitive asset path in registry",
+                                  "relative_path");
     }
     entries_.emplace(entry.asset_id, std::move(entry));
     return Status::Ok();
@@ -117,7 +138,10 @@ Status AssetRegistry::upsert(AssetRegistryEntry entry) {
     if (!status.ok()) return status;
     const auto candidate_path = folded_path(entry.relative_path);
     for (const auto& [asset_id, existing] : entries_) {
-        if (asset_id != entry.asset_id && folded_path(existing.relative_path) == candidate_path) return registry_error(ErrorCode::kSchemaViolation, "Duplicate case-insensitive asset path in registry", "relative_path");
+        if (asset_id != entry.asset_id && folded_path(existing.relative_path) == candidate_path)
+            return registry_error(ErrorCode::kSchemaViolation,
+                                  "Duplicate case-insensitive asset path in registry",
+                                  "relative_path");
     }
     entries_[entry.asset_id] = std::move(entry);
     return Status::Ok();
@@ -126,14 +150,23 @@ Status AssetRegistry::upsert(AssetRegistryEntry entry) {
 Status AssetRegistry::validate() const {
     std::set<std::string> paths;
     for (const auto& [asset_id, entry] : entries_) {
-        if (asset_id != entry.asset_id) return registry_error(ErrorCode::kCacheCorrupt, "Registry map identity mismatch", "asset_id");
+        if (asset_id != entry.asset_id)
+            return registry_error(ErrorCode::kCacheCorrupt, "Registry map identity mismatch",
+                                  "asset_id");
         auto status = entry.validate();
         if (!status.ok()) return status;
-        if (!paths.insert(folded_path(entry.relative_path)).second) return registry_error(ErrorCode::kSchemaViolation, "Duplicate asset path in registry", "relative_path");
+        if (!paths.insert(folded_path(entry.relative_path)).second)
+            return registry_error(ErrorCode::kSchemaViolation, "Duplicate asset path in registry",
+                                  "relative_path");
         for (const auto& dependency : entry.dependencies) {
-            if (dependency == asset_id) return registry_error(ErrorCode::kCycleDetected, "Registry asset cannot depend on itself", "dependencies");
+            if (dependency == asset_id)
+                return registry_error(ErrorCode::kCycleDetected,
+                                      "Registry asset cannot depend on itself", "dependencies");
             const auto found = entries_.find(dependency);
-            if (found == entries_.end() || found->second.deleted) return registry_error(ErrorCode::kMissingDependency, "Registry dependency does not resolve to an active asset", "dependencies");
+            if (found == entries_.end() || found->second.deleted)
+                return registry_error(ErrorCode::kMissingDependency,
+                                      "Registry dependency does not resolve to an active asset",
+                                      "dependencies");
         }
     }
     std::map<AssetId, unsigned char> colors;
@@ -153,7 +186,9 @@ Status AssetRegistry::validate() const {
     };
     for (const auto& [asset_id, unused] : entries_) {
         (void)unused;
-        if (has_cycle(asset_id)) return registry_error(ErrorCode::kCycleDetected, "Registry dependency graph contains a cycle", "dependencies");
+        if (has_cycle(asset_id))
+            return registry_error(ErrorCode::kCycleDetected,
+                                  "Registry dependency graph contains a cycle", "dependencies");
     }
     return Status::Ok();
 }
@@ -171,7 +206,9 @@ std::vector<AssetId> AssetRegistry::dependencies_of(const AssetId& asset_id) con
 std::vector<AssetId> AssetRegistry::dependents_of(const AssetId& asset_id) const {
     std::vector<AssetId> result;
     for (const auto& [candidate, entry] : entries_) {
-        if (std::find(entry.dependencies.begin(), entry.dependencies.end(), asset_id) != entry.dependencies.end()) result.push_back(candidate);
+        if (std::find(entry.dependencies.begin(), entry.dependencies.end(), asset_id) !=
+            entry.dependencies.end())
+            result.push_back(candidate);
     }
     return result;
 }
@@ -184,18 +221,22 @@ std::string AssetRegistry::to_json() const {
     }
     return Json{{"format", "openocean.asset_registry"},
                 {"format_version", 1},
-                {"entries", std::move(entries)}}.dump();
+                {"entries", std::move(entries)}}
+        .dump();
 }
 
 Result<AssetRegistry> AssetRegistry::from_json(std::string_view text) {
     auto value = Json::parse(text, nullptr, false);
-    if (!value.is_object()) return Result<AssetRegistry>::Error(registry_error(ErrorCode::kJsonSyntax, "Asset registry is not valid JSON", "registry"));
+    if (!value.is_object())
+        return Result<AssetRegistry>::Error(
+            registry_error(ErrorCode::kJsonSyntax, "Asset registry is not valid JSON", "registry"));
     if (!value.contains("format") || !value["format"].is_string() ||
         !value.contains("format_version") || !value["format_version"].is_number_unsigned() ||
         value["format"].get<std::string>() != "openocean.asset_registry" ||
-        value["format_version"].get<std::uint64_t>() != 1U ||
-        !value.contains("entries") || !value["entries"].is_array()) {
-        return Result<AssetRegistry>::Error(registry_error(ErrorCode::kSchemaViolation, "Unsupported or malformed asset registry", "registry"));
+        value["format_version"].get<std::uint64_t>() != 1U || !value.contains("entries") ||
+        !value["entries"].is_array()) {
+        return Result<AssetRegistry>::Error(registry_error(
+            ErrorCode::kSchemaViolation, "Unsupported or malformed asset registry", "registry"));
     }
     AssetRegistry registry;
     for (const auto& item : value["entries"]) {

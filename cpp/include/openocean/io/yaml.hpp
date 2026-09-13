@@ -1,11 +1,10 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-
 #include <nlohmann/json.hpp>
-
 #include <string>
 #include <string_view>
+
+#include "openocean/base/result.hpp"
 
 namespace openocean::io {
 

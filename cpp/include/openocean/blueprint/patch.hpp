@@ -2,13 +2,13 @@
 /// @file patch.hpp
 /// @brief Atomic, revision-aware BlueprintDocument mutation contract.
 
-#include "document.hpp"
-#include "openocean/contracts/field_binding.hpp"
-
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "document.hpp"
+#include "openocean/contracts/field_binding.hpp"
 
 namespace openocean::blueprint {
 

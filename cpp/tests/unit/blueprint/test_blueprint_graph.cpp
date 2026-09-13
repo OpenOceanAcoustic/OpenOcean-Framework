@@ -1,10 +1,9 @@
-#include "openocean/blueprint/serializer.hpp"
-#include "openocean/compiler/graph_compiler.hpp"
-
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
+#include "openocean/blueprint/serializer.hpp"
+#include "openocean/compiler/graph_compiler.hpp"
 
 using namespace openocean::blueprint;
 
@@ -45,10 +44,7 @@ Node node(std::string id, std::string manifest_node_id) {
     return n;
 }
 
-Edge edge(std::string id,
-          std::string from_node_id,
-          std::string from_pin_id,
-          std::string to_node_id,
+Edge edge(std::string id, std::string from_node_id, std::string from_pin_id, std::string to_node_id,
           std::string to_pin_id) {
     Edge e;
     e.id = std::move(id);
@@ -81,13 +77,12 @@ Graph pipeline_mock_graph() {
     processor.adapter_id = "processor_adapter";
     processor.inputs.push_back(input_pin("input", "InputState", "pipeline.InputState"));
     processor.inputs.push_back(input_pin("config", "ConfigState", "pipeline.ConfigState"));
-    processor.outputs.push_back(output_pin("output", "ProcessedData",
-                                           "pipeline.ProcessedData"));
+    processor.outputs.push_back(output_pin("output", "ProcessedData", "pipeline.ProcessedData"));
 
     auto formatter = node("formatter", "ResultFormatter");
     formatter.inputs.push_back(input_pin("input", "ProcessedData", "pipeline.ProcessedData"));
-    formatter.outputs.push_back(output_pin("output", "FormattedResult",
-                                           "pipeline.FormattedResult"));
+    formatter.outputs.push_back(
+        output_pin("output", "FormattedResult", "pipeline.FormattedResult"));
 
     auto writer = node("writer", "ResultWriter");
     writer.inputs.push_back(input_pin("input", "FormattedResult", "pipeline.FormattedResult"));
@@ -99,21 +94,21 @@ Graph pipeline_mock_graph() {
     REQUIRE(graph.add_node(std::move(formatter)));
     REQUIRE(graph.add_node(std::move(writer)));
 
-    REQUIRE(graph.add_edge(edge("e_input_to_processor", "input_source", "output",
-                                "processor", "input")));
-    REQUIRE(graph.add_edge(edge("e_config_to_processor", "config_source", "output",
-                                "processor", "config")));
-    REQUIRE(graph.add_edge(edge("e_processor_to_formatter", "processor", "output",
-                                "formatter", "input")));
-    REQUIRE(graph.add_edge(edge("e_formatter_to_writer", "formatter", "output",
-                                "writer", "input")));
+    REQUIRE(graph.add_edge(
+        edge("e_input_to_processor", "input_source", "output", "processor", "input")));
+    REQUIRE(graph.add_edge(
+        edge("e_config_to_processor", "config_source", "output", "processor", "config")));
+    REQUIRE(graph.add_edge(
+        edge("e_processor_to_formatter", "processor", "output", "formatter", "input")));
+    REQUIRE(
+        graph.add_edge(edge("e_formatter_to_writer", "formatter", "output", "writer", "input")));
 
     graph.subgraphs.push_back(SubGraph{
         .id = "sg_processing_chain",
         .display_name = "Processing chain",
         .node_ids = {"input_source", "config_source", "processor", "formatter", "writer"},
-        .edge_ids = {"e_input_to_processor", "e_config_to_processor",
-                     "e_processor_to_formatter", "e_formatter_to_writer"},
+        .edge_ids = {"e_input_to_processor", "e_config_to_processor", "e_processor_to_formatter",
+                     "e_formatter_to_writer"},
         .comment = "User expression layer only; runtime consumes ExecutionPlan later.",
     });
 
@@ -137,7 +132,8 @@ TEST_CASE("BlueprintGraph: add, find, and remove graph entities", "[unit][bluepr
     REQUIRE(graph.find_edge("e_processor_to_formatter") == nullptr);
 }
 
-TEST_CASE("BlueprintGraph: GraphSerializer round-trip preserves SDK and UI references", "[unit][blueprint]") {
+TEST_CASE("BlueprintGraph: GraphSerializer round-trip preserves SDK and UI references",
+          "[unit][blueprint]") {
     auto graph = pipeline_mock_graph();
     auto parsed = GraphSerializer::from_json(GraphSerializer::to_json(graph));
 
@@ -157,8 +153,8 @@ TEST_CASE("BlueprintGraph: edge field bindings round-trip for editor-authored ma
 
     openocean::contracts::FieldBinding binding;
     binding.target_field = "selected_samples";
-    binding.source = openocean::contracts::BindingSource::upstream_field(
-        "processor", "result.value");
+    binding.source =
+        openocean::contracts::BindingSource::upstream_field("processor", "result.value");
     binding.mapping.operations.push_back(openocean::contracts::MappingOperation{
         .kind = openocean::contracts::MappingOperationKind::kSelect,
         .argument = "receiver.0",
@@ -199,7 +195,8 @@ TEST_CASE("BlueprintGraph: control spec round-trip preserves UE5-like control se
     REQUIRE(parsed_node->control.attributes.at("sweep") == "range_m");
 }
 
-TEST_CASE("BlueprintGraph: nlohmann ADL conversion preserves graph semantics", "[unit][blueprint]") {
+TEST_CASE("BlueprintGraph: nlohmann ADL conversion preserves graph semantics",
+          "[unit][blueprint]") {
     auto graph = pipeline_mock_graph();
     nlohmann::json json = graph;
     auto parsed = json.get<Graph>();
@@ -246,19 +243,15 @@ TEST_CASE("BlueprintGraph: persists graph failure policy and exec outcome semant
     graph.nodes.push_back(action);
 
     const auto restored = Graph::from_json(graph.to_json());
-    REQUIRE(restored.control_policy.unhandled_failure ==
-            UnhandledFailurePolicy::kGraphFailed);
+    REQUIRE(restored.control_policy.unhandled_failure == UnhandledFailurePolicy::kGraphFailed);
     REQUIRE(restored.nodes.size() == 1);
     REQUIRE(restored.nodes.front().outputs.at(0).exec.outcome_id == "done");
-    REQUIRE(restored.nodes.front().outputs.at(0).exec.outcome_class ==
-            ExecOutcomeClass::kSuccess);
+    REQUIRE(restored.nodes.front().outputs.at(0).exec.outcome_class == ExecOutcomeClass::kSuccess);
     REQUIRE(restored.nodes.front().outputs.at(0).exec.terminal_allowed);
-    REQUIRE(restored.nodes.front().outputs.at(1).exec.outcome_class ==
-            ExecOutcomeClass::kFailure);
+    REQUIRE(restored.nodes.front().outputs.at(1).exec.outcome_class == ExecOutcomeClass::kFailure);
 
     const auto legacy = Graph::from_json(R"({"id":"legacy","nodes":[],"edges":[]})");
-    REQUIRE(legacy.control_policy.unhandled_failure ==
-            UnhandledFailurePolicy::kGraphFailed);
+    REQUIRE(legacy.control_policy.unhandled_failure == UnhandledFailurePolicy::kGraphFailed);
 }
 
 TEST_CASE("BlueprintGraph: validation accepts a generic expression graph", "[unit][blueprint]") {
@@ -279,9 +272,9 @@ TEST_CASE("BlueprintGraph: validation rejects unsupported control policy version
     const auto result = graph.validate();
 
     REQUIRE_FALSE(result.ok());
-    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-BLUEPRINT-CONTROL-001";
-    }));
+    REQUIRE(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-BLUEPRINT-CONTROL-001"; }));
 }
 
 TEST_CASE("BlueprintGraph: validation requires formal outcomes on external action nodes",
@@ -311,18 +304,19 @@ TEST_CASE("BlueprintGraph: validation requires formal outcomes on external actio
     const auto result = graph.validate();
 
     REQUIRE_FALSE(result.ok());
-    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-BLUEPRINT-PIN-005";
-    }));
-    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-BLUEPRINT-CONTROL-003";
-    }));
-    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-BLUEPRINT-CONTROL-004";
-    }));
+    REQUIRE(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-BLUEPRINT-PIN-005"; }));
+    REQUIRE(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-BLUEPRINT-CONTROL-003"; }));
+    REQUIRE(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-BLUEPRINT-CONTROL-004"; }));
 }
 
-TEST_CASE("BlueprintGraph: validation reports duplicate nodes and dangling edges", "[unit][blueprint]") {
+TEST_CASE("BlueprintGraph: validation reports duplicate nodes and dangling edges",
+          "[unit][blueprint]") {
     auto graph = pipeline_mock_graph();
     graph.nodes.push_back(graph.nodes.front());
     graph.edges.push_back(edge("dangling", "missing_node", "output", "processor", "input"));
@@ -346,63 +340,115 @@ TEST_CASE("BlueprintGraph: validation rejects edge kind mismatches", "[unit][blu
     REQUIRE(result.diagnostics.back().pin_id == "output");
 }
 
-
 namespace {
 Graph typed_action_graph() {
-    Graph graph;graph.id="typed-actions";graph.execution_model=GraphExecutionModel::kHybridToken;
-    auto exec=[](std::string id,PinDirection direction){Pin value;value.id=std::move(id);value.kind=PinKind::kExec;value.direction=direction;return value;};
-    auto entry=node("entry","Flow.Entry");entry.control.kind=ControlNodeKind::kEntry;entry.outputs={exec("out",PinDirection::kOutput)};
-    auto action=node("action","Test.Action");action.inputs={exec("trigger",PinDirection::kInput)};
-    auto success=exec("failed",PinDirection::kOutput);success.exec={.outcome_id="ready",.outcome_class=ExecOutcomeClass::kSuccess,.terminal_allowed=false};
-    auto failure=exec("problem",PinDirection::kOutput);failure.exec={.outcome_id="execution_error",.outcome_class=ExecOutcomeClass::kFailure,.terminal_allowed=false};
-    action.outputs={success,failure};
-    auto ret=node("return","Flow.Return");ret.control.kind=ControlNodeKind::kReturn;ret.inputs={exec("in",PinDirection::kInput)};
-    graph.nodes={entry,action,ret};
-    auto start=edge("start","entry","out","action","trigger");start.kind=EdgeKind::kExec;
-    auto finish=edge("finish","action","failed","return","in");finish.kind=EdgeKind::kExec;
-    graph.edges={start,finish};return graph;
+    Graph graph;
+    graph.id = "typed-actions";
+    graph.execution_model = GraphExecutionModel::kHybridToken;
+    auto exec = [](std::string id, PinDirection direction) {
+        Pin value;
+        value.id = std::move(id);
+        value.kind = PinKind::kExec;
+        value.direction = direction;
+        return value;
+    };
+    auto entry = node("entry", "Flow.Entry");
+    entry.control.kind = ControlNodeKind::kEntry;
+    entry.outputs = {exec("out", PinDirection::kOutput)};
+    auto action = node("action", "Test.Action");
+    action.inputs = {exec("trigger", PinDirection::kInput)};
+    auto success = exec("failed", PinDirection::kOutput);
+    success.exec = {.outcome_id = "ready",
+                    .outcome_class = ExecOutcomeClass::kSuccess,
+                    .terminal_allowed = false};
+    auto failure = exec("problem", PinDirection::kOutput);
+    failure.exec = {.outcome_id = "execution_error",
+                    .outcome_class = ExecOutcomeClass::kFailure,
+                    .terminal_allowed = false};
+    action.outputs = {success, failure};
+    auto ret = node("return", "Flow.Return");
+    ret.control.kind = ControlNodeKind::kReturn;
+    ret.inputs = {exec("in", PinDirection::kInput)};
+    graph.nodes = {entry, action, ret};
+    auto start = edge("start", "entry", "out", "action", "trigger");
+    start.kind = EdgeKind::kExec;
+    auto finish = edge("finish", "action", "failed", "return", "in");
+    finish.kind = EdgeKind::kExec;
+    graph.edges = {start, finish};
+    return graph;
 }
-}
+}  // namespace
 
-TEST_CASE("BlueprintGraph formal outcomes compile by class independent of pin and outcome names", "[unit][blueprint][compiler][outcome]") {
-    const auto graph=typed_action_graph();REQUIRE(graph.validate().ok());
-    const auto roundtrip=Graph::from_json(graph.to_json());REQUIRE(roundtrip==graph);REQUIRE(roundtrip.validate().ok());
+TEST_CASE("BlueprintGraph formal outcomes compile by class independent of pin and outcome names",
+          "[unit][blueprint][compiler][outcome]") {
+    const auto graph = typed_action_graph();
+    REQUIRE(graph.validate().ok());
+    const auto roundtrip = Graph::from_json(graph.to_json());
+    REQUIRE(roundtrip == graph);
+    REQUIRE(roundtrip.validate().ok());
     openocean::compiler::GraphCompiler compiler;
-    auto result=compiler.compile(roundtrip);
-    for(const auto& diagnostic:result.diagnostics) INFO(diagnostic.message);
+    auto result = compiler.compile(roundtrip);
+    for (const auto& diagnostic : result.diagnostics) INFO(diagnostic.message);
     REQUIRE(result.ok());
-    const nlohmann::json json=*result.plan;
-    const auto plan=json.get<openocean::compiler::ExecutionPlan>();
-    REQUIRE(plan.control_flow.outcome_routes.size()==2);
-    const auto success=std::find_if(plan.control_flow.outcome_routes.begin(),plan.control_flow.outcome_routes.end(),[](const auto& route){return route.source_pin_id=="failed";});
-    REQUIRE(success!=plan.control_flow.outcome_routes.end());CHECK(success->outcome_id=="ready");CHECK(success->outcome_class==ExecOutcomeClass::kSuccess);
-    const auto failure=std::find_if(plan.control_flow.outcome_routes.begin(),plan.control_flow.outcome_routes.end(),[](const auto& route){return route.source_pin_id=="problem";});
-    REQUIRE(failure!=plan.control_flow.outcome_routes.end());CHECK(failure->outcome_id=="execution_error");
-    CHECK(failure->route_kind==openocean::compiler::OutcomeRouteKind::kGraphFailed);
-    auto incomplete=graph;incomplete.edges.pop_back();
-    CHECK(compiler.validate_edit(incomplete).empty());CHECK_FALSE(compiler.compile(incomplete).ok());
+    const nlohmann::json json = *result.plan;
+    const auto plan = json.get<openocean::compiler::ExecutionPlan>();
+    REQUIRE(plan.control_flow.outcome_routes.size() == 2);
+    const auto success = std::find_if(
+        plan.control_flow.outcome_routes.begin(), plan.control_flow.outcome_routes.end(),
+        [](const auto& route) { return route.source_pin_id == "failed"; });
+    REQUIRE(success != plan.control_flow.outcome_routes.end());
+    CHECK(success->outcome_id == "ready");
+    CHECK(success->outcome_class == ExecOutcomeClass::kSuccess);
+    const auto failure = std::find_if(
+        plan.control_flow.outcome_routes.begin(), plan.control_flow.outcome_routes.end(),
+        [](const auto& route) { return route.source_pin_id == "problem"; });
+    REQUIRE(failure != plan.control_flow.outcome_routes.end());
+    CHECK(failure->outcome_id == "execution_error");
+    CHECK(failure->route_kind == openocean::compiler::OutcomeRouteKind::kGraphFailed);
+    auto incomplete = graph;
+    incomplete.edges.pop_back();
+    CHECK(compiler.validate_edit(incomplete).empty());
+    CHECK_FALSE(compiler.compile(incomplete).ok());
 }
 
-TEST_CASE("BlueprintGraph serialized action contracts reject absent or contradictory outcome semantics", "[unit][blueprint][outcome][defensive]") {
-    for(unsigned mutation=0;mutation<5;++mutation) {
-        auto graph=typed_action_graph();auto& action=graph.nodes[1];
-        if(mutation==0) action.inputs.clear();
-        if(mutation==1) action.outputs[0].exec.outcome_class=ExecOutcomeClass::kNone;
-        if(mutation==2) action.outputs[1].exec.terminal_allowed=true;
-        if(mutation==3) action.outputs[1].exec.outcome_id=action.outputs[0].exec.outcome_id;
-        if(mutation==4) action.outputs.erase(action.outputs.begin()+1);
-        const auto validation=Graph::from_json(graph.to_json()).validate();
-        CAPTURE(mutation);REQUIRE_FALSE(validation.ok());
-        CHECK(std::any_of(validation.diagnostics.begin(),validation.diagnostics.end(),[](const auto& diagnostic){
-            return diagnostic.node_id=="action" && !diagnostic.field_path.empty() && !diagnostic.suggestion.empty();
-        }));
+TEST_CASE(
+    "BlueprintGraph serialized action contracts reject absent or contradictory outcome semantics",
+    "[unit][blueprint][outcome][defensive]") {
+    for (unsigned mutation = 0; mutation < 5; ++mutation) {
+        auto graph = typed_action_graph();
+        auto& action = graph.nodes[1];
+        if (mutation == 0) action.inputs.clear();
+        if (mutation == 1) action.outputs[0].exec.outcome_class = ExecOutcomeClass::kNone;
+        if (mutation == 2) action.outputs[1].exec.terminal_allowed = true;
+        if (mutation == 3) action.outputs[1].exec.outcome_id = action.outputs[0].exec.outcome_id;
+        if (mutation == 4) action.outputs.erase(action.outputs.begin() + 1);
+        const auto validation = Graph::from_json(graph.to_json()).validate();
+        CAPTURE(mutation);
+        REQUIRE_FALSE(validation.ok());
+        CHECK(std::any_of(validation.diagnostics.begin(), validation.diagnostics.end(),
+                          [](const auto& diagnostic) {
+                              return diagnostic.node_id == "action" &&
+                                     !diagnostic.field_path.empty() &&
+                                     !diagnostic.suggestion.empty();
+                          }));
     }
 }
 
-TEST_CASE("Blueprint editor groups keep unique memberships and survive removal transactions", "[unit][blueprint][groups]") {
-    auto graph=pipeline_mock_graph();graph.subgraphs.push_back(graph.subgraphs.front());CHECK_FALSE(graph.validate().ok());
-    graph.subgraphs.pop_back();graph.subgraphs.front().node_ids.push_back("processor");CHECK_FALSE(graph.validate().ok());
-    graph.subgraphs.front().node_ids.pop_back();graph.subgraphs.front().edge_ids.push_back(graph.edges.front().id);CHECK_FALSE(graph.validate().ok());
-    graph.subgraphs.front().edge_ids.pop_back();REQUIRE(graph.remove_node("processor"));CHECK(graph.validate().ok());
-    const auto edge_id=graph.edges.back().id;REQUIRE(graph.remove_edge(edge_id));CHECK(graph.validate().ok());
+TEST_CASE("Blueprint editor groups keep unique memberships and survive removal transactions",
+          "[unit][blueprint][groups]") {
+    auto graph = pipeline_mock_graph();
+    graph.subgraphs.push_back(graph.subgraphs.front());
+    CHECK_FALSE(graph.validate().ok());
+    graph.subgraphs.pop_back();
+    graph.subgraphs.front().node_ids.push_back("processor");
+    CHECK_FALSE(graph.validate().ok());
+    graph.subgraphs.front().node_ids.pop_back();
+    graph.subgraphs.front().edge_ids.push_back(graph.edges.front().id);
+    CHECK_FALSE(graph.validate().ok());
+    graph.subgraphs.front().edge_ids.pop_back();
+    REQUIRE(graph.remove_node("processor"));
+    CHECK(graph.validate().ok());
+    const auto edge_id = graph.edges.back().id;
+    REQUIRE(graph.remove_edge(edge_id));
+    CHECK(graph.validate().ok());
 }

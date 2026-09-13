@@ -1,7 +1,5 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -10,6 +8,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/result.hpp"
 
 namespace openocean::trace {
 
@@ -39,14 +39,10 @@ using TraceChannelMask = std::uint32_t;
 }
 
 [[nodiscard]] constexpr TraceChannelMask all_channel_mask() noexcept {
-    return channel_mask(TraceChannel::kRuntime) |
-           channel_mask(TraceChannel::kNode) |
-           channel_mask(TraceChannel::kCache) |
-           channel_mask(TraceChannel::kProcess) |
-           channel_mask(TraceChannel::kArtifact) |
-           channel_mask(TraceChannel::kScheduler) |
-           channel_mask(TraceChannel::kControl) |
-           channel_mask(TraceChannel::kDiagnostic) |
+    return channel_mask(TraceChannel::kRuntime) | channel_mask(TraceChannel::kNode) |
+           channel_mask(TraceChannel::kCache) | channel_mask(TraceChannel::kProcess) |
+           channel_mask(TraceChannel::kArtifact) | channel_mask(TraceChannel::kScheduler) |
+           channel_mask(TraceChannel::kControl) | channel_mask(TraceChannel::kDiagnostic) |
            channel_mask(TraceChannel::kDebug);
 }
 
@@ -143,12 +139,10 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-[[nodiscard]] Result<TraceArtifact> read_trace_artifact(
-    const std::filesystem::path& path,
-    TraceReadLimits limits = {}) noexcept;
+[[nodiscard]] Result<TraceArtifact> read_trace_artifact(const std::filesystem::path& path,
+                                                        TraceReadLimits limits = {}) noexcept;
 
-[[nodiscard]] Result<TraceEventPage> query_trace_artifact(
-    const TraceArtifact& artifact,
-    const TraceEventQuery& query) noexcept;
+[[nodiscard]] Result<TraceEventPage> query_trace_artifact(const TraceArtifact& artifact,
+                                                          const TraceEventQuery& query) noexcept;
 
 }  // namespace openocean::trace

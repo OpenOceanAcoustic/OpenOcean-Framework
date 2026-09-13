@@ -1,6 +1,3 @@
-#include "openocean/plugin/sdk.hpp"
-#include "openocean/version.hpp"
-
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -9,20 +6,23 @@
 #include <sstream>
 #include <string>
 
+#include "openocean/plugin/sdk.hpp"
+#include "openocean/version.hpp"
+
 namespace {
 
 void print_usage(std::ostream& out) {
     out << "Usage:\n"
         << "  openocean_plugin_builder arithmetic --output <package.apkg>\n"
-        << "  openocean_plugin_builder core-chain --output <package.apkg> --worker <oo_process_pool_mock_worker>\n"
-        << "  openocean_plugin_builder build --spec <package-spec.json> --output <archive.apkg> [--bundle-dependencies <plugin-store>]\n"
+        << "  openocean_plugin_builder core-chain --output <package.apkg> --worker "
+           "<oo_process_pool_mock_worker>\n"
+        << "  openocean_plugin_builder build --spec <package-spec.json> --output <archive.apkg> "
+           "[--bundle-dependencies <plugin-store>]\n"
         << "  openocean_plugin_builder pack <package-directory.apkg> --output <archive.apkg>\n"
         << "  openocean_plugin_builder inspect <package.apkg>\n";
 }
 
-std::filesystem::path value_after(int argc,
-                                  const char* const* argv,
-                                  const std::string& flag) {
+std::filesystem::path value_after(int argc, const char* const* argv, const std::string& flag) {
     for (int i = 0; i + 1 < argc; ++i) {
         if (argv[i] == flag) return std::filesystem::path(argv[i + 1]);
     }
@@ -74,20 +74,18 @@ int main(int argc, const char* const* argv) try {
         auto spec = std::move(parsed).value();
         if (spec.execution.kind == PackageExecutionKind::kBlueprintProgram) {
             CompositeApkgBuildOptions composite_options;
-            composite_options.authoring_root =
-                std::filesystem::absolute(spec_path).parent_path();
+            composite_options.authoring_root = std::filesystem::absolute(spec_path).parent_path();
             composite_options.dependency_store_root =
                 value_after(argc, argv, "--bundle-dependencies");
             composite_options.bundle_dependencies =
                 !composite_options.dependency_store_root.empty();
-            auto built = build_composite_apkg_archive(
-                spec, output, composite_options);
+            auto built = build_composite_apkg_archive(spec, output, composite_options);
             if (built.is_error()) {
                 print_status(built.status());
                 return 1;
             }
-            std::cout << "built " << output.string()
-                      << " digest=" << built.value().package_digest << "\n";
+            std::cout << "built " << output.string() << " digest=" << built.value().package_digest
+                      << "\n";
             return 0;
         }
         if (!std::filesystem::is_regular_file(spec.execution.source_executable)) {
@@ -98,11 +96,8 @@ int main(int argc, const char* const* argv) try {
                                   ? SdkExecutorKind::kProcessWorker
                                   : SdkExecutorKind::kCommandExecutable;
         auto package = build_sdk_package_from_spec(
-            spec.plugin.spec,
-            sdk_kind,
-            spec.execution.source_executable.string(),
-            spec.execution.kind == PackageExecutionKind::kNativeWorker,
-            spec.plugin.sdk_log);
+            spec.plugin.spec, sdk_kind, spec.execution.source_executable.string(),
+            spec.execution.kind == PackageExecutionKind::kNativeWorker, spec.plugin.sdk_log);
         if (spec.execution.kind == PackageExecutionKind::kGenericCli) {
             for (auto& descriptor : package.stubs.descriptors) {
                 if (descriptor.target != PluginStubTarget::kCommandExecutable) continue;
@@ -121,7 +116,8 @@ int main(int argc, const char* const* argv) try {
                 body["staging"]["require_json_input"] = true;
                 body["staging"]["require_json_output"] = spec.execution.cli.stdout_json;
                 body["staging"]["output_file"] = spec.execution.cli.output_file_field.empty()
-                    ? "output.json" : spec.execution.cli.output_file_field;
+                                                     ? "output.json"
+                                                     : spec.execution.cli.output_file_field;
                 descriptor.body_json = body.dump();
             }
         }
@@ -140,10 +136,9 @@ int main(int argc, const char* const* argv) try {
 
         const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
         const auto directory = std::filesystem::temp_directory_path() /
-            ("openocean-apkg-build-" + std::to_string(nonce) + ".apkg");
+                               ("openocean-apkg-build-" + std::to_string(nonce) + ".apkg");
         std::error_code ec;
-        if (std::filesystem::exists(directory, ec) ||
-            std::filesystem::exists(output, ec)) {
+        if (std::filesystem::exists(directory, ec) || std::filesystem::exists(output, ec)) {
             std::cerr << "build output or staging directory already exists\n";
             return 1;
         }
@@ -159,8 +154,8 @@ int main(int argc, const char* const* argv) try {
             std::cerr << packed.status().message() << "\n";
             return 1;
         }
-        std::cout << "built " << output.string()
-                  << " digest=" << packed.value().package_digest << "\n";
+        std::cout << "built " << output.string() << " digest=" << packed.value().package_digest
+                  << "\n";
         return 0;
     }
     if (command == "pack") {
@@ -232,10 +227,9 @@ int main(int argc, const char* const* argv) try {
             return 1;
         }
         const auto& package = inspected.value();
-        std::cout << package.manifest.plugin_id << "@"
-                  << package.manifest.version
-                  << " digest=" << package.package_digest
-                  << " files=" << package.files.size() << "\n";
+        std::cout << package.manifest.plugin_id << "@" << package.manifest.version
+                  << " digest=" << package.package_digest << " files=" << package.files.size()
+                  << "\n";
         return 0;
     }
 

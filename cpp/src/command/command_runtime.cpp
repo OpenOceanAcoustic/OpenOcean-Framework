@@ -1,11 +1,4 @@
 #include "openocean/command/command_runtime.hpp"
-#include "openocean/process/process_lifecycle.hpp"
-
-#include "openocean/artifact/artifact_transport.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -14,6 +7,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -21,6 +15,11 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+
+#include "openocean/artifact/artifact_transport.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/process/process_lifecycle.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -41,9 +40,7 @@ namespace {
 
 constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 
-[[nodiscard]] std::string owned(std::string_view value) {
-    return std::string(value);
-}
+[[nodiscard]] std::string owned(std::string_view value) { return std::string(value); }
 
 [[nodiscard]] plugin::NodeManifest command_node_manifest() {
     plugin::NodeManifest manifest;
@@ -51,16 +48,13 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     manifest.display_name = "External Command";
     manifest.parameter_schemas = {owned(kCommandSpecSchemaId)};
     manifest.input_schemas = {owned(kCommandJsonSchemaId)};
-    manifest.output_schemas = {owned(kCommandJsonSchemaId),
-                               owned(kCommandArtifactSchemaId)};
+    manifest.output_schemas = {owned(kCommandJsonSchemaId), owned(kCommandArtifactSchemaId)};
     manifest.input_modes = {plugin::InputMode::kMemory, plugin::InputMode::kOfflineFile};
     manifest.streaming_modes = {plugin::StreamingMode::kNone};
     return manifest;
 }
 
-[[nodiscard]] schema::Field command_field(std::string name,
-                                          schema::FieldType type,
-                                          bool required,
+[[nodiscard]] schema::Field command_field(std::string name, schema::FieldType type, bool required,
                                           std::string description) {
     schema::Field field;
     field.name = std::move(name);
@@ -86,16 +80,9 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     return type;
 }
 
-[[nodiscard]] Status command_error(ErrorCode code,
-                                   std::string message,
-                                   std::string field_path,
+[[nodiscard]] Status command_error(ErrorCode code, std::string message, std::string field_path,
                                    std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "command",
-                         {},
-                         {},
-                         std::move(field_path),
+    return Status::Error(code, std::move(message), "command", {}, {}, std::move(field_path),
                          std::move(suggestion));
 }
 
@@ -110,9 +97,8 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 }
 
 [[nodiscard]] std::string random_suffix() {
-    static constexpr std::array<char, 16> kHex{
-        '0', '1', '2', '3', '4', '5', '6', '7',
-        '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+    static constexpr std::array<char, 16> kHex{'0', '1', '2', '3', '4', '5', '6', '7',
+                                               '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
     std::random_device rd;
     std::mt19937 gen(rd());
     std::uniform_int_distribution<int> dist(0, 15);
@@ -124,53 +110,44 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 }
 
 [[nodiscard]] bool path_has_parent_ref(const std::filesystem::path& path) {
-    return std::any_of(path.begin(), path.end(), [](const std::filesystem::path& part) {
-        return part == "..";
-    });
+    return std::any_of(path.begin(), path.end(),
+                       [](const std::filesystem::path& part) { return part == ".."; });
 }
 
-[[nodiscard]] Result<std::filesystem::path> checked_child_path(
-    const std::filesystem::path& base,
-    const std::string& child,
-    bool allow_path_traversal,
-    std::string field_path) {
+[[nodiscard]] Result<std::filesystem::path> checked_child_path(const std::filesystem::path& base,
+                                                               const std::string& child,
+                                                               bool allow_path_traversal,
+                                                               std::string field_path) {
     if (child.empty()) {
         return Result<std::filesystem::path>::Error(command_error(
-            ErrorCode::kInvalidArgument,
-            "command file name is empty",
-            std::move(field_path),
+            ErrorCode::kInvalidArgument, "command file name is empty", std::move(field_path),
             "Provide a relative file name inside the staging directory."));
     }
     if (contains_nul(child)) {
         return Result<std::filesystem::path>::Error(command_error(
-            ErrorCode::kInvalidArgument,
-            "command file name contains a NUL byte",
-            std::move(field_path),
-            "Remove embedded NUL bytes from command file names."));
+            ErrorCode::kInvalidArgument, "command file name contains a NUL byte",
+            std::move(field_path), "Remove embedded NUL bytes from command file names."));
     }
 
     const std::filesystem::path child_path(child);
     if (!allow_path_traversal && (child_path.is_absolute() || path_has_parent_ref(child_path))) {
-        return Result<std::filesystem::path>::Error(command_error(
-            ErrorCode::kInvalidArgument,
-            "command file path escapes the staging directory",
-            std::move(field_path),
-            "Use a simple relative file name or explicitly enable path traversal for trusted tests."));
+        return Result<std::filesystem::path>::Error(
+            command_error(ErrorCode::kInvalidArgument,
+                          "command file path escapes the staging directory", std::move(field_path),
+                          "Use a simple relative file name or explicitly enable path traversal for "
+                          "trusted tests."));
     }
     return Result<std::filesystem::path>::Ok((base / child_path).lexically_normal());
 }
 
 [[nodiscard]] Result<std::string> read_text_file_limited(const std::filesystem::path& path,
-                                                         std::size_t max_bytes,
-                                                         bool& truncated) {
+                                                         std::size_t max_bytes, bool& truncated) {
     truncated = false;
     std::ifstream input(path, std::ios::binary);
     if (!input) {
-        return Result<std::string>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to open captured process stream",
-            path.string(),
-            "Check staging directory permissions."));
+        return Result<std::string>::Error(
+            command_error(ErrorCode::kIoError, "failed to open captured process stream",
+                          path.string(), "Check staging directory permissions."));
     }
 
     std::string data;
@@ -189,80 +166,63 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
                                                            std::size_t max_bytes) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
-        return Result<DataPayload>::Error(command_error(
-            ErrorCode::kFileNotFound,
-            "command output file is missing",
-            "output_file",
-            "Ensure the command writes the declared output file."));
+        return Result<DataPayload>::Error(
+            command_error(ErrorCode::kFileNotFound, "command output file is missing", "output_file",
+                          "Ensure the command writes the declared output file."));
     }
     const auto file_size = std::filesystem::file_size(path, ec);
     if (ec) {
-        return Result<DataPayload>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to stat command output file",
-            "output_file",
-            "Check staging directory permissions."));
+        return Result<DataPayload>::Error(
+            command_error(ErrorCode::kIoError, "failed to stat command output file", "output_file",
+                          "Check staging directory permissions."));
     }
     if (file_size > max_bytes) {
-        return Result<DataPayload>::Error(command_error(
-            ErrorCode::kResourceExhausted,
-            "command output exceeds max_output_bytes",
-            "max_output_bytes",
-            "Reduce command output size or raise CommandSpec::max_output_bytes."));
+        return Result<DataPayload>::Error(
+            command_error(ErrorCode::kResourceExhausted, "command output exceeds max_output_bytes",
+                          "max_output_bytes",
+                          "Reduce command output size or raise CommandSpec::max_output_bytes."));
     }
 
     std::ifstream input(path, std::ios::binary);
     if (!input) {
-        return Result<DataPayload>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to open command output file",
-            "output_file",
-            "Check staging directory permissions."));
+        return Result<DataPayload>::Error(
+            command_error(ErrorCode::kIoError, "failed to open command output file", "output_file",
+                          "Check staging directory permissions."));
     }
-    return Result<DataPayload>::Ok(DataPayload(std::istreambuf_iterator<char>(input),
-                                               std::istreambuf_iterator<char>()));
+    return Result<DataPayload>::Ok(
+        DataPayload(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()));
 }
 
-[[nodiscard]] Result<std::uint64_t> checked_regular_file_size(
-    const std::filesystem::path& path,
-    std::size_t max_bytes,
-    std::string field_path) {
+[[nodiscard]] Result<std::uint64_t> checked_regular_file_size(const std::filesystem::path& path,
+                                                              std::size_t max_bytes,
+                                                              std::string field_path) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) {
         return Result<std::uint64_t>::Error(command_error(
-            ErrorCode::kFileNotFound,
-            "command output file is missing",
-            std::move(field_path),
+            ErrorCode::kFileNotFound, "command output file is missing", std::move(field_path),
             "Ensure the command writes the declared output file."));
     }
     if (!std::filesystem::is_regular_file(path, ec)) {
-        return Result<std::uint64_t>::Error(command_error(
-            ErrorCode::kInvalidArgument,
-            "command output path is not a regular file",
-            std::move(field_path),
-            "Write artifact output to a regular file."));
+        return Result<std::uint64_t>::Error(
+            command_error(ErrorCode::kInvalidArgument, "command output path is not a regular file",
+                          std::move(field_path), "Write artifact output to a regular file."));
     }
     const auto file_size = std::filesystem::file_size(path, ec);
     if (ec) {
-        return Result<std::uint64_t>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to stat command output file",
-            std::move(field_path),
-            "Check staging directory permissions."));
+        return Result<std::uint64_t>::Error(
+            command_error(ErrorCode::kIoError, "failed to stat command output file",
+                          std::move(field_path), "Check staging directory permissions."));
     }
     if (file_size == 0U) {
         return Result<std::uint64_t>::Error(command_error(
-            ErrorCode::kInvalidArgument,
-            "command artifact output file is empty",
-            std::move(field_path),
-            "Write a non-empty artifact before publishing a descriptor."));
+            ErrorCode::kInvalidArgument, "command artifact output file is empty",
+            std::move(field_path), "Write a non-empty artifact before publishing a descriptor."));
     }
     if (file_size > max_bytes) {
-        return Result<std::uint64_t>::Error(command_error(
-            ErrorCode::kResourceExhausted,
-            "command output exceeds max_output_bytes",
-            "max_output_bytes",
-            "Reduce command output size or raise CommandSpec::max_output_bytes."));
+        return Result<std::uint64_t>::Error(
+            command_error(ErrorCode::kResourceExhausted, "command output exceeds max_output_bytes",
+                          "max_output_bytes",
+                          "Reduce command output size or raise CommandSpec::max_output_bytes."));
     }
     return Result<std::uint64_t>::Ok(static_cast<std::uint64_t>(file_size));
 }
@@ -271,11 +231,9 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
                                               std::string field_path) {
     std::ifstream input(path, std::ios::binary);
     if (!input) {
-        return Result<std::string>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to open command artifact for digest",
-            std::move(field_path),
-            "Check artifact file permissions."));
+        return Result<std::string>::Error(
+            command_error(ErrorCode::kIoError, "failed to open command artifact for digest",
+                          std::move(field_path), "Check artifact file permissions."));
     }
 
     hashing::HashBuilder builder;
@@ -288,39 +246,32 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
         }
     }
     if (input.bad()) {
-        return Result<std::string>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to read command artifact for digest",
-            std::move(field_path),
-            "Check artifact file permissions and retry."));
+        return Result<std::string>::Error(
+            command_error(ErrorCode::kIoError, "failed to read command artifact for digest",
+                          std::move(field_path), "Check artifact file permissions and retry."));
     }
     return Result<std::string>::Ok("openocean-fp256:" + builder.finalize().to_hex());
 }
 
 [[nodiscard]] Status write_binary_file(const std::filesystem::path& path,
-                                        const DataPayload& payload) noexcept {
+                                       const DataPayload& payload) noexcept {
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     if (!output) {
-        return command_error(ErrorCode::kIoError,
-                             "failed to create command input file",
-                             "input_file",
-                             "Check staging directory permissions.");
+        return command_error(ErrorCode::kIoError, "failed to create command input file",
+                             "input_file", "Check staging directory permissions.");
     }
     if (!payload.empty()) {
         output.write(reinterpret_cast<const char*>(payload.data()),
                      static_cast<std::streamsize>(payload.size()));
     }
     if (!output) {
-        return command_error(ErrorCode::kIoError,
-                             "failed to write command input file",
-                             "input_file",
-                             "Check staging directory permissions.");
+        return command_error(ErrorCode::kIoError, "failed to write command input file",
+                             "input_file", "Check staging directory permissions.");
     }
     return Status::Ok();
 }
 
-[[nodiscard]] std::string replace_all(std::string value,
-                                      std::string_view token,
+[[nodiscard]] std::string replace_all(std::string value, std::string_view token,
                                       const std::string& replacement) {
     std::size_t pos = 0;
     while ((pos = value.find(token.data(), pos, token.size())) != std::string::npos) {
@@ -331,11 +282,10 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 }
 
 [[nodiscard]] Result<std::vector<std::string>> expand_arguments(
-    const std::vector<std::string>& arguments,
-    const StagingArea& area,
+    const std::vector<std::string>& arguments, const StagingArea& area,
     const DataPayload& payload) {
-    const auto payload_json = nlohmann::json::parse(
-        std::string(payload.begin(), payload.end()), nullptr, false);
+    const auto payload_json =
+        nlohmann::json::parse(std::string(payload.begin(), payload.end()), nullptr, false);
     std::vector<std::string> expanded;
     expanded.reserve(arguments.size());
     for (auto arg : arguments) {
@@ -347,17 +297,20 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
             const auto end = arg.find('}', token);
             if (end == std::string::npos) {
                 return Result<std::vector<std::string>>::Error(command_error(
-                    ErrorCode::kInvalidArgument, "unterminated payload argument token",
-                    "arguments", "Use {payload.field.path} tokens."));
+                    ErrorCode::kInvalidArgument, "unterminated payload argument token", "arguments",
+                    "Use {payload.field.path} tokens."));
             }
             const auto path = arg.substr(token + 9U, end - token - 9U);
             const nlohmann::json* value = &payload_json;
             std::size_t begin = 0;
             while (value != nullptr && begin <= path.size()) {
                 const auto dot = path.find('.', begin);
-                const auto part = path.substr(begin, dot == std::string::npos ? path.size() - begin : dot - begin);
-                if (part.empty() || !value->is_object() || !value->contains(part)) value = nullptr;
-                else value = &value->at(part);
+                const auto part = path.substr(
+                    begin, dot == std::string::npos ? path.size() - begin : dot - begin);
+                if (part.empty() || !value->is_object() || !value->contains(part))
+                    value = nullptr;
+                else
+                    value = &value->at(part);
                 if (dot == std::string::npos) break;
                 begin = dot + 1U;
             }
@@ -365,8 +318,8 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
                                       value->is_boolean() || value->is_null())) {
                 return Result<std::vector<std::string>>::Error(command_error(
                     ErrorCode::kInvalidArgument,
-                    "payload argument token must reference a scalar field",
-                    "arguments", "Map arrays and objects through stdin or staged files."));
+                    "payload argument token must reference a scalar field", "arguments",
+                    "Map arrays and objects through stdin or staged files."));
             }
             const auto replacement = value->is_string() ? value->get<std::string>() : value->dump();
             arg.replace(token, end - token + 1U, replacement);
@@ -379,18 +332,24 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 
 [[nodiscard]] std::string status_code_for_command_status(const Status& status) {
     switch (status.code()) {
-    case ErrorCode::kTimeout: return "OO-COMMAND-TIMEOUT-001";
-    case ErrorCode::kPluginError: return "OO-COMMAND-EXIT-001";
-    case ErrorCode::kFileNotFound: return "OO-COMMAND-OUTPUT-001";
-    case ErrorCode::kJsonSyntax: return "OO-COMMAND-OUTPUT-002";
-    case ErrorCode::kInvalidArgument: return "OO-COMMAND-SPEC-001";
-    case ErrorCode::kResourceExhausted: return "OO-COMMAND-RESOURCE-001";
-    default: return "OO-COMMAND-RUNTIME-001";
+        case ErrorCode::kTimeout:
+            return "OO-COMMAND-TIMEOUT-001";
+        case ErrorCode::kPluginError:
+            return "OO-COMMAND-EXIT-001";
+        case ErrorCode::kFileNotFound:
+            return "OO-COMMAND-OUTPUT-001";
+        case ErrorCode::kJsonSyntax:
+            return "OO-COMMAND-OUTPUT-002";
+        case ErrorCode::kInvalidArgument:
+            return "OO-COMMAND-SPEC-001";
+        case ErrorCode::kResourceExhausted:
+            return "OO-COMMAND-RESOURCE-001";
+        default:
+            return "OO-COMMAND-RUNTIME-001";
     }
 }
 
-void emit_command_diagnostic(runtime::RunContext& context,
-                             const compiler::PlanNode& node,
+void emit_command_diagnostic(runtime::RunContext& context, const compiler::PlanNode& node,
                              const Status& status) {
     diagnostics::Diagnostic diagnostic;
     diagnostic.severity = diagnostics::Severity::kError;
@@ -404,11 +363,9 @@ void emit_command_diagnostic(runtime::RunContext& context,
 }
 
 [[nodiscard]] const compiler::PlanPinContract* find_output_pin(
-    const compiler::PlanNode& node,
-    std::string_view output_pin_id) noexcept {
-    const auto it = std::find_if(node.outputs.begin(), node.outputs.end(), [&](const auto& pin) {
-        return pin.pin_id == output_pin_id;
-    });
+    const compiler::PlanNode& node, std::string_view output_pin_id) noexcept {
+    const auto it = std::find_if(node.outputs.begin(), node.outputs.end(),
+                                 [&](const auto& pin) { return pin.pin_id == output_pin_id; });
     return it == node.outputs.end() ? nullptr : &(*it);
 }
 
@@ -417,13 +374,9 @@ void emit_command_diagnostic(runtime::RunContext& context,
 }
 
 [[nodiscard]] Result<artifact::ArtifactDescriptor> command_artifact_descriptor_for_result(
-    const CommandSpec& spec,
-    const compiler::PlanNode& node,
-    const compiler::PlanPinContract& output,
-    const CommandResult& result) {
-    auto size = checked_regular_file_size(result.output_path,
-                                          spec.max_output_bytes,
-                                          "output_file");
+    const CommandSpec& spec, const compiler::PlanNode& node,
+    const compiler::PlanPinContract& output, const CommandResult& result) {
+    auto size = checked_regular_file_size(result.output_path, spec.max_output_bytes, "output_file");
     if (size.is_error()) return Result<artifact::ArtifactDescriptor>::Error(size.status());
 
     auto digest = file_digest(result.output_path, "output_file");
@@ -434,8 +387,7 @@ void emit_command_diagnostic(runtime::RunContext& context,
     descriptor.artifact.schema_id = output.schema_id;
     descriptor.artifact.schema_version = std::to_string(output.contract_version);
     descriptor.artifact.media_type = spec.output_artifact_media_type;
-    descriptor.artifact.artifact_uri =
-        "artifact://command/" + node.node_id + "/" + output.pin_id;
+    descriptor.artifact.artifact_uri = "artifact://command/" + node.node_id + "/" + output.pin_id;
     descriptor.artifact.digest = std::move(digest).value();
     descriptor.artifact.size_bytes = size.value();
     descriptor.artifact.producer_node_id = node.node_id;
@@ -463,22 +415,20 @@ void emit_command_diagnostic(runtime::RunContext& context,
     return Result<artifact::ArtifactDescriptor>::Ok(std::move(descriptor));
 }
 
-[[nodiscard]] Result<DataPayload> command_input_for_node(
-    const CommandRuntimeOptions& options,
-    const compiler::PlanNode& node,
-    runtime::RunContext& context) {
+[[nodiscard]] Result<DataPayload> command_input_for_node(const CommandRuntimeOptions& options,
+                                                         const compiler::PlanNode& node,
+                                                         runtime::RunContext& context) {
     const auto default_it = options.default_inputs_by_node_id.find(node.node_id);
     const auto default_payload = default_it == options.default_inputs_by_node_id.end()
-        ? options.default_input_payload
-        : default_it->second;
+                                     ? options.default_input_payload
+                                     : default_it->second;
     const compiler::PlanPinContract* input = nullptr;
     for (const auto& candidate : node.inputs) {
         if (candidate.kind != blueprint::PinKind::kData) continue;
         if (input != nullptr) {
             return Result<DataPayload>::Error(command_error(
                 ErrorCode::kInvalidArgument,
-                "command node supports exactly one data input pin in this slice",
-                "inputs",
+                "command node supports exactly one data input pin in this slice", "inputs",
                 "Use one payload input; exec pins stay on the Framework control plane."));
         }
         input = &candidate;
@@ -487,47 +437,37 @@ void emit_command_diagnostic(runtime::RunContext& context,
         return Result<DataPayload>::Ok(default_payload);
     }
     const auto bindings = context.data_input_bindings(node.node_id);
-    const auto binding_it = std::find_if(bindings.begin(), bindings.end(), [&](const auto& binding) {
-        return binding.target_pin_id == input->pin_id;
-    });
+    const auto binding_it =
+        std::find_if(bindings.begin(), bindings.end(),
+                     [&](const auto& binding) { return binding.target_pin_id == input->pin_id; });
     if (binding_it == bindings.end()) {
         if (default_it != options.default_inputs_by_node_id.end()) {
             return Result<DataPayload>::Ok(default_payload);
         }
         return Result<DataPayload>::Error(command_error(
-            ErrorCode::kMissingDependency,
-            "command node input has no upstream data binding",
-            "edges",
-            "Connect the command input pin or provide a default command input."));
+            ErrorCode::kMissingDependency, "command node input has no upstream data binding",
+            "edges", "Connect the command input pin or provide a default command input."));
     }
     if (context.has_data(node.node_id, input->pin_id, input->schema_id, input->type_id)) {
-        return Result<DataPayload>::Ok(context.get_data(node.node_id,
-                                                        input->pin_id,
-                                                        input->schema_id,
-                                                        input->type_id));
+        return Result<DataPayload>::Ok(
+            context.get_data(node.node_id, input->pin_id, input->schema_id, input->type_id));
     }
-    if (!context.has_data(binding_it->source_node_id,
-                          binding_it->source_pin_id,
-                          binding_it->schema_id,
-                          binding_it->source_type_id)) {
-        return Result<DataPayload>::Error(command_error(
-            ErrorCode::kMissingDependency,
-            "command node upstream payload is missing",
-            "data",
-            "Ensure the upstream node writes the command input payload."));
+    if (!context.has_data(binding_it->source_node_id, binding_it->source_pin_id,
+                          binding_it->schema_id, binding_it->source_type_id)) {
+        return Result<DataPayload>::Error(
+            command_error(ErrorCode::kMissingDependency, "command node upstream payload is missing",
+                          "data", "Ensure the upstream node writes the command input payload."));
     }
-    return Result<DataPayload>::Ok(context.get_data(binding_it->source_node_id,
-                                                    binding_it->source_pin_id,
-                                                    binding_it->schema_id,
-                                                    binding_it->source_type_id));
+    return Result<DataPayload>::Ok(
+        context.get_data(binding_it->source_node_id, binding_it->source_pin_id,
+                         binding_it->schema_id, binding_it->source_type_id));
 }
 
 [[nodiscard]] std::optional<CommandSpec> spec_for_node(const CommandRuntimeOptions& options,
                                                        const compiler::PlanNode& node) {
     const auto by_node = options.specs_by_node_id.find(node.node_id);
     if (by_node != options.specs_by_node_id.end()) return by_node->second;
-    const auto by_executor = options.specs_by_executor_key.find(
-        runtime::node_executor_key(node));
+    const auto by_executor = options.specs_by_executor_key.find(runtime::node_executor_key(node));
     if (by_executor != options.specs_by_executor_key.end()) {
         return by_executor->second;
     }
@@ -538,8 +478,7 @@ void emit_command_diagnostic(runtime::RunContext& context,
 
 [[nodiscard]] std::vector<std::string> command_manifest_ids(const CommandRuntimeOptions& options) {
     std::vector<std::string> ids;
-    if (options.specs_by_executor_key.empty() &&
-        options.specs_by_manifest_node_id.empty()) {
+    if (options.specs_by_executor_key.empty() && options.specs_by_manifest_node_id.empty()) {
         ids.push_back(options.default_manifest_node_id);
     }
     for (const auto& [executor_key, _] : options.specs_by_executor_key) {
@@ -609,9 +548,7 @@ std::vector<schema::Schema> command_schemas() {
     json_payload.description =
         "Generic JSON payload exchanged between Blueprint nodes and external commands.";
     json_payload.fields = {
-        command_field("payload",
-                      schema::FieldType::kObject,
-                      false,
+        command_field("payload", schema::FieldType::kObject, false,
                       "Optional envelope for arbitrary command input or output JSON."),
     };
 
@@ -621,46 +558,58 @@ std::vector<schema::Schema> command_schemas() {
     artifact_payload.description =
         "Framework artifact descriptor payload produced by external commands.";
     artifact_payload.fields = {
-        command_field("kind",
-                      schema::FieldType::kString,
-                      true,
+        command_field("kind", schema::FieldType::kString, true,
                       "Must be openocean.artifact_descriptor."),
-        command_field("artifact",
-                      schema::FieldType::kObject,
-                      true,
+        command_field("artifact", schema::FieldType::kObject, true,
                       "ArtifactRef facts used by cache and provenance."),
-        command_field("transport",
-                      schema::FieldType::kObject,
-                      true,
+        command_field("transport", schema::FieldType::kObject, true,
                       "File, memory-map, or external URI transport facts."),
     };
 
     schema::Schema spec;
     spec.name = owned(kCommandSpecSchemaId);
     spec.version = 1;
-    spec.description =
-        "External command launch, staging, timeout, output, and cache contract.";
+    spec.description = "External command launch, staging, timeout, output, and cache contract.";
     spec.fields = {
         command_field("executable", schema::FieldType::kString, true, "Trusted executable path."),
-        command_field("arguments", schema::FieldType::kArray, false, "Process arguments with staging tokens."),
-        command_field("staging_root", schema::FieldType::kString, false, "Writable staging root directory."),
-        command_field("input_file", schema::FieldType::kString, false, "Relative staged input file name."),
-        command_field("output_file", schema::FieldType::kString, false, "Relative staged output file name."),
-        command_field("output_pin_id", schema::FieldType::kString, false, "Plan output pin that receives JSON."),
-        command_field("cache_identity", schema::FieldType::kString, true, "Stable command contract identity."),
-        command_field("timeout_millis", schema::FieldType::kInt64, false, "Process timeout in milliseconds."),
-        command_field("expected_exit_code", schema::FieldType::kInt64, false, "Expected process exit code."),
-        command_field("max_stdout_bytes", schema::FieldType::kInt64, false, "Maximum captured stdout bytes."),
-        command_field("max_stderr_bytes", schema::FieldType::kInt64, false, "Maximum captured stderr bytes."),
-        command_field("max_output_bytes", schema::FieldType::kInt64, false, "Maximum output payload bytes."),
-        command_field("require_json_input", schema::FieldType::kBool, false, "Require staged input to be JSON."),
-        command_field("require_json_output", schema::FieldType::kBool, false, "Require staged output to be JSON."),
-        command_field("output_as_artifact", schema::FieldType::kBool, false, "Treat output_file as an artifact file and publish an artifact descriptor."),
-        command_field("output_artifact_media_type", schema::FieldType::kString, false, "Media type for artifact output descriptors."),
-        command_field("output_artifact_content_encoding", schema::FieldType::kString, false, "Transport content encoding for artifact output descriptors."),
-        command_field("keep_staging_on_failure", schema::FieldType::kBool, false, "Retain staging after failure."),
-        command_field("keep_staging_on_success", schema::FieldType::kBool, false, "Retain staging after success."),
-        command_field("allow_path_traversal", schema::FieldType::kBool, false, "Allow trusted tests to escape staging."),
+        command_field("arguments", schema::FieldType::kArray, false,
+                      "Process arguments with staging tokens."),
+        command_field("staging_root", schema::FieldType::kString, false,
+                      "Writable staging root directory."),
+        command_field("input_file", schema::FieldType::kString, false,
+                      "Relative staged input file name."),
+        command_field("output_file", schema::FieldType::kString, false,
+                      "Relative staged output file name."),
+        command_field("output_pin_id", schema::FieldType::kString, false,
+                      "Plan output pin that receives JSON."),
+        command_field("cache_identity", schema::FieldType::kString, true,
+                      "Stable command contract identity."),
+        command_field("timeout_millis", schema::FieldType::kInt64, false,
+                      "Process timeout in milliseconds."),
+        command_field("expected_exit_code", schema::FieldType::kInt64, false,
+                      "Expected process exit code."),
+        command_field("max_stdout_bytes", schema::FieldType::kInt64, false,
+                      "Maximum captured stdout bytes."),
+        command_field("max_stderr_bytes", schema::FieldType::kInt64, false,
+                      "Maximum captured stderr bytes."),
+        command_field("max_output_bytes", schema::FieldType::kInt64, false,
+                      "Maximum output payload bytes."),
+        command_field("require_json_input", schema::FieldType::kBool, false,
+                      "Require staged input to be JSON."),
+        command_field("require_json_output", schema::FieldType::kBool, false,
+                      "Require staged output to be JSON."),
+        command_field("output_as_artifact", schema::FieldType::kBool, false,
+                      "Treat output_file as an artifact file and publish an artifact descriptor."),
+        command_field("output_artifact_media_type", schema::FieldType::kString, false,
+                      "Media type for artifact output descriptors."),
+        command_field("output_artifact_content_encoding", schema::FieldType::kString, false,
+                      "Transport content encoding for artifact output descriptors."),
+        command_field("keep_staging_on_failure", schema::FieldType::kBool, false,
+                      "Retain staging after failure."),
+        command_field("keep_staging_on_success", schema::FieldType::kBool, false,
+                      "Retain staging after success."),
+        command_field("allow_path_traversal", schema::FieldType::kBool, false,
+                      "Allow trusted tests to escape staging."),
     };
 
     return {json_payload, artifact_payload, spec};
@@ -681,68 +630,53 @@ types::TypeRegistry command_type_registry() {
 
 Status validate_command_spec(const CommandSpec& spec) {
     if (spec.executable.empty()) {
-        return command_error(ErrorCode::kInvalidArgument,
-                             "command executable is empty",
-                             "executable",
-                             "Provide an absolute path to a trusted executable.");
+        return command_error(ErrorCode::kInvalidArgument, "command executable is empty",
+                             "executable", "Provide an absolute path to a trusted executable.");
     }
     if (contains_nul(spec.executable.string())) {
-        return command_error(ErrorCode::kInvalidArgument,
-                             "command executable contains a NUL byte",
-                             "executable",
-                             "Remove embedded NUL bytes from the executable path.");
+        return command_error(ErrorCode::kInvalidArgument, "command executable contains a NUL byte",
+                             "executable", "Remove embedded NUL bytes from the executable path.");
     }
     std::error_code ec;
     if (!std::filesystem::exists(spec.executable, ec) ||
         !std::filesystem::is_regular_file(spec.executable, ec)) {
-        return command_error(ErrorCode::kFileNotFound,
-                             "command executable does not exist",
-                             "executable",
-                             "Provide an existing executable file path.");
+        return command_error(ErrorCode::kFileNotFound, "command executable does not exist",
+                             "executable", "Provide an existing executable file path.");
     }
     if (spec.output_pin_id.empty()) {
-        return command_error(ErrorCode::kInvalidArgument,
-                             "command output_pin_id is empty",
+        return command_error(ErrorCode::kInvalidArgument, "command output_pin_id is empty",
                              "output_pin_id",
                              "Bind command output to a declared ExecutionPlan output pin.");
     }
     if (contains_nul(spec.cache_identity)) {
         return command_error(ErrorCode::kInvalidArgument,
-                             "command cache_identity contains a NUL byte",
-                             "cache_identity",
+                             "command cache_identity contains a NUL byte", "cache_identity",
                              "Remove embedded NUL bytes from command cache identity.");
     }
     if (spec.timeout <= std::chrono::milliseconds::zero() || spec.timeout > kMaxTimeout) {
         return command_error(ErrorCode::kInvalidArgument,
-                             "command timeout is outside allowed bounds",
-                             "timeout",
+                             "command timeout is outside allowed bounds", "timeout",
                              "Use a positive timeout no larger than 24 hours.");
     }
     if (spec.max_stdout_bytes == 0U || spec.max_stderr_bytes == 0U || spec.max_output_bytes == 0U) {
-        return command_error(ErrorCode::kInvalidArgument,
-                             "command byte limits must be positive",
-                             "max_bytes",
-                             "Set positive stdout, stderr, and output byte limits.");
+        return command_error(ErrorCode::kInvalidArgument, "command byte limits must be positive",
+                             "max_bytes", "Set positive stdout, stderr, and output byte limits.");
     }
     if (contains_nul(spec.input_file) || contains_nul(spec.output_file)) {
-        return command_error(ErrorCode::kInvalidArgument,
-                             "command file name contains a NUL byte",
-                             "input_file",
-                             "Remove embedded NUL bytes from command file names.");
+        return command_error(ErrorCode::kInvalidArgument, "command file name contains a NUL byte",
+                             "input_file", "Remove embedded NUL bytes from command file names.");
     }
     if (contains_nul(spec.output_artifact_media_type) ||
         contains_nul(spec.output_artifact_content_encoding)) {
         return command_error(ErrorCode::kInvalidArgument,
-                             "command artifact metadata contains a NUL byte",
-                             "output_artifact",
+                             "command artifact metadata contains a NUL byte", "output_artifact",
                              "Remove embedded NUL bytes from artifact metadata.");
     }
     if (spec.output_as_artifact) {
         if (spec.output_artifact_media_type.empty()) {
-            return command_error(ErrorCode::kInvalidArgument,
-                                 "command artifact media type is empty",
-                                 "output_artifact_media_type",
-                                 "Declare the media type of the artifact output.");
+            return command_error(
+                ErrorCode::kInvalidArgument, "command artifact media type is empty",
+                "output_artifact_media_type", "Declare the media type of the artifact output.");
         }
         if (spec.output_artifact_content_encoding.empty()) {
             return command_error(ErrorCode::kInvalidArgument,
@@ -762,15 +696,13 @@ Status validate_command_spec(const CommandSpec& spec) {
         if (std::filesystem::path(spec.input_file).is_absolute() ||
             path_has_parent_ref(std::filesystem::path(spec.input_file))) {
             return command_error(ErrorCode::kInvalidArgument,
-                                 "command input_file escapes the staging directory",
-                                 "input_file",
+                                 "command input_file escapes the staging directory", "input_file",
                                  "Use a relative file name inside staging.");
         }
         if (std::filesystem::path(spec.output_file).is_absolute() ||
             path_has_parent_ref(std::filesystem::path(spec.output_file))) {
             return command_error(ErrorCode::kInvalidArgument,
-                                 "command output_file escapes the staging directory",
-                                 "output_file",
+                                 "command output_file escapes the staging directory", "output_file",
                                  "Use a relative file name inside staging.");
         }
     }
@@ -832,8 +764,7 @@ void from_json(const nlohmann::json& j, CommandSpec& spec) {
     spec.output_as_artifact = j.value("output_as_artifact", false);
     spec.output_artifact_media_type =
         j.value("output_artifact_media_type", "application/octet-stream");
-    spec.output_artifact_content_encoding =
-        j.value("output_artifact_content_encoding", "binary");
+    spec.output_artifact_content_encoding = j.value("output_artifact_content_encoding", "binary");
     spec.keep_staging_on_failure = j.value("keep_staging_on_failure", false);
     spec.keep_staging_on_success = j.value("keep_staging_on_success", false);
     spec.allow_path_traversal = j.value("allow_path_traversal", false);
@@ -847,11 +778,9 @@ std::string command_spec_to_json(const CommandSpec& spec) {
 Result<CommandSpec> command_spec_from_json(std::string_view json_text) {
     const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (parsed.is_discarded()) {
-        return Result<CommandSpec>::Error(command_error(
-            ErrorCode::kJsonSyntax,
-            "CommandSpec JSON is malformed",
-            "command_spec",
-            "Provide a valid JSON object for CommandSpec."));
+        return Result<CommandSpec>::Error(
+            command_error(ErrorCode::kJsonSyntax, "CommandSpec JSON is malformed", "command_spec",
+                          "Provide a valid JSON object for CommandSpec."));
     }
     try {
         auto spec = parsed.get<CommandSpec>();
@@ -860,10 +789,8 @@ Result<CommandSpec> command_spec_from_json(std::string_view json_text) {
         return Result<CommandSpec>::Ok(std::move(spec));
     } catch (const std::exception& e) {
         return Result<CommandSpec>::Error(command_error(
-            ErrorCode::kParseError,
-            std::string("CommandSpec JSON cannot be decoded: ") + e.what(),
-            "command_spec",
-            "Check CommandSpec field types."));
+            ErrorCode::kParseError, std::string("CommandSpec JSON cannot be decoded: ") + e.what(),
+            "command_spec", "Check CommandSpec field types."));
     }
 }
 
@@ -872,22 +799,18 @@ Result<StagingArea> FileStaging::prepare(const CommandSpec& spec,
     auto status = validate_command_spec(spec);
     if (!status.ok()) return Result<StagingArea>::Error(std::move(status));
     if (spec.require_json_input && !parse_json_payload(input_payload)) {
-        return Result<StagingArea>::Error(command_error(
-            ErrorCode::kJsonSyntax,
-            "command input payload is not valid JSON",
-            "input",
-            "Write a UTF-8 JSON object payload for command input."));
+        return Result<StagingArea>::Error(
+            command_error(ErrorCode::kJsonSyntax, "command input payload is not valid JSON",
+                          "input", "Write a UTF-8 JSON object payload for command input."));
     }
 
-    auto root = spec.staging_root.empty() ? std::filesystem::temp_directory_path()
-                                          : spec.staging_root;
+    auto root =
+        spec.staging_root.empty() ? std::filesystem::temp_directory_path() : spec.staging_root;
     std::error_code ec;
     std::filesystem::create_directories(root, ec);
     if (ec || !std::filesystem::is_directory(root, ec)) {
         return Result<StagingArea>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to create command staging root",
-            "staging_root",
+            ErrorCode::kIoError, "failed to create command staging root", "staging_root",
             "Check staging_root permissions or choose another directory."));
     }
 
@@ -896,24 +819,18 @@ Result<StagingArea> FileStaging::prepare(const CommandSpec& spec,
     std::filesystem::create_directory(area.directory, ec);
     if (ec) {
         return Result<StagingArea>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to create command staging directory",
-            "staging_root",
+            ErrorCode::kIoError, "failed to create command staging directory", "staging_root",
             "Check staging_root permissions or choose another directory."));
     }
 
-    auto input_path = checked_child_path(area.directory,
-                                        spec.input_file,
-                                        spec.allow_path_traversal,
-                                        "input_file");
+    auto input_path = checked_child_path(area.directory, spec.input_file, spec.allow_path_traversal,
+                                         "input_file");
     if (input_path.is_error()) {
         (void)cleanup(area);
         return Result<StagingArea>::Error(input_path.status());
     }
-    auto output_path = checked_child_path(area.directory,
-                                         spec.output_file,
-                                         spec.allow_path_traversal,
-                                         "output_file");
+    auto output_path = checked_child_path(area.directory, spec.output_file,
+                                          spec.allow_path_traversal, "output_file");
     if (output_path.is_error()) {
         (void)cleanup(area);
         return Result<StagingArea>::Error(output_path.status());
@@ -924,11 +841,9 @@ Result<StagingArea> FileStaging::prepare(const CommandSpec& spec,
     std::filesystem::create_directories(area.input_path.parent_path(), ec);
     if (ec) {
         (void)cleanup(area);
-        return Result<StagingArea>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to create command input parent directory",
-            "input_file",
-            "Keep input_file inside a writable staging directory."));
+        return Result<StagingArea>::Error(
+            command_error(ErrorCode::kIoError, "failed to create command input parent directory",
+                          "input_file", "Keep input_file inside a writable staging directory."));
     }
     status = write_binary_file(area.input_path, input_payload);
     if (!status.ok()) {
@@ -938,21 +853,18 @@ Result<StagingArea> FileStaging::prepare(const CommandSpec& spec,
     std::filesystem::create_directories(area.output_path.parent_path(), ec);
     if (ec) {
         (void)cleanup(area);
-        return Result<StagingArea>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to create command output parent directory",
-            "output_file",
-            "Keep output_file inside a writable staging directory."));
+        return Result<StagingArea>::Error(
+            command_error(ErrorCode::kIoError, "failed to create command output parent directory",
+                          "output_file", "Keep output_file inside a writable staging directory."));
     }
     return Result<StagingArea>::Ok(std::move(area));
 }
 
 Result<DataPayload> FileStaging::read_output(const CommandSpec& spec,
-                                              const StagingArea& area) const {
+                                             const StagingArea& area) const {
     if (spec.output_as_artifact) {
-        auto size = checked_regular_file_size(area.output_path,
-                                              spec.max_output_bytes,
-                                              "output_file");
+        auto size =
+            checked_regular_file_size(area.output_path, spec.max_output_bytes, "output_file");
         if (size.is_error()) return Result<DataPayload>::Error(size.status());
         return Result<DataPayload>::Ok({});
     }
@@ -960,9 +872,7 @@ Result<DataPayload> FileStaging::read_output(const CommandSpec& spec,
     if (payload.is_error()) return payload;
     if (spec.require_json_output && !parse_json_payload(payload.value())) {
         return Result<DataPayload>::Error(command_error(
-            ErrorCode::kJsonSyntax,
-            "command output payload is not valid JSON",
-            "output_file",
+            ErrorCode::kJsonSyntax, "command output payload is not valid JSON", "output_file",
             "Write a UTF-8 JSON object payload to the declared command output file."));
     }
     return payload;
@@ -973,8 +883,7 @@ Status FileStaging::cleanup(const StagingArea& area) const {
     std::error_code ec;
     std::filesystem::remove_all(area.directory, ec);
     if (ec) {
-        return command_error(ErrorCode::kIoError,
-                             "failed to cleanup command staging directory",
+        return command_error(ErrorCode::kIoError, "failed to cleanup command staging directory",
                              "staging",
                              "Inspect permissions and remove the staging directory manually.");
     }
@@ -982,30 +891,25 @@ Status FileStaging::cleanup(const StagingArea& area) const {
 }
 
 Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const {
-    if (request.cancellation.is_cancelled()) return Result<ProcessResult>::Error(command_error(
-        ErrorCode::kCancelled, "command cancelled before launch", "cancellation",
-        "Start a new run to execute this command."));
+    if (request.cancellation.is_cancelled())
+        return Result<ProcessResult>::Error(
+            command_error(ErrorCode::kCancelled, "command cancelled before launch", "cancellation",
+                          "Start a new run to execute this command."));
     if (request.executable.empty()) {
-        return Result<ProcessResult>::Error(command_error(
-            ErrorCode::kInvalidArgument,
-            "process executable is empty",
-            "executable",
-            "Provide an executable path."));
+        return Result<ProcessResult>::Error(
+            command_error(ErrorCode::kInvalidArgument, "process executable is empty", "executable",
+                          "Provide an executable path."));
     }
     if (request.timeout <= std::chrono::milliseconds::zero() || request.timeout > kMaxTimeout) {
-        return Result<ProcessResult>::Error(command_error(
-            ErrorCode::kInvalidArgument,
-            "process timeout is outside allowed bounds",
-            "timeout",
-            "Use a positive timeout no larger than 24 hours."));
+        return Result<ProcessResult>::Error(
+            command_error(ErrorCode::kInvalidArgument, "process timeout is outside allowed bounds",
+                          "timeout", "Use a positive timeout no larger than 24 hours."));
     }
     std::error_code ec;
     if (!std::filesystem::is_directory(request.working_directory, ec)) {
         return Result<ProcessResult>::Error(command_error(
-            ErrorCode::kInvalidArgument,
-            "process working directory does not exist",
-            "working_directory",
-            "Create the working directory before launching the command."));
+            ErrorCode::kInvalidArgument, "process working directory does not exist",
+            "working_directory", "Create the working directory before launching the command."));
     }
 
     const auto execution_deadline = std::chrono::steady_clock::now() + request.timeout;
@@ -1025,39 +929,25 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     security_attributes.lpSecurityDescriptor = nullptr;
     security_attributes.bInheritHandle = TRUE;
 
-    HANDLE stdout_handle = CreateFileA(stdout_path.string().c_str(),
-                                       GENERIC_WRITE,
-                                       FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                       &security_attributes,
-                                       CREATE_ALWAYS,
-                                       FILE_ATTRIBUTE_NORMAL,
-                                       nullptr);
-    HANDLE stderr_handle = CreateFileA(stderr_path.string().c_str(),
-                                       GENERIC_WRITE,
-                                       FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                       &security_attributes,
-                                       CREATE_ALWAYS,
-                                       FILE_ATTRIBUTE_NORMAL,
-                                       nullptr);
-    const auto stdin_source = request.stdin_path.empty()
-        ? std::string{"NUL"} : request.stdin_path.string();
-    HANDLE stdin_handle = CreateFileA(stdin_source.c_str(),
-                                      GENERIC_READ,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                      &security_attributes,
-                                      OPEN_EXISTING,
-                                      FILE_ATTRIBUTE_NORMAL,
-                                      nullptr);
+    HANDLE stdout_handle =
+        CreateFileA(stdout_path.string().c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    &security_attributes, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE stderr_handle =
+        CreateFileA(stderr_path.string().c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    &security_attributes, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const auto stdin_source =
+        request.stdin_path.empty() ? std::string{"NUL"} : request.stdin_path.string();
+    HANDLE stdin_handle =
+        CreateFileA(stdin_source.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    &security_attributes, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (stdout_handle == INVALID_HANDLE_VALUE || stderr_handle == INVALID_HANDLE_VALUE ||
         stdin_handle == INVALID_HANDLE_VALUE) {
         if (stdout_handle != INVALID_HANDLE_VALUE) CloseHandle(stdout_handle);
         if (stderr_handle != INVALID_HANDLE_VALUE) CloseHandle(stderr_handle);
         if (stdin_handle != INVALID_HANDLE_VALUE) CloseHandle(stdin_handle);
-        return Result<ProcessResult>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to open command stdio capture files",
-            "stdio",
-            "Check staging directory permissions."));
+        return Result<ProcessResult>::Error(
+            command_error(ErrorCode::kIoError, "failed to open command stdio capture files",
+                          "stdio", "Check staging directory permissions."));
     }
 
     STARTUPINFOEXA startup_info{};
@@ -1069,9 +959,11 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
 
     process::detail::InheritedHandles inherited({stdin_handle, stdout_handle, stderr_handle});
     if (!inherited.valid()) {
-        CloseHandle(stdin_handle); CloseHandle(stdout_handle); CloseHandle(stderr_handle);
-        return Result<ProcessResult>::Error(command_error(ErrorCode::kIoError,
-            "failed to restrict command handle inheritance", "stdio",
+        CloseHandle(stdin_handle);
+        CloseHandle(stdout_handle);
+        CloseHandle(stderr_handle);
+        return Result<ProcessResult>::Error(command_error(
+            ErrorCode::kIoError, "failed to restrict command handle inheritance", "stdio",
             "Check Windows process attribute support and handle permissions."));
     }
     startup_info.lpAttributeList = inherited.get();
@@ -1082,25 +974,17 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     std::string executable = request.executable.string();
     std::string working_directory = request.working_directory.string();
 
-    const BOOL created = CreateProcessA(executable.c_str(),
-                                        command_buffer.data(),
-                                        nullptr,
-                                        nullptr,
-                                        TRUE,
-                                        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
-                                        nullptr,
-                                        working_directory.c_str(),
-                                        &startup_info.StartupInfo,
-                                        &process_info);
+    const BOOL created =
+        CreateProcessA(executable.c_str(), command_buffer.data(), nullptr, nullptr, TRUE,
+                       CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                       working_directory.c_str(), &startup_info.StartupInfo, &process_info);
     CloseHandle(stdout_handle);
     CloseHandle(stderr_handle);
     CloseHandle(stdin_handle);
     if (!created) {
-        return Result<ProcessResult>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to launch command process",
-            "executable",
-            "Check executable path and permissions."));
+        return Result<ProcessResult>::Error(
+            command_error(ErrorCode::kIoError, "failed to launch command process", "executable",
+                          "Check executable path and permissions."));
     }
 
     process::detail::ProcessJob process_job;
@@ -1108,8 +992,8 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
         CloseHandle(process_info.hThread);
         CloseHandle(process_info.hProcess);
         return Result<ProcessResult>::Error(command_error(
-            ErrorCode::kIoError, "failed to isolate command process tree",
-            "process_tree", "Check Job Object permissions and nesting restrictions."));
+            ErrorCode::kIoError, "failed to isolate command process tree", "process_tree",
+            "Check Job Object permissions and nesting restrictions."));
     }
     ProcessResult result;
     const auto deadline = execution_deadline;
@@ -1126,9 +1010,7 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
         CloseHandle(process_info.hThread);
         CloseHandle(process_info.hProcess);
         return Result<ProcessResult>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed while waiting for command process",
-            "process",
+            ErrorCode::kIoError, "failed while waiting for command process", "process",
             "Retry the command or inspect the operating system process state."));
     }
 
@@ -1140,23 +1022,22 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     CloseHandle(process_info.hThread);
     CloseHandle(process_info.hProcess);
     if (!cleaned) worker_permit.mark_cleanup_failed();
-    if (!cleaned) return Result<ProcessResult>::Error(command_error(
-        ErrorCode::kIoError, "command process tree cleanup failed", "process_tree",
-        "Inspect owned process tree and operating system diagnostics."));
+    if (!cleaned)
+        return Result<ProcessResult>::Error(command_error(
+            ErrorCode::kIoError, "command process tree cleanup failed", "process_tree",
+            "Inspect owned process tree and operating system diagnostics."));
 #else
     const int stdout_fd = ::open(stdout_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
     const int stderr_fd = ::open(stderr_path.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0600);
-    const int stdin_fd = ::open(request.stdin_path.empty()
-                                    ? "/dev/null" : request.stdin_path.c_str(), O_RDONLY);
+    const int stdin_fd =
+        ::open(request.stdin_path.empty() ? "/dev/null" : request.stdin_path.c_str(), O_RDONLY);
     if (stdout_fd < 0 || stderr_fd < 0 || stdin_fd < 0) {
         if (stdout_fd >= 0) ::close(stdout_fd);
         if (stderr_fd >= 0) ::close(stderr_fd);
         if (stdin_fd >= 0) ::close(stdin_fd);
-        return Result<ProcessResult>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to open command stdio capture files",
-            "stdio",
-            "Check staging directory permissions."));
+        return Result<ProcessResult>::Error(
+            command_error(ErrorCode::kIoError, "failed to open command stdio capture files",
+                          "stdio", "Check staging directory permissions."));
     }
 
     const pid_t pid = ::fork();
@@ -1164,17 +1045,15 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
         ::close(stdout_fd);
         ::close(stderr_fd);
         ::close(stdin_fd);
-        return Result<ProcessResult>::Error(command_error(
-            ErrorCode::kIoError,
-            "failed to launch command process",
-            "executable",
-            "Check executable path and permissions."));
+        return Result<ProcessResult>::Error(
+            command_error(ErrorCode::kIoError, "failed to launch command process", "executable",
+                          "Check executable path and permissions."));
     }
     if (pid == 0) {
         if (!process::detail::isolate_child()) _exit(126);
-        if (::dup2(stdin_fd, STDIN_FILENO) < 0 ||
-            ::dup2(stdout_fd, STDOUT_FILENO) < 0 ||
-            ::dup2(stderr_fd, STDERR_FILENO) < 0) _exit(126);
+        if (::dup2(stdin_fd, STDIN_FILENO) < 0 || ::dup2(stdout_fd, STDOUT_FILENO) < 0 ||
+            ::dup2(stderr_fd, STDERR_FILENO) < 0)
+            _exit(126);
         ::close(stdout_fd);
         ::close(stderr_fd);
         ::close(stdin_fd);
@@ -1209,9 +1088,7 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
             (void)process::detail::terminate_tree(pid);
             (void)process::detail::reap_child(pid, status);
             return Result<ProcessResult>::Error(command_error(
-                ErrorCode::kIoError,
-                "failed while waiting for command process",
-                "process",
+                ErrorCode::kIoError, "failed while waiting for command process", "process",
                 "Retry the command or inspect the operating system process state."));
         }
         if (request.cancellation.is_cancelled() || std::chrono::steady_clock::now() >= deadline) {
@@ -1219,18 +1096,20 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
             (void)process::detail::terminate_tree(pid);
             const bool reaped = process::detail::reap_child(pid, status);
             if (!reaped) worker_permit.mark_cleanup_failed();
-            if (!reaped) return Result<ProcessResult>::Error(command_error(
-                ErrorCode::kIoError, "command process cleanup timed out", "process_tree",
-                "Inspect owned process tree and operating system diagnostics."));
+            if (!reaped)
+                return Result<ProcessResult>::Error(command_error(
+                    ErrorCode::kIoError, "command process cleanup timed out", "process_tree",
+                    "Inspect owned process tree and operating system diagnostics."));
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     const bool descendants_cleaned = process::detail::terminate_tree(pid);
     if (!descendants_cleaned) worker_permit.mark_cleanup_failed();
-    if (!descendants_cleaned) return Result<ProcessResult>::Error(command_error(
-        ErrorCode::kIoError, "command descendant cleanup failed", "process_tree",
-        "Inspect owned process tree and operating system diagnostics."));
+    if (!descendants_cleaned)
+        return Result<ProcessResult>::Error(
+            command_error(ErrorCode::kIoError, "command descendant cleanup failed", "process_tree",
+                          "Inspect owned process tree and operating system diagnostics."));
     if (WIFEXITED(status)) {
         result.exit_code = WEXITSTATUS(status);
     } else if (WIFSIGNALED(status)) {
@@ -1238,14 +1117,17 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     }
 #endif
 
-    if (request.cancellation.is_cancelled()) return Result<ProcessResult>::Error(command_error(
-        ErrorCode::kCancelled, "command execution cancelled", "cancellation",
-        "The owned process tree has been stopped."));
+    if (request.cancellation.is_cancelled())
+        return Result<ProcessResult>::Error(
+            command_error(ErrorCode::kCancelled, "command execution cancelled", "cancellation",
+                          "The owned process tree has been stopped."));
     bool stdout_truncated = false;
-    auto stdout_text = read_text_file_limited(stdout_path, request.max_stdout_bytes, stdout_truncated);
+    auto stdout_text =
+        read_text_file_limited(stdout_path, request.max_stdout_bytes, stdout_truncated);
     if (stdout_text.is_error()) return Result<ProcessResult>::Error(stdout_text.status());
     bool stderr_truncated = false;
-    auto stderr_text = read_text_file_limited(stderr_path, request.max_stderr_bytes, stderr_truncated);
+    auto stderr_text =
+        read_text_file_limited(stderr_path, request.max_stderr_bytes, stderr_truncated);
     if (stderr_text.is_error()) return Result<ProcessResult>::Error(stderr_text.status());
 
     result.stdout_text = std::move(stdout_text).value();
@@ -1255,8 +1137,7 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     return Result<ProcessResult>::Ok(std::move(result));
 }
 
-CommandResult CommandRuntime::run(const CommandSpec& spec,
-                                  const DataPayload& input_payload,
+CommandResult CommandRuntime::run(const CommandSpec& spec, const DataPayload& input_payload,
                                   concurrency::CancellationToken cancellation,
                                   std::shared_ptr<process::ProcessWorkerBudget> worker_budget,
                                   const void* budget_owner) const {
@@ -1312,29 +1193,25 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
 
     if (result.timed_out) {
         result.status = command_error(
-            ErrorCode::kTimeout,
-            "command process timed out",
-            "timeout",
+            ErrorCode::kTimeout, "command process timed out", "timeout",
             "Increase timeout or make the external model observe cancellation sooner.");
     } else if (result.exit_code != spec.expected_exit_code) {
         result.status = command_error(
             ErrorCode::kPluginError,
             "command process exited with code " + std::to_string(result.exit_code) +
                 (result.stderr_text.empty() ? std::string{} : ": " + result.stderr_text),
-            "exit_code",
-            "Inspect stderr and the command plugin contract.");
+            "exit_code", "Inspect stderr and the command plugin contract.");
     } else {
         if (spec.output_from_stdout) {
             if (result.stdout_truncated) {
                 result.status = command_error(
-                    ErrorCode::kResourceExhausted,
-                    "command stdout exceeds max_stdout_bytes",
+                    ErrorCode::kResourceExhausted, "command stdout exceeds max_stdout_bytes",
                     "max_stdout_bytes", "Reduce output or raise the declared limit.");
             } else if (spec.require_json_output &&
                        nlohmann::json::parse(result.stdout_text, nullptr, false).is_discarded()) {
-                result.status = command_error(
-                    ErrorCode::kJsonSyntax, "command stdout is not valid JSON",
-                    "stdout", "Emit one complete JSON value to stdout.");
+                result.status =
+                    command_error(ErrorCode::kJsonSyntax, "command stdout is not valid JSON",
+                                  "stdout", "Emit one complete JSON value to stdout.");
             } else {
                 result.output_payload.assign(result.stdout_text.begin(), result.stdout_text.end());
                 result.status = Status::Ok();
@@ -1350,9 +1227,8 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
         }
     }
 
-    const bool keep = result.ok()
-        ? (spec.keep_staging_on_success || spec.output_as_artifact)
-        : spec.keep_staging_on_failure;
+    const bool keep = result.ok() ? (spec.keep_staging_on_success || spec.output_as_artifact)
+                                  : spec.keep_staging_on_failure;
     if (!keep) {
         auto cleanup_status = staging.cleanup(area);
         if (result.ok() && cleanup_status.is_error()) result.status = cleanup_status;
@@ -1364,10 +1240,9 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
 Status install_command_node_executor(runtime::NodeExecutorRegistry& registry,
                                      CommandRuntimeOptions options) {
     if (options.default_manifest_node_id.empty()) {
-        return command_error(ErrorCode::kInvalidArgument,
-                             "default command manifest node id is empty",
-                             "default_manifest_node_id",
-                             "Provide the manifest_node_id used by command nodes.");
+        return command_error(
+            ErrorCode::kInvalidArgument, "default command manifest node id is empty",
+            "default_manifest_node_id", "Provide the manifest_node_id used by command nodes.");
     }
 
     auto executor_options = std::make_shared<CommandRuntimeOptions>(std::move(options));
@@ -1375,30 +1250,30 @@ Status install_command_node_executor(runtime::NodeExecutorRegistry& registry,
                                        runtime::RunContext& context) {
         auto spec = spec_for_node(*executor_options, node);
         if (!spec.has_value()) {
-            auto status = command_error(ErrorCode::kInvalidArgument,
-                                        "no CommandSpec registered for command node",
-                                        "command_spec",
-                                        "Register a CommandSpec by node_id or manifest_node_id.");
+            auto status = command_error(
+                ErrorCode::kInvalidArgument, "no CommandSpec registered for command node",
+                "command_spec", "Register a CommandSpec by node_id or manifest_node_id.");
             emit_command_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
 
         const auto* output = find_output_pin(node, spec->output_pin_id);
         if (output == nullptr) {
-            auto status = command_error(ErrorCode::kInvalidArgument,
-                                        "command output pin is not declared by the plan node",
-                                        "output_pin_id",
-                                        "Declare the CommandSpec output_pin_id on the ExecutionPlan node.");
+            auto status = command_error(
+                ErrorCode::kInvalidArgument, "command output pin is not declared by the plan node",
+                "output_pin_id",
+                "Declare the CommandSpec output_pin_id on the ExecutionPlan node.");
             emit_command_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
 
         if (executor_options->require_cache_identity &&
             (spec->cache_identity.empty() || node.adapter_id != spec->cache_identity)) {
-            auto status = command_error(ErrorCode::kInvalidArgument,
-                                        "command cache_identity must match PlanNode adapter_id",
-                                        "adapter_id",
-                                        "Put a stable command spec digest or version in PlanNode::adapter_id so Runtime cache keys change when the external command contract changes.");
+            auto status = command_error(
+                ErrorCode::kInvalidArgument,
+                "command cache_identity must match PlanNode adapter_id", "adapter_id",
+                "Put a stable command spec digest or version in PlanNode::adapter_id so Runtime "
+                "cache keys change when the external command contract changes.");
             emit_command_diagnostic(context, node, status);
             throw std::runtime_error(status.message());
         }
@@ -1425,15 +1300,12 @@ Status install_command_node_executor(runtime::NodeExecutorRegistry& registry,
                 emit_command_diagnostic(context, node, status);
                 throw std::runtime_error(status.message());
             }
-            output_payload = string_to_payload(
-                artifact::artifact_descriptor_to_json(descriptor.value()));
+            output_payload =
+                string_to_payload(artifact::artifact_descriptor_to_json(descriptor.value()));
         } else {
             output_payload = std::move(result.output_payload);
         }
-        context.put_data(node.node_id,
-                         output->pin_id,
-                         output->schema_id,
-                         output->type_id,
+        context.put_data(node.node_id, output->pin_id, output->schema_id, output->type_id,
                          std::move(output_payload));
     };
 

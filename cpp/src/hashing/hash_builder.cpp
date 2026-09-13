@@ -7,26 +7,25 @@
 ///   - 旧的 update(uint64_t)/update(double) 已移除，避免误用本机字节序。
 
 #define XXH_INLINE_ALL
-#include "xxhash.h"
-
 #include "openocean/hashing/hash_builder.hpp"
 
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
 
-#include <cmath>
+#include "xxhash.h"
 
 namespace openocean {
 namespace hashing {
 
 namespace {
-    constexpr XXH64_hash_t kSeeds[4] = {
-        0x243F6A8885A308D3ULL,
-        0x13198A2E03707344ULL,
-        0xA4093822299F31D0ULL,
-        0x082EFA98EC4E6C89ULL,
-    };
+constexpr XXH64_hash_t kSeeds[4] = {
+    0x243F6A8885A308D3ULL,
+    0x13198A2E03707344ULL,
+    0xA4093822299F31D0ULL,
+    0x082EFA98EC4E6C89ULL,
+};
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -124,8 +123,10 @@ void HashBuilder::update_canonical_f64(double value) {
     std::uint64_t bits = 0;
     static_assert(sizeof(bits) == sizeof(value));
     if (value != 0.0) {
-        if (std::isnan(value)) bits = 0x7ff8000000000000ULL;
-        else std::memcpy(&bits, &value, sizeof(bits));
+        if (std::isnan(value))
+            bits = 0x7ff8000000000000ULL;
+        else
+            std::memcpy(&bits, &value, sizeof(bits));
     }
     update_canonical_u64(bits);
 }

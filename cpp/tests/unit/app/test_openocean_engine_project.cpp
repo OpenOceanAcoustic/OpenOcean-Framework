@@ -1,10 +1,9 @@
-#include "openocean/app/openocean_engine.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
+
+#include "openocean/app/openocean_engine.hpp"
 
 using namespace openocean;
 
@@ -13,10 +12,13 @@ namespace {
 struct TempRoot {
     TempRoot() {
         path = std::filesystem::temp_directory_path() /
-               ("openocean_engine_project_" + std::to_string(
-                    std::chrono::steady_clock::now().time_since_epoch().count()));
+               ("openocean_engine_project_" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     }
-    ~TempRoot() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    ~TempRoot() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
     std::filesystem::path path;
 };
 
@@ -62,13 +64,15 @@ TEST_CASE("OpenOceanEngine binds sessions to durable project transactions",
     command.relative_path = "Assets/Blueprints/main.oobp.json";
     command.asset = asset_fixture(asset_id);
     create.commands.push_back(std::move(command));
-    REQUIRE(engine.apply_blueprint_transaction(project_summary.value().project_id,
-                                               std::move(create)).ok());
+    REQUIRE(
+        engine.apply_blueprint_transaction(project_summary.value().project_id, std::move(create))
+            .ok());
 
     REQUIRE(engine.create_session("project.session").ok());
-    REQUIRE(engine.bind_session_to_asset("project.session",
-                                         project_summary.value().project_id,
-                                         asset_id).ok());
+    REQUIRE(
+        engine
+            .bind_session_to_asset("project.session", project_summary.value().project_id, asset_id)
+            .ok());
     app::GraphPatch patch;
     patch.expected_revision = 0;
     app::GraphPatchOperation payload;
@@ -79,23 +83,28 @@ TEST_CASE("OpenOceanEngine binds sessions to durable project transactions",
     REQUIRE(engine.apply_graph_patch("project.session", patch).ok());
 
     auto document = blueprint::BlueprintDocument::from_json(
-        engine.export_blueprint_document_json("project.session").value()).value();
+                        engine.export_blueprint_document_json("project.session").value())
+                        .value();
     REQUIRE(document.node_payloads.at("value").at("value") == 9);
     REQUIRE(engine.project_history(project_summary.value().project_id).value().size() == 2);
     REQUIRE(engine.undo_project_transaction(project_summary.value().project_id, "tester").ok());
     document = blueprint::BlueprintDocument::from_json(
-        engine.export_blueprint_document_json("project.session").value()).value();
+                   engine.export_blueprint_document_json("project.session").value())
+                   .value();
     REQUIRE(document.node_payloads.empty());
     REQUIRE(engine.redo_project_transaction(project_summary.value().project_id, "tester").ok());
     document = blueprint::BlueprintDocument::from_json(
-        engine.export_blueprint_document_json("project.session").value()).value();
+                   engine.export_blueprint_document_json("project.session").value())
+                   .value();
     REQUIRE(document.node_payloads.at("value").at("value") == 9);
     REQUIRE(engine.list_blueprint_assets(project_summary.value().project_id).value().size() == 1);
     REQUIRE(engine.save_project_checkpoint(project_summary.value().project_id).ok());
 }
 
-TEST_CASE("OpenOceanEngine autosaves at the configured transaction threshold and refreshes recovered sessions",
-          "[unit][app][project][autosave][recovery]") {
+TEST_CASE(
+    "OpenOceanEngine autosaves at the configured transaction threshold and refreshes recovered "
+    "sessions",
+    "[unit][app][project][autosave][recovery]") {
     TempRoot temp;
     app::EngineConfig config;
     config.workspace_root = temp.path / "workspace";
@@ -122,7 +131,8 @@ TEST_CASE("OpenOceanEngine autosaves at the configured transaction threshold and
     REQUIRE(candidates.size() == 1);
 
     REQUIRE(engine.create_session("autosave.session").ok());
-    REQUIRE(engine.bind_session_to_asset("autosave.session", project_summary.project_id, asset_id).ok());
+    REQUIRE(engine.bind_session_to_asset("autosave.session", project_summary.project_id, asset_id)
+                .ok());
     app::GraphPatch patch;
     patch.expected_revision = 0;
     app::GraphPatchOperation payload;
@@ -132,11 +142,13 @@ TEST_CASE("OpenOceanEngine autosaves at the configured transaction threshold and
     patch.operations.push_back(std::move(payload));
     REQUIRE(engine.apply_graph_patch("autosave.session", patch).ok());
 
-    REQUIRE(engine.recover_blueprint_asset(project_summary.project_id,
-                                           candidates.front().candidate_id,
-                                           "tester").ok());
+    REQUIRE(engine
+                .recover_blueprint_asset(project_summary.project_id,
+                                         candidates.front().candidate_id, "tester")
+                .ok());
     const auto document = blueprint::BlueprintDocument::from_json(
-        engine.export_blueprint_document_json("autosave.session").value()).value();
+                              engine.export_blueprint_document_json("autosave.session").value())
+                              .value();
     REQUIRE(document.node_payloads.empty());
     const auto status = engine.project_status(project_summary.project_id).value();
     REQUIRE(status.autosave_healthy);
@@ -158,12 +170,8 @@ TEST_CASE("OpenOceanEngine typed asset facade preserves journal and stable Asset
     asset.language.callable.kind = blueprint::CallableKind::kProcedure;
     asset.language.callable.signature_id = "typed.function";
     asset.language.callable.version = 1;
-    auto created = engine.create_blueprint_asset(
-        project_summary.project_id,
-        asset,
-        "Assets/Blueprints/typed.oobp.json",
-        "studio",
-        0);
+    auto created = engine.create_blueprint_asset(project_summary.project_id, asset,
+                                                 "Assets/Blueprints/typed.oobp.json", "studio", 0);
     REQUIRE(created.ok());
 
     auto loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
@@ -171,52 +179,46 @@ TEST_CASE("OpenOceanEngine typed asset facade preserves journal and stable Asset
     CHECK(loaded.value().asset_id == asset_id);
     CHECK(loaded.value().language.callable.signature_id == "typed.function");
 
-    REQUIRE(engine.rename_blueprint_asset(
-        project_summary.project_id,
-        asset_id,
-        "Renamed Function",
-        "Assets/Blueprints/renamed.oobp.json",
-        "studio",
-        0).ok());
+    REQUIRE(engine
+                .rename_blueprint_asset(project_summary.project_id, asset_id, "Renamed Function",
+                                        "Assets/Blueprints/renamed.oobp.json", "studio", 0)
+                .ok());
     loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
     REQUIRE(loaded.ok());
     CHECK(loaded.value().display_name == "Renamed Function");
-    REQUIRE(engine.rename_blueprint_asset(
-        project_summary.project_id,
-        asset_id,
-        "Stale Rename",
-        "Assets/Blueprints/stale.oobp.json",
-        "studio",
-        99).is_error());
+    REQUIRE(engine
+                .rename_blueprint_asset(project_summary.project_id, asset_id, "Stale Rename",
+                                        "Assets/Blueprints/stale.oobp.json", "studio", 99)
+                .is_error());
     loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
     REQUIRE(loaded.ok());
     CHECK(loaded.value().display_name == "Renamed Function");
 
     auto language = loaded.value().language;
     language.callable.version = 2;
-    REQUIRE(engine.update_blueprint_language_contract(
-        project_summary.project_id, asset_id, language, "studio", 0).ok());
+    REQUIRE(engine
+                .update_blueprint_language_contract(project_summary.project_id, asset_id, language,
+                                                    "studio", 0)
+                .ok());
     loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
     REQUIRE(loaded.ok());
     CHECK(loaded.value().language.callable.version == 2);
     auto templates = engine.list_blueprint_node_templates(project_summary.project_id);
     REQUIRE(templates.ok());
-    const auto call_template = std::find_if(
-        templates.value().begin(), templates.value().end(),
-        [&](const auto& item) { return item.target_asset_id == asset_id.value(); });
+    const auto call_template =
+        std::find_if(templates.value().begin(), templates.value().end(),
+                     [&](const auto& item) { return item.target_asset_id == asset_id.value(); });
     REQUIRE(call_template != templates.value().end());
     CHECK(call_template->language_node_kind == "call");
 
-    REQUIRE(engine.delete_blueprint_asset(
-        project_summary.project_id, asset_id, "studio", 0).ok());
+    REQUIRE(engine.delete_blueprint_asset(project_summary.project_id, asset_id, "studio", 0).ok());
     REQUIRE(engine.get_blueprint_asset(project_summary.project_id, asset_id).is_error());
     auto assets = engine.list_blueprint_assets(project_summary.project_id, true);
     REQUIRE(assets.ok());
     REQUIRE(assets.value().size() == 1);
     CHECK(assets.value().front().deleted);
 
-    REQUIRE(engine.restore_blueprint_asset(
-        project_summary.project_id, asset_id, "studio").ok());
+    REQUIRE(engine.restore_blueprint_asset(project_summary.project_id, asset_id, "studio").ok());
     loaded = engine.get_blueprint_asset(project_summary.project_id, asset_id);
     REQUIRE(loaded.ok());
     CHECK(loaded.value().asset_id == asset_id);

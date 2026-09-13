@@ -1,23 +1,22 @@
-#include "openocean/identity/execution_identity.hpp"
 #include "openocean/simulation/runtime.hpp"
-
-#include "openocean/debug/watch_capture.hpp"
-
-#include "openocean/cache/fingerprint.hpp"
-#include "openocean/cache/cache_store.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/provenance/run_snapshot.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/runtime/blueprint_language_runtime.hpp"
-#include "openocean/runtime/hybrid_token_executor.hpp"
-#include "openocean/versioning/version_lock.hpp"
 
 #include <algorithm>
 #include <map>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
+
+#include "openocean/cache/cache_store.hpp"
+#include "openocean/cache/fingerprint.hpp"
+#include "openocean/debug/watch_capture.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/identity/execution_identity.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/provenance/run_snapshot.hpp"
+#include "openocean/runtime/blueprint_language_runtime.hpp"
+#include "openocean/runtime/hybrid_token_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/versioning/version_lock.hpp"
 
 namespace openocean::simulation {
 namespace {
@@ -28,24 +27,22 @@ std::string payload_digest(const runtime::RunContext::DataPayload& payload) {
     return builder.finalize().to_hex();
 }
 
-const compiler::PlanNode* find_node(const compiler::ExecutionPlan& plan,
-                                    std::string_view id) {
+const compiler::PlanNode* find_node(const compiler::ExecutionPlan& plan, std::string_view id) {
     const auto it = std::find_if(plan.nodes.begin(), plan.nodes.end(),
                                  [&](const auto& node) { return node.node_id == id; });
     return it == plan.nodes.end() ? nullptr : &*it;
 }
 
-const compiler::PlanPinContract* find_pin(
-    const std::vector<compiler::PlanPinContract>& pins, std::string_view id) {
-    const auto it = std::find_if(pins.begin(), pins.end(),
-                                 [&](const auto& pin) { return pin.pin_id == id; });
+const compiler::PlanPinContract* find_pin(const std::vector<compiler::PlanPinContract>& pins,
+                                          std::string_view id) {
+    const auto it =
+        std::find_if(pins.begin(), pins.end(), [&](const auto& pin) { return pin.pin_id == id; });
     return it == pins.end() ? nullptr : &*it;
 }
 
 runtime::ExecutionEvent event_fact(runtime::ExecutionEvent::Type type,
                                    const compiler::ExecutionPlan& plan,
-                                   const compiler::PlanNode& node,
-                                   const SimulationEvent& event,
+                                   const compiler::PlanNode& node, const SimulationEvent& event,
                                    std::string message = {}) {
     runtime::ExecutionEvent fact;
     fact.type = type;
@@ -58,10 +55,10 @@ runtime::ExecutionEvent event_fact(runtime::ExecutionEvent::Type type,
     fact.manifest_node_id = node.manifest_node_id;
     fact.plugin_id = node.plugin_id;
     fact.node_name = node.manifest_node_id;
-    fact.message = "event=" + event.event_id + ";time_ns=" +
-                   std::to_string(event.time.nanoseconds()) + ";priority=" +
-                   std::to_string(event.priority) + ";sequence=" +
-                   std::to_string(event.sequence) +
+    fact.message = "event=" + event.event_id +
+                   ";time_ns=" + std::to_string(event.time.nanoseconds()) +
+                   ";priority=" + std::to_string(event.priority) +
+                   ";sequence=" + std::to_string(event.sequence) +
                    (message.empty() ? std::string{} : ";" + std::move(message));
     return fact;
 }
@@ -70,9 +67,10 @@ Status simulation_error(std::string message) {
     return Status::Error(ErrorCode::kRuntimeError, std::move(message), "simulation_runtime");
 }
 
-Result<cache::CacheKey> activation_cache_key(
-    const compiler::ExecutionPlan& plan, const compiler::PlanNode& node,
-    const SimulationEvent& event, const runtime::RunContext& context) {
+Result<cache::CacheKey> activation_cache_key(const compiler::ExecutionPlan& plan,
+                                             const compiler::PlanNode& node,
+                                             const SimulationEvent& event,
+                                             const runtime::RunContext& context) {
     cache::FingerprintBuilder builder;
     builder.feed_param("plan.blueprint_digest", plan.blueprint_digest);
     builder.feed_param("node.configuration_digest", node.configuration_digest);
@@ -80,15 +78,14 @@ Result<cache::CacheKey> activation_cache_key(
     builder.feed_param("simulation.priority", static_cast<std::int64_t>(event.priority));
     builder.feed_param("simulation.event_payload_digest", event.payload_digest);
     for (const auto& input : node.inputs) {
-        const bool present = context.has_data(node.node_id, input.pin_id,
-                                              input.schema_id, input.type_id);
+        const bool present =
+            context.has_data(node.node_id, input.pin_id, input.schema_id, input.type_id);
         builder.feed_param("input." + input.pin_id + ".present",
                            static_cast<std::int64_t>(present ? 1 : 0));
         if (present) {
-            const auto bytes = context.get_data(node.node_id, input.pin_id,
-                                                input.schema_id, input.type_id);
-            builder.feed_param("input." + input.pin_id + ".digest",
-                               payload_digest(bytes));
+            const auto bytes =
+                context.get_data(node.node_id, input.pin_id, input.schema_id, input.type_id);
+            builder.feed_param("input." + input.pin_id + ".digest", payload_digest(bytes));
         }
     }
     builder.feed_plugin_version(node.plugin_id, node.plugin_version);
@@ -102,14 +99,15 @@ Result<cache::CacheKey> activation_cache_key(
 }
 
 cache::CacheEntry activation_cache_entry(const compiler::PlanNode& node,
-                                          runtime::RunContext& context) {
+                                         runtime::RunContext& context) {
     nlohmann::json outputs = nlohmann::json::array();
     for (const auto& pin : node.outputs) {
         if (!context.has_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id)) continue;
-        outputs.push_back({{"pin_id", pin.pin_id}, {"schema_id", pin.schema_id},
-                           {"type_id", pin.type_id},
-                           {"payload", context.get_data(node.node_id, pin.pin_id,
-                                                        pin.schema_id, pin.type_id)}});
+        outputs.push_back(
+            {{"pin_id", pin.pin_id},
+             {"schema_id", pin.schema_id},
+             {"type_id", pin.type_id},
+             {"payload", context.get_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id)}});
     }
     const auto text = outputs.dump();
     cache::CacheEntry entry;
@@ -119,8 +117,7 @@ cache::CacheEntry activation_cache_entry(const compiler::PlanNode& node,
     return entry;
 }
 
-Status restore_activation_cache(const compiler::PlanNode& node,
-                                const cache::CacheEntry& entry,
+Status restore_activation_cache(const compiler::PlanNode& node, const cache::CacheEntry& entry,
                                 runtime::RunContext& context) {
     try {
         const std::string text(entry.data.begin(), entry.data.end());
@@ -145,13 +142,12 @@ Status restore_activation_cache(const compiler::PlanNode& node,
 
 class SimulationSnapshotSession {
 public:
-    SimulationSnapshotSession(runtime::RunContext& context,
-                              const compiler::ExecutionPlan& plan)
+    SimulationSnapshotSession(runtime::RunContext& context, const compiler::ExecutionPlan& plan)
         : context_(context), plan_(plan), enabled_(context.run_snapshot_enabled()) {
         if (!enabled_) return;
         original_sink_ = context_.event_sink();
-        builder_ = std::make_unique<provenance::RunSnapshotBuilder>(
-            context_.run_id(), plan_.graph_id, plan_.id);
+        builder_ = std::make_unique<provenance::RunSnapshotBuilder>(context_.run_id(),
+                                                                    plan_.graph_id, plan_.id);
         builder_->set_workflow_name(context_.workflow_name());
         context_.set_event_sink([this](const runtime::ExecutionEvent& event) {
             builder_->record_event(event);
@@ -167,17 +163,16 @@ public:
         if (!enabled_ || !builder_) return;
         builder_->record_diagnostics(context_.diagnostic_sink());
         const auto outcome = result.simulation.state == SimulationRunState::kPaused
-            ? provenance::RunOutcome::kPaused
-            : (result.simulation.state == SimulationRunState::kCancelled
-                   ? provenance::RunOutcome::kCancelled
-                   : (result.status.ok() ? provenance::RunOutcome::kSucceeded
-                                         : provenance::RunOutcome::kFailed));
+                                 ? provenance::RunOutcome::kPaused
+                                 : (result.simulation.state == SimulationRunState::kCancelled
+                                        ? provenance::RunOutcome::kCancelled
+                                        : (result.status.ok() ? provenance::RunOutcome::kSucceeded
+                                                              : provenance::RunOutcome::kFailed));
         auto snapshot = builder_->finish(outcome);
         for (const auto& node : plan_.nodes) {
-            const auto found = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
-                                            [&](const auto& record) {
-                                                return record.node_id == node.node_id;
-                                            });
+            const auto found =
+                std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+                             [&](const auto& record) { return record.node_id == node.node_id; });
             if (found != snapshot.nodes.end()) continue;
             provenance::NodeExecutionRecord record;
             record.node_id = node.node_id;
@@ -199,8 +194,7 @@ public:
                 std::to_string(plan_.language.callables.size());
         }
         snapshot.attributes["blueprint.format_version"] = "2";
-        snapshot.attributes["blueprint.revision"] =
-            std::to_string(plan_.blueprint_revision);
+        snapshot.attributes["blueprint.revision"] = std::to_string(plan_.blueprint_revision);
         snapshot.attributes["blueprint.content_digest"] = plan_.blueprint_digest;
         const auto fingerprint = cache::fingerprint_execution_plan(plan_);
         if (fingerprint.ok()) snapshot.attributes["plan_digest"] = fingerprint.value().to_hex();
@@ -209,9 +203,9 @@ public:
             result.simulation.state == SimulationRunState::kFailed || !result.status.ok()
                 ? "failed"
                 : (result.simulation.state == SimulationRunState::kPaused
-                ? "paused"
-                : (result.simulation.state == SimulationRunState::kCancelled
-                       ? "cancelled" : "completed"));
+                       ? "paused"
+                       : (result.simulation.state == SimulationRunState::kCancelled ? "cancelled"
+                                                                                    : "completed"));
         snapshot.attributes["simulation.processed_events"] =
             std::to_string(result.simulation.processed_events);
         snapshot.attributes["simulation.emitted_events"] =
@@ -242,8 +236,7 @@ public:
         simulation_summary.checkpoint_path = result.simulation.checkpoint_path.string();
         simulation_summary.external_event_log_path =
             result.simulation.external_event_log_path.string();
-        simulation_summary.external_event_log_digest =
-            result.simulation.external_event_log_digest;
+        simulation_summary.external_event_log_digest = result.simulation.external_event_log_digest;
         snapshot.simulation = std::move(simulation_summary);
         provenance::ProvenanceWriter writer;
         context_.set_last_run_snapshot_status(
@@ -265,14 +258,13 @@ SimulationEventControl::SimulationEventControl(std::size_t capacity)
 
 Status SimulationEventControl::submit(SimulationEvent event) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (closed_) return Status::Error(ErrorCode::kCancelled,
-                                      "external simulation input is closed");
+    if (closed_) return Status::Error(ErrorCode::kCancelled, "external simulation input is closed");
     if (events_.size() >= capacity_) {
         return Status::Error(ErrorCode::kResourceExhausted,
                              "external simulation event queue is full");
     }
-    if (event.event_id.empty() || event.target_node_id.empty() ||
-        event.target_pin_id.empty() || event.time.nanoseconds() < 0) {
+    if (event.event_id.empty() || event.target_node_id.empty() || event.target_pin_id.empty() ||
+        event.time.nanoseconds() < 0) {
         return Status::Error(ErrorCode::kInvalidArgument,
                              "external simulation event identity is invalid");
     }
@@ -308,9 +300,9 @@ bool SimulationEventControl::closed_and_empty() const noexcept {
     return closed_ && events_.empty();
 }
 
-SimulationExecutionResult SimulationRuntime::execute(
-    const compiler::ExecutionPlan& plan, runtime::RunContext& context,
-    const SimulationRunOptions& options) {
+SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPlan& plan,
+                                                     runtime::RunContext& context,
+                                                     const SimulationRunOptions& options) {
     SimulationExecutionResult result;
     SimulationSnapshotSession snapshot_session(context, plan);
     if (!plan.simulation.enabled) {
@@ -325,21 +317,23 @@ SimulationExecutionResult SimulationRuntime::execute(
     }
 
     compiler::ExecutionPlan batch_plan = plan;
-    batch_plan.nodes.erase(std::remove_if(batch_plan.nodes.begin(), batch_plan.nodes.end(),
-                                          [](const auto& node) {
-                                              return node.execution.mode != NodeExecutionMode::kBatch;
-                                          }), batch_plan.nodes.end());
-    batch_plan.edges.erase(std::remove_if(batch_plan.edges.begin(), batch_plan.edges.end(),
-                                          [&](const auto& edge) {
-                                              const bool supported_edge =
-                                                  edge.kind == blueprint::EdgeKind::kData ||
-                                                  (plan.execution_model ==
-                                                       blueprint::GraphExecutionModel::kHybridToken &&
-                                                   edge.kind == blueprint::EdgeKind::kExec);
-                                              return !supported_edge ||
-                                                     find_node(batch_plan, edge.from_node_id) == nullptr ||
-                                                     find_node(batch_plan, edge.to_node_id) == nullptr;
-                                          }), batch_plan.edges.end());
+    batch_plan.nodes.erase(
+        std::remove_if(
+            batch_plan.nodes.begin(), batch_plan.nodes.end(),
+            [](const auto& node) { return node.execution.mode != NodeExecutionMode::kBatch; }),
+        batch_plan.nodes.end());
+    batch_plan.edges.erase(
+        std::remove_if(
+            batch_plan.edges.begin(), batch_plan.edges.end(),
+            [&](const auto& edge) {
+                const bool supported_edge =
+                    edge.kind == blueprint::EdgeKind::kData ||
+                    (plan.execution_model == blueprint::GraphExecutionModel::kHybridToken &&
+                     edge.kind == blueprint::EdgeKind::kExec);
+                return !supported_edge || find_node(batch_plan, edge.from_node_id) == nullptr ||
+                       find_node(batch_plan, edge.to_node_id) == nullptr;
+            }),
+        batch_plan.edges.end());
     batch_plan.topological_order.erase(
         std::remove_if(batch_plan.topological_order.begin(), batch_plan.topological_order.end(),
                        [&](const auto& id) { return find_node(batch_plan, id) == nullptr; }),
@@ -348,10 +342,9 @@ SimulationExecutionResult SimulationRuntime::execute(
 
     if (!batch_plan.nodes.empty()) {
         runtime::ExecutionResult batch;
-        if (batch_plan.execution_model ==
-            blueprint::GraphExecutionModel::kHybridToken) {
-            runtime::HybridTokenExecutor hybrid(
-                node_executors_, adapter_executors_, blueprint_language_runtime_);
+        if (batch_plan.execution_model == blueprint::GraphExecutionModel::kHybridToken) {
+            runtime::HybridTokenExecutor hybrid(node_executors_, adapter_executors_,
+                                                blueprint_language_runtime_);
             batch = hybrid.execute(batch_plan, context);
         } else {
             runtime::DAGExecutor dag;
@@ -384,8 +377,8 @@ SimulationExecutionResult SimulationRuntime::execute(
             result.status = simulation_error("simulation checkpoint identity mismatch");
             return result;
         }
-        result.status = scheduler.restore(value.pending_events, value.next_sequence,
-                                          value.current_time_ns);
+        result.status =
+            scheduler.restore(value.pending_events, value.next_sequence, value.current_time_ns);
         if (!result.status.ok()) return result;
         restored_checkpoint = value;
         if (!value.language_states.empty()) {
@@ -405,33 +398,52 @@ SimulationExecutionResult SimulationRuntime::execute(
         for (auto event : options.initial_events) {
             if (options.external_event_mode == ExternalEventMode::kRecord && event.external) {
                 const auto persisted = event_writer.append(event);
-                if (!persisted.ok()) { result.status = persisted; return result; }
+                if (!persisted.ok()) {
+                    result.status = persisted;
+                    return result;
+                }
             }
             const auto status = scheduler.enqueue(event);
-            if (!status.ok()) { result.status = status; return result; }
+            if (!status.ok()) {
+                result.status = status;
+                return result;
+            }
         }
         if (options.external_event_mode == ExternalEventMode::kReplay) {
             auto log = read_external_event_log(options.external_event_log_path);
-            if (!log.ok()) { result.status = log.status(); return result; }
+            if (!log.ok()) {
+                result.status = log.status();
+                return result;
+            }
             for (const auto& record : log.value().records) {
                 auto event = record.event;
                 const auto status = scheduler.enqueue(event);
-                if (!status.ok()) { result.status = status; return result; }
+                if (!status.ok()) {
+                    result.status = status;
+                    return result;
+                }
             }
             result.simulation.external_event_log_digest = log.value().content_digest;
         }
         for (const auto& domain : plan.simulation.time_domains) {
             if (domain.mode != TimeDomainMode::kFixedStep) continue;
             auto ticks = schedule_clock_domain(domain, plan.simulation.limits);
-            if (!ticks.ok()) { result.status = ticks.status(); return result; }
+            if (!ticks.ok()) {
+                result.status = ticks.status();
+                return result;
+            }
             for (const auto& node : plan.nodes) {
                 if (node.execution.mode != NodeExecutionMode::kFixedStep ||
-                    node.execution.time_domain_id != domain.id) continue;
+                    node.execution.time_domain_id != domain.id)
+                    continue;
                 for (auto tick : ticks.value()) {
                     tick.target_node_id = node.node_id;
                     tick.target_pin_id = "clock";
                     const auto status = scheduler.enqueue(tick);
-                    if (!status.ok()) { result.status = status; return result; }
+                    if (!status.ok()) {
+                        result.status = status;
+                        return result;
+                    }
                 }
             }
         }
@@ -453,7 +465,10 @@ SimulationExecutionResult SimulationRuntime::execute(
                 return result;
             }
             auto created = stateful_executors_->create(node->manifest_node_id);
-            if (!created.ok()) { result.status = created.status(); return result; }
+            if (!created.ok()) {
+                result.status = created.status();
+                return result;
+            }
             StateCheckpointPayload payload;
             payload.schema_id = state.schema_id;
             payload.schema_version = state.schema_version;
@@ -465,25 +480,25 @@ SimulationExecutionResult SimulationRuntime::execute(
                 return result;
             }
             const auto restored = created.value()->restore(payload);
-            if (!restored.ok()) { result.status = restored; return result; }
+            if (!restored.ok()) {
+                result.status = restored;
+                return result;
+            }
             stateful.emplace(state.node_id, std::move(created.value()));
         }
     }
     std::unordered_set<std::string> activated_nodes;
     std::unordered_set<std::string> completed_nodes;
-    auto handler = [&](const SimulationEvent& event)
-        -> Result<std::vector<SimulationEvent>> {
+    auto handler = [&](const SimulationEvent& event) -> Result<std::vector<SimulationEvent>> {
         const auto* node = find_node(plan, event.target_node_id);
         if (node == nullptr || node->execution.mode == NodeExecutionMode::kBatch) {
             return Result<std::vector<SimulationEvent>>::Error(
                 ErrorCode::kInvalidArgument, "event targets an unknown or batch-only node");
         }
         if (auto controller = context.debug_controller()) {
-            const auto captured = debug::capture_event_watches(
-                node->language.interface_asset_id,
-                node->language.method_id,
-                event.payload,
-                *controller);
+            const auto captured =
+                debug::capture_event_watches(node->language.interface_asset_id,
+                                             node->language.method_id, event.payload, *controller);
             if (!captured.ok()) {
                 return Result<std::vector<SimulationEvent>>::Error(captured);
             }
@@ -507,14 +522,12 @@ SimulationExecutionResult SimulationRuntime::execute(
         dequeued.attributes.emplace("priority", std::to_string(event.priority));
         dequeued.attributes.emplace("sequence", std::to_string(event.sequence));
         (void)context.record_trace_event(std::move(dequeued));
-        auto started = event_fact(runtime::ExecutionEvent::Type::kTaskStarted,
-                                  plan, *node, event);
+        auto started = event_fact(runtime::ExecutionEvent::Type::kTaskStarted, plan, *node, event);
         started.run_id = context.run_id();
         context.emit_event(started);
-        auto fail_activation = [&](Status status)
-            -> Result<std::vector<SimulationEvent>> {
-            auto failed = event_fact(runtime::ExecutionEvent::Type::kTaskFailed,
-                                     plan, *node, event, status.message());
+        auto fail_activation = [&](Status status) -> Result<std::vector<SimulationEvent>> {
+            auto failed = event_fact(runtime::ExecutionEvent::Type::kTaskFailed, plan, *node, event,
+                                     status.message());
             failed.run_id = context.run_id();
             context.emit_event(failed);
             completed_nodes.erase(node->node_id);
@@ -525,19 +538,19 @@ SimulationExecutionResult SimulationRuntime::execute(
         try {
             const auto* input = find_pin(node->inputs, event.target_pin_id);
             if (input != nullptr && !event.payload.empty()) {
-                context.put_data(node->node_id, input->pin_id, input->schema_id,
-                                 input->type_id, event.payload);
+                context.put_data(node->node_id, input->pin_id, input->schema_id, input->type_id,
+                                 event.payload);
             }
-            const auto materialized = runtime::materialize_plan_node_inputs(
-                plan, *node, context, adapter_executors_);
+            const auto materialized =
+                runtime::materialize_plan_node_inputs(plan, *node, context, adapter_executors_);
             if (!materialized.ok()) return fail_activation(materialized);
             if (node->execution.stateful) {
                 auto& executor = stateful[node->node_id];
                 if (!executor) {
                     if (stateful_executors_ == nullptr) {
-                        return fail_activation(Status::Error(
-                            ErrorCode::kCapabilityMissing,
-                            "stateful node has no StatefulExecutor registry"));
+                        return fail_activation(
+                            Status::Error(ErrorCode::kCapabilityMissing,
+                                          "stateful node has no StatefulExecutor registry"));
                     }
                     auto created = stateful_executors_->create(node->manifest_node_id);
                     if (!created.ok()) return fail_activation(created.status());
@@ -546,9 +559,8 @@ SimulationExecutionResult SimulationRuntime::execute(
                 auto activation = executor->activate(event, context);
                 if (!activation.ok()) return fail_activation(activation.status());
                 emitted = std::move(activation.value().emitted_events);
-                context.set_node_provenance_attribute(
-                    node->node_id, "simulation.state_digest",
-                    activation.value().state_digest.to_hex());
+                context.set_node_provenance_attribute(node->node_id, "simulation.state_digest",
+                                                      activation.value().state_digest.to_hex());
             } else {
                 bool cache_hit = false;
                 std::optional<cache::CacheKey> key;
@@ -558,10 +570,11 @@ SimulationExecutionResult SimulationRuntime::execute(
                     if (built.ok()) {
                         key = built.value();
                         auto cached = context.cache_store()->get(*key);
-                        if (cached.ok() && restore_activation_cache(*node, cached.value(), context).ok()) {
+                        if (cached.ok() &&
+                            restore_activation_cache(*node, cached.value(), context).ok()) {
                             cache_hit = true;
-                            context.set_node_provenance_attribute(
-                                node->node_id, "simulation.cache", "hit");
+                            context.set_node_provenance_attribute(node->node_id, "simulation.cache",
+                                                                  "hit");
                             context.set_node_provenance_attribute(
                                 node->node_id, "simulation.cache_key", key->to_string());
                         }
@@ -579,31 +592,31 @@ SimulationExecutionResult SimulationRuntime::execute(
                         }
                         std::map<std::string, runtime::RunContext::DataPayload> inputs;
                         for (const auto& pin : node->inputs) {
-                            if (context.has_data(node->node_id, pin.pin_id,
-                                                 pin.schema_id, pin.type_id)) {
-                                inputs[pin.pin_id] = context.get_data(
-                                    node->node_id, pin.pin_id, pin.schema_id, pin.type_id);
+                            if (context.has_data(node->node_id, pin.pin_id, pin.schema_id,
+                                                 pin.type_id)) {
+                                inputs[pin.pin_id] = context.get_data(node->node_id, pin.pin_id,
+                                                                      pin.schema_id, pin.type_id);
                             }
                         }
                         auto invoked = blueprint_language_runtime_->invoke(
                             node->language.target_asset_id,
-                            plan.language.root_asset_id + "/" + node->node_id,
-                            std::move(inputs), context);
+                            plan.language.root_asset_id + "/" + node->node_id, std::move(inputs),
+                            context);
                         if (!invoked.ok()) return fail_activation(invoked.status());
                         for (const auto& pin : node->outputs) {
                             const auto value = invoked.value().outputs.find(pin.pin_id);
                             if (value != invoked.value().outputs.end()) {
-                                context.put_data(node->node_id, pin.pin_id,
-                                                 pin.schema_id, pin.type_id, value->second);
+                                context.put_data(node->node_id, pin.pin_id, pin.schema_id,
+                                                 pin.type_id, value->second);
                             }
                         }
                     } else {
-                        const auto* executor = node_executors_->find_executor(
-                            node->manifest_node_id);
+                        const auto* executor =
+                            node_executors_->find_executor(node->manifest_node_id);
                         if (executor == nullptr) {
-                            return fail_activation(Status::Error(
-                                ErrorCode::kCapabilityMissing,
-                                "event node executor is not registered"));
+                            return fail_activation(
+                                Status::Error(ErrorCode::kCapabilityMissing,
+                                              "event node executor is not registered"));
                         }
                         (*executor)(*node, context);
                     }
@@ -613,19 +626,20 @@ SimulationExecutionResult SimulationRuntime::execute(
                         context.set_node_provenance_attribute(
                             node->node_id, "simulation.cache",
                             stored.ok() ? "miss_stored" : "miss_store_failed");
-                        context.set_node_provenance_attribute(
-                            node->node_id, "simulation.cache_key", key->to_string());
+                        context.set_node_provenance_attribute(node->node_id, "simulation.cache_key",
+                                                              key->to_string());
                     }
                 }
                 for (const auto& edge : plan.edges) {
                     if (edge.kind != blueprint::EdgeKind::kEvent ||
-                        edge.from_node_id != node->node_id) continue;
+                        edge.from_node_id != node->node_id)
+                        continue;
                     const auto* output = find_pin(node->outputs, edge.from_pin_id);
                     runtime::RunContext::DataPayload payload;
                     if (output != nullptr && context.has_data(node->node_id, output->pin_id,
                                                               output->schema_id, output->type_id)) {
-                        payload = context.get_data(node->node_id, output->pin_id,
-                                                   output->schema_id, output->type_id);
+                        payload = context.get_data(node->node_id, output->pin_id, output->schema_id,
+                                                   output->type_id);
                     }
                     emitted.push_back(SimulationEvent{
                         .event_id = event.event_id + "." + edge.edge_id,
@@ -640,14 +654,12 @@ SimulationExecutionResult SimulationRuntime::execute(
                 }
             }
         } catch (const std::exception& exception) {
-            return fail_activation(Status::Error(ErrorCode::kTaskFailed,
-                                                  exception.what()));
+            return fail_activation(Status::Error(ErrorCode::kTaskFailed, exception.what()));
         } catch (...) {
-            return fail_activation(Status::Error(ErrorCode::kTaskFailed,
-                                                  "event activation threw"));
+            return fail_activation(Status::Error(ErrorCode::kTaskFailed, "event activation threw"));
         }
-        auto completed = event_fact(runtime::ExecutionEvent::Type::kTaskCompleted,
-                                    plan, *node, event);
+        auto completed =
+            event_fact(runtime::ExecutionEvent::Type::kTaskCompleted, plan, *node, event);
         completed.run_id = context.run_id();
         context.emit_event(completed);
         if (auto controller = context.debug_controller()) {
@@ -706,8 +718,8 @@ SimulationExecutionResult SimulationRuntime::execute(
                 }
             }
         }
-        auto summary = scheduler.run(handler,
-            [&] { return context.pause_requested(); },
+        auto summary = scheduler.run(
+            handler, [&] { return context.pause_requested(); },
             [&] { return context.cancellation_token().is_cancelled(); });
         if (!summary.ok()) {
             result.status = summary.status();
@@ -733,8 +745,8 @@ SimulationExecutionResult SimulationRuntime::execute(
         if (options.status_sink) options.status_sink(result.simulation);
         if (aggregate.state != SimulationRunState::kCompleted ||
             options.external_event_mode != ExternalEventMode::kLiveRecord ||
-            !options.external_event_control ||
-            options.external_event_control->closed_and_empty()) break;
+            !options.external_event_control || options.external_event_control->closed_and_empty())
+            break;
     }
     result.simulation.state = aggregate.state;
     result.simulation.processed_events = aggregate.processed_events;
@@ -746,8 +758,7 @@ SimulationExecutionResult SimulationRuntime::execute(
         result.simulation.external_event_log_digest = event_writer.log().content_digest;
     }
 
-    if (aggregate.state == SimulationRunState::kPaused &&
-        !options.checkpoint_path.empty()) {
+    if (aggregate.state == SimulationRunState::kPaused && !options.checkpoint_path.empty()) {
         SimulationCheckpoint checkpoint;
         checkpoint.run_id = context.run_id();
         checkpoint.graph_id = plan.graph_id;
@@ -757,9 +768,8 @@ SimulationExecutionResult SimulationRuntime::execute(
             checkpoint.version_lock_digest = options.version_lock_digest;
         } else {
             const auto fingerprint = cache::fingerprint_execution_plan(plan);
-            checkpoint.version_lock_digest = fingerprint.ok()
-                ? fingerprint.value().to_hex()
-                : std::string("unavailable");
+            checkpoint.version_lock_digest =
+                fingerprint.ok() ? fingerprint.value().to_hex() : std::string("unavailable");
         }
         checkpoint.current_time_ns = scheduler.current_time_ns().value_or(0);
         checkpoint.next_sequence = scheduler.next_sequence();
@@ -767,8 +777,7 @@ SimulationExecutionResult SimulationRuntime::execute(
         checkpoint.pending_events = scheduler.snapshot_pending_events();
         if (!result.simulation.external_event_log_digest.empty()) {
             checkpoint.external_event_log_path = options.external_event_log_path.string();
-            checkpoint.external_event_log_digest =
-                result.simulation.external_event_log_digest;
+            checkpoint.external_event_log_digest = result.simulation.external_event_log_digest;
         }
         for (const auto& [node_id, executor] : stateful) {
             auto state = executor->checkpoint();
@@ -778,22 +787,22 @@ SimulationExecutionResult SimulationRuntime::execute(
                 snapshot_session.write(result);
                 return result;
             }
-            checkpoint.node_states.push_back(NodeStateRecord{
-                .node_id = node_id,
-                .schema_id = state.value().schema_id,
-                .schema_version = state.value().schema_version,
-                .digest = state.value().digest.to_hex(),
-                .inline_bytes = state.value().bytes,
-                .artifact_descriptor_json = {}});
+            checkpoint.node_states.push_back(
+                NodeStateRecord{.node_id = node_id,
+                                .schema_id = state.value().schema_id,
+                                .schema_version = state.value().schema_version,
+                                .digest = state.value().digest.to_hex(),
+                                .inline_bytes = state.value().bytes,
+                                .artifact_descriptor_json = {}});
         }
         if (language_state_store_ != nullptr) {
             for (const auto& [address, bytes] : language_state_store_->snapshot()) {
-                checkpoint.language_states.push_back(LanguageStateRecord{
-                    .address = address,
-                    .schema_id = "openocean.language_state.v1",
-                    .type_id = "bytes",
-                    .digest = payload_digest(bytes),
-                    .inline_bytes = bytes});
+                checkpoint.language_states.push_back(
+                    LanguageStateRecord{.address = address,
+                                        .schema_id = "openocean.language_state.v1",
+                                        .type_id = "bytes",
+                                        .digest = payload_digest(bytes),
+                                        .inline_bytes = bytes});
             }
         }
         result.status = write_simulation_checkpoint(options.checkpoint_path, checkpoint);

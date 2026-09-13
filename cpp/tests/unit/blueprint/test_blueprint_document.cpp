@@ -1,7 +1,7 @@
-#include "openocean/blueprint/document.hpp"
-
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+
+#include "openocean/blueprint/document.hpp"
 
 using namespace openocean;
 using namespace openocean::blueprint;

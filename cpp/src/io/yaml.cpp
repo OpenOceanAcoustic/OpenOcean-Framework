@@ -2,18 +2,16 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
-#include <cstdlib>
 #include <string>
-
-#include <algorithm>
-
-#include <iterator>
 
 namespace openocean::io {
 namespace {
@@ -37,8 +35,7 @@ std::optional<std::int64_t> parse_integer_literal(const std::string& text) noexc
 
 std::optional<double> parse_float_literal(const std::string& text) noexcept {
     if (text.empty()) return std::nullopt;
-    if (text.find('.') == std::string::npos &&
-        text.find('e') == std::string::npos &&
+    if (text.find('.') == std::string::npos && text.find('e') == std::string::npos &&
         text.find('E') == std::string::npos) {
         return std::nullopt;
     }
@@ -70,7 +67,7 @@ nlohmann::json yaml_node_to_json(const YAML::Node& node) {
     if (node.IsSequence()) {
         auto array = nlohmann::json::array();
         std::transform(node.begin(), node.end(), std::back_inserter(array),
-            [](const auto& item) { return yaml_node_to_json(item); });
+                       [](const auto& item) { return yaml_node_to_json(item); });
         return array;
     }
     if (node.IsMap()) {
@@ -133,12 +130,7 @@ void emit_json_as_yaml(YAML::Emitter& emitter, const nlohmann::json& json) {
 }
 
 Status yaml_error_status(ErrorCode code, std::string message) {
-    return Status::Error(code,
-                         std::move(message),
-                         "io/yaml",
-                         {},
-                         {},
-                         "yaml",
+    return Status::Error(code, std::move(message), "io/yaml", {}, {}, "yaml",
                          "Use valid YAML with scalar map keys.");
 }
 
@@ -149,13 +141,11 @@ Result<nlohmann::json> yaml_to_json(std::string_view yaml_text) noexcept {
         auto root = YAML::Load(std::string(yaml_text));
         return Result<nlohmann::json>::Ok(yaml_node_to_json(root));
     } catch (const YAML::Exception& ex) {
-        return Result<nlohmann::json>::Error(
-            yaml_error_status(ErrorCode::kYamlSyntax,
-                              std::string("YAML parse failed: ") + ex.what()));
+        return Result<nlohmann::json>::Error(yaml_error_status(
+            ErrorCode::kYamlSyntax, std::string("YAML parse failed: ") + ex.what()));
     } catch (const std::exception& ex) {
-        return Result<nlohmann::json>::Error(
-            yaml_error_status(ErrorCode::kInvalidArgument,
-                              std::string("YAML conversion failed: ") + ex.what()));
+        return Result<nlohmann::json>::Error(yaml_error_status(
+            ErrorCode::kInvalidArgument, std::string("YAML conversion failed: ") + ex.what()));
     } catch (...) {
         return Result<nlohmann::json>::Error(
             yaml_error_status(ErrorCode::kUnknown, "YAML conversion failed"));
@@ -173,13 +163,11 @@ Result<std::string> json_to_yaml(const nlohmann::json& json) noexcept {
         }
         return Result<std::string>::Ok(std::string(emitter.c_str()));
     } catch (const YAML::Exception& ex) {
-        return Result<std::string>::Error(
-            yaml_error_status(ErrorCode::kInvalidArgument,
-                              std::string("YAML emit failed: ") + ex.what()));
+        return Result<std::string>::Error(yaml_error_status(
+            ErrorCode::kInvalidArgument, std::string("YAML emit failed: ") + ex.what()));
     } catch (const std::exception& ex) {
-        return Result<std::string>::Error(
-            yaml_error_status(ErrorCode::kInvalidArgument,
-                              std::string("YAML conversion failed: ") + ex.what()));
+        return Result<std::string>::Error(yaml_error_status(
+            ErrorCode::kInvalidArgument, std::string("YAML conversion failed: ") + ex.what()));
     } catch (...) {
         return Result<std::string>::Error(
             yaml_error_status(ErrorCode::kUnknown, "YAML conversion failed"));

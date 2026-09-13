@@ -1,4 +1,9 @@
-#include "openocean/runtime/hybrid_token_executor.hpp"
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
 
 #include "openocean/api/runner.hpp"
 #include "openocean/cache/cache_store.hpp"
@@ -6,15 +11,8 @@
 #include "openocean/provenance/run_snapshot_comparator.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/hybrid_checkpoint.hpp"
+#include "openocean/runtime/hybrid_token_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
-#include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <string>
-#include <vector>
 
 using namespace openocean;
 using namespace openocean::blueprint;
@@ -58,21 +56,15 @@ PlanNode action_node(std::string id, std::string manifest) {
     return node;
 }
 
-CompiledControlSuccessor successor(std::string edge,
-                                   std::string source,
-                                   std::string source_pin,
-                                   std::string target,
-                                   std::string target_pin = "in") {
-    return {std::move(edge), std::move(source), std::move(source_pin),
-            std::move(target), std::move(target_pin)};
+CompiledControlSuccessor successor(std::string edge, std::string source, std::string source_pin,
+                                   std::string target, std::string target_pin = "in") {
+    return {std::move(edge), std::move(source), std::move(source_pin), std::move(target),
+            std::move(target_pin)};
 }
 
-CompiledOutcomeRoute outcome_route(std::string source,
-                                   std::string source_pin,
-                                   ExecOutcomeClass outcome_class,
-                                   OutcomeRouteKind route_kind,
-                                   std::string edge = {},
-                                   std::string target = {}) {
+CompiledOutcomeRoute outcome_route(std::string source, std::string source_pin,
+                                   ExecOutcomeClass outcome_class, OutcomeRouteKind route_kind,
+                                   std::string edge = {}, std::string target = {}) {
     CompiledOutcomeRoute route;
     route.source_node_id = std::move(source);
     route.source_pin_id = source_pin;
@@ -211,16 +203,16 @@ TEST_CASE("HybridTokenExecutor lazily evaluates branch data and runs only select
 
     std::vector<std::string> calls;
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.Condition", [&](const PlanNode& node, RunContext& ctx) {
-        calls.push_back("condition");
-        ctx.put_data(node.node_id, "value", "openocean.test.value.v1", "bool", {'t','r','u','e'});
-    }));
-    REQUIRE(registry.register_executor("Test.Selected", [&](const PlanNode&, RunContext&) {
-        calls.push_back("selected");
-    }));
-    REQUIRE(registry.register_executor("Test.Rejected", [&](const PlanNode&, RunContext&) {
-        calls.push_back("rejected");
-    }));
+    REQUIRE(
+        registry.register_executor("Test.Condition", [&](const PlanNode& node, RunContext& ctx) {
+            calls.push_back("condition");
+            ctx.put_data(node.node_id, "value", "openocean.test.value.v1", "bool",
+                         {'t', 'r', 'u', 'e'});
+        }));
+    REQUIRE(registry.register_executor(
+        "Test.Selected", [&](const PlanNode&, RunContext&) { calls.push_back("selected"); }));
+    REQUIRE(registry.register_executor(
+        "Test.Rejected", [&](const PlanNode&, RunContext&) { calls.push_back("rejected"); }));
 
     RunContext context("hybrid-branch", "workflow");
     HybridTokenExecutor executor(&registry, nullptr);
@@ -232,8 +224,7 @@ TEST_CASE("HybridTokenExecutor lazily evaluates branch data and runs only select
     REQUIRE(calls == std::vector<std::string>{"condition", "selected"});
 }
 
-TEST_CASE("Runner seeds fixed Branch input from BlueprintDocument",
-          "[runtime][hybrid][document]") {
+TEST_CASE("Runner seeds fixed Branch input from BlueprintDocument", "[runtime][hybrid][document]") {
     auto plan = hybrid_plan();
     auto entry = flow_node("entry", ControlNodeKind::kEntry);
     entry.outputs.push_back(exec_pin("out"));
@@ -248,8 +239,8 @@ TEST_CASE("Runner seeds fixed Branch input from BlueprintDocument",
     auto else_return = flow_node("else_return", ControlNodeKind::kReturn);
     else_return.inputs.push_back(exec_pin("in"));
     plan.nodes = {entry, branch, selected, rejected, then_return, else_return};
-    plan.topological_order = {
-        "entry", "branch", "selected", "rejected", "then_return", "else_return"};
+    plan.topological_order = {"entry",    "branch",      "selected",
+                              "rejected", "then_return", "else_return"};
     plan.control_flow.entry_node_id = "entry";
     plan.control_flow.successors = {
         successor("entry-branch", "entry", "out", "branch"),
@@ -265,12 +256,10 @@ TEST_CASE("Runner seeds fixed Branch input from BlueprintDocument",
 
     std::vector<std::string> calls;
     NodeExecutorRegistry executors;
-    REQUIRE(executors.register_executor("Test.Selected", [&](const PlanNode&, RunContext&) {
-        calls.push_back("selected");
-    }));
-    REQUIRE(executors.register_executor("Test.Rejected", [&](const PlanNode&, RunContext&) {
-        calls.push_back("rejected");
-    }));
+    REQUIRE(executors.register_executor(
+        "Test.Selected", [&](const PlanNode&, RunContext&) { calls.push_back("selected"); }));
+    REQUIRE(executors.register_executor(
+        "Test.Rejected", [&](const PlanNode&, RunContext&) { calls.push_back("rejected"); }));
 
     api::RunnerRequest request;
     request.precompiled_plan = plan;
@@ -333,14 +322,13 @@ TEST_CASE("Hybrid pure data cache ignores activation ids and invalidates configu
 
     std::size_t condition_calls = 0;
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.CachedCondition",
-        [&](const PlanNode& node, RunContext& context) {
+    REQUIRE(registry.register_executor(
+        "Test.CachedCondition", [&](const PlanNode& node, RunContext& context) {
             ++condition_calls;
             context.put_data(node.node_id, "value", "openocean.test.value.v1", "bool",
                              {'t', 'r', 'u', 'e'});
         }));
-    const auto cache_root = std::filesystem::temp_directory_path() /
-                            "openocean-hybrid-pure-cache";
+    const auto cache_root = std::filesystem::temp_directory_path() / "openocean-hybrid-pure-cache";
     std::error_code ec;
     std::filesystem::remove_all(cache_root, ec);
 
@@ -352,8 +340,7 @@ TEST_CASE("Hybrid pure data cache ignores activation ids and invalidates configu
     request.cache_root = cache_root;
     request.run_id = "hybrid-cache-first";
     const auto first = runner.run(request);
-    INFO("stage=" << api::to_string(first.stage)
-                   << " status=" << api::to_string(first.status));
+    INFO("stage=" << api::to_string(first.stage) << " status=" << api::to_string(first.status));
     std::string first_diagnostics;
     for (const auto& diagnostic : first.diagnostics) {
         first_diagnostics += diagnostic.code + ": " + diagnostic.message + "\n";
@@ -377,8 +364,7 @@ TEST_CASE("Hybrid pure data cache ignores activation ids and invalidates configu
     std::filesystem::remove_all(cache_root, ec);
 }
 
-TEST_CASE("HybridTokenExecutor preserves sequence output order",
-          "[runtime][hybrid][sequence]") {
+TEST_CASE("HybridTokenExecutor preserves sequence output order", "[runtime][hybrid][sequence]") {
     auto plan = hybrid_plan();
     auto entry = flow_node("entry", ControlNodeKind::kEntry);
     entry.outputs.push_back(exec_pin("out"));
@@ -402,12 +388,10 @@ TEST_CASE("HybridTokenExecutor preserves sequence output order",
 
     std::vector<std::string> calls;
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.First", [&](const PlanNode&, RunContext&) {
-        calls.push_back("first");
-    }));
-    REQUIRE(registry.register_executor("Test.Second", [&](const PlanNode&, RunContext&) {
-        calls.push_back("second");
-    }));
+    REQUIRE(registry.register_executor(
+        "Test.First", [&](const PlanNode&, RunContext&) { calls.push_back("first"); }));
+    REQUIRE(registry.register_executor(
+        "Test.Second", [&](const PlanNode&, RunContext&) { calls.push_back("second"); }));
 
     RunContext context("hybrid-sequence", "workflow");
     HybridTokenExecutor executor(&registry, nullptr);
@@ -435,18 +419,19 @@ TEST_CASE("HybridTokenExecutor routes a node failure only through an explicit fa
         successor("action-recovery", "action", "failed", "recovery"),
         successor("recovery-return", "recovery", "out", "return"),
     };
-    plan.control_flow.outcome_routes.push_back(outcome_route(
-        "action", "failed", ExecOutcomeClass::kFailure,
-        OutcomeRouteKind::kExplicitSuccessor, "action-recovery", "recovery"));
+    plan.control_flow.outcome_routes.push_back(
+        outcome_route("action", "failed", ExecOutcomeClass::kFailure,
+                      OutcomeRouteKind::kExplicitSuccessor, "action-recovery", "recovery"));
 
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.FailingAction",
-        [](const PlanNode&, RunContext&) { throw std::runtime_error("expected failure"); }));
+    REQUIRE(registry.register_executor("Test.FailingAction", [](const PlanNode&, RunContext&) {
+        throw std::runtime_error("expected failure");
+    }));
     std::size_t recovered = 0;
     REQUIRE(registry.register_executor("Test.Recovery",
-        [&](const PlanNode&, RunContext&) { ++recovered; }));
-    const auto snapshot_path = std::filesystem::temp_directory_path() /
-                               "openocean-hybrid-recovered-snapshot.json";
+                                       [&](const PlanNode&, RunContext&) { ++recovered; }));
+    const auto snapshot_path =
+        std::filesystem::temp_directory_path() / "openocean-hybrid-recovered-snapshot.json";
     std::error_code ec;
     std::filesystem::remove(snapshot_path, ec);
     RunContext context("hybrid-failed-outlet", "workflow");
@@ -463,11 +448,9 @@ TEST_CASE("HybridTokenExecutor routes a node failure only through an explicit fa
     provenance::ProvenanceWriter writer;
     const auto snapshot = writer.read_json(snapshot_path);
     REQUIRE(snapshot.ok());
-    CHECK(snapshot.value().metadata.outcome ==
-          provenance::RunOutcome::kCompletedWithRecovery);
-    const auto failed = std::find_if(
-        snapshot.value().nodes.begin(), snapshot.value().nodes.end(),
-        [](const auto& record) { return record.node_id == "action"; });
+    CHECK(snapshot.value().metadata.outcome == provenance::RunOutcome::kCompletedWithRecovery);
+    const auto failed = std::find_if(snapshot.value().nodes.begin(), snapshot.value().nodes.end(),
+                                     [](const auto& record) { return record.node_id == "action"; });
     REQUIRE(failed != snapshot.value().nodes.end());
     CHECK(failed->failed);
     CHECK(failed->failure_handled);
@@ -491,15 +474,15 @@ TEST_CASE("HybridTokenExecutor routes an unconnected failure to Graph Failed",
         successor("entry-action", "entry", "out", "action"),
     };
     plan.control_flow.outcome_routes.push_back(outcome_route(
-        "action", "failed", ExecOutcomeClass::kFailure,
-        OutcomeRouteKind::kGraphFailed));
+        "action", "failed", ExecOutcomeClass::kFailure, OutcomeRouteKind::kGraphFailed));
 
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.FailingAction",
-        [](const PlanNode&, RunContext&) { throw std::runtime_error("expected failure"); }));
+    REQUIRE(registry.register_executor("Test.FailingAction", [](const PlanNode&, RunContext&) {
+        throw std::runtime_error("expected failure");
+    }));
     std::size_t unreachable_calls = 0;
     REQUIRE(registry.register_executor("Test.Unreachable",
-        [&](const PlanNode&, RunContext&) { ++unreachable_calls; }));
+                                       [&](const PlanNode&, RunContext&) { ++unreachable_calls; }));
     RunContext context("hybrid-graph-failed", "workflow");
     HybridTokenExecutor executor(&registry, nullptr);
 
@@ -531,8 +514,7 @@ TEST_CASE("Hybrid checkpoint preserves handled failures across resume",
     const auto decoded = parse_hybrid_checkpoint(encoded.value());
     REQUIRE(decoded.ok());
     CHECK(decoded.value().version == kHybridCheckpointVersion);
-    CHECK(decoded.value().handled_failure_nodes ==
-          std::vector<std::string>{"compute", "writer"});
+    CHECK(decoded.value().handled_failure_nodes == std::vector<std::string>{"compute", "writer"});
 }
 
 TEST_CASE("Runner executes a typed Blueprint callable from a hybrid action",
@@ -590,16 +572,16 @@ TEST_CASE("Runner executes a typed Blueprint callable from a hybrid action",
 
     std::string collected;
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.LanguageSource",
-        [](const PlanNode& node, RunContext& context) {
+    REQUIRE(registry.register_executor(
+        "Test.LanguageSource", [](const PlanNode& node, RunContext& context) {
             const std::string payload = "42";
             context.put_data(node.node_id, "value", "openocean.test.value.v1", "json",
                              {payload.begin(), payload.end()});
         }));
-    REQUIRE(registry.register_executor("Test.LanguageCollect",
-        [&](const PlanNode& node, RunContext& context) {
-            const auto payload = context.get_data(
-                node.node_id, "result", "openocean.test.value.v1", "json");
+    REQUIRE(registry.register_executor(
+        "Test.LanguageCollect", [&](const PlanNode& node, RunContext& context) {
+            const auto payload =
+                context.get_data(node.node_id, "result", "openocean.test.value.v1", "json");
             collected.assign(payload.begin(), payload.end());
         }));
 
@@ -617,13 +599,11 @@ TEST_CASE("Runner executes a typed Blueprint callable from a hybrid action",
     api::Runner runner;
     const auto result = runner.run(request);
 
-    INFO("stage=" << api::to_string(result.stage)
-                   << " status=" << api::to_string(result.status)
-                   << " total=" << result.execution.total_tasks
-                   << " succeeded=" << result.execution.succeeded
-                   << " failed=" << result.execution.failed
-                   << " skipped=" << result.execution.skipped_by_control
-                   << " event=" << failure_message);
+    INFO("stage=" << api::to_string(result.stage) << " status=" << api::to_string(result.status)
+                  << " total=" << result.execution.total_tasks << " succeeded="
+                  << result.execution.succeeded << " failed=" << result.execution.failed
+                  << " skipped=" << result.execution.skipped_by_control
+                  << " event=" << failure_message);
     for (const auto& diagnostic : result.diagnostics) {
         INFO(diagnostic.code << ": " << diagnostic.message);
     }
@@ -644,9 +624,8 @@ TEST_CASE("HybridTokenExecutor never executes an action without an exec token",
 
     bool called = false;
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.Orphan", [&](const PlanNode&, RunContext&) {
-        called = true;
-    }));
+    REQUIRE(registry.register_executor("Test.Orphan",
+                                       [&](const PlanNode&, RunContext&) { called = true; }));
 
     RunContext context("hybrid-orphan", "workflow");
     HybridTokenExecutor executor(&registry, nullptr);
@@ -673,8 +652,7 @@ TEST_CASE("HybridTokenExecutor executes ForEach iterations in deterministic orde
     loop.control.max_elapsed_ms = 1000;
     loop.control.parameter_pin_id = "items";
     loop.control.body_entry_pin_id = "body";
-    loop.inputs = {exec_pin("in"), exec_pin("continue"), exec_pin("break"),
-                   data_pin("items")};
+    loop.inputs = {exec_pin("in"), exec_pin("continue"), exec_pin("break"), data_pin("items")};
     loop.outputs = {exec_pin("body"), exec_pin("completed"), data_pin("item"),
                     data_pin("index", "int64")};
 
@@ -716,8 +694,15 @@ TEST_CASE("HybridTokenExecutor executes ForEach iterations in deterministic orde
         successor("continue-loop", "continue", "out", "loop", "continue"),
         successor("loop-return", "loop", "completed", "return"),
     };
-    plan.control_flow.loops.push_back({"loop", ControlNodeKind::kForEach, 8, 1000,
-                                       "items", {}, "body", "continue", "break",
+    plan.control_flow.loops.push_back({"loop",
+                                       ControlNodeKind::kForEach,
+                                       8,
+                                       1000,
+                                       "items",
+                                       {},
+                                       "body",
+                                       "continue",
+                                       "break",
                                        "completed"});
 
     std::vector<std::string> values;
@@ -758,8 +743,7 @@ TEST_CASE("Runner resumes hybrid ForEach without repeating committed iterations"
     loop.control.max_elapsed_ms = 1000;
     loop.control.parameter_pin_id = "items";
     loop.control.body_entry_pin_id = "body";
-    loop.inputs = {exec_pin("in"), exec_pin("continue"), exec_pin("break"),
-                   data_pin("items")};
+    loop.inputs = {exec_pin("in"), exec_pin("continue"), exec_pin("break"), data_pin("items")};
     loop.outputs = {exec_pin("body"), exec_pin("completed"), data_pin("item"),
                     data_pin("index", "int64")};
 
@@ -801,32 +785,37 @@ TEST_CASE("Runner resumes hybrid ForEach without repeating committed iterations"
         successor("continue-loop", "continue", "out", "loop", "continue"),
         successor("loop-return", "loop", "completed", "return"),
     };
-    plan.control_flow.loops.push_back({"loop", ControlNodeKind::kForEach, 8, 1000,
-                                       "items", {}, "body", "continue", "break",
+    plan.control_flow.loops.push_back({"loop",
+                                       ControlNodeKind::kForEach,
+                                       8,
+                                       1000,
+                                       "items",
+                                       {},
+                                       "body",
+                                       "continue",
+                                       "break",
                                        "completed"});
 
     std::vector<std::string> values;
     bool requested_pause = false;
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.ResumeItems",
-        [](const PlanNode& node, RunContext& ctx) {
+    REQUIRE(
+        registry.register_executor("Test.ResumeItems", [](const PlanNode& node, RunContext& ctx) {
             const std::string json = "[10,20,30]";
             ctx.put_data(node.node_id, "value", "openocean.test.value.v1", "json",
                          {json.begin(), json.end()});
         }));
-    REQUIRE(registry.register_executor("Test.ResumeStep",
-        [&](const PlanNode& node, RunContext& ctx) {
-            const auto value = ctx.get_data(
-                node.node_id, "item", "openocean.test.value.v1", "json");
-            values.emplace_back(value.begin(), value.end());
-            if (!requested_pause) {
-                requested_pause = true;
-                ctx.request_pause("checkpoint after committed iteration");
-            }
-        }));
+    REQUIRE(registry.register_executor("Test.ResumeStep", [&](const PlanNode& node,
+                                                              RunContext& ctx) {
+        const auto value = ctx.get_data(node.node_id, "item", "openocean.test.value.v1", "json");
+        values.emplace_back(value.begin(), value.end());
+        if (!requested_pause) {
+            requested_pause = true;
+            ctx.request_pause("checkpoint after committed iteration");
+        }
+    }));
 
-    const auto root = std::filesystem::temp_directory_path() /
-                      "openocean-hybrid-checkpoint-test";
+    const auto root = std::filesystem::temp_directory_path() / "openocean-hybrid-checkpoint-test";
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
     REQUIRE(std::filesystem::create_directories(root));
@@ -845,8 +834,8 @@ TEST_CASE("Runner resumes hybrid ForEach without repeating committed iterations"
         pause_diagnostics += diagnostic.code + ": " + diagnostic.message + "\n";
     }
     INFO("pause stage=" << api::to_string(paused.stage)
-                         << " status=" << api::to_string(paused.status)
-                         << "\n" << pause_diagnostics);
+                        << " status=" << api::to_string(paused.status) << "\n"
+                        << pause_diagnostics);
     REQUIRE(paused.execution.paused > 0);
     REQUIRE(values == std::vector<std::string>{"10"});
 
@@ -855,16 +844,14 @@ TEST_CASE("Runner resumes hybrid ForEach without repeating committed iterations"
     REQUIRE(paused_snapshot.ok());
     REQUIRE(paused_snapshot.value().metadata.outcome == provenance::RunOutcome::kPaused);
     REQUIRE(paused_snapshot.value().attributes.at("checkpoint.resumable") == "true");
-    const auto checkpoint_name =
-        paused_snapshot.value().attributes.at("checkpoint.hybrid.path");
+    const auto checkpoint_name = paused_snapshot.value().attributes.at("checkpoint.hybrid.path");
     const auto checkpoint_path = root / checkpoint_name;
     REQUIRE(std::filesystem::is_regular_file(checkpoint_path));
 
     std::ifstream checkpoint_input(checkpoint_path, std::ios::binary);
     REQUIRE(checkpoint_input.good());
-    const std::string checkpoint_text{
-        std::istreambuf_iterator<char>(checkpoint_input),
-        std::istreambuf_iterator<char>()};
+    const std::string checkpoint_text{std::istreambuf_iterator<char>(checkpoint_input),
+                                      std::istreambuf_iterator<char>()};
     REQUIRE_FALSE(checkpoint_text.empty());
 
     {
@@ -900,8 +887,7 @@ TEST_CASE("Runner resumes hybrid ForEach without repeating committed iterations"
     second.resume_snapshot_path = root / "paused.json";
     const auto resumed = runner.resume(second);
 
-    INFO("stage=" << api::to_string(resumed.stage)
-                   << " status=" << api::to_string(resumed.status));
+    INFO("stage=" << api::to_string(resumed.stage) << " status=" << api::to_string(resumed.status));
     for (const auto& diagnostic : resumed.diagnostics) {
         INFO(diagnostic.code << ": " << diagnostic.message);
     }
@@ -964,15 +950,14 @@ TEST_CASE("HybridTokenExecutor re-evaluates While condition at every iteration",
     std::size_t condition_calls = 0;
     std::size_t step_calls = 0;
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.WhileCondition",
-        [&](const PlanNode& node, RunContext& ctx) {
+    REQUIRE(registry.register_executor(
+        "Test.WhileCondition", [&](const PlanNode& node, RunContext& ctx) {
             const std::string value = condition_calls++ < 2 ? "true" : "false";
             ctx.put_data(node.node_id, "value", "openocean.test.value.v1", "bool",
                          {value.begin(), value.end()});
         }));
-    REQUIRE(registry.register_executor("Test.WhileStep", [&](const PlanNode&, RunContext&) {
-        ++step_calls;
-    }));
+    REQUIRE(registry.register_executor("Test.WhileStep",
+                                       [&](const PlanNode&, RunContext&) { ++step_calls; }));
 
     RunContext context("hybrid-while", "workflow");
     HybridTokenExecutor executor(&registry, nullptr);
@@ -989,9 +974,8 @@ TEST_CASE("Runner routes ExecutionPlan v4 through HybridTokenExecutor",
 
     bool called = false;
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.Action", [&](const PlanNode&, RunContext&) {
-        called = true;
-    }));
+    REQUIRE(registry.register_executor("Test.Action",
+                                       [&](const PlanNode&, RunContext&) { called = true; }));
 
     api::RunnerRequest request;
     request.precompiled_plan = plan;
@@ -1011,14 +995,12 @@ TEST_CASE("Runner routes ExecutionPlan v4 through HybridTokenExecutor",
     REQUIRE(called);
 }
 
-TEST_CASE("Runner writes an auditable hybrid RunSnapshot",
-          "[runtime][hybrid][snapshot]") {
+TEST_CASE("Runner writes an auditable hybrid RunSnapshot", "[runtime][hybrid][snapshot]") {
     auto plan = runner_hybrid_plan();
     NodeExecutorRegistry registry;
     REQUIRE(registry.register_executor("Test.Action", [](const PlanNode&, RunContext&) {}));
 
-    const auto root = std::filesystem::temp_directory_path() /
-                      "openocean-hybrid-snapshot-test";
+    const auto root = std::filesystem::temp_directory_path() / "openocean-hybrid-snapshot-test";
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
     REQUIRE(std::filesystem::create_directories(root));
@@ -1046,13 +1028,13 @@ TEST_CASE("Runner writes an auditable hybrid RunSnapshot",
     REQUIRE(snapshot.ok());
     REQUIRE(snapshot.value().attributes.at("execution_model") == "hybrid_token");
     REQUIRE(snapshot.value().attributes.at("context_schema_version") == "1");
-    const auto entry_record = std::find_if(
-        snapshot.value().nodes.begin(), snapshot.value().nodes.end(),
-        [](const auto& record) { return record.node_id == "entry"; });
+    const auto entry_record =
+        std::find_if(snapshot.value().nodes.begin(), snapshot.value().nodes.end(),
+                     [](const auto& record) { return record.node_id == "entry"; });
     REQUIRE(entry_record != snapshot.value().nodes.end());
     REQUIRE(entry_record->attributes.at("control.kind") == "entry");
-    REQUIRE(provenance::validate_run_snapshot_consistency(
-        plan, result.execution, snapshot.value()).empty());
+    REQUIRE(provenance::validate_run_snapshot_consistency(plan, result.execution, snapshot.value())
+                .empty());
 
     std::filesystem::remove_all(root, ec);
 }
@@ -1081,8 +1063,8 @@ TEST_CASE("HybridTokenExecutor merges one selected branch through Flow.Phi",
     rejected.outputs.push_back(data_pin("value"));
 
     auto phi = flow_node("phi", ControlNodeKind::kPhi);
-    phi.inputs = {exec_pin("then_exec"), exec_pin("else_exec"),
-                  data_pin("then_value"), data_pin("else_value")};
+    phi.inputs = {exec_pin("then_exec"), exec_pin("else_exec"), data_pin("then_value"),
+                  data_pin("else_value")};
     phi.outputs = {exec_pin("out"), data_pin("value")};
     auto done = flow_node("return", ControlNodeKind::kReturn);
 
@@ -1123,20 +1105,18 @@ TEST_CASE("HybridTokenExecutor merges one selected branch through Flow.Phi",
     };
 
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("Test.PhiCondition",
-        [](const PlanNode& node, RunContext& ctx) {
+    REQUIRE(
+        registry.register_executor("Test.PhiCondition", [](const PlanNode& node, RunContext& ctx) {
             ctx.put_data(node.node_id, "value", "openocean.test.value.v1", "bool",
-                         {'t','r','u','e'});
+                         {'t', 'r', 'u', 'e'});
         }));
-    REQUIRE(registry.register_executor("Test.PhiSelected",
-        [](const PlanNode& node, RunContext& ctx) {
-            ctx.put_data(node.node_id, "value", "openocean.test.value.v1", "json",
-                         {'4','2'});
+    REQUIRE(
+        registry.register_executor("Test.PhiSelected", [](const PlanNode& node, RunContext& ctx) {
+            ctx.put_data(node.node_id, "value", "openocean.test.value.v1", "json", {'4', '2'});
         }));
-    REQUIRE(registry.register_executor("Test.PhiRejected",
-        [](const PlanNode& node, RunContext& ctx) {
-            ctx.put_data(node.node_id, "value", "openocean.test.value.v1", "json",
-                         {'-','1'});
+    REQUIRE(
+        registry.register_executor("Test.PhiRejected", [](const PlanNode& node, RunContext& ctx) {
+            ctx.put_data(node.node_id, "value", "openocean.test.value.v1", "json", {'-', '1'});
         }));
 
     RunContext context("hybrid-phi", "workflow");

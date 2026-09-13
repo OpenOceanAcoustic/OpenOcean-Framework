@@ -1,26 +1,25 @@
 #pragma once
 
-#include "openocean/concurrency/cancellation_token.hpp"
-#include "openocean/process/process_pool.hpp"
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/compiler/execution_plan.hpp"
-#include "openocean/plugin/manifest.hpp"
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/schema/schema.hpp"
-#include "openocean/types/type_registry.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/compiler/execution_plan.hpp"
+#include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/plugin/manifest.hpp"
+#include "openocean/process/process_pool.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/schema/schema.hpp"
+#include "openocean/types/type_registry.hpp"
 
 namespace openocean::command {
 
@@ -122,11 +121,11 @@ public:
 
 class CommandRuntime {
 public:
-    [[nodiscard]] CommandResult run(const CommandSpec& spec,
-                                    const DataPayload& input_payload,
-                                    concurrency::CancellationToken cancellation = {},
-                                    std::shared_ptr<process::ProcessWorkerBudget> worker_budget = nullptr,
-                                    const void* budget_owner = nullptr) const;
+    [[nodiscard]] CommandResult run(
+        const CommandSpec& spec, const DataPayload& input_payload,
+        concurrency::CancellationToken cancellation = {},
+        std::shared_ptr<process::ProcessWorkerBudget> worker_budget = nullptr,
+        const void* budget_owner = nullptr) const;
 };
 
 struct CommandRuntimeOptions {

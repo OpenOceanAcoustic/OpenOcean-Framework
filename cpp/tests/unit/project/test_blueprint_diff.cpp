@@ -1,10 +1,9 @@
-#include "openocean/project/blueprint_diff.hpp"
-
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
-
-#include <algorithm>
 #include <string_view>
+
+#include "openocean/project/blueprint_diff.hpp"
 
 using namespace openocean;
 
@@ -63,8 +62,7 @@ TEST_CASE("BlueprintDiff ignores object key order and reports semantic payload c
             changed.value().entries.front().after_digest);
 }
 
-TEST_CASE("BlueprintDiff reports stable node and edge ordering",
-          "[unit][project][diff]") {
+TEST_CASE("BlueprintDiff reports stable node and edge ordering", "[unit][project][diff]") {
     auto before = make_document();
     auto after = make_document();
 
@@ -109,22 +107,19 @@ TEST_CASE("BlueprintDiff reports stable node and edge ordering",
 TEST_CASE("BlueprintDiff includes asset metadata dependencies and paths",
           "[unit][project][diff][asset]") {
     project::BlueprintAsset before;
-    before.asset_id = project::AssetId::parse(
-        "11111111-1111-4111-8111-111111111111").value();
+    before.asset_id = project::AssetId::parse("11111111-1111-4111-8111-111111111111").value();
     before.display_name = "Before";
     before.document = make_document();
     auto after = before;
     after.display_name = "After";
     after.dependencies.push_back(project::AssetReference{
-        .asset_id = project::AssetId::parse(
-            "22222222-2222-4222-8222-222222222222").value(),
+        .asset_id = project::AssetId::parse("22222222-2222-4222-8222-222222222222").value(),
         .expected_type = "blueprint",
         .pinned_digest = "xxh256:fixture",
     });
 
-    const auto diff = project::diff_blueprint_assets(
-        before, "Assets/Blueprints/before.oobp.json",
-        after, "Assets/Blueprints/after.oobp.json");
+    const auto diff = project::diff_blueprint_assets(before, "Assets/Blueprints/before.oobp.json",
+                                                     after, "Assets/Blueprints/after.oobp.json");
     REQUIRE(diff.ok());
     const auto has_field = [&](std::string_view field) {
         return std::any_of(diff.value().entries.begin(), diff.value().entries.end(),

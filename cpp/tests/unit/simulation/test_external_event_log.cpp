@@ -1,10 +1,9 @@
-#include "openocean/simulation/external_event_log.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <filesystem>
 #include <fstream>
+
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/simulation/external_event_log.hpp"
 
 namespace {
 
@@ -50,8 +49,7 @@ TEST_CASE("external event log persists assigned order and replays deterministica
     REQUIRE(read.ok());
     REQUIRE(read.value().records.size() == 2);
     CHECK(read.value().records[0].event.sequence == 10);
-    CHECK(read.value().records[1].previous_digest ==
-          read.value().records[0].record_digest);
+    CHECK(read.value().records[1].previous_digest == read.value().records[0].record_digest);
     CHECK(read.value().content_digest == writer.log().content_digest);
 }
 

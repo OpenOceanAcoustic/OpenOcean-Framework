@@ -6,9 +6,7 @@
 namespace openocean {
 namespace runtime {
 
-void NodeContext::set_input(PortValue port) {
-    inputs_[port.name] = std::move(port.data);
-}
+void NodeContext::set_input(PortValue port) { inputs_[port.name] = std::move(port.data); }
 
 std::vector<std::string> NodeContext::input_names() const {
     std::vector<std::string> names;
@@ -29,7 +27,7 @@ void NodeContext::log_error(const std::string& message) {
 
 void NodeContext::emit_diagnostic(diagnostics::Diagnostic diag) {
     diag.node_id = node_id_;
-    diag.run_id  = run_id_;
+    diag.run_id = run_id_;
     diagnostics_.push_back(std::move(diag));
 }
 

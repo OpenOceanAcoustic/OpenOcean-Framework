@@ -1,19 +1,16 @@
-#include "openocean/plugin/editor_exporter.hpp"
-
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
-
-#include <algorithm>
 #include <string>
+
+#include "openocean/plugin/editor_exporter.hpp"
 
 using namespace openocean;
 using namespace openocean::plugin;
 
 namespace {
 
-EditorFieldSpec field(std::string id,
-                      contracts::PayloadValueType type,
-                      bool required,
+EditorFieldSpec field(std::string id, contracts::PayloadValueType type, bool required,
                       std::size_t order) {
     EditorFieldSpec spec;
     spec.id = std::move(id);
@@ -91,11 +88,9 @@ EditorPluginSpec arithmetic_plugin_spec() {
     return spec;
 }
 
-bool has_diagnostic_code(const contracts::ContractValidationResult& result,
-                         std::string_view code) {
-    return std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [&](const auto& diagnostic) {
-        return diagnostic.code == code;
-    });
+bool has_diagnostic_code(const contracts::ContractValidationResult& result, std::string_view code) {
+    return std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                       [&](const auto& diagnostic) { return diagnostic.code == code; });
 }
 
 std::string first_field_id_from_payload_json(const std::string& json_text) {
@@ -126,7 +121,8 @@ TEST_CASE("EditorExporter: exports plugin manifest and payload schemas", "[unit]
     }
 }
 
-TEST_CASE("EditorExporter: generated manifest and schema round-trip through JSON", "[unit][plugin][editor]") {
+TEST_CASE("EditorExporter: generated manifest and schema round-trip through JSON",
+          "[unit][plugin][editor]") {
     auto result = export_editor_plugin(arithmetic_plugin_spec());
     REQUIRE(result.ok());
 
@@ -140,7 +136,8 @@ TEST_CASE("EditorExporter: generated manifest and schema round-trip through JSON
     }
 }
 
-TEST_CASE("EditorExporter: editor JSON preserves display order and metadata", "[unit][plugin][editor]") {
+TEST_CASE("EditorExporter: editor JSON preserves display order and metadata",
+          "[unit][plugin][editor]") {
     auto result = export_editor_plugin(arithmetic_plugin_spec());
     REQUIRE(result.ok());
 
@@ -158,7 +155,8 @@ TEST_CASE("EditorExporter: editor JSON preserves display order and metadata", "[
     REQUIRE(manifest_json.at("nodes").at(0).at("id") == "Example.Arithmetic.Sum");
 }
 
-TEST_CASE("EditorExporter: can disable field sorting for raw editor order", "[unit][plugin][editor]") {
+TEST_CASE("EditorExporter: can disable field sorting for raw editor order",
+          "[unit][plugin][editor]") {
     EditorExportOptions options;
     options.sort_fields_by_display_order = false;
 
@@ -169,7 +167,8 @@ TEST_CASE("EditorExporter: can disable field sorting for raw editor order", "[un
     REQUIRE(first_field_id_from_payload_json(result.payloads[0].editor_json) == "rhs");
 }
 
-TEST_CASE("EditorExporter: validates required plugin and node identifiers", "[unit][plugin][editor]") {
+TEST_CASE("EditorExporter: validates required plugin and node identifiers",
+          "[unit][plugin][editor]") {
     auto spec = arithmetic_plugin_spec();
     spec.plugin_id.clear();
     spec.name.clear();
@@ -210,7 +209,8 @@ TEST_CASE("EditorExporter: validates payload and field declarations", "[unit][pl
     REQUIRE(has_diagnostic_code(result, "OO-EDITOR-FIELD-005"));
 }
 
-TEST_CASE("EditorExporter: validates duplicate fields and display order", "[unit][plugin][editor]") {
+TEST_CASE("EditorExporter: validates duplicate fields and display order",
+          "[unit][plugin][editor]") {
     auto spec = arithmetic_plugin_spec();
     spec.payloads[0].fields[1].id = spec.payloads[0].fields[0].id;
     spec.payloads[0].fields[1].display_order = spec.payloads[0].fields[0].display_order;
@@ -264,7 +264,8 @@ TEST_CASE("EditorExporter: validates missing schema references", "[unit][plugin]
     REQUIRE(has_diagnostic_code(result.validation, "OO-EDITOR-NODE-008"));
 }
 
-TEST_CASE("EditorExporter: validates empty payload fields and duplicate node ids", "[unit][plugin][editor]") {
+TEST_CASE("EditorExporter: validates empty payload fields and duplicate node ids",
+          "[unit][plugin][editor]") {
     auto spec = arithmetic_plugin_spec();
     spec.payloads[0].fields.clear();
     spec.nodes.push_back(spec.nodes[0]);
@@ -288,7 +289,8 @@ TEST_CASE("EditorExporter: validates empty payload and node lists", "[unit][plug
     REQUIRE(has_diagnostic_code(result, "OO-EDITOR-NODE-001"));
 }
 
-TEST_CASE("EditorExporter: defaults omitted node modes and preserves parameter schemas", "[unit][plugin][editor]") {
+TEST_CASE("EditorExporter: defaults omitted node modes and preserves parameter schemas",
+          "[unit][plugin][editor]") {
     auto spec = arithmetic_plugin_spec();
     spec.nodes[0].parameter_schema_ids = {"example.arithmetic.fixed_increment.v1"};
     spec.nodes[0].input_modes.clear();
@@ -310,7 +312,8 @@ TEST_CASE("EditorExporter: defaults omitted node modes and preserves parameter s
     REQUIRE(manifest_json.at("nodes").at(0).at("streaming_modes").size() == 1);
 }
 
-TEST_CASE("EditorExporter: payload export can omit editor-only metadata", "[unit][plugin][editor]") {
+TEST_CASE("EditorExporter: payload export can omit editor-only metadata",
+          "[unit][plugin][editor]") {
     EditorExportOptions options;
     options.include_editor_metadata = false;
 

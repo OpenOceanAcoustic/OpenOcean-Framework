@@ -18,19 +18,21 @@ namespace concurrency {
 // 前向声明 + 共享 State
 // =============================================================================
 
-template <typename T> class Future;
-template <typename T> class Promise;
+template <typename T>
+class Future;
+template <typename T>
+class Promise;
 
 namespace detail {
-    template <typename T>
-    struct FutureState {
-        std::optional<T> value;
-        std::exception_ptr exception;
-        std::atomic<bool> ready{false};
-        bool has_value = false;
-        std::mutex mutex;
-        std::condition_variable cv;
-    };
+template <typename T>
+struct FutureState {
+    std::optional<T> value;
+    std::exception_ptr exception;
+    std::atomic<bool> ready{false};
+    bool has_value = false;
+    std::mutex mutex;
+    std::condition_variable cv;
+};
 }  // namespace detail
 
 // =============================================================================
@@ -45,8 +47,11 @@ public:
     Promise() : state_(std::make_shared<detail::FutureState<T>>()) {}
     ~Promise() {
         if (state_ && !state_->ready.load(std::memory_order_acquire)) {
-            try { throw std::runtime_error("broken promise"); }
-            catch (...) { set_exception(std::current_exception()); }
+            try {
+                throw std::runtime_error("broken promise");
+            } catch (...) {
+                set_exception(std::current_exception());
+            }
         }
     }
 
@@ -95,7 +100,10 @@ public:
     Future(const Future&) = delete;
     Future& operator=(const Future&) = delete;
 
-    [[nodiscard]] T get() { wait(); return extract_value(); }
+    [[nodiscard]] T get() {
+        wait();
+        return extract_value();
+    }
 
     template <typename Rep, typename Period>
     [[nodiscard]] std::optional<T> get_for(const std::chrono::duration<Rep, Period>& timeout) {
@@ -115,8 +123,8 @@ public:
         if (!state_) return false;
         if (state_->ready.load(std::memory_order_acquire)) return true;
         std::unique_lock<std::mutex> lock(state_->mutex);
-        return state_->cv.wait_for(lock, timeout, [this] {
-            return state_->ready.load(std::memory_order_acquire); });
+        return state_->cv.wait_for(
+            lock, timeout, [this] { return state_->ready.load(std::memory_order_acquire); });
     }
 
     [[nodiscard]] bool is_ready() const noexcept {

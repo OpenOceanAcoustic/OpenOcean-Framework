@@ -24,13 +24,13 @@
 ///   auto tmp = arena.allocate(65536, 16);
 /// @endcode
 
-#include "buffer.hpp"
-#include "memory_budget.hpp"
-#include "allocation_stats.hpp"
-
 #include <atomic>
 #include <cstddef>
 #include <mutex>
+
+#include "allocation_stats.hpp"
+#include "buffer.hpp"
+#include "memory_budget.hpp"
 
 namespace openocean {
 namespace memory {

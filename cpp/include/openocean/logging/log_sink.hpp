@@ -2,10 +2,11 @@
 /// @file log_sink.hpp
 /// @brief LogSink — 日志输出目标接口。
 
-#include "log_event.hpp"
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "log_event.hpp"
 
 namespace openocean {
 namespace logging {

@@ -1,21 +1,27 @@
 #include "openocean/schema/schema.hpp"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
+#include <nlohmann/json.hpp>
 
 namespace openocean {
 namespace schema {
 
 std::string_view to_string(FieldType type) noexcept {
     switch (type) {
-        case FieldType::kNull: return "null";
-        case FieldType::kBool: return "bool";
-        case FieldType::kInt64: return "int64";
-        case FieldType::kFloat64: return "float64";
-        case FieldType::kString: return "string";
-        case FieldType::kObject: return "object";
-        case FieldType::kArray: return "array";
+        case FieldType::kNull:
+            return "null";
+        case FieldType::kBool:
+            return "bool";
+        case FieldType::kInt64:
+            return "int64";
+        case FieldType::kFloat64:
+            return "float64";
+        case FieldType::kString:
+            return "string";
+        case FieldType::kObject:
+            return "object";
+        case FieldType::kArray:
+            return "array";
     }
     return "null";
 }
@@ -31,12 +37,8 @@ FieldType field_type_from_string(std::string_view text) noexcept {
 }
 
 bool Field::operator==(const Field& rhs) const noexcept {
-    return name == rhs.name &&
-           type == rhs.type &&
-           required == rhs.required &&
-           unit == rhs.unit &&
-           description == rhs.description &&
-           default_value == rhs.default_value;
+    return name == rhs.name && type == rhs.type && required == rhs.required && unit == rhs.unit &&
+           description == rhs.description && default_value == rhs.default_value;
 }
 
 void to_json(nlohmann::json& j, const Field& field) {
@@ -65,16 +67,13 @@ void from_json(const nlohmann::json& j, Field& field) {
 }
 
 const Field* Schema::find_field(std::string_view field_name) const noexcept {
-    auto it = std::find_if(fields.begin(), fields.end(), [&](const Field& field) {
-        return field.name == field_name;
-    });
+    auto it = std::find_if(fields.begin(), fields.end(),
+                           [&](const Field& field) { return field.name == field_name; });
     return it == fields.end() ? nullptr : &(*it);
 }
 
 bool Schema::operator==(const Schema& rhs) const noexcept {
-    return name == rhs.name &&
-           version == rhs.version &&
-           description == rhs.description &&
+    return name == rhs.name && version == rhs.version && description == rhs.description &&
            fields == rhs.fields;
 }
 

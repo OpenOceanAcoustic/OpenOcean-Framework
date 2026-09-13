@@ -1,9 +1,8 @@
-#include "openocean/core/parameter/parameter_set.hpp"
-
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-
 #include <memory>
+
+#include "openocean/core/parameter/parameter_set.hpp"
 
 using namespace openocean::core;
 
@@ -18,12 +17,14 @@ TEST_CASE("ParameterSet: empty keys and missing lookups are defensive",
 
     auto fallback = ps.get_or("missing", Value::from_string("fallback"));
     const auto* fallback_text = fallback.as_string();
-    if (fallback_text == nullptr) { FAIL("Fallback must be a string"); return; }
+    if (fallback_text == nullptr) {
+        FAIL("Fallback must be a string");
+        return;
+    }
     REQUIRE(*fallback_text == "fallback");
 }
 
-TEST_CASE("ParameterSet: nested parameter set supports dotted path lookup",
-          "[core][parameter]") {
+TEST_CASE("ParameterSet: nested parameter set supports dotted path lookup", "[core][parameter]") {
     auto nested = std::make_shared<ParameterSet>();
     nested->set("inner", Value::from_float64(42.5));
 
@@ -48,9 +49,10 @@ TEST_CASE("ParameterSet: nested insertion ignores invalid key or object",
 
 TEST_CASE("ParameterSet rejects an entire malformed document without partial success",
           "[core][parameter][defensive]") {
-    for (const std::string input : {"", "[]", "{\"unterminated", "{\"a\" 1}", "{\"a\":",
-            "{\"a\":1,\"b\":[1,bad]}", "{\"a\":1,\"a\":2}", "{\"\":1}",
-            "{\"a\":18446744073709551616}", "{\"a\":{}}", "{\"a\":1} trailing"}) {
+    for (const std::string input :
+         {"", "[]", "{\"unterminated", "{\"a\" 1}", "{\"a\":", "{\"a\":1,\"b\":[1,bad]}",
+          "{\"a\":1,\"a\":2}", "{\"\":1}", "{\"a\":18446744073709551616}", "{\"a\":{}}",
+          "{\"a\":1} trailing"}) {
         INFO(input);
         REQUIRE(ParameterSet::parse_json(input).is_error());
         REQUIRE_THROWS_AS(ParameterSet::from_json(input), std::invalid_argument);
@@ -76,9 +78,15 @@ TEST_CASE("ParameterSet preserves escaped keys arrays and multilevel nested valu
     const auto parsed = ParameterSet::from_json(original.to_json());
     REQUIRE(parsed == original);
     const auto* nested = parsed.get_path("parent.child.value");
-    if (nested == nullptr) { FAIL("Nested value must exist"); return; }
+    if (nested == nullptr) {
+        FAIL("Nested value must exist");
+        return;
+    }
     const auto* nested_text = nested->as_string();
-    if (nested_text == nullptr) { FAIL("Nested value must be a string"); return; }
+    if (nested_text == nullptr) {
+        FAIL("Nested value must be a string");
+        return;
+    }
     REQUIRE(*nested_text == "quoted\"\nvalue");
     ParameterSet malformed;
     malformed.set("child", Value::from_string("{broken}"));

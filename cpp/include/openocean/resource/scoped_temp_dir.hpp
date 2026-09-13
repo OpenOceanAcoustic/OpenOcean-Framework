@@ -5,9 +5,10 @@
 /// 构造时在系统临时目录下创建目录，析构时自动递归删除。
 /// 支持手动释放（release()）以保留目录供审计。
 
-#include "openocean/base/status.hpp"
 #include <cstdint>
 #include <string>
+
+#include "openocean/base/status.hpp"
 
 namespace openocean {
 namespace resource {
@@ -60,7 +61,6 @@ public:
 private:
     std::string path_;
     bool owns_ = false;  ///< 是否在析构时删除
-
 };
 
 }  // namespace resource

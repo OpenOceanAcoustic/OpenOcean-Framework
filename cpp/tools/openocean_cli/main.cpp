@@ -1,5 +1,6 @@
-#include <iostream>
 #include <exception>
+#include <iostream>
+
 #include "openocean/cli/cli.hpp"
 
 int main(int argc, const char** argv) try {

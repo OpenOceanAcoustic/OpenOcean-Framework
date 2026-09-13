@@ -1,18 +1,16 @@
-#include "openocean/plugin/runtime_resolver.hpp"
-
-#include "openocean/plugin/sdk.hpp"
-#include "openocean/runtime/blueprint_language_runtime.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
 #include <system_error>
+
+#include "openocean/plugin/runtime_resolver.hpp"
+#include "openocean/plugin/sdk.hpp"
+#include "openocean/runtime/blueprint_language_runtime.hpp"
 
 using namespace openocean;
 using namespace openocean::plugin;
@@ -74,8 +72,7 @@ std::filesystem::path install_legacy_process_package(const TempRoot& temp) {
     auto package = build_core_chain_process_worker_package(worker.string());
     REQUIRE(package.ok());
     const auto descriptor = std::find_if(
-        package.stubs.descriptors.begin(),
-        package.stubs.descriptors.end(),
+        package.stubs.descriptors.begin(), package.stubs.descriptors.end(),
         [](const auto& item) { return item.target == PluginStubTarget::kProcessWorker; });
     REQUIRE(descriptor != package.stubs.descriptors.end());
     descriptor->protocol = "openocean.process_worker.v2";
@@ -95,8 +92,7 @@ std::filesystem::path install_legacy_process_package(const TempRoot& temp) {
     return installed.value().install_root;
 }
 
-RuntimeResolveOptions resolve_options(const TempRoot& temp,
-                                      artifact::SharedArtifactStore* store) {
+RuntimeResolveOptions resolve_options(const TempRoot& temp, artifact::SharedArtifactStore* store) {
     RuntimeResolveOptions options;
     options.plugin_store_root = temp.path / "plugin_store";
     options.plugin_id = "openocean.example.core_chain";
@@ -143,8 +139,10 @@ TEST_CASE("RuntimeResolver: registry listing and lookup are defensive",
     REQUIRE(find_installed_plugin(store, "missing").is_error());
 }
 
-TEST_CASE("RuntimeResolver: installed package resolves optional data-plane facts and rejects unsafe variants",
-          "[unit][plugin][runtime_resolver][defensive]") {
+TEST_CASE(
+    "RuntimeResolver: installed package resolves optional data-plane facts and rejects unsafe "
+    "variants",
+    "[unit][plugin][runtime_resolver][defensive]") {
     TempRoot temp;
     const auto install_root = install_process_package(temp);
 
@@ -160,8 +158,8 @@ TEST_CASE("RuntimeResolver: installed package resolves optional data-plane facts
     REQUIRE(resolved.value().spec.worker.shared_artifacts == nullptr);
     REQUIRE(resolved.value().spec.snapshot_attributes.count("stable_abi.interface_hash") == 1);
 
-    auto registry = nlohmann::ordered_json::parse(read_text(temp.path / "plugin_store" /
-                                                            "registry.json"));
+    auto registry =
+        nlohmann::ordered_json::parse(read_text(temp.path / "plugin_store" / "registry.json"));
     registry["packages"][0]["abi_version"] = "abi-mismatch";
     write_text(temp.path / "plugin_store" / "registry.json", registry.dump(2));
     auto mismatch = resolve_process_worker_runtime(resolve_options(temp, &store));
@@ -187,25 +185,23 @@ TEST_CASE("RuntimeResolver: sample graph and payload loading reject malformed ar
     const auto install_root = install_process_package(temp);
 
     auto graph = load_installed_sample_graph(temp.path / "plugin_store",
-                                             "openocean.example.core_chain",
-                                             "1.0.0");
+                                             "openocean.example.core_chain", "1.0.0");
     REQUIRE(graph.ok());
     REQUIRE(graph.value().id == "openocean.example.core_chain.sdk.sample");
 
     auto payload = load_installed_sample_payload(temp.path / "plugin_store",
-                                                 "openocean.example.core_chain",
-                                                 "1.0.0");
+                                                 "openocean.example.core_chain", "1.0.0");
     REQUIRE(payload.ok());
 
     write_text(install_root / "samples" / "graph.json", "[]");
-    REQUIRE(load_installed_sample_graph(temp.path / "plugin_store",
-                                        "openocean.example.core_chain",
-                                        "1.0.0").is_error());
+    REQUIRE(load_installed_sample_graph(temp.path / "plugin_store", "openocean.example.core_chain",
+                                        "1.0.0")
+                .is_error());
 
     write_text(install_root / "samples" / "input.json", "[]");
     REQUIRE(load_installed_sample_payload(temp.path / "plugin_store",
-                                          "openocean.example.core_chain",
-                                          "1.0.0").is_error());
+                                          "openocean.example.core_chain", "1.0.0")
+                .is_error());
 }
 
 TEST_CASE("RuntimeResolver: graph runtime patch covers success and structural failures",
@@ -217,15 +213,13 @@ TEST_CASE("RuntimeResolver: graph runtime patch covers success and structural fa
     REQUIRE(resolved.ok());
 
     blueprint::Graph empty_id;
-    REQUIRE_FALSE(patch_graph_node_for_runtime(empty_id,
-                                               resolved.value().package.manifest,
+    REQUIRE_FALSE(patch_graph_node_for_runtime(empty_id, resolved.value().package.manifest,
                                                resolved.value().spec)
                       .ok());
 
     blueprint::Graph empty_graph;
     empty_graph.id = "empty";
-    REQUIRE_FALSE(patch_graph_node_for_runtime(empty_graph,
-                                               resolved.value().package.manifest,
+    REQUIRE_FALSE(patch_graph_node_for_runtime(empty_graph, resolved.value().package.manifest,
                                                resolved.value().spec)
                       .ok());
 
@@ -236,9 +230,7 @@ TEST_CASE("RuntimeResolver: graph runtime patch covers success and structural fa
     blueprint::Node node;
     node.id = "sample_node";
     REQUIRE(graph_with_node.add_node(node));
-    REQUIRE_FALSE(patch_graph_node_for_runtime(graph_with_node,
-                                               bad_manifest,
-                                               resolved.value().spec,
+    REQUIRE_FALSE(patch_graph_node_for_runtime(graph_with_node, bad_manifest, resolved.value().spec,
                                                "sample_node")
                       .ok());
 
@@ -249,16 +241,12 @@ TEST_CASE("RuntimeResolver: graph runtime patch covers success and structural fa
     unrelated.manifest_node_id = "Other";
     unrelated.plugin_id = "other.plugin";
     REQUIRE(unmatched.add_node(unrelated));
-    REQUIRE_FALSE(patch_graph_node_for_runtime(unmatched,
-                                               resolved.value().package.manifest,
-                                               resolved.value().spec,
-                                               "sample_node")
+    REQUIRE_FALSE(patch_graph_node_for_runtime(unmatched, resolved.value().package.manifest,
+                                               resolved.value().spec, "sample_node")
                       .ok());
 
-    REQUIRE(patch_graph_node_for_runtime(graph_with_node,
-                                         resolved.value().package.manifest,
-                                         resolved.value().spec,
-                                         "sample_node")
+    REQUIRE(patch_graph_node_for_runtime(graph_with_node, resolved.value().package.manifest,
+                                         resolved.value().spec, "sample_node")
                 .ok());
     REQUIRE(graph_with_node.nodes.front().plugin_id == "openocean.example.core_chain");
     REQUIRE(graph_with_node.nodes.front().inputs.size() == 1);
@@ -270,8 +258,7 @@ TEST_CASE("RuntimeResolver: graph runtime patch covers success and structural fa
 TEST_CASE("RuntimeResolver: installed composite package resolves immutable blueprint facts",
           "[unit][plugin][runtime_resolver][composite]") {
     TempRoot temp;
-    const auto asset_id = project::AssetId::parse(
-        "11111111-1111-4111-8111-111111111111");
+    const auto asset_id = project::AssetId::parse("11111111-1111-4111-8111-111111111111");
     REQUIRE(asset_id.ok());
     blueprint::Graph graph;
     graph.id = "composite.resolver";
@@ -327,9 +314,9 @@ TEST_CASE("RuntimeResolver: installed composite package resolves immutable bluep
     spec.plugin = build_arithmetic_example_plugin_package();
     spec.plugin.spec.plugin_id = "openocean.composite.resolver";
     spec.plugin.spec.name = "Resolver Composite";
-    spec.nodes.push_back(PackageNodeContract{
-        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
-        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.nodes.push_back(PackageNodeContract{std::string(kArithmeticExampleNodeId),
+                                             PluginNodeRole::kAlgorithm, std::nullopt,
+                                             PluginNodeActivationMode::kExecAction});
     spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
     spec.execution.composite = CompositeProgramSpec{
         .root_asset_path = "assets/resolver.oobp.json",
@@ -338,38 +325,37 @@ TEST_CASE("RuntimeResolver: installed composite package resolves immutable bluep
         .execution_digest = execution_digest.value(),
         .max_call_depth = 64,
         .assets = {},
-        .public_bindings = {
-            {.public_pin_id = "input",
-             .direction = CompositePortDirection::kInput,
-             .kind = CompositePortKind::kData,
-             .schema_id = std::string(kArithmeticRequestSchemaId),
-             .type_id = std::string(kArithmeticRequestTypeId),
-             .internal_asset_id = asset.asset_id.value(),
-             .internal_node_id = "entry",
-             .internal_pin_id = "internal_input",
-             .field_path = ""},
-            {.public_pin_id = "output",
-             .direction = CompositePortDirection::kOutput,
-             .kind = CompositePortKind::kData,
-             .schema_id = std::string(kArithmeticRequestSchemaId),
-             .type_id = std::string(kArithmeticRequestTypeId),
-             .internal_asset_id = asset.asset_id.value(),
-             .internal_node_id = "return",
-             .internal_pin_id = "internal_output",
-             .field_path = ""},
-        },
+        .public_bindings =
+            {
+                {.public_pin_id = "input",
+                 .direction = CompositePortDirection::kInput,
+                 .kind = CompositePortKind::kData,
+                 .schema_id = std::string(kArithmeticRequestSchemaId),
+                 .type_id = std::string(kArithmeticRequestTypeId),
+                 .internal_asset_id = asset.asset_id.value(),
+                 .internal_node_id = "entry",
+                 .internal_pin_id = "internal_input",
+                 .field_path = ""},
+                {.public_pin_id = "output",
+                 .direction = CompositePortDirection::kOutput,
+                 .kind = CompositePortKind::kData,
+                 .schema_id = std::string(kArithmeticRequestSchemaId),
+                 .type_id = std::string(kArithmeticRequestTypeId),
+                 .internal_asset_id = asset.asset_id.value(),
+                 .internal_node_id = "return",
+                 .internal_pin_id = "internal_output",
+                 .field_path = ""},
+            },
         .dependencies = {},
     };
 
     CompositeApkgBuildOptions build_options;
     build_options.authoring_root = temp.path;
-    auto archive = build_composite_apkg_archive(
-        spec, temp.path / "resolver.apkg", build_options);
+    auto archive = build_composite_apkg_archive(spec, temp.path / "resolver.apkg", build_options);
     REQUIRE(archive.ok());
     PluginInstallOptions install_options;
     install_options.plugin_store_root = temp.path / "plugin_store";
-    auto installed = install_apkg_package(archive.value().package_root,
-                                          install_options);
+    auto installed = install_apkg_package(archive.value().package_root, install_options);
     REQUIRE(installed.ok());
 
     RuntimeResolveOptions options;
@@ -380,15 +366,13 @@ TEST_CASE("RuntimeResolver: installed composite package resolves immutable bluep
     INFO((resolved.is_error() ? resolved.status().message() : std::string{}));
     REQUIRE(resolved.ok());
     REQUIRE(resolved.value().root_asset.asset_id.value() == asset.asset_id.value());
-    REQUIRE(resolved.value().root_asset.document.content_digest ==
-            asset.document.content_digest);
+    REQUIRE(resolved.value().root_asset.document.content_digest == asset.document.content_digest);
     REQUIRE(resolved.value().package_spec.execution.kind ==
             PackageExecutionKind::kBlueprintProgram);
     REQUIRE(resolved.value().dependencies.empty());
 
     auto compile_options = relaxed_runtime_compile_options("composite-test");
-    auto callable = compile_composite_callable(
-        resolved.value(), {}, compile_options);
+    auto callable = compile_composite_callable(resolved.value(), {}, compile_options);
     INFO((callable.is_error() ? callable.status().message() : std::string{}));
     REQUIRE(callable.ok());
     REQUIRE(callable.value().public_bindings.size() == 2);
@@ -401,8 +385,8 @@ TEST_CASE("RuntimeResolver: installed composite package resolves immutable bluep
     runtime::RunContext context("composite-resolver", "composite");
     runtime::BlueprintLanguageRuntime language(program, executors, nullptr, state);
     const runtime::RunContext::DataPayload payload{'{', '}', '\n'};
-    auto invoked = language.invoke(asset.asset_id.value(), "root/composite",
-                                   {{"input", payload}}, context);
+    auto invoked =
+        language.invoke(asset.asset_id.value(), "root/composite", {{"input", payload}}, context);
     REQUIRE(invoked.ok());
     REQUIRE(invoked.value().outputs.at("output") == payload);
 }
@@ -419,9 +403,9 @@ TEST_CASE("RuntimeResolver: composite package compiles its complete Blueprint as
         value.language.callable.signature_id = std::string(name);
         blueprint::Graph graph;
         graph.id = std::string(name);
-        for (const auto& [node_id, kind] : {
-                 std::pair{"entry", blueprint::LanguageNodeKind::kEntry},
-                 std::pair{"return", blueprint::LanguageNodeKind::kReturn}}) {
+        for (const auto& [node_id, kind] :
+             {std::pair{"entry", blueprint::LanguageNodeKind::kEntry},
+              std::pair{"return", blueprint::LanguageNodeKind::kReturn}}) {
             blueprint::Node node;
             node.id = node_id;
             node.manifest_node_id = "Builtin.Language";
@@ -442,8 +426,7 @@ TEST_CASE("RuntimeResolver: composite package compiles its complete Blueprint as
     call.language.kind = blueprint::LanguageNodeKind::kCall;
     call.language.target_asset_id = helper.asset_id.value();
     REQUIRE(root.document.graph.add_node(std::move(call)));
-    root.dependencies.push_back(
-        {helper.asset_id, std::string("function_blueprint"), std::nullopt});
+    root.dependencies.push_back({helper.asset_id, std::string("function_blueprint"), std::nullopt});
     REQUIRE(root.document.refresh_content_digest().ok());
 
     write_text(temp.path / "assets" / "root.oobp.json", root.to_json());
@@ -458,9 +441,9 @@ TEST_CASE("RuntimeResolver: composite package compiles its complete Blueprint as
     spec.plugin = build_arithmetic_example_plugin_package();
     spec.plugin.spec.plugin_id = "openocean.composite.asset-closure";
     spec.plugin.spec.name = "Asset Closure Composite";
-    spec.nodes.push_back(PackageNodeContract{
-        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
-        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.nodes.push_back(PackageNodeContract{std::string(kArithmeticExampleNodeId),
+                                             PluginNodeRole::kAlgorithm, std::nullopt,
+                                             PluginNodeActivationMode::kExecAction});
     spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
     spec.execution.composite = CompositeProgramSpec{
         .root_asset_path = "assets/root.oobp.json",
@@ -468,20 +451,21 @@ TEST_CASE("RuntimeResolver: composite package compiles its complete Blueprint as
         .content_digest = root.document.content_digest,
         .execution_digest = root_execution.value(),
         .max_call_depth = 64,
-        .assets = {
-            {"assets/root.oobp.json", root.asset_id.value(), root.asset_type,
-             root.document.content_digest, root_execution.value()},
-            {"assets/helper.oobp.json", helper.asset_id.value(), helper.asset_type,
-             helper.document.content_digest, helper_execution.value()},
-        },
+        .assets =
+            {
+                {"assets/root.oobp.json", root.asset_id.value(), root.asset_type,
+                 root.document.content_digest, root_execution.value()},
+                {"assets/helper.oobp.json", helper.asset_id.value(), helper.asset_type,
+                 helper.document.content_digest, helper_execution.value()},
+            },
         .public_bindings = {},
         .dependencies = {},
     };
 
     CompositeApkgBuildOptions build_options;
     build_options.authoring_root = temp.path;
-    auto archive = build_composite_apkg_archive(
-        spec, temp.path / "asset-closure.apkg", build_options);
+    auto archive =
+        build_composite_apkg_archive(spec, temp.path / "asset-closure.apkg", build_options);
     INFO((archive.is_error() ? archive.status().message() : std::string{}));
     REQUIRE(archive.ok());
     PluginInstallOptions install_options;
@@ -496,8 +480,8 @@ TEST_CASE("RuntimeResolver: composite package compiles its complete Blueprint as
     INFO((resolved.is_error() ? resolved.status().message() : std::string{}));
     REQUIRE(resolved.ok());
     REQUIRE(resolved.value().assets.size() == 2);
-    auto program = compile_composite_program(
-        resolved.value(), {}, relaxed_runtime_compile_options("asset-closure"));
+    auto program = compile_composite_program(resolved.value(), {},
+                                             relaxed_runtime_compile_options("asset-closure"));
     INFO((program.is_error() ? program.status().message() : std::string{}));
     REQUIRE(program.ok());
     REQUIRE(program.value().callables.size() == 2);

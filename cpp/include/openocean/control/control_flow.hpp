@@ -1,21 +1,20 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/concurrency/cancellation_token.hpp"
-#include "openocean/concurrency/pause_token.hpp"
-
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
 
-#include <nlohmann/json.hpp>
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/concurrency/pause_token.hpp"
 
 namespace openocean::control {
 
@@ -161,8 +160,7 @@ public:
     explicit IfNode(std::string node_id);
 
     [[nodiscard]] const std::string& node_id() const noexcept { return node_id_; }
-    [[nodiscard]] ControlResult<ControlValue> execute(bool condition,
-                                                      const Branch& then_branch,
+    [[nodiscard]] ControlResult<ControlValue> execute(bool condition, const Branch& then_branch,
                                                       const Branch& else_branch) const;
 
 private:
@@ -176,10 +174,9 @@ public:
     explicit ForEachNode(std::string node_id);
 
     [[nodiscard]] const std::string& node_id() const noexcept { return node_id_; }
-    [[nodiscard]] ControlResult<ControlFlowResult> execute(
-        const std::vector<ControlValue>& values,
-        const Body& body,
-        ControlRunOptions options = {}) const;
+    [[nodiscard]] ControlResult<ControlFlowResult> execute(const std::vector<ControlValue>& values,
+                                                           const Body& body,
+                                                           ControlRunOptions options = {}) const;
 
 private:
     std::string node_id_;

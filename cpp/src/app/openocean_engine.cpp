@@ -1,25 +1,12 @@
 #include "openocean/app/openocean_engine.hpp"
-#include "composite_package_service.hpp"
-#include "openocean/compiler/blueprint_program_compiler.hpp"
-#include "openocean/command/command_runtime.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-
-#include "openocean/process/process_pool.hpp"
-#include "openocean/process/protocol_worker_runtime.hpp"
-#include "openocean/nodes/builtin_nodes.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/report/html_report.hpp"
-#include "openocean/resource/atomic_file_writer.hpp"
-#include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cctype>
-#include <deque>
+#include <chrono>
 #include <cmath>
+#include <deque>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <set>
 #include <thread>
@@ -28,6 +15,18 @@
 #include <unordered_set>
 #include <utility>
 
+#include "composite_package_service.hpp"
+#include "openocean/command/command_runtime.hpp"
+#include "openocean/compiler/blueprint_program_compiler.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/nodes/builtin_nodes.hpp"
+#include "openocean/process/process_pool.hpp"
+#include "openocean/process/protocol_worker_runtime.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/report/html_report.hpp"
+#include "openocean/resource/atomic_file_writer.hpp"
+#include "openocean/resource/failure_artifact_materializer.hpp"
+
 namespace openocean::app {
 
 namespace {
@@ -35,17 +34,10 @@ namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
 
-[[nodiscard]] Status app_status(ErrorCode code,
-                                std::string message,
-                                std::string field_path,
+[[nodiscard]] Status app_status(ErrorCode code, std::string message, std::string field_path,
                                 std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "app.openocean_engine",
-                         {},
-                         {},
-                         std::move(field_path),
-                         std::move(suggestion));
+    return Status::Error(code, std::move(message), "app.openocean_engine", {}, {},
+                         std::move(field_path), std::move(suggestion));
 }
 
 [[nodiscard]] bool valid_id(std::string_view id) noexcept {
@@ -56,32 +48,46 @@ using Json = nlohmann::ordered_json;
 }
 
 [[nodiscard]] bool running(SessionLifecycle lifecycle) noexcept {
-    return lifecycle == SessionLifecycle::kRunning ||
-           lifecycle == SessionLifecycle::kPausing;
+    return lifecycle == SessionLifecycle::kRunning || lifecycle == SessionLifecycle::kPausing;
 }
 
 [[nodiscard]] std::string event_type(runtime::ExecutionEvent::Type type) {
     switch (type) {
-        case runtime::ExecutionEvent::Type::kTaskStarted: return "task_started";
-        case runtime::ExecutionEvent::Type::kTaskCompleted: return "task_completed";
-        case runtime::ExecutionEvent::Type::kTaskFailed: return "task_failed";
-        case runtime::ExecutionEvent::Type::kTaskCancelled: return "task_cancelled";
-        case runtime::ExecutionEvent::Type::kTaskSkippedByCache: return "task_skipped_by_cache";
-        case runtime::ExecutionEvent::Type::kTaskSkippedByResume: return "task_skipped_by_resume";
-        case runtime::ExecutionEvent::Type::kTaskSkippedByControl: return "task_skipped_by_control";
-        case runtime::ExecutionEvent::Type::kControlOutcomeRouted: return "control_outcome_routed";
-        case runtime::ExecutionEvent::Type::kGraphTerminalEntered: return "graph_terminal_entered";
-        case runtime::ExecutionEvent::Type::kRunStarted: return "run_started";
-        case runtime::ExecutionEvent::Type::kRunCompleted: return "run_completed";
-        case runtime::ExecutionEvent::Type::kRunFailed: return "run_failed";
-        case runtime::ExecutionEvent::Type::kRunCancelled: return "run_cancelled";
-        case runtime::ExecutionEvent::Type::kRunPaused: return "run_paused";
+        case runtime::ExecutionEvent::Type::kTaskStarted:
+            return "task_started";
+        case runtime::ExecutionEvent::Type::kTaskCompleted:
+            return "task_completed";
+        case runtime::ExecutionEvent::Type::kTaskFailed:
+            return "task_failed";
+        case runtime::ExecutionEvent::Type::kTaskCancelled:
+            return "task_cancelled";
+        case runtime::ExecutionEvent::Type::kTaskSkippedByCache:
+            return "task_skipped_by_cache";
+        case runtime::ExecutionEvent::Type::kTaskSkippedByResume:
+            return "task_skipped_by_resume";
+        case runtime::ExecutionEvent::Type::kTaskSkippedByControl:
+            return "task_skipped_by_control";
+        case runtime::ExecutionEvent::Type::kControlOutcomeRouted:
+            return "control_outcome_routed";
+        case runtime::ExecutionEvent::Type::kGraphTerminalEntered:
+            return "graph_terminal_entered";
+        case runtime::ExecutionEvent::Type::kRunStarted:
+            return "run_started";
+        case runtime::ExecutionEvent::Type::kRunCompleted:
+            return "run_completed";
+        case runtime::ExecutionEvent::Type::kRunFailed:
+            return "run_failed";
+        case runtime::ExecutionEvent::Type::kRunCancelled:
+            return "run_cancelled";
+        case runtime::ExecutionEvent::Type::kRunPaused:
+            return "run_paused";
     }
     return "unknown";
 }
 
 [[nodiscard]] SessionLifecycle lifecycle_from_result(const api::RunnerResult& result) noexcept {
-    if (result.status == api::RunnerStatus::kSnapshotFailed || result.status == api::RunnerStatus::kTraceFailed)
+    if (result.status == api::RunnerStatus::kSnapshotFailed ||
+        result.status == api::RunnerStatus::kTraceFailed)
         return SessionLifecycle::kFailed;
     if (result.execution.paused > 0U) return SessionLifecycle::kPaused;
     if (result.execution.cancelled > 0U) return SessionLifecycle::kCancelled;
@@ -98,27 +104,22 @@ using Json = nlohmann::ordered_json;
 
 [[nodiscard]] Status ensure_directory(const fs::path& path, std::string field_path) {
     if (path.empty()) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "directory path is empty",
-                          std::move(field_path),
-                          "Configure a writable directory.");
+        return app_status(ErrorCode::kInvalidArgument, "directory path is empty",
+                          std::move(field_path), "Configure a writable directory.");
     }
     std::error_code ec;
     if (fs::exists(path, ec)) {
         if (!fs::is_directory(path, ec) || ec) {
             return app_status(ErrorCode::kInvalidArgument,
-                              "path is not a directory: " + path.string(),
-                              std::move(field_path),
+                              "path is not a directory: " + path.string(), std::move(field_path),
                               "Choose a directory path.");
         }
         return Status::Ok();
     }
     fs::create_directories(path, ec);
     if (ec) {
-        return app_status(ErrorCode::kIoError,
-                          "failed to create directory: " + path.string(),
-                          std::move(field_path),
-                          "Choose a writable directory.");
+        return app_status(ErrorCode::kIoError, "failed to create directory: " + path.string(),
+                          std::move(field_path), "Choose a writable directory.");
     }
     return Status::Ok();
 }
@@ -129,8 +130,7 @@ using Json = nlohmann::ordered_json;
     return ensure_directory(parent, std::move(field_path));
 }
 
-[[nodiscard]] Status write_text_atomic(const fs::path& path,
-                                       const std::string& text,
+[[nodiscard]] Status write_text_atomic(const fs::path& path, const std::string& text,
                                        std::string field_path) {
     auto status = ensure_parent(path, std::move(field_path));
     if (!status.ok()) return status;
@@ -146,10 +146,8 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] Status write_report_from_snapshot(const fs::path& snapshot_path,
                                                 const fs::path& report_path) {
     if (snapshot_path.empty() || report_path.empty()) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "snapshot and report paths are required",
-                          "report",
-                          "Provide both snapshot_path and report_path.");
+        return app_status(ErrorCode::kInvalidArgument, "snapshot and report paths are required",
+                          "report", "Provide both snapshot_path and report_path.");
     }
     provenance::ProvenanceWriter writer;
     auto snapshot = writer.read_json(snapshot_path);
@@ -159,9 +157,8 @@ using Json = nlohmann::ordered_json;
     return write_text_atomic(report_path, builder.render(snapshot.value()), "report_path");
 }
 
-[[nodiscard]] Status append_resource_facts(
-    const fs::path& snapshot_path,
-    const resource::ResourceLedgerSummary& resources) {
+[[nodiscard]] Status append_resource_facts(const fs::path& snapshot_path,
+                                           const resource::ResourceLedgerSummary& resources) {
     if (snapshot_path.empty()) return Status::Ok();
     provenance::ProvenanceWriter writer;
     auto snapshot = writer.read_json(snapshot_path);
@@ -169,8 +166,7 @@ using Json = nlohmann::ordered_json;
     const auto& current = resources.current.observation;
     snapshot.value().attributes["resource.final.quiescent"] =
         current.quiescent() ? "true" : "false";
-    snapshot.value().attributes["resource.final.active_runs"] =
-        std::to_string(current.active_runs);
+    snapshot.value().attributes["resource.final.active_runs"] = std::to_string(current.active_runs);
     snapshot.value().attributes["resource.final.active_thread_tasks"] =
         std::to_string(current.active_thread_tasks);
     snapshot.value().attributes["resource.final.active_worker_leases"] =
@@ -192,8 +188,8 @@ using Json = nlohmann::ordered_json;
     return writer.write_json(snapshot.value(), snapshot_path);
 }
 
-[[nodiscard]] Status append_debug_facts(
-    const fs::path& snapshot_path, const debug::DebugController& controller) {
+[[nodiscard]] Status append_debug_facts(const fs::path& snapshot_path,
+                                        const debug::DebugController& controller) {
     if (snapshot_path.empty()) return Status::Ok();
     provenance::ProvenanceWriter writer;
     auto snapshot = writer.read_json(snapshot_path);
@@ -203,37 +199,29 @@ using Json = nlohmann::ordered_json;
     snapshot.value().attributes["debug.state"] = std::string(debug::to_string(status.state));
     snapshot.value().attributes["debug.pause_reason"] =
         std::string(debug::to_string(status.pause_reason));
-    snapshot.value().attributes["debug.step_mode"] = std::string(debug::to_string(status.step_mode));
+    snapshot.value().attributes["debug.step_mode"] =
+        std::string(debug::to_string(status.step_mode));
     snapshot.value().attributes["debug.breakpoint_id"] = status.breakpoint_id;
     snapshot.value().attributes["debug.breakpoint_hit_count"] =
         std::to_string(status.breakpoint_hit_count);
-    snapshot.value().attributes["debug.command_sequence"] =
-        std::to_string(status.command_sequence);
+    snapshot.value().attributes["debug.command_sequence"] = std::to_string(status.command_sequence);
     snapshot.value().attributes["debug.boundary.kind"] =
         std::string(debug::to_string(status.boundary.kind));
-    snapshot.value().attributes["debug.boundary.asset_id"] =
-        status.boundary.asset_id;
-    snapshot.value().attributes["debug.boundary.call_site_path"] =
-        status.boundary.call_site_path;
-    snapshot.value().attributes["debug.boundary.node_id"] =
-        status.boundary.node_id;
+    snapshot.value().attributes["debug.boundary.asset_id"] = status.boundary.asset_id;
+    snapshot.value().attributes["debug.boundary.call_site_path"] = status.boundary.call_site_path;
+    snapshot.value().attributes["debug.boundary.node_id"] = status.boundary.node_id;
     snapshot.value().attributes["debug.boundary.interface_asset_id"] =
         status.boundary.interface_asset_id;
-    snapshot.value().attributes["debug.boundary.method_id"] =
-        status.boundary.method_id;
+    snapshot.value().attributes["debug.boundary.method_id"] = status.boundary.method_id;
     const auto call_stack = controller.call_stack();
-    snapshot.value().attributes["debug.call_stack_count"] =
-        std::to_string(call_stack.size());
+    snapshot.value().attributes["debug.call_stack_count"] = std::to_string(call_stack.size());
     for (std::size_t index = 0; index < call_stack.size(); ++index) {
         const auto prefix = "debug.call_stack." + std::to_string(index) + ".";
         snapshot.value().attributes[prefix + "frame_id"] = call_stack[index].frame_id;
         snapshot.value().attributes[prefix + "asset_id"] = call_stack[index].asset_id;
-        snapshot.value().attributes[prefix + "asset_digest"] =
-            call_stack[index].asset_digest;
-        snapshot.value().attributes[prefix + "call_site_path"] =
-            call_stack[index].call_site_path;
-        snapshot.value().attributes[prefix + "current_node_id"] =
-            call_stack[index].current_node_id;
+        snapshot.value().attributes[prefix + "asset_digest"] = call_stack[index].asset_digest;
+        snapshot.value().attributes[prefix + "call_site_path"] = call_stack[index].call_site_path;
+        snapshot.value().attributes[prefix + "current_node_id"] = call_stack[index].current_node_id;
     }
     const auto watches = controller.watch_values();
     snapshot.value().attributes["debug.watch_count"] = std::to_string(watches.size());
@@ -242,19 +230,18 @@ using Json = nlohmann::ordered_json;
         snapshot.value().attributes[prefix + "id"] = watches[index].watch_id;
         snapshot.value().attributes[prefix + "digest"] = watches[index].digest;
         snapshot.value().attributes[prefix + "bytes"] = std::to_string(watches[index].bytes);
-        snapshot.value().attributes[prefix + "truncated"] = watches[index].truncated ? "true" : "false";
+        snapshot.value().attributes[prefix + "truncated"] =
+            watches[index].truncated ? "true" : "false";
     }
     return writer.write_json(snapshot.value(), snapshot_path);
 }
 
-[[nodiscard]] Status append_failure_artifact_facts(
-    const fs::path& snapshot_path,
-    const resource::FailureArtifactReport& report) {
+[[nodiscard]] Status append_failure_artifact_facts(const fs::path& snapshot_path,
+                                                   const resource::FailureArtifactReport& report) {
     provenance::ProvenanceWriter writer;
     auto snapshot = writer.read_json(snapshot_path);
     if (snapshot.is_error()) return snapshot.status();
-    snapshot.value().attributes["failure_artifacts.root"] =
-        report.artifact_root.generic_string();
+    snapshot.value().attributes["failure_artifacts.root"] = report.artifact_root.generic_string();
     snapshot.value().attributes["failure_artifacts.manifest"] =
         report.manifest_path.generic_string();
     snapshot.value().attributes["failure_artifacts.copied_files"] =
@@ -271,22 +258,22 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] Result<blueprint::Graph> parse_graph_json(std::string_view graph_json) try {
     auto parsed = Json::parse(graph_json, nullptr, false);
     if (!parsed.is_object()) {
-        return Result<blueprint::Graph>::Error(app_status(
-            ErrorCode::kJsonSyntax,
-            "graph JSON must be a JSON object",
-            "graph_json",
-            "Send a serialized Blueprint Graph object."));
+        return Result<blueprint::Graph>::Error(
+            app_status(ErrorCode::kJsonSyntax, "graph JSON must be a JSON object", "graph_json",
+                       "Send a serialized Blueprint Graph object."));
     }
     if (!parsed.contains("id") && parsed.contains("graph_id")) {
         parsed["id"] = parsed.value("graph_id", std::string{});
     }
     return Result<blueprint::Graph>::Ok(blueprint::Graph::from_json(parsed.dump()));
 } catch (const std::exception& error) {
-    return Result<blueprint::Graph>::Error(app_status(ErrorCode::kParseError,
-        error.what(), "graph_json", "Correct the malformed graph field type."));
+    return Result<blueprint::Graph>::Error(app_status(ErrorCode::kParseError, error.what(),
+                                                      "graph_json",
+                                                      "Correct the malformed graph field type."));
 } catch (...) {
-    return Result<blueprint::Graph>::Error(app_status(ErrorCode::kParseError,
-        "invalid graph input", "graph_json", "Provide a valid graph document."));
+    return Result<blueprint::Graph>::Error(app_status(ErrorCode::kParseError, "invalid graph input",
+                                                      "graph_json",
+                                                      "Provide a valid graph document."));
 }
 
 [[nodiscard]] Json payload_to_json(const runtime::RunContext::DataPayload& payload) {
@@ -295,14 +282,13 @@ using Json = nlohmann::ordered_json;
     return parsed.is_discarded() ? Json::object() : parsed;
 }
 
-[[nodiscard]] std::unordered_map<std::string, runtime::RunContext::DataPayload>
-runtime_payloads(const blueprint::BlueprintDocument& document) {
+[[nodiscard]] std::unordered_map<std::string, runtime::RunContext::DataPayload> runtime_payloads(
+    const blueprint::BlueprintDocument& document) {
     std::unordered_map<std::string, runtime::RunContext::DataPayload> out;
     out.reserve(document.node_payloads.size());
     for (const auto& [node_id, payload] : document.node_payloads) {
         const auto text = payload.dump();
-        out.emplace(node_id,
-                    runtime::RunContext::DataPayload(text.begin(), text.end()));
+        out.emplace(node_id, runtime::RunContext::DataPayload(text.begin(), text.end()));
     }
     return out;
 }
@@ -312,9 +298,8 @@ struct ProductCompileCatalog {
     types::TypeRegistry types;
 };
 
-[[nodiscard]] contracts::PayloadSchema builtin_payload_schema(
-    std::string schema_id,
-    std::string field_id) {
+[[nodiscard]] contracts::PayloadSchema builtin_payload_schema(std::string schema_id,
+                                                              std::string field_id) {
     contracts::PayloadSchema schema;
     schema.schema_id = std::move(schema_id);
     schema.schema_version = "1.0.0";
@@ -330,11 +315,9 @@ struct ProductCompileCatalog {
     const plugin::GeneratedFile& file) {
     auto raw = Json::parse(file.content, nullptr, false);
     if (!raw.is_object()) {
-        return Result<contracts::PayloadSchema>::Error(app_status(
-            ErrorCode::kJsonSyntax,
-            "installed package schema file is invalid JSON",
-            file.relative_path.generic_string(),
-            "Rebuild and reinstall the package."));
+        return Result<contracts::PayloadSchema>::Error(
+            app_status(ErrorCode::kJsonSyntax, "installed package schema file is invalid JSON",
+                       file.relative_path.generic_string(), "Rebuild and reinstall the package."));
     }
     if (auto canonical = raw.find("canonical_schema");
         canonical != raw.end() && canonical->is_object()) {
@@ -343,29 +326,24 @@ struct ProductCompileCatalog {
     auto schema = contracts::PayloadSchema::from_json(raw.dump());
     if (schema.is_error()) {
         return Result<contracts::PayloadSchema>::Error(app_status(
-            ErrorCode::kSchemaViolation,
-            schema.status().message(),
-            file.relative_path.generic_string(),
-            "Regenerate the package interface schema."));
+            ErrorCode::kSchemaViolation, schema.status().message(),
+            file.relative_path.generic_string(), "Regenerate the package interface schema."));
     }
     const auto validation = schema.value().validate();
     if (!validation.ok()) {
         return Result<contracts::PayloadSchema>::Error(app_status(
-            ErrorCode::kSchemaViolation,
-            validation.diagnostics.front().message,
-            file.relative_path.generic_string(),
-            validation.diagnostics.front().suggestion));
+            ErrorCode::kSchemaViolation, validation.diagnostics.front().message,
+            file.relative_path.generic_string(), validation.diagnostics.front().suggestion));
     }
     return schema;
 }
 
-[[nodiscard]] api::RunnerResult invalid_runner_result(std::string message,
-                                                      std::string field_path) {
+[[nodiscard]] api::RunnerResult invalid_runner_result(std::string message, std::string field_path) {
     api::RunnerResult result;
     result.stage = api::RunnerStage::kRequestValidation;
     result.status = api::RunnerStatus::kInvalidRequest;
-    auto diagnostic = diagnostics::Diagnostic::error("OO-APP-ENGINE-REQUEST-001",
-                                                    std::move(message));
+    auto diagnostic =
+        diagnostics::Diagnostic::error("OO-APP-ENGINE-REQUEST-001", std::move(message));
     diagnostic.field_path = std::move(field_path);
     result.diagnostics.push_back(std::move(diagnostic));
     return result;
@@ -381,8 +359,7 @@ struct ProductCompileCatalog {
     return policy;
 }
 
-[[nodiscard]] concurrency::ThreadPoolOptions thread_pool_options(
-    const EngineConfig& config) {
+[[nodiscard]] concurrency::ThreadPoolOptions thread_pool_options(const EngineConfig& config) {
     concurrency::ThreadPoolOptions options;
     options.num_workers = config.thread_pool_workers;
     options.num_io_workers = config.thread_pool_io_workers;
@@ -391,8 +368,7 @@ struct ProductCompileCatalog {
     return options;
 }
 
-[[nodiscard]] artifact::SharedArtifactBudget shared_artifact_budget(
-    const EngineConfig& config) {
+[[nodiscard]] artifact::SharedArtifactBudget shared_artifact_budget(const EngineConfig& config) {
     artifact::SharedArtifactBudget budget;
     budget.max_total_bytes = config.shared_artifact_budget_bytes;
     budget.max_run_bytes = config.shared_artifact_budget_bytes;
@@ -430,8 +406,7 @@ struct ProductCompileCatalog {
     return out.empty() ? "socket" : out;
 }
 
-[[nodiscard]] std::string socket_id(std::string_view pin_id,
-                                    std::string_view field_path) {
+[[nodiscard]] std::string socket_id(std::string_view pin_id, std::string_view field_path) {
     return std::string(pin_id) + "::" + std::string(field_path);
 }
 
@@ -443,8 +418,7 @@ struct ProductCompileCatalog {
            "::" + std::string(manifest_node_id);
 }
 
-[[nodiscard]] std::string pin_id_for_schema(std::string_view prefix,
-                                            std::size_t index,
+[[nodiscard]] std::string pin_id_for_schema(std::string_view prefix, std::size_t index,
                                             std::size_t count) {
     if (count <= 1U) return std::string(prefix);
     return std::string(prefix) + std::to_string(index + 1U);
@@ -453,24 +427,17 @@ struct ProductCompileCatalog {
 [[nodiscard]] std::string default_widget_for_type(std::string_view type) {
     if (type == "float64" || type == "int64") return "number";
     if (type == "bool") return "checkbox";
-    if (type == "json" || type == "array_float64" || type == "tensor_float64" ||
-        type == "object" || type == "array") {
+    if (type == "json" || type == "array_float64" || type == "tensor_float64" || type == "object" ||
+        type == "array") {
         return "json";
     }
     return "text";
 }
 
-void add_builtin_socket(BlueprintNodeTemplate& node,
-                        std::string pin_id,
-                        std::string field_path,
-                        SocketDirection direction,
-                        std::string schema_id,
-                        std::string type_id,
-                        std::string value_type,
-                        std::string widget,
-                        std::string display_name,
-                        bool required = false,
-                        std::vector<std::string> enum_values = {}) {
+void add_builtin_socket(BlueprintNodeTemplate& node, std::string pin_id, std::string field_path,
+                        SocketDirection direction, std::string schema_id, std::string type_id,
+                        std::string value_type, std::string widget, std::string display_name,
+                        bool required = false, std::vector<std::string> enum_values = {}) {
     BlueprintSocketDescriptor socket;
     socket.pin_id = std::move(pin_id);
     socket.field_path = std::move(field_path);
@@ -490,12 +457,9 @@ void add_builtin_socket(BlueprintNodeTemplate& node,
     node.sockets.push_back(std::move(socket));
 }
 
-void add_exec_socket(BlueprintNodeTemplate& node,
-                     std::string pin_id,
-                     SocketDirection direction,
+void add_exec_socket(BlueprintNodeTemplate& node, std::string pin_id, SocketDirection direction,
                      std::string display_name,
-                     blueprint::ExecOutcomeClass outcome_class =
-                         blueprint::ExecOutcomeClass::kNone,
+                     blueprint::ExecOutcomeClass outcome_class = blueprint::ExecOutcomeClass::kNone,
                      bool terminal_allowed = false) {
     BlueprintSocketDescriptor socket;
     socket.socket_id = socket_id(pin_id, "exec");
@@ -527,7 +491,7 @@ void add_exec_socket(BlueprintNodeTemplate& node,
 }
 
 [[nodiscard]] BlueprintNodeTemplate builtin_template(std::string manifest_node_id,
-                                                      std::string display_name) {
+                                                     std::string display_name) {
     BlueprintNodeTemplate out;
     out.node_template_id = node_template_id("openocean.builtin", "0.7.0", manifest_node_id);
     out.manifest_node_id = std::move(manifest_node_id);
@@ -541,21 +505,12 @@ void add_exec_socket(BlueprintNodeTemplate& node,
 
 [[nodiscard]] std::vector<BlueprintNodeTemplate> builtin_node_templates() {
     std::vector<BlueprintNodeTemplate> templates;
-    auto add_value = [&](std::string manifest_node_id,
-                         std::string display_name,
-                         std::string value_type,
-                         std::string widget) {
+    auto add_value = [&](std::string manifest_node_id, std::string display_name,
+                         std::string value_type, std::string widget) {
         auto node = builtin_template(std::move(manifest_node_id), std::move(display_name));
         node.activation_mode = "pure_data";
-        add_builtin_socket(node,
-                           "value",
-                           "value",
-                           SocketDirection::kOutput,
-                           "BuiltinValue",
-                           "builtin.value",
-                           std::move(value_type),
-                           std::move(widget),
-                           "Value",
+        add_builtin_socket(node, "value", "value", SocketDirection::kOutput, "BuiltinValue",
+                           "builtin.value", std::move(value_type), std::move(widget), "Value",
                            true);
         templates.push_back(std::move(node));
     };
@@ -568,32 +523,32 @@ void add_exec_socket(BlueprintNodeTemplate& node,
     add_value("Builtin.Value.FilePath", "File Path", "string", "text");
 
     auto save_json = builtin_template("Builtin.Sink.SaveJson", "Save JSON");
-    add_builtin_socket(save_json, "data", "value", SocketDirection::kInput,
-                       "BuiltinValue", "builtin.value", "json", "json", "Data", true);
+    add_builtin_socket(save_json, "data", "value", SocketDirection::kInput, "BuiltinValue",
+                       "builtin.value", "json", "json", "Data", true);
     add_builtin_socket(save_json, "summary", "summary", SocketDirection::kOutput,
-                       "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary", true);
+                       "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary",
+                       true);
     templates.push_back(std::move(save_json));
 
     auto save_artifact = builtin_template("Builtin.Sink.SaveArtifact", "Save Artifact");
-    add_builtin_socket(save_artifact, "artifact", "value", SocketDirection::kInput,
-                       "BuiltinValue", "builtin.value", "json", "json", "Artifact", true);
+    add_builtin_socket(save_artifact, "artifact", "value", SocketDirection::kInput, "BuiltinValue",
+                       "builtin.value", "json", "json", "Artifact", true);
     add_builtin_socket(save_artifact, "summary", "summary", SocketDirection::kOutput,
-                       "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary", true);
+                       "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary",
+                       true);
     templates.push_back(std::move(save_artifact));
 
     auto plot = builtin_template("Builtin.Sink.PlotPreview", "Plot Preview");
-    add_builtin_socket(plot, "data", "value", SocketDirection::kInput,
-                       "BuiltinValue", "builtin.value", "json", "json", "Data", true);
-    add_builtin_socket(plot, "summary", "summary", SocketDirection::kOutput,
-                       "BuiltinSinkSummary", "builtin.sink_summary", "json", "json", "Summary", true);
+    add_builtin_socket(plot, "data", "value", SocketDirection::kInput, "BuiltinValue",
+                       "builtin.value", "json", "json", "Data", true);
+    add_builtin_socket(plot, "summary", "summary", SocketDirection::kOutput, "BuiltinSinkSummary",
+                       "builtin.sink_summary", "json", "json", "Summary", true);
     templates.push_back(std::move(plot));
 
-    const auto add_flow = [&](std::string manifest_node_id,
-                              std::string display_name,
+    const auto add_flow = [&](std::string manifest_node_id, std::string display_name,
                               blueprint::ControlNodeKind kind) -> BlueprintNodeTemplate& {
         BlueprintNodeTemplate node;
-        node.node_template_id = node_template_id(
-            "openocean.flow", "1", manifest_node_id);
+        node.node_template_id = node_template_id("openocean.flow", "1", manifest_node_id);
         node.manifest_node_id = std::move(manifest_node_id);
         node.display_name = std::move(display_name);
         node.plugin_display_name = "OpenOcean Flow";
@@ -614,26 +569,23 @@ void add_exec_socket(BlueprintNodeTemplate& node,
     auto& flow_branch = add_flow("Flow.Branch", "Branch", blueprint::ControlNodeKind::kIf);
     add_exec_socket(flow_branch, "in", SocketDirection::kInput, "In");
     add_builtin_socket(flow_branch, "condition", "value", SocketDirection::kInput,
-                       "openocean.flow.bool.v1", "bool", "bool", "checkbox",
-                       "Condition", true);
+                       "openocean.flow.bool.v1", "bool", "bool", "checkbox", "Condition", true);
     add_exec_socket(flow_branch, "then", SocketDirection::kOutput, "Then");
     add_exec_socket(flow_branch, "else", SocketDirection::kOutput, "Else");
 
-    auto& flow_sequence = add_flow(
-        "Flow.Sequence", "Sequence", blueprint::ControlNodeKind::kSequence);
+    auto& flow_sequence =
+        add_flow("Flow.Sequence", "Sequence", blueprint::ControlNodeKind::kSequence);
     add_exec_socket(flow_sequence, "in", SocketDirection::kInput, "In");
     add_exec_socket(flow_sequence, "01", SocketDirection::kOutput, "Then 1");
     add_exec_socket(flow_sequence, "02", SocketDirection::kOutput, "Then 2");
     add_exec_socket(flow_sequence, "03", SocketDirection::kOutput, "Then 3");
 
-    auto& flow_foreach = add_flow(
-        "Flow.ForEach", "For Each", blueprint::ControlNodeKind::kForEach);
+    auto& flow_foreach = add_flow("Flow.ForEach", "For Each", blueprint::ControlNodeKind::kForEach);
     add_exec_socket(flow_foreach, "in", SocketDirection::kInput, "In");
     add_exec_socket(flow_foreach, "continue", SocketDirection::kInput, "Continue");
     add_exec_socket(flow_foreach, "break", SocketDirection::kInput, "Break");
     add_builtin_socket(flow_foreach, "items", "value", SocketDirection::kInput,
-                       "openocean.flow.array.v1", "json", "array", "array",
-                       "Items", true);
+                       "openocean.flow.array.v1", "json", "array", "array", "Items", true);
     add_exec_socket(flow_foreach, "body", SocketDirection::kOutput, "Body");
     add_exec_socket(flow_foreach, "completed", SocketDirection::kOutput, "Completed");
     add_builtin_socket(flow_foreach, "item", "value", SocketDirection::kOutput,
@@ -646,13 +598,12 @@ void add_exec_socket(BlueprintNodeTemplate& node,
     add_exec_socket(flow_while, "continue", SocketDirection::kInput, "Continue");
     add_exec_socket(flow_while, "break", SocketDirection::kInput, "Break");
     add_builtin_socket(flow_while, "condition", "value", SocketDirection::kInput,
-                       "openocean.flow.bool.v1", "bool", "bool", "checkbox",
-                       "Condition", true);
+                       "openocean.flow.bool.v1", "bool", "bool", "checkbox", "Condition", true);
     add_exec_socket(flow_while, "body", SocketDirection::kOutput, "Body");
     add_exec_socket(flow_while, "completed", SocketDirection::kOutput, "Completed");
 
-    auto& flow_continue = add_flow(
-        "Flow.Continue", "Continue", blueprint::ControlNodeKind::kContinue);
+    auto& flow_continue =
+        add_flow("Flow.Continue", "Continue", blueprint::ControlNodeKind::kContinue);
     add_exec_socket(flow_continue, "in", SocketDirection::kInput, "In");
     add_exec_socket(flow_continue, "out", SocketDirection::kOutput, "Out");
 
@@ -664,25 +615,20 @@ void add_exec_socket(BlueprintNodeTemplate& node,
     add_exec_socket(flow_phi, "then_exec", SocketDirection::kInput, "Then");
     add_exec_socket(flow_phi, "else_exec", SocketDirection::kInput, "Else");
     add_builtin_socket(flow_phi, "then_value", "value", SocketDirection::kInput,
-                       "openocean.flow.value.v1", "json", "json", "json",
-                       "Then Value", false);
+                       "openocean.flow.value.v1", "json", "json", "json", "Then Value", false);
     add_builtin_socket(flow_phi, "else_value", "value", SocketDirection::kInput,
-                       "openocean.flow.value.v1", "json", "json", "json",
-                       "Else Value", false);
+                       "openocean.flow.value.v1", "json", "json", "json", "Else Value", false);
     add_exec_socket(flow_phi, "out", SocketDirection::kOutput, "Out");
     add_builtin_socket(flow_phi, "value", "value", SocketDirection::kOutput,
                        "openocean.flow.value.v1", "json", "json", "json", "Value", true);
 
-    auto& flow_return = add_flow(
-        "Flow.Return", "Return", blueprint::ControlNodeKind::kReturn);
+    auto& flow_return = add_flow("Flow.Return", "Return", blueprint::ControlNodeKind::kReturn);
     add_exec_socket(flow_return, "in", SocketDirection::kInput, "In");
 
-    const auto add_language = [&](std::string manifest_node_id,
-                                  std::string display_name,
+    const auto add_language = [&](std::string manifest_node_id, std::string display_name,
                                   std::string language_kind) {
         BlueprintNodeTemplate node;
-        node.node_template_id = node_template_id(
-            "openocean.language", "1", manifest_node_id);
+        node.node_template_id = node_template_id("openocean.language", "1", manifest_node_id);
         node.manifest_node_id = std::move(manifest_node_id);
         node.display_name = std::move(display_name);
         node.plugin_display_name = "OpenOcean Blueprint Language";
@@ -713,12 +659,8 @@ void add_exec_socket(BlueprintNodeTemplate& node,
 }
 
 [[nodiscard]] BlueprintSocketDescriptor socket_from_field_json(
-    const Json& field,
-    const BlueprintNodeTemplate& node,
-    std::string pin_id,
-    SocketDirection direction,
-    std::string schema_id,
-    std::string type_id) {
+    const Json& field, const BlueprintNodeTemplate& node, std::string pin_id,
+    SocketDirection direction, std::string schema_id, std::string type_id) {
     BlueprintSocketDescriptor out;
     out.node_template_id = node.node_template_id;
     out.pin_id = std::move(pin_id);
@@ -741,7 +683,8 @@ void add_exec_socket(BlueprintNodeTemplate& node,
         out.group = editor->value("group", std::string{"General"});
         out.importance = editor->value("importance", std::string{});
         out.connectable = editor->value("connectable", true);
-        if (out.display_name.empty()) out.display_name = editor->value("display_name", out.field_path);
+        if (out.display_name.empty())
+            out.display_name = editor->value("display_name", out.field_path);
     } else {
         out.widget = default_widget_for_type(out.value_type);
         out.group = "General";
@@ -768,7 +711,8 @@ void add_exec_socket(BlueprintNodeTemplate& node,
         }
         if (auto canonical = json.find("canonical_schema");
             canonical != json.end() && canonical->is_object()) {
-            if (auto fields = canonical->find("fields"); fields != canonical->end() && fields->is_array()) {
+            if (auto fields = canonical->find("fields");
+                fields != canonical->end() && fields->is_array()) {
                 fields_by_schema.emplace(schema_id, fields->get<std::vector<Json>>());
             }
         }
@@ -794,13 +738,11 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     for (const auto& manifest_node : package.manifest.nodes) {
         BlueprintNodeTemplate node;
         node.node_template_id = node_template_id(package.manifest.plugin_id,
-                                                package.manifest.version,
-                                                manifest_node.id);
+                                                 package.manifest.version, manifest_node.id);
         node.manifest_node_id = manifest_node.id;
         node.display_name = manifest_node.display_name;
-        node.plugin_display_name = package.manifest.name.empty()
-                                       ? package.manifest.plugin_id
-                                       : package.manifest.name;
+        node.plugin_display_name =
+            package.manifest.name.empty() ? package.manifest.plugin_id : package.manifest.name;
         node.plugin_id = package.manifest.plugin_id;
         node.plugin_version = package.manifest.version;
         node.abi_version = package.manifest.abi_version;
@@ -808,10 +750,10 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
         if (const auto contract = package_nodes.find(manifest_node.id);
             contract != package_nodes.end()) {
             node.node_role = std::string(plugin::to_string(contract->second.role));
-            node.activation_mode =
-                std::string(plugin::to_string(contract->second.activation_mode));
+            node.activation_mode = std::string(plugin::to_string(contract->second.activation_mode));
             node.category = node.node_role == "sink" || node.node_role == "visualization"
-                                ? "output" : node.node_role;
+                                ? "output"
+                                : node.node_role;
             if (contract->second.adapter.has_value()) {
                 const auto& adapter = *contract->second.adapter;
                 node.adapter_source_schema_id = adapter.source_schema_id;
@@ -829,12 +771,8 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
             const auto fields_it = fields_by_schema.find(schema_id);
             if (fields_it == fields_by_schema.end()) continue;
             for (const auto& field : fields_it->second) {
-                auto socket = socket_from_field_json(field,
-                                                     node,
-                                                     pin_id,
-                                                     SocketDirection::kInput,
-                                                     schema_id,
-                                                     schema_id + ".payload");
+                auto socket = socket_from_field_json(field, node, pin_id, SocketDirection::kInput,
+                                                     schema_id, schema_id + ".payload");
                 if (!socket.field_path.empty()) node.sockets.push_back(std::move(socket));
             }
         }
@@ -844,12 +782,8 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
             const auto fields_it = fields_by_schema.find(schema_id);
             if (fields_it == fields_by_schema.end()) continue;
             for (const auto& field : fields_it->second) {
-                auto socket = socket_from_field_json(field,
-                                                     node,
-                                                     pin_id,
-                                                     SocketDirection::kOutput,
-                                                     schema_id,
-                                                     schema_id + ".payload");
+                auto socket = socket_from_field_json(field, node, pin_id, SocketDirection::kOutput,
+                                                     schema_id, schema_id + ".payload");
                 if (!socket.field_path.empty()) node.sockets.push_back(std::move(socket));
             }
         }
@@ -877,16 +811,12 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
 }
 
 [[nodiscard]] const BlueprintSocketDescriptor* find_socket(
-    const std::vector<BlueprintNodeTemplate>& templates,
-    const blueprint::Node& node,
-    std::string_view pin_id,
-    std::string_view field_path,
-    SocketDirection direction) {
+    const std::vector<BlueprintNodeTemplate>& templates, const blueprint::Node& node,
+    std::string_view pin_id, std::string_view field_path, SocketDirection direction) {
     for (const auto& templ : templates) {
         if (!template_matches_node(templ, node)) continue;
         for (const auto& socket : templ.sockets) {
-            if (socket.pin_id == pin_id &&
-                socket.field_path == field_path &&
+            if (socket.pin_id == pin_id && socket.field_path == field_path &&
                 socket.direction == direction) {
                 return &socket;
             }
@@ -895,8 +825,7 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     return nullptr;
 }
 
-[[nodiscard]] std::string unique_node_id(const blueprint::Graph& graph,
-                                         std::string base) {
+[[nodiscard]] std::string unique_node_id(const blueprint::Graph& graph, std::string base) {
     base = sanitize_id(base);
     if (graph.find_node(base) == nullptr) return base;
     for (std::size_t i = 2; i < 1000; ++i) {
@@ -906,8 +835,7 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     return base + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
 }
 
-[[nodiscard]] std::string unique_edge_id(const blueprint::Graph& graph,
-                                         std::string base) {
+[[nodiscard]] std::string unique_edge_id(const blueprint::Graph& graph, std::string base) {
     base = sanitize_id(base);
     if (graph.find_edge(base) == nullptr) return base;
     for (std::size_t i = 2; i < 1000; ++i) {
@@ -917,10 +845,8 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     return base + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
 }
 
-[[nodiscard]] blueprint::Pin graph_pin(std::string id,
-                                       blueprint::PinDirection direction,
-                                       std::string schema_id,
-                                       std::string type_id,
+[[nodiscard]] blueprint::Pin graph_pin(std::string id, blueprint::PinDirection direction,
+                                       std::string schema_id, std::string type_id,
                                        blueprint::PinKind kind = blueprint::PinKind::kData) {
     blueprint::Pin pin;
     pin.id = std::move(id);
@@ -935,8 +861,7 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
 
 [[nodiscard]] blueprint::Node make_value_control_node(std::string node_id,
                                                       std::string manifest_node_id,
-                                                      std::string display_name,
-                                                      double x,
+                                                      std::string display_name, double x,
                                                       double y) {
     blueprint::Node node;
     node.id = std::move(node_id);
@@ -947,10 +872,8 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     node.abi_version = "m07";
     node.contract_version = 1;
     node.activation_mode = blueprint::NodeActivationMode::kPureData;
-    node.outputs.push_back(graph_pin("value",
-                                     blueprint::PinDirection::kOutput,
-                                     "BuiltinValue",
-                                     "builtin.value"));
+    node.outputs.push_back(
+        graph_pin("value", blueprint::PinDirection::kOutput, "BuiltinValue", "builtin.value"));
     node.metadata.position_x = x;
     node.metadata.position_y = y;
     return node;
@@ -959,41 +882,32 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
 [[nodiscard]] std::string manifest_node_for_sink_kind(SocketSinkKind kind);
 [[nodiscard]] std::string input_pin_for_sink_kind(SocketSinkKind kind);
 
-[[nodiscard]] blueprint::Node make_sink_node(std::string node_id,
-                                             SocketSinkKind kind,
-                                             double x,
+[[nodiscard]] blueprint::Node make_sink_node(std::string node_id, SocketSinkKind kind, double x,
                                              double y) {
     blueprint::Node node;
     node.id = std::move(node_id);
     node.manifest_node_id = manifest_node_for_sink_kind(kind);
-    node.display_name = kind == SocketSinkKind::kSaveArtifact
-        ? "Save Artifact"
-        : kind == SocketSinkKind::kPlotPreview ? "Plot Preview" : "Save JSON";
+    node.display_name = kind == SocketSinkKind::kSaveArtifact  ? "Save Artifact"
+                        : kind == SocketSinkKind::kPlotPreview ? "Plot Preview"
+                                                               : "Save JSON";
     node.plugin_id = "openocean.builtin";
     node.plugin_version = "0.7.0";
     node.abi_version = "m07";
     node.contract_version = 1;
     node.activation_mode = blueprint::NodeActivationMode::kExecAction;
-    node.inputs.push_back(graph_pin(input_pin_for_sink_kind(kind),
-                                    blueprint::PinDirection::kInput,
-                                    "BuiltinValue",
-                                    "builtin.value"));
-    node.outputs.push_back(graph_pin("summary",
-                                     blueprint::PinDirection::kOutput,
-                                     "BuiltinSinkSummary",
-                                     "builtin.sink_summary"));
+    node.inputs.push_back(graph_pin(input_pin_for_sink_kind(kind), blueprint::PinDirection::kInput,
+                                    "BuiltinValue", "builtin.value"));
+    node.outputs.push_back(graph_pin("summary", blueprint::PinDirection::kOutput,
+                                     "BuiltinSinkSummary", "builtin.sink_summary"));
     node.metadata.position_x = x;
     node.metadata.position_y = y;
     return node;
 }
 
-[[nodiscard]] blueprint::Edge make_field_binding_edge(std::string edge_id,
-                                                      std::string source_node_id,
-                                                      std::string source_pin_id,
-                                                      std::string target_node_id,
-                                                      std::string target_pin_id,
-                                                      std::string source_field,
-                                                      std::string target_field) {
+[[nodiscard]] blueprint::Edge make_field_binding_edge(
+    std::string edge_id, std::string source_node_id, std::string source_pin_id,
+    std::string target_node_id, std::string target_pin_id, std::string source_field,
+    std::string target_field) {
     blueprint::Edge edge;
     edge.id = std::move(edge_id);
     edge.from_node_id = std::move(source_node_id);
@@ -1003,8 +917,8 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     edge.kind = blueprint::EdgeKind::kData;
     contracts::FieldBinding binding;
     binding.target_field = std::move(target_field);
-    binding.source = contracts::BindingSource::upstream_field(edge.from_node_id,
-                                                              std::move(source_field));
+    binding.source =
+        contracts::BindingSource::upstream_field(edge.from_node_id, std::move(source_field));
     edge.field_bindings.push_back(std::move(binding));
     return edge;
 }
@@ -1019,7 +933,8 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
 [[nodiscard]] SocketValueKind infer_value_kind(const BlueprintSocketDescriptor& socket) {
     if (!socket.enum_values.empty() || socket.widget == "select") return SocketValueKind::kEnum;
     if (socket.widget == "checkbox" || socket.value_type == "bool") return SocketValueKind::kBool;
-    if (socket.widget == "number" || socket.value_type == "float64" || socket.value_type == "int64") {
+    if (socket.widget == "number" || socket.value_type == "float64" ||
+        socket.value_type == "int64") {
         return SocketValueKind::kNumber;
     }
     if (socket.widget == "array" || socket.value_type.find("array") != std::string::npos ||
@@ -1043,20 +958,30 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     if (kind == SocketValueKind::kAuto) return true;
     if (kind == inferred) return true;
     if (kind == SocketValueKind::kString && socket.value_type == "string") return true;
-    if (kind == SocketValueKind::kJson && (socket.value_type == "json" || socket.widget == "object")) return true;
+    if (kind == SocketValueKind::kJson &&
+        (socket.value_type == "json" || socket.widget == "object"))
+        return true;
     return false;
 }
 
 [[nodiscard]] std::string manifest_node_for_value_kind(SocketValueKind kind) {
     switch (kind) {
-        case SocketValueKind::kNumber: return "Builtin.Value.Number";
-        case SocketValueKind::kString: return "Builtin.Value.String";
-        case SocketValueKind::kBool: return "Builtin.Value.Bool";
-        case SocketValueKind::kEnum: return "Builtin.Value.Enum";
-        case SocketValueKind::kJson: return "Builtin.Value.Json";
-        case SocketValueKind::kArray: return "Builtin.Value.Array";
-        case SocketValueKind::kFilePath: return "Builtin.Value.FilePath";
-        case SocketValueKind::kAuto: return "Builtin.Value.Json";
+        case SocketValueKind::kNumber:
+            return "Builtin.Value.Number";
+        case SocketValueKind::kString:
+            return "Builtin.Value.String";
+        case SocketValueKind::kBool:
+            return "Builtin.Value.Bool";
+        case SocketValueKind::kEnum:
+            return "Builtin.Value.Enum";
+        case SocketValueKind::kJson:
+            return "Builtin.Value.Json";
+        case SocketValueKind::kArray:
+            return "Builtin.Value.Array";
+        case SocketValueKind::kFilePath:
+            return "Builtin.Value.FilePath";
+        case SocketValueKind::kAuto:
+            return "Builtin.Value.Json";
     }
     return "Builtin.Value.Json";
 }
@@ -1067,86 +992,80 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     if (!override_json.empty()) return parse_json_or_string(override_json);
     if (!socket.default_value.empty()) return parse_json_or_string(socket.default_value);
     switch (kind) {
-        case SocketValueKind::kNumber: return 0.0;
-        case SocketValueKind::kString: return "";
-        case SocketValueKind::kBool: return false;
-        case SocketValueKind::kEnum: return socket.enum_values.empty() ? "" : socket.enum_values.front();
-        case SocketValueKind::kJson: return Json::object();
-        case SocketValueKind::kArray: return Json::array();
-        case SocketValueKind::kFilePath: return "";
-        case SocketValueKind::kAuto: return Json::object();
+        case SocketValueKind::kNumber:
+            return 0.0;
+        case SocketValueKind::kString:
+            return "";
+        case SocketValueKind::kBool:
+            return false;
+        case SocketValueKind::kEnum:
+            return socket.enum_values.empty() ? "" : socket.enum_values.front();
+        case SocketValueKind::kJson:
+            return Json::object();
+        case SocketValueKind::kArray:
+            return Json::array();
+        case SocketValueKind::kFilePath:
+            return "";
+        case SocketValueKind::kAuto:
+            return Json::object();
     }
     return nullptr;
 }
 
-[[nodiscard]] Status validate_control_value(SocketValueKind kind,
-                                            const Json& value,
+[[nodiscard]] Status validate_control_value(SocketValueKind kind, const Json& value,
                                             const BlueprintSocketDescriptor& socket) {
     if (kind == SocketValueKind::kNumber) {
         if (!value.is_number()) {
-            return app_status(ErrorCode::kTypeMismatch,
-                              "socket control value must be numeric",
-                              "value",
-                              "Use a finite number for Number controls.");
+            return app_status(ErrorCode::kTypeMismatch, "socket control value must be numeric",
+                              "value", "Use a finite number for Number controls.");
         }
         const auto number = value.get<double>();
         if (!std::isfinite(number)) {
-            return app_status(ErrorCode::kInvalidArgument,
-                              "socket control value must be finite",
-                              "value",
-                              "Reject NaN and Infinity before creating the control.");
+            return app_status(ErrorCode::kInvalidArgument, "socket control value must be finite",
+                              "value", "Reject NaN and Infinity before creating the control.");
         }
     }
     if (kind == SocketValueKind::kBool && !value.is_boolean()) {
-        return app_status(ErrorCode::kTypeMismatch,
-                          "socket control value must be boolean",
-                          "value",
+        return app_status(ErrorCode::kTypeMismatch, "socket control value must be boolean", "value",
                           "Use true or false for Bool controls.");
     }
     if ((kind == SocketValueKind::kString || kind == SocketValueKind::kFilePath ||
-         kind == SocketValueKind::kEnum) && !value.is_string()) {
-        return app_status(ErrorCode::kTypeMismatch,
-                          "socket control value must be a string",
-                          "value",
-                          "Use a JSON string for String, Enum, or FilePath controls.");
+         kind == SocketValueKind::kEnum) &&
+        !value.is_string()) {
+        return app_status(ErrorCode::kTypeMismatch, "socket control value must be a string",
+                          "value", "Use a JSON string for String, Enum, or FilePath controls.");
     }
     if (kind == SocketValueKind::kEnum && !socket.enum_values.empty()) {
         const auto selected = value.get<std::string>();
         if (std::find(socket.enum_values.begin(), socket.enum_values.end(), selected) ==
             socket.enum_values.end()) {
             return app_status(ErrorCode::kInvalidArgument,
-                              "socket enum value is not in enum_values",
-                              "value",
+                              "socket enum value is not in enum_values", "value",
                               "Choose one declared enum option from the plugin schema.");
         }
     }
     if (kind == SocketValueKind::kArray && !value.is_array()) {
-        return app_status(ErrorCode::kTypeMismatch,
-                          "socket control value must be an array",
-                          "value",
-                          "Use a JSON array for Array controls.");
+        return app_status(ErrorCode::kTypeMismatch, "socket control value must be an array",
+                          "value", "Use a JSON array for Array controls.");
     }
     return Status::Ok();
 }
 
 [[nodiscard]] bool artifact_like(const BlueprintSocketDescriptor& socket) {
     const auto text = socket.field_path + " " + socket.value_type + " " + socket.schema_id;
-    return text.find("artifact") != std::string::npos ||
-           text.find("Artifact") != std::string::npos;
+    return text.find("artifact") != std::string::npos || text.find("Artifact") != std::string::npos;
 }
 
 [[nodiscard]] Status validate_sink_kind(SocketSinkKind kind,
                                         const BlueprintSocketDescriptor& socket) {
     if (kind == SocketSinkKind::kSaveArtifact && !artifact_like(socket)) {
         return app_status(ErrorCode::kTypeMismatch,
-                          "SaveArtifact sink requires an artifact-like source socket",
-                          "sink_kind",
+                          "SaveArtifact sink requires an artifact-like source socket", "sink_kind",
                           "Use SaveJson or PlotPreview for ordinary JSON fields.");
     }
     if (kind == SocketSinkKind::kSaveJson && artifact_like(socket)) {
         return app_status(ErrorCode::kTypeMismatch,
-                          "SaveJson sink should not receive artifact descriptors",
-                          "sink_kind",
+                          "SaveJson sink should not receive artifact descriptors", "sink_kind",
                           "Use SaveArtifact for artifact descriptor sockets.");
     }
     return Status::Ok();
@@ -1154,9 +1073,12 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
 
 [[nodiscard]] std::string manifest_node_for_sink_kind(SocketSinkKind kind) {
     switch (kind) {
-        case SocketSinkKind::kSaveJson: return "Builtin.Sink.SaveJson";
-        case SocketSinkKind::kSaveArtifact: return "Builtin.Sink.SaveArtifact";
-        case SocketSinkKind::kPlotPreview: return "Builtin.Sink.PlotPreview";
+        case SocketSinkKind::kSaveJson:
+            return "Builtin.Sink.SaveJson";
+        case SocketSinkKind::kSaveArtifact:
+            return "Builtin.Sink.SaveArtifact";
+        case SocketSinkKind::kPlotPreview:
+            return "Builtin.Sink.PlotPreview";
     }
     return "Builtin.Sink.SaveJson";
 }
@@ -1166,12 +1088,15 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
 }
 
 [[nodiscard]] std::string default_sink_path(const BlueprintSocketDescriptor& socket,
-                                           SocketSinkKind kind) {
+                                            SocketSinkKind kind) {
     const auto base = sanitize_id(socket.field_path);
     switch (kind) {
-        case SocketSinkKind::kSaveJson: return base + ".json";
-        case SocketSinkKind::kSaveArtifact: return base + ".artifact.json";
-        case SocketSinkKind::kPlotPreview: return base + ".preview.json";
+        case SocketSinkKind::kSaveJson:
+            return base + ".json";
+        case SocketSinkKind::kSaveArtifact:
+            return base + ".artifact.json";
+        case SocketSinkKind::kPlotPreview:
+            return base + ".preview.json";
     }
     return base + ".json";
 }
@@ -1195,8 +1120,7 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
                                              std::string_view target_field) {
     if (target_field != "value") return false;
     return std::any_of(graph.edges.begin(), graph.edges.end(), [&](const blueprint::Edge& edge) {
-        return edge.to_node_id == target_node_id &&
-               edge.to_pin_id == target_pin_id &&
+        return edge.to_node_id == target_node_id && edge.to_pin_id == target_pin_id &&
                edge.field_bindings.empty();
     });
 }
@@ -1207,7 +1131,8 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     std::size_t start = 0;
     while (start <= path.size()) {
         const auto end = path.find('.', start);
-        const auto part = std::string(path.substr(start, end == std::string_view::npos ? path.size() - start : end - start));
+        const auto part = std::string(
+            path.substr(start, end == std::string_view::npos ? path.size() - start : end - start));
         if (part.empty() || !cursor->is_object()) return false;
         const auto it = cursor->find(part);
         if (it == cursor->end()) return false;
@@ -1218,26 +1143,21 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
     return false;
 }
 
-[[nodiscard]] Status write_json_path(Json& object,
-                                     std::string_view path,
-                                     Json value) {
+[[nodiscard]] Status write_json_path(Json& object, std::string_view path, Json value) {
     if (!object.is_object() || path.empty()) {
         return app_status(ErrorCode::kInvalidArgument,
-                          "field path requires an object and a non-empty path",
-                          "field_path",
+                          "field path requires an object and a non-empty path", "field_path",
                           "Use a dot-separated plugin field path.");
     }
     Json* cursor = &object;
     std::size_t start = 0;
     while (start <= path.size()) {
         const auto end = path.find('.', start);
-        const auto part = std::string(path.substr(
-            start, end == std::string_view::npos ? path.size() - start : end - start));
+        const auto part = std::string(
+            path.substr(start, end == std::string_view::npos ? path.size() - start : end - start));
         if (part.empty()) {
-            return app_status(ErrorCode::kInvalidArgument,
-                              "field path contains an empty segment",
-                              "field_path",
-                              "Use non-empty dot-separated field names.");
+            return app_status(ErrorCode::kInvalidArgument, "field path contains an empty segment",
+                              "field_path", "Use non-empty dot-separated field names.");
         }
         if (end == std::string_view::npos) {
             (*cursor)[part] = std::move(value);
@@ -1246,10 +1166,8 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
         auto& next = (*cursor)[part];
         if (next.is_null()) next = Json::object();
         if (!next.is_object()) {
-            return app_status(ErrorCode::kTypeMismatch,
-                              "field path traverses a non-object value",
-                              "field_path",
-                              "Use a valid leaf path from the plugin schema.");
+            return app_status(ErrorCode::kTypeMismatch, "field path traverses a non-object value",
+                              "field_path", "Use a valid leaf path from the plugin schema.");
         }
         cursor = &next;
         start = end + 1U;
@@ -1261,44 +1179,64 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
 
 std::string_view to_string(SessionLifecycle lifecycle) noexcept {
     switch (lifecycle) {
-        case SessionLifecycle::kIdle: return "idle";
-        case SessionLifecycle::kRunning: return "running";
-        case SessionLifecycle::kPausing: return "pausing";
-        case SessionLifecycle::kPaused: return "paused";
-        case SessionLifecycle::kCompleted: return "completed";
-        case SessionLifecycle::kFailed: return "failed";
-        case SessionLifecycle::kCancelled: return "cancelled";
+        case SessionLifecycle::kIdle:
+            return "idle";
+        case SessionLifecycle::kRunning:
+            return "running";
+        case SessionLifecycle::kPausing:
+            return "pausing";
+        case SessionLifecycle::kPaused:
+            return "paused";
+        case SessionLifecycle::kCompleted:
+            return "completed";
+        case SessionLifecycle::kFailed:
+            return "failed";
+        case SessionLifecycle::kCancelled:
+            return "cancelled";
     }
     return "idle";
 }
 
 std::string_view to_string(SocketDirection direction) noexcept {
     switch (direction) {
-        case SocketDirection::kInput: return "input";
-        case SocketDirection::kOutput: return "output";
+        case SocketDirection::kInput:
+            return "input";
+        case SocketDirection::kOutput:
+            return "output";
     }
     return "input";
 }
 
 std::string_view to_string(SocketValueKind kind) noexcept {
     switch (kind) {
-        case SocketValueKind::kAuto: return "auto";
-        case SocketValueKind::kNumber: return "number";
-        case SocketValueKind::kString: return "string";
-        case SocketValueKind::kBool: return "bool";
-        case SocketValueKind::kEnum: return "enum";
-        case SocketValueKind::kJson: return "json";
-        case SocketValueKind::kArray: return "array";
-        case SocketValueKind::kFilePath: return "file_path";
+        case SocketValueKind::kAuto:
+            return "auto";
+        case SocketValueKind::kNumber:
+            return "number";
+        case SocketValueKind::kString:
+            return "string";
+        case SocketValueKind::kBool:
+            return "bool";
+        case SocketValueKind::kEnum:
+            return "enum";
+        case SocketValueKind::kJson:
+            return "json";
+        case SocketValueKind::kArray:
+            return "array";
+        case SocketValueKind::kFilePath:
+            return "file_path";
     }
     return "auto";
 }
 
 std::string_view to_string(SocketSinkKind kind) noexcept {
     switch (kind) {
-        case SocketSinkKind::kSaveJson: return "save_json";
-        case SocketSinkKind::kSaveArtifact: return "save_artifact";
-        case SocketSinkKind::kPlotPreview: return "plot_preview";
+        case SocketSinkKind::kSaveJson:
+            return "save_json";
+        case SocketSinkKind::kSaveArtifact:
+            return "save_artifact";
+        case SocketSinkKind::kPlotPreview:
+            return "plot_preview";
     }
     return "save_json";
 }
@@ -1311,17 +1249,20 @@ Result<SocketValueKind> socket_value_kind_from_string(std::string_view text) noe
     if (text == "enum") return Result<SocketValueKind>::Ok(SocketValueKind::kEnum);
     if (text == "json") return Result<SocketValueKind>::Ok(SocketValueKind::kJson);
     if (text == "array") return Result<SocketValueKind>::Ok(SocketValueKind::kArray);
-    if (text == "file_path" || text == "filepath") return Result<SocketValueKind>::Ok(SocketValueKind::kFilePath);
+    if (text == "file_path" || text == "filepath")
+        return Result<SocketValueKind>::Ok(SocketValueKind::kFilePath);
     return Result<SocketValueKind>::Error(app_status(ErrorCode::kInvalidArgument,
-        "unknown socket control kind", "control_kind", "Choose a declared control kind or auto."));
+                                                     "unknown socket control kind", "control_kind",
+                                                     "Choose a declared control kind or auto."));
 }
 
 Result<SocketSinkKind> socket_sink_kind_from_string(std::string_view text) noexcept {
     if (text == "save_json") return Result<SocketSinkKind>::Ok(SocketSinkKind::kSaveJson);
     if (text == "save_artifact") return Result<SocketSinkKind>::Ok(SocketSinkKind::kSaveArtifact);
     if (text == "plot_preview") return Result<SocketSinkKind>::Ok(SocketSinkKind::kPlotPreview);
-    return Result<SocketSinkKind>::Error(app_status(ErrorCode::kInvalidArgument,
-        "unknown socket sink kind", "sink_kind", "Choose save_json, save_artifact or plot_preview."));
+    return Result<SocketSinkKind>::Error(
+        app_status(ErrorCode::kInvalidArgument, "unknown socket sink kind", "sink_kind",
+                   "Choose save_json, save_artifact or plot_preview."));
 }
 
 struct OpenOceanEngine::Impl {
@@ -1351,13 +1292,14 @@ struct OpenOceanEngine::Impl {
     };
 
     struct RunResourceBundle {
-        explicit RunResourceBundle(const EngineConfig& config,
-                                   concurrency::ThreadPool& engine_threads,
-                                   std::shared_ptr<artifact::SharedArtifactBudgetLedger> artifact_budget,
-                                   std::shared_ptr<process::ProcessWorkerBudget> worker_budget)
-            : thread_pool(engine_threads)
-            , process_pool(process_pool_policy(config.process_max_workers), std::move(worker_budget))
-            , shared_artifacts(shared_artifact_budget(config), 1, std::move(artifact_budget)) {}
+        explicit RunResourceBundle(
+            const EngineConfig& config, concurrency::ThreadPool& engine_threads,
+            std::shared_ptr<artifact::SharedArtifactBudgetLedger> artifact_budget,
+            std::shared_ptr<process::ProcessWorkerBudget> worker_budget)
+            : thread_pool(engine_threads),
+              process_pool(process_pool_policy(config.process_max_workers),
+                           std::move(worker_budget)),
+              shared_artifacts(shared_artifact_budget(config), 1, std::move(artifact_budget)) {}
 
         concurrency::ThreadPool& thread_pool;
         process::ProcessPoolManager process_pool;
@@ -1383,23 +1325,29 @@ struct OpenOceanEngine::Impl {
     };
 
     static EngineConfig bounded_config(EngineConfig value) {
-        value.max_concurrent_runs = value.max_concurrent_runs == 0 ? kMaxActiveRuns :
-            std::min(value.max_concurrent_runs, kMaxActiveRuns);
-        value.process_max_workers = value.process_max_workers == 0 ? kMaxManagedWorkers :
-            std::min(value.process_max_workers, kMaxManagedWorkers);
-        value.shared_artifact_budget_bytes = value.shared_artifact_budget_bytes == 0 ?
-            kMaxSharedArtifactBytes : std::min(value.shared_artifact_budget_bytes, kMaxSharedArtifactBytes);
+        value.max_concurrent_runs = value.max_concurrent_runs == 0
+                                        ? kMaxActiveRuns
+                                        : std::min(value.max_concurrent_runs, kMaxActiveRuns);
+        value.process_max_workers = value.process_max_workers == 0
+                                        ? kMaxManagedWorkers
+                                        : std::min(value.process_max_workers, kMaxManagedWorkers);
+        value.shared_artifact_budget_bytes =
+            value.shared_artifact_budget_bytes == 0
+                ? kMaxSharedArtifactBytes
+                : std::min(value.shared_artifact_budget_bytes, kMaxSharedArtifactBytes);
         return value;
     }
 
     explicit Impl(EngineConfig value)
-        : config(bounded_config(std::move(value)))
-        , engine_threads(thread_pool_options(config))
-        , artifact_budget(std::make_shared<artifact::SharedArtifactBudgetLedger>(
-              config.shared_artifact_budget_bytes))
-        , worker_budget(std::make_shared<process::ProcessWorkerBudget>(config.process_max_workers)) {
+        : config(bounded_config(std::move(value))),
+          engine_threads(thread_pool_options(config)),
+          artifact_budget(std::make_shared<artifact::SharedArtifactBudgetLedger>(
+              config.shared_artifact_budget_bytes)),
+          worker_budget(
+              std::make_shared<process::ProcessWorkerBudget>(config.process_max_workers)) {
         if (config.cache_root.empty()) config.cache_root = config.workspace_root / "cache";
-        if (config.snapshot_root.empty()) config.snapshot_root = config.workspace_root / "snapshots";
+        if (config.snapshot_root.empty())
+            config.snapshot_root = config.workspace_root / "snapshots";
         if (config.report_root.empty()) config.report_root = config.workspace_root / "reports";
         if (config.trace_root.empty()) config.trace_root = config.workspace_root / "traces";
         if (config.process_pool_root.empty()) {
@@ -1414,10 +1362,11 @@ struct OpenOceanEngine::Impl {
                                const std::vector<project::AssetId>& affected_assets) {
         ++handle.transactions_since_autosave;
         const auto now = std::chrono::steady_clock::now();
-        const bool count_due = config.project_autosave_transaction_threshold != 0U &&
+        const bool count_due =
+            config.project_autosave_transaction_threshold != 0U &&
             handle.transactions_since_autosave >= config.project_autosave_transaction_threshold;
         const bool time_due = config.project_autosave_interval.count() >= 0 &&
-            now - handle.last_autosave_at >= config.project_autosave_interval;
+                              now - handle.last_autosave_at >= config.project_autosave_interval;
         if (!count_due && !time_due) return;
 
         std::set<project::AssetId> unique_assets(affected_assets.begin(), affected_assets.end());
@@ -1468,10 +1417,10 @@ struct OpenOceanEngine::Impl {
         resource::ResourceObservation observation;
         observation.active_runs = active_runs;
         const auto thread_stats = engine_threads.stats();
-        observation.queued_thread_tasks = thread_stats.global_queue_size +
-                                          thread_stats.total_local_queue_size;
-        observation.active_thread_tasks = thread_stats.active_cpu_workers +
-                                          thread_stats.active_io_workers;
+        observation.queued_thread_tasks =
+            thread_stats.global_queue_size + thread_stats.total_local_queue_size;
+        observation.active_thread_tasks =
+            thread_stats.active_cpu_workers + thread_stats.active_io_workers;
 
         for (const auto& [_, run] : runs) {
             if (!run->resources) continue;
@@ -1494,7 +1443,8 @@ struct OpenOceanEngine::Impl {
         observation.shared_bytes = artifact_budget->bytes();
         const auto total_workers = worker_budget->stats().active_workers;
         observation.active_process_workers = total_workers >= observation.idle_process_workers
-            ? total_workers - observation.idle_process_workers : 0;
+                                                 ? total_workers - observation.idle_process_workers
+                                                 : 0;
 
         return observation;
     }
@@ -1518,7 +1468,8 @@ struct OpenOceanEngine::Impl {
         }
         for (const auto& entry : plugins.value()) {
             auto package = plugin::inspect_apkg_package(entry.install_root);
-            if (package.is_error()) return Result<std::vector<BlueprintNodeTemplate>>::Error(package.status());
+            if (package.is_error())
+                return Result<std::vector<BlueprintNodeTemplate>>::Error(package.status());
             append_plugin_templates(package.value(), out);
         }
         return Result<std::vector<BlueprintNodeTemplate>>::Ok(std::move(out));
@@ -1531,26 +1482,22 @@ struct OpenOceanEngine::Impl {
         catalog.options.enforce_streaming_contracts = true;
         catalog.options.enforce_payload_contracts = true;
 
-        catalog.options.payload_schemas.push_back(
-            builtin_payload_schema("BuiltinValue", "value"));
+        catalog.options.payload_schemas.push_back(builtin_payload_schema("BuiltinValue", "value"));
         catalog.options.payload_schemas.push_back(
             builtin_payload_schema("BuiltinSinkSummary", "summary"));
         std::unordered_set<std::string> schema_ids{"BuiltinValue", "BuiltinSinkSummary"};
         std::map<std::string, std::string> type_schemas{
-            {"builtin.value", "BuiltinValue"},
-            {"builtin.sink_summary", "BuiltinSinkSummary"}};
-        const auto remember_type = [&](std::string_view type_id,
-                                       std::string_view schema_id,
+            {"builtin.value", "BuiltinValue"}, {"builtin.sink_summary", "BuiltinSinkSummary"}};
+        const auto remember_type = [&](std::string_view type_id, std::string_view schema_id,
                                        bool reject_conflict) -> Status {
             if (type_id.empty() || schema_id.empty()) return Status::Ok();
-            const auto [found, inserted] = type_schemas.emplace(
-                std::string(type_id), std::string(schema_id));
+            const auto [found, inserted] =
+                type_schemas.emplace(std::string(type_id), std::string(schema_id));
             if (reject_conflict && !inserted && found->second != schema_id) {
-                return app_status(
-                    ErrorCode::kSchemaViolation,
-                    "one pin type id resolves to multiple payload schemas",
-                    "compile_catalog.types." + std::string(type_id),
-                    "Publish unique type ids or one canonical schema binding.");
+                return app_status(ErrorCode::kSchemaViolation,
+                                  "one pin type id resolves to multiple payload schemas",
+                                  "compile_catalog.types." + std::string(type_id),
+                                  "Publish unique type ids or one canonical schema binding.");
             }
             return Status::Ok();
         };
@@ -1574,8 +1521,8 @@ struct OpenOceanEngine::Impl {
                     const auto& composite = spec.value().execution.composite;
                     if (composite.has_value()) {
                         for (const auto& binding : composite->public_bindings) {
-                            const auto remembered = remember_type(
-                                binding.type_id, binding.schema_id, true);
+                            const auto remembered =
+                                remember_type(binding.type_id, binding.schema_id, true);
                             if (!remembered.ok()) {
                                 return Result<ProductCompileCatalog>::Error(remembered);
                             }
@@ -1588,8 +1535,8 @@ struct OpenOceanEngine::Impl {
                     const bool schema_path = path.rfind("schemas/", 0U) == 0U;
                     const bool interface_path = path.rfind("interfaces/", 0U) == 0U;
                     if (file.kind != plugin::GeneratedFileKind::kSchemaJson &&
-                        file.kind != plugin::GeneratedFileKind::kInterfaceJson &&
-                        !schema_path && !interface_path) {
+                        file.kind != plugin::GeneratedFileKind::kInterfaceJson && !schema_path &&
+                        !interface_path) {
                         continue;
                     }
                     auto schema = payload_schema_from_file(file);
@@ -1607,8 +1554,7 @@ struct OpenOceanEngine::Impl {
         if (templates.is_error()) return Result<ProductCompileCatalog>::Error(templates.status());
         for (const auto& node : templates.value()) {
             for (const auto& socket : node.sockets) {
-                const auto remembered = remember_type(
-                    socket.type_id, socket.schema_id, false);
+                const auto remembered = remember_type(socket.type_id, socket.schema_id, false);
                 if (!remembered.ok()) {
                     return Result<ProductCompileCatalog>::Error(remembered);
                 }
@@ -1622,11 +1568,9 @@ struct OpenOceanEngine::Impl {
             auto registered = catalog.types.register_type(std::move(type));
             if (!registered.ok()) {
                 const auto& diagnostic = registered.diagnostics.front();
-                return Result<ProductCompileCatalog>::Error(app_status(
-                    ErrorCode::kSchemaViolation,
-                    diagnostic.message,
-                    "compile_catalog.types." + type_id,
-                    diagnostic.suggestion));
+                return Result<ProductCompileCatalog>::Error(
+                    app_status(ErrorCode::kSchemaViolation, diagnostic.message,
+                               "compile_catalog.types." + type_id, diagnostic.suggestion));
             }
         }
         return Result<ProductCompileCatalog>::Ok(std::move(catalog));
@@ -1638,9 +1582,8 @@ struct OpenOceanEngine::Impl {
         std::vector<diagnostics::Diagnostic> diagnostics;
         auto templates = list_templates();
         if (templates.is_error()) {
-            diagnostics.push_back(diagnostics::Diagnostic::error(
-                "OO-APP-SOCKET-001",
-                templates.status().message()));
+            diagnostics.push_back(
+                diagnostics::Diagnostic::error("OO-APP-SOCKET-001", templates.status().message()));
             diagnostics.back().field_path = "blueprint.node_templates";
             return diagnostics;
         }
@@ -1656,29 +1599,25 @@ struct OpenOceanEngine::Impl {
                 for (const auto& socket : templ.sockets) {
                     if (socket.direction != SocketDirection::kInput || !socket.required) continue;
                     if (socket.socket_kind == "exec" &&
-                        graph.execution_model !=
-                            blueprint::GraphExecutionModel::kHybridToken) {
+                        graph.execution_model != blueprint::GraphExecutionModel::kHybridToken) {
                         continue;
                     }
-                    const bool connected = socket.socket_kind == "exec"
-                        ? std::any_of(graph.edges.begin(), graph.edges.end(), [&](const auto& edge) {
-                              return edge.kind == blueprint::EdgeKind::kExec &&
-                                     edge.to_node_id == node.id &&
-                                     edge.to_pin_id == socket.pin_id;
-                          })
-                        : target_field_already_bound(graph,
-                                                     node.id,
-                                                     socket.pin_id,
-                                                     socket.field_path) ||
-                              whole_value_pin_connected(graph,
-                                                        node.id,
-                                                        socket.pin_id,
-                                                        socket.field_path);
+                    const bool connected =
+                        socket.socket_kind == "exec"
+                            ? std::any_of(graph.edges.begin(), graph.edges.end(),
+                                          [&](const auto& edge) {
+                                              return edge.kind == blueprint::EdgeKind::kExec &&
+                                                     edge.to_node_id == node.id &&
+                                                     edge.to_pin_id == socket.pin_id;
+                                          })
+                            : target_field_already_bound(graph, node.id, socket.pin_id,
+                                                         socket.field_path) ||
+                                  whole_value_pin_connected(graph, node.id, socket.pin_id,
+                                                            socket.field_path);
                     if (socket.socket_kind == "exec") {
                         if (!connected) {
                             auto diagnostic = diagnostics::Diagnostic::error(
-                                "OO-APP-SOCKET-003",
-                                "required execution socket is not connected");
+                                "OO-APP-SOCKET-003", "required execution socket is not connected");
                             diagnostic.node_id = node.id;
                             diagnostic.pin_id = socket.pin_id;
                             diagnostic.field_path = "sockets." + socket.socket_id;
@@ -1696,7 +1635,9 @@ struct OpenOceanEngine::Impl {
                         diagnostic.node_id = node.id;
                         diagnostic.pin_id = socket.pin_id;
                         diagnostic.field_path = "sockets." + socket.socket_id;
-                        diagnostic.suggestion = "Connect a value control, adapter, upstream plugin, or provide node payload/default.";
+                        diagnostic.suggestion =
+                            "Connect a value control, adapter, upstream plugin, or provide node "
+                            "payload/default.";
                         diagnostics.push_back(std::move(diagnostic));
                     }
                 }
@@ -1729,9 +1670,8 @@ struct OpenOceanEngine::Impl {
     }
 
     [[nodiscard]] compiler::ProgramCompileResult compile_working_project(
-        const compiler::BlueprintProgramCompiler& compiler,
-        const project::BlueprintAsset& root, const project::ProjectWorkspace& workspace,
-        const compiler::CompileOptions& options,
+        const compiler::BlueprintProgramCompiler& compiler, const project::BlueprintAsset& root,
+        const project::ProjectWorkspace& workspace, const compiler::CompileOptions& options,
         const std::set<std::string>& external_call_targets) const {
         auto registry = workspace.working_registry();
         if (!registry.ok()) {
@@ -1739,8 +1679,11 @@ struct OpenOceanEngine::Impl {
             failed.diagnostics.push_back(diagnostics::Diagnostic::from_status(registry.status()));
             return failed;
         }
-        return compiler.compile(root, registry.value(),
-            [&](const project::AssetId& asset_id) { return workspace.load_working_asset(asset_id); },
+        return compiler.compile(
+            root, registry.value(),
+            [&](const project::AssetId& asset_id) {
+                return workspace.load_working_asset(asset_id);
+            },
             options, external_call_targets);
     }
 
@@ -1750,20 +1693,21 @@ struct OpenOceanEngine::Impl {
         compiler::GraphCompiler compiler(catalog.value().types);
         for (const auto& diagnostic : compiler.validate_edit(graph, catalog.value().options)) {
             if (diagnostic.severity != diagnostics::Severity::kError &&
-                diagnostic.severity != diagnostics::Severity::kFatal) continue;
+                diagnostic.severity != diagnostics::Severity::kFatal)
+                continue;
             return Status::Error(ErrorCode::kSchemaViolation, diagnostic.message, "app.authoring",
-                diagnostic.node_id, diagnostic.pin_id, diagnostic.field_path, diagnostic.suggestion);
+                                 diagnostic.node_id, diagnostic.pin_id, diagnostic.field_path,
+                                 diagnostic.suggestion);
         }
         return Status::Ok();
     }
 
-    [[nodiscard]] Status apply_patch_locked(SessionState& session,
-                                            const GraphPatch& patch) {
-        if (running(session.summary.lifecycle) || session.summary.lifecycle == SessionLifecycle::kPaused) {
-            return app_status(ErrorCode::kInvalidArgument,
-                              "cannot modify graph while the session is running",
-                              "session.lifecycle",
-                              "Pause, cancel or wait for the active run before editing.");
+    [[nodiscard]] Status apply_patch_locked(SessionState& session, const GraphPatch& patch) {
+        if (running(session.summary.lifecycle) ||
+            session.summary.lifecycle == SessionLifecycle::kPaused) {
+            return app_status(
+                ErrorCode::kInvalidArgument, "cannot modify graph while the session is running",
+                "session.lifecycle", "Pause, cancel or wait for the active run before editing.");
         }
 
         auto applied = blueprint::apply_patch(session.document, patch);
@@ -1777,13 +1721,11 @@ struct OpenOceanEngine::Impl {
         return Status::Ok();
     }
 
-    [[nodiscard]] Status resolve_composite_nodes(
-        blueprint::Graph& graph,
-        std::vector<PreparedComposite>& composites) const {
+    [[nodiscard]] Status resolve_composite_nodes(blueprint::Graph& graph,
+                                                 std::vector<PreparedComposite>& composites) const {
         for (auto& node : graph.nodes) {
             if (node.plugin_id.empty() || node.plugin_id == "openocean.builtin" ||
-                node.plugin_id == "openocean.flow" ||
-                node.plugin_id == "openocean.language") {
+                node.plugin_id == "openocean.flow" || node.plugin_id == "openocean.language") {
                 continue;
             }
             plugin::RuntimeResolveOptions options;
@@ -1800,30 +1742,27 @@ struct OpenOceanEngine::Impl {
             }
             auto resolved = plugin::resolve_composite_package(options);
             if (resolved.is_error()) return resolved.status();
-            const auto declared_node = std::find_if(
-                resolved.value().package_spec.nodes.begin(),
-                resolved.value().package_spec.nodes.end(),
-                [&](const plugin::PackageNodeContract& item) {
-                    return item.node_id == node.manifest_node_id;
-                });
+            const auto declared_node =
+                std::find_if(resolved.value().package_spec.nodes.begin(),
+                             resolved.value().package_spec.nodes.end(),
+                             [&](const plugin::PackageNodeContract& item) {
+                                 return item.node_id == node.manifest_node_id;
+                             });
             if (declared_node == resolved.value().package_spec.nodes.end()) {
-                return app_status(
-                    ErrorCode::kPluginVersionMismatch,
-                    "composite graph node is not declared by the installed package",
-                    "graph.nodes[].manifest_node_id",
-                    "Reload the node from the installed package template.");
+                return app_status(ErrorCode::kPluginVersionMismatch,
+                                  "composite graph node is not declared by the installed package",
+                                  "graph.nodes[].manifest_node_id",
+                                  "Reload the node from the installed package template.");
             }
             node.language.kind = blueprint::LanguageNodeKind::kCall;
             node.language.target_asset_id = resolved.value().root_asset.asset_id.value();
-            composites.push_back(PreparedComposite{
-                node.id, std::move(resolved).value()});
+            composites.push_back(PreparedComposite{node.id, std::move(resolved).value()});
         }
         return Status::Ok();
     }
 
     [[nodiscard]] Status attach_composite_programs(
-        compiler::ExecutionPlan& plan,
-        const std::vector<PreparedComposite>& composites,
+        compiler::ExecutionPlan& plan, const std::vector<PreparedComposite>& composites,
         const types::TypeRegistry& type_registry,
         const compiler::CompileOptions& compile_options) const {
         if (composites.empty()) return Status::Ok();
@@ -1834,15 +1773,15 @@ struct OpenOceanEngine::Impl {
             plan.language.root_asset_id = plan.graph_id;
         }
         for (const auto& prepared : composites) {
-            auto composite_program = plugin::compile_composite_program(
-                prepared.package, type_registry, compile_options);
+            auto composite_program =
+                plugin::compile_composite_program(prepared.package, type_registry, compile_options);
             if (composite_program.is_error()) return composite_program.status();
             for (const auto& callable : composite_program.value().callables) {
-                const auto duplicate = std::find_if(
-                    plan.language.callables.begin(), plan.language.callables.end(),
-                    [&](const compiler::CompiledCallable& existing) {
-                        return existing.asset_id == callable.asset_id;
-                    });
+                const auto duplicate =
+                    std::find_if(plan.language.callables.begin(), plan.language.callables.end(),
+                                 [&](const compiler::CompiledCallable& existing) {
+                                     return existing.asset_id == callable.asset_id;
+                                 });
                 if (duplicate != plan.language.callables.end()) {
                     if (duplicate->asset_digest != callable.asset_digest ||
                         duplicate->public_bindings != callable.public_bindings) {
@@ -1861,30 +1800,39 @@ struct OpenOceanEngine::Impl {
             for (const auto& callable : composite_program.value().callables) {
                 for (const auto& node : callable.nodes) {
                     if (node.language.kind != blueprint::LanguageNodeKind::kCall &&
-                        node.language.kind != blueprint::LanguageNodeKind::kInterfaceCall) continue;
+                        node.language.kind != blueprint::LanguageNodeKind::kInterfaceCall)
+                        continue;
                     const compiler::PlanCallSite site{
                         callable.asset_id + "::" + node.node_id, node.language.target_asset_id,
                         node.language.interface_asset_id, node.language.method_id};
-                    const auto existing = std::find_if(plan.language.call_sites.begin(), plan.language.call_sites.end(),
+                    const auto existing = std::find_if(
+                        plan.language.call_sites.begin(), plan.language.call_sites.end(),
                         [&](const auto& value) { return value.node_id == site.node_id; });
                     if (existing != plan.language.call_sites.end() && *existing != site)
-                        return app_status(ErrorCode::kPluginVersionMismatch, "scoped callable site has conflicting targets",
-                            "language.call_sites", "Rebuild the immutable dependency closure.");
-                    if (existing == plan.language.call_sites.end()) plan.language.call_sites.push_back(site);
+                        return app_status(ErrorCode::kPluginVersionMismatch,
+                                          "scoped callable site has conflicting targets",
+                                          "language.call_sites",
+                                          "Rebuild the immutable dependency closure.");
+                    if (existing == plan.language.call_sites.end())
+                        plan.language.call_sites.push_back(site);
                 }
             }
             for (const auto& site : composite_program.value().composite_call_sites) {
-                const auto existing = std::find_if(plan.language.composite_call_sites.begin(), plan.language.composite_call_sites.end(),
-                    [&](const auto& value) { return value.node_id == site.node_id; });
+                const auto existing =
+                    std::find_if(plan.language.composite_call_sites.begin(),
+                                 plan.language.composite_call_sites.end(),
+                                 [&](const auto& value) { return value.node_id == site.node_id; });
                 if (existing != plan.language.composite_call_sites.end() && *existing != site)
-                    return app_status(ErrorCode::kPluginVersionMismatch, "scoped composite site has conflicting dependency identities",
-                        "language.composite_call_sites", "Rebuild the immutable dependency closure.");
-                if (existing == plan.language.composite_call_sites.end()) plan.language.composite_call_sites.push_back(site);
+                    return app_status(ErrorCode::kPluginVersionMismatch,
+                                      "scoped composite site has conflicting dependency identities",
+                                      "language.composite_call_sites",
+                                      "Rebuild the immutable dependency closure.");
+                if (existing == plan.language.composite_call_sites.end())
+                    plan.language.composite_call_sites.push_back(site);
             }
             for (const auto& binding : composite_program.value().interface_bindings) {
-                const auto duplicate = std::find(
-                    plan.language.interface_bindings.begin(),
-                    plan.language.interface_bindings.end(), binding);
+                const auto duplicate = std::find(plan.language.interface_bindings.begin(),
+                                                 plan.language.interface_bindings.end(), binding);
                 if (duplicate == plan.language.interface_bindings.end()) {
                     plan.language.interface_bindings.push_back(binding);
                 }
@@ -1900,28 +1848,21 @@ struct OpenOceanEngine::Impl {
                 lock_digest.update(dependency.package_digest);
                 lock_digest.update(dependency.interface_hash);
                 dependencies.push_back({dependency.plugin_id, dependency.version,
-                                        dependency.package_digest,
-                                        dependency.interface_hash});
+                                        dependency.package_digest, dependency.interface_hash});
             }
             std::sort(dependencies.begin(), dependencies.end(),
                       [](const auto& lhs, const auto& rhs) {
-                          return std::tie(lhs.plugin_id, lhs.plugin_version,
-                                          lhs.package_digest, lhs.interface_hash) <
-                                 std::tie(rhs.plugin_id, rhs.plugin_version,
-                                          rhs.package_digest, rhs.interface_hash);
+                          return std::tie(lhs.plugin_id, lhs.plugin_version, lhs.package_digest,
+                                          lhs.interface_hash) <
+                                 std::tie(rhs.plugin_id, rhs.plugin_version, rhs.package_digest,
+                                          rhs.interface_hash);
                       });
             const auto lock_hex = lock_digest.finalize().to_hex();
-            plan.language.call_sites.push_back({
-                prepared.node_id, spec.root_asset_id, {}, {}});
-            plan.language.composite_call_sites.push_back({
-                prepared.node_id,
-                prepared.package.entry.plugin_id,
-                prepared.package.entry.plugin_version,
-                prepared.package.entry.package_digest,
-                spec.root_asset_id,
-                lock_hex,
-                std::move(dependencies),
-                spec.max_call_depth});
+            plan.language.call_sites.push_back({prepared.node_id, spec.root_asset_id, {}, {}});
+            plan.language.composite_call_sites.push_back(
+                {prepared.node_id, prepared.package.entry.plugin_id,
+                 prepared.package.entry.plugin_version, prepared.package.entry.package_digest,
+                 spec.root_asset_id, lock_hex, std::move(dependencies), spec.max_call_depth});
             digest.update(prepared.node_id);
             digest.update(prepared.package.entry.plugin_id);
             digest.update(prepared.package.entry.plugin_version);
@@ -1932,31 +1873,23 @@ struct OpenOceanEngine::Impl {
             digest.update(lock_hex);
         }
         std::sort(plan.language.callables.begin(), plan.language.callables.end(),
-                  [](const auto& lhs, const auto& rhs) {
-                      return lhs.asset_id < rhs.asset_id;
-                  });
+                  [](const auto& lhs, const auto& rhs) { return lhs.asset_id < rhs.asset_id; });
         std::sort(plan.language.call_sites.begin(), plan.language.call_sites.end(),
-                  [](const auto& lhs, const auto& rhs) {
-                      return lhs.node_id < rhs.node_id;
-                  });
+                  [](const auto& lhs, const auto& rhs) { return lhs.node_id < rhs.node_id; });
         std::sort(plan.language.composite_call_sites.begin(),
                   plan.language.composite_call_sites.end(),
-                  [](const auto& lhs, const auto& rhs) {
-                      return lhs.node_id < rhs.node_id;
-                  });
+                  [](const auto& lhs, const auto& rhs) { return lhs.node_id < rhs.node_id; });
         plan.language.digest = digest.finalize().to_hex();
         return Status::Ok();
     }
 
-    [[nodiscard]] Status prepare_runtime(const std::string& run_id,
-                                         blueprint::Graph& graph,
-                                         const std::unordered_map<std::string, runtime::RunContext::DataPayload>& payloads,
-                                         artifact::SharedArtifactStore& artifact_store,
-                                         process::ProcessPoolManager& pool,
-                                         runtime::NodeExecutorRegistry& executors,
-                                         simulation::StatefulExecutorFactoryRegistry&
-                                             stateful_executors,
-                                         const concurrency::CancellationToken& run_cancellation) const {
+    [[nodiscard]] Status prepare_runtime(
+        const std::string& run_id, blueprint::Graph& graph,
+        const std::unordered_map<std::string, runtime::RunContext::DataPayload>& payloads,
+        artifact::SharedArtifactStore& artifact_store, process::ProcessPoolManager& pool,
+        runtime::NodeExecutorRegistry& executors,
+        simulation::StatefulExecutorFactoryRegistry& stateful_executors,
+        const concurrency::CancellationToken& run_cancellation) const {
         nodes::BuiltinRuntimeOptions builtin_options;
         builtin_options.allow_output_overwrite = false;
         builtin_options.max_payload_bytes = std::size_t{64U} * 1024U * 1024U;
@@ -1975,21 +1908,23 @@ struct OpenOceanEngine::Impl {
                 std::filesystem::path sink_path;
                 if (auto it = payloads.find(node.id); it != payloads.end()) {
                     auto payload = payload_to_json(it->second);
-                    if (payload.is_object() && payload.contains("path") && payload["path"].is_string()) {
+                    if (payload.is_object() && payload.contains("path") &&
+                        payload["path"].is_string()) {
                         sink_path = payload["path"].get<std::string>();
                     }
                 }
                 if (sink_path.empty()) {
                     const auto extension = node.manifest_node_id == "Builtin.Sink.PlotPreview"
-                        ? ".preview.json"
-                        : ".json";
+                                               ? ".preview.json"
+                                               : ".json";
                     sink_path = artifact_root / (node.id + extension);
                 } else {
                     if (unsafe_relative_path(sink_path)) {
-                        return app_status(ErrorCode::kInvalidArgument,
-                                          "builtin sink path must be a safe relative artifact path",
-                                          "node_payload.path",
-                                          "Use a relative file name under the run artifact directory.");
+                        return app_status(
+                            ErrorCode::kInvalidArgument,
+                            "builtin sink path must be a safe relative artifact path",
+                            "node_payload.path",
+                            "Use a relative file name under the run artifact directory.");
                     }
                     sink_path = artifact_root / sink_path;
                 }
@@ -2012,8 +1947,7 @@ struct OpenOceanEngine::Impl {
         std::set<std::string> stateful_manifests;
         for (const auto& node : graph.nodes) {
             if (node.plugin_id.empty()) continue;
-            if (node.plugin_id == "openocean.builtin" ||
-                node.plugin_id == "openocean.flow" ||
+            if (node.plugin_id == "openocean.builtin" || node.plugin_id == "openocean.flow" ||
                 node.plugin_id == "openocean.language") {
                 continue;
             }
@@ -2029,14 +1963,15 @@ struct OpenOceanEngine::Impl {
             }
 
             auto execution_kind = plugin::resolve_package_execution_kind(options);
-            const bool generic_cli = execution_kind.ok() &&
+            const bool generic_cli =
+                execution_kind.ok() &&
                 execution_kind.value() == plugin::PackageExecutionKind::kGenericCli;
             if (execution_kind.is_error() &&
                 execution_kind.status().code() != ErrorCode::kFieldMissing) {
                 return execution_kind.status();
             }
-            if (execution_kind.ok() && execution_kind.value() ==
-                    plugin::PackageExecutionKind::kBlueprintProgram) {
+            if (execution_kind.ok() &&
+                execution_kind.value() == plugin::PackageExecutionKind::kBlueprintProgram) {
                 continue;
             }
             if (generic_cli) {
@@ -2045,16 +1980,15 @@ struct OpenOceanEngine::Impl {
                 if (node.execution.mode != simulation::NodeExecutionMode::kBatch) {
                     return app_status(
                         ErrorCode::kPluginVersionMismatch,
-                        "generic CLI plugins only support batch execution",
-                        "node.execution.mode",
+                        "generic CLI plugins only support batch execution", "node.execution.mode",
                         "Use a native process worker for scheduled or stateful execution.");
                 }
                 auto patch = plugin::patch_graph_node_for_command_runtime(
                     graph, resolved.value().package.manifest, resolved.value(), node.id);
                 if (!patch.ok()) return patch;
                 command_options.default_manifest_node_id = resolved.value().manifest_node_id;
-                command_options.specs_by_manifest_node_id.emplace(
-                    resolved.value().manifest_node_id, resolved.value().spec);
+                command_options.specs_by_manifest_node_id.emplace(resolved.value().manifest_node_id,
+                                                                  resolved.value().spec);
                 command_options.specs_by_node_id.emplace(node.id, resolved.value().spec);
                 has_command_runtime = true;
                 resolved_plugins.emplace(node.plugin_id, node.plugin_version);
@@ -2073,22 +2007,18 @@ struct OpenOceanEngine::Impl {
                     "Use v1-v3 plugins only as batch nodes or publish a v4 stateful worker.");
             }
 
-            auto patch = plugin::patch_graph_node_for_runtime(graph,
-                                                              resolved.value().package.manifest,
-                                                              resolved.value().spec,
-                                                              node.id);
+            auto patch = plugin::patch_graph_node_for_runtime(
+                graph, resolved.value().package.manifest, resolved.value().spec, node.id);
             if (!patch.ok()) return patch;
 
             runtime_options.default_manifest_node_id =
                 resolved.value().spec.pool_key.manifest_node_id;
             runtime_options.specs_by_manifest_node_id.emplace(
-                resolved.value().spec.pool_key.manifest_node_id,
-                resolved.value().spec);
+                resolved.value().spec.pool_key.manifest_node_id, resolved.value().spec);
             runtime_options.specs_by_node_id.emplace(node.id, resolved.value().spec);
             if (resolved.value().spec.worker.protocol_version ==
                     process::kProcessWorkerProtocolV4 &&
-                stateful_manifests.insert(
-                    resolved.value().spec.pool_key.manifest_node_id).second) {
+                stateful_manifests.insert(resolved.value().spec.pool_key.manifest_node_id).second) {
                 auto stateful_status = process::install_protocol_worker_stateful_executor(
                     stateful_executors, resolved.value().spec, pool, run_id, run_cancellation);
                 if (!stateful_status.ok()) return stateful_status;
@@ -2101,13 +2031,12 @@ struct OpenOceanEngine::Impl {
             command_options.default_inputs_by_node_id.emplace(node_id, payload);
         }
 
-        auto install = process::install_protocol_worker_node_executor(
-            executors,
-            std::move(runtime_options));
+        auto install =
+            process::install_protocol_worker_node_executor(executors, std::move(runtime_options));
         if (!install.ok()) return install;
         if (has_command_runtime) {
-            auto command_install = command::install_command_node_executor(
-                executors, std::move(command_options));
+            auto command_install =
+                command::install_command_node_executor(executors, std::move(command_options));
             if (!command_install.ok()) return command_install;
         }
 
@@ -2116,10 +2045,8 @@ struct OpenOceanEngine::Impl {
     }
 
     [[nodiscard]] Status prepare_composite_runtime(
-        const std::string& run_id,
-        compiler::ExecutionPlan& plan,
-        artifact::SharedArtifactStore& artifact_store,
-        process::ProcessPoolManager& pool,
+        const std::string& run_id, compiler::ExecutionPlan& plan,
+        artifact::SharedArtifactStore& artifact_store, process::ProcessPoolManager& pool,
         runtime::NodeExecutorRegistry& executors,
         simulation::StatefulExecutorFactoryRegistry& stateful_executors,
         const concurrency::CancellationToken& run_cancellation) const {
@@ -2134,10 +2061,8 @@ struct OpenOceanEngine::Impl {
 
         for (auto& callable : plan.language.callables) {
             for (auto& node : callable.nodes) {
-                if (node.plugin_id.empty() ||
-                    node.plugin_id == "openocean.builtin" ||
-                    node.plugin_id == "openocean.flow" ||
-                    node.plugin_id == "openocean.language" ||
+                if (node.plugin_id.empty() || node.plugin_id == "openocean.builtin" ||
+                    node.plugin_id == "openocean.flow" || node.plugin_id == "openocean.language" ||
                     node.language.kind == blueprint::LanguageNodeKind::kCall ||
                     node.language.kind == blueprint::LanguageNodeKind::kInterfaceCall) {
                     continue;
@@ -2150,14 +2075,12 @@ struct OpenOceanEngine::Impl {
                 options.process_root = config.process_pool_root / run_id;
                 options.shared_artifacts = &artifact_store;
                 if (!config.export_root.empty()) {
-                    options.environment["OPENOCEAN_EXPORT_ROOT"] =
-                        config.export_root.string();
+                    options.environment["OPENOCEAN_EXPORT_ROOT"] = config.export_root.string();
                 }
 
                 auto execution_kind = plugin::resolve_package_execution_kind(options);
                 if (execution_kind.is_error()) return execution_kind.status();
-                if (execution_kind.value() ==
-                    plugin::PackageExecutionKind::kBlueprintProgram) {
+                if (execution_kind.value() == plugin::PackageExecutionKind::kBlueprintProgram) {
                     return app_status(
                         ErrorCode::kCacheCorrupt,
                         "nested composite node was not compiled into a CallFrame",
@@ -2165,43 +2088,39 @@ struct OpenOceanEngine::Impl {
                         "Rebuild the composite package against its exact dependency lock.");
                 }
 
-                if (execution_kind.value() ==
-                    plugin::PackageExecutionKind::kGenericCli) {
-                    auto resolved = plugin::resolve_command_runtime(
-                        options, node.manifest_node_id);
+                if (execution_kind.value() == plugin::PackageExecutionKind::kGenericCli) {
+                    auto resolved = plugin::resolve_command_runtime(options, node.manifest_node_id);
                     if (resolved.is_error()) return resolved.status();
                     auto patched = plugin::patch_plan_node_for_command_runtime(
                         node, resolved.value().package.manifest, resolved.value());
                     if (!patched.ok()) return patched;
                     const auto key = runtime::node_executor_key(node);
                     command_options.default_manifest_node_id = node.manifest_node_id;
-                    command_options.specs_by_executor_key.emplace(
-                        key, resolved.value().spec);
+                    command_options.specs_by_executor_key.emplace(key, resolved.value().spec);
                     continue;
                 }
 
-                auto resolved = plugin::resolve_process_worker_runtime(
-                    options, node.manifest_node_id);
+                auto resolved =
+                    plugin::resolve_process_worker_runtime(options, node.manifest_node_id);
                 if (resolved.is_error()) return resolved.status();
                 auto patched = plugin::patch_plan_node_for_runtime(
                     node, resolved.value().package.manifest, resolved.value().spec);
                 if (!patched.ok()) return patched;
                 const auto key = runtime::node_executor_key(node);
                 process_options.default_manifest_node_id = node.manifest_node_id;
-                process_options.specs_by_executor_key.emplace(
-                    key, resolved.value().spec);
+                process_options.specs_by_executor_key.emplace(key, resolved.value().spec);
                 if (node.execution.mode != simulation::NodeExecutionMode::kBatch) {
                     if (resolved.value().spec.worker.protocol_version !=
                         process::kProcessWorkerProtocolV4) {
-                        return app_status(
-                            ErrorCode::kPluginVersionMismatch,
-                            "scheduled composite process node requires worker v4",
-                            "language.callables[].nodes[].execution.mode",
-                            "Publish a v4 stateful worker or use batch execution.");
+                        return app_status(ErrorCode::kPluginVersionMismatch,
+                                          "scheduled composite process node requires worker v4",
+                                          "language.callables[].nodes[].execution.mode",
+                                          "Publish a v4 stateful worker or use batch execution.");
                     }
                     if (stateful_executor_keys.insert(key).second) {
                         auto status = process::install_protocol_worker_stateful_executor(
-                            stateful_executors, resolved.value().spec, pool, run_id, run_cancellation);
+                            stateful_executors, resolved.value().spec, pool, run_id,
+                            run_cancellation);
                         if (!status.ok()) return status;
                     }
                 }
@@ -2214,8 +2133,8 @@ struct OpenOceanEngine::Impl {
             if (!status.ok()) return status;
         }
         if (!command_options.specs_by_executor_key.empty()) {
-            auto status = command::install_command_node_executor(
-                executors, std::move(command_options));
+            auto status =
+                command::install_command_node_executor(executors, std::move(command_options));
             if (!status.ok()) return status;
         }
         return Status::Ok();
@@ -2262,12 +2181,12 @@ struct OpenOceanEngine::Impl {
         if (dir_status.ok() && options.write_trace) {
             dir_status = ensure_directory(config.trace_root, "trace_root");
         }
-        if (dir_status.ok()) dir_status = ensure_directory(config.process_pool_root, "process_pool_root");
+        if (dir_status.ok())
+            dir_status = ensure_directory(config.process_pool_root, "process_pool_root");
         if (!dir_status.ok()) {
             if (composite_resolved) {
-                result.diagnostics.push_back(diagnostics::Diagnostic::error(
-                    "OO-APP-ENGINE-DIR-001",
-                    dir_status.message()));
+                result.diagnostics.push_back(
+                    diagnostics::Diagnostic::error("OO-APP-ENGINE-DIR-001", dir_status.message()));
                 result.status = api::RunnerStatus::kInvalidRequest;
             }
         } else {
@@ -2282,17 +2201,12 @@ struct OpenOceanEngine::Impl {
                 result.status = api::RunnerStatus::kInvalidRequest;
                 result.stage = api::RunnerStage::kRequestValidation;
             } else {
-                auto runtime_status = prepare_runtime(run_id,
-                                                      graph,
-                                                      payloads,
-                                                      artifact_store,
-                                                      pool,
-                                                      executors,
-                                                      stateful_executors, run->control->cancellation_token());
+                auto runtime_status =
+                    prepare_runtime(run_id, graph, payloads, artifact_store, pool, executors,
+                                    stateful_executors, run->control->cancellation_token());
                 if (!runtime_status.ok()) {
                     result.diagnostics.push_back(diagnostics::Diagnostic::error(
-                        "OO-APP-ENGINE-RUNTIME-001",
-                        runtime_status.message()));
+                        "OO-APP-ENGINE-RUNTIME-001", runtime_status.message()));
                     result.status = api::RunnerStatus::kInvalidRequest;
                     result.stage = api::RunnerStage::kRequestValidation;
                 } else {
@@ -2300,16 +2214,14 @@ struct OpenOceanEngine::Impl {
                     auto document_status = document.refresh_content_digest();
                     if (!document_status.ok()) {
                         result.diagnostics.push_back(diagnostics::Diagnostic::error(
-                            "OO-APP-ENGINE-DOCUMENT-001",
-                            document_status.message()));
+                            "OO-APP-ENGINE-DOCUMENT-001", document_status.message()));
                         result.status = api::RunnerStatus::kInvalidRequest;
                         result.stage = api::RunnerStage::kRequestValidation;
                     } else {
                         auto catalog = build_compile_catalog();
                         if (catalog.is_error()) {
                             result.diagnostics.push_back(diagnostics::Diagnostic::error(
-                                "OO-APP-ENGINE-CATALOG-001",
-                                catalog.status().message()));
+                                "OO-APP-ENGINE-CATALOG-001", catalog.status().message()));
                             result.status = api::RunnerStatus::kInvalidRequest;
                             result.stage = api::RunnerStage::kRequestValidation;
                         } else {
@@ -2320,11 +2232,11 @@ struct OpenOceanEngine::Impl {
                             request.compile_options.plan_id_prefix = "app";
                             request.run_id = run_id;
                             request.workflow_name = options.workflow_name.empty()
-                                ? "OpenOcean Facade run"
-                                : options.workflow_name;
+                                                        ? "OpenOcean Facade run"
+                                                        : options.workflow_name;
                             request.cache_root = options.cache_root.empty()
-                                ? config.cache_root / run_id
-                                : options.cache_root;
+                                                     ? config.cache_root / run_id
+                                                     : options.cache_root;
                             request.snapshot_path = options.snapshot_path;
                             request.resume_snapshot_path = options.resume_snapshot_path;
                             if (options.write_trace) {
@@ -2359,13 +2271,11 @@ struct OpenOceanEngine::Impl {
                             bool language_compile_ok = true;
                             if (!project_binding.has_value() && !composites.empty()) {
                                 compiler::GraphCompiler graph_compiler(catalog_value.types);
-                                auto compiled = graph_compiler.compile(
-                                    *request.blueprint_document,
-                                    request.compile_options);
-                                result.diagnostics.insert(
-                                    result.diagnostics.end(),
-                                    compiled.diagnostics.begin(),
-                                    compiled.diagnostics.end());
+                                auto compiled = graph_compiler.compile(*request.blueprint_document,
+                                                                       request.compile_options);
+                                result.diagnostics.insert(result.diagnostics.end(),
+                                                          compiled.diagnostics.begin(),
+                                                          compiled.diagnostics.end());
                                 if (!compiled.ok() || !compiled.plan.has_value()) {
                                     result.status = api::RunnerStatus::kCompileFailed;
                                     language_compile_ok = false;
@@ -2386,7 +2296,8 @@ struct OpenOceanEngine::Impl {
                                         project_binding->asset_id);
                                     if (!root_asset.ok()) {
                                         result.diagnostics.push_back(
-                                            diagnostics::Diagnostic::from_status(root_asset.status()));
+                                            diagnostics::Diagnostic::from_status(
+                                                root_asset.status()));
                                         result.status = api::RunnerStatus::kCompileFailed;
                                         language_compile_ok = false;
                                     } else {
@@ -2399,14 +2310,14 @@ struct OpenOceanEngine::Impl {
                                             external_call_targets.insert(
                                                 prepared.package.root_asset.asset_id.value());
                                         }
-                                        auto program = compile_working_project(program_compiler,
-                                            compile_root, project_handle->workspace,
-                                            request.compile_options, external_call_targets);
+                                        auto program = compile_working_project(
+                                            program_compiler, compile_root,
+                                            project_handle->workspace, request.compile_options,
+                                            external_call_targets);
                                         if (!program.ok() || !program.plan.has_value()) {
-                                            result.diagnostics.insert(
-                                                result.diagnostics.end(),
-                                                program.diagnostics.begin(),
-                                                program.diagnostics.end());
+                                            result.diagnostics.insert(result.diagnostics.end(),
+                                                                      program.diagnostics.begin(),
+                                                                      program.diagnostics.end());
                                             result.status = api::RunnerStatus::kCompileFailed;
                                             language_compile_ok = false;
                                         } else {
@@ -2417,16 +2328,15 @@ struct OpenOceanEngine::Impl {
                             }
                             if (language_compile_ok && !composites.empty()) {
                                 if (!request.precompiled_plan.has_value()) {
-                                    result.diagnostics.push_back(
-                                        diagnostics::Diagnostic::error(
-                                            "OO-APP-COMPOSITE-PLAN-001",
-                                            "Composite package requires a precompiled execution plan"));
+                                    result.diagnostics.push_back(diagnostics::Diagnostic::error(
+                                        "OO-APP-COMPOSITE-PLAN-001",
+                                        "Composite package requires a precompiled execution plan"));
                                     result.status = api::RunnerStatus::kCompileFailed;
                                     language_compile_ok = false;
                                 } else {
                                     auto attached = attach_composite_programs(
-                                        *request.precompiled_plan, composites,
-                                        catalog_value.types, request.compile_options);
+                                        *request.precompiled_plan, composites, catalog_value.types,
+                                        request.compile_options);
                                     if (!attached.ok()) {
                                         result.diagnostics.push_back(
                                             diagnostics::Diagnostic::from_status(attached));
@@ -2435,16 +2345,14 @@ struct OpenOceanEngine::Impl {
                                     }
                                 }
                             }
-                            if (language_compile_ok &&
-                                request.precompiled_plan.has_value()) {
+                            if (language_compile_ok && request.precompiled_plan.has_value()) {
                                 auto composite_runtime = prepare_composite_runtime(
-                                    run_id, *request.precompiled_plan,
-                                    artifact_store, pool, executors,
-                                    stateful_executors, run->control->cancellation_token());
+                                    run_id, *request.precompiled_plan, artifact_store, pool,
+                                    executors, stateful_executors,
+                                    run->control->cancellation_token());
                                 if (!composite_runtime.ok()) {
                                     result.diagnostics.push_back(
-                                        diagnostics::Diagnostic::from_status(
-                                            composite_runtime));
+                                        diagnostics::Diagnostic::from_status(composite_runtime));
                                     result.status = api::RunnerStatus::kInvalidRequest;
                                     language_compile_ok = false;
                                 }
@@ -2473,8 +2381,7 @@ struct OpenOceanEngine::Impl {
                 failure_artifacts = std::move(materialized).value();
             } else {
                 result.diagnostics.push_back(diagnostics::Diagnostic::error(
-                    "OO-APP-ENGINE-FAILURE-ARTIFACT-001",
-                    materialized.status().message()));
+                    "OO-APP-ENGINE-FAILURE-ARTIFACT-001", materialized.status().message()));
             }
         } else {
             run->resources->temp_resources.force_release_all();
@@ -2512,36 +2419,31 @@ struct OpenOceanEngine::Impl {
 
         Status resource_status = Status::Ok();
         std::error_code snapshot_ec;
-        if (std::filesystem::is_regular_file(options.snapshot_path, snapshot_ec) &&
-            !snapshot_ec) {
-            resource_status = append_resource_facts(options.snapshot_path,
-                                                    final_status.resources);
+        if (std::filesystem::is_regular_file(options.snapshot_path, snapshot_ec) && !snapshot_ec) {
+            resource_status = append_resource_facts(options.snapshot_path, final_status.resources);
             if (resource_status.ok() && run->debug_controller) {
-                resource_status = append_debug_facts(options.snapshot_path,
-                                                     *run->debug_controller);
+                resource_status = append_debug_facts(options.snapshot_path, *run->debug_controller);
             }
             if (resource_status.ok() && failure_artifacts.has_value()) {
-                resource_status = append_failure_artifact_facts(
-                    options.snapshot_path, *failure_artifacts);
+                resource_status =
+                    append_failure_artifact_facts(options.snapshot_path, *failure_artifacts);
             }
         }
         if (!resource_status.ok()) {
             final_status.lifecycle = SessionLifecycle::kFailed;
             final_status.status = api::RunnerStatus::kSnapshotFailed;
             final_status.diagnostics.push_back(diagnostics::Diagnostic::error(
-                "OO-APP-ENGINE-RESOURCE-SNAPSHOT-001",
-                resource_status.message()));
+                "OO-APP-ENGINE-RESOURCE-SNAPSHOT-001", resource_status.message()));
         }
 
         if (options.write_report && result.ok()) {
-            auto report_status = write_report_from_snapshot(options.snapshot_path,
-                                                            options.report_path);
+            auto report_status =
+                write_report_from_snapshot(options.snapshot_path, options.report_path);
             if (!report_status.ok()) {
                 final_status.lifecycle = SessionLifecycle::kFailed;
                 final_status.status = api::RunnerStatus::kSnapshotFailed;
                 final_status.diagnostics.push_back(diagnostics::Diagnostic::error(
-                    "OO-APP-ENGINE-REPORT-001",
-                    report_status.message()));
+                    "OO-APP-ENGINE-REPORT-001", report_status.message()));
             }
         }
 
@@ -2559,39 +2461,31 @@ struct OpenOceanEngine::Impl {
     }
 
     [[nodiscard]] Result<std::shared_ptr<RunRecord>> begin_run_locked(
-        const std::string& session_id,
-        RunOptions& options,
+        const std::string& session_id, RunOptions& options,
         blueprint::BlueprintDocument& document) {
         auto session_it = sessions.find(session_id);
         if (session_it == sessions.end()) {
-            return Result<std::shared_ptr<RunRecord>>::Error(app_status(
-                ErrorCode::kInvalidArgument,
-                "session does not exist: " + session_id,
-                "session_id",
-                "Create a session before starting a run."));
+            return Result<std::shared_ptr<RunRecord>>::Error(
+                app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
+                           "session_id", "Create a session before starting a run."));
         }
         if (running(session_it->second.summary.lifecycle)) {
-            return Result<std::shared_ptr<RunRecord>>::Error(app_status(
-                ErrorCode::kInvalidArgument,
-                "session already has an active run",
-                "session.lifecycle",
-                "Wait, pause/cancel, or use a different session."));
+            return Result<std::shared_ptr<RunRecord>>::Error(
+                app_status(ErrorCode::kInvalidArgument, "session already has an active run",
+                           "session.lifecycle", "Wait, pause/cancel, or use a different session."));
         }
         if (active_runs >= config.max_concurrent_runs) {
-            return Result<std::shared_ptr<RunRecord>>::Error(app_status(
-                ErrorCode::kResourceExhausted,
-                "engine concurrent run limit reached",
-                "max_concurrent_runs",
-                "Wait for an active run to finish or raise the engine limit."));
+            return Result<std::shared_ptr<RunRecord>>::Error(
+                app_status(ErrorCode::kResourceExhausted, "engine concurrent run limit reached",
+                           "max_concurrent_runs",
+                           "Wait for an active run to finish or raise the engine limit."));
         }
 
         if (options.run_id.empty()) options.run_id = make_run_id(session_id);
         if (!valid_id(options.run_id)) {
-            return Result<std::shared_ptr<RunRecord>>::Error(app_status(
-                ErrorCode::kInvalidArgument,
-                "run id is invalid",
-                "run_id",
-                "Use letters, digits, dot, dash or underscore."));
+            return Result<std::shared_ptr<RunRecord>>::Error(
+                app_status(ErrorCode::kInvalidArgument, "run id is invalid", "run_id",
+                           "Use letters, digits, dot, dash or underscore."));
         }
         if (options.snapshot_path.empty()) {
             options.snapshot_path = config.snapshot_root / (options.run_id + ".json");
@@ -2605,22 +2499,20 @@ struct OpenOceanEngine::Impl {
 
         auto run = std::make_shared<RunRecord>();
         try {
-            run->resources = std::make_shared<RunResourceBundle>(config, engine_threads, artifact_budget, worker_budget);
+            run->resources = std::make_shared<RunResourceBundle>(config, engine_threads,
+                                                                 artifact_budget, worker_budget);
         } catch (const std::exception&) {
-            return Result<std::shared_ptr<RunRecord>>::Error(app_status(
-                ErrorCode::kResourceExhausted,
-                "unable to allocate run infrastructure",
-                "run.resources",
-                "Reduce concurrent runs or available worker counts."));
+            return Result<std::shared_ptr<RunRecord>>::Error(
+                app_status(ErrorCode::kResourceExhausted, "unable to allocate run infrastructure",
+                           "run.resources", "Reduce concurrent runs or available worker counts."));
         }
         run->control = std::make_shared<runtime::RunControl>();
-        run->simulation_control =
-            std::make_shared<simulation::SimulationEventControl>();
+        run->simulation_control = std::make_shared<simulation::SimulationEventControl>();
         if (options.debug_config.has_value()) {
             options.debug_config->run_id = options.run_id;
             auto controller = debug::DebugController::create(*options.debug_config);
-            if (!controller.ok()) return Result<std::shared_ptr<RunRecord>>::Error(
-                controller.status());
+            if (!controller.ok())
+                return Result<std::shared_ptr<RunRecord>>::Error(controller.status());
             auto started = controller.value()->start();
             if (!started.ok()) return Result<std::shared_ptr<RunRecord>>::Error(started);
             run->debug_controller = std::move(controller).value();
@@ -2650,20 +2542,16 @@ OpenOceanEngine::~OpenOceanEngine() = default;
 Result<SessionSummary> OpenOceanEngine::create_session(std::string session_id,
                                                        blueprint::Graph initial_graph) {
     if (!valid_id(session_id)) {
-        return Result<SessionSummary>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "session id is invalid",
-            "session_id",
-            "Use letters, digits, dot, dash or underscore."));
+        return Result<SessionSummary>::Error(
+            app_status(ErrorCode::kInvalidArgument, "session id is invalid", "session_id",
+                       "Use letters, digits, dot, dash or underscore."));
     }
 
     std::lock_guard<std::mutex> lock(impl_->mutex);
     if (impl_->sessions.find(session_id) != impl_->sessions.end()) {
-        return Result<SessionSummary>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "session already exists: " + session_id,
-            "session_id",
-            "Use a unique session id."));
+        return Result<SessionSummary>::Error(app_status(ErrorCode::kInvalidArgument,
+                                                        "session already exists: " + session_id,
+                                                        "session_id", "Use a unique session id."));
     }
 
     Impl::SessionState session;
@@ -2695,17 +2583,13 @@ Status OpenOceanEngine::close_session(const std::string& session_id) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->sessions.find(session_id);
     if (it == impl_->sessions.end()) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "session does not exist: " + session_id,
-                          "session_id",
-                          "Close only existing sessions.");
+        return app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
+                          "session_id", "Close only existing sessions.");
     }
     if (running(it->second.summary.lifecycle) ||
         it->second.summary.lifecycle == SessionLifecycle::kPaused) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "cannot close a running session",
-                          "session.lifecycle",
-                          "Cancel the active run before closing the session.");
+        return app_status(ErrorCode::kInvalidArgument, "cannot close a running session",
+                          "session.lifecycle", "Cancel the active run before closing the session.");
     }
     impl_->sessions.erase(it);
     return Status::Ok();
@@ -2721,12 +2605,11 @@ std::vector<SessionSummary> OpenOceanEngine::list_sessions() const {
     return out;
 }
 
-[[nodiscard]] bool socket_contracts_compatible(
-    const BlueprintSocketDescriptor& source,
-    const BlueprintSocketDescriptor& target) {
+[[nodiscard]] bool socket_contracts_compatible(const BlueprintSocketDescriptor& source,
+                                               const BlueprintSocketDescriptor& target) {
     if (source.socket_kind != "data" || target.socket_kind != "data") return false;
-    const bool type_compatible = source.schema_id == target.schema_id ||
-                                 source.value_type == target.value_type;
+    const bool type_compatible =
+        source.schema_id == target.schema_id || source.value_type == target.value_type;
     if (!type_compatible) return false;
     if (!source.shape.empty() && !target.shape.empty() && source.shape != target.shape) {
         return false;
@@ -2743,17 +2626,17 @@ std::vector<SessionSummary> OpenOceanEngine::list_sessions() const {
     return true;
 }
 
-Result<ProjectSummary> OpenOceanEngine::create_project(const fs::path& root,
-                                                       std::string name) {
+Result<ProjectSummary> OpenOceanEngine::create_project(const fs::path& root, std::string name) {
     auto store = project::ProjectStore::create(project::ProjectCreateOptions{
         .root = root, .name = std::move(name), .asset_id_generator = {}});
     if (store.is_error()) return Result<ProjectSummary>::Error(store.status());
     auto workspace = project::ProjectWorkspace::open(std::move(store).value());
     if (workspace.is_error()) return Result<ProjectSummary>::Error(workspace.status());
     auto handle = std::make_shared<Impl::ProjectHandle>(std::move(workspace).value());
-    handle->workspace.set_asset_validator([engine = impl_.get()](const project::BlueprintAsset& asset) {
-        return engine->validate_edit(asset.document.graph);
-    });
+    handle->workspace.set_asset_validator(
+        [engine = impl_.get()](const project::BlueprintAsset& asset) {
+            return engine->validate_edit(asset.document.graph);
+        });
     const auto project_id = handle->workspace.store().manifest().project_id.value();
     ProjectSummary summary{
         .project_id = project_id,
@@ -2767,23 +2650,25 @@ Result<ProjectSummary> OpenOceanEngine::create_project(const fs::path& root,
         .autosave_error = {},
     };
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (impl_->projects.contains(project_id)) return Result<ProjectSummary>::Error(app_status(
-        ErrorCode::kInvalidArgument, "project is already open: " + project_id,
-        "project_id", "Reuse or close the existing project handle."));
+    if (impl_->projects.contains(project_id))
+        return Result<ProjectSummary>::Error(
+            app_status(ErrorCode::kInvalidArgument, "project is already open: " + project_id,
+                       "project_id", "Reuse or close the existing project handle."));
     impl_->projects.emplace(project_id, std::move(handle));
     return Result<ProjectSummary>::Ok(std::move(summary));
 }
 
-Result<ProjectSummary> OpenOceanEngine::open_project(
-    const fs::path& root, project::ProjectOpenMode mode) {
+Result<ProjectSummary> OpenOceanEngine::open_project(const fs::path& root,
+                                                     project::ProjectOpenMode mode) {
     auto store = project::ProjectStore::open(root, mode);
     if (store.is_error()) return Result<ProjectSummary>::Error(store.status());
     auto workspace = project::ProjectWorkspace::open(std::move(store).value());
     if (workspace.is_error()) return Result<ProjectSummary>::Error(workspace.status());
     auto handle = std::make_shared<Impl::ProjectHandle>(std::move(workspace).value());
-    handle->workspace.set_asset_validator([engine = impl_.get()](const project::BlueprintAsset& asset) {
-        return engine->validate_edit(asset.document.graph);
-    });
+    handle->workspace.set_asset_validator(
+        [engine = impl_.get()](const project::BlueprintAsset& asset) {
+            return engine->validate_edit(asset.document.graph);
+        });
     const auto project_id = handle->workspace.store().manifest().project_id.value();
     ProjectSummary summary{
         .project_id = project_id,
@@ -2797,9 +2682,10 @@ Result<ProjectSummary> OpenOceanEngine::open_project(
         .autosave_error = {},
     };
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (impl_->projects.contains(project_id)) return Result<ProjectSummary>::Error(app_status(
-        ErrorCode::kInvalidArgument, "project is already open: " + project_id,
-        "project_id", "Reuse or close the existing project handle."));
+    if (impl_->projects.contains(project_id))
+        return Result<ProjectSummary>::Error(
+            app_status(ErrorCode::kInvalidArgument, "project is already open: " + project_id,
+                       "project_id", "Reuse or close the existing project handle."));
     impl_->projects.emplace(project_id, std::move(handle));
     return Result<ProjectSummary>::Ok(std::move(summary));
 }
@@ -2807,12 +2693,13 @@ Result<ProjectSummary> OpenOceanEngine::open_project(
 Status OpenOceanEngine::close_project(const std::string& project_id) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     const auto found = impl_->projects.find(project_id);
-    if (found == impl_->projects.end()) return app_status(
-        ErrorCode::kFileNotFound, "project is not open: " + project_id,
-        "project_id", "Open the project before closing it.");
+    if (found == impl_->projects.end())
+        return app_status(ErrorCode::kFileNotFound, "project is not open: " + project_id,
+                          "project_id", "Open the project before closing it.");
     for (const auto& [unused, session] : impl_->sessions) {
         (void)unused;
-        if (session.project_binding.has_value() && session.project_binding->project_id == project_id) {
+        if (session.project_binding.has_value() &&
+            session.project_binding->project_id == project_id) {
             return app_status(ErrorCode::kInvalidArgument, "project still has bound sessions",
                               "project_id", "Close bound sessions before closing the project.");
         }
@@ -2826,9 +2713,10 @@ Result<ProjectSummary> OpenOceanEngine::project_status(const std::string& projec
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<ProjectSummary>::Error(app_status(
-            ErrorCode::kFileNotFound, "project is not open: " + project_id,
-            "project_id", "Open the project before querying it."));
+        if (found == impl_->projects.end())
+            return Result<ProjectSummary>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open: " + project_id,
+                           "project_id", "Open the project before querying it."));
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
@@ -2845,17 +2733,16 @@ Result<ProjectSummary> OpenOceanEngine::project_status(const std::string& projec
     });
 }
 
-Result<std::vector<project::WorkingAssetSummary>>
-OpenOceanEngine::list_blueprint_assets(const std::string& project_id,
-                                       bool include_deleted) const {
+Result<std::vector<project::WorkingAssetSummary>> OpenOceanEngine::list_blueprint_assets(
+    const std::string& project_id, bool include_deleted) const {
     std::shared_ptr<Impl::ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
         if (found == impl_->projects.end()) {
-            return Result<std::vector<project::WorkingAssetSummary>>::Error(app_status(
-                ErrorCode::kFileNotFound, "project is not open: " + project_id,
-                "project_id", "Open the project before listing assets."));
+            return Result<std::vector<project::WorkingAssetSummary>>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open: " + project_id,
+                           "project_id", "Open the project before listing assets."));
         }
         handle = found->second;
     }
@@ -2865,18 +2752,15 @@ OpenOceanEngine::list_blueprint_assets(const std::string& project_id,
 }
 
 Result<project::BlueprintAsset> OpenOceanEngine::get_blueprint_asset(
-    const std::string& project_id,
-    const project::AssetId& asset_id) const {
+    const std::string& project_id, const project::AssetId& asset_id) const {
     std::shared_ptr<Impl::ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
         if (found == impl_->projects.end()) {
-            return Result<project::BlueprintAsset>::Error(app_status(
-                ErrorCode::kFileNotFound,
-                "project is not open: " + project_id,
-                "project_id",
-                "Open the project before reading assets."));
+            return Result<project::BlueprintAsset>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open: " + project_id,
+                           "project_id", "Open the project before reading assets."));
         }
         handle = found->second;
     }
@@ -2885,11 +2769,8 @@ Result<project::BlueprintAsset> OpenOceanEngine::get_blueprint_asset(
 }
 
 Result<project::TransactionResult> OpenOceanEngine::create_blueprint_asset(
-    const std::string& project_id,
-    project::BlueprintAsset asset,
-    fs::path relative_path,
-    std::string author,
-    std::optional<std::uint64_t> expected_sequence) {
+    const std::string& project_id, project::BlueprintAsset asset, fs::path relative_path,
+    std::string author, std::optional<std::uint64_t> expected_sequence) {
     auto transaction_id = project::AssetId::generate();
     if (!transaction_id.ok()) {
         return Result<project::TransactionResult>::Error(transaction_id.status());
@@ -2908,12 +2789,8 @@ Result<project::TransactionResult> OpenOceanEngine::create_blueprint_asset(
 }
 
 Result<project::TransactionResult> OpenOceanEngine::rename_blueprint_asset(
-    const std::string& project_id,
-    const project::AssetId& asset_id,
-    std::string display_name,
-    fs::path relative_path,
-    std::string author,
-    std::optional<std::uint64_t> expected_revision) {
+    const std::string& project_id, const project::AssetId& asset_id, std::string display_name,
+    fs::path relative_path, std::string author, std::optional<std::uint64_t> expected_revision) {
     auto transaction_id = project::AssetId::generate();
     if (!transaction_id.ok()) {
         return Result<project::TransactionResult>::Error(transaction_id.status());
@@ -2932,9 +2809,7 @@ Result<project::TransactionResult> OpenOceanEngine::rename_blueprint_asset(
 }
 
 Result<project::TransactionResult> OpenOceanEngine::delete_blueprint_asset(
-    const std::string& project_id,
-    const project::AssetId& asset_id,
-    std::string author,
+    const std::string& project_id, const project::AssetId& asset_id, std::string author,
     std::optional<std::uint64_t> expected_revision) {
     auto transaction_id = project::AssetId::generate();
     if (!transaction_id.ok()) {
@@ -2952,9 +2827,7 @@ Result<project::TransactionResult> OpenOceanEngine::delete_blueprint_asset(
 }
 
 Result<project::TransactionResult> OpenOceanEngine::restore_blueprint_asset(
-    const std::string& project_id,
-    const project::AssetId& asset_id,
-    std::string author) {
+    const std::string& project_id, const project::AssetId& asset_id, std::string author) {
     auto transaction_id = project::AssetId::generate();
     if (!transaction_id.ok()) {
         return Result<project::TransactionResult>::Error(transaction_id.status());
@@ -2969,12 +2842,9 @@ Result<project::TransactionResult> OpenOceanEngine::restore_blueprint_asset(
     return apply_blueprint_transaction(project_id, std::move(transaction));
 }
 
-Result<project::TransactionResult>
-OpenOceanEngine::update_blueprint_language_contract(
-    const std::string& project_id,
-    const project::AssetId& asset_id,
-    blueprint::BlueprintLanguageContract language,
-    std::string author,
+Result<project::TransactionResult> OpenOceanEngine::update_blueprint_language_contract(
+    const std::string& project_id, const project::AssetId& asset_id,
+    blueprint::BlueprintLanguageContract language, std::string author,
     std::optional<std::uint64_t> expected_revision) {
     auto asset = get_blueprint_asset(project_id, asset_id);
     if (!asset.ok()) return Result<project::TransactionResult>::Error(asset.status());
@@ -3006,15 +2876,18 @@ Result<project::TransactionResult> OpenOceanEngine::apply_blueprint_transaction(
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<project::TransactionResult>::Error(
-            app_status(ErrorCode::kFileNotFound, "project is not open: " + project_id,
-                       "project_id", "Open the project before applying transactions."));
+        if (found == impl_->projects.end())
+            return Result<project::TransactionResult>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open: " + project_id,
+                           "project_id", "Open the project before applying transactions."));
         handle = found->second;
         for (auto& [unused, session] : impl_->sessions) {
             (void)unused;
             if (!session.project_binding.has_value() ||
                 session.project_binding->project_id != project_id ||
-                std::find(affected.begin(), affected.end(), session.project_binding->asset_id) == affected.end()) continue;
+                std::find(affected.begin(), affected.end(), session.project_binding->asset_id) ==
+                    affected.end())
+                continue;
             if (running(session.summary.lifecycle) ||
                 session.summary.lifecycle == SessionLifecycle::kPaused ||
                 session.transaction_in_progress) {
@@ -3025,8 +2898,10 @@ Result<project::TransactionResult> OpenOceanEngine::apply_blueprint_transaction(
         }
         for (auto& [unused, session] : impl_->sessions) {
             (void)unused;
-            if (session.project_binding.has_value() && session.project_binding->project_id == project_id &&
-                std::find(affected.begin(), affected.end(), session.project_binding->asset_id) != affected.end())
+            if (session.project_binding.has_value() &&
+                session.project_binding->project_id == project_id &&
+                std::find(affected.begin(), affected.end(), session.project_binding->asset_id) !=
+                    affected.end())
                 session.transaction_in_progress = true;
         }
     }
@@ -3051,7 +2926,9 @@ Result<project::TransactionResult> OpenOceanEngine::apply_blueprint_transaction(
             (void)unused;
             if (!session.project_binding.has_value() ||
                 session.project_binding->project_id != project_id ||
-                std::find(affected.begin(), affected.end(), session.project_binding->asset_id) == affected.end()) continue;
+                std::find(affected.begin(), affected.end(), session.project_binding->asset_id) ==
+                    affected.end())
+                continue;
             session.transaction_in_progress = false;
             const auto document = refreshed.find(session.project_binding->asset_id);
             if (document == refreshed.end()) continue;
@@ -3071,16 +2948,19 @@ Result<project::TransactionResult> OpenOceanEngine::undo_project_transaction(
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<project::TransactionResult>::Error(
-            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
-                       "Open the project before Undo."));
+        if (found == impl_->projects.end())
+            return Result<project::TransactionResult>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project before Undo."));
         for (const auto& [unused, session] : impl_->sessions) {
             (void)unused;
-            if (session.project_binding.has_value() && session.project_binding->project_id == project_id &&
-                (running(session.summary.lifecycle) || session.summary.lifecycle == SessionLifecycle::kPaused)) {
-                return Result<project::TransactionResult>::Error(app_status(
-                    ErrorCode::kInvalidArgument, "project has active session work",
-                    "session.lifecycle", "Finish or cancel runs before Undo."));
+            if (session.project_binding.has_value() &&
+                session.project_binding->project_id == project_id &&
+                (running(session.summary.lifecycle) ||
+                 session.summary.lifecycle == SessionLifecycle::kPaused)) {
+                return Result<project::TransactionResult>::Error(
+                    app_status(ErrorCode::kInvalidArgument, "project has active session work",
+                               "session.lifecycle", "Finish or cancel runs before Undo."));
             }
         }
         handle = found->second;
@@ -3101,7 +2981,9 @@ Result<project::TransactionResult> OpenOceanEngine::undo_project_transaction(
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (auto& [unused, session] : impl_->sessions) {
         (void)unused;
-        if (!session.project_binding.has_value() || session.project_binding->project_id != project_id) continue;
+        if (!session.project_binding.has_value() ||
+            session.project_binding->project_id != project_id)
+            continue;
         const auto value = refreshed.find(session.project_binding->asset_id);
         if (value == refreshed.end()) continue;
         session.document = value->second;
@@ -3119,16 +3001,19 @@ Result<project::TransactionResult> OpenOceanEngine::redo_project_transaction(
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<project::TransactionResult>::Error(
-            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
-                       "Open the project before Redo."));
+        if (found == impl_->projects.end())
+            return Result<project::TransactionResult>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project before Redo."));
         for (const auto& [unused, session] : impl_->sessions) {
             (void)unused;
-            if (session.project_binding.has_value() && session.project_binding->project_id == project_id &&
-                (running(session.summary.lifecycle) || session.summary.lifecycle == SessionLifecycle::kPaused)) {
-                return Result<project::TransactionResult>::Error(app_status(
-                    ErrorCode::kInvalidArgument, "project has active session work",
-                    "session.lifecycle", "Finish or cancel runs before Redo."));
+            if (session.project_binding.has_value() &&
+                session.project_binding->project_id == project_id &&
+                (running(session.summary.lifecycle) ||
+                 session.summary.lifecycle == SessionLifecycle::kPaused)) {
+                return Result<project::TransactionResult>::Error(
+                    app_status(ErrorCode::kInvalidArgument, "project has active session work",
+                               "session.lifecycle", "Finish or cancel runs before Redo."));
             }
         }
         handle = found->second;
@@ -3149,7 +3034,9 @@ Result<project::TransactionResult> OpenOceanEngine::redo_project_transaction(
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (auto& [unused, session] : impl_->sessions) {
         (void)unused;
-        if (!session.project_binding.has_value() || session.project_binding->project_id != project_id) continue;
+        if (!session.project_binding.has_value() ||
+            session.project_binding->project_id != project_id)
+            continue;
         const auto value = refreshed.find(session.project_binding->asset_id);
         if (value == refreshed.end()) continue;
         session.document = value->second;
@@ -3167,9 +3054,10 @@ Result<std::vector<project::TransactionRecord>> OpenOceanEngine::project_history
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<std::vector<project::TransactionRecord>>::Error(
-            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
-                       "Open the project before reading history."));
+        if (found == impl_->projects.end())
+            return Result<std::vector<project::TransactionRecord>>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project before reading history."));
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
@@ -3183,9 +3071,9 @@ Status OpenOceanEngine::bind_session_to_asset(const std::string& session_id,
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return app_status(
-            ErrorCode::kFileNotFound, "project is not open", "project_id",
-            "Open the project before binding sessions.");
+        if (found == impl_->projects.end())
+            return app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                              "Open the project before binding sessions.");
         handle = found->second;
     }
     blueprint::BlueprintDocument document;
@@ -3197,9 +3085,9 @@ Status OpenOceanEngine::bind_session_to_asset(const std::string& session_id,
     }
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto session = impl_->sessions.find(session_id);
-    if (session == impl_->sessions.end()) return app_status(
-        ErrorCode::kInvalidArgument, "session does not exist", "session_id",
-        "Create a session before binding a project asset.");
+    if (session == impl_->sessions.end())
+        return app_status(ErrorCode::kInvalidArgument, "session does not exist", "session_id",
+                          "Create a session before binding a project asset.");
     if (running(session->second.summary.lifecycle) ||
         session->second.summary.lifecycle == SessionLifecycle::kPaused) {
         return app_status(ErrorCode::kInvalidArgument, "session has active work",
@@ -3222,9 +3110,9 @@ Status OpenOceanEngine::save_project_checkpoint(const std::string& project_id) {
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return app_status(
-            ErrorCode::kFileNotFound, "project is not open", "project_id",
-            "Open the project before saving checkpoints.");
+        if (found == impl_->projects.end())
+            return app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                              "Open the project before saving checkpoints.");
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
@@ -3237,24 +3125,26 @@ Result<project::RecoveryCandidate> OpenOceanEngine::autosave_blueprint_asset(
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<project::RecoveryCandidate>::Error(
-            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
-                       "Open the project before autosave."));
+        if (found == impl_->projects.end())
+            return Result<project::RecoveryCandidate>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project before autosave."));
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
     return handle->workspace.autosave(asset_id);
 }
 
-Result<std::vector<project::RecoveryCandidate>>
-OpenOceanEngine::project_recovery_candidates(const std::string& project_id) const {
+Result<std::vector<project::RecoveryCandidate>> OpenOceanEngine::project_recovery_candidates(
+    const std::string& project_id) const {
     std::shared_ptr<Impl::ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<std::vector<project::RecoveryCandidate>>::Error(
-            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
-                       "Open the project before listing recovery candidates."));
+        if (found == impl_->projects.end())
+            return Result<std::vector<project::RecoveryCandidate>>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project before listing recovery candidates."));
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
@@ -3262,15 +3152,15 @@ OpenOceanEngine::project_recovery_candidates(const std::string& project_id) cons
 }
 
 Result<project::TransactionResult> OpenOceanEngine::recover_blueprint_asset(
-    const std::string& project_id, const project::AssetId& candidate_id,
-    std::string author) {
+    const std::string& project_id, const project::AssetId& candidate_id, std::string author) {
     std::shared_ptr<Impl::ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<project::TransactionResult>::Error(
-            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
-                       "Open the project before recovery."));
+        if (found == impl_->projects.end())
+            return Result<project::TransactionResult>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project before recovery."));
         handle = found->second;
     }
     project::TransactionResult output;
@@ -3290,7 +3180,8 @@ Result<project::TransactionResult> OpenOceanEngine::recover_blueprint_asset(
     for (auto& [unused, session] : impl_->sessions) {
         (void)unused;
         if (!session.project_binding.has_value() ||
-            session.project_binding->project_id != project_id) continue;
+            session.project_binding->project_id != project_id)
+            continue;
         const auto value = refreshed.find(session.project_binding->asset_id);
         if (value == refreshed.end()) continue;
         session.document = value->second;
@@ -3302,30 +3193,30 @@ Result<project::TransactionResult> OpenOceanEngine::recover_blueprint_asset(
     return Result<project::TransactionResult>::Ok(std::move(output));
 }
 
-Status OpenOceanEngine::discard_project_recovery_candidate(
-    const std::string& project_id, const project::AssetId& candidate_id) {
+Status OpenOceanEngine::discard_project_recovery_candidate(const std::string& project_id,
+                                                           const project::AssetId& candidate_id) {
     std::shared_ptr<Impl::ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return app_status(
-            ErrorCode::kFileNotFound, "project is not open", "project_id",
-            "Open the project before discarding recovery data.");
+        if (found == impl_->projects.end())
+            return app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                              "Open the project before discarding recovery data.");
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
     return handle->workspace.discard_recovery_candidate(candidate_id);
 }
 
-Result<std::size_t> OpenOceanEngine::empty_project_trash(
-    const std::string& project_id) {
+Result<std::size_t> OpenOceanEngine::empty_project_trash(const std::string& project_id) {
     std::shared_ptr<Impl::ProjectHandle> handle;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<std::size_t>::Error(app_status(
-            ErrorCode::kFileNotFound, "project is not open", "project_id",
-            "Open the project before emptying its trash."));
+        if (found == impl_->projects.end())
+            return Result<std::size_t>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project before emptying its trash."));
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
@@ -3339,9 +3230,10 @@ Result<project::BlueprintDiff> OpenOceanEngine::diff_blueprint_assets(
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<project::BlueprintDiff>::Error(
-            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
-                       "Open the project before diffing assets."));
+        if (found == impl_->projects.end())
+            return Result<project::BlueprintDiff>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project before diffing assets."));
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
@@ -3351,32 +3243,29 @@ Result<project::BlueprintDiff> OpenOceanEngine::diff_blueprint_assets(
     if (right.is_error()) return Result<project::BlueprintDiff>::Error(right.status());
     const auto summaries = handle->workspace.list_working_assets();
     const auto path_for = [&](const project::AssetId& asset_id) {
-        const auto found = std::find_if(summaries.begin(), summaries.end(),
-            [&](const auto& summary) { return summary.asset_id == asset_id; });
+        const auto found =
+            std::find_if(summaries.begin(), summaries.end(),
+                         [&](const auto& summary) { return summary.asset_id == asset_id; });
         return found == summaries.end() ? std::string{} : found->relative_path;
     };
-    return project::diff_blueprint_assets(left.value(), path_for(before),
-                                          right.value(), path_for(after));
+    return project::diff_blueprint_assets(left.value(), path_for(before), right.value(),
+                                          path_for(after));
 }
 
-Status OpenOceanEngine::set_graph_json(const std::string& session_id,
-                                       std::string_view graph_json) {
+Status OpenOceanEngine::set_graph_json(const std::string& session_id, std::string_view graph_json) {
     auto graph = parse_graph_json(graph_json);
     if (graph.is_error()) return graph.status();
 
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->sessions.find(session_id);
     if (it == impl_->sessions.end()) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "session does not exist: " + session_id,
-                          "session_id",
-                          "Create a session before setting its graph.");
+        return app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
+                          "session_id", "Create a session before setting its graph.");
     }
     if (running(it->second.summary.lifecycle) ||
         it->second.summary.lifecycle == SessionLifecycle::kPaused) {
         return app_status(ErrorCode::kInvalidArgument,
-                          "cannot modify graph while the session is running",
-                          "session.lifecycle",
+                          "cannot modify graph while the session is running", "session.lifecycle",
                           "Pause, cancel or wait for the active run before editing.");
     }
     if (it->second.project_binding.has_value()) {
@@ -3407,28 +3296,23 @@ Result<std::string> OpenOceanEngine::export_graph_json(const std::string& sessio
     std::lock_guard<std::mutex> lock(impl_->mutex);
     const auto it = impl_->sessions.find(session_id);
     if (it == impl_->sessions.end()) {
-        return Result<std::string>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "session does not exist: " + session_id,
-            "session_id",
-            "Create a session before exporting its graph."));
+        return Result<std::string>::Error(
+            app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
+                       "session_id", "Create a session before exporting its graph."));
     }
     return Result<std::string>::Ok(it->second.document.graph.to_json());
 }
 
-Status OpenOceanEngine::set_blueprint_document_json(
-    const std::string& session_id,
-    std::string_view document_json) {
+Status OpenOceanEngine::set_blueprint_document_json(const std::string& session_id,
+                                                    std::string_view document_json) {
     auto document = blueprint::BlueprintDocument::from_json(document_json);
     if (document.is_error()) return document.status();
 
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->sessions.find(session_id);
     if (it == impl_->sessions.end()) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "session does not exist: " + session_id,
-                          "session_id",
-                          "Create a session before setting its Blueprint document.");
+        return app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
+                          "session_id", "Create a session before setting its Blueprint document.");
     }
     if (running(it->second.summary.lifecycle) ||
         it->second.summary.lifecycle == SessionLifecycle::kPaused) {
@@ -3440,8 +3324,7 @@ Status OpenOceanEngine::set_blueprint_document_json(
     if (it->second.project_binding.has_value()) {
         return app_status(ErrorCode::kInvalidArgument,
                           "project-bound document cannot be replaced outside a transaction",
-                          "session.project_binding",
-                          "Use a replace_document project transaction.");
+                          "session.project_binding", "Use a replace_document project transaction.");
     }
     auto valid = impl_->validate_edit(document.value().graph);
     if (!valid.ok()) return valid;
@@ -3456,26 +3339,21 @@ Result<std::string> OpenOceanEngine::export_blueprint_document_json(
     std::lock_guard<std::mutex> lock(impl_->mutex);
     const auto it = impl_->sessions.find(session_id);
     if (it == impl_->sessions.end()) {
-        return Result<std::string>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "session does not exist: " + session_id,
-            "session_id",
-            "Create a session before exporting its Blueprint document."));
+        return Result<std::string>::Error(
+            app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
+                       "session_id", "Create a session before exporting its Blueprint document."));
     }
     return Result<std::string>::Ok(it->second.document.to_json());
 }
 
-Status OpenOceanEngine::apply_graph_patch(const std::string& session_id,
-                                          const GraphPatch& patch) {
+Status OpenOceanEngine::apply_graph_patch(const std::string& session_id, const GraphPatch& patch) {
     std::optional<Impl::ProjectBinding> binding;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         auto it = impl_->sessions.find(session_id);
         if (it == impl_->sessions.end()) {
-            return app_status(ErrorCode::kInvalidArgument,
-                              "session does not exist: " + session_id,
-                              "session_id",
-                              "Create a session before patching its graph.");
+            return app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
+                              "session_id", "Create a session before patching its graph.");
         }
         binding = it->second.project_binding;
         if (!binding.has_value()) return impl_->apply_patch_locked(it->second, patch);
@@ -3495,10 +3373,9 @@ Status OpenOceanEngine::apply_graph_patch(const std::string& session_id,
     return applied.ok() ? Status::Ok() : applied.status();
 }
 
-Status OpenOceanEngine::set_graph_execution_model(
-    const std::string& session_id,
-    blueprint::GraphExecutionModel model,
-    std::optional<std::uint64_t> expected_revision) {
+Status OpenOceanEngine::set_graph_execution_model(const std::string& session_id,
+                                                  blueprint::GraphExecutionModel model,
+                                                  std::optional<std::uint64_t> expected_revision) {
     GraphPatch patch;
     patch.expected_revision = expected_revision;
     GraphPatchOperation operation;
@@ -3529,17 +3406,14 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
     }
 
     std::vector<Impl::PreparedComposite> composites;
-    auto composite_status = impl_->resolve_composite_nodes(
-        document.graph, composites);
+    auto composite_status = impl_->resolve_composite_nodes(document.graph, composites);
     if (!composite_status.ok()) {
-        return invalid_runner_result(composite_status.message(),
-                                     "graph.nodes[].plugin_id");
+        return invalid_runner_result(composite_status.message(), "graph.nodes[].plugin_id");
     }
     if (!composites.empty()) {
         auto refreshed = document.refresh_content_digest();
         if (!refreshed.ok()) {
-            return invalid_runner_result(refreshed.message(),
-                                         "blueprint_document.content_digest");
+            return invalid_runner_result(refreshed.message(), "blueprint_document.content_digest");
         }
     }
 
@@ -3563,8 +3437,8 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
     auto catalog_value = std::move(catalog).value();
     if (!binding.has_value() && !composites.empty()) {
         compiler::GraphCompiler graph_compiler(catalog_value.types);
-        auto compiled = graph_compiler.compile(
-            *request.blueprint_document, request.compile_options);
+        auto compiled =
+            graph_compiler.compile(*request.blueprint_document, request.compile_options);
         if (!compiled.ok() || !compiled.plan.has_value()) {
             api::RunnerResult failed;
             failed.stage = api::RunnerStage::kCompile;
@@ -3586,11 +3460,11 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
         compile_root.document = *request.blueprint_document;
         std::set<std::string> external_call_targets;
         for (const auto& prepared : composites) {
-            external_call_targets.insert(
-                prepared.package.root_asset.asset_id.value());
+            external_call_targets.insert(prepared.package.root_asset.asset_id.value());
         }
-        auto program = impl_->compile_working_project(program_compiler,
-            compile_root, project_handle->workspace, request.compile_options, external_call_targets);
+        auto program = impl_->compile_working_project(
+            program_compiler, compile_root, project_handle->workspace, request.compile_options,
+            external_call_targets);
         if (!program.ok() || !program.plan.has_value()) {
             api::RunnerResult failed;
             failed.stage = api::RunnerStage::kCompile;
@@ -3602,24 +3476,21 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
     }
     if (!composites.empty()) {
         if (!request.precompiled_plan.has_value()) {
-            return invalid_runner_result(
-                "composite package requires a precompiled execution plan",
-                "execution_plan");
+            return invalid_runner_result("composite package requires a precompiled execution plan",
+                                         "execution_plan");
         }
         auto attached = impl_->attach_composite_programs(
-            *request.precompiled_plan, composites, catalog_value.types,
-            request.compile_options);
+            *request.precompiled_plan, composites, catalog_value.types, request.compile_options);
         if (!attached.ok()) {
-            return invalid_runner_result(attached.message(),
-                                         "language.composite_call_sites");
+            return invalid_runner_result(attached.message(), "language.composite_call_sites");
         }
     }
     api::Runner runner(std::move(catalog_value.types));
     return runner.compile(request);
 }
 
-api::RunnerResult OpenOceanEngine::validate_blueprint_asset(
-    const std::string& project_id, const project::AssetId& asset_id) {
+api::RunnerResult OpenOceanEngine::validate_blueprint_asset(const std::string& project_id,
+                                                            const project::AssetId& asset_id) {
     auto generated = project::AssetId::generate();
     if (!generated.ok()) return invalid_runner_result(generated.status().message(), "session_id");
     const auto session_id = "pbe05.validate." + generated.value().value();
@@ -3635,9 +3506,9 @@ api::RunnerResult OpenOceanEngine::validate_blueprint_asset(
     return result;
 }
 
-Result<EngineRunStatus> OpenOceanEngine::run_blueprint_asset(
-    const std::string& project_id, const project::AssetId& asset_id,
-    RunOptions options) {
+Result<EngineRunStatus> OpenOceanEngine::run_blueprint_asset(const std::string& project_id,
+                                                             const project::AssetId& asset_id,
+                                                             RunOptions options) {
     auto generated = project::AssetId::generate();
     if (!generated.ok()) return Result<EngineRunStatus>::Error(generated.status());
     const auto session_id = "pbe05.run." + generated.value().value();
@@ -3659,23 +3530,24 @@ Result<blueprint::FunctionSignature> OpenOceanEngine::inspect_function_signature
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto found = impl_->projects.find(project_id);
-        if (found == impl_->projects.end()) return Result<blueprint::FunctionSignature>::Error(
-            app_status(ErrorCode::kFileNotFound, "project is not open", "project_id", "Open the project first."));
+        if (found == impl_->projects.end())
+            return Result<blueprint::FunctionSignature>::Error(
+                app_status(ErrorCode::kFileNotFound, "project is not open", "project_id",
+                           "Open the project first."));
         handle = found->second;
     }
     std::lock_guard<std::mutex> lock(handle->mutex);
     auto asset = handle->workspace.load_working_asset(asset_id);
     if (!asset.ok()) return Result<blueprint::FunctionSignature>::Error(asset.status());
     if (asset.value().asset_type != "function_blueprint") {
-        return Result<blueprint::FunctionSignature>::Error(app_status(
-            ErrorCode::kTypeMismatch, "asset is not a function blueprint", "asset_type",
-            "Select a function_blueprint asset."));
+        return Result<blueprint::FunctionSignature>::Error(
+            app_status(ErrorCode::kTypeMismatch, "asset is not a function blueprint", "asset_type",
+                       "Select a function_blueprint asset."));
     }
     return Result<blueprint::FunctionSignature>::Ok(asset.value().language.callable);
 }
 
-Result<std::vector<blueprint::InterfaceBindingSpec>>
-OpenOceanEngine::list_interface_bindings(
+Result<std::vector<blueprint::InterfaceBindingSpec>> OpenOceanEngine::list_interface_bindings(
     const std::string& project_id, const project::AssetId& asset_id) const {
     std::shared_ptr<Impl::ProjectHandle> handle;
     {
@@ -3690,8 +3562,8 @@ OpenOceanEngine::list_interface_bindings(
     }
     std::lock_guard<std::mutex> lock(handle->mutex);
     auto asset = handle->workspace.load_working_asset(asset_id);
-    if (!asset.ok()) return Result<std::vector<blueprint::InterfaceBindingSpec>>::Error(
-        asset.status());
+    if (!asset.ok())
+        return Result<std::vector<blueprint::InterfaceBindingSpec>>::Error(asset.status());
     return Result<std::vector<blueprint::InterfaceBindingSpec>>::Ok(
         asset.value().language.interface_bindings);
 }
@@ -3700,9 +3572,10 @@ Result<LanguageProgramStatus> OpenOceanEngine::language_program_status(
     const std::string& run_id) const {
     auto status = run_status(run_id);
     if (!status.ok()) return Result<LanguageProgramStatus>::Error(status.status());
-    if (status.value().snapshot_path.empty()) return Result<LanguageProgramStatus>::Error(
-        app_status(ErrorCode::kFileNotFound, "run has no RunSnapshot", "run_id",
-                   "Wait for the run to publish its snapshot."));
+    if (status.value().snapshot_path.empty())
+        return Result<LanguageProgramStatus>::Error(
+            app_status(ErrorCode::kFileNotFound, "run has no RunSnapshot", "run_id",
+                       "Wait for the run to publish its snapshot."));
     provenance::ProvenanceWriter writer;
     auto snapshot = writer.read_json(status.value().snapshot_path);
     if (!snapshot.ok()) return Result<LanguageProgramStatus>::Error(snapshot.status());
@@ -3720,15 +3593,14 @@ Result<LanguageProgramStatus> OpenOceanEngine::language_program_status(
             it != attributes.end())
             value.interface_binding_count = static_cast<std::size_t>(std::stoull(it->second));
     } catch (const std::exception&) {
-        return Result<LanguageProgramStatus>::Error(app_status(
-            ErrorCode::kCacheCorrupt, "RunSnapshot language counters are malformed",
-            "snapshot.attributes", "Regenerate the RunSnapshot."));
+        return Result<LanguageProgramStatus>::Error(
+            app_status(ErrorCode::kCacheCorrupt, "RunSnapshot language counters are malformed",
+                       "snapshot.attributes", "Regenerate the RunSnapshot."));
     }
     return Result<LanguageProgramStatus>::Ok(std::move(value));
 }
 
-Result<std::vector<BlueprintNodeTemplate>>
-OpenOceanEngine::list_blueprint_node_templates() const {
+Result<std::vector<BlueprintNodeTemplate>> OpenOceanEngine::list_blueprint_node_templates() const {
     auto templates = impl_->list_templates();
     if (templates.ok()) {
         for (auto& item : templates.value()) {
@@ -3743,16 +3615,13 @@ OpenOceanEngine::list_blueprint_node_templates() const {
 }
 
 Result<std::vector<AdapterRecommendation>> OpenOceanEngine::recommend_adapters(
-    const std::string& source_schema_id,
-    const std::string& target_schema_id) const {
+    const std::string& source_schema_id, const std::string& target_schema_id) const {
     if (source_schema_id.empty() || target_schema_id.empty() ||
         source_schema_id.find('\0') != std::string::npos ||
         target_schema_id.find('\0') != std::string::npos) {
         return Result<std::vector<AdapterRecommendation>>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "source_schema_id and target_schema_id are required",
-            "schema_id",
-            "Select a source and target field socket before requesting adapters."));
+            ErrorCode::kInvalidArgument, "source_schema_id and target_schema_id are required",
+            "schema_id", "Select a source and target field socket before requesting adapters."));
     }
     auto templates = list_blueprint_node_templates();
     if (templates.is_error()) {
@@ -3760,8 +3629,7 @@ Result<std::vector<AdapterRecommendation>> OpenOceanEngine::recommend_adapters(
     }
     std::vector<AdapterRecommendation> out;
     for (const auto& item : templates.value()) {
-        if (item.node_role != "adapter" ||
-            item.adapter_source_schema_id != source_schema_id ||
+        if (item.node_role != "adapter" || item.adapter_source_schema_id != source_schema_id ||
             item.adapter_target_schema_id != target_schema_id) {
             continue;
         }
@@ -3788,8 +3656,8 @@ Result<std::vector<AdapterRecommendation>> OpenOceanEngine::recommend_adapters(
     return Result<std::vector<AdapterRecommendation>>::Ok(std::move(out));
 }
 
-Result<std::vector<BlueprintNodeTemplate>>
-OpenOceanEngine::list_blueprint_node_templates(const std::string& project_id) const {
+Result<std::vector<BlueprintNodeTemplate>> OpenOceanEngine::list_blueprint_node_templates(
+    const std::string& project_id) const {
     auto templates = impl_->list_templates();
     if (!templates.ok()) return templates;
     auto assets = list_blueprint_assets(project_id, false);
@@ -3818,9 +3686,10 @@ OpenOceanEngine::list_blueprint_node_templates(const std::string& project_id) co
                 socket.pin_id = parameter.id;
                 socket.field_path = "value";
                 socket.socket_id = socket_id(socket.pin_id, socket.field_path);
-                socket.direction = parameter.direction ==
-                    blueprint::FunctionParameterDirection::kInput
-                    ? SocketDirection::kInput : SocketDirection::kOutput;
+                socket.direction =
+                    parameter.direction == blueprint::FunctionParameterDirection::kInput
+                        ? SocketDirection::kInput
+                        : SocketDirection::kOutput;
                 socket.schema_id = parameter.schema_id;
                 socket.type_id = parameter.type_id;
                 socket.value_type = parameter.type_id;
@@ -3839,17 +3708,19 @@ OpenOceanEngine::list_blueprint_node_templates(const std::string& project_id) co
         } else if (asset.value().asset_type == "blueprint_interface") {
             for (const auto& method : asset.value().language.interface_methods) {
                 BlueprintNodeTemplate node;
-                node.node_template_id = "language.asset." + summary.asset_id.value() +
-                                        ".interface." + method.method_id;
+                node.node_template_id =
+                    "language.asset." + summary.asset_id.value() + ".interface." + method.method_id;
                 node.manifest_node_id = method.kind == blueprint::InterfaceMethodKind::kEvent
-                    ? "Language.EventEmit" : "Language.InterfaceCall";
+                                            ? "Language.EventEmit"
+                                            : "Language.InterfaceCall";
                 node.display_name = asset.value().display_name + "." + method.method_id;
                 node.plugin_display_name = "OpenOcean Blueprint Project";
                 node.plugin_id = "openocean.language";
                 node.plugin_version = "1";
                 node.abi_version = "pbe05";
                 node.language_node_kind = method.kind == blueprint::InterfaceMethodKind::kEvent
-                    ? "event_emit" : "interface_call";
+                                              ? "event_emit"
+                                              : "interface_call";
                 node.target_asset_id = summary.asset_id.value();
                 node.interface_method_id = method.method_id;
                 templates.value().push_back(std::move(node));
@@ -3862,13 +3733,14 @@ OpenOceanEngine::list_blueprint_node_templates(const std::string& project_id) co
 Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     const CreateNodeFromTemplateRequest& request) {
     if (request.session_id.empty() || request.template_id.empty()) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kFieldMissing, "session_id and template_id are required",
-            "template_id", "Choose an installed node template for an active session."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kFieldMissing, "session_id and template_id are required",
+                       "template_id", "Choose an installed node template for an active session."));
     }
     auto templates = list_blueprint_node_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
-    const auto templ_it = std::find_if(templates.value().begin(), templates.value().end(),
+    const auto templ_it = std::find_if(
+        templates.value().begin(), templates.value().end(),
         [&](const auto& item) { return item.node_template_id == request.template_id; });
     if (templ_it == templates.value().end() || templ_it->category == "compatibility") {
         return Result<GraphMutationResult>::Error(app_status(
@@ -3880,18 +3752,21 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     auto document = blueprint::BlueprintDocument::from_json(document_text.value());
     if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
 
-    const auto* previous = request.replace_node_id.empty() ? nullptr :
-        document.value().graph.find_node(request.replace_node_id);
+    const auto* previous = request.replace_node_id.empty()
+                               ? nullptr
+                               : document.value().graph.find_node(request.replace_node_id);
     if (!request.replace_node_id.empty()) {
         if (!request.expected_revision.has_value() ||
             *request.expected_revision != document.value().revision) {
-            return Result<GraphMutationResult>::Error(app_status(ErrorCode::kInvalidArgument,
+            return Result<GraphMutationResult>::Error(app_status(
+                ErrorCode::kInvalidArgument,
                 "plugin reference update requires the current asset revision", "expected_revision",
                 "Reload the parent asset and explicitly retry this call-site update."));
         }
-        if (previous == nullptr) return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument, "parent call site does not exist", "node_id",
-            "Select an existing parent call site."));
+        if (previous == nullptr)
+            return Result<GraphMutationResult>::Error(
+                app_status(ErrorCode::kInvalidArgument, "parent call site does not exist",
+                           "node_id", "Select an existing parent call site."));
     }
     blueprint::Node node;
     node.id = unique_node_id(document.value().graph, templ_it->manifest_node_id);
@@ -3901,11 +3776,9 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     node.plugin_version = templ_it->plugin_version;
     node.abi_version = templ_it->abi_version;
     node.contract_version = 1;
-    node.activation_mode = blueprint::node_activation_mode_from_string(
-        templ_it->activation_mode);
+    node.activation_mode = blueprint::node_activation_mode_from_string(templ_it->activation_mode);
     if (!templ_it->flow_node_kind.empty()) {
-        node.control.kind = blueprint::control_node_kind_from_string(
-            templ_it->flow_node_kind);
+        node.control.kind = blueprint::control_node_kind_from_string(templ_it->flow_node_kind);
         if (node.control.kind == blueprint::ControlNodeKind::kIf) {
             node.control.condition_pin_id = "condition";
         } else if (node.control.kind == blueprint::ControlNodeKind::kForEach) {
@@ -3922,30 +3795,33 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     }
     node.metadata.position_x = request.position_x;
     node.metadata.position_y = request.position_y;
-    if (previous != nullptr) { node.id = previous->id; node.metadata = previous->metadata; }
+    if (previous != nullptr) {
+        node.id = previous->id;
+        node.metadata = previous->metadata;
+    }
     Json default_payload = Json::object();
     for (const auto& socket : templ_it->sockets) {
         auto& pins = socket.direction == SocketDirection::kInput ? node.inputs : node.outputs;
-        if (std::none_of(pins.begin(), pins.end(), [&](const auto& pin) {
-                return pin.id == socket.pin_id;
-            })) {
+        if (std::none_of(pins.begin(), pins.end(),
+                         [&](const auto& pin) { return pin.id == socket.pin_id; })) {
             auto pin = graph_pin(socket.pin_id,
-                socket.direction == SocketDirection::kInput
-                    ? blueprint::PinDirection::kInput : blueprint::PinDirection::kOutput,
-                socket.schema_id, socket.type_id,
-                socket.socket_kind == "exec" ? blueprint::PinKind::kExec
-                                               : blueprint::PinKind::kData);
+                                 socket.direction == SocketDirection::kInput
+                                     ? blueprint::PinDirection::kInput
+                                     : blueprint::PinDirection::kOutput,
+                                 socket.schema_id, socket.type_id,
+                                 socket.socket_kind == "exec" ? blueprint::PinKind::kExec
+                                                              : blueprint::PinKind::kData);
             if (socket.socket_kind == "exec" && !socket.outcome_id.empty()) {
                 pin.exec.outcome_id = socket.outcome_id;
-                pin.exec.outcome_class = blueprint::exec_outcome_class_from_string(
-                    socket.outcome_class);
+                pin.exec.outcome_class =
+                    blueprint::exec_outcome_class_from_string(socket.outcome_class);
                 pin.exec.terminal_allowed = socket.terminal_allowed;
             }
             pins.push_back(std::move(pin));
         }
         if (socket.direction == SocketDirection::kInput && !socket.default_value.empty()) {
-            auto default_status = write_json_path(
-                default_payload, socket.field_path, parse_json_or_string(socket.default_value));
+            auto default_status = write_json_path(default_payload, socket.field_path,
+                                                  parse_json_or_string(socket.default_value));
             if (!default_status.ok()) {
                 return Result<GraphMutationResult>::Error(std::move(default_status));
             }
@@ -3964,16 +3840,18 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
             const auto& old_pins = source ? previous->outputs : previous->inputs;
             const auto& new_pins = source ? node.outputs : node.inputs;
             const auto old_pin = std::find_if(old_pins.begin(), old_pins.end(),
-                [&](const auto& pin) { return pin.id == pin_id; });
+                                              [&](const auto& pin) { return pin.id == pin_id; });
             const auto new_pin = std::find_if(new_pins.begin(), new_pins.end(),
-                [&](const auto& pin) { return pin.id == pin_id; });
+                                              [&](const auto& pin) { return pin.id == pin_id; });
             if (old_pin == old_pins.end() || new_pin == new_pins.end() ||
                 old_pin->kind != new_pin->kind || old_pin->direction != new_pin->direction ||
-                old_pin->schema_id != new_pin->schema_id ||
-                old_pin->type_id != new_pin->type_id || old_pin->exec != new_pin->exec) {
-                return Result<GraphMutationResult>::Error(app_status(ErrorCode::kInvalidArgument,
+                old_pin->schema_id != new_pin->schema_id || old_pin->type_id != new_pin->type_id ||
+                old_pin->exec != new_pin->exec) {
+                return Result<GraphMutationResult>::Error(app_status(
+                    ErrorCode::kInvalidArgument,
                     "updated plugin interface is incompatible with connected pin " + pin_id,
-                    "edges." + edge.id, "Review this call site and reconnect the changed public interface."));
+                    "edges." + edge.id,
+                    "Review this call site and reconnect the changed public interface."));
             }
             affected_bindings += std::max(std::size_t{1}, edge.field_bindings.size());
         }
@@ -3995,8 +3873,10 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     if (!status.ok()) return Result<GraphMutationResult>::Error(status);
     auto graph = export_graph_json(request.session_id);
     GraphMutationResult result;
-    if (previous) result.updated_node_id = node.id;
-    else result.created_node_id = node.id;
+    if (previous)
+        result.updated_node_id = node.id;
+    else
+        result.created_node_id = node.id;
     result.affected_binding_count = affected_bindings;
     result.graph_json = graph.ok() ? graph.value() : std::string{};
     for (const auto& session : list_sessions()) {
@@ -4012,36 +3892,34 @@ Result<GraphMutationResult> OpenOceanEngine::create_flow_node(
         request.kind == blueprint::ControlNodeKind::kSubWorkflow ||
         request.kind == blueprint::ControlNodeKind::kOptimizer) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument, "unsupported Framework flow node kind",
-            "kind", "Use Entry, Branch, Sequence, ForEach, While, Continue, Break, Phi, or Return."));
+            ErrorCode::kInvalidArgument, "unsupported Framework flow node kind", "kind",
+            "Use Entry, Branch, Sequence, ForEach, While, Continue, Break, Phi, or Return."));
     }
     auto document_text = export_blueprint_document_json(request.session_id);
     if (!document_text.ok()) return Result<GraphMutationResult>::Error(document_text.status());
     auto document = blueprint::BlueprintDocument::from_json(document_text.value());
     if (!document.ok()) return Result<GraphMutationResult>::Error(document.status());
-    if (document.value().graph.execution_model !=
-        blueprint::GraphExecutionModel::kHybridToken) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "flow nodes require an explicitly selected hybrid_token execution model",
-            "execution_model",
-            "Switch the Blueprint to hybrid_token before adding Framework flow nodes."));
+    if (document.value().graph.execution_model != blueprint::GraphExecutionModel::kHybridToken) {
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument,
+                       "flow nodes require an explicitly selected hybrid_token execution model",
+                       "execution_model",
+                       "Switch the Blueprint to hybrid_token before adding Framework flow nodes."));
     }
     auto templates = list_blueprint_node_templates();
     if (!templates.ok()) return Result<GraphMutationResult>::Error(templates.status());
     const auto kind_text = std::string(blueprint::to_string(request.kind));
-    const auto found = std::find_if(templates.value().begin(), templates.value().end(),
-        [&](const auto& item) {
+    const auto found =
+        std::find_if(templates.value().begin(), templates.value().end(), [&](const auto& item) {
             return item.category == "flow" && item.flow_node_kind == kind_text;
         });
     if (found == templates.value().end()) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kPluginNotFound, "Framework flow node template is unavailable",
-            "kind", "Rebuild the Core flow template catalog."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kPluginNotFound, "Framework flow node template is unavailable",
+                       "kind", "Rebuild the Core flow template catalog."));
     }
     return create_node_from_template(CreateNodeFromTemplateRequest{
-        request.session_id, found->node_template_id,
-        request.position_x, request.position_y});
+        request.session_id, found->node_template_id, request.position_x, request.position_y});
 }
 
 Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
@@ -4055,18 +3933,18 @@ Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
     const auto* source = document.value().graph.find_node(request.source_node_id);
     const auto* target = document.value().graph.find_node(request.target_node_id);
     if (source == nullptr || target == nullptr) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kPluginNotFound, "socket endpoint node does not exist", "node_id",
-            "Create both nodes before connecting their sockets."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kPluginNotFound, "socket endpoint node does not exist", "node_id",
+                       "Create both nodes before connecting their sockets."));
     }
     const auto* source_socket = find_socket(templates.value(), *source, request.source_pin_id,
                                             request.source_field, SocketDirection::kOutput);
     const auto* target_socket = find_socket(templates.value(), *target, request.target_pin_id,
                                             request.target_field, SocketDirection::kInput);
     if (source_socket == nullptr || target_socket == nullptr) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument, "source or target socket is not declared",
-            "socket", "Use sockets returned by the node template catalog."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "source or target socket is not declared",
+                       "socket", "Use sockets returned by the node template catalog."));
     }
     if (!source_socket->connectable || !target_socket->connectable ||
         !socket_contracts_compatible(*source_socket, *target_socket)) {
@@ -4076,15 +3954,15 @@ Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
     }
     if (target_field_already_bound(document.value().graph, request.target_node_id,
                                    request.target_pin_id, request.target_field)) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument, "target field socket is already connected",
-            "target_field", "Remove the existing connection first."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "target field socket is already connected",
+                       "target_field", "Remove the existing connection first."));
     }
-    const auto edge_id = unique_edge_id(document.value().graph,
-        "edge-" + request.source_node_id + "-to-" + request.target_node_id);
-    auto edge = make_field_binding_edge(edge_id, request.source_node_id,
-        request.source_pin_id, request.target_node_id, request.target_pin_id,
-        request.source_field, request.target_field);
+    const auto edge_id = unique_edge_id(
+        document.value().graph, "edge-" + request.source_node_id + "-to-" + request.target_node_id);
+    auto edge = make_field_binding_edge(edge_id, request.source_node_id, request.source_pin_id,
+                                        request.target_node_id, request.target_pin_id,
+                                        request.source_field, request.target_field);
     GraphPatch patch;
     patch.expected_revision = document.value().revision;
     GraphPatchOperation operation;
@@ -4097,7 +3975,8 @@ Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
     result.created_edge_id = edge_id;
     auto graph = export_graph_json(request.session_id);
     result.graph_json = graph.ok() ? graph.value() : std::string{};
-    for (const auto& session : list_sessions()) if (session.session_id == request.session_id) result.session = session;
+    for (const auto& session : list_sessions())
+        if (session.session_id == request.session_id) result.session = session;
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
@@ -4107,19 +3986,17 @@ Result<GraphMutationResult> OpenOceanEngine::connect_exec_sockets(
     if (!document_text.ok()) return Result<GraphMutationResult>::Error(document_text.status());
     auto document = blueprint::BlueprintDocument::from_json(document_text.value());
     if (!document.ok()) return Result<GraphMutationResult>::Error(document.status());
-    if (document.value().graph.execution_model !=
-        blueprint::GraphExecutionModel::kHybridToken) {
+    if (document.value().graph.execution_model != blueprint::GraphExecutionModel::kHybridToken) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "exec connections require hybrid_token execution model",
+            ErrorCode::kInvalidArgument, "exec connections require hybrid_token execution model",
             "execution_model", "Select hybrid_token explicitly before connecting exec sockets."));
     }
     const auto* source = document.value().graph.find_node(request.source_node_id);
     const auto* target = document.value().graph.find_node(request.target_node_id);
     if (source == nullptr || target == nullptr || source == target) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument, "exec connection endpoints are invalid",
-            "node_id", "Connect two distinct existing nodes."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "exec connection endpoints are invalid",
+                       "node_id", "Connect two distinct existing nodes."));
     }
     const auto* source_pin = source->find_pin(request.source_pin_id);
     const auto* target_pin = target->find_pin(request.target_pin_id);
@@ -4129,8 +4006,7 @@ Result<GraphMutationResult> OpenOceanEngine::connect_exec_sockets(
         source_pin->kind != blueprint::PinKind::kExec ||
         target_pin->kind != blueprint::PinKind::kExec) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kPinTypeMismatch,
-            "exec connection requires an exec output and exec input",
+            ErrorCode::kPinTypeMismatch, "exec connection requires an exec output and exec input",
             "pin_id", "Use exec sockets returned by the backend template catalog."));
     }
     if (std::any_of(document.value().graph.edges.begin(), document.value().graph.edges.end(),
@@ -4139,9 +4015,9 @@ Result<GraphMutationResult> OpenOceanEngine::connect_exec_sockets(
                                edge.to_node_id == request.target_node_id &&
                                edge.to_pin_id == request.target_pin_id;
                     })) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument, "target exec socket is already connected",
-            "target_pin_id", "Remove the existing exec connection first."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "target exec socket is already connected",
+                       "target_pin_id", "Remove the existing exec connection first."));
     }
     if (source->control.kind != blueprint::ControlNodeKind::kSequence &&
         std::any_of(document.value().graph.edges.begin(), document.value().graph.edges.end(),
@@ -4150,15 +4026,15 @@ Result<GraphMutationResult> OpenOceanEngine::connect_exec_sockets(
                                edge.from_node_id == request.source_node_id &&
                                edge.from_pin_id == request.source_pin_id;
                     })) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "exec output already has a successor; use Flow.Sequence for ordered fan-out",
-            "source_pin_id", "Insert Flow.Sequence or remove the existing connection."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument,
+                       "exec output already has a successor; use Flow.Sequence for ordered fan-out",
+                       "source_pin_id", "Insert Flow.Sequence or remove the existing connection."));
     }
 
     blueprint::Edge edge;
     edge.id = unique_edge_id(document.value().graph,
-        "exec-" + request.source_node_id + "-to-" + request.target_node_id);
+                             "exec-" + request.source_node_id + "-to-" + request.target_node_id);
     edge.from_node_id = request.source_node_id;
     edge.from_pin_id = request.source_pin_id;
     edge.to_node_id = request.target_node_id;
@@ -4188,10 +4064,8 @@ Result<GraphMutationResult> OpenOceanEngine::connect_compatible_fields(
     if (request.session_id.empty() || request.source_node_id.empty() ||
         request.target_node_id.empty() || request.source_node_id == request.target_node_id) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "session_id and two distinct endpoint nodes are required",
-            "node_id",
-            "Select an upstream node and a distinct downstream node."));
+            ErrorCode::kInvalidArgument, "session_id and two distinct endpoint nodes are required",
+            "node_id", "Select an upstream node and a distinct downstream node."));
     }
     auto templates = list_blueprint_node_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
@@ -4204,11 +4078,9 @@ Result<GraphMutationResult> OpenOceanEngine::connect_compatible_fields(
     const auto* source = document.value().graph.find_node(request.source_node_id);
     const auto* target = document.value().graph.find_node(request.target_node_id);
     if (source == nullptr || target == nullptr) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kPluginNotFound,
-            "compatible-field endpoint node does not exist",
-            "node_id",
-            "Create both nodes before connecting compatible fields."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kPluginNotFound, "compatible-field endpoint node does not exist",
+                       "node_id", "Create both nodes before connecting compatible fields."));
     }
 
     const BlueprintNodeTemplate* source_template = nullptr;
@@ -4223,9 +4095,7 @@ Result<GraphMutationResult> OpenOceanEngine::connect_compatible_fields(
     }
     if (source_template == nullptr || target_template == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kPluginNotFound,
-            "node template metadata is unavailable",
-            "node_template",
+            ErrorCode::kPluginNotFound, "node template metadata is unavailable", "node_template",
             "Install both plugin packages before connecting their fields."));
     }
 
@@ -4237,34 +4107,27 @@ Result<GraphMutationResult> OpenOceanEngine::connect_compatible_fields(
             if (input.direction != SocketDirection::kInput || !input.connectable ||
                 input.field_path != output.field_path ||
                 !socket_contracts_compatible(output, input) ||
-                target_field_already_bound(document.value().graph,
-                                           request.target_node_id,
-                                           input.pin_id,
-                                           input.field_path)) {
+                target_field_already_bound(document.value().graph, request.target_node_id,
+                                           input.pin_id, input.field_path)) {
                 continue;
             }
-            auto edge = std::find_if(candidate_edges.begin(), candidate_edges.end(),
-                [&](const blueprint::Edge& item) {
+            auto edge = std::find_if(
+                candidate_edges.begin(), candidate_edges.end(), [&](const blueprint::Edge& item) {
                     return item.from_pin_id == output.pin_id && item.to_pin_id == input.pin_id;
                 });
             if (edge == candidate_edges.end()) {
                 const auto edge_id = unique_edge_id(
-                    document.value().graph,
-                    "edge-" + request.source_node_id + "-to-" + request.target_node_id +
-                        "-" + output.pin_id + "-to-" + input.pin_id + "-compatible");
+                    document.value().graph, "edge-" + request.source_node_id + "-to-" +
+                                                request.target_node_id + "-" + output.pin_id +
+                                                "-to-" + input.pin_id + "-compatible");
                 candidate_edges.push_back(make_field_binding_edge(
-                    edge_id,
-                    request.source_node_id,
-                    output.pin_id,
-                    request.target_node_id,
-                    input.pin_id,
-                    output.field_path,
-                    input.field_path));
+                    edge_id, request.source_node_id, output.pin_id, request.target_node_id,
+                    input.pin_id, output.field_path, input.field_path));
             } else {
                 contracts::FieldBinding binding;
                 binding.target_field = input.field_path;
-                binding.source = contracts::BindingSource::upstream_field(
-                    request.source_node_id, output.field_path);
+                binding.source = contracts::BindingSource::upstream_field(request.source_node_id,
+                                                                          output.field_path);
                 edge->field_bindings.push_back(std::move(binding));
             }
             ++binding_count;
@@ -4273,10 +4136,8 @@ Result<GraphMutationResult> OpenOceanEngine::connect_compatible_fields(
     }
     if (binding_count == 0U) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kTypeMismatch,
-            "no unconnected same-name fields have compatible contracts",
-            "field_bindings",
-            "Connect one field manually or insert an explicit adapter plugin."));
+            ErrorCode::kTypeMismatch, "no unconnected same-name fields have compatible contracts",
+            "field_bindings", "Connect one field manually or insert an explicit adapter plugin."));
     }
 
     GraphPatch patch;
@@ -4315,17 +4176,17 @@ Result<GraphMutationResult> OpenOceanEngine::update_node_field_value(
     auto document = blueprint::BlueprintDocument::from_json(document_text.value());
     if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
     const auto* node = document.value().graph.find_node(request.node_id);
-    if (node == nullptr || find_socket(templates.value(), *node, request.pin_id,
-                                      request.field_path, SocketDirection::kInput) == nullptr) {
+    if (node == nullptr || find_socket(templates.value(), *node, request.pin_id, request.field_path,
+                                       SocketDirection::kInput) == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kInvalidArgument, "input field is not declared by the node template",
             "field_path", "Use an editable input socket from the template catalog."));
     }
     Json value = Json::parse(request.value_json, nullptr, false);
     if (value.is_discarded()) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kJsonSyntax, "field value is not valid JSON", "value",
-            "Send the editor value as valid JSON."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kJsonSyntax, "field value is not valid JSON", "value",
+                       "Send the editor value as valid JSON."));
     }
     Json payload = Json::object();
     const auto existing = document.value().node_payloads.find(request.node_id);
@@ -4336,9 +4197,9 @@ Result<GraphMutationResult> OpenOceanEngine::update_node_field_value(
         const auto end = request.field_path.find('.', begin);
         const auto part = request.field_path.substr(begin, end - begin);
         if (part.empty()) {
-            return Result<GraphMutationResult>::Error(app_status(
-                ErrorCode::kInvalidArgument, "field_path contains an empty segment",
-                "field_path", "Use dot-separated object field names."));
+            return Result<GraphMutationResult>::Error(
+                app_status(ErrorCode::kInvalidArgument, "field_path contains an empty segment",
+                           "field_path", "Use dot-separated object field names."));
         }
         if (end == std::string::npos) {
             (*cursor)[part] = std::move(value);
@@ -4348,8 +4209,8 @@ Result<GraphMutationResult> OpenOceanEngine::update_node_field_value(
         if (next.is_null()) next = Json::object();
         if (!next.is_object()) {
             return Result<GraphMutationResult>::Error(app_status(
-                ErrorCode::kTypeMismatch, "field_path traverses a non-object value",
-                "field_path", "Replace the parent value with an object or use a valid leaf path."));
+                ErrorCode::kTypeMismatch, "field_path traverses a non-object value", "field_path",
+                "Replace the parent value with an object or use a valid leaf path."));
         }
         cursor = &next;
         begin = end + 1;
@@ -4366,7 +4227,8 @@ Result<GraphMutationResult> OpenOceanEngine::update_node_field_value(
     GraphMutationResult result;
     auto graph = export_graph_json(request.session_id);
     result.graph_json = graph.ok() ? graph.value() : std::string{};
-    for (const auto& session : list_sessions()) if (session.session_id == request.session_id) result.session = session;
+    for (const auto& session : list_sessions())
+        if (session.session_id == request.session_id) result.session = session;
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
@@ -4377,9 +4239,9 @@ Result<GraphMutationResult> OpenOceanEngine::remove_blueprint_connection(
     auto document = blueprint::BlueprintDocument::from_json(document_text.value());
     if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
     if (document.value().graph.find_edge(edge_id) == nullptr) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument, "connection edge does not exist", "edge_id",
-            "Refresh the graph before removing a connection."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "connection edge does not exist", "edge_id",
+                       "Refresh the graph before removing a connection."));
     }
     GraphPatch patch;
     patch.expected_revision = document.value().revision;
@@ -4392,26 +4254,23 @@ Result<GraphMutationResult> OpenOceanEngine::remove_blueprint_connection(
     GraphMutationResult result;
     auto graph = export_graph_json(session_id);
     result.graph_json = graph.ok() ? graph.value() : std::string{};
-    for (const auto& session : list_sessions()) if (session.session_id == session_id) result.session = session;
+    for (const auto& session : list_sessions())
+        if (session.session_id == session_id) result.session = session;
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
 Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
     const CreateValueControlRequest& request) {
     if (request.session_id.empty()) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kFieldMissing,
-            "socket-control requires session_id",
-            "session_id",
-            "Create a session before mutating graph sockets."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kFieldMissing, "socket-control requires session_id", "session_id",
+                       "Create a session before mutating graph sockets."));
     }
     if (request.target_node_id.empty() || request.target_pin_id.empty() ||
         request.target_field.empty()) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kFieldMissing,
-            "socket-control requires target node, pin, and field",
-            "target",
-            "Provide target_node_id, target_pin_id, and target_field."));
+            ErrorCode::kFieldMissing, "socket-control requires target node, pin, and field",
+            "target", "Provide target_node_id, target_pin_id, and target_field."));
     }
 
     auto templates = impl_->list_templates();
@@ -4420,93 +4279,69 @@ Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
     std::unique_lock<std::mutex> lock(impl_->mutex);
     auto session_it = impl_->sessions.find(request.session_id);
     if (session_it == impl_->sessions.end()) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "session does not exist: " + request.session_id,
-            "session_id",
-            "Create a session before creating socket controls."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "session does not exist: " + request.session_id,
+                       "session_id", "Create a session before creating socket controls."));
     }
     if (running(session_it->second.summary.lifecycle) ||
         session_it->second.summary.lifecycle == SessionLifecycle::kPaused) {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kInvalidArgument,
-            "cannot create socket control while session has active work",
-            "session.lifecycle",
+            "cannot create socket control while session has active work", "session.lifecycle",
             "Cancel or finish the active run before editing sockets."));
     }
 
     auto* target_node = session_it->second.document.graph.find_node(request.target_node_id);
     if (target_node == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kPluginNotFound,
-            "target node does not exist: " + request.target_node_id,
-            "target_node_id",
-            "Create or load the target plugin node first."));
+            ErrorCode::kPluginNotFound, "target node does not exist: " + request.target_node_id,
+            "target_node_id", "Create or load the target plugin node first."));
     }
     auto* target_pin = target_node->find_pin(request.target_pin_id);
     if (target_pin == nullptr || target_pin->direction != blueprint::PinDirection::kInput) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "target pin is not an input pin",
-            "target_pin_id",
-            "Connect value controls to plugin input field sockets."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "target pin is not an input pin",
+                       "target_pin_id", "Connect value controls to plugin input field sockets."));
     }
-    const auto* socket = find_socket(templates.value(),
-                                     *target_node,
-                                     request.target_pin_id,
-                                     request.target_field,
-                                     SocketDirection::kInput);
+    const auto* socket = find_socket(templates.value(), *target_node, request.target_pin_id,
+                                     request.target_field, SocketDirection::kInput);
     if (socket == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "target field socket is not declared by the node template",
-            "target_field",
-            "Use a field path exported by the plugin editor schema."));
+            ErrorCode::kInvalidArgument, "target field socket is not declared by the node template",
+            "target_field", "Use a field path exported by the plugin editor schema."));
     }
-    if (target_field_already_bound(session_it->second.document.graph,
-                                   request.target_node_id,
-                                   request.target_pin_id,
-                                   request.target_field)) {
+    if (target_field_already_bound(session_it->second.document.graph, request.target_node_id,
+                                   request.target_pin_id, request.target_field)) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "target field socket is already connected",
-            "target_field",
+            ErrorCode::kInvalidArgument, "target field socket is already connected", "target_field",
             "Remove the existing edge before connecting another value source."));
     }
 
-    auto kind = request.control_kind == SocketValueKind::kAuto
-        ? infer_value_kind(*socket)
-        : request.control_kind;
+    auto kind = request.control_kind == SocketValueKind::kAuto ? infer_value_kind(*socket)
+                                                               : request.control_kind;
     if (!value_kind_compatible(kind, *socket)) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kTypeMismatch,
-            "requested control kind is incompatible with target socket",
-            "control_kind",
-            "Let the backend infer the control kind or choose a compatible control."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kTypeMismatch,
+                       "requested control kind is incompatible with target socket", "control_kind",
+                       "Let the backend infer the control kind or choose a compatible control."));
     }
     auto value = default_value_for_kind(kind, *socket, request.value_json);
     auto value_status = validate_control_value(kind, value, *socket);
     if (!value_status.ok()) return Result<GraphMutationResult>::Error(value_status);
 
-    const auto control_id = unique_node_id(session_it->second.document.graph,
-        "control-" + request.target_node_id + "-" + request.target_field);
+    const auto control_id =
+        unique_node_id(session_it->second.document.graph,
+                       "control-" + request.target_node_id + "-" + request.target_field);
     const auto edge_id = unique_edge_id(session_it->second.document.graph,
-        "edge-" + control_id + "-to-" + request.target_node_id);
+                                        "edge-" + control_id + "-to-" + request.target_node_id);
     const auto manifest_node_id = manifest_node_for_value_kind(kind);
-    auto control = make_value_control_node(control_id,
-                                           manifest_node_id,
-                                           std::string(socket->display_name.empty()
-                                               ? socket->field_path
-                                               : socket->display_name) + " Control",
-                                           target_node->metadata.position_x - 260.0,
-                                           target_node->metadata.position_y + 24.0);
-    auto edge = make_field_binding_edge(edge_id,
-                                        control.id,
-                                        "value",
-                                        request.target_node_id,
-                                        request.target_pin_id,
-                                        "value",
-                                        request.target_field);
+    auto control = make_value_control_node(
+        control_id, manifest_node_id,
+        std::string(socket->display_name.empty() ? socket->field_path : socket->display_name) +
+            " Control",
+        target_node->metadata.position_x - 260.0, target_node->metadata.position_y + 24.0);
+    auto edge = make_field_binding_edge(edge_id, control.id, "value", request.target_node_id,
+                                        request.target_pin_id, "value", request.target_field);
 
     Json payload = Json{{"value", std::move(value)}};
     if (kind == SocketValueKind::kEnum) payload["options"] = socket->enum_values;
@@ -4533,9 +4368,10 @@ Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
         if (!status.ok()) return Result<GraphMutationResult>::Error(status);
         lock.lock();
         session_it = impl_->sessions.find(request.session_id);
-        if (session_it == impl_->sessions.end()) return Result<GraphMutationResult>::Error(
-            app_status(ErrorCode::kInvalidArgument, "session closed during socket mutation",
-                       "session_id", "Retry against an active session."));
+        if (session_it == impl_->sessions.end())
+            return Result<GraphMutationResult>::Error(
+                app_status(ErrorCode::kInvalidArgument, "session closed during socket mutation",
+                           "session_id", "Retry against an active session."));
     } else {
         auto status = impl_->apply_patch_locked(session_it->second, patch);
         if (!status.ok()) return Result<GraphMutationResult>::Error(status);
@@ -4552,26 +4388,20 @@ Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
 Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
     const CreateSocketSinkRequest& request) {
     if (request.session_id.empty()) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kFieldMissing,
-            "socket-sink requires session_id",
-            "session_id",
-            "Create a session before mutating graph sockets."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kFieldMissing, "socket-sink requires session_id", "session_id",
+                       "Create a session before mutating graph sockets."));
     }
     if (request.source_node_id.empty() || request.source_pin_id.empty() ||
         request.source_field.empty()) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kFieldMissing,
-            "socket-sink requires source node, pin, and field",
-            "source",
-            "Provide source_node_id, source_pin_id, and source_field."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kFieldMissing, "socket-sink requires source node, pin, and field",
+                       "source", "Provide source_node_id, source_pin_id, and source_field."));
     }
     if (!request.path.empty() && unsafe_relative_path(request.path)) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "socket sink path must be a safe relative artifact path",
-            "path",
-            "Use a relative file name under the run artifact directory."));
+            ErrorCode::kInvalidArgument, "socket sink path must be a safe relative artifact path",
+            "path", "Use a relative file name under the run artifact directory."));
     }
 
     auto templates = impl_->list_templates();
@@ -4580,73 +4410,53 @@ Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
     std::unique_lock<std::mutex> lock(impl_->mutex);
     auto session_it = impl_->sessions.find(request.session_id);
     if (session_it == impl_->sessions.end()) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "session does not exist: " + request.session_id,
-            "session_id",
-            "Create a session before creating socket sinks."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "session does not exist: " + request.session_id,
+                       "session_id", "Create a session before creating socket sinks."));
     }
     if (running(session_it->second.summary.lifecycle) ||
         session_it->second.summary.lifecycle == SessionLifecycle::kPaused) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "cannot create socket sink while session has active work",
-            "session.lifecycle",
-            "Cancel or finish the active run before editing sockets."));
+            ErrorCode::kInvalidArgument, "cannot create socket sink while session has active work",
+            "session.lifecycle", "Cancel or finish the active run before editing sockets."));
     }
 
     auto* source_node = session_it->second.document.graph.find_node(request.source_node_id);
     if (source_node == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kPluginNotFound,
-            "source node does not exist: " + request.source_node_id,
-            "source_node_id",
-            "Create or load the source plugin node first."));
+            ErrorCode::kPluginNotFound, "source node does not exist: " + request.source_node_id,
+            "source_node_id", "Create or load the source plugin node first."));
     }
     auto* source_pin = source_node->find_pin(request.source_pin_id);
     if (source_pin == nullptr || source_pin->direction != blueprint::PinDirection::kOutput) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "source pin is not an output pin",
-            "source_pin_id",
-            "Connect sinks to plugin output field sockets."));
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "source pin is not an output pin",
+                       "source_pin_id", "Connect sinks to plugin output field sockets."));
     }
-    const auto* socket = find_socket(templates.value(),
-                                     *source_node,
-                                     request.source_pin_id,
-                                     request.source_field,
-                                     SocketDirection::kOutput);
+    const auto* socket = find_socket(templates.value(), *source_node, request.source_pin_id,
+                                     request.source_field, SocketDirection::kOutput);
     if (socket == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "source field socket is not declared by the node template",
-            "source_field",
-            "Use a field path exported by the plugin editor schema."));
+            ErrorCode::kInvalidArgument, "source field socket is not declared by the node template",
+            "source_field", "Use a field path exported by the plugin editor schema."));
     }
     auto sink_status = validate_sink_kind(request.sink_kind, *socket);
     if (!sink_status.ok()) return Result<GraphMutationResult>::Error(sink_status);
 
-    const auto sink_id = unique_node_id(session_it->second.document.graph,
-        "sink-" + request.source_node_id + "-" + request.source_field);
+    const auto sink_id =
+        unique_node_id(session_it->second.document.graph,
+                       "sink-" + request.source_node_id + "-" + request.source_field);
     const auto edge_id = unique_edge_id(session_it->second.document.graph,
-        "edge-" + request.source_node_id + "-to-" + sink_id);
-    auto sink = make_sink_node(sink_id,
-                               request.sink_kind,
-                               source_node->metadata.position_x + 420.0,
+                                        "edge-" + request.source_node_id + "-to-" + sink_id);
+    auto sink = make_sink_node(sink_id, request.sink_kind, source_node->metadata.position_x + 420.0,
                                source_node->metadata.position_y + 24.0);
     const auto target_pin = input_pin_for_sink_kind(request.sink_kind);
-    auto edge = make_field_binding_edge(edge_id,
-                                        request.source_node_id,
-                                        request.source_pin_id,
-                                        sink.id,
-                                        target_pin,
-                                        request.source_field,
-                                        "value");
+    auto edge = make_field_binding_edge(edge_id, request.source_node_id, request.source_pin_id,
+                                        sink.id, target_pin, request.source_field, "value");
 
     Json payload = Json::object();
-    payload["path"] = request.path.empty()
-        ? default_sink_path(*socket, request.sink_kind)
-        : request.path.generic_string();
+    payload["path"] = request.path.empty() ? default_sink_path(*socket, request.sink_kind)
+                                           : request.path.generic_string();
 
     GraphPatch patch;
     GraphPatchOperation add_node;
@@ -4670,9 +4480,10 @@ Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
         if (!status.ok()) return Result<GraphMutationResult>::Error(status);
         lock.lock();
         session_it = impl_->sessions.find(request.session_id);
-        if (session_it == impl_->sessions.end()) return Result<GraphMutationResult>::Error(
-            app_status(ErrorCode::kInvalidArgument, "session closed during socket mutation",
-                       "session_id", "Retry against an active session."));
+        if (session_it == impl_->sessions.end())
+            return Result<GraphMutationResult>::Error(
+                app_status(ErrorCode::kInvalidArgument, "session closed during socket mutation",
+                           "session_id", "Retry against an active session."));
     } else {
         auto status = impl_->apply_patch_locked(session_it->second, patch);
         if (!status.ok()) return Result<GraphMutationResult>::Error(status);
@@ -4687,13 +4498,11 @@ Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
 }
 
 Result<plugin::InstalledPluginPackage> OpenOceanEngine::install_plugin(
-    const fs::path& apkg_root,
-    plugin::PluginInstallMode mode) {
+    const fs::path& apkg_root, plugin::PluginInstallMode mode) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     if (impl_->active_runs != 0U) {
         return Result<plugin::InstalledPluginPackage>::Error(app_status(
-            ErrorCode::kRuntimeError,
-            "plugin installation is blocked while runs are active",
+            ErrorCode::kRuntimeError, "plugin installation is blocked while runs are active",
             "engine.active_runs",
             "Wait for active runs to complete or cancel them before changing the plugin store."));
     }
@@ -4704,13 +4513,11 @@ Result<plugin::InstalledPluginPackage> OpenOceanEngine::install_plugin(
 }
 
 Result<plugin::RemovedPluginPackage> OpenOceanEngine::uninstall_plugin(
-    const std::string& plugin_id,
-    const std::string& plugin_version) {
+    const std::string& plugin_id, const std::string& plugin_version) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     if (impl_->active_runs != 0U) {
         return Result<plugin::RemovedPluginPackage>::Error(app_status(
-            ErrorCode::kRuntimeError,
-            "plugin removal is blocked while runs are active",
+            ErrorCode::kRuntimeError, "plugin removal is blocked while runs are active",
             "engine.active_runs",
             "Wait for active runs to complete or cancel them before changing the plugin store."));
     }
@@ -4728,17 +4535,14 @@ Result<plugin::ApkgPackage> OpenOceanEngine::inspect_plugin(const fs::path& apkg
 }
 
 Result<CompositePackageInspection> OpenOceanEngine::inspect_composite_package(
-    const std::string& plugin_id,
-    const std::string& plugin_version) const {
-    return detail::CompositePackageService(impl_->config).inspect(
-        plugin_id, plugin_version);
+    const std::string& plugin_id, const std::string& plugin_version) const {
+    return detail::CompositePackageService(impl_->config).inspect(plugin_id, plugin_version);
 }
 
 Result<CompositeDependencyGraph> OpenOceanEngine::resolve_package_dependency_graph(
-    const std::string& plugin_id,
-    const std::string& plugin_version) const {
-    return detail::CompositePackageService(impl_->config).dependency_graph(
-        plugin_id, plugin_version);
+    const std::string& plugin_id, const std::string& plugin_version) const {
+    return detail::CompositePackageService(impl_->config)
+        .dependency_graph(plugin_id, plugin_version);
 }
 
 Result<CompositeDerivationResult> OpenOceanEngine::derive_composite_to_project(
@@ -4748,21 +4552,20 @@ Result<CompositeDerivationResult> OpenOceanEngine::derive_composite_to_project(
         std::lock_guard<std::mutex> lock(impl_->mutex);
         if (impl_->active_runs != 0U) {
             return Result<CompositeDerivationResult>::Error(app_status(
-                ErrorCode::kRuntimeError,
-                "composite derivation is blocked while runs are active",
+                ErrorCode::kRuntimeError, "composite derivation is blocked while runs are active",
                 "engine.active_runs", "Wait for active runs to finish."));
         }
         const auto found = impl_->projects.find(request.project_id);
         if (found == impl_->projects.end()) {
-            return Result<CompositeDerivationResult>::Error(app_status(
-                ErrorCode::kInvalidArgument, "project is not open", "project_id",
-                "Open the target project before deriving a package."));
+            return Result<CompositeDerivationResult>::Error(
+                app_status(ErrorCode::kInvalidArgument, "project is not open", "project_id",
+                           "Open the target project before deriving a package."));
         }
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
-    auto result = detail::CompositePackageService(impl_->config).derive(
-        handle->workspace, std::move(request));
+    auto result = detail::CompositePackageService(impl_->config)
+                      .derive(handle->workspace, std::move(request));
     if (result.ok()) {
         impl_->maybe_autosave_locked(*handle, result.value().transaction.affected_assets);
     }
@@ -4776,32 +4579,28 @@ Result<CompositeBuildResult> OpenOceanEngine::build_composite_package(
         std::lock_guard<std::mutex> lock(impl_->mutex);
         if (impl_->active_runs != 0U) {
             return Result<CompositeBuildResult>::Error(app_status(
-                ErrorCode::kRuntimeError,
-                "composite build is blocked while runs are active",
+                ErrorCode::kRuntimeError, "composite build is blocked while runs are active",
                 "engine.active_runs", "Wait for active runs to finish."));
         }
         const auto found = impl_->projects.find(request.project_id);
         if (found == impl_->projects.end()) {
-            return Result<CompositeBuildResult>::Error(app_status(
-                ErrorCode::kInvalidArgument, "project is not open", "project_id",
-                "Open the derived project before building."));
+            return Result<CompositeBuildResult>::Error(
+                app_status(ErrorCode::kInvalidArgument, "project is not open", "project_id",
+                           "Open the derived project before building."));
         }
         handle = found->second;
     }
     std::lock_guard<std::mutex> project_lock(handle->mutex);
-    return detail::CompositePackageService(impl_->config).build(
-        handle->workspace, std::move(request));
+    return detail::CompositePackageService(impl_->config)
+        .build(handle->workspace, std::move(request));
 }
 
 plugin::ApkgValidationReport OpenOceanEngine::validate_composite_package(
-    const fs::path& package_path,
-    plugin::ApkgValidationProfile profile) const {
-    return detail::CompositePackageService(impl_->config).validate(
-        package_path, profile);
+    const fs::path& package_path, plugin::ApkgValidationProfile profile) const {
+    return detail::CompositePackageService(impl_->config).validate(package_path, profile);
 }
 Result<plugin::ResolvedPluginRuntime> OpenOceanEngine::resolve_plugin_runtime(
-    const std::string& plugin_id,
-    const std::string& plugin_version) {
+    const std::string& plugin_id, const std::string& plugin_version) {
     artifact::SharedArtifactBudget budget;
     budget.max_total_bytes = impl_->config.shared_artifact_budget_bytes;
     budget.max_run_bytes = impl_->config.shared_artifact_budget_bytes;
@@ -4826,17 +4625,14 @@ Result<plugin::ResolvedPluginRuntime> OpenOceanEngine::resolve_plugin_runtime(
 }
 
 Result<InstalledSample> OpenOceanEngine::load_installed_sample(
-    const std::string& plugin_id,
-    const std::string& plugin_version) const {
-    auto graph = plugin::load_installed_sample_graph(impl_->config.plugin_store_root,
-                                                     plugin_id,
+    const std::string& plugin_id, const std::string& plugin_version) const {
+    auto graph = plugin::load_installed_sample_graph(impl_->config.plugin_store_root, plugin_id,
                                                      plugin_version);
     if (graph.is_error()) {
         return Result<InstalledSample>::Error(graph.status());
     }
-    auto payload = plugin::load_installed_sample_payload(impl_->config.plugin_store_root,
-                                                        plugin_id,
-                                                        plugin_version);
+    auto payload = plugin::load_installed_sample_payload(impl_->config.plugin_store_root, plugin_id,
+                                                         plugin_version);
     if (payload.is_error()) {
         return Result<InstalledSample>::Error(payload.status());
     }
@@ -4850,11 +4646,9 @@ Result<InstalledSample> OpenOceanEngine::load_installed_sample(
     if (document.is_error()) return Result<InstalledSample>::Error(document.status());
     auto payload_json = Json::parse(sample.payload_json, nullptr, false);
     if (payload_json.is_discarded()) {
-        return Result<InstalledSample>::Error(app_status(
-            ErrorCode::kJsonSyntax,
-            "installed sample payload is not valid JSON",
-            "sample.payload_json",
-            "Rebuild the package with a valid sample payload."));
+        return Result<InstalledSample>::Error(
+            app_status(ErrorCode::kJsonSyntax, "installed sample payload is not valid JSON",
+                       "sample.payload_json", "Rebuild the package with a valid sample payload."));
     }
     document.value().node_payloads[sample.sample_node_id] = payload_json;
     auto digest_status = document.value().refresh_content_digest();
@@ -4863,8 +4657,7 @@ Result<InstalledSample> OpenOceanEngine::load_installed_sample(
     return Result<InstalledSample>::Ok(std::move(sample));
 }
 
-Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id,
-                                             RunOptions options) {
+Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id, RunOptions options) {
     blueprint::BlueprintDocument document;
     std::shared_ptr<Impl::RunRecord> run;
     {
@@ -4875,20 +4668,16 @@ Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id,
     }
 
     const auto run_id = options.run_id;
-    run->worker = std::thread([this,
-                               session_id,
-                               run,
-                               document = std::move(document),
+    run->worker = std::thread([this, session_id, run, document = std::move(document),
                                options = std::move(options)]() mutable {
-        (void)impl_->execute_run(session_id, run, std::move(document),
-                                 options);
+        (void)impl_->execute_run(session_id, run, std::move(document), options);
     });
     return Result<RunHandle>::Ok(RunHandle{session_id, run_id});
 }
 
-Result<RunHandle> OpenOceanEngine::start_debug_run(
-    const std::string& session_id, debug::DebugSessionConfig config,
-    RunOptions options) {
+Result<RunHandle> OpenOceanEngine::start_debug_run(const std::string& session_id,
+                                                   debug::DebugSessionConfig config,
+                                                   RunOptions options) {
     if (options.run_id.empty()) options.run_id = make_run_id(session_id);
     if (config.debug_session_id.empty()) config.debug_session_id = "debug." + options.run_id;
     config.run_id = options.run_id;
@@ -4906,29 +4695,23 @@ Result<EngineRunStatus> OpenOceanEngine::run_blocking(const std::string& session
         if (begin.is_error()) return Result<EngineRunStatus>::Error(begin.status());
         run = std::move(begin).value();
     }
-    auto status = impl_->execute_run(session_id, run, std::move(document),
-                                     options);
+    auto status = impl_->execute_run(session_id, run, std::move(document), options);
     return Result<EngineRunStatus>::Ok(std::move(status));
 }
 
-Result<RunHandle> OpenOceanEngine::resume_run(const std::string& session_id,
-                                              RunOptions options) {
+Result<RunHandle> OpenOceanEngine::resume_run(const std::string& session_id, RunOptions options) {
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto it = impl_->sessions.find(session_id);
         if (it == impl_->sessions.end()) {
-            return Result<RunHandle>::Error(app_status(
-                ErrorCode::kInvalidArgument,
-                "session does not exist: " + session_id,
-                "session_id",
-                "Create a session before resuming."));
+            return Result<RunHandle>::Error(
+                app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
+                           "session_id", "Create a session before resuming."));
         }
         if (it->second.summary.lifecycle != SessionLifecycle::kPaused) {
-            return Result<RunHandle>::Error(app_status(
-                ErrorCode::kInvalidArgument,
-                "resume requires a paused session",
-                "session.lifecycle",
-                "Resume only from a paused RunSnapshot."));
+            return Result<RunHandle>::Error(
+                app_status(ErrorCode::kInvalidArgument, "resume requires a paused session",
+                           "session.lifecycle", "Resume only from a paused RunSnapshot."));
         }
         if (options.resume_snapshot_path.empty()) {
             options.resume_snapshot_path = it->second.summary.last_snapshot_path;
@@ -4941,9 +4724,7 @@ Status OpenOceanEngine::request_pause(const std::string& run_id, std::string rea
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->runs.find(run_id);
     if (it == impl_->runs.end() || !it->second->control) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "run does not exist: " + run_id,
-                          "run_id",
+        return app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
                           "Pause only an active run created by the engine.");
     }
     if (!running(it->second->status.lifecycle)) return Status::Ok();
@@ -4956,9 +4737,7 @@ Status OpenOceanEngine::request_cancel(const std::string& run_id) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto it = impl_->runs.find(run_id);
     if (it == impl_->runs.end() || !it->second->control) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "run does not exist: " + run_id,
-                          "run_id",
+        return app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
                           "Cancel only an active run created by the engine.");
     }
     auto& run = *it->second;
@@ -4982,7 +4761,8 @@ Status OpenOceanEngine::request_cancel(const std::string& run_id) {
         event.message = "Paused checkpoint cancelled";
         impl_->append_event_locked(it->second, event);
         const auto session = impl_->sessions.find(run.status.session_id);
-        if (session != impl_->sessions.end() && session->second.summary.lifecycle == SessionLifecycle::kPaused &&
+        if (session != impl_->sessions.end() &&
+            session->second.summary.lifecycle == SessionLifecycle::kPaused &&
             session->second.summary.last_snapshot_path == run.status.snapshot_path)
             session->second.summary.lifecycle = SessionLifecycle::kCancelled;
         return Status::Ok();
@@ -4996,48 +4776,64 @@ Status OpenOceanEngine::request_cancel(const std::string& run_id) {
     return Status::Ok();
 }
 
-Result<debug::DebugSessionStatus> OpenOceanEngine::debug_status(
-    const std::string& id) const {
+Result<debug::DebugSessionStatus> OpenOceanEngine::debug_status(const std::string& id) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    for (const auto& [_, run] : impl_->runs) if (run->debug_controller &&
-        run->debug_controller->status().debug_session_id == id)
-        return Result<debug::DebugSessionStatus>::Ok(run->debug_controller->status());
-    return Result<debug::DebugSessionStatus>::Error(
-        ErrorCode::kInvalidArgument, "debug session does not exist");
+    for (const auto& [_, run] : impl_->runs)
+        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
+            return Result<debug::DebugSessionStatus>::Ok(run->debug_controller->status());
+    return Result<debug::DebugSessionStatus>::Error(ErrorCode::kInvalidArgument,
+                                                    "debug session does not exist");
 }
 
-Status OpenOceanEngine::set_debug_breakpoints(
-    const std::string& id, std::vector<debug::DebugBreakpoint> values) {
+Status OpenOceanEngine::set_debug_breakpoints(const std::string& id,
+                                              std::vector<debug::DebugBreakpoint> values) {
     std::shared_ptr<debug::DebugController> controller;
-    { std::lock_guard<std::mutex> lock(impl_->mutex); for (const auto& [_, run] : impl_->runs)
-        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
-            { controller=run->debug_controller;break; } }
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        for (const auto& [_, run] : impl_->runs)
+            if (run->debug_controller && run->debug_controller->status().debug_session_id == id) {
+                controller = run->debug_controller;
+                break;
+            }
+    }
     return controller ? controller->set_breakpoints(std::move(values))
-                      : app_status(ErrorCode::kInvalidArgument,"debug session does not exist",
-                                   "debug_session_id","Use an active debug session id.");
+                      : app_status(ErrorCode::kInvalidArgument, "debug session does not exist",
+                                   "debug_session_id", "Use an active debug session id.");
 }
 
-Status OpenOceanEngine::set_debug_watches(
-    const std::string& id, std::vector<debug::DebugWatch> values) {
+Status OpenOceanEngine::set_debug_watches(const std::string& id,
+                                          std::vector<debug::DebugWatch> values) {
     std::shared_ptr<debug::DebugController> controller;
-    { std::lock_guard<std::mutex> lock(impl_->mutex); for (const auto& [_, run] : impl_->runs)
-        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
-            { controller=run->debug_controller;break; } }
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        for (const auto& [_, run] : impl_->runs)
+            if (run->debug_controller && run->debug_controller->status().debug_session_id == id) {
+                controller = run->debug_controller;
+                break;
+            }
+    }
     return controller ? controller->set_watches(std::move(values))
-                      : app_status(ErrorCode::kInvalidArgument,"debug session does not exist",
-                                   "debug_session_id","Use an active debug session id.");
+                      : app_status(ErrorCode::kInvalidArgument, "debug session does not exist",
+                                   "debug_session_id", "Use an active debug session id.");
 }
 
-#define OO_DEBUG_COMMAND(method_name, controller_method) \
-Status OpenOceanEngine::method_name(const std::string& id) { \
-    std::shared_ptr<debug::DebugController> controller; \
-    { std::lock_guard<std::mutex> lock(impl_->mutex); for (const auto& [_, run] : impl_->runs) \
-        if (run->debug_controller && run->debug_controller->status().debug_session_id == id) \
-            { controller=run->debug_controller;break; } } \
-    return controller ? controller->controller_method() \
-        : app_status(ErrorCode::kInvalidArgument,"debug session does not exist", \
-                     "debug_session_id","Use an active debug session id."); \
-}
+#define OO_DEBUG_COMMAND(method_name, controller_method)                                     \
+    Status OpenOceanEngine::method_name(const std::string& id) {                             \
+        std::shared_ptr<debug::DebugController> controller;                                  \
+        {                                                                                    \
+            std::lock_guard<std::mutex> lock(impl_->mutex);                                  \
+            for (const auto& [_, run] : impl_->runs)                                         \
+                if (run->debug_controller &&                                                 \
+                    run->debug_controller->status().debug_session_id == id) {                \
+                    controller = run->debug_controller;                                      \
+                    break;                                                                   \
+                }                                                                            \
+        }                                                                                    \
+        return controller                                                                    \
+                   ? controller->controller_method()                                         \
+                   : app_status(ErrorCode::kInvalidArgument, "debug session does not exist", \
+                                "debug_session_id", "Use an active debug session id.");      \
+    }
 OO_DEBUG_COMMAND(debug_continue, continue_execution)
 OO_DEBUG_COMMAND(debug_step_into, step_into)
 OO_DEBUG_COMMAND(debug_step_over, step_over)
@@ -5048,25 +4844,27 @@ OO_DEBUG_COMMAND(close_debug_session, cancel)
 Result<std::vector<debug::DebugCallFrame>> OpenOceanEngine::debug_call_stack(
     const std::string& id) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    for (const auto& [_, run] : impl_->runs) if (run->debug_controller &&
-        run->debug_controller->status().debug_session_id == id)
-        return Result<std::vector<debug::DebugCallFrame>>::Ok(run->debug_controller->call_stack());
-    return Result<std::vector<debug::DebugCallFrame>>::Error(
-        ErrorCode::kInvalidArgument,"debug session does not exist");
+    for (const auto& [_, run] : impl_->runs)
+        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
+            return Result<std::vector<debug::DebugCallFrame>>::Ok(
+                run->debug_controller->call_stack());
+    return Result<std::vector<debug::DebugCallFrame>>::Error(ErrorCode::kInvalidArgument,
+                                                             "debug session does not exist");
 }
 
 Result<std::vector<debug::DebugWatchValue>> OpenOceanEngine::debug_watch_values(
     const std::string& id) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    for (const auto& [_, run] : impl_->runs) if (run->debug_controller &&
-        run->debug_controller->status().debug_session_id == id)
-        return Result<std::vector<debug::DebugWatchValue>>::Ok(run->debug_controller->watch_values());
-    return Result<std::vector<debug::DebugWatchValue>>::Error(
-        ErrorCode::kInvalidArgument,"debug session does not exist");
+    for (const auto& [_, run] : impl_->runs)
+        if (run->debug_controller && run->debug_controller->status().debug_session_id == id)
+            return Result<std::vector<debug::DebugWatchValue>>::Ok(
+                run->debug_controller->watch_values());
+    return Result<std::vector<debug::DebugWatchValue>>::Error(ErrorCode::kInvalidArgument,
+                                                              "debug session does not exist");
 }
 
-Status OpenOceanEngine::submit_external_event(
-    const std::string& run_id, simulation::SimulationEvent event) {
+Status OpenOceanEngine::submit_external_event(const std::string& run_id,
+                                              simulation::SimulationEvent event) {
     std::shared_ptr<simulation::SimulationEventControl> control;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -5074,8 +4872,7 @@ Status OpenOceanEngine::submit_external_event(
         if (it == impl_->runs.end() || !it->second->simulation_control ||
             !running(it->second->status.lifecycle)) {
             return app_status(ErrorCode::kInvalidArgument,
-                              "run does not accept external simulation events: " + run_id,
-                              "run_id",
+                              "run does not accept external simulation events: " + run_id, "run_id",
                               "Submit events only while a simulation run is active.");
         }
         control = it->second->simulation_control;
@@ -5088,8 +4885,8 @@ Status OpenOceanEngine::close_external_event_input(const std::string& run_id) {
     const auto it = impl_->runs.find(run_id);
     if (it == impl_->runs.end() || !it->second->simulation_control) {
         return app_status(ErrorCode::kInvalidArgument,
-                          "run does not have simulation input: " + run_id,
-                          "run_id", "Close input only for a run created by the engine.");
+                          "run does not have simulation input: " + run_id, "run_id",
+                          "Close input only for a run created by the engine.");
     }
     it->second->simulation_control->close();
     return Status::Ok();
@@ -5102,8 +4899,7 @@ Result<simulation::SimulationStatus> OpenOceanEngine::simulation_status(
     const auto* status = it == impl_->runs.end() ? nullptr : &it->second->status.simulation;
     if (status == nullptr || !status->has_value()) {
         return Result<simulation::SimulationStatus>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "simulation status is not available for run: " + run_id,
+            ErrorCode::kInvalidArgument, "simulation status is not available for run: " + run_id,
             "run_id", "Query a simulation run after its first status is available."));
     }
     return Result<simulation::SimulationStatus>::Ok(**status);
@@ -5113,11 +4909,9 @@ Result<EngineRunStatus> OpenOceanEngine::run_status(const std::string& run_id) c
     std::lock_guard<std::mutex> lock(impl_->mutex);
     const auto it = impl_->runs.find(run_id);
     if (it == impl_->runs.end()) {
-        return Result<EngineRunStatus>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "run does not exist: " + run_id,
-            "run_id",
-            "Query only a run created by the engine."));
+        return Result<EngineRunStatus>::Error(
+            app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
+                       "Query only a run created by the engine."));
     }
     return Result<EngineRunStatus>::Ok(it->second->status);
 }
@@ -5128,10 +4922,10 @@ EngineResourceStatus OpenOceanEngine::resource_status() const {
     const auto summary = impl_->resource_ledger.summary();
     EngineResourceStatus status;
     static_cast<resource::ResourceLedgerSummary&>(status) = summary;
-    status.quiescence_status = summary.current.observation.quiescent()
-        ? Status::Ok()
-        : Status::Error(ErrorCode::kResourceExhausted,
-                        "Engine resources are not quiescent");
+    status.quiescence_status =
+        summary.current.observation.quiescent()
+            ? Status::Ok()
+            : Status::Error(ErrorCode::kResourceExhausted, "Engine resources are not quiescent");
     return status;
 }
 
@@ -5140,11 +4934,9 @@ Result<EngineEvents> OpenOceanEngine::events_since(const std::string& run_id,
     std::lock_guard<std::mutex> lock(impl_->mutex);
     const auto it = impl_->runs.find(run_id);
     if (it == impl_->runs.end()) {
-        return Result<EngineEvents>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "run does not exist: " + run_id,
-            "run_id",
-            "Read events only for a run created by the engine."));
+        return Result<EngineEvents>::Error(
+            app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
+                       "Read events only for a run created by the engine."));
     }
     EngineEvents out;
     out.dropped_count = it->second->dropped_events;
@@ -5155,27 +4947,22 @@ Result<EngineEvents> OpenOceanEngine::events_since(const std::string& run_id,
     return Result<EngineEvents>::Ok(std::move(out));
 }
 
-Result<trace::TraceSummary> OpenOceanEngine::trace_summary(
-    const std::string& run_id) const {
+Result<trace::TraceSummary> OpenOceanEngine::trace_summary(const std::string& run_id) const {
     fs::path path;
     std::optional<trace::TraceSummary> recorded;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         const auto it = impl_->runs.find(run_id);
         if (it == impl_->runs.end()) {
-            return Result<trace::TraceSummary>::Error(app_status(
-                ErrorCode::kInvalidArgument,
-                "run does not exist: " + run_id,
-                "run_id",
-                "Query Trace only for a run created by the engine."));
+            return Result<trace::TraceSummary>::Error(
+                app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
+                           "Query Trace only for a run created by the engine."));
         }
         const auto lifecycle = it->second->status.lifecycle;
-        if (lifecycle != SessionLifecycle::kCompleted &&
-            lifecycle != SessionLifecycle::kFailed &&
+        if (lifecycle != SessionLifecycle::kCompleted && lifecycle != SessionLifecycle::kFailed &&
             lifecycle != SessionLifecycle::kCancelled) {
             return Result<trace::TraceSummary>::Error(app_status(
-                ErrorCode::kInvalidArgument,
-                "Trace artifact is not finalized for run: " + run_id,
+                ErrorCode::kInvalidArgument, "Trace artifact is not finalized for run: " + run_id,
                 "run_id",
                 "Use events_since while the run is active, then query Trace at a terminal state."));
         }
@@ -5183,27 +4970,22 @@ Result<trace::TraceSummary> OpenOceanEngine::trace_summary(
         recorded = it->second->status.trace_summary;
     }
     if (path.empty() || !recorded.has_value()) {
-        return Result<trace::TraceSummary>::Error(app_status(
-            ErrorCode::kFileNotFound,
-            "run did not produce a Trace artifact: " + run_id,
-            "run_id",
-            "Start the run with write_trace enabled."));
+        return Result<trace::TraceSummary>::Error(
+            app_status(ErrorCode::kFileNotFound, "run did not produce a Trace artifact: " + run_id,
+                       "run_id", "Start the run with write_trace enabled."));
     }
     auto artifact = trace::read_trace_artifact(path);
     if (!artifact.ok()) return Result<trace::TraceSummary>::Error(artifact.status());
     if (artifact.value().summary.payload_digest != recorded->payload_digest) {
         return Result<trace::TraceSummary>::Error(app_status(
-            ErrorCode::kCacheCorrupt,
-            "Trace artifact digest does not match the run record",
-            "run_id",
-            "Treat the Trace as damaged and preserve the RunSnapshot for audit."));
+            ErrorCode::kCacheCorrupt, "Trace artifact digest does not match the run record",
+            "run_id", "Treat the Trace as damaged and preserve the RunSnapshot for audit."));
     }
     return Result<trace::TraceSummary>::Ok(std::move(artifact).value().summary);
 }
 
 Result<trace::TraceEventPage> OpenOceanEngine::trace_events(
-    const std::string& run_id,
-    const trace::TraceEventQuery& query) const {
+    const std::string& run_id, const trace::TraceEventQuery& query) const {
     auto summary = trace_summary(run_id);
     if (!summary.ok()) return Result<trace::TraceEventPage>::Error(summary.status());
     auto artifact = trace::read_trace_artifact(summary.value().output_path);

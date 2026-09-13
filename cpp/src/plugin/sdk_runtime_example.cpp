@@ -1,61 +1,46 @@
+#include <algorithm>
+#include <nlohmann/json.hpp>
+#include <stdexcept>
+
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
-#include <nlohmann/json.hpp>
-#include <algorithm>
-#include <stdexcept>
 namespace openocean::plugin {
 namespace {
 using OrderedJson = nlohmann::ordered_json;
 std::string owned(std::string_view text) { return std::string(text); }
 [[nodiscard]] const compiler::PlanPinContract* find_pin(
-    const std::vector<compiler::PlanPinContract>& pins,
-    std::string_view pin_id) noexcept {
-    const auto it = std::find_if(pins.begin(), pins.end(), [&](const auto& pin) {
-        return pin.pin_id == pin_id;
-    });
+    const std::vector<compiler::PlanPinContract>& pins, std::string_view pin_id) noexcept {
+    const auto it = std::find_if(pins.begin(), pins.end(),
+                                 [&](const auto& pin) { return pin.pin_id == pin_id; });
     return it == pins.end() ? nullptr : &(*it);
 }
 
-[[nodiscard]] Status sdk_error(ErrorCode code,
-                               std::string message,
-                               const compiler::PlanNode& node,
-                               std::string pin_id,
-                               std::string field_path,
-                               std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "plugin.sdk",
-                         node.node_id,
-                         std::move(pin_id),
-                         std::move(field_path),
-                         std::move(suggestion));
+[[nodiscard]] Status sdk_error(ErrorCode code, std::string message, const compiler::PlanNode& node,
+                               std::string pin_id, std::string field_path, std::string suggestion) {
+    return Status::Error(code, std::move(message), "plugin.sdk", node.node_id, std::move(pin_id),
+                         std::move(field_path), std::move(suggestion));
 }
 
-[[nodiscard]] double required_number(const nlohmann::json& object,
-                                     std::string_view field,
+[[nodiscard]] double required_number(const nlohmann::json& object, std::string_view field,
                                      const compiler::PlanNode& node) {
     const auto it = object.find(std::string(field));
     if (it == object.end() || !it->is_number()) {
         auto status = sdk_error(ErrorCode::kTypeMismatch,
-                                "arithmetic payload field is missing or not numeric",
-                                node,
-                                owned(kArithmeticInputPinId),
-                                "payload." + owned(field),
+                                "arithmetic payload field is missing or not numeric", node,
+                                owned(kArithmeticInputPinId), "payload." + owned(field),
                                 "Write a JSON object with numeric lhs and rhs fields.");
         throw std::runtime_error(status.message());
     }
     return it->get<double>();
 }
 
-[[nodiscard]] runtime::RunContext::DataPayload bytes_from_json(
-    const OrderedJson& json) {
+[[nodiscard]] runtime::RunContext::DataPayload bytes_from_json(const OrderedJson& json) {
     const auto text = json.dump();
     return runtime::RunContext::DataPayload(text.begin(), text.end());
 }
 
-
-}
+}  // namespace
 compiler::ExecutionPlan arithmetic_example_execution_plan(std::string node_id) {
     if (node_id.empty()) node_id = "arithmetic_sum";
 
@@ -90,8 +75,7 @@ compiler::ExecutionPlan arithmetic_example_execution_plan(std::string node_id) {
     return plan;
 }
 
-runtime::RunContext::DataPayload arithmetic_example_input_payload(double lhs,
-                                                                  double rhs) {
+runtime::RunContext::DataPayload arithmetic_example_input_payload(double lhs, double rhs) {
     OrderedJson json;
     json["lhs"] = lhs;
     json["rhs"] = rhs;
@@ -99,54 +83,40 @@ runtime::RunContext::DataPayload arithmetic_example_input_payload(double lhs,
 }
 
 Status install_arithmetic_example_executor(runtime::NodeExecutorRegistry& registry) {
-    const auto executor = [](const compiler::PlanNode& node,
-                             runtime::RunContext& ctx) {
+    const auto executor = [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
         const auto* input = find_pin(node.inputs, kArithmeticInputPinId);
         const auto* output = find_pin(node.outputs, kArithmeticOutputPinId);
         if (input == nullptr) {
-            auto status = sdk_error(ErrorCode::kInvalidArgument,
-                                    "arithmetic node is missing input pin",
-                                    node,
-                                    owned(kArithmeticInputPinId),
-                                    "inputs",
-                                    "Declare the SDK arithmetic input pin in the ExecutionPlan.");
+            auto status =
+                sdk_error(ErrorCode::kInvalidArgument, "arithmetic node is missing input pin", node,
+                          owned(kArithmeticInputPinId), "inputs",
+                          "Declare the SDK arithmetic input pin in the ExecutionPlan.");
             throw std::runtime_error(status.message());
         }
         if (output == nullptr) {
-            auto status = sdk_error(ErrorCode::kInvalidArgument,
-                                    "arithmetic node is missing output pin",
-                                    node,
-                                    owned(kArithmeticOutputPinId),
-                                    "outputs",
-                                    "Declare the SDK arithmetic output pin in the ExecutionPlan.");
+            auto status =
+                sdk_error(ErrorCode::kInvalidArgument, "arithmetic node is missing output pin",
+                          node, owned(kArithmeticOutputPinId), "outputs",
+                          "Declare the SDK arithmetic output pin in the ExecutionPlan.");
             throw std::runtime_error(status.message());
         }
-        if (!ctx.has_data(node.node_id,
-                          input->pin_id,
-                          input->schema_id,
-                          input->type_id)) {
-            auto status = sdk_error(ErrorCode::kMissingDependency,
-                                    "arithmetic node input payload is missing",
-                                    node,
-                                    input->pin_id,
-                                    "data.input",
-                                    "Provide a JSON request payload before running the SDK sample.");
+        if (!ctx.has_data(node.node_id, input->pin_id, input->schema_id, input->type_id)) {
+            auto status =
+                sdk_error(ErrorCode::kMissingDependency, "arithmetic node input payload is missing",
+                          node, input->pin_id, "data.input",
+                          "Provide a JSON request payload before running the SDK sample.");
             throw std::runtime_error(status.message());
         }
 
-        const auto payload = ctx.get_data(node.node_id,
-                                          input->pin_id,
-                                          input->schema_id,
-                                          input->type_id);
+        const auto payload =
+            ctx.get_data(node.node_id, input->pin_id, input->schema_id, input->type_id);
         const auto text = std::string(payload.begin(), payload.end());
         const auto parsed = nlohmann::json::parse(text, nullptr, false);
         if (parsed.is_discarded() || !parsed.is_object()) {
-            auto status = sdk_error(ErrorCode::kJsonSyntax,
-                                    "arithmetic node input payload is not a JSON object",
-                                    node,
-                                    input->pin_id,
-                                    "payload",
-                                    "Write a UTF-8 JSON object with lhs and rhs numeric fields.");
+            auto status =
+                sdk_error(ErrorCode::kJsonSyntax,
+                          "arithmetic node input payload is not a JSON object", node, input->pin_id,
+                          "payload", "Write a UTF-8 JSON object with lhs and rhs numeric fields.");
             throw std::runtime_error(status.message());
         }
 
@@ -154,36 +124,28 @@ Status install_arithmetic_example_executor(runtime::NodeExecutorRegistry& regist
         const auto rhs = required_number(parsed, "rhs", node);
         OrderedJson result;
         result["sum"] = lhs + rhs;
-        ctx.put_data(node.node_id,
-                     output->pin_id,
-                     output->schema_id,
-                     output->type_id,
+        ctx.put_data(node.node_id, output->pin_id, output->schema_id, output->type_id,
                      bytes_from_json(result));
         ctx.merge_node_provenance_attributes(
-            node.node_id,
-            std::map<std::string, std::string>{
-                {"plugin.id", owned(kArithmeticExamplePluginId)},
-                {"plugin.version", owned(kArithmeticExamplePluginVersion)},
-                {"manifest_node_id", owned(kArithmeticExampleNodeId)},
-                {"sdk.target", owned(to_string(PluginStubTarget::kCppSdk))},
-                {"input.schema_id", input->schema_id},
-                {"input.schema_version", "1"},
-                {"output.schema_id", output->schema_id},
-                {"output.schema_version", "1"},
-            });
+            node.node_id, std::map<std::string, std::string>{
+                              {"plugin.id", owned(kArithmeticExamplePluginId)},
+                              {"plugin.version", owned(kArithmeticExamplePluginVersion)},
+                              {"manifest_node_id", owned(kArithmeticExampleNodeId)},
+                              {"sdk.target", owned(to_string(PluginStubTarget::kCppSdk))},
+                              {"input.schema_id", input->schema_id},
+                              {"input.schema_version", "1"},
+                              {"output.schema_id", output->schema_id},
+                              {"output.schema_version", "1"},
+                          });
     };
 
     if (!registry.register_executor(owned(kArithmeticExampleNodeId), executor)) {
         return Status::Error(ErrorCode::kInvalidArgument,
-                             "arithmetic SDK executor is already registered",
-                             "plugin.sdk",
-                             {},
-                             {},
+                             "arithmetic SDK executor is already registered", "plugin.sdk", {}, {},
                              "manifest_node_id",
                              "Register each SDK executor once per NodeExecutorRegistry.");
     }
     return Status::Ok();
 }
 
-
-}
+}  // namespace openocean::plugin

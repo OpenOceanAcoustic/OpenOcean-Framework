@@ -1,45 +1,45 @@
 #include "openocean/identity/execution_identity.hpp"
+
+#include <algorithm>
+#include <nlohmann/json.hpp>
+
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/compiler/execution_plan.hpp"
-#include <nlohmann/json.hpp>
-#include <algorithm>
 
 namespace openocean::cache {
 namespace {
 Status invalid_fingerprint_input(std::string message, std::string field, std::string hint) {
-    return Status::Error(ErrorCode::kInvalidArgument, std::move(message),
-                         "cache.fingerprint", {}, {}, std::move(field), std::move(hint));
+    return Status::Error(ErrorCode::kInvalidArgument, std::move(message), "cache.fingerprint", {},
+                         {}, std::move(field), std::move(hint));
 }
-}
+}  // namespace
 
 namespace {
 
-Status require_text(std::string_view value,
-                    std::string field_path,
-                    std::string message) {
+Status require_text(std::string_view value, std::string field_path, std::string message) {
     if (!value.empty()) return Status::Ok();
-    return invalid_fingerprint_input(std::move(message),
-                                     std::move(field_path),
-                                     "Regenerate the ExecutionPlan from validated Blueprint and plugin contracts.");
+    return invalid_fingerprint_input(
+        std::move(message), std::move(field_path),
+        "Regenerate the ExecutionPlan from validated Blueprint and plugin contracts.");
 }
 
-void feed_pin(FingerprintBuilder& builder,
-              const std::string& prefix,
+void feed_pin(FingerprintBuilder& builder, const std::string& prefix,
               const compiler::PlanPinContract& pin) {
     builder.feed_param(prefix + ".pin_id", pin.pin_id);
     builder.feed_param(prefix + ".kind", std::string(blueprint::to_string(pin.kind)));
     builder.feed_param(prefix + ".schema_id", pin.schema_id);
-    builder.feed_param(prefix + ".contract_version", static_cast<std::int64_t>(pin.contract_version));
+    builder.feed_param(prefix + ".contract_version",
+                       static_cast<std::int64_t>(pin.contract_version));
     builder.feed_param(prefix + ".type_id", pin.type_id);
     builder.feed_param(prefix + ".adapter_id", pin.adapter_id);
     builder.feed_param(prefix + ".dataset_mapping_id", pin.dataset_mapping_id);
 }
 
-void feed_field_binding(FingerprintBuilder& builder,
-                        const std::string& prefix,
+void feed_field_binding(FingerprintBuilder& builder, const std::string& prefix,
                         const contracts::FieldBinding& binding) {
     builder.feed_param(prefix + ".target_field", binding.target_field);
-    builder.feed_param(prefix + ".source.type", std::string(contracts::to_string(binding.source.type)));
+    builder.feed_param(prefix + ".source.type",
+                       std::string(contracts::to_string(binding.source.type)));
     builder.feed_param(prefix + ".source.node_id", binding.source.node_id);
     builder.feed_param(prefix + ".source.field_path", binding.source.field_path);
     builder.feed_param(prefix + ".source.value", binding.source.value);
@@ -54,10 +54,10 @@ void feed_field_binding(FingerprintBuilder& builder,
     }
 }
 
-void feed_connection(FingerprintBuilder& builder,
-                     const std::string& prefix,
+void feed_connection(FingerprintBuilder& builder, const std::string& prefix,
                      const compiler::PlanConnectionContract& connection) {
-    builder.feed_param(prefix + ".resolution", std::string(compiler::to_string(connection.resolution)));
+    builder.feed_param(prefix + ".resolution",
+                       std::string(compiler::to_string(connection.resolution)));
     builder.feed_param(prefix + ".upstream_schema_id", connection.upstream_schema_id);
     builder.feed_param(prefix + ".upstream_schema_version", connection.upstream_schema_version);
     builder.feed_param(prefix + ".downstream_schema_id", connection.downstream_schema_id);
@@ -70,8 +70,7 @@ void feed_connection(FingerprintBuilder& builder,
     builder.feed_param(prefix + ".field_binding_count",
                        static_cast<std::int64_t>(connection.field_bindings.size()));
     for (std::size_t i = 0; i < connection.field_bindings.size(); ++i) {
-        feed_field_binding(builder,
-                           prefix + ".field_bindings." + std::to_string(i),
+        feed_field_binding(builder, prefix + ".field_bindings." + std::to_string(i),
                            connection.field_bindings[i]);
     }
 }
@@ -101,14 +100,12 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
     if (plan.nodes.empty()) {
         return Result<Fingerprint>::Error(invalid_fingerprint_input(
-            "execution plan must contain nodes",
-            "plan.nodes",
+            "execution plan must contain nodes", "plan.nodes",
             "Compile a non-empty Blueprint Graph before creating cache fingerprints."));
     }
     if (plan.topological_order.empty()) {
         return Result<Fingerprint>::Error(invalid_fingerprint_input(
-            "execution plan topological order is empty",
-            "plan.topological_order",
+            "execution plan topological order is empty", "plan.topological_order",
             "Regenerate the ExecutionPlan from GraphCompiler."));
     }
 
@@ -131,23 +128,21 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
 
     auto nodes = plan.nodes;
-    std::sort(nodes.begin(), nodes.end(), [](const auto& lhs, const auto& rhs) {
-        return lhs.node_id < rhs.node_id;
-    });
+    std::sort(nodes.begin(), nodes.end(),
+              [](const auto& lhs, const auto& rhs) { return lhs.node_id < rhs.node_id; });
     for (auto& node : nodes) {
         const auto node_prefix = "nodes." + node.node_id;
         status = require_text(node.node_id, node_prefix + ".node_id", "plan node id is empty");
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-        status = require_text(node.manifest_node_id,
-                              node_prefix + ".manifest_node_id",
+        status = require_text(node.manifest_node_id, node_prefix + ".manifest_node_id",
                               "plan node manifest id is empty");
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-        status = require_text(node.plugin_id, node_prefix + ".plugin_id", "plan node plugin id is empty");
+        status = require_text(node.plugin_id, node_prefix + ".plugin_id",
+                              "plan node plugin id is empty");
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
         if (node.contract_version == 0) {
             return Result<Fingerprint>::Error(invalid_fingerprint_input(
-                "plan node contract version must be positive",
-                node_prefix + ".contract_version",
+                "plan node contract version must be positive", node_prefix + ".contract_version",
                 "Use a positive node contract version."));
         }
 
@@ -172,18 +167,16 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
         status = builder.feed_json(node_prefix + ".execution", nlohmann::json(node.execution));
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
 
-        std::sort(node.inputs.begin(), node.inputs.end(), [](const auto& lhs, const auto& rhs) {
-            return lhs.pin_id < rhs.pin_id;
-        });
+        std::sort(node.inputs.begin(), node.inputs.end(),
+                  [](const auto& lhs, const auto& rhs) { return lhs.pin_id < rhs.pin_id; });
         for (const auto& pin : node.inputs) {
             const auto pin_prefix = node_prefix + ".inputs." + pin.pin_id;
             status = validate_pin(pin, pin_prefix);
             if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
             feed_pin(builder, pin_prefix, pin);
         }
-        std::sort(node.outputs.begin(), node.outputs.end(), [](const auto& lhs, const auto& rhs) {
-            return lhs.pin_id < rhs.pin_id;
-        });
+        std::sort(node.outputs.begin(), node.outputs.end(),
+                  [](const auto& lhs, const auto& rhs) { return lhs.pin_id < rhs.pin_id; });
         for (const auto& pin : node.outputs) {
             const auto pin_prefix = node_prefix + ".outputs." + pin.pin_id;
             status = validate_pin(pin, pin_prefix);
@@ -193,27 +186,33 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     }
 
     auto edges = plan.edges;
-    std::sort(edges.begin(), edges.end(), [](const auto& lhs, const auto& rhs) {
-        return lhs.edge_id < rhs.edge_id;
-    });
+    std::sort(edges.begin(), edges.end(),
+              [](const auto& lhs, const auto& rhs) { return lhs.edge_id < rhs.edge_id; });
     for (const auto& edge : edges) {
         const auto edge_prefix = "edges." + edge.edge_id;
         status = require_text(edge.edge_id, edge_prefix + ".edge_id", "plan edge id is empty");
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-        status = require_text(edge.from_node_id, edge_prefix + ".from_node_id", "plan edge source node is empty");
+        status = require_text(edge.from_node_id, edge_prefix + ".from_node_id",
+                              "plan edge source node is empty");
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-        status = require_text(edge.from_pin_id, edge_prefix + ".from_pin_id", "plan edge source pin is empty");
+        status = require_text(edge.from_pin_id, edge_prefix + ".from_pin_id",
+                              "plan edge source pin is empty");
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-        status = require_text(edge.to_node_id, edge_prefix + ".to_node_id", "plan edge target node is empty");
+        status = require_text(edge.to_node_id, edge_prefix + ".to_node_id",
+                              "plan edge target node is empty");
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-        status = require_text(edge.to_pin_id, edge_prefix + ".to_pin_id", "plan edge target pin is empty");
+        status = require_text(edge.to_pin_id, edge_prefix + ".to_pin_id",
+                              "plan edge target pin is empty");
         if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
         if (edge.kind == blueprint::EdgeKind::kData) {
-            status = require_text(edge.schema_id, edge_prefix + ".schema_id", "plan edge schema id is empty");
+            status = require_text(edge.schema_id, edge_prefix + ".schema_id",
+                                  "plan edge schema id is empty");
             if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-            status = require_text(edge.from_type_id, edge_prefix + ".from_type_id", "plan edge source type is empty");
+            status = require_text(edge.from_type_id, edge_prefix + ".from_type_id",
+                                  "plan edge source type is empty");
             if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
-            status = require_text(edge.to_type_id, edge_prefix + ".to_type_id", "plan edge target type is empty");
+            status = require_text(edge.to_type_id, edge_prefix + ".to_type_id",
+                                  "plan edge target type is empty");
             if (!status.ok()) return Result<Fingerprint>::Error(std::move(status));
         }
 
@@ -245,4 +244,4 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     return builder.finalize_checked();
 }
 
-}  // namespace cache
+}  // namespace openocean::cache

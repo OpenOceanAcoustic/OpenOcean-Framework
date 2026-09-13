@@ -1,9 +1,9 @@
 #include "openocean/blueprint/document.hpp"
 
-#include "openocean/cache/fingerprint.hpp"
-
 #include <limits>
 #include <utility>
+
+#include "openocean/cache/fingerprint.hpp"
 
 namespace openocean::blueprint {
 
@@ -11,17 +11,10 @@ namespace {
 
 using Json = nlohmann::json;
 
-[[nodiscard]] Status document_error(ErrorCode code,
-                                    std::string message,
-                                    std::string field_path,
+[[nodiscard]] Status document_error(ErrorCode code, std::string message, std::string field_path,
                                     std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "blueprint.document",
-                         {},
-                         {},
-                         std::move(field_path),
-                         std::move(suggestion));
+    return Status::Error(code, std::move(message), "blueprint.document", {}, {},
+                         std::move(field_path), std::move(suggestion));
 }
 
 [[nodiscard]] bool contains_nul(const Json& value) {
@@ -103,23 +96,20 @@ using Json = nlohmann::json;
     if (validation.ok()) return Status::Ok();
     const auto& diagnostic = validation.diagnostics.front();
     return Status::Error(ErrorCode::kSchemaViolation, diagnostic.message, "blueprint.document",
-                          diagnostic.node_id, diagnostic.pin_id, "graph." + diagnostic.field_path,
-                          diagnostic.suggestion);
+                         diagnostic.node_id, diagnostic.pin_id, "graph." + diagnostic.field_path,
+                         diagnostic.suggestion);
 }
 
 }  // namespace
 
 Status BlueprintDocument::validate(std::size_t max_document_bytes) const {
     if (format != kBlueprintDocumentFormat) {
-        return document_error(ErrorCode::kSchemaViolation,
-                              "unsupported Blueprint document format",
-                              "format",
-                              "Use openocean.blueprint_document.");
+        return document_error(ErrorCode::kSchemaViolation, "unsupported Blueprint document format",
+                              "format", "Use openocean.blueprint_document.");
     }
     if (format_version != kBlueprintDocumentFormatVersion) {
         return document_error(ErrorCode::kSchemaViolation,
-                              "unsupported Blueprint document format version",
-                              "format_version",
+                              "unsupported Blueprint document format version", "format_version",
                               "Migrate the document to format_version 2.");
     }
     auto graph_status = validate_graph(graph);
@@ -144,15 +134,13 @@ Status BlueprintDocument::validate(std::size_t max_document_bytes) const {
 
     const auto encoded = serialized_json(*this);
     if (contains_nul(encoded)) {
-        return document_error(ErrorCode::kInvalidArgument,
-                              "Blueprint document contains a NUL byte",
+        return document_error(ErrorCode::kInvalidArgument, "Blueprint document contains a NUL byte",
                               "document",
                               "Remove embedded NUL bytes from ids, keys and string values.");
     }
     if (encoded.dump().size() > max_document_bytes) {
         return document_error(ErrorCode::kResourceExhausted,
-                              "Blueprint document exceeds the byte budget",
-                              "document",
+                              "Blueprint document exceeds the byte budget", "document",
                               "Keep control payloads small and move bulk data into artifacts.");
     }
     return Status::Ok();
@@ -176,15 +164,14 @@ Result<std::string> BlueprintDocument::compute_execution_digest() const {
     return Result<std::string>::Ok("xxh256:" + fingerprint.value().to_hex());
 }
 
-Result<std::string> BlueprintDocument::node_configuration_digest(
-    std::string_view node_id) const {
+Result<std::string> BlueprintDocument::node_configuration_digest(std::string_view node_id) const {
     const auto* node = graph.find_node(node_id);
     if (node == nullptr) {
-        return Result<std::string>::Error(document_error(
-            ErrorCode::kPluginNotFound,
-            "Blueprint node configuration digest references a missing node",
-            "graph.nodes." + std::string(node_id),
-            "Compute configuration identity only for nodes in the document graph."));
+        return Result<std::string>::Error(
+            document_error(ErrorCode::kPluginNotFound,
+                           "Blueprint node configuration digest references a missing node",
+                           "graph.nodes." + std::string(node_id),
+                           "Compute configuration identity only for nodes in the document graph."));
     }
     Json configuration{
         {"node", execution_node(*node)},
@@ -209,9 +196,7 @@ Status BlueprintDocument::refresh_content_digest() {
     return Status::Ok();
 }
 
-std::string BlueprintDocument::to_json() const {
-    return serialized_json(*this).dump();
-}
+std::string BlueprintDocument::to_json() const { return serialized_json(*this).dump(); }
 
 Result<BlueprintDocument> BlueprintDocument::from_graph(Graph graph) {
     BlueprintDocument document;
@@ -227,17 +212,13 @@ Result<BlueprintDocument> BlueprintDocument::from_json(std::string_view json_tex
                                                        std::size_t max_document_bytes) {
     if (json_text.size() > max_document_bytes) {
         return Result<BlueprintDocument>::Error(document_error(
-            ErrorCode::kResourceExhausted,
-            "Blueprint document exceeds the byte budget",
-            "document",
+            ErrorCode::kResourceExhausted, "Blueprint document exceeds the byte budget", "document",
             "Keep control payloads small and move bulk data into artifacts."));
     }
     auto parsed = Json::parse(json_text, nullptr, false);
     if (!parsed.is_object()) {
         return Result<BlueprintDocument>::Error(document_error(
-            ErrorCode::kJsonSyntax,
-            "Blueprint document must be a JSON object",
-            "document",
+            ErrorCode::kJsonSyntax, "Blueprint document must be a JSON object", "document",
             "Send a BlueprintDocument v1/v2 or a legacy Blueprint Graph object."));
     }
 
@@ -248,77 +229,63 @@ Result<BlueprintDocument> BlueprintDocument::from_json(std::string_view json_tex
     BlueprintDocument document;
     document.format = parsed.value("format", std::string{});
     if (!parsed.contains("format_version") || !parsed["format_version"].is_number_unsigned()) {
-        return Result<BlueprintDocument>::Error(document_error(
-            ErrorCode::kTypeMismatch,
-            "Blueprint document format_version must be an unsigned integer",
-            "format_version",
-            "Use format_version 1 or 2."));
+        return Result<BlueprintDocument>::Error(
+            document_error(ErrorCode::kTypeMismatch,
+                           "Blueprint document format_version must be an unsigned integer",
+                           "format_version", "Use format_version 1 or 2."));
     }
     const auto version = parsed["format_version"].get<std::uint64_t>();
     if (version > std::numeric_limits<std::uint32_t>::max()) {
         return Result<BlueprintDocument>::Error(document_error(
-            ErrorCode::kInvalidArgument,
-            "Blueprint document format_version is out of range",
-            "format_version",
-            "Use format_version 1 or 2."));
+            ErrorCode::kInvalidArgument, "Blueprint document format_version is out of range",
+            "format_version", "Use format_version 1 or 2."));
     }
     document.format_version = static_cast<std::uint32_t>(version);
     if (document.format_version != 1U &&
         document.format_version != kBlueprintDocumentFormatVersion) {
         return Result<BlueprintDocument>::Error(document_error(
-            ErrorCode::kSchemaViolation,
-            "unsupported Blueprint document format version",
-            "format_version",
-            "Use format_version 1 or 2."));
+            ErrorCode::kSchemaViolation, "unsupported Blueprint document format version",
+            "format_version", "Use format_version 1 or 2."));
     }
     if (!parsed.contains("revision") || !parsed["revision"].is_number_unsigned()) {
         return Result<BlueprintDocument>::Error(document_error(
-            ErrorCode::kTypeMismatch,
-            "Blueprint document revision must be an unsigned integer",
-            "revision",
-            "Use a monotonic unsigned revision."));
+            ErrorCode::kTypeMismatch, "Blueprint document revision must be an unsigned integer",
+            "revision", "Use a monotonic unsigned revision."));
     }
     document.revision = parsed["revision"].get<std::uint64_t>();
     if (!parsed.contains("content_digest") || !parsed["content_digest"].is_string()) {
         return Result<BlueprintDocument>::Error(document_error(
-            ErrorCode::kFieldMissing,
-            "Blueprint document content_digest is required",
-            "content_digest",
-            "Export the document through OpenOcean to calculate its digest."));
+            ErrorCode::kFieldMissing, "Blueprint document content_digest is required",
+            "content_digest", "Export the document through OpenOcean to calculate its digest."));
     }
     document.content_digest = parsed["content_digest"].get<std::string>();
     if (!parsed.contains("graph") || !parsed["graph"].is_object()) {
-        return Result<BlueprintDocument>::Error(document_error(
-            ErrorCode::kFieldMissing,
-            "Blueprint document graph is required",
-            "graph",
-            "Embed one valid Blueprint Graph object."));
+        return Result<BlueprintDocument>::Error(
+            document_error(ErrorCode::kFieldMissing, "Blueprint document graph is required",
+                           "graph", "Embed one valid Blueprint Graph object."));
     }
     document.graph = Graph::from_json(parsed["graph"].dump());
     if (document.format_version == kBlueprintDocumentFormatVersion) {
         if (!parsed.contains("simulation") || !parsed["simulation"].is_object()) {
             return Result<BlueprintDocument>::Error(document_error(
-                ErrorCode::kFieldMissing,
-                "Blueprint document v2 simulation object is required",
-                "simulation",
-                "Export the document through OpenOcean v2."));
+                ErrorCode::kFieldMissing, "Blueprint document v2 simulation object is required",
+                "simulation", "Export the document through OpenOcean v2."));
         }
         try {
             document.simulation = parsed["simulation"].get<simulation::SimulationSpec>();
         } catch (const Json::exception&) {
-            return Result<BlueprintDocument>::Error(document_error(
-                ErrorCode::kTypeMismatch, "Blueprint simulation field type mismatch",
-                "simulation", "Use the PBE-04 simulation contract."));
+            return Result<BlueprintDocument>::Error(
+                document_error(ErrorCode::kTypeMismatch, "Blueprint simulation field type mismatch",
+                               "simulation", "Use the PBE-04 simulation contract."));
         }
     }
 
     for (const auto* field : {"node_payloads", "parameters"}) {
         if (!parsed.contains(field) || !parsed[field].is_object()) {
-            return Result<BlueprintDocument>::Error(document_error(
-                ErrorCode::kTypeMismatch,
-                std::string("Blueprint document ") + field + " must be an object",
-                field,
-                "Use an object keyed by stable ids."));
+            return Result<BlueprintDocument>::Error(
+                document_error(ErrorCode::kTypeMismatch,
+                               std::string("Blueprint document ") + field + " must be an object",
+                               field, "Use an object keyed by stable ids."));
         }
     }
     for (auto it = parsed["node_payloads"].begin(); it != parsed["node_payloads"].end(); ++it) {
@@ -330,8 +297,8 @@ Result<BlueprintDocument> BlueprintDocument::from_json(std::string_view json_tex
 
     if (document.format_version == 1U) {
         cache::FingerprintBuilder legacy_builder;
-        auto legacy_status = legacy_builder.feed_json(
-            "blueprint_document", legacy_v1_semantic_json(document));
+        auto legacy_status =
+            legacy_builder.feed_json("blueprint_document", legacy_v1_semantic_json(document));
         if (!legacy_status.ok()) return Result<BlueprintDocument>::Error(std::move(legacy_status));
         auto legacy_fingerprint = legacy_builder.finalize_checked();
         if (legacy_fingerprint.is_error()) {
@@ -346,7 +313,8 @@ Result<BlueprintDocument> BlueprintDocument::from_json(std::string_view json_tex
         document.format_version = kBlueprintDocumentFormatVersion;
         document.simulation = simulation::SimulationSpec{};
         auto migrated_status = document.refresh_content_digest();
-        if (!migrated_status.ok()) return Result<BlueprintDocument>::Error(std::move(migrated_status));
+        if (!migrated_status.ok())
+            return Result<BlueprintDocument>::Error(std::move(migrated_status));
     }
 
     auto status = document.validate(max_document_bytes);
@@ -355,10 +323,8 @@ Result<BlueprintDocument> BlueprintDocument::from_json(std::string_view json_tex
     if (actual.is_error()) return Result<BlueprintDocument>::Error(actual.status());
     if (actual.value() != document.content_digest) {
         return Result<BlueprintDocument>::Error(document_error(
-            ErrorCode::kCacheCorrupt,
-            "Blueprint document content digest mismatch",
-            "content_digest",
-            "Re-export the document or reject the modified file."));
+            ErrorCode::kCacheCorrupt, "Blueprint document content digest mismatch",
+            "content_digest", "Re-export the document or reject the modified file."));
     }
     return Result<BlueprintDocument>::Ok(std::move(document));
 }

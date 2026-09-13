@@ -9,13 +9,13 @@
 ///
 /// 设计模式：Policy-based Design + Value Object
 
-#include "openocean/core/unit/unit.hpp"
-#include "openocean/base/result.hpp"
-
 #include <cmath>
 #include <limits>
 #include <sstream>
 #include <string>
+
+#include "openocean/base/result.hpp"
+#include "openocean/core/unit/unit.hpp"
 
 namespace openocean {
 namespace core {
@@ -56,11 +56,15 @@ public:
         }
         return false;
     }
-    [[nodiscard]] bool operator!=(const BasicQuantity& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const BasicQuantity& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 
     // ---- 序列化（P0 修复：模板定义在头文件） ----
     [[nodiscard]] std::string to_string() const {
-        std::ostringstream oss; oss << value_ << " " << unit_.to_string(); return oss.str();
+        std::ostringstream oss;
+        oss << value_ << " " << unit_.to_string();
+        return oss.str();
     }
     [[nodiscard]] std::string to_json() const {
         std::ostringstream oss;
@@ -68,11 +72,21 @@ public:
         return oss.str();
     }
     [[nodiscard]] static BasicQuantity from_json(std::string_view json) noexcept {
-        auto vp = json.find("\"value\":"); if (vp == std::string_view::npos) return {};
+        auto vp = json.find("\"value\":");
+        if (vp == std::string_view::npos) return {};
         auto up = json.find("\"unit\":\"");
-        double v = 0.0; try { v = std::stod(std::string(json.substr(vp + 8))); } catch (...) { return {}; }
+        double v = 0.0;
+        try {
+            v = std::stod(std::string(json.substr(vp + 8)));
+        } catch (...) {
+            return {};
+        }
         std::string unit_str;
-        if (up != std::string_view::npos) { auto ue = json.find("\"", up + 8); if (ue != std::string_view::npos) unit_str = std::string(json.substr(up + 8, ue - up - 8)); }
+        if (up != std::string_view::npos) {
+            auto ue = json.find("\"", up + 8);
+            if (ue != std::string_view::npos)
+                unit_str = std::string(json.substr(up + 8, ue - up - 8));
+        }
         return BasicQuantity{v, Unit::from_string(unit_str)};
     }
 
@@ -80,13 +94,21 @@ public:
     [[nodiscard]] static BasicQuantity meters(double v) noexcept { return {v, Unit::meters()}; }
     [[nodiscard]] static BasicQuantity seconds(double v) noexcept { return {v, Unit::seconds()}; }
     [[nodiscard]] static BasicQuantity hertz(double v) noexcept { return {v, Unit::hertz()}; }
-    [[nodiscard]] static BasicQuantity kilohertz(double v) noexcept { return {v, Unit::kilohertz()}; }
-    [[nodiscard]] static BasicQuantity meters_per_second(double v) noexcept { return {v, Unit::meters_per_second()}; }
+    [[nodiscard]] static BasicQuantity kilohertz(double v) noexcept {
+        return {v, Unit::kilohertz()};
+    }
+    [[nodiscard]] static BasicQuantity meters_per_second(double v) noexcept {
+        return {v, Unit::meters_per_second()};
+    }
     [[nodiscard]] static BasicQuantity pascals(double v) noexcept { return {v, Unit::pascals()}; }
-    [[nodiscard]] static BasicQuantity micropascals(double v) noexcept { return {v, Unit::micropascals()}; }
+    [[nodiscard]] static BasicQuantity micropascals(double v) noexcept {
+        return {v, Unit::micropascals()};
+    }
     [[nodiscard]] static BasicQuantity decibels(double v) noexcept { return {v, Unit::decibels()}; }
     [[nodiscard]] static BasicQuantity degrees(double v) noexcept { return {v, Unit::degrees()}; }
-    [[nodiscard]] static BasicQuantity kg_per_cubic_meter(double v) noexcept { return {v, Unit::kg_per_cubic_meter()}; }
+    [[nodiscard]] static BasicQuantity kg_per_cubic_meter(double v) noexcept {
+        return {v, Unit::kg_per_cubic_meter()};
+    }
 
 private:
     double value_ = 0.0;

@@ -1,12 +1,11 @@
-#include "openocean/plugin/certification.hpp"
-#include "openocean/plugin/sdk.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
+
+#include "openocean/plugin/certification.hpp"
+#include "openocean/plugin/sdk.hpp"
 
 using namespace openocean;
 using namespace openocean::plugin;
@@ -66,8 +65,7 @@ std::filesystem::path build_candidate_with_one_fault(const TempRoot& temp) {
     return root;
 }
 
-const ApkgValidationCheck* find_check(const ApkgValidationReport& report,
-                                      std::string_view id) {
+const ApkgValidationCheck* find_check(const ApkgValidationReport& report, std::string_view id) {
     for (const auto& check : report.checks) {
         if (check.id == id) return &check;
     }
@@ -85,8 +83,7 @@ TEST_CASE("APKG certification: profiles have stable strict names",
     REQUIRE(to_string(ApkgValidationProfile::kFault) == "fault");
     REQUIRE(to_string(ApkgValidationProfile::kResource) == "resource");
     REQUIRE(to_string(ApkgValidationProfile::kFull) == "full");
-    REQUIRE(parse_apkg_validation_profile("health").value() ==
-            ApkgValidationProfile::kHealth);
+    REQUIRE(parse_apkg_validation_profile("health").value() == ApkgValidationProfile::kHealth);
     REQUIRE(parse_apkg_validation_profile("unknown").is_error());
 }
 
@@ -134,8 +131,7 @@ TEST_CASE("APKG certification: malformed candidates fail without dynamic side ef
           "[unit][plugin][certification][defensive]") {
     TempRoot temp;
     const auto candidate = build_candidate(temp);
-    std::ofstream(candidate / "package.json", std::ios::binary | std::ios::trunc)
-        << "{}";
+    std::ofstream(candidate / "package.json", std::ios::binary | std::ios::trunc) << "{}";
 
     ApkgValidationOptions options;
     options.package_root = candidate;
@@ -208,8 +204,7 @@ TEST_CASE("APKG certification: smoke profile executes packaged sample through Ru
     REQUIRE(report.ok());
     REQUIRE(find_check(report, "smoke.runner") != nullptr);
     REQUIRE(report.facts.at("smoke.snapshot_digest").find("xxh") == 0);
-    REQUIRE(std::filesystem::is_regular_file(options.isolation_root /
-                                             "snapshots" /
+    REQUIRE(std::filesystem::is_regular_file(options.isolation_root / "snapshots" /
                                              "certification-smoke.snapshot.json"));
 }
 
@@ -278,13 +273,11 @@ TEST_CASE("APKG certification: fault profile executes only declared cases and re
     const auto report = ApkgValidator{}.validate(options);
     INFO(apkg_validation_report_to_json(report).dump(2));
     REQUIRE(report.ok());
-    REQUIRE(report.facts.at("fault.fixture_format") ==
-            kCertificationFaultFixtureFormat);
+    REQUIRE(report.facts.at("fault.fixture_format") == kCertificationFaultFixtureFormat);
     REQUIRE(report.facts.at("fault.fixture_version") == "1");
     REQUIRE(report.facts.at("fault.case_count") == "5");
 
-    for (const auto* id : {"crash", "timeout", "bad-json", "request-id",
-                           "output-limit"}) {
+    for (const auto* id : {"crash", "timeout", "bad-json", "request-id", "output-limit"}) {
         const auto prefix = std::string("fault.") + id;
         REQUIRE(find_check(report, prefix + ".expected_failure") != nullptr);
         REQUIRE(find_check(report, prefix + ".post_fault_quiescent") != nullptr);

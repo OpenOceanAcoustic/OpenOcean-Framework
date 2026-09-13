@@ -1,12 +1,12 @@
 #pragma once
 
-#include "contract_validation.hpp"
-#include "openocean/base/result.hpp"
-
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "contract_validation.hpp"
+#include "openocean/base/result.hpp"
 
 namespace openocean::contracts {
 
@@ -54,7 +54,9 @@ struct PayloadSchema {
     [[nodiscard]] static Result<PayloadSchema> from_json(std::string_view json_text) noexcept;
 
     [[nodiscard]] bool operator==(const PayloadSchema& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const PayloadSchema& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const PayloadSchema& rhs) const noexcept {
+        return !(*this == rhs);
+    }
 };
 
 }  // namespace openocean::contracts

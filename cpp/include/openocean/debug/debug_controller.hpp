@@ -1,7 +1,5 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -13,23 +11,44 @@
 #include <string_view>
 #include <vector>
 
+#include "openocean/base/result.hpp"
+
 namespace openocean::debug {
 
 enum class DebugBreakpointKind : std::uint8_t { kBeforeNode = 0, kAfterNode, kEvent };
 enum class DebugBoundaryKind : std::uint8_t {
-    kBeforeNode = 0, kAfterNode, kBeforeEvent, kAfterEvent,
-    kCallableEnter, kCallableReturn, kStateCommit, kStateRollback,
+    kBeforeNode = 0,
+    kAfterNode,
+    kBeforeEvent,
+    kAfterEvent,
+    kCallableEnter,
+    kCallableReturn,
+    kStateCommit,
+    kStateRollback,
 };
 enum class DebugSessionState : std::uint8_t {
-    kCreated = 0, kRunning, kPaused, kCompleted, kFailed, kCanceled,
+    kCreated = 0,
+    kRunning,
+    kPaused,
+    kCompleted,
+    kFailed,
+    kCanceled,
 };
 enum class DebugPauseReason : std::uint8_t {
-    kNone = 0, kBreakpoint, kStepComplete, kExplicitRequest, kDiagnosticFailure,
+    kNone = 0,
+    kBreakpoint,
+    kStepComplete,
+    kExplicitRequest,
+    kDiagnosticFailure,
 };
 enum class DebugStepMode : std::uint8_t { kContinue = 0, kStepInto, kStepOver, kStepEvent };
 enum class DebugWatchKind : std::uint8_t {
-    kNodeInput = 0, kNodeOutput, kCallableParameter, kCallableReturn,
-    kStateCell, kEventPayload,
+    kNodeInput = 0,
+    kNodeOutput,
+    kCallableParameter,
+    kCallableReturn,
+    kStateCell,
+    kEventPayload,
 };
 
 [[nodiscard]] std::string_view to_string(DebugBreakpointKind value) noexcept;
@@ -118,8 +137,7 @@ struct DebugSessionStatus {
 
 class DebugController final {
 public:
-    [[nodiscard]] static Result<std::shared_ptr<DebugController>> create(
-        DebugSessionConfig config);
+    [[nodiscard]] static Result<std::shared_ptr<DebugController>> create(DebugSessionConfig config);
 
     [[nodiscard]] Status start();
     [[nodiscard]] Status on_boundary(const DebugBoundary& boundary);

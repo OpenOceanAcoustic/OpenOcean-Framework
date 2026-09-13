@@ -2,14 +2,14 @@
 /// @file blueprint_diff.hpp
 /// @brief Stable semantic differences between Blueprint authoring documents.
 
-#include "openocean/base/result.hpp"
-#include "openocean/blueprint/document.hpp"
-#include "openocean/project/models.hpp"
-
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/blueprint/document.hpp"
+#include "openocean/project/models.hpp"
 
 namespace openocean::project {
 
@@ -34,14 +34,12 @@ struct BlueprintDiff {
     std::vector<BlueprintDiffEntry> entries;
 };
 
-[[nodiscard]] Result<BlueprintDiff> diff_blueprints(
-    const blueprint::BlueprintDocument& before,
-    const blueprint::BlueprintDocument& after);
+[[nodiscard]] Result<BlueprintDiff> diff_blueprints(const blueprint::BlueprintDocument& before,
+                                                    const blueprint::BlueprintDocument& after);
 
-[[nodiscard]] Result<BlueprintDiff> diff_blueprint_assets(
-    const BlueprintAsset& before,
-    std::string_view before_path,
-    const BlueprintAsset& after,
-    std::string_view after_path);
+[[nodiscard]] Result<BlueprintDiff> diff_blueprint_assets(const BlueprintAsset& before,
+                                                          std::string_view before_path,
+                                                          const BlueprintAsset& after,
+                                                          std::string_view after_path);
 
 }  // namespace openocean::project

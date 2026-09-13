@@ -7,12 +7,12 @@
 ///   - JsonValueSerializer 为默认实现，支持完整的 round-trip。
 ///   - Serialization failure throws; deserialization returns Result.
 
+#include <string>
+#include <string_view>
+
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "value_policy.hpp"
-
-#include <string>
-#include <string_view>
 
 namespace openocean {
 namespace core {
@@ -49,14 +49,11 @@ public:
     JsonValueSerializer() noexcept = default;
 
     /// @brief 使用自定义策略构造。
-    explicit JsonValueSerializer(ValuePolicy policy) noexcept
-        : policy_(std::move(policy)) {}
+    explicit JsonValueSerializer(ValuePolicy policy) noexcept : policy_(std::move(policy)) {}
 
     [[nodiscard]] std::string serialize(const Value& v) const override;
     [[nodiscard]] Result<Value> deserialize(std::string_view data) const override;
-    [[nodiscard]] std::string content_type() const noexcept override {
-        return "application/json";
-    }
+    [[nodiscard]] std::string content_type() const noexcept override { return "application/json"; }
 
 private:
     ValuePolicy policy_;

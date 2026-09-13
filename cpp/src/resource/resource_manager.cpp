@@ -40,11 +40,8 @@ std::string make_temp_path(const std::string& prefix) {
     int rnd = dist(rng);
 
     auto tmp = std::filesystem::temp_directory_path();
-    auto name = prefix
-              + std::to_string(pid) + "_"
-              + std::to_string(ts) + "_"
-              + std::to_string(id) + "_"
-              + std::to_string(rnd);
+    auto name = prefix + std::to_string(pid) + "_" + std::to_string(ts) + "_" + std::to_string(id) +
+                "_" + std::to_string(rnd);
     return (tmp / name).string();
 }
 
@@ -54,9 +51,7 @@ std::string make_temp_path(const std::string& prefix) {
 // 析构
 // =============================================================================
 
-ResourceManager::~ResourceManager() {
-    cleanup();
-}
+ResourceManager::~ResourceManager() { cleanup(); }
 
 // =============================================================================
 // 临时目录
@@ -80,7 +75,7 @@ std::string ResourceManager::create_temp_dir(const std::string& prefix) {
 void ResourceManager::mark_for_cleanup(const std::string& path) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto directory = std::find_if(temp_dirs_.begin(), temp_dirs_.end(),
-        [&path](const auto& item) { return item.path == path; });
+                                        [&path](const auto& item) { return item.path == path; });
     if (directory != temp_dirs_.end()) directory->can_clean = true;
 }
 
@@ -98,23 +93,22 @@ std::vector<std::filesystem::path> ResourceManager::managed_temp_directories() c
     std::vector<std::filesystem::path> paths;
     paths.reserve(temp_dirs_.size());
     std::transform(temp_dirs_.begin(), temp_dirs_.end(), std::back_inserter(paths),
-        [](const auto& directory) { return std::filesystem::path(directory.path); });
+                   [](const auto& directory) { return std::filesystem::path(directory.path); });
     return paths;
 }
 
 void ResourceManager::cleanup() {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    auto it = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(),
-        [](const ManagedDir& dir) {
-            if (dir.can_clean) {
-                std::error_code ec;
-                std::filesystem::remove_all(dir.path, ec);
-                // P0 修复：清理失败不返回 true — 保留跟踪以便审计
-                return !ec;  // 成功删除才移除跟踪
-            }
-            return false;
-        });
+    auto it = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(), [](const ManagedDir& dir) {
+        if (dir.can_clean) {
+            std::error_code ec;
+            std::filesystem::remove_all(dir.path, ec);
+            // P0 修复：清理失败不返回 true — 保留跟踪以便审计
+            return !ec;  // 成功删除才移除跟踪
+        }
+        return false;
+    });
     temp_dirs_.erase(it, temp_dirs_.end());
 }
 

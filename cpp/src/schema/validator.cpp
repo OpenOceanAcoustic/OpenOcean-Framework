@@ -1,7 +1,6 @@
 #include "openocean/schema/validator.hpp"
 
 #include <nlohmann/json.hpp>
-
 #include <unordered_set>
 
 namespace openocean {
@@ -11,13 +10,20 @@ namespace {
 
 bool type_matches(const nlohmann::json& value, FieldType type) {
     switch (type) {
-        case FieldType::kNull: return value.is_null();
-        case FieldType::kBool: return value.is_boolean();
-        case FieldType::kInt64: return value.is_number_integer();
-        case FieldType::kFloat64: return value.is_number();
-        case FieldType::kString: return value.is_string();
-        case FieldType::kObject: return value.is_object();
-        case FieldType::kArray: return value.is_array();
+        case FieldType::kNull:
+            return value.is_null();
+        case FieldType::kBool:
+            return value.is_boolean();
+        case FieldType::kInt64:
+            return value.is_number_integer();
+        case FieldType::kFloat64:
+            return value.is_number();
+        case FieldType::kString:
+            return value.is_string();
+        case FieldType::kObject:
+            return value.is_object();
+        case FieldType::kArray:
+            return value.is_array();
     }
     return false;
 }
@@ -34,9 +40,7 @@ bool ValidationResult::ok() const noexcept {
     return true;
 }
 
-void ValidationResult::add_error(std::string code,
-                                 std::string message,
-                                 std::string field_path,
+void ValidationResult::add_error(std::string code, std::string message, std::string field_path,
                                  std::string suggestion) {
     auto diag = diagnostics::Diagnostic::error(std::move(code), std::move(message));
     diag.field_path = std::move(field_path);
@@ -89,14 +93,14 @@ ValidationResult SchemaValidator::validate_json(const Schema& schema,
         if (it == j.end()) {
             if (field.required) {
                 result.add_error("OO-SCHEMA-JSON-002", "required field is missing: " + field.name,
-                                 field.name, "Add the missing field before compiling the workflow.");
+                                 field.name,
+                                 "Add the missing field before compiling the workflow.");
             }
             continue;
         }
         if (!type_matches(*it, field.type)) {
             result.add_error("OO-SCHEMA-JSON-003", "field has wrong type: " + field.name,
-                             field.name,
-                             "Expected " + std::string(to_string(field.type)) + ".");
+                             field.name, "Expected " + std::string(to_string(field.type)) + ".");
         }
     }
 

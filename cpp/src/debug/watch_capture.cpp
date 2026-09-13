@@ -1,37 +1,34 @@
 #include "openocean/debug/watch_capture.hpp"
 
-#include "openocean/hashing/hash_builder.hpp"
-
+#include <algorithm>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
+#include "openocean/hashing/hash_builder.hpp"
 
 namespace openocean::debug {
 namespace {
 
 Status watch_error(std::string message, std::string field = {}) {
-    return Status::Error(ErrorCode::kInvalidArgument, std::move(message),
-                         "debug.watch", {}, {}, std::move(field),
-                         "Use a declared schema field path.");
+    return Status::Error(ErrorCode::kInvalidArgument, std::move(message), "debug.watch", {}, {},
+                         std::move(field), "Use a declared schema field path.");
 }
 
-const compiler::PlanPinContract* find_pin(
-    const std::vector<compiler::PlanPinContract>& pins, std::string_view id) {
-    const auto found = std::find_if(pins.begin(), pins.end(),
-                                    [&](const auto& pin) { return pin.pin_id == id; });
+const compiler::PlanPinContract* find_pin(const std::vector<compiler::PlanPinContract>& pins,
+                                          std::string_view id) {
+    const auto found =
+        std::find_if(pins.begin(), pins.end(), [&](const auto& pin) { return pin.pin_id == id; });
     return found == pins.end() ? nullptr : &*found;
 }
 
 Result<std::string> select_json_field(const runtime::RunContext::DataPayload& bytes,
                                       std::string_view path) {
     try {
-        nlohmann::json value = nlohmann::json::parse(
-            std::string(bytes.begin(), bytes.end()));
+        nlohmann::json value = nlohmann::json::parse(std::string(bytes.begin(), bytes.end()));
         std::size_t start = 0;
         while (start < path.size()) {
             const auto end = path.find('.', start);
-            const auto segment = path.substr(start, end == std::string_view::npos
-                ? path.size() - start : end - start);
+            const auto segment = path.substr(
+                start, end == std::string_view::npos ? path.size() - start : end - start);
             if (segment.empty() || !value.is_object() || !value.contains(std::string(segment)))
                 return Result<std::string>::Error(
                     watch_error("debug watch field path does not resolve through JSON objects",
@@ -49,10 +46,8 @@ Result<std::string> select_json_field(const runtime::RunContext::DataPayload& by
 
 }  // namespace
 
-Status capture_node_watches(const compiler::PlanNode& node,
-                            DebugBoundaryKind boundary,
-                            runtime::RunContext& context,
-                            DebugController& controller) {
+Status capture_node_watches(const compiler::PlanNode& node, DebugBoundaryKind boundary,
+                            runtime::RunContext& context, DebugController& controller) {
     const auto config = controller.config();
     std::vector<DebugWatchValue> captured;
     for (const auto& watch : config.watches) {
@@ -62,11 +57,14 @@ Status capture_node_watches(const compiler::PlanNode& node,
         const bool output = watch.kind == DebugWatchKind::kNodeOutput ||
                             watch.kind == DebugWatchKind::kCallableReturn;
         if ((input && boundary != DebugBoundaryKind::kBeforeNode) ||
-            (output && boundary != DebugBoundaryKind::kAfterNode) || (!input && !output)) continue;
+            (output && boundary != DebugBoundaryKind::kAfterNode) || (!input && !output))
+            continue;
         const auto* pin = find_pin(input ? node.inputs : node.outputs, watch.pin_id);
-        if (pin == nullptr) return watch_error("debug watch references an unknown pin", watch.pin_id);
+        if (pin == nullptr)
+            return watch_error("debug watch references an unknown pin", watch.pin_id);
         if (!context.has_data(node.node_id, pin->pin_id, pin->schema_id, pin->type_id)) continue;
-        const auto bytes = context.get_data(node.node_id, pin->pin_id, pin->schema_id, pin->type_id);
+        const auto bytes =
+            context.get_data(node.node_id, pin->pin_id, pin->schema_id, pin->type_id);
         std::string rendered(bytes.begin(), bytes.end());
         if (!watch.field_path.empty()) {
             auto selected = select_json_field(bytes, watch.field_path);
@@ -92,16 +90,14 @@ Status capture_node_watches(const compiler::PlanNode& node,
     return Status::Ok();
 }
 
-Status capture_event_watches(std::string_view interface_asset_id,
-                             std::string_view method_id,
+Status capture_event_watches(std::string_view interface_asset_id, std::string_view method_id,
                              const runtime::RunContext::DataPayload& payload,
                              DebugController& controller) {
     const auto config = controller.config();
     std::vector<DebugWatchValue> captured;
     for (const auto& watch : config.watches) {
         if (watch.kind != DebugWatchKind::kEventPayload ||
-            watch.interface_asset_id != interface_asset_id ||
-            watch.method_id != method_id) {
+            watch.interface_asset_id != interface_asset_id || watch.method_id != method_id) {
             continue;
         }
         std::string rendered(payload.begin(), payload.end());
@@ -115,8 +111,7 @@ Status capture_event_watches(std::string_view interface_asset_id,
         DebugWatchValue value;
         value.watch_id = watch.watch_id;
         value.type_id = "openocean.simulation.event_payload";
-        value.schema_id = std::string(interface_asset_id) + ":" +
-                          std::string(method_id);
+        value.schema_id = std::string(interface_asset_id) + ":" + std::string(method_id);
         value.bytes = rendered.size();
         value.digest = digest.finalize().to_hex();
         value.truncated = rendered.size() > config.max_watch_preview_bytes;

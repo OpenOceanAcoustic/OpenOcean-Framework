@@ -1,9 +1,8 @@
-#include "openocean/core/spatial/geo_point.hpp"
-
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-
 #include <cmath>
+
+#include "openocean/core/spatial/geo_point.hpp"
 
 using namespace openocean::core;
 
@@ -29,8 +28,7 @@ TEST_CASE("Coordinate: factory values preserve frame identity", "[core][spatial]
     REQUIRE(Coordinate::cartesian().to_string() == "Cartesian");
 }
 
-TEST_CASE("Coordinate: equality distinguishes coordinate implementations",
-          "[core][spatial]") {
+TEST_CASE("Coordinate: equality distinguishes coordinate implementations", "[core][spatial]") {
     REQUIRE(Coordinate::wgs84() == Coordinate::from_json("{\"type\":\"WGS84\"}"));
     REQUIRE(Coordinate::utm(50, true) == Coordinate::from_json("{\"type\":\"UTM Zone 50N\"}"));
     REQUIRE(Coordinate::cartesian() == Coordinate::from_json("{}"));
@@ -39,8 +37,7 @@ TEST_CASE("Coordinate: equality distinguishes coordinate implementations",
     REQUIRE(Coordinate::cartesian("a") != Coordinate::cartesian("b"));
 }
 
-TEST_CASE("GeoPoint: geo and xyz accessors expose stable component order",
-          "[core][spatial]") {
+TEST_CASE("GeoPoint: geo and xyz accessors expose stable component order", "[core][spatial]") {
     auto geo = GeoPoint::geo(22.1, 113.2, 45.0);
     auto xyz = GeoPoint::xyz(1.0, 2.0, 3.0, Coordinate::cartesian("local"));
 

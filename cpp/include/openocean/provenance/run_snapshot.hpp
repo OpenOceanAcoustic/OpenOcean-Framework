@@ -2,19 +2,18 @@
 /// @file run_snapshot.hpp
 /// @brief M11 provenance RunSnapshot data model and event builder.
 
-#include "openocean/diagnostics/diagnostic.hpp"
-#include "openocean/diagnostics/diagnostic_sink.hpp"
-#include "openocean/runtime/execution_event.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
-#include <optional>
+
+#include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/diagnostics/diagnostic_sink.hpp"
+#include "openocean/runtime/execution_event.hpp"
 
 namespace openocean {
 namespace provenance {
@@ -163,8 +162,7 @@ struct RunSnapshot {
 
 class RunSnapshotBuilder {
 public:
-    explicit RunSnapshotBuilder(std::string run_id = {},
-                                std::string graph_id = {},
+    explicit RunSnapshotBuilder(std::string run_id = {}, std::string graph_id = {},
                                 std::string plan_id = {});
 
     RunSnapshotBuilder(const RunSnapshotBuilder&) = delete;

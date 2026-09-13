@@ -2,22 +2,23 @@
 /// @file test_dag_executor.cpp
 /// @brief DAGExecutor 的完整测试。
 
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/cache/cache_store.hpp"
-#include "openocean/compiler/execution_plan.hpp"
-#include "openocean/debug/debug_controller.hpp"
-#include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <atomic>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <condition_variable>
-#include <mutex>
-#include <algorithm>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
+
+#include "openocean/cache/cache_store.hpp"
+#include "openocean/compiler/execution_plan.hpp"
+#include "openocean/debug/debug_controller.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
 
 using namespace openocean;
 using namespace openocean::runtime;
@@ -66,12 +67,9 @@ std::vector<std::uint8_t> cache_payload_header(std::uint64_t output_count) {
     return bytes;
 }
 
-void append_cache_output(std::vector<std::uint8_t>& bytes,
-                         std::string_view pin_id,
-                         std::string_view schema_id,
-                         std::uint64_t contract_version,
-                         std::string_view type_id,
-                         const RunContext::DataPayload& data) {
+void append_cache_output(std::vector<std::uint8_t>& bytes, std::string_view pin_id,
+                         std::string_view schema_id, std::uint64_t contract_version,
+                         std::string_view type_id, const RunContext::DataPayload& data) {
     append_blob(bytes, pin_id);
     append_blob(bytes, schema_id);
     append_u64(bytes, contract_version);
@@ -97,8 +95,7 @@ compiler::PlanPinContract data_pin(std::string pin_id = "output") {
     return pin;
 }
 
-compiler::ExecutionPlan one_node_plan(std::string node_id = "node",
-                                      bool declare_output = true) {
+compiler::ExecutionPlan one_node_plan(std::string node_id = "node", bool declare_output = true) {
     compiler::PlanNode node;
     node.node_id = std::move(node_id);
     node.manifest_node_id = "MockNode";
@@ -120,9 +117,8 @@ compiler::ExecutionPlan one_node_plan(std::string node_id = "node",
 
 bool has_diagnostic_code(const std::vector<diagnostics::Diagnostic>& diagnostics,
                          std::string_view code) {
-    return std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& diagnostic) {
-        return diagnostic.code == code;
-    });
+    return std::any_of(diagnostics.begin(), diagnostics.end(),
+                       [&](const auto& diagnostic) { return diagnostic.code == code; });
 }
 
 }  // namespace
@@ -137,10 +133,10 @@ TEST_CASE("NodeExecutorRegistry isolates identical manifest ids by plugin versio
     compiler::PlanNode second = first;
     second.plugin_id = "openocean.test.second";
 
-    REQUIRE(registry.register_executor(
-        node_executor_key(first), [](const compiler::PlanNode&, RunContext&) {}));
-    REQUIRE(registry.register_executor(
-        node_executor_key(second), [](const compiler::PlanNode&, RunContext&) {}));
+    REQUIRE(registry.register_executor(node_executor_key(first),
+                                       [](const compiler::PlanNode&, RunContext&) {}));
+    REQUIRE(registry.register_executor(node_executor_key(second),
+                                       [](const compiler::PlanNode&, RunContext&) {}));
     CHECK(registry.find_executor(first) != nullptr);
     CHECK(registry.find_executor(second) != nullptr);
     CHECK(node_executor_key(first) != node_executor_key(second));
@@ -161,12 +157,7 @@ TEST_CASE("DAGExecutor: 单节点计划执行成功", "[runtime]") {
     RunContext ctx("run-single", "single");
 
     std::atomic<bool> executed{false};
-    SimpleExecutionPlan plan{
-        "single",
-        {
-            {1, "node-1", {}, [&] { executed.store(true); }}
-        }
-    };
+    SimpleExecutionPlan plan{"single", {{1, "node-1", {}, [&] { executed.store(true); }}}};
 
     auto result = executor.execute(plan, ctx);
     REQUIRE(result.total_tasks == 1);
@@ -182,23 +173,20 @@ TEST_CASE("DAGExecutor: 三节点线性 DAG 按序执行", "[runtime]") {
     std::vector<int> order;
     std::mutex mtx;
 
-    auto make_node = [&](TaskId id, const std::string& name,
-                          std::vector<TaskId> deps, int expected_order) {
+    auto make_node = [&](TaskId id, const std::string& name, std::vector<TaskId> deps,
+                         int expected_order) {
         return SimplePlanNode{id, name, std::move(deps), [&, expected_order] {
-            std::lock_guard<std::mutex> lk(mtx);
-            order.push_back(expected_order);
-            counter.fetch_add(1);
-        }};
+                                  std::lock_guard<std::mutex> lk(mtx);
+                                  order.push_back(expected_order);
+                                  counter.fetch_add(1);
+                              }};
     };
 
-    SimpleExecutionPlan plan{
-        "linear",
-        {
-            make_node(1, "A", {}, 1),
-            make_node(2, "B", {1}, 2),     // B 依赖 A
-            make_node(3, "C", {2}, 3),     // C 依赖 B
-        }
-    };
+    SimpleExecutionPlan plan{"linear",
+                             {
+                                 make_node(1, "A", {}, 1), make_node(2, "B", {1}, 2),  // B 依赖 A
+                                 make_node(3, "C", {2}, 3),                            // C 依赖 B
+                             }};
 
     auto result = executor.execute(plan, ctx);
     REQUIRE(result.total_tasks == 3);
@@ -228,26 +216,25 @@ TEST_CASE("DAGExecutor: 并行分支同时执行", "[runtime]") {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
     auto make_concurrent_node = [&](TaskId id, const std::string& name) {
-        return SimplePlanNode{id, name, {}, [&] {
-            std::unique_lock lock(mutex);
-            ++running;
-            overlapped = overlapped || running >= 2;
-            rendezvous.notify_all();
-            if (!rendezvous.wait_until(lock, deadline, [&] { return overlapped; }))
-                timed_out = true;
-            --running;
-        }};
+        return SimplePlanNode{
+            id, name, {}, [&] {
+                std::unique_lock lock(mutex);
+                ++running;
+                overlapped = overlapped || running >= 2;
+                rendezvous.notify_all();
+                if (!rendezvous.wait_until(lock, deadline, [&] { return overlapped; }))
+                    timed_out = true;
+                --running;
+            }};
     };
 
-    SimpleExecutionPlan plan{
-        "parallel",
-        {
-            make_concurrent_node(1, "B1"),
-            make_concurrent_node(2, "B2"),
-            make_concurrent_node(3, "B3"),
-            make_concurrent_node(4, "B4"),
-        }
-    };
+    SimpleExecutionPlan plan{"parallel",
+                             {
+                                 make_concurrent_node(1, "B1"),
+                                 make_concurrent_node(2, "B2"),
+                                 make_concurrent_node(3, "B3"),
+                                 make_concurrent_node(4, "B4"),
+                             }};
 
     auto result = executor.execute(plan, ctx);
     REQUIRE(result.total_tasks == 4);
@@ -261,13 +248,11 @@ TEST_CASE("DAGExecutor: 任务执行失败被捕获", "[runtime]") {
     DAGExecutor executor;
     RunContext ctx("run-fail", "fail");
 
-    SimpleExecutionPlan plan{
-        "fail",
-        {
-            {1, "good", {}, [] { /* success */ }},
-            {2, "bad", {}, [] { throw std::runtime_error("boom"); }},
-        }
-    };
+    SimpleExecutionPlan plan{"fail",
+                             {
+                                 {1, "good", {}, [] { /* success */ }},
+                                 {2, "bad", {}, [] { throw std::runtime_error("boom"); }},
+                             }};
 
     auto result = executor.execute(plan, ctx);
     REQUIRE(result.succeeded == 1);
@@ -289,11 +274,8 @@ TEST_CASE("DAGExecutor: 取消运行", "[runtime]") {
     SimpleExecutionPlan plan{
         "cancel",
         {
-            {1, "slow", {}, [] {
-                std::this_thread::sleep_for(std::chrono::milliseconds(200));
-            }},
-        }
-    };
+            {1, "slow", {}, [] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); }},
+        }};
 
     auto result [[maybe_unused]] = executor.execute(plan, ctx);
     canceller.join();
@@ -312,12 +294,8 @@ TEST_CASE("DAGExecutor: 大规模 DAG 压力测试", "[runtime][.stress]") {
     for (int i = 0; i < kNodes; ++i) {
         std::vector<TaskId> deps;
         if (i > 0) deps.push_back(static_cast<TaskId>(i - 1));  // 链式依赖
-        nodes.push_back({
-            static_cast<TaskId>(i + 1),
-            "node-" + std::to_string(i),
-            std::move(deps),
-            [&executed] { executed.fetch_add(1); }
-        });
+        nodes.push_back({static_cast<TaskId>(i + 1), "node-" + std::to_string(i), std::move(deps),
+                         [&executed] { executed.fetch_add(1); }});
     }
 
     SimpleExecutionPlan plan{"stress", std::move(nodes)};
@@ -335,7 +313,8 @@ TEST_CASE("DAGExecutor: ExecutionPlan cache hit restores output without executor
     auto plan = one_node_plan();
 
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("MockNode", [](const compiler::PlanNode& node, RunContext& ctx) {
+    REQUIRE(registry.register_executor("MockNode", [](const compiler::PlanNode& node,
+                                                      RunContext& ctx) {
         ctx.put_data(node.node_id, "output", "MockSchema", "mock.type", payload(R"({"value":1})"));
         ctx.set_node_provenance_attribute(node.node_id, "mock.provenance", "written");
     }));
@@ -367,7 +346,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
     std::atomic<int> executed{0};
     NodeExecutorRegistry registry;
-    REQUIRE(registry.register_executor("MockNode", [&](const compiler::PlanNode& node, RunContext& ctx) {
+    REQUIRE(registry.register_executor("MockNode", [&](const compiler::PlanNode& node,
+                                                       RunContext& ctx) {
         executed.fetch_add(1);
         ctx.put_data(node.node_id, "output", "MockSchema", "mock.type", payload(R"({"value":2})"));
     }));
@@ -393,7 +373,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("magic mismatch") {
@@ -409,7 +390,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("schema version mismatch") {
@@ -422,7 +404,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("truncated output count") {
@@ -438,7 +421,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("output count mismatch") {
@@ -451,7 +435,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("output record truncated") {
@@ -466,7 +451,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("output contract mismatch") {
@@ -482,7 +468,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("provenance attributes truncated") {
@@ -498,7 +485,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("provenance attribute empty key") {
@@ -516,7 +504,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("trailing bytes") {
@@ -533,7 +522,8 @@ TEST_CASE("DAGExecutor: corrupt runtime cache entries are diagnosed and recomput
 
         REQUIRE(result.all_succeeded);
         REQUIRE(result.skipped_by_cache == 0);
-        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(), "OO-RUNTIME-CACHE-RESTORE-001"));
+        REQUIRE(has_diagnostic_code(ctx.diagnostic_sink().collect_all(),
+                                    "OO-RUNTIME-CACHE-RESTORE-001"));
     }
 
     SECTION("legacy schema version one restores payload without attributes") {
@@ -589,12 +579,7 @@ TEST_CASE("DAGExecutor: cooperative pause before scheduling leaves all tasks pen
     ctx.request_pause("operator pause");
 
     std::atomic<bool> executed{false};
-    SimpleExecutionPlan plan{
-        "pause-before",
-        {
-            {1, "node-1", {}, [&] { executed.store(true); }}
-        }
-    };
+    SimpleExecutionPlan plan{"pause-before", {{1, "node-1", {}, [&] { executed.store(true); }}}};
 
     const auto result = executor.execute(plan, ctx);
 
@@ -612,16 +597,15 @@ TEST_CASE("DAGExecutor: debugger pauses before node without terminating the run"
     auto plan = one_node_plan("debug-node", false);
     NodeExecutorRegistry registry;
     std::atomic<bool> executed{false};
-    REQUIRE(registry.register_executor("MockNode", [&](const auto&, auto&) {
-        executed.store(true);
-    }));
+    REQUIRE(
+        registry.register_executor("MockNode", [&](const auto&, auto&) { executed.store(true); }));
     debug::DebugSessionConfig config;
     config.debug_session_id = "debug-dag";
     config.run_id = "run-debug-dag";
     debug::DebugBreakpoint breakpoint;
-    breakpoint.breakpoint_id="before";
-    breakpoint.kind=debug::DebugBreakpointKind::kBeforeNode;
-    breakpoint.node_id="debug-node";
+    breakpoint.breakpoint_id = "before";
+    breakpoint.kind = debug::DebugBreakpointKind::kBeforeNode;
+    breakpoint.node_id = "debug-node";
     config.breakpoints.push_back(std::move(breakpoint));
     auto controller = debug::DebugController::create(config);
     REQUIRE(controller.ok());
@@ -632,9 +616,10 @@ TEST_CASE("DAGExecutor: debugger pauses before node without terminating the run"
     executor.set_node_executor_registry(&registry);
     std::optional<ExecutionResult> result;
     std::jthread worker([&] { result = executor.execute(plan, context); });
-    for (int i=0;i<200&&controller.value()->status().state!=debug::DebugSessionState::kPaused;++i)
+    for (int i = 0;
+         i < 200 && controller.value()->status().state != debug::DebugSessionState::kPaused; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    CHECK(controller.value()->status().state==debug::DebugSessionState::kPaused);
+    CHECK(controller.value()->status().state == debug::DebugSessionState::kPaused);
     CHECK_FALSE(executed.load());
     REQUIRE(controller.value()->continue_execution().ok());
     worker.join();
@@ -650,16 +635,15 @@ TEST_CASE("DAGExecutor: cooperative pause after a task stops downstream scheduli
 
     std::atomic<bool> first_executed{false};
     std::atomic<bool> second_executed{false};
-    SimpleExecutionPlan plan{
-        "pause-after",
-        {
-            {1, "source", {}, [&] {
-                 first_executed.store(true);
-                 ctx.request_pause("pause after source");
-             }},
-            {2, "sink", {1}, [&] { second_executed.store(true); }}
-        }
-    };
+    SimpleExecutionPlan plan{"pause-after",
+                             {{1,
+                               "source",
+                               {},
+                               [&] {
+                                   first_executed.store(true);
+                                   ctx.request_pause("pause after source");
+                               }},
+                              {2, "sink", {1}, [&] { second_executed.store(true); }}}};
 
     const auto result = executor.execute(plan, ctx);
 
@@ -684,13 +668,9 @@ TEST_CASE("DAGExecutor: resume checkpoint skips completed simple nodes",
 
     std::atomic<bool> source_executed{false};
     std::atomic<bool> sink_executed{false};
-    SimpleExecutionPlan plan{
-        "resume-simple",
-        {
-            {1, "source", {}, [&] { source_executed.store(true); }},
-            {2, "sink", {1}, [&] { sink_executed.store(true); }}
-        }
-    };
+    SimpleExecutionPlan plan{"resume-simple",
+                             {{1, "source", {}, [&] { source_executed.store(true); }},
+                              {2, "sink", {1}, [&] { sink_executed.store(true); }}}};
 
     const auto result = executor.execute(plan, ctx);
 
@@ -702,7 +682,8 @@ TEST_CASE("DAGExecutor: resume checkpoint skips completed simple nodes",
     REQUIRE(result.all_succeeded);
 }
 
-TEST_CASE("DAGExecutor keeps blocking plugin work off the computation worker", "[runtime][concurrency]") {
+TEST_CASE("DAGExecutor keeps blocking plugin work off the computation worker",
+          "[runtime][concurrency]") {
     auto plan = one_node_plan("waiting", false);
     auto compute = plan.nodes.front();
     compute.node_id = "compute";
@@ -719,13 +700,16 @@ TEST_CASE("DAGExecutor keeps blocking plugin work off the computation worker", "
     std::atomic<bool> computed{false};
     std::atomic<bool> advanced{false};
     std::atomic<bool> waiting{false};
-    REQUIRE(registry.register_executor("MockNode", [&](const auto&, auto&) {
-        waiting.store(true);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (!computed.load() && std::chrono::steady_clock::now() < deadline)
-            std::this_thread::yield();
-        advanced.store(computed.load());
-    }, concurrency::TaskKind::kIoBound));
+    REQUIRE(registry.register_executor(
+        "MockNode",
+        [&](const auto&, auto&) {
+            waiting.store(true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!computed.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::yield();
+            advanced.store(computed.load());
+        },
+        concurrency::TaskKind::kIoBound));
     REQUIRE(registry.register_executor("Compute", [&](const auto&, auto&) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (!waiting.load() && std::chrono::steady_clock::now() < deadline)

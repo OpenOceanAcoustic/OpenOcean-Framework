@@ -1,13 +1,12 @@
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <string>
+#include <vector>
+
 #include "openocean/contracts/adapter_contract.hpp"
 #include "openocean/contracts/artifact_ref.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/contracts/payload_schema.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
-#include <algorithm>
-#include <string>
-#include <vector>
 
 using namespace openocean;
 using namespace openocean::contracts;
@@ -15,9 +14,8 @@ using namespace openocean::contracts;
 namespace {
 
 bool has_code(const ContractValidationResult& result, std::string_view code) {
-    return std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [&](const auto& diagnostic) {
-        return diagnostic.code == code;
-    });
+    return std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                       [&](const auto& diagnostic) { return diagnostic.code == code; });
 }
 
 PayloadSchema detector_input_schema() {
@@ -325,8 +323,8 @@ TEST_CASE("AdapterRegistry treats official and third-party adapters as first-cla
     REQUIRE(registry.register_adapter(official).ok());
     REQUIRE(registry.register_adapter(vendor).ok());
 
-    const auto matches = registry.find_adapters("vendor.compute.tensor_field.v1",
-                                                "vendor.detector.input.v1");
+    const auto matches =
+        registry.find_adapters("vendor.compute.tensor_field.v1", "vendor.detector.input.v1");
     REQUIRE(matches.size() == 2);
     REQUIRE(matches[0]->adapter_id == "openocean.adapter.tensor_grid_to_samples");
     REQUIRE(matches[1]->adapter_id == "vendor.fast.tensor_grid_to_samples");
@@ -366,36 +364,25 @@ TEST_CASE("ContractDryRun reports direct, adapter, lossy-confirmation, and rejec
     AdapterRegistry registry;
     REQUIRE(registry.register_adapter(lossy).ok());
 
-    auto direct = dry_run_connection("vendor.detector.input.v1",
-                                     "vendor.detector.input.v1",
-                                     registry,
-                                     false);
+    auto direct =
+        dry_run_connection("vendor.detector.input.v1", "vendor.detector.input.v1", registry, false);
     REQUIRE(direct.status == ContractDryRunStatus::kDirectBinding);
 
-    auto lossy_result = dry_run_connection("vendor.tl_field.v1",
-                                           "vendor.energy_detector.input.v1",
-                                           registry,
-                                           false);
+    auto lossy_result = dry_run_connection("vendor.tl_field.v1", "vendor.energy_detector.input.v1",
+                                           registry, false);
     REQUIRE(lossy_result.status == ContractDryRunStatus::kLossyNeedsConfirmation);
     REQUIRE(lossy_result.adapter != nullptr);
 
-    auto confirmed = dry_run_connection("vendor.tl_field.v1",
-                                        "vendor.energy_detector.input.v1",
-                                        registry,
-                                        true);
+    auto confirmed =
+        dry_run_connection("vendor.tl_field.v1", "vendor.energy_detector.input.v1", registry, true);
     REQUIRE(confirmed.status == ContractDryRunStatus::kAdapterAvailable);
 
-    auto rejected = dry_run_connection("vendor.custom.v1",
-                                       "vendor.detector.input.v1",
-                                       registry,
-                                       false);
+    auto rejected =
+        dry_run_connection("vendor.custom.v1", "vendor.detector.input.v1", registry, false);
     REQUIRE(rejected.status == ContractDryRunStatus::kRejected);
     REQUIRE(has_code(rejected.validation, "OO-CONTRACT-DRYRUN-001"));
 
-    auto missing_schema = dry_run_connection("",
-                                             "vendor.detector.input.v1",
-                                             registry,
-                                             false);
+    auto missing_schema = dry_run_connection("", "vendor.detector.input.v1", registry, false);
     REQUIRE(missing_schema.status == ContractDryRunStatus::kRejected);
     REQUIRE(has_code(missing_schema.validation, "OO-CONTRACT-DRYRUN-002"));
 }
@@ -467,8 +454,8 @@ TEST_CASE("ArtifactRef and AuditReport parse partial and diagnostic payloads def
 
     auto report = AuditReport::trace_passed(tensor_artifact());
     report.semantic_status = AuditStatus::kFailed;
-    report.diagnostics.push_back(diagnostics::Diagnostic::error("OO-AUDIT-001",
-                                                                "semantic mismatch"));
+    report.diagnostics.push_back(
+        diagnostics::Diagnostic::error("OO-AUDIT-001", "semantic mismatch"));
     auto parsed = AuditReport::from_json(report.to_json());
     REQUIRE(parsed.ok());
     REQUIRE(parsed.value() == report);
@@ -488,16 +475,11 @@ TEST_CASE("FieldBinding enum conversion and equality are stable",
     REQUIRE(to_string(BindingSourceType::kAdapterOutput) == "adapter_output");
     REQUIRE(to_string(BindingSourceType::kUnknown) == "unknown");
 
-    REQUIRE(binding_source_type_from_string("upstream_field") ==
-            BindingSourceType::kUpstreamField);
-    REQUIRE(binding_source_type_from_string("fixed_value") ==
-            BindingSourceType::kFixedValue);
-    REQUIRE(binding_source_type_from_string("graph_param") ==
-            BindingSourceType::kGraphParam);
-    REQUIRE(binding_source_type_from_string("runtime_param") ==
-            BindingSourceType::kRuntimeParam);
-    REQUIRE(binding_source_type_from_string("adapter_output") ==
-            BindingSourceType::kAdapterOutput);
+    REQUIRE(binding_source_type_from_string("upstream_field") == BindingSourceType::kUpstreamField);
+    REQUIRE(binding_source_type_from_string("fixed_value") == BindingSourceType::kFixedValue);
+    REQUIRE(binding_source_type_from_string("graph_param") == BindingSourceType::kGraphParam);
+    REQUIRE(binding_source_type_from_string("runtime_param") == BindingSourceType::kRuntimeParam);
+    REQUIRE(binding_source_type_from_string("adapter_output") == BindingSourceType::kAdapterOutput);
     REQUIRE(binding_source_type_from_string("bad") == BindingSourceType::kUnknown);
 
     REQUIRE(mapping_operation_kind_from_string("rename") == MappingOperationKind::kRename);
@@ -544,11 +526,15 @@ TEST_CASE("FieldBinding enum conversion and equality are stable",
     REQUIRE(lhs != rhs);
 }
 
-TEST_CASE("Contract JSON parsers reject malformed field types without terminating", "[contracts][defensive]") {
-    for (const auto* text : {R"({"adapter_id":5})", R"({"physical_assumptions":[1]})", R"({"physical_assumptions":false})"})
+TEST_CASE("Contract JSON parsers reject malformed field types without terminating",
+          "[contracts][defensive]") {
+    for (const auto* text : {R"({"adapter_id":5})", R"({"physical_assumptions":[1]})",
+                             R"({"physical_assumptions":false})"})
         REQUIRE(AdapterManifest::from_json(text).is_error());
-    for (const auto* text : {R"({"target_field":5})", R"({"source":[]})", R"({"mapping":{}})", R"({"mapping":[3]})"})
+    for (const auto* text :
+         {R"({"target_field":5})", R"({"source":[]})", R"({"mapping":{}})", R"({"mapping":[3]})"})
         REQUIRE(FieldBinding::from_json(text).is_error());
-    for (const auto* text : {R"({"schema_id":5})", R"({"fields":{}})", R"({"fields":[3]})", R"({"fields":[{"id":"a","shape":["bad"]}]})"})
+    for (const auto* text : {R"({"schema_id":5})", R"({"fields":{}})", R"({"fields":[3]})",
+                             R"({"fields":[{"id":"a","shape":["bad"]}]})"})
         REQUIRE(PayloadSchema::from_json(text).is_error());
 }

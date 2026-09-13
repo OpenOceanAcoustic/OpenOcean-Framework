@@ -2,10 +2,10 @@
 /// @file serializer.hpp
 /// @brief Blueprint graph JSON serialization facade.
 
-#include "graph.hpp"
-
 #include <string>
 #include <string_view>
+
+#include "graph.hpp"
 
 namespace openocean {
 namespace blueprint {

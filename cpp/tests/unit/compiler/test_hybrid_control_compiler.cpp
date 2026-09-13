@@ -1,10 +1,9 @@
-#include "openocean/compiler/graph_compiler.hpp"
-#include "openocean/compiler/execution_plan_validator.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <string>
+
+#include "openocean/compiler/execution_plan_validator.hpp"
+#include "openocean/compiler/graph_compiler.hpp"
 
 using namespace openocean::blueprint;
 using namespace openocean::compiler;
@@ -20,8 +19,7 @@ Pin exec_pin(std::string id, PinDirection direction) {
     return pin;
 }
 
-Pin outcome_pin(std::string id, ExecOutcomeClass outcome_class,
-                bool terminal_allowed = false) {
+Pin outcome_pin(std::string id, ExecOutcomeClass outcome_class, bool terminal_allowed = false) {
     auto pin = exec_pin(id, PinDirection::kOutput);
     pin.exec.outcome_id = id;
     pin.exec.outcome_class = outcome_class;
@@ -66,10 +64,7 @@ Node action_node(std::string id) {
     return node;
 }
 
-Edge exec_edge(std::string id,
-               std::string from_node,
-               std::string from_pin,
-               std::string to_node,
+Edge exec_edge(std::string id, std::string from_node, std::string from_pin, std::string to_node,
                std::string to_pin) {
     Edge edge;
     edge.id = std::move(id);
@@ -125,8 +120,7 @@ TEST_CASE("Blueprint graph persists explicit execution model and activation mode
     REQUIRE(migrated.execution_model == GraphExecutionModel::kDataflow);
 }
 
-TEST_CASE("GraphCompiler emits ExecutionPlan v5 control successors",
-          "[compiler][hybrid]") {
+TEST_CASE("GraphCompiler emits ExecutionPlan v5 control successors", "[compiler][hybrid]") {
     GraphCompiler compiler;
     const auto result = compiler.compile(simple_hybrid_graph(), relaxed_options());
     REQUIRE(result.ok());
@@ -157,30 +151,28 @@ TEST_CASE("GraphCompiler v5 compiles default and explicit failure outcome routes
     auto result = compiler.compile(graph, relaxed_options());
     REQUIRE(result.ok());
     REQUIRE(result.plan->version == 5U);
-    const auto default_route = std::find_if(
-        result.plan->control_flow.outcome_routes.begin(),
-        result.plan->control_flow.outcome_routes.end(), [](const auto& route) {
-            return route.source_node_id == "action" && route.outcome_id == "failed";
-        });
+    const auto default_route =
+        std::find_if(result.plan->control_flow.outcome_routes.begin(),
+                     result.plan->control_flow.outcome_routes.end(), [](const auto& route) {
+                         return route.source_node_id == "action" && route.outcome_id == "failed";
+                     });
     REQUIRE(default_route != result.plan->control_flow.outcome_routes.end());
     REQUIRE(default_route->route_kind == OutcomeRouteKind::kGraphFailed);
 
-    graph.edges.push_back(exec_edge(
-        "action-failed-return", "action", "failed", "return", "in"));
+    graph.edges.push_back(exec_edge("action-failed-return", "action", "failed", "return", "in"));
     result = compiler.compile(graph, relaxed_options());
     REQUIRE(result.ok());
-    const auto explicit_route = std::find_if(
-        result.plan->control_flow.outcome_routes.begin(),
-        result.plan->control_flow.outcome_routes.end(), [](const auto& route) {
-            return route.source_node_id == "action" && route.outcome_id == "failed";
-        });
+    const auto explicit_route =
+        std::find_if(result.plan->control_flow.outcome_routes.begin(),
+                     result.plan->control_flow.outcome_routes.end(), [](const auto& route) {
+                         return route.source_node_id == "action" && route.outcome_id == "failed";
+                     });
     REQUIRE(explicit_route != result.plan->control_flow.outcome_routes.end());
     REQUIRE(explicit_route->route_kind == OutcomeRouteKind::kExplicitSuccessor);
     REQUIRE(explicit_route->successor_edge_id == "action-failed-return");
 }
 
-TEST_CASE("GraphCompiler rejects arbitrary exec cycles",
-          "[compiler][hybrid][defensive]") {
+TEST_CASE("GraphCompiler rejects arbitrary exec cycles", "[compiler][hybrid][defensive]") {
     auto graph = simple_hybrid_graph();
     graph.edges.pop_back();
     graph.edges.push_back(exec_edge("action-entry", "action", "done", "entry", "out"));
@@ -190,8 +182,7 @@ TEST_CASE("GraphCompiler rejects arbitrary exec cycles",
     REQUIRE_FALSE(result.ok());
 }
 
-TEST_CASE("GraphCompiler accepts only explicit Continue to Loop backedges",
-          "[compiler][hybrid]") {
+TEST_CASE("GraphCompiler accepts only explicit Continue to Loop backedges", "[compiler][hybrid]") {
     Graph graph;
     graph.id = "hybrid.loop";
     graph.execution_model = GraphExecutionModel::kHybridToken;
@@ -253,8 +244,7 @@ TEST_CASE("GraphCompiler accepts an explicit Break to its enclosing loop",
     loop.control.max_elapsed_ms = 1000;
     loop.control.condition_pin_id = "condition";
     loop.control.body_entry_pin_id = "body";
-    loop.inputs = {exec_pin("in", PinDirection::kInput),
-                   exec_pin("continue", PinDirection::kInput),
+    loop.inputs = {exec_pin("in", PinDirection::kInput), exec_pin("continue", PinDirection::kInput),
                    exec_pin("break", PinDirection::kInput),
                    data_pin("condition", PinDirection::kInput, "bool")};
     loop.outputs = {exec_pin("body", PinDirection::kOutput),
@@ -317,9 +307,9 @@ TEST_CASE("GraphCompiler rejects a Break routed to an unrelated loop",
     GraphCompiler compiler;
     const auto result = compiler.compile(graph, relaxed_options());
     REQUIRE_FALSE(result.ok());
-    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-COMPILER-HYBRID-007";
-    }));
+    REQUIRE(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-COMPILER-HYBRID-007"; }));
 }
 
 TEST_CASE("GraphCompiler rejects stateful scheduled pure-data nodes",
@@ -335,9 +325,9 @@ TEST_CASE("GraphCompiler rejects stateful scheduled pure-data nodes",
     const auto result = compiler.compile(graph, relaxed_options());
 
     REQUIRE_FALSE(result.ok());
-    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-COMPILER-HYBRID-008";
-    }));
+    REQUIRE(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-COMPILER-HYBRID-008"; }));
 }
 
 TEST_CASE("GraphCompiler rejects a loop body path without an explicit exit",
@@ -352,8 +342,7 @@ TEST_CASE("GraphCompiler rejects a loop body path without an explicit exit",
     loop.control.max_elapsed_ms = 1000;
     loop.control.parameter_pin_id = "items";
     loop.control.body_entry_pin_id = "body";
-    loop.inputs = {exec_pin("in", PinDirection::kInput),
-                   exec_pin("continue", PinDirection::kInput),
+    loop.inputs = {exec_pin("in", PinDirection::kInput), exec_pin("continue", PinDirection::kInput),
                    exec_pin("break", PinDirection::kInput),
                    data_pin("items", PinDirection::kInput)};
     loop.outputs = {exec_pin("body", PinDirection::kOutput),
@@ -372,13 +361,12 @@ TEST_CASE("GraphCompiler rejects a loop body path without an explicit exit",
     const auto result = compiler.compile(graph, relaxed_options());
 
     REQUIRE_FALSE(result.ok());
-    REQUIRE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-COMPILER-HYBRID-009";
-    }));
+    REQUIRE(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-COMPILER-HYBRID-009"; }));
 }
 
-TEST_CASE("BlueprintDocument preserves hybrid ExecutionPlan v5",
-          "[compiler][hybrid][document]") {
+TEST_CASE("BlueprintDocument preserves hybrid ExecutionPlan v5", "[compiler][hybrid][document]") {
     auto document = BlueprintDocument::from_graph(simple_hybrid_graph());
     REQUIRE(document.ok());
     REQUIRE(document.value().refresh_content_digest().ok());
@@ -397,8 +385,10 @@ Graph branch_value_graph(bool merge) {
     graph.nodes.erase(graph.nodes.begin() + 1);
     auto branch = flow_node("branch", ControlNodeKind::kIf);
     branch.control.condition_pin_id = "condition";
-    branch.inputs = {exec_pin("in", PinDirection::kInput), data_pin("condition", PinDirection::kInput, "bool")};
-    branch.outputs = {exec_pin("then", PinDirection::kOutput), exec_pin("else", PinDirection::kOutput)};
+    branch.inputs = {exec_pin("in", PinDirection::kInput),
+                     data_pin("condition", PinDirection::kInput, "bool")};
+    branch.outputs = {exec_pin("then", PinDirection::kOutput),
+                      exec_pin("else", PinDirection::kOutput)};
     auto left = action_node("left");
     auto right = action_node("right");
     left.outputs.push_back(data_pin("value", PinDirection::kOutput));
@@ -409,10 +399,10 @@ Graph branch_value_graph(bool merge) {
     if (merge) join.outputs.push_back(data_pin("value", PinDirection::kOutput));
     graph.nodes = {graph.nodes.front(), branch, left, right, join};
     graph.edges = {exec_edge("start", "entry", "out", "branch", "in"),
-        exec_edge("then", "branch", "then", "left", "in"),
-        exec_edge("else", "branch", "else", "right", "in"),
-        exec_edge("left-join", "left", "done", "join", "left"),
-        exec_edge("right-join", "right", "done", "join", "right")};
+                   exec_edge("then", "branch", "then", "left", "in"),
+                   exec_edge("else", "branch", "else", "right", "in"),
+                   exec_edge("left-join", "left", "done", "join", "left"),
+                   exec_edge("right-join", "right", "done", "join", "right")};
     auto value = exec_edge("left-value", "left", "value", "join", "a");
     value.kind = EdgeKind::kData;
     graph.edges.push_back(value);
@@ -421,35 +411,39 @@ Graph branch_value_graph(bool merge) {
     graph.edges.push_back(value);
     return graph;
 }
-}
+}  // namespace
 
-TEST_CASE("control path availability rejects branch values without Phi", "[compiler][hybrid][defensive]") {
+TEST_CASE("control path availability rejects branch values without Phi",
+          "[compiler][hybrid][defensive]") {
     GraphCompiler compiler;
     auto graph = branch_value_graph(false);
     auto result = compiler.compile(graph, relaxed_options());
     REQUIRE_FALSE(result.ok());
-    CHECK(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-COMPILER-HYBRID-012" && diagnostic.node_id == "join" &&
-               !diagnostic.field_path.empty() && !diagnostic.suggestion.empty();
-    }));
+    CHECK(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
+            return diagnostic.code == "OO-COMPILER-HYBRID-012" && diagnostic.node_id == "join" &&
+                   !diagnostic.field_path.empty() && !diagnostic.suggestion.empty();
+        }));
     graph = branch_value_graph(true);
     result = compiler.compile(graph, relaxed_options());
-    for (const auto& diagnostic : result.diagnostics) INFO(diagnostic.code << ": " << diagnostic.message);
+    for (const auto& diagnostic : result.diagnostics)
+        INFO(diagnostic.code << ": " << diagnostic.message);
     REQUIRE(result.ok());
     std::reverse(graph.nodes.begin(), graph.nodes.end());
     std::reverse(graph.edges.begin(), graph.edges.end());
     CHECK(compiler.compile(Graph::from_json(graph.to_json()), relaxed_options()).ok());
-    graph.edges.erase(std::remove_if(graph.edges.begin(), graph.edges.end(), [](const auto& edge) {
-        return edge.id == "right-value";
-    }), graph.edges.end());
+    graph.edges.erase(std::remove_if(graph.edges.begin(), graph.edges.end(),
+                                     [](const auto& edge) { return edge.id == "right-value"; }),
+                      graph.edges.end());
     result = compiler.compile(graph, relaxed_options());
     REQUIRE_FALSE(result.ok());
-    CHECK(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-COMPILER-HYBRID-013";
-    }));
+    CHECK(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(),
+        [](const auto& diagnostic) { return diagnostic.code == "OO-COMPILER-HYBRID-013"; }));
 }
 
-TEST_CASE("lazy pure dependencies do not hide unavailable branch data", "[compiler][hybrid][defensive]") {
+TEST_CASE("lazy pure dependencies do not hide unavailable branch data",
+          "[compiler][hybrid][defensive]") {
     auto graph = branch_value_graph(false);
     auto pure = action_node("pure");
     pure.activation_mode = NodeActivationMode::kPureData;
@@ -457,19 +451,25 @@ TEST_CASE("lazy pure dependencies do not hide unavailable branch data", "[compil
     pure.outputs = {data_pin("value", PinDirection::kOutput)};
     graph.nodes.push_back(pure);
     for (auto& edge : graph.edges) {
-        if (edge.id == "left-value") { edge.to_node_id = "pure"; edge.to_pin_id = "in"; }
+        if (edge.id == "left-value") {
+            edge.to_node_id = "pure";
+            edge.to_pin_id = "in";
+        }
     }
     auto edge = exec_edge("pure-join", "pure", "value", "join", "a");
     edge.kind = EdgeKind::kData;
     graph.edges.push_back(edge);
     const auto result = GraphCompiler{}.compile(graph, relaxed_options());
     CHECK_FALSE(result.ok());
-    CHECK(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-COMPILER-HYBRID-012" && diagnostic.field_path == "edges.left-value";
-    }));
+    CHECK(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                      [](const auto& diagnostic) {
+                          return diagnostic.code == "OO-COMPILER-HYBRID-012" &&
+                                 diagnostic.field_path == "edges.left-value";
+                      }));
 }
 
-TEST_CASE("bounded branch reference model agrees with definite availability", "[compiler][hybrid][property]") {
+TEST_CASE("bounded branch reference model agrees with definite availability",
+          "[compiler][hybrid][property]") {
     // Exhaust all producer subsets on the two paths of a branch. The reference
     // model is the intersection of values produced by enumerated executions.
     for (unsigned subset = 1; subset < 4; ++subset) {
@@ -490,16 +490,19 @@ TEST_CASE("bounded branch reference model agrees with definite availability", "[
     }
 }
 
-TEST_CASE("nested loop transfers target only the active innermost loop", "[compiler][hybrid][loop][defensive]") {
+TEST_CASE("nested loop transfers target only the active innermost loop",
+          "[compiler][hybrid][loop][defensive]") {
     auto graph = simple_hybrid_graph();
     auto make_loop = [](std::string name) {
         auto loop = flow_node(std::move(name), ControlNodeKind::kForEach);
         loop.control.max_iterations = 8;
         loop.control.max_elapsed_ms = 1000;
         loop.control.parameter_pin_id = "items";
-        loop.inputs = {exec_pin("in", PinDirection::kInput), exec_pin("continue", PinDirection::kInput),
+        loop.inputs = {exec_pin("in", PinDirection::kInput),
+                       exec_pin("continue", PinDirection::kInput),
                        data_pin("items", PinDirection::kInput)};
-        loop.outputs = {exec_pin("body", PinDirection::kOutput), exec_pin("completed", PinDirection::kOutput)};
+        loop.outputs = {exec_pin("body", PinDirection::kOutput),
+                        exec_pin("completed", PinDirection::kOutput)};
         return loop;
     };
     auto inner_continue = flow_node("inner_continue", ControlNodeKind::kContinue);
@@ -507,15 +510,15 @@ TEST_CASE("nested loop transfers target only the active innermost loop", "[compi
     inner_continue.outputs = {exec_pin("out", PinDirection::kOutput)};
     auto outer_continue = inner_continue;
     outer_continue.id = "outer_continue";
-    graph.nodes = {graph.nodes.front(), make_loop("outer"), make_loop("inner"), inner_continue,
-                   outer_continue, graph.nodes.back()};
+    graph.nodes = {graph.nodes.front(), make_loop("outer"), make_loop("inner"),
+                   inner_continue,      outer_continue,     graph.nodes.back()};
     graph.edges = {exec_edge("start", "entry", "out", "outer", "in"),
-        exec_edge("outer-body", "outer", "body", "inner", "in"),
-        exec_edge("inner-body", "inner", "body", "inner_continue", "in"),
-        exec_edge("inner-back", "inner_continue", "out", "inner", "continue"),
-        exec_edge("inner-complete", "inner", "completed", "outer_continue", "in"),
-        exec_edge("outer-back", "outer_continue", "out", "outer", "continue"),
-        exec_edge("outer-complete", "outer", "completed", "return", "in")};
+                   exec_edge("outer-body", "outer", "body", "inner", "in"),
+                   exec_edge("inner-body", "inner", "body", "inner_continue", "in"),
+                   exec_edge("inner-back", "inner_continue", "out", "inner", "continue"),
+                   exec_edge("inner-complete", "inner", "completed", "outer_continue", "in"),
+                   exec_edge("outer-back", "outer_continue", "out", "outer", "continue"),
+                   exec_edge("outer-complete", "outer", "completed", "return", "in")};
     auto result = GraphCompiler{}.compile(graph, relaxed_options());
     REQUIRE(result.ok());
     for (auto& edge : graph.edges) {
@@ -523,12 +526,15 @@ TEST_CASE("nested loop transfers target only the active innermost loop", "[compi
     }
     result = GraphCompiler{}.compile(graph, relaxed_options());
     CHECK_FALSE(result.ok());
-    CHECK(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-COMPILER-HYBRID-011" && diagnostic.node_id == "inner_continue";
-    }));
+    CHECK(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                      [](const auto& diagnostic) {
+                          return diagnostic.code == "OO-COMPILER-HYBRID-011" &&
+                                 diagnostic.node_id == "inner_continue";
+                      }));
 }
 
-TEST_CASE("serialized plan validation cannot bypass control path availability", "[compiler][hybrid][defensive]") {
+TEST_CASE("serialized plan validation cannot bypass control path availability",
+          "[compiler][hybrid][defensive]") {
     const auto compiled = GraphCompiler{}.compile(branch_value_graph(true), relaxed_options());
     REQUIRE(compiled.ok());
     auto encoded = nlohmann::json(*compiled.plan);
@@ -542,12 +548,14 @@ TEST_CASE("serialized plan validation cannot bypass control path availability", 
     }));
 }
 
-TEST_CASE("hybrid conditions reject nonboolean contracts before activation", "[compiler][hybrid][defensive]") {
+TEST_CASE("hybrid conditions reject nonboolean contracts before activation",
+          "[compiler][hybrid][defensive]") {
     auto graph = branch_value_graph(true);
     graph.find_node("branch")->inputs.back().type_id = "int64";
     const auto result = GraphCompiler{}.compile(graph, relaxed_options());
     CHECK_FALSE(result.ok());
-    CHECK(std::any_of(result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
-        return diagnostic.code == "OO-COMPILER-HYBRID-014" && diagnostic.pin_id == "condition";
-    }));
+    CHECK(std::any_of(
+        result.diagnostics.begin(), result.diagnostics.end(), [](const auto& diagnostic) {
+            return diagnostic.code == "OO-COMPILER-HYBRID-014" && diagnostic.pin_id == "condition";
+        }));
 }

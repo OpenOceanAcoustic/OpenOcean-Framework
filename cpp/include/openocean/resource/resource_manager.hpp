@@ -14,14 +14,14 @@
 /// CommandRuntime/ProcessPool、SDK installer/HotReloadManager 和 SharedArtifactStore
 /// 负责，避免 ResourceManager 保留未实现的第二套资源模型。
 
-#include "openocean/base/status.hpp"
-
 #include <cstddef>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
-#include <filesystem>
+
+#include "openocean/base/status.hpp"
 
 namespace openocean {
 namespace resource {

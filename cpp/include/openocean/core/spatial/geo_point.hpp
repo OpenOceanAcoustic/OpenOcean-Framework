@@ -9,8 +9,8 @@
 ///
 /// 设计模式：Strategy (CoordinateBase) + Bridge (type-erased Coordinate) + Value Object
 
-#include <cstdint>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <string>
@@ -19,7 +19,13 @@
 namespace openocean {
 namespace core {
 
-enum class CoordinateFrameType : std::uint8_t { kWGS84 = 0, kUTM = 1, kCartesian = 2, kSpherical = 3, kCustom = 99 };
+enum class CoordinateFrameType : std::uint8_t {
+    kWGS84 = 0,
+    kUTM = 1,
+    kCartesian = 2,
+    kSpherical = 3,
+    kCustom = 99
+};
 
 /// @brief 坐标参考系抽象基类（Strategy 模式）。
 class CoordinateBase {
@@ -67,15 +73,18 @@ public:
     GeoPoint() = default;
 
     [[nodiscard]] static GeoPoint geo(double lat, double lon, double depth);
-    [[nodiscard]] static GeoPoint xyz(double x, double y, double z, Coordinate coord = Coordinate::cartesian());
+    [[nodiscard]] static GeoPoint xyz(double x, double y, double z,
+                                      Coordinate coord = Coordinate::cartesian());
 
-    [[nodiscard]] double latitude()  const noexcept { return values_[0]; }
+    [[nodiscard]] double latitude() const noexcept { return values_[0]; }
     [[nodiscard]] double longitude() const noexcept { return values_[1]; }
-    [[nodiscard]] double depth()     const noexcept { return values_[2]; }
+    [[nodiscard]] double depth() const noexcept { return values_[2]; }
     [[nodiscard]] double x() const noexcept { return values_[0]; }
     [[nodiscard]] double y() const noexcept { return values_[1]; }
     [[nodiscard]] double z() const noexcept { return values_[2]; }
-    [[nodiscard]] double operator[](std::size_t i) const noexcept { return (i<3)?values_[i]:std::numeric_limits<double>::quiet_NaN(); }
+    [[nodiscard]] double operator[](std::size_t i) const noexcept {
+        return (i < 3) ? values_[i] : std::numeric_limits<double>::quiet_NaN();
+    }
     [[nodiscard]] const Coordinate& coordinate() const noexcept { return coord_; }
 
     [[nodiscard]] bool operator==(const GeoPoint& rhs) const noexcept;

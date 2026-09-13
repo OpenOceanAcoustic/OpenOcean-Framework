@@ -2,14 +2,14 @@
 /// @file test_fingerprint.cpp
 /// @brief Fingerprint + FingerprintBuilder + CacheKey 完整测试。
 
-#include "openocean/cache/fingerprint.hpp"
-#include "openocean/cache/cache_key.hpp"
-#include "openocean/compiler/execution_plan.hpp"
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
-#include <limits>
+#include "openocean/cache/cache_key.hpp"
+#include "openocean/cache/fingerprint.hpp"
+#include "openocean/compiler/execution_plan.hpp"
 
 using namespace openocean::cache;
 using namespace openocean::compiler;
@@ -290,7 +290,8 @@ TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint covers semantic plan fi
     REQUIRE(fp.value() != changed_mapping_fp.value());
 
     auto changed_mapping_argument = changed_mapping;
-    changed_mapping_argument.edges[0].connection.field_bindings[0].mapping.operations[0].argument = "2.0";
+    changed_mapping_argument.edges[0].connection.field_bindings[0].mapping.operations[0].argument =
+        "2.0";
     auto changed_mapping_argument_fp = fingerprint_execution_plan(changed_mapping_argument);
     REQUIRE(changed_mapping_argument_fp.ok());
     REQUIRE(changed_mapping_fp.value() != changed_mapping_argument_fp.value());
@@ -300,8 +301,7 @@ TEST_CASE("FingerprintBuilder: ExecutionPlan fingerprint covers semantic plan fi
     hybrid.execution_model = openocean::blueprint::GraphExecutionModel::kHybridToken;
     hybrid.context_schema_version = 1;
     hybrid.control_flow.entry_node_id = "source";
-    hybrid.control_flow.successors.push_back(
-        {"exec-source-sink", "source", "out", "sink", "in"});
+    hybrid.control_flow.successors.push_back({"exec-source-sink", "source", "out", "sink", "in"});
     auto hybrid_fp = fingerprint_execution_plan(hybrid);
     REQUIRE(hybrid_fp.ok());
 
@@ -340,7 +340,8 @@ TEST_CASE("CacheKey: to_string 格式", "[cache]") {
     REQUIRE(s.find("1.2.3") != std::string::npos);
 }
 
-TEST_CASE("Plan identity versions both endpoint schemas and callable semantics", "[cache][identity]") {
+TEST_CASE("Plan identity versions both endpoint schemas and callable semantics",
+          "[cache][identity]") {
     auto plan = cache_plan();
     auto& connection = plan.edges[0].connection;
     connection.resolution = PlanConnectionResolution::kDirectBinding;
@@ -374,7 +375,9 @@ TEST_CASE("Identity strings cannot impersonate adjacent fields", "[cache][identi
     two.feed_environment("a", "bc");
     CHECK(one.finalize() != two.finalize());
     FingerprintBuilder reversed, ordered;
-    ordered.feed_environment("b", "2"); ordered.feed_environment("a", "1");
-    reversed.feed_environment("a", "1"); reversed.feed_environment("b", "2");
+    ordered.feed_environment("b", "2");
+    ordered.feed_environment("a", "1");
+    reversed.feed_environment("a", "1");
+    reversed.feed_environment("b", "2");
     CHECK(ordered.finalize() == reversed.finalize());
 }

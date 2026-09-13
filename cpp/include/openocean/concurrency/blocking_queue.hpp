@@ -51,9 +51,7 @@ public:
     /// @return true 入队成功，false 队列已关闭。
     [[nodiscard]] bool push(T value) {
         std::unique_lock<std::mutex> lock(mutex_);
-        not_full_.wait(lock, [this] {
-            return deque_.size() < capacity_ || closed_;
-        });
+        not_full_.wait(lock, [this] { return deque_.size() < capacity_ || closed_; });
         if (closed_) return false;
         deque_.push_back(std::move(value));
         not_empty_.notify_one();
@@ -73,12 +71,10 @@ public:
     /// @brief 带超时的阻塞入队。
     /// @return true 入队成功，false 超时或已关闭。
     template <typename Rep, typename Period>
-    [[nodiscard]] bool push_for(T value,
-                                 const std::chrono::duration<Rep, Period>& timeout) {
+    [[nodiscard]] bool push_for(T value, const std::chrono::duration<Rep, Period>& timeout) {
         std::unique_lock<std::mutex> lock(mutex_);
-        if (!not_full_.wait_for(lock, timeout, [this] {
-            return deque_.size() < capacity_ || closed_;
-        })) {
+        if (!not_full_.wait_for(lock, timeout,
+                                [this] { return deque_.size() < capacity_ || closed_; })) {
             return false;  // 超时
         }
         if (closed_) return false;
@@ -95,9 +91,7 @@ public:
     /// @return 元素值，如果队列关闭且为空则返回 std::nullopt。
     [[nodiscard]] std::optional<T> pop() {
         std::unique_lock<std::mutex> lock(mutex_);
-        not_empty_.wait(lock, [this] {
-            return !deque_.empty() || closed_;
-        });
+        not_empty_.wait(lock, [this] { return !deque_.empty() || closed_; });
         if (deque_.empty()) return std::nullopt;  // 关闭且空
         T value = std::move(deque_.front());
         deque_.pop_front();
@@ -118,12 +112,9 @@ public:
 
     /// @brief 带超时的阻塞出队。
     template <typename Rep, typename Period>
-    [[nodiscard]] std::optional<T> pop_for(
-        const std::chrono::duration<Rep, Period>& timeout) {
+    [[nodiscard]] std::optional<T> pop_for(const std::chrono::duration<Rep, Period>& timeout) {
         std::unique_lock<std::mutex> lock(mutex_);
-        if (!not_empty_.wait_for(lock, timeout, [this] {
-            return !deque_.empty() || closed_;
-        })) {
+        if (!not_empty_.wait_for(lock, timeout, [this] { return !deque_.empty() || closed_; })) {
             return std::nullopt;  // 超时
         }
         if (deque_.empty()) return std::nullopt;

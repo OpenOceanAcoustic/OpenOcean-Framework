@@ -1,11 +1,12 @@
 /// @file test_hash_builder.cpp
 /// @brief HashBuilder 的完整测试。
 
-#include "openocean/hashing/hash_builder.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <cstring>
 #include <string>
 #include <vector>
+
+#include "openocean/hashing/hash_builder.hpp"
 
 using namespace openocean::hashing;
 
@@ -15,7 +16,10 @@ TEST_CASE("HashBuilder: 空输入产生有效摘要", "[hashing]") {
     // 非全零（雪崩初始值保证）
     bool all_zero = true;
     for (auto b : d.bytes) {
-        if (b != 0) { all_zero = false; break; }
+        if (b != 0) {
+            all_zero = false;
+            break;
+        }
     }
     REQUIRE_FALSE(all_zero);
 }

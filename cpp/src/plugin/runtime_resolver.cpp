@@ -1,18 +1,17 @@
 #include "openocean/plugin/runtime_resolver.hpp"
 
-#include "openocean/io/path_encoding.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <sstream>
 #include <system_error>
 #include <tuple>
 #include <utility>
+
+#include "openocean/io/path_encoding.hpp"
 
 namespace openocean::plugin {
 namespace {
@@ -22,70 +21,52 @@ namespace fs = std::filesystem;
 
 constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
 
-[[nodiscard]] std::vector<compiler::CompiledPackageDependency>
-compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies) {
+[[nodiscard]] std::vector<compiler::CompiledPackageDependency> compiled_dependency_facts(
+    const std::vector<PluginDependencySpec>& dependencies) {
     std::vector<compiler::CompiledPackageDependency> facts;
     facts.reserve(dependencies.size());
     for (const auto& dependency : dependencies) {
-        facts.push_back({dependency.plugin_id, dependency.version,
-                         dependency.package_digest, dependency.interface_hash});
+        facts.push_back({dependency.plugin_id, dependency.version, dependency.package_digest,
+                         dependency.interface_hash});
     }
     std::sort(facts.begin(), facts.end(), [](const auto& lhs, const auto& rhs) {
-        return std::tie(lhs.plugin_id, lhs.plugin_version,
-                        lhs.package_digest, lhs.interface_hash) <
-               std::tie(rhs.plugin_id, rhs.plugin_version,
-                        rhs.package_digest, rhs.interface_hash);
+        return std::tie(lhs.plugin_id, lhs.plugin_version, lhs.package_digest, lhs.interface_hash) <
+               std::tie(rhs.plugin_id, rhs.plugin_version, rhs.package_digest, rhs.interface_hash);
     });
     return facts;
 }
 
-[[nodiscard]] Status resolver_status(ErrorCode code,
-                                     std::string message,
-                                     std::string field_path,
+[[nodiscard]] Status resolver_status(ErrorCode code, std::string message, std::string field_path,
                                      std::string suggestion) {
-    return Status::Error(code,
-                         std::move(message),
-                         "plugin_runtime_resolver",
-                         {},
-                         {},
-                         std::move(field_path),
-                         std::move(suggestion));
+    return Status::Error(code, std::move(message), "plugin_runtime_resolver", {}, {},
+                         std::move(field_path), std::move(suggestion));
 }
 
-[[nodiscard]] Result<std::string> read_file_limited(const fs::path& path,
-                                                    std::uintmax_t max_bytes,
+[[nodiscard]] Result<std::string> read_file_limited(const fs::path& path, std::uintmax_t max_bytes,
                                                     std::string field_path) {
     std::error_code ec;
     if (!fs::exists(path, ec) || ec) {
         return Result<std::string>::Error(resolver_status(
-            ErrorCode::kFileNotFound,
-            "file does not exist: " + io::path_to_utf8(path),
-            std::move(field_path),
-            "Pass an existing file path."));
+            ErrorCode::kFileNotFound, "file does not exist: " + io::path_to_utf8(path),
+            std::move(field_path), "Pass an existing file path."));
     }
     if (!fs::is_regular_file(path, ec) || ec) {
         return Result<std::string>::Error(resolver_status(
-            ErrorCode::kInvalidArgument,
-            "path is not a regular file: " + io::path_to_utf8(path),
-            std::move(field_path),
-            "Pass a regular file path."));
+            ErrorCode::kInvalidArgument, "path is not a regular file: " + io::path_to_utf8(path),
+            std::move(field_path), "Pass a regular file path."));
     }
     const auto size = fs::file_size(path, ec);
     if (ec || size > max_bytes) {
         return Result<std::string>::Error(resolver_status(
-            ErrorCode::kResourceExhausted,
-            "file is too large to read: " + io::path_to_utf8(path),
-            std::move(field_path),
-            "Keep resolver JSON artifacts under the supported size limit."));
+            ErrorCode::kResourceExhausted, "file is too large to read: " + io::path_to_utf8(path),
+            std::move(field_path), "Keep resolver JSON artifacts under the supported size limit."));
     }
 
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
-        return Result<std::string>::Error(resolver_status(
-            ErrorCode::kIoError,
-            "failed to open file: " + io::path_to_utf8(path),
-            std::move(field_path),
-            "Check file permissions."));
+        return Result<std::string>::Error(
+            resolver_status(ErrorCode::kIoError, "failed to open file: " + io::path_to_utf8(path),
+                            std::move(field_path), "Check file permissions."));
     }
     std::ostringstream buffer;
     buffer << file.rdbuf();
@@ -93,34 +74,28 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
 }
 
 [[nodiscard]] Result<Json> read_registry_json(const fs::path& store_root) {
-    auto text = read_file_limited(store_root / "registry.json",
-                                  kMaxResolverJsonBytes,
-                                  "registry.json");
+    auto text =
+        read_file_limited(store_root / "registry.json", kMaxResolverJsonBytes, "registry.json");
     if (text.is_error()) return Result<Json>::Error(text.status());
 
     const auto registry = Json::parse(text.value(), nullptr, false);
     if (!registry.is_object() ||
         registry.value("format", std::string{}) != "openocean.plugin_store.v1" ||
-        !registry.contains("packages") ||
-        !registry["packages"].is_array()) {
+        !registry.contains("packages") || !registry["packages"].is_array()) {
         return Result<Json>::Error(resolver_status(
-            ErrorCode::kJsonSyntax,
-            "plugin store registry is invalid",
-            "registry.json",
+            ErrorCode::kJsonSyntax, "plugin store registry is invalid", "registry.json",
             "Install an .apkg with openocean_plugin_installer before resolving."));
     }
     return Result<Json>::Ok(registry);
 }
 
-[[nodiscard]] PluginStoreEntry entry_from_json(const fs::path& store_root,
-                                               const Json& entry) {
+[[nodiscard]] PluginStoreEntry entry_from_json(const fs::path& store_root, const Json& entry) {
     PluginStoreEntry out;
     out.plugin_id = entry.value("plugin_id", std::string{});
     out.plugin_version = entry.value("plugin_version", std::string{});
     out.abi_version = entry.value("abi_version", std::string{});
     out.package_digest = entry.value("package_digest", std::string{});
-    out.install_root = io::path_from_utf8(
-        entry.value("install_root", std::string{}));
+    out.install_root = io::path_from_utf8(entry.value("install_root", std::string{}));
     if (out.install_root.is_relative()) out.install_root = store_root / out.install_root;
     out.generation = entry.value("generation", std::uint64_t{1});
     if (out.generation == 0) out.generation = 1;
@@ -160,9 +135,7 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
         }
     }
     return Result<Json>::Error(resolver_status(
-        ErrorCode::kFieldMissing,
-        "installed package has no process worker stub",
-        "stubs/process",
+        ErrorCode::kFieldMissing, "installed package has no process worker stub", "stubs/process",
         "Build the plugin package with process_worker executor metadata."));
 }
 
@@ -186,30 +159,28 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
         "stubs/command", "Build the package with generic_cli execution metadata."));
 }
 
-[[nodiscard]] Result<PluginPackageSpec> package_spec_from_package(
-    const ApkgPackage& package) {
+[[nodiscard]] Result<PluginPackageSpec> package_spec_from_package(const ApkgPackage& package) {
     for (const auto& file : package.files) {
         if (io::path_to_utf8(file.relative_path) == "package-spec.json") {
             return plugin_package_spec_from_json(file.content);
         }
     }
-    return Result<PluginPackageSpec>::Error(resolver_status(
-        ErrorCode::kFieldMissing, "installed package has no canonical package spec",
-        "package-spec.json", "Rebuild the package with the official builder."));
+    return Result<PluginPackageSpec>::Error(
+        resolver_status(ErrorCode::kFieldMissing, "installed package has no canonical package spec",
+                        "package-spec.json", "Rebuild the package with the official builder."));
 }
 
 [[nodiscard]] const GeneratedFile* package_file(const ApkgPackage& package,
                                                 std::string_view relative_path) {
-    const auto found = std::find_if(
-        package.files.begin(), package.files.end(),
-        [&](const GeneratedFile& file) {
+    const auto found =
+        std::find_if(package.files.begin(), package.files.end(), [&](const GeneratedFile& file) {
             return io::path_to_utf8(file.relative_path) == relative_path;
         });
     return found == package.files.end() ? nullptr : &(*found);
 }
 
 [[nodiscard]] bool package_has_interface_hash(const ApkgPackage& package,
-                                               std::string_view expected_hash) {
+                                              std::string_view expected_hash) {
     const auto* metadata_file = package_file(package, "package.json");
     if (metadata_file == nullptr) return false;
     const auto metadata = Json::parse(metadata_file->content, nullptr, false);
@@ -217,12 +188,10 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
         !metadata["interfaces"].is_array()) {
         return false;
     }
-    return std::any_of(metadata["interfaces"].begin(),
-                       metadata["interfaces"].end(),
-                       [&](const Json& entry) {
-                           return entry.is_object() &&
-                               entry.value("interface_hash", "") == expected_hash;
-                       });
+    return std::any_of(
+        metadata["interfaces"].begin(), metadata["interfaces"].end(), [&](const Json& entry) {
+            return entry.is_object() && entry.value("interface_hash", "") == expected_hash;
+        });
 }
 
 [[nodiscard]] std::string digest_for_runtime_executable(const ApkgPackage& package,
@@ -230,8 +199,7 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
     const auto filename = executable.filename();
     for (const auto& [rel, digest] : package.file_digests) {
         const fs::path rel_path = io::path_from_utf8(rel);
-        if (rel_path.filename() == filename &&
-            io::path_to_utf8(rel_path).starts_with("runtime/")) {
+        if (rel_path.filename() == filename && io::path_to_utf8(rel_path).starts_with("runtime/")) {
             return digest;
         }
     }
@@ -240,14 +208,12 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
 
 [[nodiscard]] Result<fs::path> resolve_installed_executable(const fs::path& install_root,
                                                             const Json& stub) {
-    const fs::path declared = io::path_from_utf8(
-        stub.value("executable", std::string{}));
+    const fs::path declared = io::path_from_utf8(stub.value("executable", std::string{}));
     if (declared.empty()) {
-        return Result<fs::path>::Error(resolver_status(
-            ErrorCode::kFieldMissing,
-            "process worker stub is missing executable",
-            "stubs/process[].executable",
-            "Regenerate the package with an executable process worker stub."));
+        return Result<fs::path>::Error(
+            resolver_status(ErrorCode::kFieldMissing, "process worker stub is missing executable",
+                            "stubs/process[].executable",
+                            "Regenerate the package with an executable process worker stub."));
     }
 
     fs::path candidate = install_root / "runtime" / declared.filename();
@@ -257,16 +223,14 @@ compiled_dependency_facts(const std::vector<PluginDependencySpec>& dependencies)
     }
     if (!fs::is_regular_file(candidate, ec) || ec) {
         return Result<fs::path>::Error(resolver_status(
-            ErrorCode::kFileNotFound,
-            "installed process worker executable does not exist",
+            ErrorCode::kFileNotFound, "installed process worker executable does not exist",
             "runtime.executable",
             "Rebuild and reinstall the package so runtime/<worker> is present."));
     }
     if (!path_inside_root(candidate, install_root)) {
         return Result<fs::path>::Error(resolver_status(
             ErrorCode::kInvalidArgument,
-            "process worker executable is outside the installed package root",
-            "runtime.executable",
+            "process worker executable is outside the installed package root", "runtime.executable",
             "Use a package-owned runtime executable, not an arbitrary external path."));
     }
     return Result<fs::path>::Ok(std::move(candidate));
@@ -279,15 +243,12 @@ struct PackageRuntimeFacts {
 [[nodiscard]] PackageRuntimeFacts package_runtime_facts(const ApkgPackage& package,
                                                         const PluginStoreEntry& entry) {
     PackageRuntimeFacts facts;
-    facts.snapshot_attributes["package.digest"] = entry.package_digest.empty()
-        ? package.package_digest
-        : entry.package_digest;
+    facts.snapshot_attributes["package.digest"] =
+        entry.package_digest.empty() ? package.package_digest : entry.package_digest;
 
-    const auto file_it = std::find_if(package.files.begin(),
-                                      package.files.end(),
-                                      [](const auto& file) {
-                                          return file.relative_path == "package.json";
-                                      });
+    const auto file_it =
+        std::find_if(package.files.begin(), package.files.end(),
+                     [](const auto& file) { return file.relative_path == "package.json"; });
     if (file_it == package.files.end()) return facts;
 
     const auto metadata = Json::parse(file_it->content, nullptr, false);
@@ -321,8 +282,7 @@ struct PackageRuntimeFacts {
             metadata.value("stable_abi_version", std::string{});
         facts.snapshot_attributes["stable_abi.encoding"] =
             metadata.value("payload_encoding", std::string{});
-        facts.snapshot_attributes["stable_abi.schema_id"] =
-            iface.value("schema_id", std::string{});
+        facts.snapshot_attributes["stable_abi.schema_id"] = iface.value("schema_id", std::string{});
         facts.snapshot_attributes["stable_abi.schema_version"] =
             iface.value("schema_version", std::string{});
         facts.snapshot_attributes["stable_abi.interface_hash"] =
@@ -332,11 +292,8 @@ struct PackageRuntimeFacts {
 }
 
 [[nodiscard]] Result<process::ProtocolWorkerRuntimeSpec> build_protocol_runtime_spec(
-    const ApkgPackage& package,
-    const PluginStoreEntry& entry,
-    const Json& stub,
-    const fs::path& process_root,
-    artifact::SharedArtifactStore* artifact_store,
+    const ApkgPackage& package, const PluginStoreEntry& entry, const Json& stub,
+    const fs::path& process_root, artifact::SharedArtifactStore* artifact_store,
     const std::unordered_map<std::string, std::string>& environment) {
     auto executable = resolve_installed_executable(entry.install_root, stub);
     if (executable.is_error()) {
@@ -344,45 +301,42 @@ struct PackageRuntimeFacts {
     }
 
     const auto node_json = stub.value("node", Json::object());
-    const auto manifest_node_id = node_json.is_object()
-        ? node_json.value("id", std::string{})
-        : std::string{};
+    const auto manifest_node_id =
+        node_json.is_object() ? node_json.value("id", std::string{}) : std::string{};
     if (manifest_node_id.empty()) {
         return Result<process::ProtocolWorkerRuntimeSpec>::Error(resolver_status(
-            ErrorCode::kFieldMissing,
-            "process worker stub node id is missing",
-            "stubs/process[].node.id",
-            "Regenerate the package with SDK node metadata."));
+            ErrorCode::kFieldMissing, "process worker stub node id is missing",
+            "stubs/process[].node.id", "Regenerate the package with SDK node metadata."));
     }
 
     const auto protocol = stub.value("protocol", std::string{});
     const auto cache_identity = stub.value("cache_identity_hint", std::string{});
     if (protocol.empty() || cache_identity.empty()) {
         return Result<process::ProtocolWorkerRuntimeSpec>::Error(resolver_status(
-            ErrorCode::kFieldMissing,
-            "process worker stub is missing protocol or cache identity",
-            "stubs/process[]",
-            "Regenerate the package with SDK process worker metadata."));
+            ErrorCode::kFieldMissing, "process worker stub is missing protocol or cache identity",
+            "stubs/process[]", "Regenerate the package with SDK process worker metadata."));
     }
     if (protocol != process::kProcessWorkerProtocolV3) {
-        return Result<process::ProtocolWorkerRuntimeSpec>::Error(resolver_status(
-            ErrorCode::kPluginVersionMismatch,
-            "installed plugin uses an unsupported legacy process worker protocol",
-            "stubs/process[].protocol",
-            "Rebuild the plugin with the current SDK; product packages must use openocean.process_worker.v3."));
+        return Result<process::ProtocolWorkerRuntimeSpec>::Error(
+            resolver_status(ErrorCode::kPluginVersionMismatch,
+                            "installed plugin uses an unsupported legacy process worker protocol",
+                            "stubs/process[].protocol",
+                            "Rebuild the plugin with the current SDK; product packages must use "
+                            "openocean.process_worker.v3."));
     }
 
     const auto executable_digest = digest_for_runtime_executable(package, executable.value());
     hashing::HashBuilder environment_hash;
-    const std::map<std::string, std::string> ordered_environment(environment.begin(), environment.end());
+    const std::map<std::string, std::string> ordered_environment(environment.begin(),
+                                                                 environment.end());
     for (const auto& [key, value] : ordered_environment) {
         environment_hash.update_canonical_u64(key.size());
         environment_hash.update(key);
         environment_hash.update_canonical_u64(value.size());
         environment_hash.update(value);
     }
-    const auto environment_fingerprint = environment.empty()
-        ? std::string("env:none") : environment_hash.finalize().to_hex();
+    const auto environment_fingerprint =
+        environment.empty() ? std::string("env:none") : environment_hash.finalize().to_hex();
 
     process::ProcessPoolKey key;
     key.plugin_id = entry.plugin_id;
@@ -411,14 +365,12 @@ struct PackageRuntimeFacts {
     worker.max_message_bytes = std::size_t{4U} * 1024U * 1024U;
 
     const auto capabilities = stub.value("capabilities", Json::object());
-    if (capabilities.is_object() &&
-        capabilities.value("shared_artifacts", false)) {
+    if (capabilities.is_object() && capabilities.value("shared_artifacts", false)) {
         if (artifact_store == nullptr) {
             return Result<process::ProtocolWorkerRuntimeSpec>::Error(resolver_status(
                 ErrorCode::kInvalidArgument,
                 "process worker requires shared artifacts but no store was provided",
-                "shared_artifacts",
-                "Provide a SharedArtifactStore for this runtime."));
+                "shared_artifacts", "Provide a SharedArtifactStore for this runtime."));
         }
         worker.shared_artifacts = artifact_store;
     }
@@ -430,8 +382,7 @@ struct PackageRuntimeFacts {
     spec.output_pin_id = "output";
     spec.use_pool = true;
     spec.snapshot_attributes = package_runtime_facts(package, entry).snapshot_attributes;
-    spec.snapshot_attributes["package.install_root"] =
-        io::path_to_utf8(entry.install_root);
+    spec.snapshot_attributes["package.install_root"] = io::path_to_utf8(entry.install_root);
 
     auto status = process::validate_protocol_worker_runtime_spec(spec);
     if (!status.ok()) {
@@ -440,8 +391,7 @@ struct PackageRuntimeFacts {
     return Result<process::ProtocolWorkerRuntimeSpec>::Ok(std::move(spec));
 }
 
-[[nodiscard]] blueprint::Pin make_graph_pin(std::string id,
-                                            blueprint::PinDirection direction,
+[[nodiscard]] blueprint::Pin make_graph_pin(std::string id, blueprint::PinDirection direction,
                                             std::string schema_id) {
     blueprint::Pin pin;
     pin.id = std::move(id);
@@ -456,8 +406,7 @@ struct PackageRuntimeFacts {
 
 }  // namespace
 
-Result<std::vector<PluginStoreEntry>> list_installed_plugins(
-    const fs::path& plugin_store_root) {
+Result<std::vector<PluginStoreEntry>> list_installed_plugins(const fs::path& plugin_store_root) {
     auto registry = read_registry_json(plugin_store_root);
     if (registry.is_error()) {
         return Result<std::vector<PluginStoreEntry>>::Error(registry.status());
@@ -485,19 +434,15 @@ Result<PluginStoreEntry> find_installed_plugin(const fs::path& plugin_store_root
 
     return Result<PluginStoreEntry>::Error(resolver_status(
         ErrorCode::kPluginNotFound,
-        plugin_version.empty()
-            ? "plugin is not installed: " + plugin_id
-            : "plugin is not installed: " + plugin_id + "@" + plugin_version,
-        "registry.json.packages",
-        "Build and install the plugin .apkg before resolving it."));
+        plugin_version.empty() ? "plugin is not installed: " + plugin_id
+                               : "plugin is not installed: " + plugin_id + "@" + plugin_version,
+        "registry.json.packages", "Build and install the plugin .apkg before resolving it."));
 }
 
-Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
-    const RuntimeResolveOptions& options,
-    const std::string& manifest_node_id) {
-    auto entry = find_installed_plugin(options.plugin_store_root,
-                                      options.plugin_id,
-                                      options.plugin_version);
+Result<ResolvedPluginRuntime> resolve_process_worker_runtime(const RuntimeResolveOptions& options,
+                                                             const std::string& manifest_node_id) {
+    auto entry =
+        find_installed_plugin(options.plugin_store_root, options.plugin_id, options.plugin_version);
     if (entry.is_error()) return Result<ResolvedPluginRuntime>::Error(entry.status());
 
     auto package = inspect_apkg_package(entry.value().install_root);
@@ -508,19 +453,15 @@ Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
         package.value().manifest.abi_version != entry.value().abi_version) {
         return Result<ResolvedPluginRuntime>::Error(resolver_status(
             ErrorCode::kPluginVersionMismatch,
-            "registry facts do not match installed package manifest",
-            "registry.json.packages",
+            "registry facts do not match installed package manifest", "registry.json.packages",
             "Reinstall the package into a clean plugin store."));
     }
 
     auto stub = find_process_stub_json(package.value(), manifest_node_id);
     if (stub.is_error()) return Result<ResolvedPluginRuntime>::Error(stub.status());
 
-    auto spec = build_protocol_runtime_spec(package.value(),
-                                            entry.value(),
-                                            stub.value(),
-                                            options.process_root,
-                                            options.shared_artifacts,
+    auto spec = build_protocol_runtime_spec(package.value(), entry.value(), stub.value(),
+                                            options.process_root, options.shared_artifacts,
                                             options.environment);
     if (spec.is_error()) return Result<ResolvedPluginRuntime>::Error(spec.status());
 
@@ -531,10 +472,9 @@ Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
     return Result<ResolvedPluginRuntime>::Ok(std::move(resolved));
 }
 
-Result<PackageExecutionKind> resolve_package_execution_kind(
-    const RuntimeResolveOptions& options) {
-    auto entry = find_installed_plugin(options.plugin_store_root, options.plugin_id,
-                                       options.plugin_version);
+Result<PackageExecutionKind> resolve_package_execution_kind(const RuntimeResolveOptions& options) {
+    auto entry =
+        find_installed_plugin(options.plugin_store_root, options.plugin_id, options.plugin_version);
     if (entry.is_error()) return Result<PackageExecutionKind>::Error(entry.status());
     auto package = inspect_apkg_package(entry.value().install_root);
     if (package.is_error()) return Result<PackageExecutionKind>::Error(package.status());
@@ -543,10 +483,9 @@ Result<PackageExecutionKind> resolve_package_execution_kind(
     return Result<PackageExecutionKind>::Ok(spec.value().execution.kind);
 }
 
-Result<ResolvedCompositePackage> resolve_composite_package(
-    const RuntimeResolveOptions& options) {
-    auto entry = find_installed_plugin(options.plugin_store_root, options.plugin_id,
-                                       options.plugin_version);
+Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveOptions& options) {
+    auto entry =
+        find_installed_plugin(options.plugin_store_root, options.plugin_id, options.plugin_version);
     if (entry.is_error()) {
         return Result<ResolvedCompositePackage>::Error(entry.status());
     }
@@ -560,8 +499,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(
         package.value().package_digest != entry.value().package_digest) {
         return Result<ResolvedCompositePackage>::Error(resolver_status(
             ErrorCode::kPluginVersionMismatch,
-            "registry facts do not match installed composite package",
-            "registry.json.packages",
+            "registry facts do not match installed composite package", "registry.json.packages",
             "Reinstall the immutable composite package into a clean store."));
     }
 
@@ -569,21 +507,21 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     if (package_spec.is_error()) {
         return Result<ResolvedCompositePackage>::Error(package_spec.status());
     }
-    if (package_spec.value().execution.kind !=
-            PackageExecutionKind::kBlueprintProgram ||
+    if (package_spec.value().execution.kind != PackageExecutionKind::kBlueprintProgram ||
         !package_spec.value().execution.composite.has_value()) {
         return Result<ResolvedCompositePackage>::Error(resolver_status(
-            ErrorCode::kInvalidArgument,
-            "installed package is not a composite blueprint program",
+            ErrorCode::kInvalidArgument, "installed package is not a composite blueprint program",
             "execution.kind",
             "Resolve process and CLI packages through their dedicated runtime paths."));
     }
     const auto& composite = *package_spec.value().execution.composite;
     auto asset_specs = composite.assets;
     if (asset_specs.empty()) {
-        asset_specs.push_back(CompositeAssetSpec{
-            composite.root_asset_path, composite.root_asset_id, {},
-            composite.content_digest, composite.execution_digest});
+        asset_specs.push_back(CompositeAssetSpec{composite.root_asset_path,
+                                                 composite.root_asset_id,
+                                                 {},
+                                                 composite.content_digest,
+                                                 composite.execution_digest});
     }
     std::vector<project::BlueprintAsset> assets;
     assets.reserve(asset_specs.size());
@@ -591,8 +529,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     for (std::size_t index = 0; index < asset_specs.size(); ++index) {
         const auto& declared = asset_specs[index];
         const auto* asset_file = package_file(package.value(), declared.asset_path);
-        if (asset_file == nullptr ||
-            asset_file->kind != GeneratedFileKind::kBlueprintAsset) {
+        if (asset_file == nullptr || asset_file->kind != GeneratedFileKind::kBlueprintAsset) {
             return Result<ResolvedCompositePackage>::Error(resolver_status(
                 ErrorCode::kFieldMissing,
                 "declared composite Blueprint asset is missing from the installed package",
@@ -607,8 +544,8 @@ Result<ResolvedCompositePackage> resolve_composite_package(
         if (execution_digest.is_error()) {
             return Result<ResolvedCompositePackage>::Error(execution_digest.status());
         }
-        const auto expected_type = declared.asset_type.empty()
-            ? parsed.value().asset_type : declared.asset_type;
+        const auto expected_type =
+            declared.asset_type.empty() ? parsed.value().asset_type : declared.asset_type;
         if (parsed.value().asset_id.value() != declared.asset_id ||
             parsed.value().asset_type != expected_type ||
             parsed.value().document.content_digest != declared.content_digest ||
@@ -625,30 +562,26 @@ Result<ResolvedCompositePackage> resolve_composite_package(
         assets.push_back(std::move(parsed).value());
     }
     if (!root_asset.has_value()) {
-        return Result<ResolvedCompositePackage>::Error(resolver_status(
-            ErrorCode::kFieldMissing,
-            "composite root Blueprint asset is absent from the asset closure",
-            "execution.composite.root_asset_id",
-            "Declare the exact root asset in execution.composite.assets."));
+        return Result<ResolvedCompositePackage>::Error(
+            resolver_status(ErrorCode::kFieldMissing,
+                            "composite root Blueprint asset is absent from the asset closure",
+                            "execution.composite.root_asset_id",
+                            "Declare the exact root asset in execution.composite.assets."));
     }
 
     const auto* lock_file = package_file(package.value(), "dependencies.lock.json");
     if (lock_file == nullptr || lock_file->kind != GeneratedFileKind::kDependencyLock) {
         return Result<ResolvedCompositePackage>::Error(resolver_status(
-            ErrorCode::kFieldMissing,
-            "composite package is missing its dependency lock",
-            "dependencies.lock.json",
-            "Rebuild the package with the official composite builder."));
+            ErrorCode::kFieldMissing, "composite package is missing its dependency lock",
+            "dependencies.lock.json", "Rebuild the package with the official composite builder."));
     }
     const auto lock = Json::parse(lock_file->content, nullptr, false);
-    if (!lock.is_object() ||
-        lock.value("format", "") != "openocean.plugin_dependency_lock.v1" ||
+    if (!lock.is_object() || lock.value("format", "") != "openocean.plugin_dependency_lock.v1" ||
         !lock.contains("dependencies") || !lock["dependencies"].is_array() ||
         lock["dependencies"].size() != composite.dependencies.size()) {
         return Result<ResolvedCompositePackage>::Error(resolver_status(
             ErrorCode::kCacheCorrupt, "composite dependency lock is malformed",
-            "dependencies.lock.json",
-            "Reject the package and rebuild its dependency lock."));
+            "dependencies.lock.json", "Reject the package and rebuild its dependency lock."));
     }
 
     std::vector<PluginStoreEntry> dependencies;
@@ -661,29 +594,25 @@ Result<ResolvedCompositePackage> resolve_composite_package(
             locked.value("package_digest", "") != dependency.package_digest ||
             locked.value("interface_hash", "") != dependency.interface_hash) {
             return Result<ResolvedCompositePackage>::Error(resolver_status(
-                ErrorCode::kCacheCorrupt,
-                "dependency lock and PackageSpec have drifted",
+                ErrorCode::kCacheCorrupt, "dependency lock and PackageSpec have drifted",
                 "dependencies.lock.json.dependencies[" + std::to_string(index) + "]",
                 "Rebuild the package from one canonical dependency lock."));
         }
-        auto dependency_entry = find_installed_plugin(
-            options.plugin_store_root, dependency.plugin_id, dependency.version);
+        auto dependency_entry = find_installed_plugin(options.plugin_store_root,
+                                                      dependency.plugin_id, dependency.version);
         if (dependency_entry.is_error()) {
             return Result<ResolvedCompositePackage>::Error(dependency_entry.status());
         }
-        auto dependency_package = inspect_apkg_package(
-            dependency_entry.value().install_root);
+        auto dependency_package = inspect_apkg_package(dependency_entry.value().install_root);
         if (dependency_package.is_error()) {
             return Result<ResolvedCompositePackage>::Error(dependency_package.status());
         }
         if (dependency_entry.value().package_digest != dependency.package_digest ||
             dependency_package.value().package_digest != dependency.package_digest ||
-            !package_has_interface_hash(dependency_package.value(),
-                                        dependency.interface_hash)) {
+            !package_has_interface_hash(dependency_package.value(), dependency.interface_hash)) {
             return Result<ResolvedCompositePackage>::Error(resolver_status(
                 ErrorCode::kPluginVersionMismatch,
-                "installed dependency does not match the composite lock",
-                dependency.plugin_id,
+                "installed dependency does not match the composite lock", dependency.plugin_id,
                 "Install the exact dependency package and interface hash."));
         }
         dependencies.push_back(std::move(dependency_entry).value());
@@ -701,34 +630,27 @@ Result<ResolvedCompositePackage> resolve_composite_package(
 }
 
 [[nodiscard]] Result<compiler::LanguageProgram> compile_composite_program_impl(
-    const ResolvedCompositePackage& resolved,
-    const types::TypeRegistry& type_registry,
-    const compiler::CompileOptions& options,
-    std::set<std::string> ancestry,
+    const ResolvedCompositePackage& resolved, const types::TypeRegistry& type_registry,
+    const compiler::CompileOptions& options, std::set<std::string> ancestry,
     std::size_t dependency_depth) {
-    if (resolved.package_spec.execution.kind !=
-            PackageExecutionKind::kBlueprintProgram ||
+    if (resolved.package_spec.execution.kind != PackageExecutionKind::kBlueprintProgram ||
         !resolved.package_spec.execution.composite.has_value()) {
         return Result<compiler::LanguageProgram>::Error(resolver_status(
-            ErrorCode::kInvalidArgument,
-            "resolved package is not a composite blueprint program",
+            ErrorCode::kInvalidArgument, "resolved package is not a composite blueprint program",
             "execution.kind", "Resolve a PackageSpec v2 blueprint_program package."));
     }
     if (dependency_depth >= 16U) {
         return Result<compiler::LanguageProgram>::Error(resolver_status(
-            ErrorCode::kResourceExhausted,
-            "composite package dependency depth exceeds 16",
+            ErrorCode::kResourceExhausted, "composite package dependency depth exceeds 16",
             "execution.composite.dependencies",
             "Flatten or split the recursive composite dependency graph."));
     }
-    const auto package_key = resolved.entry.plugin_id + "@" +
-                             resolved.entry.plugin_version;
+    const auto package_key = resolved.entry.plugin_id + "@" + resolved.entry.plugin_version;
     if (!ancestry.insert(package_key).second) {
         return Result<compiler::LanguageProgram>::Error(resolver_status(
             ErrorCode::kSchemaViolation,
             "composite package dependency cycle reaches " + package_key,
-            "execution.composite.dependencies",
-            "Remove recursive composite package references."));
+            "execution.composite.dependencies", "Remove recursive composite package references."));
     }
 
     struct NestedComposite {
@@ -740,39 +662,32 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     auto working_assets = resolved.assets;
     std::map<std::string, std::string> authored_asset_digests;
     for (const auto& asset : resolved.assets) {
-        authored_asset_digests.emplace(asset.asset_id.value(),
-                                       asset.document.content_digest);
+        authored_asset_digests.emplace(asset.asset_id.value(), asset.document.content_digest);
     }
     for (auto& asset : working_assets) {
         bool derived_for_compilation = false;
         for (auto& node : asset.document.graph.nodes) {
-            if (node.plugin_id.empty() ||
-                node.plugin_id == "openocean.builtin" ||
-                node.plugin_id == "openocean.flow" ||
-                node.plugin_id == "openocean.language") {
+            if (node.plugin_id.empty() || node.plugin_id == "openocean.builtin" ||
+                node.plugin_id == "openocean.flow" || node.plugin_id == "openocean.language") {
                 continue;
             }
-            const auto dependency = std::find_if(
-                resolved.dependencies.begin(), resolved.dependencies.end(),
-                [&](const PluginStoreEntry& entry) {
-                    return entry.plugin_id == node.plugin_id &&
-                           entry.plugin_version == node.plugin_version;
-                });
+            const auto dependency =
+                std::find_if(resolved.dependencies.begin(), resolved.dependencies.end(),
+                             [&](const PluginStoreEntry& entry) {
+                                 return entry.plugin_id == node.plugin_id &&
+                                        entry.plugin_version == node.plugin_version;
+                             });
             if (dependency == resolved.dependencies.end()) continue;
 
             auto dependency_package = inspect_apkg_package(dependency->install_root);
             if (dependency_package.is_error()) {
-                return Result<compiler::LanguageProgram>::Error(
-                    dependency_package.status());
+                return Result<compiler::LanguageProgram>::Error(dependency_package.status());
             }
-            auto dependency_spec = package_spec_from_package(
-                dependency_package.value());
+            auto dependency_spec = package_spec_from_package(dependency_package.value());
             if (dependency_spec.is_error()) {
-                return Result<compiler::LanguageProgram>::Error(
-                    dependency_spec.status());
+                return Result<compiler::LanguageProgram>::Error(dependency_spec.status());
             }
-            if (dependency_spec.value().execution.kind !=
-                PackageExecutionKind::kBlueprintProgram) {
+            if (dependency_spec.value().execution.kind != PackageExecutionKind::kBlueprintProgram) {
                 continue;
             }
 
@@ -782,27 +697,22 @@ Result<ResolvedCompositePackage> resolve_composite_package(
             nested_options.plugin_version = dependency->plugin_version;
             auto nested_package = resolve_composite_package(nested_options);
             if (nested_package.is_error()) {
-                return Result<compiler::LanguageProgram>::Error(
-                    nested_package.status());
+                return Result<compiler::LanguageProgram>::Error(nested_package.status());
             }
             auto nested_program = compile_composite_program_impl(
-                nested_package.value(), type_registry, options, ancestry,
-                dependency_depth + 1U);
+                nested_package.value(), type_registry, options, ancestry, dependency_depth + 1U);
             if (nested_program.is_error()) {
-                return Result<compiler::LanguageProgram>::Error(
-                    nested_program.status());
+                return Result<compiler::LanguageProgram>::Error(nested_program.status());
             }
 
             node.language.kind = blueprint::LanguageNodeKind::kCall;
-            node.language.target_asset_id =
-                nested_package.value().root_asset.asset_id.value();
+            node.language.target_asset_id = nested_package.value().root_asset.asset_id.value();
             external_call_targets.insert(node.language.target_asset_id);
             derived_for_compilation = true;
 
             hashing::HashBuilder lock_digest;
             lock_digest.update("openocean.plugin_dependency_lock.v1");
-            const auto& nested_spec =
-                *nested_package.value().package_spec.execution.composite;
+            const auto& nested_spec = *nested_package.value().package_spec.execution.composite;
             for (const auto& locked : nested_spec.dependencies) {
                 lock_digest.update(locked.plugin_id);
                 lock_digest.update(locked.version);
@@ -811,17 +721,17 @@ Result<ResolvedCompositePackage> resolve_composite_package(
             }
             nested_composites.push_back(NestedComposite{
                 .program = std::move(nested_program).value(),
-                .call_site = compiler::CompositeCallSite{
-                    .node_id = asset.asset_id.value() + "::" + node.id,
-                    .plugin_id = dependency->plugin_id,
-                    .plugin_version = dependency->plugin_version,
-                    .package_digest = dependency->package_digest,
-                    .root_asset_id = node.language.target_asset_id,
-                    .dependency_lock_digest = lock_digest.finalize().to_hex(),
-                    .dependencies = compiled_dependency_facts(
-                        nested_spec.dependencies),
-                    .max_call_depth = nested_spec.max_call_depth,
-                },
+                .call_site =
+                    compiler::CompositeCallSite{
+                        .node_id = asset.asset_id.value() + "::" + node.id,
+                        .plugin_id = dependency->plugin_id,
+                        .plugin_version = dependency->plugin_version,
+                        .package_digest = dependency->package_digest,
+                        .root_asset_id = node.language.target_asset_id,
+                        .dependency_lock_digest = lock_digest.finalize().to_hex(),
+                        .dependencies = compiled_dependency_facts(nested_spec.dependencies),
+                        .max_call_depth = nested_spec.max_call_depth,
+                    },
             });
         }
         if (derived_for_compilation) {
@@ -833,13 +743,11 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     }
 
     const auto working_root = std::find_if(
-        working_assets.begin(), working_assets.end(), [&](const auto& asset) {
-            return asset.asset_id == resolved.root_asset.asset_id;
-        });
+        working_assets.begin(), working_assets.end(),
+        [&](const auto& asset) { return asset.asset_id == resolved.root_asset.asset_id; });
     if (working_root == working_assets.end()) {
         return Result<compiler::LanguageProgram>::Error(resolver_status(
-            ErrorCode::kCacheCorrupt,
-            "composite working asset closure lost its root asset",
+            ErrorCode::kCacheCorrupt, "composite working asset closure lost its root asset",
             "execution.composite.root_asset_id",
             "Reject the package and rebuild its asset closure."));
     }
@@ -849,13 +757,12 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     const auto& declared_assets = composite.assets;
     for (const auto& asset : working_assets) {
         const auto declared = std::find_if(
-            declared_assets.begin(), declared_assets.end(), [&](const auto& value) {
-                return value.asset_id == asset.asset_id.value();
-            });
+            declared_assets.begin(), declared_assets.end(),
+            [&](const auto& value) { return value.asset_id == asset.asset_id.value(); });
         project::AssetRegistryEntry registry_entry;
         registry_entry.asset_id = asset.asset_id;
-        registry_entry.relative_path = declared == declared_assets.end()
-            ? composite.root_asset_path : declared->asset_path;
+        registry_entry.relative_path =
+            declared == declared_assets.end() ? composite.root_asset_path : declared->asset_path;
         registry_entry.asset_type = asset.asset_type;
         registry_entry.document_digest = asset.document.content_digest;
         registry_entry.revision = asset.document.revision;
@@ -873,11 +780,10 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     const auto append_payload_schemas = [&](const PluginPackageSpec& package_spec) {
         for (const auto& payload : package_spec.plugin.export_result.payloads) {
             const auto duplicate = std::any_of(
-                effective_options.payload_schemas.begin(),
-                effective_options.payload_schemas.end(),
+                effective_options.payload_schemas.begin(), effective_options.payload_schemas.end(),
                 [&](const contracts::PayloadSchema& schema) {
                     return schema.schema_id == payload.schema.schema_id &&
-                        schema.schema_version == payload.schema.schema_version;
+                           schema.schema_version == payload.schema.schema_version;
                 });
             if (!duplicate) effective_options.payload_schemas.push_back(payload.schema);
         }
@@ -886,8 +792,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     for (const auto& dependency : resolved.dependencies) {
         auto dependency_package = inspect_apkg_package(dependency.install_root);
         if (dependency_package.is_error()) {
-            return Result<compiler::LanguageProgram>::Error(
-                dependency_package.status());
+            return Result<compiler::LanguageProgram>::Error(dependency_package.status());
         }
         auto dependency_spec = package_spec_from_package(dependency_package.value());
         if (dependency_spec.ok()) append_payload_schemas(dependency_spec.value());
@@ -906,18 +811,17 @@ Result<ResolvedCompositePackage> resolve_composite_package(
             }
             return Result<project::BlueprintAsset>::Error(resolver_status(
                 ErrorCode::kPluginNotFound,
-                "composite package references an unpackaged Blueprint asset",
-                asset_id.value(),
+                "composite package references an unpackaged Blueprint asset", asset_id.value(),
                 "Include every callable Blueprint asset in the composite package."));
         },
         effective_options, external_call_targets);
     if (!compiled.ok() || !compiled.plan.has_value()) {
         const auto message = compiled.diagnostics.empty()
-            ? std::string("composite Blueprint compilation failed")
-            : compiled.diagnostics.front().message;
-        return Result<compiler::LanguageProgram>::Error(resolver_status(
-            ErrorCode::kSchemaViolation, message, "blueprint_program",
-            "Fix the composite Blueprint before packaging it."));
+                                 ? std::string("composite Blueprint compilation failed")
+                                 : compiled.diagnostics.front().message;
+        return Result<compiler::LanguageProgram>::Error(
+            resolver_status(ErrorCode::kSchemaViolation, message, "blueprint_program",
+                            "Fix the composite Blueprint before packaging it."));
     }
 
     compiler::CompiledCallable callable;
@@ -935,55 +839,48 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     callable.max_call_depth = composite.max_call_depth;
     for (const auto& binding : composite.public_bindings) {
         if (binding.internal_asset_id != callable.asset_id) {
-            return Result<compiler::LanguageProgram>::Error(resolver_status(
-                ErrorCode::kMissingDependency,
-                "public binding targets an asset not packaged with the composite",
-                binding.public_pin_id,
-                "Bind v1 composite public ports to the packaged root asset."));
+            return Result<compiler::LanguageProgram>::Error(
+                resolver_status(ErrorCode::kMissingDependency,
+                                "public binding targets an asset not packaged with the composite",
+                                binding.public_pin_id,
+                                "Bind v1 composite public ports to the packaged root asset."));
         }
-        const auto node = std::find_if(
-            callable.nodes.begin(), callable.nodes.end(),
-            [&](const compiler::PlanNode& item) {
-                return item.node_id == binding.internal_node_id;
-            });
+        const auto node = std::find_if(callable.nodes.begin(), callable.nodes.end(),
+                                       [&](const compiler::PlanNode& item) {
+                                           return item.node_id == binding.internal_node_id;
+                                       });
         if (node == callable.nodes.end()) {
             return Result<compiler::LanguageProgram>::Error(resolver_status(
-                ErrorCode::kFieldMissing,
-                "public binding targets a missing internal node",
+                ErrorCode::kFieldMissing, "public binding targets a missing internal node",
                 binding.public_pin_id,
                 "Re-export public bindings from the current Blueprint graph."));
         }
-        const auto expected_direction =
-            binding.direction == CompositePortDirection::kInput
-                ? blueprint::PinDirection::kOutput
-                : blueprint::PinDirection::kInput;
-        const auto& pins = expected_direction == blueprint::PinDirection::kInput
-            ? node->inputs
-            : node->outputs;
-        const auto pin = std::find_if(
-            pins.begin(), pins.end(), [&](const compiler::PlanPinContract& item) {
+        const auto expected_direction = binding.direction == CompositePortDirection::kInput
+                                            ? blueprint::PinDirection::kOutput
+                                            : blueprint::PinDirection::kInput;
+        const auto& pins =
+            expected_direction == blueprint::PinDirection::kInput ? node->inputs : node->outputs;
+        const auto pin =
+            std::find_if(pins.begin(), pins.end(), [&](const compiler::PlanPinContract& item) {
                 return item.pin_id == binding.internal_pin_id;
             });
-        const auto expected_kind = binding.kind == CompositePortKind::kExec
-            ? blueprint::PinKind::kExec
-            : (binding.kind == CompositePortKind::kEvent
-                   ? blueprint::PinKind::kEvent
-                   : blueprint::PinKind::kData);
+        const auto expected_kind =
+            binding.kind == CompositePortKind::kExec
+                ? blueprint::PinKind::kExec
+                : (binding.kind == CompositePortKind::kEvent ? blueprint::PinKind::kEvent
+                                                             : blueprint::PinKind::kData);
         if (pin == pins.end() || pin->kind != expected_kind ||
             (expected_kind == blueprint::PinKind::kData &&
-             (pin->schema_id != binding.schema_id ||
-              pin->type_id != binding.type_id))) {
+             (pin->schema_id != binding.schema_id || pin->type_id != binding.type_id))) {
             return Result<compiler::LanguageProgram>::Error(resolver_status(
-                ErrorCode::kTypeMismatch,
-                "public binding does not match the internal pin contract",
-                binding.public_pin_id,
-                "Regenerate public ports from the compiled internal pin."));
+                ErrorCode::kTypeMismatch, "public binding does not match the internal pin contract",
+                binding.public_pin_id, "Regenerate public ports from the compiled internal pin."));
         }
         callable.public_bindings.push_back(compiler::CompiledCallablePortBinding{
             .public_pin_id = binding.public_pin_id,
             .direction = binding.direction == CompositePortDirection::kInput
-                ? blueprint::PinDirection::kInput
-                : blueprint::PinDirection::kOutput,
+                             ? blueprint::PinDirection::kInput
+                             : blueprint::PinDirection::kOutput,
             .kind = expected_kind,
             .schema_id = binding.schema_id,
             .type_id = binding.type_id,
@@ -1003,8 +900,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(
     for (auto& nested : nested_composites) {
         for (auto& nested_callable : nested.program.callables) {
             const auto duplicate = std::find_if(
-                program.callables.begin(), program.callables.end(),
-                [&](const auto& existing) {
+                program.callables.begin(), program.callables.end(), [&](const auto& existing) {
                     return existing.asset_id == nested_callable.asset_id;
                 });
             if (duplicate != program.callables.end()) {
@@ -1020,32 +916,25 @@ Result<ResolvedCompositePackage> resolve_composite_package(
                 program.callables.push_back(std::move(nested_callable));
             }
         }
-        program.call_sites.insert(
-            program.call_sites.end(),
-            std::make_move_iterator(nested.program.call_sites.begin()),
-            std::make_move_iterator(nested.program.call_sites.end()));
+        program.call_sites.insert(program.call_sites.end(),
+                                  std::make_move_iterator(nested.program.call_sites.begin()),
+                                  std::make_move_iterator(nested.program.call_sites.end()));
         program.composite_call_sites.insert(
             program.composite_call_sites.end(),
             std::make_move_iterator(nested.program.composite_call_sites.begin()),
             std::make_move_iterator(nested.program.composite_call_sites.end()));
         program.composite_call_sites.push_back(std::move(nested.call_site));
         for (auto& binding : nested.program.interface_bindings) {
-            if (std::find(program.interface_bindings.begin(),
-                          program.interface_bindings.end(), binding) ==
-                program.interface_bindings.end()) {
+            if (std::find(program.interface_bindings.begin(), program.interface_bindings.end(),
+                          binding) == program.interface_bindings.end()) {
                 program.interface_bindings.push_back(std::move(binding));
             }
         }
     }
     std::sort(program.callables.begin(), program.callables.end(),
-              [](const auto& lhs, const auto& rhs) {
-                  return lhs.asset_id < rhs.asset_id;
-              });
-    std::sort(program.composite_call_sites.begin(),
-              program.composite_call_sites.end(),
-              [](const auto& lhs, const auto& rhs) {
-                  return lhs.node_id < rhs.node_id;
-              });
+              [](const auto& lhs, const auto& rhs) { return lhs.asset_id < rhs.asset_id; });
+    std::sort(program.composite_call_sites.begin(), program.composite_call_sites.end(),
+              [](const auto& lhs, const auto& rhs) { return lhs.node_id < rhs.node_id; });
     hashing::HashBuilder program_digest;
     program_digest.update("openocean.language.composite.v2");
     program_digest.update(resolved.entry.package_digest);
@@ -1070,50 +959,45 @@ Result<ResolvedCompositePackage> resolve_composite_package(
 }
 
 Result<compiler::LanguageProgram> compile_composite_program(
-    const ResolvedCompositePackage& resolved,
-    const types::TypeRegistry& type_registry,
+    const ResolvedCompositePackage& resolved, const types::TypeRegistry& type_registry,
     const compiler::CompileOptions& options) {
-    return compile_composite_program_impl(
-        resolved, type_registry, options, {}, 0U);
+    return compile_composite_program_impl(resolved, type_registry, options, {}, 0U);
 }
 
 Result<compiler::CompiledCallable> compile_composite_callable(
-    const ResolvedCompositePackage& resolved,
-    const types::TypeRegistry& type_registry,
+    const ResolvedCompositePackage& resolved, const types::TypeRegistry& type_registry,
     const compiler::CompileOptions& options) {
     auto program = compile_composite_program(resolved, type_registry, options);
     if (program.is_error()) {
         return Result<compiler::CompiledCallable>::Error(program.status());
     }
-    const auto found = std::find_if(
-        program.value().callables.begin(), program.value().callables.end(),
-        [&](const compiler::CompiledCallable& callable) {
-            return callable.asset_id == resolved.root_asset.asset_id.value();
-        });
+    const auto found =
+        std::find_if(program.value().callables.begin(), program.value().callables.end(),
+                     [&](const compiler::CompiledCallable& callable) {
+                         return callable.asset_id == resolved.root_asset.asset_id.value();
+                     });
     if (found == program.value().callables.end()) {
         return Result<compiler::CompiledCallable>::Error(resolver_status(
-            ErrorCode::kCacheCorrupt,
-            "compiled composite program is missing its root callable",
-            "language.callables",
-            "Reject the package and rebuild its Blueprint asset closure."));
+            ErrorCode::kCacheCorrupt, "compiled composite program is missing its root callable",
+            "language.callables", "Reject the package and rebuild its Blueprint asset closure."));
     }
     return Result<compiler::CompiledCallable>::Ok(*found);
 }
 
-Result<ResolvedCommandRuntime> resolve_command_runtime(
-    const RuntimeResolveOptions& options,
-    const std::string& manifest_node_id) {
-    auto entry = find_installed_plugin(options.plugin_store_root, options.plugin_id,
-                                       options.plugin_version);
+Result<ResolvedCommandRuntime> resolve_command_runtime(const RuntimeResolveOptions& options,
+                                                       const std::string& manifest_node_id) {
+    auto entry =
+        find_installed_plugin(options.plugin_store_root, options.plugin_id, options.plugin_version);
     if (entry.is_error()) return Result<ResolvedCommandRuntime>::Error(entry.status());
     auto package = inspect_apkg_package(entry.value().install_root);
     if (package.is_error()) return Result<ResolvedCommandRuntime>::Error(package.status());
     auto package_spec = package_spec_from_package(package.value());
-    if (package_spec.is_error()) return Result<ResolvedCommandRuntime>::Error(package_spec.status());
+    if (package_spec.is_error())
+        return Result<ResolvedCommandRuntime>::Error(package_spec.status());
     if (package_spec.value().execution.kind != PackageExecutionKind::kGenericCli) {
         return Result<ResolvedCommandRuntime>::Error(resolver_status(
-            ErrorCode::kInvalidArgument, "package is not a generic CLI plugin",
-            "execution.kind", "Resolve native workers through the process worker runtime."));
+            ErrorCode::kInvalidArgument, "package is not a generic CLI plugin", "execution.kind",
+            "Resolve native workers through the process worker runtime."));
     }
     auto stub = find_command_stub_json(package.value(), manifest_node_id);
     if (stub.is_error()) return Result<ResolvedCommandRuntime>::Error(stub.status());
@@ -1122,9 +1006,9 @@ Result<ResolvedCommandRuntime> resolve_command_runtime(
     const auto node_json = stub.value().value("node", Json::object());
     const auto resolved_manifest_node_id = node_json.value("id", std::string{});
     if (resolved_manifest_node_id.empty()) {
-        return Result<ResolvedCommandRuntime>::Error(resolver_status(
-            ErrorCode::kFieldMissing, "command stub node id is missing",
-            "stubs/command[].node.id", "Regenerate the package descriptor."));
+        return Result<ResolvedCommandRuntime>::Error(
+            resolver_status(ErrorCode::kFieldMissing, "command stub node id is missing",
+                            "stubs/command[].node.id", "Regenerate the package descriptor."));
     }
     const auto staging = stub.value().value("staging", Json::object());
     command::CommandSpec command_spec;
@@ -1134,28 +1018,28 @@ Result<ResolvedCommandRuntime> resolve_command_runtime(
     command_spec.input_file = staging.value("input_file", std::string{"input.json"});
     command_spec.output_file = staging.value("output_file", std::string{"output.json"});
     command_spec.output_pin_id = "output";
-    command_spec.cache_identity = stub.value().value(
-        "cache_identity_hint", entry.value().package_digest);
+    command_spec.cache_identity =
+        stub.value().value("cache_identity_hint", entry.value().package_digest);
     const auto timeout_ms = stub.value().value("timeout_ms", std::uint64_t{30000});
     if (timeout_ms > static_cast<std::uint64_t>(std::numeric_limits<long long>::max())) {
-        return Result<ResolvedCommandRuntime>::Error(resolver_status(
-            ErrorCode::kInvalidArgument, "command timeout is out of range",
-            "timeout_ms", "Use a timeout no larger than 24 hours."));
+        return Result<ResolvedCommandRuntime>::Error(
+            resolver_status(ErrorCode::kInvalidArgument, "command timeout is out of range",
+                            "timeout_ms", "Use a timeout no larger than 24 hours."));
     }
     command_spec.timeout = std::chrono::milliseconds{static_cast<long long>(timeout_ms)};
-    command_spec.max_stdout_bytes = stub.value().value(
-        "max_stdout_bytes", std::size_t{std::size_t{1024U} * 1024U});
-    command_spec.max_stderr_bytes = stub.value().value(
-        "max_stderr_bytes", std::size_t{std::size_t{256U} * 1024U});
+    command_spec.max_stdout_bytes =
+        stub.value().value("max_stdout_bytes", std::size_t{std::size_t{1024U} * 1024U});
+    command_spec.max_stderr_bytes =
+        stub.value().value("max_stderr_bytes", std::size_t{std::size_t{256U} * 1024U});
     command_spec.require_json_input = staging.value("require_json_input", true);
     command_spec.require_json_output = staging.value("require_json_output", true);
     command_spec.input_via_stdin = staging.value("input_via_stdin", false);
     command_spec.output_from_stdout = staging.value("output_from_stdout", false);
     auto status = command::validate_command_spec(command_spec);
     if (!status.ok()) return Result<ResolvedCommandRuntime>::Error(std::move(status));
-    return Result<ResolvedCommandRuntime>::Ok(ResolvedCommandRuntime{
-        std::move(entry).value(), std::move(package).value(), resolved_manifest_node_id,
-        std::move(command_spec)});
+    return Result<ResolvedCommandRuntime>::Ok(
+        ResolvedCommandRuntime{std::move(entry).value(), std::move(package).value(),
+                               resolved_manifest_node_id, std::move(command_spec)});
 }
 
 Result<blueprint::Graph> load_installed_sample_graph(const fs::path& plugin_store_root,
@@ -1165,17 +1049,14 @@ Result<blueprint::Graph> load_installed_sample_graph(const fs::path& plugin_stor
     if (entry.is_error()) return Result<blueprint::Graph>::Error(entry.status());
 
     auto text = read_file_limited(entry.value().install_root / "samples" / "graph.json",
-                                  kMaxResolverJsonBytes,
-                                  "samples/graph.json");
+                                  kMaxResolverJsonBytes, "samples/graph.json");
     if (text.is_error()) return Result<blueprint::Graph>::Error(text.status());
 
     auto raw = Json::parse(text.value(), nullptr, false);
     if (!raw.is_object()) {
-        return Result<blueprint::Graph>::Error(resolver_status(
-            ErrorCode::kJsonSyntax,
-            "sample graph JSON is invalid",
-            "samples/graph.json",
-            "Regenerate the package sample graph."));
+        return Result<blueprint::Graph>::Error(
+            resolver_status(ErrorCode::kJsonSyntax, "sample graph JSON is invalid",
+                            "samples/graph.json", "Regenerate the package sample graph."));
     }
     if (!raw.contains("id") && raw.contains("graph_id")) {
         raw["id"] = raw.value("graph_id", std::string{});
@@ -1184,8 +1065,7 @@ Result<blueprint::Graph> load_installed_sample_graph(const fs::path& plugin_stor
 }
 
 Result<runtime::RunContext::DataPayload> load_installed_sample_payload(
-    const fs::path& plugin_store_root,
-    const std::string& plugin_id,
+    const fs::path& plugin_store_root, const std::string& plugin_id,
     const std::string& plugin_version) {
     auto entry = find_installed_plugin(plugin_store_root, plugin_id, plugin_version);
     if (entry.is_error()) {
@@ -1193,58 +1073,48 @@ Result<runtime::RunContext::DataPayload> load_installed_sample_payload(
     }
 
     auto text = read_file_limited(entry.value().install_root / "samples" / "input.json",
-                                  kMaxResolverJsonBytes,
-                                  "samples/input.json");
+                                  kMaxResolverJsonBytes, "samples/input.json");
     if (text.is_error()) return Result<runtime::RunContext::DataPayload>::Error(text.status());
 
     const auto parsed = Json::parse(text.value(), nullptr, false);
     if (!parsed.is_object()) {
-        return Result<runtime::RunContext::DataPayload>::Error(resolver_status(
-            ErrorCode::kJsonSyntax,
-            "sample input JSON is invalid",
-            "samples/input.json",
-            "Regenerate the package sample input."));
+        return Result<runtime::RunContext::DataPayload>::Error(
+            resolver_status(ErrorCode::kJsonSyntax, "sample input JSON is invalid",
+                            "samples/input.json", "Regenerate the package sample input."));
     }
     auto payload_text = parsed.dump();
     return Result<runtime::RunContext::DataPayload>::Ok(
         runtime::RunContext::DataPayload(payload_text.begin(), payload_text.end()));
 }
 
-Status patch_graph_node_for_runtime(blueprint::Graph& graph,
-                                    const PluginManifest& manifest,
+Status patch_graph_node_for_runtime(blueprint::Graph& graph, const PluginManifest& manifest,
                                     const process::ProtocolWorkerRuntimeSpec& spec,
                                     const std::string& fallback_node_id) {
     if (graph.id.empty()) {
-        return resolver_status(ErrorCode::kInvalidArgument,
-                               "graph id is empty",
-                               "graph.id",
+        return resolver_status(ErrorCode::kInvalidArgument, "graph id is empty", "graph.id",
                                "Provide a stable graph id before running.");
     }
     if (graph.nodes.empty()) {
-        return resolver_status(ErrorCode::kInvalidArgument,
-                               "graph contains no nodes",
-                               "graph.nodes",
-                               "Add at least one process worker node.");
+        return resolver_status(ErrorCode::kInvalidArgument, "graph contains no nodes",
+                               "graph.nodes", "Add at least one process worker node.");
     }
 
     const auto* manifest_node = manifest.find_node(spec.pool_key.manifest_node_id);
     if (manifest_node == nullptr) {
-        return resolver_status(ErrorCode::kPluginError,
-                               "manifest node from process stub is not present in manifest",
-                               "manifest.nodes",
-                               "Regenerate the package so manifest and process stub agree.");
+        return resolver_status(
+            ErrorCode::kPluginError, "manifest node from process stub is not present in manifest",
+            "manifest.nodes", "Regenerate the package so manifest and process stub agree.");
     }
 
     bool patched = false;
     for (auto& node : graph.nodes) {
         if (node.manifest_node_id != spec.pool_key.manifest_node_id &&
-            node.id != fallback_node_id &&
-            node.plugin_id != spec.pool_key.plugin_id) {
+            node.id != fallback_node_id && node.plugin_id != spec.pool_key.plugin_id) {
             continue;
         }
         node.manifest_node_id = spec.pool_key.manifest_node_id;
-        node.display_name = node.display_name.empty() ? manifest_node->display_name
-                                                      : node.display_name;
+        node.display_name =
+            node.display_name.empty() ? manifest_node->display_name : node.display_name;
         node.plugin_id = spec.pool_key.plugin_id;
         node.plugin_version = spec.pool_key.plugin_version;
         node.abi_version = spec.pool_key.abi_version;
@@ -1255,16 +1125,14 @@ Status patch_graph_node_for_runtime(blueprint::Graph& graph,
         if (node.streaming_mode.empty()) node.streaming_mode = "none";
 
         if (node.inputs.empty() && !manifest_node->input_schemas.empty()) {
-            node.inputs.push_back(make_graph_pin("input",
-                                                 blueprint::PinDirection::kInput,
+            node.inputs.push_back(make_graph_pin("input", blueprint::PinDirection::kInput,
                                                  manifest_node->input_schemas.front()));
         }
         if (!node.inputs.empty()) {
             node.inputs.front().id = "input";
             node.inputs.front().direction = blueprint::PinDirection::kInput;
             node.inputs.front().kind = blueprint::PinKind::kData;
-            if (node.inputs.front().schema_id.empty() &&
-                !manifest_node->input_schemas.empty()) {
+            if (node.inputs.front().schema_id.empty() && !manifest_node->input_schemas.empty()) {
                 node.inputs.front().schema_id = manifest_node->input_schemas.front();
             }
             if (node.inputs.front().type_id.empty()) {
@@ -1273,16 +1141,14 @@ Status patch_graph_node_for_runtime(blueprint::Graph& graph,
         }
 
         if (node.outputs.empty() && !manifest_node->output_schemas.empty()) {
-            node.outputs.push_back(make_graph_pin("output",
-                                                  blueprint::PinDirection::kOutput,
+            node.outputs.push_back(make_graph_pin("output", blueprint::PinDirection::kOutput,
                                                   manifest_node->output_schemas.front()));
         }
         if (!node.outputs.empty()) {
             node.outputs.front().id = "output";
             node.outputs.front().direction = blueprint::PinDirection::kOutput;
             node.outputs.front().kind = blueprint::PinKind::kData;
-            if (node.outputs.front().schema_id.empty() &&
-                !manifest_node->output_schemas.empty()) {
+            if (node.outputs.front().schema_id.empty() && !manifest_node->output_schemas.empty()) {
                 node.outputs.front().schema_id = manifest_node->output_schemas.front();
             }
             if (node.outputs.front().type_id.empty()) {
@@ -1293,33 +1159,31 @@ Status patch_graph_node_for_runtime(blueprint::Graph& graph,
     }
 
     if (!patched) {
-        return resolver_status(ErrorCode::kPluginNotFound,
-                               "graph has no node for installed plugin",
+        return resolver_status(ErrorCode::kPluginNotFound, "graph has no node for installed plugin",
                                "graph.nodes",
                                "Add a node matching the installed plugin manifest_node_id.");
     }
     return Status::Ok();
 }
 
-Status patch_graph_node_for_command_runtime(
-    blueprint::Graph& graph,
-    const PluginManifest& manifest,
-    const ResolvedCommandRuntime& resolved,
-    const std::string& fallback_node_id) {
+Status patch_graph_node_for_command_runtime(blueprint::Graph& graph, const PluginManifest& manifest,
+                                            const ResolvedCommandRuntime& resolved,
+                                            const std::string& fallback_node_id) {
     const auto* manifest_node = manifest.find_node(resolved.manifest_node_id);
     if (manifest_node == nullptr) {
         return resolver_status(ErrorCode::kPluginError,
-                               "command stub node is not present in manifest",
-                               "manifest.nodes", "Regenerate the package.");
+                               "command stub node is not present in manifest", "manifest.nodes",
+                               "Regenerate the package.");
     }
     bool patched = false;
     for (auto& node : graph.nodes) {
-        if (node.manifest_node_id != resolved.manifest_node_id &&
-            node.id != fallback_node_id && node.plugin_id != resolved.entry.plugin_id) {
+        if (node.manifest_node_id != resolved.manifest_node_id && node.id != fallback_node_id &&
+            node.plugin_id != resolved.entry.plugin_id) {
             continue;
         }
         node.manifest_node_id = resolved.manifest_node_id;
-        node.display_name = node.display_name.empty() ? manifest_node->display_name : node.display_name;
+        node.display_name =
+            node.display_name.empty() ? manifest_node->display_name : node.display_name;
         node.plugin_id = resolved.entry.plugin_id;
         node.plugin_version = resolved.entry.plugin_version;
         node.abi_version = resolved.entry.abi_version;
@@ -1338,61 +1202,50 @@ Status patch_graph_node_for_command_runtime(
     }
     if (!patched) {
         return resolver_status(ErrorCode::kPluginNotFound,
-                               "graph has no node for installed command plugin",
-                               "graph.nodes", "Add a matching node template before running.");
+                               "graph has no node for installed command plugin", "graph.nodes",
+                               "Add a matching node template before running.");
     }
     return Status::Ok();
 }
 
-Status patch_plan_node_for_runtime(
-    compiler::PlanNode& node,
-    const PluginManifest& manifest,
-    const process::ProtocolWorkerRuntimeSpec& spec) {
+Status patch_plan_node_for_runtime(compiler::PlanNode& node, const PluginManifest& manifest,
+                                   const process::ProtocolWorkerRuntimeSpec& spec) {
     if (manifest.find_node(spec.pool_key.manifest_node_id) == nullptr) {
         return resolver_status(
-            ErrorCode::kPluginError,
-            "process runtime node is absent from the installed manifest",
-            "manifest.nodes",
-            "Rebuild the package so its process stub and manifest agree.");
+            ErrorCode::kPluginError, "process runtime node is absent from the installed manifest",
+            "manifest.nodes", "Rebuild the package so its process stub and manifest agree.");
     }
     if (node.plugin_id != spec.pool_key.plugin_id ||
         node.plugin_version != spec.pool_key.plugin_version ||
         node.manifest_node_id != spec.pool_key.manifest_node_id) {
-        return resolver_status(
-            ErrorCode::kPluginVersionMismatch,
-            "compiled process node does not match the exact installed package",
-            "language.callables[].nodes",
-            "Rebuild the composite package against its exact dependency lock.");
+        return resolver_status(ErrorCode::kPluginVersionMismatch,
+                               "compiled process node does not match the exact installed package",
+                               "language.callables[].nodes",
+                               "Rebuild the composite package against its exact dependency lock.");
     }
     node.abi_version = spec.pool_key.abi_version;
     node.contract_version = 1;
-    node.adapter_id = process::protocol_worker_effective_cache_identity(
-        spec.pool_key);
+    node.adapter_id = process::protocol_worker_effective_cache_identity(spec.pool_key);
     node.adapter_version = spec.pool_key.protocol_version;
     if (node.input_mode.empty()) node.input_mode = "memory";
     if (node.streaming_mode.empty()) node.streaming_mode = "none";
     return Status::Ok();
 }
 
-Status patch_plan_node_for_command_runtime(
-    compiler::PlanNode& node,
-    const PluginManifest& manifest,
-    const ResolvedCommandRuntime& resolved) {
+Status patch_plan_node_for_command_runtime(compiler::PlanNode& node, const PluginManifest& manifest,
+                                           const ResolvedCommandRuntime& resolved) {
     if (manifest.find_node(resolved.manifest_node_id) == nullptr) {
         return resolver_status(
-            ErrorCode::kPluginError,
-            "command runtime node is absent from the installed manifest",
-            "manifest.nodes",
-            "Rebuild the package so its command stub and manifest agree.");
+            ErrorCode::kPluginError, "command runtime node is absent from the installed manifest",
+            "manifest.nodes", "Rebuild the package so its command stub and manifest agree.");
     }
     if (node.plugin_id != resolved.entry.plugin_id ||
         node.plugin_version != resolved.entry.plugin_version ||
         node.manifest_node_id != resolved.manifest_node_id) {
-        return resolver_status(
-            ErrorCode::kPluginVersionMismatch,
-            "compiled command node does not match the exact installed package",
-            "language.callables[].nodes",
-            "Rebuild the composite package against its exact dependency lock.");
+        return resolver_status(ErrorCode::kPluginVersionMismatch,
+                               "compiled command node does not match the exact installed package",
+                               "language.callables[].nodes",
+                               "Rebuild the composite package against its exact dependency lock.");
     }
     node.abi_version = resolved.entry.abi_version;
     node.contract_version = 1;

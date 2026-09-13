@@ -1,12 +1,14 @@
 /// @file value.cpp — Strict Value JSON conversion.
 #include "openocean/core/value/value.hpp"
-#include "openocean/core/value/value_factory.hpp"
-#include "openocean/core/value/value_serializer.hpp"
-#include "openocean/core/value/json_value_detail.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
+
+#include "openocean/core/value/json_value_detail.hpp"
+#include "openocean/core/value/value_factory.hpp"
+#include "openocean/core/value/value_serializer.hpp"
 
 namespace openocean::core {
 namespace {
@@ -38,25 +40,29 @@ Value decode(const Json& json) {
     if (json.is_array()) {
         if (json.empty()) return Value::from_float64_array({});
         const auto& first = json.front();
-        if (first.is_number_integer() && std::all_of(json.begin(), json.end(),
-                [](const Json& item) { return item.is_number_integer(); }))
+        if (first.is_number_integer() &&
+            std::all_of(json.begin(), json.end(),
+                        [](const Json& item) { return item.is_number_integer(); }))
             return Value::from_int64_array(json.get<std::vector<std::int64_t>>());
-        if (first.is_number_float() && std::all_of(json.begin(), json.end(),
-                [](const Json& item) { return item.is_number_float(); }))
+        if (first.is_number_float() && std::all_of(json.begin(), json.end(), [](const Json& item) {
+                return item.is_number_float();
+            }))
             return Value::from_float64_array(json.get<std::vector<double>>());
         if (first.is_string() && std::all_of(json.begin(), json.end(),
-                [](const Json& item) { return item.is_string(); }))
+                                             [](const Json& item) { return item.is_string(); }))
             return Value::from_string_array(json.get<std::vector<std::string>>());
-        throw std::invalid_argument("Value arrays require homogeneous int64, float64, or string elements");
+        throw std::invalid_argument(
+            "Value arrays require homogeneous int64, float64, or string elements");
     }
     throw std::invalid_argument("Unsupported Value JSON type");
 }
-} // namespace
+}  // namespace
 
 ValueType Value::type() const noexcept {
-    constexpr std::array types{ValueType::kNull, ValueType::kBool,
-        ValueType::kInt64, ValueType::kFloat64, ValueType::kString,
-        ValueType::kFloat64Array, ValueType::kInt64Array, ValueType::kStringArray};
+    constexpr std::array types{ValueType::kNull,       ValueType::kBool,
+                               ValueType::kInt64,      ValueType::kFloat64,
+                               ValueType::kString,     ValueType::kFloat64Array,
+                               ValueType::kInt64Array, ValueType::kStringArray};
     return data_.valueless_by_exception() ? ValueType::kNull : types[data_.index()];
 }
 
@@ -68,23 +74,28 @@ Value Value::from_json(std::string_view json) {
 }
 
 std::string JsonValueSerializer::serialize(const Value& value) const {
-    return std::visit([this](const auto& item) -> std::string {
-        using T = std::decay_t<decltype(item)>;
-        if constexpr (std::is_same_v<T, double>) {
-            if (std::isnan(item) && policy_.nan_behavior == ValuePolicy::NaNBehavior::kNullOnSerialize)
-                return "null"; // Explicit policy, never used to repair malformed input.
-            if (!std::isfinite(item)) throw std::invalid_argument("Nonfinite Value cannot be represented by JSON");
-        } else if constexpr (std::is_same_v<T, std::vector<double>>) {
-            if (item.empty()) return empty_array("Float64Array").dump();
-            if (!std::all_of(item.begin(), item.end(), [](double number) { return std::isfinite(number); }))
-                throw std::invalid_argument("Nonfinite array cannot be represented by JSON");
-        } else if constexpr (std::is_same_v<T, std::vector<std::int64_t>>) {
-            if (item.empty()) return empty_array("Int64Array").dump();
-        } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
-            if (item.empty()) return empty_array("StringArray").dump();
-        }
-        return Json(item).dump();
-    }, value.variant());
+    return std::visit(
+        [this](const auto& item) -> std::string {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, double>) {
+                if (std::isnan(item) &&
+                    policy_.nan_behavior == ValuePolicy::NaNBehavior::kNullOnSerialize)
+                    return "null";  // Explicit policy, never used to repair malformed input.
+                if (!std::isfinite(item))
+                    throw std::invalid_argument("Nonfinite Value cannot be represented by JSON");
+            } else if constexpr (std::is_same_v<T, std::vector<double>>) {
+                if (item.empty()) return empty_array("Float64Array").dump();
+                if (!std::all_of(item.begin(), item.end(),
+                                 [](double number) { return std::isfinite(number); }))
+                    throw std::invalid_argument("Nonfinite array cannot be represented by JSON");
+            } else if constexpr (std::is_same_v<T, std::vector<std::int64_t>>) {
+                if (item.empty()) return empty_array("Int64Array").dump();
+            } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
+                if (item.empty()) return empty_array("StringArray").dump();
+            }
+            return Json(item).dump();
+        },
+        value.variant());
 }
 Result<Value> JsonValueSerializer::deserialize(std::string_view data) const {
     return DefaultValueFactory{policy_}.from_json(data);
@@ -92,15 +103,26 @@ Result<Value> JsonValueSerializer::deserialize(std::string_view data) const {
 
 Value DefaultValueFactory::create_null() const noexcept { return Value::null(); }
 Value DefaultValueFactory::create_bool(bool v) const noexcept { return Value::from_bool(v); }
-Value DefaultValueFactory::create_int64(std::int64_t v) const noexcept { return Value::from_int64(v); }
+Value DefaultValueFactory::create_int64(std::int64_t v) const noexcept {
+    return Value::from_int64(v);
+}
 Result<Value> DefaultValueFactory::create_float64(double v) const noexcept {
-    if(std::isnan(v)&&policy_.nan_behavior==ValuePolicy::NaNBehavior::kErrorOnCreate) return Result<Value>::Error(ErrorCode::kInvalidArgument,"NaN");
-    return Result<Value>::Ok(Value::from_float64(v)); }
-Value DefaultValueFactory::create_string(std::string v) const noexcept { return Value::from_string(std::move(v)); }
-Value DefaultValueFactory::create_float64_array(std::span<const double> v) const { return Value::from_float64_array(std::vector<double>(v.begin(),v.end())); }
-Value DefaultValueFactory::create_int64_array(std::span<const std::int64_t> v) const { return Value::from_int64_array(std::vector<std::int64_t>(v.begin(),v.end())); }
-Value DefaultValueFactory::create_string_array(std::vector<std::string> v) const { return Value::from_string_array(std::move(v)); }
-
+    if (std::isnan(v) && policy_.nan_behavior == ValuePolicy::NaNBehavior::kErrorOnCreate)
+        return Result<Value>::Error(ErrorCode::kInvalidArgument, "NaN");
+    return Result<Value>::Ok(Value::from_float64(v));
+}
+Value DefaultValueFactory::create_string(std::string v) const noexcept {
+    return Value::from_string(std::move(v));
+}
+Value DefaultValueFactory::create_float64_array(std::span<const double> v) const {
+    return Value::from_float64_array(std::vector<double>(v.begin(), v.end()));
+}
+Value DefaultValueFactory::create_int64_array(std::span<const std::int64_t> v) const {
+    return Value::from_int64_array(std::vector<std::int64_t>(v.begin(), v.end()));
+}
+Value DefaultValueFactory::create_string_array(std::vector<std::string> v) const {
+    return Value::from_string_array(std::move(v));
+}
 
 Result<Value> DefaultValueFactory::from_json(std::string_view json) const noexcept {
     try {
@@ -109,4 +131,4 @@ Result<Value> DefaultValueFactory::from_json(std::string_view json) const noexce
         return Result<Value>::Error(ErrorCode::kParseError, error.what());
     }
 }
-} // namespace openocean::core
+}  // namespace openocean::core

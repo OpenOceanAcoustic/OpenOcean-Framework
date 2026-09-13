@@ -24,7 +24,6 @@ void openocean_codec(Archive& archive, SmokeResponse& value) {
     archive.field("result", value.result);
 }
 
-[[nodiscard]] plugin::CppModelPluginDefinition<SmokeRequest, SmokeResponse>
-build_smoke_plugin();
+[[nodiscard]] plugin::CppModelPluginDefinition<SmokeRequest, SmokeResponse> build_smoke_plugin();
 
 }  // namespace openocean::sdk_smoke

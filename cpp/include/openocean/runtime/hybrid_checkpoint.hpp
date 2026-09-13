@@ -1,8 +1,5 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-#include "openocean/runtime/execution_context.hpp"
-
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -10,14 +7,16 @@
 #include <string_view>
 #include <vector>
 
+#include "openocean/base/result.hpp"
+#include "openocean/runtime/execution_context.hpp"
+
 namespace openocean::compiler {
 struct ExecutionPlan;
 }
 
 namespace openocean::runtime {
 
-inline constexpr std::string_view kHybridCheckpointFormat =
-    "openocean.hybrid_execution_checkpoint";
+inline constexpr std::string_view kHybridCheckpointFormat = "openocean.hybrid_execution_checkpoint";
 inline constexpr std::uint32_t kHybridCheckpointVersion = 4;
 
 struct HybridLoopCheckpoint {
@@ -50,7 +49,6 @@ struct HybridExecutionCheckpoint {
     bool nested_recovery = false;
     std::string payload_digest;
 };
-
 
 inline constexpr std::uint32_t kLanguageCheckpointVersion = 1;
 
@@ -88,18 +86,18 @@ struct LanguageExecutionCheckpoint {
     std::string payload_digest;
 };
 
-[[nodiscard]] Result<std::string> serialize_language_checkpoint(const LanguageExecutionCheckpoint&) noexcept;
-[[nodiscard]] Result<LanguageExecutionCheckpoint> parse_language_checkpoint(std::string_view) noexcept;
+[[nodiscard]] Result<std::string> serialize_language_checkpoint(
+    const LanguageExecutionCheckpoint&) noexcept;
+[[nodiscard]] Result<LanguageExecutionCheckpoint> parse_language_checkpoint(
+    std::string_view) noexcept;
 
-[[nodiscard]] std::string hybrid_version_lock_digest(
-    const compiler::ExecutionPlan& plan);
+[[nodiscard]] std::string hybrid_version_lock_digest(const compiler::ExecutionPlan& plan);
 [[nodiscard]] Result<std::string> serialize_hybrid_checkpoint(
     const HybridExecutionCheckpoint& checkpoint) noexcept;
 [[nodiscard]] Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(
     std::string_view json_text) noexcept;
-[[nodiscard]] Status write_hybrid_checkpoint(
-    const std::filesystem::path& path,
-    const HybridExecutionCheckpoint& checkpoint) noexcept;
+[[nodiscard]] Status write_hybrid_checkpoint(const std::filesystem::path& path,
+                                             const HybridExecutionCheckpoint& checkpoint) noexcept;
 [[nodiscard]] Result<HybridExecutionCheckpoint> read_hybrid_checkpoint(
     const std::filesystem::path& path) noexcept;
 

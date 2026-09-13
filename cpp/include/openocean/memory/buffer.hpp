@@ -21,15 +21,19 @@ namespace memory {
 ///
 /// 不持有内存所有权，仅引用由 MemoryPool 或外部来源提供的缓冲。
 struct BufferView {
-    void*       data = nullptr;  ///< 起始地址
+    void* data = nullptr;        ///< 起始地址
     std::size_t size_bytes = 0;  ///< 字节数
 
     /// @brief 作为 T 类型指针访问。
     template <typename T>
-    [[nodiscard]] T* as() noexcept { return static_cast<T*>(data); }
+    [[nodiscard]] T* as() noexcept {
+        return static_cast<T*>(data);
+    }
 
     template <typename T>
-    [[nodiscard]] const T* as() const noexcept { return static_cast<const T*>(data); }
+    [[nodiscard]] const T* as() const noexcept {
+        return static_cast<const T*>(data);
+    }
 
     /// @brief 是否非空。
     [[nodiscard]] bool valid() const noexcept { return data != nullptr && size_bytes > 0; }
@@ -52,18 +56,13 @@ public:
 
     /// @brief 构造 Buffer，携带裸指针、大小和归还回调。
     Buffer(void* data, std::size_t size_bytes, Deleter deleter)
-        : data_(data)
-        , size_bytes_(size_bytes)
-        , deleter_(std::move(deleter)) {}
+        : data_(data), size_bytes_(size_bytes), deleter_(std::move(deleter)) {}
 
     ~Buffer() { reset(); }
 
     // 禁止拷贝，允许移动
     Buffer(Buffer&& other) noexcept
-        : data_(other.data_)
-        , size_bytes_(other.size_bytes_)
-        , deleter_(std::move(other.deleter_))
-    {
+        : data_(other.data_), size_bytes_(other.size_bytes_), deleter_(std::move(other.deleter_)) {
         other.data_ = nullptr;
         other.size_bytes_ = 0;
     }
@@ -96,7 +95,9 @@ public:
 
     /// @brief 作为 T 类型指针访问。
     template <typename T>
-    [[nodiscard]] T* as() noexcept { return static_cast<T*>(data_); }
+    [[nodiscard]] T* as() noexcept {
+        return static_cast<T*>(data_);
+    }
 
     /// @brief 生成无所有权视图。
     [[nodiscard]] BufferView view() const noexcept {

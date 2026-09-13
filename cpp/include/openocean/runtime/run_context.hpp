@@ -17,21 +17,6 @@
 ///     → CancellationToken
 /// @endcode
 
-#include "openocean/concurrency/cancellation_token.hpp"
-#include "openocean/concurrency/pause_token.hpp"
-#include "openocean/cache/cache_key.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/diagnostics/diagnostic_sink.hpp"
-#include "openocean/logging/logger.hpp"
-#include "openocean/memory/object_pool.hpp"
-#include "openocean/memory/memory_budget.hpp"
-#include "openocean/resource/resource_manager.hpp"
-#include "openocean/runtime/task.hpp"
-#include "openocean/runtime/execution_event.hpp"
-#include "openocean/runtime/run_control.hpp"
-#include "openocean/trace/trace_recorder.hpp"
-#include "openocean/debug/debug_controller.hpp"
-
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -46,11 +31,30 @@
 #include <utility>
 #include <vector>
 
+#include "openocean/base/status.hpp"
+#include "openocean/cache/cache_key.hpp"
+#include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/concurrency/pause_token.hpp"
+#include "openocean/debug/debug_controller.hpp"
+#include "openocean/diagnostics/diagnostic_sink.hpp"
+#include "openocean/logging/logger.hpp"
+#include "openocean/memory/memory_budget.hpp"
+#include "openocean/memory/object_pool.hpp"
+#include "openocean/resource/resource_manager.hpp"
+#include "openocean/runtime/execution_event.hpp"
+#include "openocean/runtime/run_control.hpp"
+#include "openocean/runtime/task.hpp"
+#include "openocean/trace/trace_recorder.hpp"
+
 // 前向声明
 namespace openocean {
-namespace concurrency { class ThreadPool; }
-namespace cache     { class CacheStore; }
+namespace concurrency {
+class ThreadPool;
 }
+namespace cache {
+class CacheStore;
+}
+}  // namespace openocean
 
 namespace openocean {
 namespace runtime {
@@ -161,34 +165,21 @@ public:
     }
 
     // -- 运行期 canonical 数据通道 --
-    void put_data(const std::string& node_id,
-                  const std::string& pin_id,
-                  const std::string& schema_id,
-                  const std::string& type_id,
-                  DataPayload payload);
-    void put_data(const ContextAddress& context,
-                  const std::string& node_id,
-                  const std::string& pin_id,
-                  const std::string& schema_id,
-                  const std::string& type_id,
-                  DataPayload payload);
-    [[nodiscard]] bool has_data(const std::string& node_id,
-                                const std::string& pin_id,
-                                const std::string& schema_id,
+    void put_data(const std::string& node_id, const std::string& pin_id,
+                  const std::string& schema_id, const std::string& type_id, DataPayload payload);
+    void put_data(const ContextAddress& context, const std::string& node_id,
+                  const std::string& pin_id, const std::string& schema_id,
+                  const std::string& type_id, DataPayload payload);
+    [[nodiscard]] bool has_data(const std::string& node_id, const std::string& pin_id,
+                                const std::string& schema_id, const std::string& type_id) const;
+    [[nodiscard]] bool has_data(const ContextAddress& context, const std::string& node_id,
+                                const std::string& pin_id, const std::string& schema_id,
                                 const std::string& type_id) const;
-    [[nodiscard]] bool has_data(const ContextAddress& context,
-                                const std::string& node_id,
-                                const std::string& pin_id,
-                                const std::string& schema_id,
-                                const std::string& type_id) const;
-    [[nodiscard]] DataPayload get_data(const std::string& node_id,
-                                       const std::string& pin_id,
+    [[nodiscard]] DataPayload get_data(const std::string& node_id, const std::string& pin_id,
                                        const std::string& schema_id,
                                        const std::string& type_id) const;
-    [[nodiscard]] DataPayload get_data(const ContextAddress& context,
-                                       const std::string& node_id,
-                                       const std::string& pin_id,
-                                       const std::string& schema_id,
+    [[nodiscard]] DataPayload get_data(const ContextAddress& context, const std::string& node_id,
+                                       const std::string& pin_id, const std::string& schema_id,
                                        const std::string& type_id) const;
     // Remove only payloads owned by the named nodes, across all scoped contexts.
     // Used to roll back callable-local data without replacing unrelated writes.
@@ -196,7 +187,8 @@ public:
     [[nodiscard]] std::map<std::string, DataPayload> checkpoint_data() const;
     [[nodiscard]] std::map<std::string, DataPayload> checkpoint_node_data(
         const std::vector<std::string>& node_ids) const;
-    [[nodiscard]] Status restore_node_checkpoint_data(const std::vector<std::string>& node_ids,
+    [[nodiscard]] Status restore_node_checkpoint_data(
+        const std::vector<std::string>& node_ids,
         std::map<std::string, DataPayload> entries) noexcept;
     [[nodiscard]] Status restore_checkpoint_data(
         std::map<std::string, DataPayload> entries) noexcept;
@@ -223,18 +215,14 @@ public:
     [[nodiscard]] const std::filesystem::path& run_snapshot_path() const noexcept {
         return run_snapshot_path_;
     }
-    [[nodiscard]] bool run_snapshot_enabled() const noexcept {
-        return !run_snapshot_path_.empty();
-    }
+    [[nodiscard]] bool run_snapshot_enabled() const noexcept { return !run_snapshot_path_.empty(); }
     [[nodiscard]] const Status& last_run_snapshot_status() const noexcept {
         return last_run_snapshot_status_;
     }
     void set_last_run_snapshot_status(Status status) noexcept;
 
     // -- Adapter-specific provenance facts --
-    void set_node_provenance_attribute(std::string node_id,
-                                       std::string key,
-                                       std::string value);
+    void set_node_provenance_attribute(std::string node_id, std::string key, std::string value);
     void merge_node_provenance_attributes(std::string node_id,
                                           std::map<std::string, std::string> attributes);
     [[nodiscard]] std::map<std::string, std::string> node_provenance_attributes(

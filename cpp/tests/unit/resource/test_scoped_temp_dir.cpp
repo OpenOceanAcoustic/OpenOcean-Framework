@@ -1,10 +1,11 @@
 /// @file test_scoped_temp_dir.cpp
 /// @brief ScopedTempDir 的完整测试。
 
-#include "openocean/resource/scoped_temp_dir.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <fstream>
+
+#include "openocean/resource/scoped_temp_dir.hpp"
 
 using namespace openocean::resource;
 
@@ -58,10 +59,10 @@ TEST_CASE("ScopedTempDir: 移动构造", "[resource]") {
     REQUIRE(std::filesystem::exists(p1));
 
     ScopedTempDir d2 = std::move(d1);
-    REQUIRE_FALSE(d1.valid());           // 源失效
-    REQUIRE(d2.valid());                 // 目标有效
-    REQUIRE(d2.path() == p1);            // 相同路径
-    REQUIRE(std::filesystem::exists(p1)); // 目录仍存在
+    REQUIRE_FALSE(d1.valid());             // 源失效
+    REQUIRE(d2.valid());                   // 目标有效
+    REQUIRE(d2.path() == p1);              // 相同路径
+    REQUIRE(std::filesystem::exists(p1));  // 目录仍存在
 }
 
 TEST_CASE("ScopedTempDir: 移动赋值", "[resource]") {
@@ -91,7 +92,8 @@ TEST_CASE("ScopedTempDir: 可在目录中创建子目录", "[resource]") {
     REQUIRE(std::filesystem::exists(subdir));
 }
 
-TEST_CASE("ScopedTempDir explicit cleanup is idempotent and prefixes cannot escape", "[resource][defensive]") {
+TEST_CASE("ScopedTempDir explicit cleanup is idempotent and prefixes cannot escape",
+          "[resource][defensive]") {
     ScopedTempDir directory;
     const auto path = directory.path();
     REQUIRE(directory.cleanup().ok());
@@ -103,13 +105,18 @@ TEST_CASE("ScopedTempDir explicit cleanup is idempotent and prefixes cannot esca
 }
 
 #ifndef _WIN32
-TEST_CASE("ScopedTempDir never follows directory symlinks into unrelated resources", "[resource][defensive]") {
+TEST_CASE("ScopedTempDir never follows directory symlinks into unrelated resources",
+          "[resource][defensive]") {
     ScopedTempDir outside("oo_outside_");
     const auto retained = std::filesystem::path(outside.path()) / "retained.txt";
-    { std::ofstream file(retained); file << "must survive"; }
+    {
+        std::ofstream file(retained);
+        file << "must survive";
+    }
     {
         ScopedTempDir managed("oo_managed_");
-        std::filesystem::create_directory_symlink(outside.path(), std::filesystem::path(managed.path()) / "link");
+        std::filesystem::create_directory_symlink(outside.path(),
+                                                  std::filesystem::path(managed.path()) / "link");
         REQUIRE(managed.cleanup().ok());
     }
     REQUIRE(std::filesystem::exists(retained));
@@ -141,12 +148,14 @@ struct TemporaryDirectoryEnvironment {
 #else
         const auto result = previous ? setenv(key, previous->c_str(), 1) : unsetenv(key);
 #endif
-        if (result != 0) std::terminate(); // Test fixture cannot continue with corrupted process environment.
+        if (result != 0)
+            std::terminate();  // Test fixture cannot continue with corrupted process environment.
     }
 };
-}
+}  // namespace
 
-TEST_CASE("ScopedTempDir cleanup failure is observable and move preserves retry ownership", "[resource][defensive]") {
+TEST_CASE("ScopedTempDir cleanup failure is observable and move preserves retry ownership",
+          "[resource][defensive]") {
     ScopedTempDir parent("oo_cleanup_parent_");
     std::optional<ScopedTempDir> managed;
     {
@@ -156,7 +165,10 @@ TEST_CASE("ScopedTempDir cleanup failure is observable and move preserves retry 
     const auto original = managed->path();
     const auto parked = parent.path() + "_parked";
     std::filesystem::rename(parent.path(), parked);
-    { std::ofstream blocker(parent.path()); blocker << "not a directory"; }
+    {
+        std::ofstream blocker(parent.path());
+        blocker << "not a directory";
+    }
     REQUIRE(managed->cleanup().is_error());
     ScopedTempDir incoming("oo_incoming_");
     const auto incoming_path = incoming.path();
@@ -176,7 +188,10 @@ TEST_CASE("ScopedTempDir cleanup failure is observable and move preserves retry 
         managed.emplace("destructor_");
     }
     std::filesystem::rename(parent.path(), parked);
-    { std::ofstream blocker(parent.path()); blocker << "not a directory"; }
+    {
+        std::ofstream blocker(parent.path());
+        blocker << "not a directory";
+    }
     const auto before_destructor = ScopedTempDir::cleanup_failure_count();
     managed.reset();
     REQUIRE(ScopedTempDir::cleanup_failure_count() == before_destructor + 1);

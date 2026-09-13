@@ -1,17 +1,15 @@
 #include "openocean/provenance/provenance_writer.hpp"
 
-#include "openocean/resource/atomic_file_writer.hpp"
-
-#include <nlohmann/json.hpp>
-
+#include <algorithm>
 #include <exception>
 #include <fstream>
 #include <iterator>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
 #include <utility>
 
-#include <algorithm>
+#include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean {
 namespace provenance {
@@ -97,16 +95,16 @@ Status validate_run_snapshot_for_write(const RunSnapshot& snapshot) noexcept {
         return Status::Error(ErrorCode::kInvalidArgument,
                              "RunSnapshot metadata.run_id must not be empty");
     }
-    if (snapshot.metadata.started_unix_millis != 0 &&
-        snapshot.metadata.finished_unix_millis != 0 &&
+    if (snapshot.metadata.started_unix_millis != 0 && snapshot.metadata.finished_unix_millis != 0 &&
         snapshot.metadata.finished_unix_millis < snapshot.metadata.started_unix_millis) {
-        return Status::Error(ErrorCode::kInvalidArgument,
-                             "RunSnapshot finished_unix_millis is earlier than started_unix_millis");
+        return Status::Error(
+            ErrorCode::kInvalidArgument,
+            "RunSnapshot finished_unix_millis is earlier than started_unix_millis");
     }
     if (std::any_of(snapshot.nodes.begin(), snapshot.nodes.end(),
-            [](const auto& node) { return node.node_id.empty() && node.task_id == 0; })) {
-            return Status::Error(ErrorCode::kInvalidArgument,
-                                 "RunSnapshot node record must include node_id or task_id");
+                    [](const auto& node) { return node.node_id.empty() && node.task_id == 0; })) {
+        return Status::Error(ErrorCode::kInvalidArgument,
+                             "RunSnapshot node record must include node_id or task_id");
     }
     return Status::Ok();
 }
@@ -158,9 +156,9 @@ Result<RunSnapshot> ProvenanceWriter::read_json(const std::filesystem::path& pat
 
         const auto schema_version = json.value("schema_version", 0U);
         if (schema_version == 0U || schema_version > kRunSnapshotSchemaVersion) {
-            return read_error(ErrorCode::kSchemaViolation,
-                              "Unsupported RunSnapshot schema version: " +
-                                  std::to_string(schema_version));
+            return read_error(
+                ErrorCode::kSchemaViolation,
+                "Unsupported RunSnapshot schema version: " + std::to_string(schema_version));
         }
 
         RunSnapshot snapshot;
@@ -175,8 +173,7 @@ Result<RunSnapshot> ProvenanceWriter::read_json(const std::filesystem::path& pat
         return read_error(ErrorCode::kInternal,
                           std::string("Failed to read RunSnapshot: ") + ex.what());
     } catch (...) {
-        return read_error(ErrorCode::kInternal,
-                          "Failed to read RunSnapshot: unknown exception");
+        return read_error(ErrorCode::kInternal, "Failed to read RunSnapshot: unknown exception");
     }
 }
 

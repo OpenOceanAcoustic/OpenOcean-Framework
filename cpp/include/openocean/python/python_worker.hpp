@@ -1,27 +1,26 @@
 #pragma once
 
-#include "openocean/concurrency/cancellation_token.hpp"
-#include "openocean/process/process_pool.hpp"
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/compiler/execution_plan.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
-#include "openocean/plugin/manifest.hpp"
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/schema/schema.hpp"
-#include "openocean/types/type_registry.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/compiler/execution_plan.hpp"
+#include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/plugin/manifest.hpp"
+#include "openocean/process/process_pool.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/schema/schema.hpp"
+#include "openocean/types/type_registry.hpp"
 
 namespace openocean::python {
 
@@ -176,9 +175,12 @@ struct PythonWorkerOptions {
 [[nodiscard]] std::string python_worker_spec_to_json(const PythonWorkerSpec& spec);
 [[nodiscard]] Result<PythonWorkerSpec> python_worker_spec_from_json(std::string_view json_text);
 [[nodiscard]] Result<std::string> python_worker_request_to_json(const PythonWorkerRequest& request);
-[[nodiscard]] Result<PythonWorkerRequest> python_worker_request_from_json(std::string_view json_text);
-[[nodiscard]] Result<std::string> python_worker_response_to_json(const PythonWorkerResponse& response);
-[[nodiscard]] Result<PythonWorkerResponse> python_worker_response_from_json(std::string_view json_text);
+[[nodiscard]] Result<PythonWorkerRequest> python_worker_request_from_json(
+    std::string_view json_text);
+[[nodiscard]] Result<std::string> python_worker_response_to_json(
+    const PythonWorkerResponse& response);
+[[nodiscard]] Result<PythonWorkerResponse> python_worker_response_from_json(
+    std::string_view json_text);
 
 [[nodiscard]] plugin::PluginManifest python_plugin_manifest();
 [[nodiscard]] std::vector<schema::Schema> python_schemas();

@@ -1,6 +1,6 @@
-#include "openocean/concurrency/pause_token.hpp"
-
 #include <catch2/catch_test_macros.hpp>
+
+#include "openocean/concurrency/pause_token.hpp"
 
 using namespace openocean::concurrency;
 

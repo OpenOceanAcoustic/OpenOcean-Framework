@@ -2,24 +2,26 @@
 
 // Shared platform mechanics for one-shot and persistent process adapters.
 // This is fault containment, not a sandbox for deliberately escaping children.
-#include "openocean/concurrency/cancellation_token.hpp"
 #include <array>
 #include <atomic>
-#include <vector>
 #include <chrono>
 #include <string_view>
 #include <thread>
+#include <vector>
+
+#include "openocean/concurrency/cancellation_token.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
 #else
-#include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include <cerrno>
 #endif
 
 namespace openocean::process::detail {
@@ -39,14 +41,18 @@ public:
         auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage_.data());
         if (!InitializeProcThreadAttributeList(attributes, 1, 0, &bytes)) return;
         attributes_ = attributes;
-        valid_ = UpdateProcThreadAttribute(attributes_, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                           handles_.data(), sizeof(handles_), nullptr, nullptr) != FALSE;
+        valid_ =
+            UpdateProcThreadAttribute(attributes_, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                      handles_.data(), sizeof(handles_), nullptr, nullptr) != FALSE;
     }
-    ~InheritedHandles() { if (attributes_) DeleteProcThreadAttributeList(attributes_); }
+    ~InheritedHandles() {
+        if (attributes_) DeleteProcThreadAttributeList(attributes_);
+    }
     InheritedHandles(const InheritedHandles&) = delete;
     InheritedHandles& operator=(const InheritedHandles&) = delete;
     [[nodiscard]] bool valid() const noexcept { return valid_; }
     [[nodiscard]] LPPROC_THREAD_ATTRIBUTE_LIST get() const noexcept { return attributes_; }
+
 private:
     std::array<HANDLE, 3> handles_;
     std::vector<unsigned char> storage_;
@@ -59,7 +65,9 @@ public:
     ProcessJob() = default;
     ProcessJob(const ProcessJob&) = delete;
     ProcessJob& operator=(const ProcessJob&) = delete;
-    ~ProcessJob() { if (job_ != nullptr) CloseHandle(job_); }
+    ~ProcessJob() {
+        if (job_ != nullptr) CloseHandle(job_);
+    }
 
     // The caller MUST create the child suspended. No plugin instruction executes
     // unless ownership of the complete process tree is established successfully.
@@ -68,8 +76,8 @@ public:
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         if (job_ == nullptr ||
-            !SetInformationJobObject(job_, JobObjectExtendedLimitInformation,
-                                     &limits, sizeof(limits)) ||
+            !SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limits,
+                                     sizeof(limits)) ||
             !AssignProcessToJobObject(job_, process) ||
             ResumeThread(thread) == static_cast<DWORD>(-1)) {
             (void)TerminateProcess(process, 1U);
@@ -82,8 +90,10 @@ public:
     [[nodiscard]] bool terminate(HANDLE process) noexcept {
         const bool terminated = job_ != nullptr && TerminateJobObject(job_, 1U);
         return WaitForSingleObject(process, static_cast<DWORD>(kCleanupTimeout.count())) ==
-                   WAIT_OBJECT_0 && terminated;
+                   WAIT_OBJECT_0 &&
+               terminated;
     }
+
 private:
     HANDLE job_ = nullptr;
 };
@@ -104,8 +114,8 @@ inline int create_pipe(int (&fds)[2]) noexcept {
     return ::pipe2(fds, O_CLOEXEC);
 #else
     if (::pipe(fds) != 0) return -1;
-    if (::fcntl(fds[0], F_SETFD, FD_CLOEXEC) == 0 &&
-        ::fcntl(fds[1], F_SETFD, FD_CLOEXEC) == 0) return 0;
+    if (::fcntl(fds[0], F_SETFD, FD_CLOEXEC) == 0 && ::fcntl(fds[1], F_SETFD, FD_CLOEXEC) == 0)
+        return 0;
     ::close(fds[0]);
     ::close(fds[1]);
     fds[0] = fds[1] = -1;
@@ -159,7 +169,10 @@ inline bool write_pipe(int fd, std::string_view text,
     std::size_t offset = 0;
     while (ok && offset < text.size()) {
         if (cancellation.is_cancelled() || owner_shutdown.is_cancelled() ||
-            std::chrono::steady_clock::now() >= deadline) { ok = false; break; }
+            std::chrono::steady_clock::now() >= deadline) {
+            ok = false;
+            break;
+        }
         pollfd descriptor{fd, POLLOUT, 0};
         const auto ready = ::poll(&descriptor, 1, 20);
         if (ready < 0 && errno == EINTR) continue;
@@ -170,7 +183,10 @@ inline bool write_pipe(int fd, std::string_view text,
         if (ready == 0) continue;
         const auto written = ::write(fd, text.data() + offset, text.size() - offset);
         if (written < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-        if (written <= 0) { ok = false; break; }
+        if (written <= 0) {
+            ok = false;
+            break;
+        }
         offset += static_cast<std::size_t>(written);
     }
     if (flags >= 0) (void)::fcntl(fd, F_SETFL, flags);
@@ -187,7 +203,7 @@ inline bool write_pipe(int fd, std::string_view text,
 // pipe owner must not make reader-thread joins unbounded.
 template <typename Handle>
 inline bool wait_readable_bounded(Handle handle, const std::atomic<bool>& stop,
-                                 std::chrono::steady_clock::time_point& drain_deadline) noexcept {
+                                  std::chrono::steady_clock::time_point& drain_deadline) noexcept {
     const auto now = std::chrono::steady_clock::now();
     if (stop.load() && drain_deadline == std::chrono::steady_clock::time_point::max())
         drain_deadline = now + std::chrono::milliseconds(100);

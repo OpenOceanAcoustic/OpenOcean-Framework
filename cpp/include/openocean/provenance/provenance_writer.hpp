@@ -2,11 +2,11 @@
 /// @file provenance_writer.hpp
 /// @brief Atomic JSON writer/reader for M11 RunSnapshot provenance.
 
+#include <filesystem>
+
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/provenance/run_snapshot.hpp"
-
-#include <filesystem>
 
 namespace openocean {
 namespace provenance {
@@ -14,7 +14,7 @@ namespace provenance {
 class ProvenanceWriter {
 public:
     [[nodiscard]] static Status write_json(const RunSnapshot& snapshot,
-                                    const std::filesystem::path& path) noexcept;
+                                           const std::filesystem::path& path) noexcept;
 
     [[nodiscard]] Result<RunSnapshot> read_json(const std::filesystem::path& path) const noexcept;
 };

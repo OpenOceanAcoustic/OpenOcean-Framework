@@ -2,6 +2,11 @@
 /// @file graph_compiler.hpp
 /// @brief Blueprint Graph to ExecutionPlan compiler.
 
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include "execution_plan.hpp"
 #include "openocean/blueprint/document.hpp"
 #include "openocean/blueprint/graph.hpp"
@@ -10,11 +15,6 @@
 #include "openocean/contracts/payload_schema.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/types/type_registry.hpp"
-
-#include <optional>
-#include <map>
-#include <string>
-#include <vector>
 
 namespace openocean {
 namespace compiler {
@@ -52,11 +52,8 @@ struct CompileResult {
     std::vector<CompileConnectionResult> connections;
 
     [[nodiscard]] bool ok() const noexcept;
-    void add_error(std::string code,
-                   std::string message,
-                   std::string node_id = {},
-                   std::string pin_id = {},
-                   std::string field_path = {},
+    void add_error(std::string code, std::string message, std::string node_id = {},
+                   std::string pin_id = {}, std::string field_path = {},
                    std::string suggestion = {});
 };
 
@@ -80,8 +77,7 @@ public:
 
 private:
     [[nodiscard]] CompileResult compile_graph(
-        const blueprint::Graph& graph,
-        const CompileOptions& options,
+        const blueprint::Graph& graph, const CompileOptions& options,
         const std::map<std::string, nlohmann::json>* node_payloads) const;
 
     types::TypeRegistry registry_;

@@ -15,36 +15,34 @@
 ///   }
 /// @endcode
 
-#include "openocean/base/status.hpp"
-#include "openocean/base/result.hpp"
-#include "openocean/diagnostics/diagnostic_sink.hpp"
-
 #include <any>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/diagnostics/diagnostic_sink.hpp"
+
 namespace openocean {
 namespace runtime {
 
 /// @brief 单个端口的输入/输出值。
 struct PortValue {
-    std::string name;        ///< 端口名称
-    std::any data;           ///< 数据（类型擦除）
-    std::string type_name;   ///< 类型名称（用于调试：typeid(T).name()）
+    std::string name;       ///< 端口名称
+    std::any data;          ///< 数据（类型擦除）
+    std::string type_name;  ///< 类型名称（用于调试：typeid(T).name()）
 };
 
 /// @brief 节点执行结果。
 struct NodeResult {
-    Status status;                          ///< 执行状态
-    std::vector<PortValue> outputs;         ///< 输出端口数据
-    std::vector<diagnostics::Diagnostic> diagnostics; ///< 诊断消息
+    Status status;                                     ///< 执行状态
+    std::vector<PortValue> outputs;                    ///< 输出端口数据
+    std::vector<diagnostics::Diagnostic> diagnostics;  ///< 诊断消息
 
     /// @brief 便利：创建成功结果。
-    [[nodiscard]] static NodeResult success() noexcept {
-        return NodeResult{Status::Ok(), {}, {}};
-    }
+    [[nodiscard]] static NodeResult success() noexcept { return NodeResult{Status::Ok(), {}, {}}; }
 
     /// @brief 便利：创建失败结果。
     [[nodiscard]] static NodeResult failure(ErrorCode code, std::string message) noexcept {
@@ -64,15 +62,14 @@ public:
     /// @param node_id 节点标识。
     /// @param run_id 运行标识。
     NodeContext(std::string node_id, std::string run_id)
-        : node_id_(std::move(node_id))
-        , run_id_(std::move(run_id)) {}
+        : node_id_(std::move(node_id)), run_id_(std::move(run_id)) {}
 
     // -------------------------------------------------------------------------
     // 标识
     // -------------------------------------------------------------------------
 
     [[nodiscard]] const std::string& node_id() const noexcept { return node_id_; }
-    [[nodiscard]] const std::string& run_id()  const noexcept { return run_id_; }
+    [[nodiscard]] const std::string& run_id() const noexcept { return run_id_; }
 
     // -------------------------------------------------------------------------
     // 输入
@@ -102,17 +99,12 @@ public:
     /// @brief 设置输出端口数据。
     template <typename T>
     void set_output(const std::string& port_name, T&& value) {
-        outputs_.push_back(PortValue{
-            port_name,
-            std::any(std::forward<T>(value)),
-            typeid(T).name()
-        });
+        outputs_.push_back(
+            PortValue{port_name, std::any(std::forward<T>(value)), typeid(T).name()});
     }
 
     /// @brief 获取所有输出（由 DAGExecutor 在节点执行后收集）。
-    [[nodiscard]] std::vector<PortValue> take_outputs() {
-        return std::move(outputs_);
-    }
+    [[nodiscard]] std::vector<PortValue> take_outputs() { return std::move(outputs_); }
 
     // -------------------------------------------------------------------------
     // 日志

@@ -1,25 +1,23 @@
-#include "openocean/plugin/sdk.hpp"
-#include "openocean/plugin/sdk_authoring.hpp"
-#include "openocean/plugin/runtime_resolver.hpp"
-
-#include "openocean/blueprint/document.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-#include "openocean/project/models.hpp"
-#include "openocean/wire/stable_abi.hpp"
-
-#include <catch2/catch_test_macros.hpp>
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <system_error>
 #include <vector>
+
+#include "openocean/blueprint/document.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/plugin/runtime_resolver.hpp"
+#include "openocean/plugin/sdk.hpp"
+#include "openocean/plugin/sdk_authoring.hpp"
+#include "openocean/project/models.hpp"
+#include "openocean/wire/stable_abi.hpp"
 
 using namespace openocean;
 using namespace openocean::plugin;
@@ -79,28 +77,21 @@ struct TempRoot {
     std::filesystem::path path;
 };
 
-bool has_code(const contracts::ContractValidationResult& result,
-              const std::string& code) {
-    return std::any_of(result.diagnostics.begin(),
-                       result.diagnostics.end(),
-                       [&](const auto& diagnostic) {
-                           return diagnostic.code == code;
-                       });
+bool has_code(const contracts::ContractValidationResult& result, const std::string& code) {
+    return std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                       [&](const auto& diagnostic) { return diagnostic.code == code; });
 }
 
-const GeneratedFile* find_file(const std::vector<GeneratedFile>& files,
-                               const std::string& path) {
+const GeneratedFile* find_file(const std::vector<GeneratedFile>& files, const std::string& path) {
     const auto it = std::find_if(files.begin(), files.end(), [&](const auto& file) {
         return file.relative_path.generic_string() == path;
     });
     return it == files.end() ? nullptr : &(*it);
 }
 
-const GeneratedFile* find_file(const std::vector<GeneratedFile>& files,
-                               GeneratedFileKind kind) {
-    const auto it = std::find_if(files.begin(), files.end(), [&](const auto& file) {
-        return file.kind == kind;
-    });
+const GeneratedFile* find_file(const std::vector<GeneratedFile>& files, GeneratedFileKind kind) {
+    const auto it = std::find_if(files.begin(), files.end(),
+                                 [&](const auto& file) { return file.kind == kind; });
     return it == files.end() ? nullptr : &(*it);
 }
 
@@ -131,8 +122,7 @@ std::string sdk_package_digest(const std::map<std::string, std::string>& digests
 }
 
 void rewrite_packaged_file(const std::filesystem::path& root,
-                           const std::filesystem::path& relative_path,
-                           std::string_view content) {
+                           const std::filesystem::path& relative_path, std::string_view content) {
     write_text(root / relative_path, content);
 
     std::ifstream input(root / "digests.json", std::ios::binary);
@@ -208,16 +198,15 @@ std::string first_interface_hash(const ApkgPackage& package) {
 
 TEST_CASE("SDK Toolchain: interface_bind emits stable package and generated files",
           "[unit][plugin][sdk][toolchain]") {
-    auto package = interface_bind("openocean.example.sdk_toolchain",
-                                  "SDK Toolchain Example",
-                                  "1.0.0")
-        .abi_version("m20-sdk")
-        .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
-        .payload(toolchain_payload())
-        .node(toolchain_node())
-        .executor_kind(SdkExecutorKind::kCommandExecutable)
-        .command_entrypoint("${SDK_TOOL}")
-        .build_package();
+    auto package =
+        interface_bind("openocean.example.sdk_toolchain", "SDK Toolchain Example", "1.0.0")
+            .abi_version("m20-sdk")
+            .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
+            .payload(toolchain_payload())
+            .node(toolchain_node())
+            .executor_kind(SdkExecutorKind::kCommandExecutable)
+            .command_entrypoint("${SDK_TOOL}")
+            .build_package();
 
     REQUIRE(package.ok());
     REQUIRE(package.manifest().plugin_id == "openocean.example.sdk_toolchain");
@@ -228,8 +217,7 @@ TEST_CASE("SDK Toolchain: interface_bind emits stable package and generated file
     REQUIRE(validate_generated_files(files).ok());
     REQUIRE(find_file(files, "manifest.json") != nullptr);
     REQUIRE(find_file(files, "schemas/example_sdk_sum_request_v1.json") != nullptr);
-    const auto* interface_file =
-        find_file(files, "interfaces/example_sdk_sum_request_v1.json");
+    const auto* interface_file = find_file(files, "interfaces/example_sdk_sum_request_v1.json");
     REQUIRE(interface_file != nullptr);
     const auto interface_json = nlohmann::json::parse(interface_file->content);
     REQUIRE(interface_json.at("stable_abi_version") == wire::kStableAbiVersion);
@@ -252,16 +240,15 @@ TEST_CASE("SDK Toolchain: interface_bind emits stable package and generated file
 
 TEST_CASE("SDK Toolchain: authoring index summarizes generated package facts",
           "[unit][plugin][sdk][toolchain][authoring]") {
-    auto package = interface_bind("openocean.example.sdk_authoring",
-                                  "SDK Authoring Example",
-                                  "1.0.0")
-        .abi_version("m20-sdk")
-        .payload(toolchain_payload())
-        .node(toolchain_node())
-        .executor_kind(SdkExecutorKind::kProcessWorker)
-        .command_entrypoint("${SDK_AUTHORING_WORKER}")
-        .shared_artifact_capability(true)
-        .build_package();
+    auto package =
+        interface_bind("openocean.example.sdk_authoring", "SDK Authoring Example", "1.0.0")
+            .abi_version("m20-sdk")
+            .payload(toolchain_payload())
+            .node(toolchain_node())
+            .executor_kind(SdkExecutorKind::kProcessWorker)
+            .command_entrypoint("${SDK_AUTHORING_WORKER}")
+            .shared_artifact_capability(true)
+            .build_package();
     REQUIRE(package.ok());
 
     const auto files = generate_sdk_files(package);
@@ -282,11 +269,10 @@ TEST_CASE("SDK Toolchain: authoring index summarizes generated package facts",
     REQUIRE(interface_artifact->interface_hash.find("xxh256:") == 0);
     REQUIRE(interface_artifact->digest.find("xxh256:") == 0);
 
-    const auto* generated_worker =
-        find_file(files, GeneratedFileKind::kProcessWorkerStub);
+    const auto* generated_worker = find_file(files, GeneratedFileKind::kProcessWorkerStub);
     REQUIRE(generated_worker != nullptr);
-    const auto* worker_stub = find_authoring_artifact(
-        index, generated_worker->relative_path.generic_string());
+    const auto* worker_stub =
+        find_authoring_artifact(index, generated_worker->relative_path.generic_string());
     REQUIRE(worker_stub != nullptr);
     REQUIRE(worker_stub->role == "process_worker_stub");
     REQUIRE(worker_stub->protocol == "openocean.process_worker.v3");
@@ -300,20 +286,20 @@ TEST_CASE("SDK Toolchain: authoring index summarizes generated package facts",
 TEST_CASE("SDK Toolchain: authoring index rejects missing required generated files",
           "[unit][plugin][sdk][toolchain][authoring][defensive]") {
     auto package = interface_bind("openocean.example.sdk_authoring_missing",
-                                  "SDK Authoring Missing Example",
-                                  "1.0.0")
-        .payload(toolchain_payload())
-        .node(toolchain_node())
-        .executor_kind(SdkExecutorKind::kCommandExecutable)
-        .command_entrypoint("${SDK_AUTHORING_TOOL}")
-        .build_package();
+                                  "SDK Authoring Missing Example", "1.0.0")
+                       .payload(toolchain_payload())
+                       .node(toolchain_node())
+                       .executor_kind(SdkExecutorKind::kCommandExecutable)
+                       .command_entrypoint("${SDK_AUTHORING_TOOL}")
+                       .build_package();
     REQUIRE(package.ok());
 
     auto files = generate_sdk_files(package);
-    files.erase(std::remove_if(files.begin(), files.end(), [](const auto& file) {
-                    return file.relative_path.generic_string() ==
-                           "interfaces/example_sdk_sum_request_v1.json";
-                }),
+    files.erase(std::remove_if(files.begin(), files.end(),
+                               [](const auto& file) {
+                                   return file.relative_path.generic_string() ==
+                                          "interfaces/example_sdk_sum_request_v1.json";
+                               }),
                 files.end());
 
     const auto index = build_sdk_authoring_index(package, files);
@@ -334,15 +320,13 @@ TEST_CASE("SDK Toolchain: interface_bind can declare developer log policy",
     log.relative_log_path = std::filesystem::path("logs") / "developer.log";
     log.attributes = {{"purpose", "developer_inspection"}};
 
-    auto package = interface_bind("openocean.example.sdk_log",
-                                  "SDK Log Example",
-                                  "1.0.0")
-        .payload(toolchain_payload())
-        .node(toolchain_node())
-        .executor_kind(SdkExecutorKind::kCommandExecutable)
-        .command_entrypoint("${SDK_LOG_TOOL}")
-        .sdk_log(log)
-        .build_package();
+    auto package = interface_bind("openocean.example.sdk_log", "SDK Log Example", "1.0.0")
+                       .payload(toolchain_payload())
+                       .node(toolchain_node())
+                       .executor_kind(SdkExecutorKind::kCommandExecutable)
+                       .command_entrypoint("${SDK_LOG_TOOL}")
+                       .sdk_log(log)
+                       .build_package();
 
     REQUIRE(package.ok());
     REQUIRE(package.sdk_log == log);
@@ -362,8 +346,8 @@ TEST_CASE("SDK Toolchain: interface_bind can declare developer log policy",
     TempRoot temp;
     auto built = build_apkg_package(package, temp.path / "sdk-log.apkg");
     REQUIRE(built.ok());
-    const auto metadata = nlohmann::json::parse(
-        find_file(built.value().files, "package.json")->content);
+    const auto metadata =
+        nlohmann::json::parse(find_file(built.value().files, "package.json")->content);
     REQUIRE(metadata.at("sdk_log").at("enabled") == true);
     REQUIRE(metadata.at("sdk_log").at("minimum_level") == "debug");
     REQUIRE(metadata.at("sdk_log").at("relative_log_path") == "logs/developer.log");
@@ -375,9 +359,7 @@ TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope"
     using sdk_codec_fixture::NestedSimulationInput;
 
     auto payload_spec = typed_payload<NestedSimulationInput>(
-        "example.sdk.nested_simulation_input.v1",
-        "1",
-        "Nested simulation typed payload");
+        "example.sdk.nested_simulation_input.v1", "1", "Nested simulation typed payload");
     REQUIRE(payload_spec.fields.size() == 5);
     REQUIRE(payload_spec.fields[0].id == "run_type");
     REQUIRE(payload_spec.fields[0].type == contracts::PayloadValueType::kString);
@@ -403,8 +385,8 @@ TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope"
     value.environment.depths = {10.0, 30.0};
     value.sample_positions = {1000.0, 2000.0};
 
-    const auto payload_with_defaults = typed_payload_from_value(
-        value, "example.sdk.nested_simulation_input.defaults.v1", "1");
+    const auto payload_with_defaults =
+        typed_payload_from_value(value, "example.sdk.nested_simulation_input.defaults.v1", "1");
     REQUIRE(payload_with_defaults.fields[0].default_value == R"("TL")");
     REQUIRE(payload_with_defaults.fields[2].default_value == R"("range-dependent")");
     REQUIRE(payload_with_defaults.fields[3].default_value == "[10.0,30.0]");
@@ -412,14 +394,12 @@ TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope"
     const auto payload_json = typed_payload_to_json(value);
     REQUIRE(payload_json.at("environment").at("model") == "range-dependent");
     REQUIRE(payload_json.at("sample_positions").size() == 2);
-    auto typed_round_trip = typed_payload_from_json<NestedSimulationInput>(
-        payload_json.dump());
+    auto typed_round_trip = typed_payload_from_json<NestedSimulationInput>(payload_json.dump());
     REQUIRE(typed_round_trip.ok());
     REQUIRE(typed_round_trip.value().run_type == "TL");
     REQUIRE_FALSE(typed_round_trip.value().frequency_hz.has_value());
     REQUIRE(typed_round_trip.value().environment.model == "range-dependent");
-    REQUIRE(typed_round_trip.value().environment.depths ==
-            std::vector<double>{10.0, 30.0});
+    REQUIRE(typed_round_trip.value().environment.depths == std::vector<double>{10.0, 30.0});
 
     auto missing_required = typed_payload_from_json<NestedSimulationInput>(
         R"({"run_type":"TL","environment":{"model":"m"},"sample_positions":[]})");
@@ -444,23 +424,22 @@ TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope"
     REQUIRE(decoded_json.at("environment").at("depths").size() == 2);
     REQUIRE_FALSE(decoded_json.contains("frequency_hz"));
 
-    auto package = interface_bind("openocean.example.typed_codec",
-                                  "Typed Codec Example",
-                                  "1.0.0")
-        .typed_payload<NestedSimulationInput>("example.sdk.nested_simulation_input.v1",
-                                         "1",
-                                         "Nested simulation typed payload")
-        .node(SdkNodeBuilder("Example.Typed.Codec", "Typed Codec")
-                  .input_schema("example.sdk.nested_simulation_input.v1")
-                  .output_schema("example.sdk.nested_simulation_input.v1")
-                  .build())
-        .executor_kind(SdkExecutorKind::kCommandExecutable)
-        .command_entrypoint("${TYPED_CODEC_TOOL}")
-        .build_package();
+    auto package =
+        interface_bind("openocean.example.typed_codec", "Typed Codec Example", "1.0.0")
+            .typed_payload<NestedSimulationInput>("example.sdk.nested_simulation_input.v1", "1",
+                                                  "Nested simulation typed payload")
+            .node(SdkNodeBuilder("Example.Typed.Codec", "Typed Codec")
+                      .input_schema("example.sdk.nested_simulation_input.v1")
+                      .output_schema("example.sdk.nested_simulation_input.v1")
+                      .build())
+            .executor_kind(SdkExecutorKind::kCommandExecutable)
+            .command_entrypoint("${TYPED_CODEC_TOOL}")
+            .build_package();
     REQUIRE(package.ok());
     const auto files = generate_sdk_files(package);
     REQUIRE(find_file(files, "interfaces/example_sdk_nested_simulation_input_v1.json") != nullptr);
-    const auto* editor = find_file(files, "editor/payloads/example_sdk_nested_simulation_input_v1.json");
+    const auto* editor =
+        find_file(files, "editor/payloads/example_sdk_nested_simulation_input_v1.json");
     REQUIRE(editor != nullptr);
     const auto editor_json = nlohmann::json::parse(editor->content);
     REQUIRE(editor_json.at("groups").at(0).at("path") == "environment");
@@ -506,8 +485,7 @@ TEST_CASE("SDK Toolchain: worker context reads verified shared artifacts",
     REQUIRE(read.value() == expected);
 
     auto tampered = descriptor.value();
-    tampered.artifact.digest =
-        "openocean-hash256:" + std::string(hashing::Digest::kSize * 2U, '0');
+    tampered.artifact.digest = "openocean-hash256:" + std::string(hashing::Digest::kSize * 2U, '0');
     REQUIRE(context.read_artifact(tampered, 4).is_error());
     REQUIRE(context.read_artifact(descriptor.value(), 3).is_error());
     auto legacy = descriptor.value();
@@ -516,14 +494,11 @@ TEST_CASE("SDK Toolchain: worker context reads verified shared artifacts",
     auto wrong_generation = descriptor.value();
     wrong_generation.transport.attributes["generation"] = "10";
     REQUIRE(context.read_artifact(wrong_generation, 4).is_error());
-
 }
 
 TEST_CASE("SDK Toolchain: opaque JSON and artifact payload modes keep complex objects simple",
           "[unit][plugin][sdk][toolchain][opaque]") {
-    auto opaque = opaque_json_payload("example.sdk.opaque_payload.v1",
-                                      "1",
-                                      "plugin_payload",
+    auto opaque = opaque_json_payload("example.sdk.opaque_payload.v1", "1", "plugin_payload",
                                       "The plugin owns this nested object.");
     REQUIRE(opaque.fields.size() == 1);
     REQUIRE(opaque.fields.front().id == "plugin_payload");
@@ -531,64 +506,53 @@ TEST_CASE("SDK Toolchain: opaque JSON and artifact payload modes keep complex ob
     REQUIRE(opaque.fields.front().semantic_tags.front() ==
             "openocean.sdk.payload_mode:opaque_json");
 
-    auto artifact = artifact_payload("example.sdk.result_artifact.v1",
-                                     "1",
-                                     "result_data",
+    auto artifact = artifact_payload("example.sdk.result_artifact.v1", "1", "result_data",
                                      "Large result artifact.");
     REQUIRE(artifact.fields.size() == 1);
     REQUIRE(artifact.fields.front().type == contracts::PayloadValueType::kArtifactRef);
-    REQUIRE(artifact.fields.front().semantic_tags.front() ==
-            "openocean.sdk.payload_mode:artifact");
+    REQUIRE(artifact.fields.front().semantic_tags.front() == "openocean.sdk.payload_mode:artifact");
 
-    auto package = interface_bind("openocean.example.opaque_modes",
-                                  "Opaque Modes Example",
-                                  "1.0.0")
-        .opaque_json_payload("example.sdk.opaque_payload.v1",
-                             "1",
-                             "plugin_payload",
-                             "The plugin owns this nested object.")
-        .artifact_payload("example.sdk.result_artifact.v1",
-                          "1",
-                          "result_data",
-                          "Large result artifact.")
-        .node(SdkNodeBuilder("Example.Opaque.Modes", "Opaque Modes")
-                  .input_schema("example.sdk.opaque_payload.v1")
-                  .output_schema("example.sdk.result_artifact.v1")
-                  .build())
-        .executor_kind(SdkExecutorKind::kCommandExecutable)
-        .command_entrypoint("${OPAQUE_TOOL}")
-        .build_package();
+    auto package = interface_bind("openocean.example.opaque_modes", "Opaque Modes Example", "1.0.0")
+                       .opaque_json_payload("example.sdk.opaque_payload.v1", "1", "plugin_payload",
+                                            "The plugin owns this nested object.")
+                       .artifact_payload("example.sdk.result_artifact.v1", "1", "result_data",
+                                         "Large result artifact.")
+                       .node(SdkNodeBuilder("Example.Opaque.Modes", "Opaque Modes")
+                                 .input_schema("example.sdk.opaque_payload.v1")
+                                 .output_schema("example.sdk.result_artifact.v1")
+                                 .build())
+                       .executor_kind(SdkExecutorKind::kCommandExecutable)
+                       .command_entrypoint("${OPAQUE_TOOL}")
+                       .build_package();
     REQUIRE(package.ok());
 
     TempRoot temp;
     auto built = build_apkg_package(package, temp.path / "opaque-modes.apkg");
     REQUIRE(built.ok());
-    const auto metadata = nlohmann::json::parse(
-        find_file(built.value().files, "package.json")->content);
+    const auto metadata =
+        nlohmann::json::parse(find_file(built.value().files, "package.json")->content);
     REQUIRE(metadata.at("interfaces").size() == 2);
 }
 
 TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact capability",
           "[unit][plugin][sdk][toolchain][process]") {
-    auto package = interface_bind("openocean.example.shared_worker",
-                                  "Shared Worker Example",
-                                  "1.0.0")
-        .abi_version("m20-sdk")
-        .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
-        .payload(toolchain_payload())
-        .node(toolchain_node())
-        .executor_kind(SdkExecutorKind::kProcessWorker)
-        .command_entrypoint("${SHARED_WORKER}")
-        .shared_artifact_capability(true)
-        .build_package();
+    auto package =
+        interface_bind("openocean.example.shared_worker", "Shared Worker Example", "1.0.0")
+            .abi_version("m20-sdk")
+            .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.20"})
+            .payload(toolchain_payload())
+            .node(toolchain_node())
+            .executor_kind(SdkExecutorKind::kProcessWorker)
+            .command_entrypoint("${SHARED_WORKER}")
+            .shared_artifact_capability(true)
+            .build_package();
 
     REQUIRE(package.ok());
-    auto process_descriptor = std::find_if(package.stubs.descriptors.begin(),
-                                           package.stubs.descriptors.end(),
-                                           [](const auto& descriptor) {
-                                               return descriptor.target ==
-                                                      PluginStubTarget::kProcessWorker;
-                                           });
+    auto process_descriptor =
+        std::find_if(package.stubs.descriptors.begin(), package.stubs.descriptors.end(),
+                     [](const auto& descriptor) {
+                         return descriptor.target == PluginStubTarget::kProcessWorker;
+                     });
     REQUIRE(process_descriptor != package.stubs.descriptors.end());
     REQUIRE(process_descriptor->protocol == "openocean.process_worker.v3");
     REQUIRE(process_descriptor->transport == "process_pool");
@@ -599,10 +563,12 @@ TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact ca
     REQUIRE(body.at("capabilities").at("artifact_transports").at(0) == "shared_memory");
     REQUIRE(body.at("capabilities").at("shared_artifact_layouts") ==
             nlohmann::json::array({"openocean.shared.v2"}));
-    const auto file_only = build_process_worker_stub_descriptor(
-        package.spec, toolchain_node(), "${WORKER}", false);
+    const auto file_only =
+        build_process_worker_stub_descriptor(package.spec, toolchain_node(), "${WORKER}", false);
     REQUIRE(nlohmann::json::parse(file_only.body_json)
-                .at("capabilities").at("shared_artifact_layouts").empty());
+                .at("capabilities")
+                .at("shared_artifact_layouts")
+                .empty());
 
     const auto files = generate_sdk_files(package);
     REQUIRE(validate_generated_files(files).ok());
@@ -611,15 +577,14 @@ TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact ca
     TempRoot temp;
     auto built = build_apkg_package(package, temp.path / "shared-worker.apkg");
     REQUIRE(built.ok());
-    const auto metadata = nlohmann::json::parse(
-        find_file(built.value().files, "package.json")->content);
+    const auto metadata =
+        nlohmann::json::parse(find_file(built.value().files, "package.json")->content);
     REQUIRE(metadata.at("capabilities").at("process_worker") == true);
     REQUIRE(metadata.at("capabilities").at("shared_artifacts") == true);
     REQUIRE(metadata.at("stable_abi_version") == wire::kStableAbiVersion);
     REQUIRE(metadata.at("payload_encoding") == wire::kStablePayloadEncoding);
     REQUIRE(metadata.at("interfaces").size() == 1);
-    REQUIRE(metadata.at("interfaces").at(0).at("schema_id") ==
-            "example.sdk.sum_request.v1");
+    REQUIRE(metadata.at("interfaces").at(0).at("schema_id") == "example.sdk.sum_request.v1");
 }
 
 TEST_CASE("SDK Toolchain: generated process stub paths stay bounded",
@@ -627,14 +592,12 @@ TEST_CASE("SDK Toolchain: generated process stub paths stay bounded",
     auto node = toolchain_node();
     node.id = "OOB.ShdWriter";
 
-    auto package = interface_bind("openocean.demo.oob_shd_writer",
-                                  "OOB SHD Writer",
-                                  "1.0.0")
-        .payload(toolchain_payload())
-        .node(std::move(node))
-        .executor_kind(SdkExecutorKind::kProcessWorker)
-        .command_entrypoint("${OOB_SHD_WRITER}")
-        .build_package();
+    auto package = interface_bind("openocean.demo.oob_shd_writer", "OOB SHD Writer", "1.0.0")
+                       .payload(toolchain_payload())
+                       .node(std::move(node))
+                       .executor_kind(SdkExecutorKind::kProcessWorker)
+                       .command_entrypoint("${OOB_SHD_WRITER}")
+                       .build_package();
     REQUIRE(package.ok());
 
     const auto files = generate_sdk_files(package);
@@ -656,14 +619,12 @@ TEST_CASE("SDK Toolchain: CoreChain package declares a digested certification fa
     auto package = build_core_chain_process_worker_package(worker.string());
     REQUIRE(package.ok());
     REQUIRE(package.certification_fault_fixture.has_value());
-    REQUIRE(package.certification_fault_fixture->format ==
-            kCertificationFaultFixtureFormat);
+    REQUIRE(package.certification_fault_fixture->format == kCertificationFaultFixtureFormat);
     REQUIRE(package.certification_fault_fixture->format_version ==
             kCertificationFaultFixtureVersion);
 
     const auto files = generate_sdk_files(package);
-    const auto* fixture_file = find_file(
-        files, std::string(kCertificationFaultFixturePath));
+    const auto* fixture_file = find_file(files, std::string(kCertificationFaultFixturePath));
     REQUIRE(fixture_file != nullptr);
 
     const auto fixture = nlohmann::ordered_json::parse(fixture_file->content);
@@ -678,11 +639,10 @@ TEST_CASE("SDK Toolchain: CoreChain package declares a digested certification fa
 
     auto built = build_apkg_package(package, temp.path / "core-chain-faults.apkg");
     REQUIRE(built.ok());
-    REQUIRE(built.value().file_digests.contains(
-        std::string(kCertificationFaultFixturePath)));
+    REQUIRE(built.value().file_digests.contains(std::string(kCertificationFaultFixturePath)));
 
-    const auto metadata = nlohmann::ordered_json::parse(
-        find_file(built.value().files, "package.json")->content);
+    const auto metadata =
+        nlohmann::ordered_json::parse(find_file(built.value().files, "package.json")->content);
     REQUIRE(metadata.at("certification").at("fault_fixture_path") ==
             kCertificationFaultFixturePath);
     REQUIRE(metadata.at("certification").at("fault_fixture_version") ==
@@ -715,24 +675,20 @@ TEST_CASE("SDK Toolchain: certification fault fixture parser rejects malformed f
 
 TEST_CASE("SDK Toolchain: validation rejects unsafe declarations and files",
           "[unit][plugin][sdk][toolchain][defensive]") {
-    auto invalid_package = interface_bind("openocean.invalid.sdk",
-                                          "Invalid SDK",
-                                          "1.0.0")
-        .payload(toolchain_payload())
-        .node(toolchain_node())
-        .executor_kind(SdkExecutorKind::kUnknown)
-        .build_package();
+    auto invalid_package = interface_bind("openocean.invalid.sdk", "Invalid SDK", "1.0.0")
+                               .payload(toolchain_payload())
+                               .node(toolchain_node())
+                               .executor_kind(SdkExecutorKind::kUnknown)
+                               .build_package();
     REQUIRE_FALSE(invalid_package.ok());
     REQUIRE(has_code(invalid_package.stubs.validation, "OO-SDK-BIND-001"));
 
-    auto invalid_shared = interface_bind("openocean.invalid.shared",
-                                         "Invalid Shared SDK",
-                                         "1.0.0")
-        .payload(toolchain_payload())
-        .node(toolchain_node())
-        .executor_kind(SdkExecutorKind::kCommandExecutable)
-        .shared_artifact_capability(true)
-        .build_package();
+    auto invalid_shared = interface_bind("openocean.invalid.shared", "Invalid Shared SDK", "1.0.0")
+                              .payload(toolchain_payload())
+                              .node(toolchain_node())
+                              .executor_kind(SdkExecutorKind::kCommandExecutable)
+                              .shared_artifact_capability(true)
+                              .build_package();
     REQUIRE_FALSE(invalid_shared.ok());
     REQUIRE(has_code(invalid_shared.stubs.validation, "OO-SDK-BIND-003"));
 
@@ -741,15 +697,13 @@ TEST_CASE("SDK Toolchain: validation rejects unsafe declarations and files",
     invalid_log.minimum_level = SdkLogLevel::kUnknown;
     invalid_log.max_bytes_per_run = 0;
     invalid_log.relative_log_path = "../escape.log";
-    auto invalid_log_package = interface_bind("openocean.invalid.log",
-                                              "Invalid Log SDK",
-                                              "1.0.0")
-        .payload(toolchain_payload())
-        .node(toolchain_node())
-        .executor_kind(SdkExecutorKind::kCommandExecutable)
-        .command_entrypoint("${LOG_TOOL}")
-        .sdk_log(invalid_log)
-        .build_package();
+    auto invalid_log_package = interface_bind("openocean.invalid.log", "Invalid Log SDK", "1.0.0")
+                                   .payload(toolchain_payload())
+                                   .node(toolchain_node())
+                                   .executor_kind(SdkExecutorKind::kCommandExecutable)
+                                   .command_entrypoint("${LOG_TOOL}")
+                                   .sdk_log(invalid_log)
+                                   .build_package();
     REQUIRE_FALSE(invalid_log_package.ok());
     REQUIRE(has_code(invalid_log_package.stubs.validation, "OO-SDK-LOG-001"));
     REQUIRE(has_code(invalid_log_package.stubs.validation, "OO-SDK-LOG-002"));
@@ -759,9 +713,7 @@ TEST_CASE("SDK Toolchain: validation rejects unsafe declarations and files",
         GeneratedFile{GeneratedFileKind::kManifestJson, "../manifest.json", "{}"},
         GeneratedFile{GeneratedFileKind::kManifestJson, "safe.json", "{}"},
         GeneratedFile{GeneratedFileKind::kSchemaJson, "safe.json", "{}"},
-        GeneratedFile{GeneratedFileKind::kCppStub,
-                      "nul.hpp",
-                      std::string("abc\0def", 7)},
+        GeneratedFile{GeneratedFileKind::kCppStub, "nul.hpp", std::string("abc\0def", 7)},
     };
     const auto result = validate_generated_files(files);
     REQUIRE_FALSE(result.ok());
@@ -796,9 +748,8 @@ TEST_CASE("SDK Toolchain: apkg roundtrip installs into registry generation",
     REQUIRE(installed.ok());
     REQUIRE(installed.value().generation == 1);
     REQUIRE(std::filesystem::is_regular_file(installed.value().install_root / "manifest.json"));
-    REQUIRE(std::filesystem::is_regular_file(
-        installed.value().install_root /
-        "interfaces/example_arithmetic_sum_request_v1.json"));
+    REQUIRE(std::filesystem::is_regular_file(installed.value().install_root /
+                                             "interfaces/example_arithmetic_sum_request_v1.json"));
     REQUIRE(std::filesystem::is_regular_file(install_options.plugin_store_root / "registry.json"));
     {
         std::ifstream registry_file(install_options.plugin_store_root / "registry.json");
@@ -810,8 +761,8 @@ TEST_CASE("SDK Toolchain: apkg roundtrip installs into registry generation",
                 wire::kStablePayloadEncoding);
         REQUIRE(registry_json.at("packages").at(0).at("interfaces").size() == 2);
     }
-    REQUIRE(reloads.acquire_generation()->find_manifest(kArithmeticExamplePluginId,
-                                                        kArithmeticExamplePluginVersion) != nullptr);
+    REQUIRE(reloads.acquire_generation()->find_manifest(
+                kArithmeticExamplePluginId, kArithmeticExamplePluginVersion) != nullptr);
 
     auto duplicate = install_apkg_package(first_root, install_options);
     REQUIRE(duplicate.is_error());
@@ -826,10 +777,10 @@ TEST_CASE("SDK Toolchain: apkg roundtrip installs into registry generation",
     auto second_installed = install_apkg_package(second_root, install_options);
     REQUIRE(second_installed.ok());
     REQUIRE(second_installed.value().generation == 2);
-    REQUIRE(reloads.acquire_generation()->find_manifest(kArithmeticExamplePluginId,
-                                                        "0.14.5") != nullptr);
-    REQUIRE(reloads.acquire_generation()->find_manifest(kArithmeticExamplePluginId,
-                                                        "0.14.6") != nullptr);
+    REQUIRE(reloads.acquire_generation()->find_manifest(kArithmeticExamplePluginId, "0.14.5") !=
+            nullptr);
+    REQUIRE(reloads.acquire_generation()->find_manifest(kArithmeticExamplePluginId, "0.14.6") !=
+            nullptr);
 
     runtime::NodeExecutorRegistry registry;
     REQUIRE(install_arithmetic_example_executor(registry).ok());
@@ -837,10 +788,8 @@ TEST_CASE("SDK Toolchain: apkg roundtrip installs into registry generation",
     executor.set_node_executor_registry(&registry);
     auto plan = arithmetic_example_execution_plan("sdk_sum");
     runtime::RunContext ctx("sdk-toolchain-smoke", "SDK toolchain smoke");
-    ctx.put_data("sdk_sum",
-                 std::string(kArithmeticInputPinId),
-                 std::string(kArithmeticRequestSchemaId),
-                 std::string(kArithmeticRequestTypeId),
+    ctx.put_data("sdk_sum", std::string(kArithmeticInputPinId),
+                 std::string(kArithmeticRequestSchemaId), std::string(kArithmeticRequestTypeId),
                  arithmetic_example_input_payload(1.0, 1.0));
     const auto run = executor.execute(plan, ctx);
     REQUIRE(run.all_succeeded);
@@ -851,8 +800,7 @@ TEST_CASE("SDK Toolchain: compressed apkg v2 roundtrip installs atomically",
     TempRoot temp;
     const auto directory = temp.path / "source.apkg";
     const auto archive = temp.path / "arithmetic.apkg";
-    REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(),
-                               directory).ok());
+    REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(), directory).ok());
 
     auto packed = pack_apkg_archive(directory, archive);
     REQUIRE(packed.ok());
@@ -867,16 +815,15 @@ TEST_CASE("SDK Toolchain: compressed apkg v2 roundtrip installs atomically",
     options.plugin_store_root = temp.path / "store";
     auto installed = install_apkg_package(archive, options);
     REQUIRE(installed.ok());
-    REQUIRE(std::filesystem::is_regular_file(installed.value().install_root /
-                                             "package.json"));
+    REQUIRE(std::filesystem::is_regular_file(installed.value().install_root / "package.json"));
     REQUIRE_FALSE(std::filesystem::exists(options.plugin_store_root / ".staging"));
 }
 
 TEST_CASE("SDK Toolchain: inspector rejects corrupted or malicious packages",
           "[unit][plugin][sdk][toolchain][defensive]") {
     TempRoot temp;
-    auto built = build_apkg_package(build_arithmetic_example_plugin_package(),
-                                    temp.path / "corrupt.apkg");
+    auto built =
+        build_apkg_package(build_arithmetic_example_plugin_package(), temp.path / "corrupt.apkg");
     REQUIRE(built.ok());
 
     write_text(temp.path / "corrupt.apkg" / "manifest.json", R"({"plugin_id":"tampered"})");
@@ -885,12 +832,12 @@ TEST_CASE("SDK Toolchain: inspector rejects corrupted or malicious packages",
     REQUIRE(corrupt.status().code() == ErrorCode::kCacheCorrupt);
 
     const auto malicious_root = temp.path / "malicious.apkg";
-    write_text(malicious_root / "package.json",
-               R"({"format":"openocean.apkg.directory.v1"})");
+    write_text(malicious_root / "package.json", R"({"format":"openocean.apkg.directory.v1"})");
     write_text(malicious_root / "manifest.json",
                build_arithmetic_example_plugin_package().manifest().to_json());
-    write_text(malicious_root / "digests.json",
-               R"({"format":"openocean.apkg.digests.v1","package_digest":"x","files":{"../evil":"x"}})");
+    write_text(
+        malicious_root / "digests.json",
+        R"({"format":"openocean.apkg.digests.v1","package_digest":"x","files":{"../evil":"x"}})");
     auto malicious = inspect_apkg_package(malicious_root);
     REQUIRE(malicious.is_error());
     REQUIRE(malicious.status().code() == ErrorCode::kInvalidArgument);
@@ -909,8 +856,8 @@ TEST_CASE("SDK Toolchain: inspector validates stable ABI and interface metadata"
     REQUIRE(missing_root.status().code() == ErrorCode::kFileNotFound);
 
     SECTION("unsupported stable ABI") {
-        auto metadata = nlohmann::json::parse(
-            find_file(built.value().files, "package.json")->content);
+        auto metadata =
+            nlohmann::json::parse(find_file(built.value().files, "package.json")->content);
         metadata["stable_abi_version"] = "openocean.stable_abi.v0";
         rewrite_packaged_file(root, "package.json", metadata.dump());
 
@@ -921,8 +868,8 @@ TEST_CASE("SDK Toolchain: inspector validates stable ABI and interface metadata"
     }
 
     SECTION("missing interfaces") {
-        auto metadata = nlohmann::json::parse(
-            find_file(built.value().files, "package.json")->content);
+        auto metadata =
+            nlohmann::json::parse(find_file(built.value().files, "package.json")->content);
         metadata["interfaces"] = nlohmann::json::array();
         rewrite_packaged_file(root, "package.json", metadata.dump());
 
@@ -933,8 +880,8 @@ TEST_CASE("SDK Toolchain: inspector validates stable ABI and interface metadata"
     }
 
     SECTION("interface entry is not an object") {
-        auto metadata = nlohmann::json::parse(
-            find_file(built.value().files, "package.json")->content);
+        auto metadata =
+            nlohmann::json::parse(find_file(built.value().files, "package.json")->content);
         metadata["interfaces"] = nlohmann::json::array({"bad"});
         rewrite_packaged_file(root, "package.json", metadata.dump());
 
@@ -945,9 +892,10 @@ TEST_CASE("SDK Toolchain: inspector validates stable ABI and interface metadata"
     }
 
     SECTION("interface entry is incomplete") {
-        auto metadata = nlohmann::json::parse(
-            find_file(built.value().files, "package.json")->content);
-        metadata["interfaces"] = nlohmann::json::array({nlohmann::json::object({{"path", "interfaces/x.json"}})});
+        auto metadata =
+            nlohmann::json::parse(find_file(built.value().files, "package.json")->content);
+        metadata["interfaces"] =
+            nlohmann::json::array({nlohmann::json::object({{"path", "interfaces/x.json"}})});
         rewrite_packaged_file(root, "package.json", metadata.dump());
 
         auto inspected = inspect_apkg_package(root);
@@ -957,8 +905,8 @@ TEST_CASE("SDK Toolchain: inspector validates stable ABI and interface metadata"
     }
 
     SECTION("interface path is not covered by digests") {
-        auto metadata = nlohmann::json::parse(
-            find_file(built.value().files, "package.json")->content);
+        auto metadata =
+            nlohmann::json::parse(find_file(built.value().files, "package.json")->content);
         auto entry = metadata.at("interfaces").at(0);
         entry["path"] = "interfaces/missing.json";
         metadata["interfaces"] = nlohmann::json::array({entry});
@@ -971,11 +919,11 @@ TEST_CASE("SDK Toolchain: inspector validates stable ABI and interface metadata"
     }
 
     SECTION("interface file does not match package index") {
-        auto metadata = nlohmann::json::parse(
-            find_file(built.value().files, "package.json")->content);
+        auto metadata =
+            nlohmann::json::parse(find_file(built.value().files, "package.json")->content);
         const auto interface_path = metadata.at("interfaces").at(0).at("path").get<std::string>();
-        auto interface_json = nlohmann::json::parse(
-            find_file(built.value().files, interface_path)->content);
+        auto interface_json =
+            nlohmann::json::parse(find_file(built.value().files, interface_path)->content);
         interface_json["interface_hash"] = "xxh256:0000";
         rewrite_packaged_file(root, interface_path, interface_json.dump());
 
@@ -1013,11 +961,9 @@ TEST_CASE("SDK Toolchain: installer validates store options and replacement poli
 
     auto conflicting_package = package;
     conflicting_package.license_text += "different immutable package\n";
-    auto conflicting = build_apkg_package(
-        conflicting_package, temp.path / "replace-conflict.apkg");
+    auto conflicting = build_apkg_package(conflicting_package, temp.path / "replace-conflict.apkg");
     REQUIRE(conflicting.ok());
-    auto conflict = install_apkg_package(
-        temp.path / "replace-conflict.apkg", options);
+    auto conflict = install_apkg_package(temp.path / "replace-conflict.apkg", options);
     REQUIRE(conflict.is_error());
     REQUIRE(conflict.status().code() == ErrorCode::kPluginVersionMismatch);
 
@@ -1038,13 +984,11 @@ TEST_CASE("SDK Toolchain: installer validates store options and replacement poli
         REQUIRE(registry.at("packages").at(0).at("package_digest") ==
                 replacement.value().package_digest);
         REQUIRE(registry.at("generation") == replacement.value().generation);
-        REQUIRE(registry.at("packages").at(0).at("generation") ==
-                replacement.value().generation);
+        REQUIRE(registry.at("packages").at(0).at("generation") == replacement.value().generation);
     }
 
     auto removed = uninstall_apkg_package(replacement.value().manifest.plugin_id,
-                                          replacement.value().manifest.version,
-                                          options);
+                                          replacement.value().manifest.version, options);
     const auto removal_message = removed.is_error() ? removed.status().message() : std::string{};
     INFO(removal_message);
     REQUIRE(removed.ok());
@@ -1060,8 +1004,7 @@ TEST_CASE("SDK Toolchain: installer validates store options and replacement poli
     REQUIRE(empty_registry.at("generation") == removed.value().generation);
 
     auto missing_remove = uninstall_apkg_package(replacement.value().manifest.plugin_id,
-                                                  replacement.value().manifest.version,
-                                                  options);
+                                                 replacement.value().manifest.version, options);
     REQUIRE(missing_remove.is_error());
     REQUIRE(missing_remove.status().code() == ErrorCode::kPluginNotFound);
 }
@@ -1090,8 +1033,8 @@ TEST_CASE("SDK Toolchain: installer canonicalizes relative plugin store paths",
     REQUIRE(installed.value().install_root.is_absolute());
 
     {
-        std::ifstream registry_file(
-            installed.value().install_root.parent_path().parent_path() / "registry.json");
+        std::ifstream registry_file(installed.value().install_root.parent_path().parent_path() /
+                                    "registry.json");
         REQUIRE(registry_file.is_open());
         const auto registry = nlohmann::json::parse(registry_file);
         const auto registered_root = std::filesystem::path(
@@ -1102,8 +1045,7 @@ TEST_CASE("SDK Toolchain: installer canonicalizes relative plugin store paths",
     }
 
     auto removed = uninstall_apkg_package(installed.value().manifest.plugin_id,
-                                          installed.value().manifest.version,
-                                          options);
+                                          installed.value().manifest.version, options);
     INFO((removed.is_error() ? removed.status().message() : std::string{}));
     REQUIRE(removed.ok());
     REQUIRE_FALSE(std::filesystem::exists(installed.value().install_root));
@@ -1115,8 +1057,7 @@ TEST_CASE("SDK Toolchain: installer canonicalizes relative plugin store paths",
 TEST_CASE("SDK Toolchain: compressed packages install under Unicode Windows paths",
           "[unit][plugin][sdk][toolchain][installer][paths][unicode]") {
     TempRoot temp;
-    const auto unicode_root =
-        temp.path / std::filesystem::path(L"\u4fbf\u643a \u9a8c\u6536");
+    const auto unicode_root = temp.path / std::filesystem::path(L"\u4fbf\u643a \u9a8c\u6536");
     std::filesystem::create_directories(unicode_root);
 
     auto package = build_arithmetic_example_plugin_package();
@@ -1130,8 +1071,7 @@ TEST_CASE("SDK Toolchain: compressed packages install under Unicode Windows path
     REQUIRE(packed.ok());
 
     PluginInstallOptions options;
-    options.plugin_store_root =
-        unicode_root / std::filesystem::path(L"\u63d2\u4ef6 store");
+    options.plugin_store_root = unicode_root / std::filesystem::path(L"\u63d2\u4ef6 store");
     auto installed = install_apkg_package(archive_path, options);
     INFO((installed.is_error() ? installed.status().message() : std::string{}));
     REQUIRE(installed.ok());
@@ -1141,8 +1081,7 @@ TEST_CASE("SDK Toolchain: compressed packages install under Unicode Windows path
     REQUIRE(registry_file.is_open());
     const auto registry = nlohmann::json::parse(registry_file);
     REQUIRE(registry["packages"].size() == 1);
-    const auto persisted_text =
-        registry["packages"][0]["install_root"].get<std::string>();
+    const auto persisted_text = registry["packages"][0]["install_root"].get<std::string>();
     std::u8string persisted_utf8;
     persisted_utf8.reserve(persisted_text.size());
     for (const auto byte : persisted_text) {
@@ -1162,47 +1101,44 @@ TEST_CASE("SDK Toolchain: compressed packages install under Unicode Windows path
 TEST_CASE("canonical plugin package spec preserves node roles and adapter contracts",
           "[unit][plugin][sdk][package-spec]") {
     auto request = SdkPayloadBuilder("demo.request.v1", "1")
-        .field("frequency", contracts::PayloadValueType::kFloat64, true, 1)
-        .build();
+                       .field("frequency", contracts::PayloadValueType::kFloat64, true, 1)
+                       .build();
     auto result = artifact_payload("demo.result.v1", "1", "artifact");
     auto generic = artifact_payload("openocean.artifact_ref.v1", "1", "artifact");
     auto algorithm = SdkNodeBuilder("Demo.Algorithm", "Demo Algorithm")
-        .input_schema(request.schema_id)
-        .output_schema(result.schema_id)
-        .build();
+                         .input_schema(request.schema_id)
+                         .output_schema(result.schema_id)
+                         .build();
     auto adapter = SdkNodeBuilder("Demo.Adapter", "Demo Adapter")
-        .input_schema(result.schema_id)
-        .output_schema("openocean.artifact_ref.v1")
-        .build();
+                       .input_schema(result.schema_id)
+                       .output_schema("openocean.artifact_ref.v1")
+                       .build();
     CertificationFaultFixture certification;
     certification.healthy_payload_json = R"({"frequency":50.0})";
     certification.cases = {
-        CertificationFaultCase{"invalid-payload",
-                               CertificationFaultKind::kMalformedJson,
-                               "{}",
-                               1000,
-                               1024U},
+        CertificationFaultCase{"invalid-payload", CertificationFaultKind::kMalformedJson, "{}",
+                               1000, 1024U},
     };
 
     auto spec = interface_bind("openocean.demo.package", "Demo Package", "1.0.0")
-        .abi_version("openocean-stable-abi-v1")
-        .payload(request)
-        .payload(result)
-        .payload(generic)
-        .node(algorithm)
-        .node(adapter)
-        .license_text("Demo license\n")
-        .node_role("Demo.Algorithm", PluginNodeRole::kAlgorithm)
-        .node_activation_mode("Demo.Algorithm", PluginNodeActivationMode::kExecAction)
-        .exec_outcome("Demo.Algorithm", "timed_out", "Timed Out",
-                      blueprint::ExecOutcomeClass::kFailure, false)
-        .adapter_contract("Demo.Adapter",
-            AdapterContract{"demo.result.v1", "openocean.artifact_ref.v1", true,
-                            true, false, false})
-        .node_activation_mode("Demo.Adapter", PluginNodeActivationMode::kPureData)
-        .native_worker({}, "runtime/demo_worker.exe")
-        .certification_fault_fixture(std::move(certification))
-        .build_package_spec();
+                    .abi_version("openocean-stable-abi-v1")
+                    .payload(request)
+                    .payload(result)
+                    .payload(generic)
+                    .node(algorithm)
+                    .node(adapter)
+                    .license_text("Demo license\n")
+                    .node_role("Demo.Algorithm", PluginNodeRole::kAlgorithm)
+                    .node_activation_mode("Demo.Algorithm", PluginNodeActivationMode::kExecAction)
+                    .exec_outcome("Demo.Algorithm", "timed_out", "Timed Out",
+                                  blueprint::ExecOutcomeClass::kFailure, false)
+                    .adapter_contract("Demo.Adapter",
+                                      AdapterContract{"demo.result.v1", "openocean.artifact_ref.v1",
+                                                      true, true, false, false})
+                    .node_activation_mode("Demo.Adapter", PluginNodeActivationMode::kPureData)
+                    .native_worker({}, "runtime/demo_worker.exe")
+                    .certification_fault_fixture(std::move(certification))
+                    .build_package_spec();
 
     const auto validation = validate_plugin_package_spec(spec);
     REQUIRE(validation.ok());
@@ -1212,8 +1148,7 @@ TEST_CASE("canonical plugin package spec preserves node roles and adapter contra
     REQUIRE(parsed.value().format == "openocean.plugin_package_spec.v1");
     REQUIRE(parsed.value().nodes.size() == 2);
     REQUIRE(parsed.value().nodes[0].role == PluginNodeRole::kAlgorithm);
-    REQUIRE(parsed.value().nodes[0].activation_mode ==
-            PluginNodeActivationMode::kExecAction);
+    REQUIRE(parsed.value().nodes[0].activation_mode == PluginNodeActivationMode::kExecAction);
     REQUIRE(parsed.value().nodes[0].exec_outcomes.size() == 3);
     CHECK(parsed.value().nodes[0].exec_outcomes[0].outcome_id == "done");
     CHECK(parsed.value().nodes[0].exec_outcomes[0].outcome_class ==
@@ -1223,14 +1158,12 @@ TEST_CASE("canonical plugin package spec preserves node roles and adapter contra
           blueprint::ExecOutcomeClass::kFailure);
     CHECK(parsed.value().nodes[0].exec_outcomes[2].outcome_id == "timed_out");
     REQUIRE(parsed.value().nodes[1].role == PluginNodeRole::kAdapter);
-    REQUIRE(parsed.value().nodes[1].activation_mode ==
-            PluginNodeActivationMode::kPureData);
+    REQUIRE(parsed.value().nodes[1].activation_mode == PluginNodeActivationMode::kPureData);
     REQUIRE(parsed.value().nodes[1].adapter.has_value());
     REQUIRE(parsed.value().nodes[1].adapter->source_schema_id == "demo.result.v1");
     REQUIRE(parsed.value().plugin.certification_fault_fixture.has_value());
     REQUIRE(parsed.value().plugin.certification_fault_fixture->cases.size() == 1);
-    REQUIRE(parsed.value().plugin.certification_fault_fixture->cases[0].id ==
-            "invalid-payload");
+    REQUIRE(parsed.value().plugin.certification_fault_fixture->cases[0].id == "invalid-payload");
     REQUIRE(plugin_package_spec_to_json(parsed.value()).dump() == text);
 }
 
@@ -1242,8 +1175,8 @@ TEST_CASE("canonical package spec rejects executable script escape hatches",
     spec.execution.entrypoint = "runtime/tool.exe";
     spec.execution.cli.argv_template = {"--input", "{payload.value}"};
     spec.execution.cli.wrapper_script = "powershell -File unsafe.ps1";
-    spec.nodes.push_back(PackageNodeContract{
-        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm, std::nullopt});
+    spec.nodes.push_back(PackageNodeContract{std::string(kArithmeticExampleNodeId),
+                                             PluginNodeRole::kAlgorithm, std::nullopt});
 
     const auto validation = validate_plugin_package_spec(spec);
     REQUIRE_FALSE(validation.ok());
@@ -1261,9 +1194,9 @@ TEST_CASE("canonical package spec rejects missing or terminal failure outcomes",
           "[unit][plugin][sdk][package-spec][outcome][defensive]") {
     PluginPackageSpec spec;
     spec.plugin = build_arithmetic_example_plugin_package();
-    spec.nodes.push_back(PackageNodeContract{
-        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
-        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.nodes.push_back(PackageNodeContract{std::string(kArithmeticExampleNodeId),
+                                             PluginNodeRole::kAlgorithm, std::nullopt,
+                                             PluginNodeActivationMode::kExecAction});
 
     spec.nodes.front().exec_outcomes.clear();
     auto validation = validate_plugin_package_spec(spec);
@@ -1271,10 +1204,8 @@ TEST_CASE("canonical package spec rejects missing or terminal failure outcomes",
     REQUIRE(has_code(validation, "package_spec.base_exec_outcomes"));
 
     spec.nodes.front().exec_outcomes = {
-        PluginExecOutcomeContract{"done", "Done",
-                                  blueprint::ExecOutcomeClass::kSuccess, true},
-        PluginExecOutcomeContract{"failed", "Failed",
-                                  blueprint::ExecOutcomeClass::kFailure, true},
+        PluginExecOutcomeContract{"done", "Done", blueprint::ExecOutcomeClass::kSuccess, true},
+        PluginExecOutcomeContract{"failed", "Failed", blueprint::ExecOutcomeClass::kFailure, true},
     };
     validation = validate_plugin_package_spec(spec);
     REQUIRE_FALSE(validation.ok());
@@ -1285,15 +1216,15 @@ TEST_CASE("canonical package spec rejects missing or terminal failure outcomes",
 TEST_CASE("SDK preserves execution classes independently of outcome names",
           "[unit][plugin][sdk][package-spec][outcome]") {
     auto spec = interface_bind("openocean.example.typed_outcomes", "Typed Outcomes", "1.0.0")
-        .abi_version("m20-sdk")
-        .payload(toolchain_payload())
-        .node(toolchain_node())
-        .exec_outcome("Example.Sdk.Sum", "failed", "Succeeded",
-                      blueprint::ExecOutcomeClass::kSuccess, false)
-        .exec_outcome("Example.Sdk.Sum", "problem", "Failed",
-                      blueprint::ExecOutcomeClass::kFailure, false)
-        .native_worker("typed_worker", "runtime/typed_worker.exe")
-        .build_package_spec();
+                    .abi_version("m20-sdk")
+                    .payload(toolchain_payload())
+                    .node(toolchain_node())
+                    .exec_outcome("Example.Sdk.Sum", "failed", "Succeeded",
+                                  blueprint::ExecOutcomeClass::kSuccess, false)
+                    .exec_outcome("Example.Sdk.Sum", "problem", "Failed",
+                                  blueprint::ExecOutcomeClass::kFailure, false)
+                    .native_worker("typed_worker", "runtime/typed_worker.exe")
+                    .build_package_spec();
     const auto validation = validate_plugin_package_spec(spec);
     for (const auto& diagnostic : validation.diagnostics) {
         INFO(diagnostic.code << ": " << diagnostic.message);
@@ -1334,11 +1265,16 @@ TEST_CASE("composite packaging validates public bindings before writing archives
     blueprint::Node node;
     node.id = "return";
     node.manifest_node_id = "Function.Return";
-    node.inputs.push_back(blueprint::Pin{
-        .id = "value", .display_name = "Value",
-        .direction = blueprint::PinDirection::kInput,
-        .kind = blueprint::PinKind::kData, .schema_id = "demo.value", .contract_version = 1,
-        .type_id = "json", .adapter_id = {}, .dataset_mapping_id = {}, .exec = {}});
+    node.inputs.push_back(blueprint::Pin{.id = "value",
+                                         .display_name = "Value",
+                                         .direction = blueprint::PinDirection::kInput,
+                                         .kind = blueprint::PinKind::kData,
+                                         .schema_id = "demo.value",
+                                         .contract_version = 1,
+                                         .type_id = "json",
+                                         .adapter_id = {},
+                                         .dataset_mapping_id = {},
+                                         .exec = {}});
     auto output = node.inputs.front();
     output.id = "ordinary_output";
     output.direction = blueprint::PinDirection::kOutput;
@@ -1354,18 +1290,26 @@ TEST_CASE("composite packaging validates public bindings before writing archives
     PluginPackageSpec spec;
     spec.format = std::string(kPluginPackageSpecV2Format);
     spec.plugin = build_arithmetic_example_plugin_package();
-    spec.nodes.push_back(PackageNodeContract{
-        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm, std::nullopt});
+    spec.nodes.push_back(PackageNodeContract{std::string(kArithmeticExampleNodeId),
+                                             PluginNodeRole::kAlgorithm, std::nullopt});
     spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
     spec.execution.composite = CompositeProgramSpec{
-        .root_asset_path = "root.oobp.json", .root_asset_id = asset_id,
+        .root_asset_path = "root.oobp.json",
+        .root_asset_id = asset_id,
         .content_digest = asset.document.content_digest,
-        .execution_digest = execution_digest.value(), .max_call_depth = 64, .assets = {},
-        .public_bindings = {CompositePublicPortBinding{
-            .public_pin_id = "result", .direction = CompositePortDirection::kOutput,
-            .kind = CompositePortKind::kData, .schema_id = "demo.value", .type_id = "json",
-            .internal_asset_id = asset_id, .internal_node_id = "return",
-            .internal_pin_id = "value", .field_path = {}}}, .dependencies = {}};
+        .execution_digest = execution_digest.value(),
+        .max_call_depth = 64,
+        .assets = {},
+        .public_bindings = {CompositePublicPortBinding{.public_pin_id = "result",
+                                                       .direction = CompositePortDirection::kOutput,
+                                                       .kind = CompositePortKind::kData,
+                                                       .schema_id = "demo.value",
+                                                       .type_id = "json",
+                                                       .internal_asset_id = asset_id,
+                                                       .internal_node_id = "return",
+                                                       .internal_pin_id = "value",
+                                                       .field_path = {}}},
+        .dependencies = {}};
     CompositeApkgBuildOptions options;
     options.authoring_root = temp.path;
     auto& binding = spec.execution.composite->public_bindings.front();
@@ -1406,9 +1350,9 @@ TEST_CASE("package spec v2 preserves composite blueprint contracts",
     PluginPackageSpec spec;
     spec.format = std::string(kPluginPackageSpecV2Format);
     spec.plugin = build_arithmetic_example_plugin_package();
-    spec.nodes.push_back(PackageNodeContract{
-        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
-        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.nodes.push_back(PackageNodeContract{std::string(kArithmeticExampleNodeId),
+                                             PluginNodeRole::kAlgorithm, std::nullopt,
+                                             PluginNodeActivationMode::kExecAction});
     spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
     spec.execution.composite = CompositeProgramSpec{
         .root_asset_path = "assets/pipeline.oobp.json",
@@ -1416,54 +1360,57 @@ TEST_CASE("package spec v2 preserves composite blueprint contracts",
         .content_digest = std::string(64, 'a'),
         .execution_digest = std::string(64, 'b'),
         .max_call_depth = 64,
-        .assets = {
-            CompositeAssetSpec{
-                .asset_path = "assets/pipeline.oobp.json",
-                .asset_id = "11111111-1111-4111-8111-111111111111",
-                .asset_type = "workflow_blueprint",
-                .content_digest = std::string(64, 'a'),
-                .execution_digest = std::string(64, 'b'),
+        .assets =
+            {
+                CompositeAssetSpec{
+                    .asset_path = "assets/pipeline.oobp.json",
+                    .asset_id = "11111111-1111-4111-8111-111111111111",
+                    .asset_type = "workflow_blueprint",
+                    .content_digest = std::string(64, 'a'),
+                    .execution_digest = std::string(64, 'b'),
+                },
+                CompositeAssetSpec{
+                    .asset_path = "assets/helper.oobp.json",
+                    .asset_id = "22222222-2222-4222-8222-222222222222",
+                    .asset_type = "function_blueprint",
+                    .content_digest = std::string(64, 'e'),
+                    .execution_digest = std::string(64, 'f'),
+                },
             },
-            CompositeAssetSpec{
-                .asset_path = "assets/helper.oobp.json",
-                .asset_id = "22222222-2222-4222-8222-222222222222",
-                .asset_type = "function_blueprint",
-                .content_digest = std::string(64, 'e'),
-                .execution_digest = std::string(64, 'f'),
+        .public_bindings =
+            {
+                CompositePublicPortBinding{
+                    .public_pin_id = "input",
+                    .direction = CompositePortDirection::kInput,
+                    .kind = CompositePortKind::kData,
+                    .schema_id = "openocean.arithmetic.request.v1",
+                    .type_id = "json",
+                    .internal_asset_id = "11111111-1111-4111-8111-111111111111",
+                    .internal_node_id = "entry",
+                    .internal_pin_id = "input",
+                    .field_path = "",
+                },
+                CompositePublicPortBinding{
+                    .public_pin_id = "completed",
+                    .direction = CompositePortDirection::kOutput,
+                    .kind = CompositePortKind::kExec,
+                    .schema_id = "",
+                    .type_id = "",
+                    .internal_asset_id = "11111111-1111-4111-8111-111111111111",
+                    .internal_node_id = "return",
+                    .internal_pin_id = "completed",
+                    .field_path = "",
+                },
             },
-        },
-        .public_bindings = {
-            CompositePublicPortBinding{
-                .public_pin_id = "input",
-                .direction = CompositePortDirection::kInput,
-                .kind = CompositePortKind::kData,
-                .schema_id = "openocean.arithmetic.request.v1",
-                .type_id = "json",
-                .internal_asset_id = "11111111-1111-4111-8111-111111111111",
-                .internal_node_id = "entry",
-                .internal_pin_id = "input",
-                .field_path = "",
+        .dependencies =
+            {
+                PluginDependencySpec{
+                    .plugin_id = "openocean.demo.dependency",
+                    .version = "2.1.0",
+                    .package_digest = std::string(64, 'c'),
+                    .interface_hash = std::string(64, 'd'),
+                },
             },
-            CompositePublicPortBinding{
-                .public_pin_id = "completed",
-                .direction = CompositePortDirection::kOutput,
-                .kind = CompositePortKind::kExec,
-                .schema_id = "",
-                .type_id = "",
-                .internal_asset_id = "11111111-1111-4111-8111-111111111111",
-                .internal_node_id = "return",
-                .internal_pin_id = "completed",
-                .field_path = "",
-            },
-        },
-        .dependencies = {
-            PluginDependencySpec{
-                .plugin_id = "openocean.demo.dependency",
-                .version = "2.1.0",
-                .package_digest = std::string(64, 'c'),
-                .interface_hash = std::string(64, 'd'),
-            },
-        },
     };
 
     const auto validation = validate_plugin_package_spec(spec);
@@ -1479,8 +1426,7 @@ TEST_CASE("package spec v2 preserves composite blueprint contracts",
     REQUIRE(parsed.value().execution.kind == PackageExecutionKind::kBlueprintProgram);
     REQUIRE(parsed.value().execution.composite.has_value());
     REQUIRE(parsed.value().execution.composite->assets.size() == 2);
-    REQUIRE(parsed.value().execution.composite->assets.at(1).asset_type ==
-            "function_blueprint");
+    REQUIRE(parsed.value().execution.composite->assets.at(1).asset_type == "function_blueprint");
     REQUIRE(parsed.value().execution.composite->public_bindings.size() == 2);
     REQUIRE(parsed.value().execution.composite->dependencies.front().version == "2.1.0");
     REQUIRE(plugin_package_spec_to_json(parsed.value()).dump() == json.dump());
@@ -1491,9 +1437,9 @@ TEST_CASE("package spec v2 rejects unsafe or ambiguous composite contracts",
     PluginPackageSpec spec;
     spec.format = std::string(kPluginPackageSpecV2Format);
     spec.plugin = build_arithmetic_example_plugin_package();
-    spec.nodes.push_back(PackageNodeContract{
-        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
-        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.nodes.push_back(PackageNodeContract{std::string(kArithmeticExampleNodeId),
+                                             PluginNodeRole::kAlgorithm, std::nullopt,
+                                             PluginNodeActivationMode::kExecAction});
     spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
     spec.execution.composite = CompositeProgramSpec{
         .root_asset_path = "../escape.oobp.json",
@@ -1507,13 +1453,11 @@ TEST_CASE("package spec v2 rejects unsafe or ambiguous composite contracts",
     };
     CompositePublicPortBinding duplicate_binding;
     duplicate_binding.public_pin_id = "value";
-    spec.execution.composite->public_bindings = {duplicate_binding,
-                                                  duplicate_binding};
+    spec.execution.composite->public_bindings = {duplicate_binding, duplicate_binding};
     PluginDependencySpec duplicate_dependency;
     duplicate_dependency.plugin_id = "dep";
     duplicate_dependency.version = "1.0.0";
-    spec.execution.composite->dependencies = {duplicate_dependency,
-                                               duplicate_dependency};
+    spec.execution.composite->dependencies = {duplicate_dependency, duplicate_dependency};
 
     const auto validation = validate_plugin_package_spec(spec);
     REQUIRE_FALSE(validation.ok());
@@ -1528,8 +1472,8 @@ TEST_CASE("composite APKG bundles exact dependencies and installs into an empty 
           "[unit][plugin][sdk][composite][bundle]") {
     TempRoot temp;
     const auto dependency_directory = temp.path / "dependency.apkg";
-    auto dependency = build_apkg_package(build_arithmetic_example_plugin_package(),
-                                         dependency_directory);
+    auto dependency =
+        build_apkg_package(build_arithmetic_example_plugin_package(), dependency_directory);
     REQUIRE(dependency.ok());
     const auto dependency_archive = temp.path / "dependency-archive.apkg";
     auto packed_dependency = pack_apkg_archive(dependency_directory, dependency_archive);
@@ -1537,8 +1481,7 @@ TEST_CASE("composite APKG bundles exact dependencies and installs into an empty 
 
     PluginInstallOptions dependency_install;
     dependency_install.plugin_store_root = temp.path / "build-store";
-    auto installed_dependency = install_apkg_package(dependency_archive,
-                                                     dependency_install);
+    auto installed_dependency = install_apkg_package(dependency_archive, dependency_install);
     REQUIRE(installed_dependency.ok());
 
     const auto asset_id = "11111111-1111-4111-8111-111111111111";
@@ -1553,9 +1496,9 @@ TEST_CASE("composite APKG bundles exact dependencies and installs into an empty 
     spec.plugin = build_arithmetic_example_plugin_package();
     spec.plugin.spec.plugin_id = "openocean.composite.pipeline";
     spec.plugin.spec.name = "Composite Pipeline";
-    spec.nodes.push_back(PackageNodeContract{
-        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
-        std::nullopt, PluginNodeActivationMode::kExecAction});
+    spec.nodes.push_back(PackageNodeContract{std::string(kArithmeticExampleNodeId),
+                                             PluginNodeRole::kAlgorithm, std::nullopt,
+                                             PluginNodeActivationMode::kExecAction});
     spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
     spec.execution.composite = CompositeProgramSpec{
         .root_asset_path = "assets/pipeline.oobp.json",
@@ -1565,14 +1508,15 @@ TEST_CASE("composite APKG bundles exact dependencies and installs into an empty 
         .max_call_depth = 64,
         .assets = {},
         .public_bindings = {},
-        .dependencies = {
-            PluginDependencySpec{
-                .plugin_id = packed_dependency.value().manifest.plugin_id,
-                .version = packed_dependency.value().manifest.version,
-                .package_digest = packed_dependency.value().package_digest,
-                .interface_hash = first_interface_hash(packed_dependency.value()),
+        .dependencies =
+            {
+                PluginDependencySpec{
+                    .plugin_id = packed_dependency.value().manifest.plugin_id,
+                    .version = packed_dependency.value().manifest.version,
+                    .package_digest = packed_dependency.value().package_digest,
+                    .interface_hash = first_interface_hash(packed_dependency.value()),
+                },
             },
-        },
     };
 
     CompositeApkgBuildOptions build_options;
@@ -1600,11 +1544,8 @@ TEST_CASE("composite APKG bundles exact dependencies and installs into an empty 
     const auto registry = nlohmann::json::parse(registry_file);
     REQUIRE(registry.at("packages").size() == 2);
     const auto contains_plugin = [&](std::string_view plugin_id) {
-        return std::any_of(registry.at("packages").begin(),
-                           registry.at("packages").end(),
-                           [&](const auto& entry) {
-                               return entry.at("plugin_id") == plugin_id;
-                           });
+        return std::any_of(registry.at("packages").begin(), registry.at("packages").end(),
+                           [&](const auto& entry) { return entry.at("plugin_id") == plugin_id; });
     };
     REQUIRE(contains_plugin("openocean.example.arithmetic"));
     REQUIRE(contains_plugin("openocean.composite.pipeline"));
@@ -1613,22 +1554,20 @@ TEST_CASE("composite APKG bundles exact dependencies and installs into an empty 
     reference_options.bundle_dependencies = false;
     reference_options.dependency_store_root.clear();
     const auto reference_archive = temp.path / "composite-reference.apkg";
-    auto referenced = build_composite_apkg_archive(
-        spec, reference_archive, reference_options);
+    auto referenced = build_composite_apkg_archive(spec, reference_archive, reference_options);
     REQUIRE(referenced.ok());
     PluginInstallOptions missing_dependency_store;
     missing_dependency_store.plugin_store_root = temp.path / "missing-dependency-store";
-    auto missing_dependency = install_apkg_package(
-        reference_archive, missing_dependency_store);
+    auto missing_dependency = install_apkg_package(reference_archive, missing_dependency_store);
     REQUIRE(missing_dependency.is_error());
-    REQUIRE_FALSE(std::filesystem::exists(
-        missing_dependency_store.plugin_store_root / "registry.json"));
+    REQUIRE_FALSE(
+        std::filesystem::exists(missing_dependency_store.plugin_store_root / "registry.json"));
 
     auto drifted = spec;
     drifted.execution.composite->dependencies.front().package_digest =
         "xxh256:" + std::string(64, 'f');
-    auto drifted_build = build_composite_apkg_archive(
-        drifted, temp.path / "composite-drifted.apkg", build_options);
+    auto drifted_build =
+        build_composite_apkg_archive(drifted, temp.path / "composite-drifted.apkg", build_options);
     REQUIRE(drifted_build.is_error());
 }
 
@@ -1639,20 +1578,17 @@ TEST_CASE("composite APKG recursively bundles A to B to C into an empty store",
     build_store.plugin_store_root = temp.path / "build-store";
 
     const auto c_directory = temp.path / "c.apkg";
-    auto c_package = build_apkg_package(build_arithmetic_example_plugin_package(),
-                                        c_directory);
+    auto c_package = build_apkg_package(build_arithmetic_example_plugin_package(), c_directory);
     REQUIRE(c_package.ok());
     const auto c_archive = temp.path / "c-archive.apkg";
     auto c_packed = pack_apkg_archive(c_directory, c_archive);
     REQUIRE(c_packed.ok());
     REQUIRE(install_apkg_package(c_archive, build_store).ok());
 
-    const auto make_composite = [&](std::string plugin_id,
-                                    std::string asset_id,
+    const auto make_composite = [&](std::string plugin_id, std::string asset_id,
                                     std::string asset_path,
                                     std::vector<PluginDependencySpec> dependencies,
-                                    const std::filesystem::path& output,
-                                    bool bundle_dependencies) {
+                                    const std::filesystem::path& output, bool bundle_dependencies) {
         auto asset = composite_asset(asset_id);
         write_text(temp.path / asset_path, asset.to_json());
         auto execution_digest = asset.document.compute_execution_digest();
@@ -1663,9 +1599,9 @@ TEST_CASE("composite APKG recursively bundles A to B to C into an empty store",
         spec.plugin = build_arithmetic_example_plugin_package();
         spec.plugin.spec.plugin_id = std::move(plugin_id);
         spec.plugin.spec.name = spec.plugin.spec.plugin_id;
-        spec.nodes.push_back(PackageNodeContract{
-            std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm,
-            std::nullopt, PluginNodeActivationMode::kExecAction});
+        spec.nodes.push_back(PackageNodeContract{std::string(kArithmeticExampleNodeId),
+                                                 PluginNodeRole::kAlgorithm, std::nullopt,
+                                                 PluginNodeActivationMode::kExecAction});
         spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
         spec.execution.composite = CompositeProgramSpec{
             .root_asset_path = std::move(asset_path),
@@ -1690,9 +1626,8 @@ TEST_CASE("composite APKG recursively bundles A to B to C into an empty store",
         .package_digest = c_packed.value().package_digest,
         .interface_hash = first_interface_hash(c_packed.value()),
     };
-    auto b = make_composite(
-        "openocean.composite.b", "22222222-2222-4222-8222-222222222222",
-        "assets/b.oobp.json", {c_lock}, temp.path / "b.apkg", false);
+    auto b = make_composite("openocean.composite.b", "22222222-2222-4222-8222-222222222222",
+                            "assets/b.oobp.json", {c_lock}, temp.path / "b.apkg", false);
     REQUIRE(b.ok());
     auto b_installed = install_apkg_package(b.value().package_root, build_store);
     REQUIRE(b_installed.ok());
@@ -1703,9 +1638,8 @@ TEST_CASE("composite APKG recursively bundles A to B to C into an empty store",
         .package_digest = b.value().package_digest,
         .interface_hash = first_interface_hash(b.value()),
     };
-    auto a = make_composite(
-        "openocean.composite.a", "33333333-3333-4333-8333-333333333333",
-        "assets/a.oobp.json", {b_lock}, temp.path / "a.apkg", true);
+    auto a = make_composite("openocean.composite.a", "33333333-3333-4333-8333-333333333333",
+                            "assets/a.oobp.json", {b_lock}, temp.path / "a.apkg", true);
     INFO((a.is_error() ? a.status().message() : std::string{}));
     REQUIRE(a.ok());
     REQUIRE(std::count_if(a.value().files.begin(), a.value().files.end(),
@@ -1724,10 +1658,8 @@ TEST_CASE("composite APKG recursively bundles A to B to C into an empty store",
     const auto registry = nlohmann::json::parse(registry_file);
     REQUIRE(registry.at("packages").size() == 3);
     const auto contains = [&](std::string_view plugin_id) {
-        return std::any_of(registry.at("packages").begin(),
-                           registry.at("packages").end(), [&](const auto& entry) {
-                               return entry.at("plugin_id") == plugin_id;
-                           });
+        return std::any_of(registry.at("packages").begin(), registry.at("packages").end(),
+                           [&](const auto& entry) { return entry.at("plugin_id") == plugin_id; });
     };
     CHECK(contains("openocean.composite.a"));
     CHECK(contains("openocean.composite.b"));

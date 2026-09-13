@@ -1,9 +1,5 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-#include "openocean/hashing/digest.hpp"
-#include "openocean/simulation/scheduler.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -12,7 +8,13 @@
 #include <unordered_map>
 #include <vector>
 
-namespace openocean::runtime { class RunContext; }
+#include "openocean/base/result.hpp"
+#include "openocean/hashing/digest.hpp"
+#include "openocean/simulation/scheduler.hpp"
+
+namespace openocean::runtime {
+class RunContext;
+}
 
 namespace openocean::simulation {
 
@@ -36,8 +38,8 @@ struct ActivationResult {
 class StatefulExecutor {
 public:
     virtual ~StatefulExecutor() = default;
-    [[nodiscard]] virtual Result<ActivationResult> activate(
-        const SimulationEvent& event, runtime::RunContext& context) = 0;
+    [[nodiscard]] virtual Result<ActivationResult> activate(const SimulationEvent& event,
+                                                            runtime::RunContext& context) = 0;
     [[nodiscard]] virtual hashing::Digest state_digest() const = 0;
     [[nodiscard]] virtual Result<StateCheckpointPayload> checkpoint() const = 0;
     [[nodiscard]] virtual Status restore(const StateCheckpointPayload& payload) = 0;

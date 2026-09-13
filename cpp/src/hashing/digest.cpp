@@ -35,24 +35,21 @@ Digest Digest::from_hex(const std::string& hex) {
     Digest d{};
     if (hex.size() < kSize * 2) return d;
     for (std::size_t i = 0; i < kSize; ++i) {
-        d.bytes[i] = static_cast<std::uint8_t>(
-            std::stoul(hex.substr(i * 2, 2), nullptr, 16));
+        d.bytes[i] = static_cast<std::uint8_t>(std::stoul(hex.substr(i * 2, 2), nullptr, 16));
     }
     return d;
 }
 
 std::string Digest::short_hex() const {
 #if OO_HAS_FORMAT
-    return std::format("{:02x}{:02x}{:02x}{:02x}...",
-        static_cast<unsigned>(bytes[0]), static_cast<unsigned>(bytes[1]),
-        static_cast<unsigned>(bytes[2]), static_cast<unsigned>(bytes[3]));
+    return std::format("{:02x}{:02x}{:02x}{:02x}...", static_cast<unsigned>(bytes[0]),
+                       static_cast<unsigned>(bytes[1]), static_cast<unsigned>(bytes[2]),
+                       static_cast<unsigned>(bytes[3]));
 #else
     std::ostringstream oss;
-    oss << std::hex << std::setfill('0')
-        << std::setw(2) << static_cast<unsigned>(bytes[0])
-        << std::setw(2) << static_cast<unsigned>(bytes[1])
-        << std::setw(2) << static_cast<unsigned>(bytes[2])
-        << std::setw(2) << static_cast<unsigned>(bytes[3])
+    oss << std::hex << std::setfill('0') << std::setw(2) << static_cast<unsigned>(bytes[0])
+        << std::setw(2) << static_cast<unsigned>(bytes[1]) << std::setw(2)
+        << static_cast<unsigned>(bytes[2]) << std::setw(2) << static_cast<unsigned>(bytes[3])
         << "...";
     return oss.str();
 #endif

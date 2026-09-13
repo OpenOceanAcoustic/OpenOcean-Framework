@@ -1,20 +1,18 @@
-#include "openocean/types/type_registry.hpp"
-#include "openocean/types/type_relation.hpp"
-
 #include <algorithm>
 #include <utility>
+
+#include "openocean/types/type_registry.hpp"
+#include "openocean/types/type_relation.hpp"
 
 namespace openocean {
 namespace types {
 
 namespace {
 
-void add_type_error(TypeCheckResult& result,
-                    std::string code,
-                    std::string message,
-                    std::string field_path,
-                    std::string suggestion = {}) {
-    diagnostics::Diagnostic diag = diagnostics::Diagnostic::error(std::move(code), std::move(message));
+void add_type_error(TypeCheckResult& result, std::string code, std::string message,
+                    std::string field_path, std::string suggestion = {}) {
+    diagnostics::Diagnostic diag =
+        diagnostics::Diagnostic::error(std::move(code), std::move(message));
     diag.field_path = std::move(field_path);
     diag.suggestion = std::move(suggestion);
     result.compatible = false;
@@ -49,28 +47,19 @@ bool SamplingConstraint::compatible_with(const SamplingConstraint& target) const
 }
 
 bool SamplingConstraint::operator==(const SamplingConstraint& rhs) const noexcept {
-    return sample_rate_hz == rhs.sample_rate_hz &&
-           frame_size == rhs.frame_size &&
+    return sample_rate_hz == rhs.sample_rate_hz && frame_size == rhs.frame_size &&
            time_reference == rhs.time_reference;
 }
 
 bool PinType::operator==(const PinType& rhs) const noexcept {
-    return id == rhs.id &&
-           schema_id == rhs.schema_id &&
-           contract_version == rhs.contract_version &&
-           unit == rhs.unit &&
-           coordinate_frame == rhs.coordinate_frame &&
-           sampling == rhs.sampling;
+    return id == rhs.id && schema_id == rhs.schema_id && contract_version == rhs.contract_version &&
+           unit == rhs.unit && coordinate_frame == rhs.coordinate_frame && sampling == rhs.sampling;
 }
 
-bool TypeCheckResult::ok() const noexcept {
-    return compatible && diagnostics.empty();
-}
+bool TypeCheckResult::ok() const noexcept { return compatible && diagnostics.empty(); }
 
-void TypeCheckResult::add_error(std::string code,
-                                std::string message,
-                                const TypeCheckContext& context,
-                                std::string field_path,
+void TypeCheckResult::add_error(std::string code, std::string message,
+                                const TypeCheckContext& context, std::string field_path,
                                 std::string suggestion) {
     auto diag = diagnostics::Diagnostic::error(std::move(code), std::move(message));
     diag.node_id = context.to_node_id.empty() ? context.from_node_id : context.to_node_id;
@@ -102,8 +91,7 @@ TypeCheckResult validate_pin_type(const PinType& type) {
     return result;
 }
 
-TypeCheckResult check_pin_type_compatibility(const PinType& source,
-                                             const PinType& target,
+TypeCheckResult check_pin_type_compatibility(const PinType& source, const PinType& target,
                                              const TypeCheckContext& context) {
     TypeCheckResult result;
 
@@ -134,28 +122,21 @@ TypeCheckResult check_pin_type_compatibility(const PinType& source,
                          "Insert an explicit conversion node or register a safe conversion rule.");
     }
     if (source.contract_version != target.contract_version) {
-        result.add_error("OO-TYPES-REL-002",
-                         "contract_version mismatch",
-                         context, "contract_version",
+        result.add_error("OO-TYPES-REL-002", "contract_version mismatch", context,
+                         "contract_version",
                          "Use compatible schema versions or add a version adapter.");
     }
     if (!source.unit.compatible_with(target.unit)) {
-        result.add_error("OO-TYPES-REL-005",
-                         "unit constraint mismatch",
-                         context, "unit",
+        result.add_error("OO-TYPES-REL-005", "unit constraint mismatch", context, "unit",
                          "Insert a unit conversion node or connect matching units.");
     }
     if (!source.coordinate_frame.empty() && !target.coordinate_frame.empty() &&
         source.coordinate_frame != target.coordinate_frame) {
-        result.add_error("OO-TYPES-REL-006",
-                         "coordinate frame mismatch",
-                         context, "coordinate_frame",
-                         "Insert a coordinate transform node.");
+        result.add_error("OO-TYPES-REL-006", "coordinate frame mismatch", context,
+                         "coordinate_frame", "Insert a coordinate transform node.");
     }
     if (!source.sampling.compatible_with(target.sampling)) {
-        result.add_error("OO-TYPES-REL-008",
-                         "sampling constraint mismatch",
-                         context, "sampling",
+        result.add_error("OO-TYPES-REL-008", "sampling constraint mismatch", context, "sampling",
                          "Resample or frame the signal before connecting it.");
     }
 
@@ -163,9 +144,7 @@ TypeCheckResult check_pin_type_compatibility(const PinType& source,
 }
 
 bool ConversionRule::operator==(const ConversionRule& rhs) const noexcept {
-    return id == rhs.id &&
-           from_type_id == rhs.from_type_id &&
-           to_type_id == rhs.to_type_id &&
+    return id == rhs.id && from_type_id == rhs.from_type_id && to_type_id == rhs.to_type_id &&
            explicit_node_required == rhs.explicit_node_required &&
            conversion_node_manifest_id == rhs.conversion_node_manifest_id &&
            suggestion == rhs.suggestion;
@@ -176,8 +155,8 @@ TypeCheckResult TypeRegistry::register_type(PinType type) {
     if (!validation.ok()) return validation;
     if (find_type(type.id) != nullptr) {
         TypeCheckResult result;
-        add_type_error(result, "OO-TYPES-REG-001", "duplicate pin type id: " + type.id,
-                       "id", "PinType ids must be unique inside a TypeRegistry.");
+        add_type_error(result, "OO-TYPES-REG-001", "duplicate pin type id: " + type.id, "id",
+                       "PinType ids must be unique inside a TypeRegistry.");
         return result;
     }
     types_.push_back(std::move(type));
@@ -192,17 +171,17 @@ bool TypeRegistry::register_conversion(ConversionRule rule) {
 }
 
 const PinType* TypeRegistry::find_type(std::string_view type_id) const noexcept {
-    auto it = std::find_if(types_.begin(), types_.end(), [&](const PinType& type) {
-        return type.id == type_id;
-    });
+    auto it = std::find_if(types_.begin(), types_.end(),
+                           [&](const PinType& type) { return type.id == type_id; });
     return it == types_.end() ? nullptr : &(*it);
 }
 
 const ConversionRule* TypeRegistry::find_conversion(std::string_view from_type_id,
                                                     std::string_view to_type_id) const noexcept {
-    auto it = std::find_if(conversions_.begin(), conversions_.end(), [&](const ConversionRule& rule) {
-        return rule.from_type_id == from_type_id && rule.to_type_id == to_type_id;
-    });
+    auto it =
+        std::find_if(conversions_.begin(), conversions_.end(), [&](const ConversionRule& rule) {
+            return rule.from_type_id == from_type_id && rule.to_type_id == to_type_id;
+        });
     return it == conversions_.end() ? nullptr : &(*it);
 }
 
@@ -213,13 +192,13 @@ TypeCheckResult TypeRegistry::check_connection(std::string_view from_type_id,
     const auto* source = find_type(from_type_id);
     const auto* target = find_type(to_type_id);
     if (source == nullptr) {
-        result.add_error("OO-TYPES-REG-002", "source pin type is not registered",
-                         context, "from_type_id",
+        result.add_error("OO-TYPES-REG-002", "source pin type is not registered", context,
+                         "from_type_id",
                          "Register the source PinType before checking graph connections.");
     }
     if (target == nullptr) {
-        result.add_error("OO-TYPES-REG-003", "target pin type is not registered",
-                         context, "to_type_id",
+        result.add_error("OO-TYPES-REG-003", "target pin type is not registered", context,
+                         "to_type_id",
                          "Register the target PinType before checking graph connections.");
     }
     if (source == nullptr || target == nullptr) return result;
@@ -232,12 +211,12 @@ TypeCheckResult TypeRegistry::check_connection(std::string_view from_type_id,
         converted.compatible = !conversion->explicit_node_required;
         converted.requires_explicit_conversion = conversion->explicit_node_required;
         if (conversion->explicit_node_required) {
-            converted.add_error("OO-TYPES-REL-009",
-                                "connection requires an explicit conversion node",
-                                context, "conversion",
-                                conversion->suggestion.empty()
-                                    ? "Insert conversion node: " + conversion->conversion_node_manifest_id
-                                    : conversion->suggestion);
+            converted.add_error(
+                "OO-TYPES-REL-009", "connection requires an explicit conversion node", context,
+                "conversion",
+                conversion->suggestion.empty()
+                    ? "Insert conversion node: " + conversion->conversion_node_manifest_id
+                    : conversion->suggestion);
         }
         return converted;
     }
@@ -250,8 +229,7 @@ void TypeRegistry::clear() noexcept {
     conversions_.clear();
 }
 
-TypeCheckResult TypeRelation::check(const PinType& source,
-                                    const PinType& target,
+TypeCheckResult TypeRelation::check(const PinType& source, const PinType& target,
                                     const TypeCheckContext& context) {
     return check_pin_type_compatibility(source, target, context);
 }

@@ -2,15 +2,15 @@
 /// @file hot_reload.hpp
 /// @brief M19 restart-safe plugin generation manager.
 
-#include "openocean/base/result.hpp"
-#include "openocean/plugin/manifest.hpp"
-
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/plugin/manifest.hpp"
 
 namespace openocean {
 namespace plugin {
@@ -26,7 +26,7 @@ struct PluginGeneration {
     std::vector<PluginManifest> manifests;
 
     [[nodiscard]] const PluginManifest* find_manifest(std::string_view plugin_id,
-                                                       std::string_view version = {}) const noexcept;
+                                                      std::string_view version = {}) const noexcept;
 };
 
 struct ReloadEvent {
@@ -46,8 +46,8 @@ public:
     [[nodiscard]] std::uint64_t current_generation() const noexcept;
     [[nodiscard]] std::vector<ReloadEvent> events() const;
 
-    [[nodiscard]] Result<std::uint64_t> install_generation(std::vector<PluginManifest> manifests,
-                                                           ReloadPolicy policy = ReloadPolicy::kRestartSafe);
+    [[nodiscard]] Result<std::uint64_t> install_generation(
+        std::vector<PluginManifest> manifests, ReloadPolicy policy = ReloadPolicy::kRestartSafe);
 
 private:
     mutable std::mutex mutex_;

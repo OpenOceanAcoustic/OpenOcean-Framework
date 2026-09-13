@@ -9,8 +9,8 @@ ValidationResult SchemaRegistry::register_schema(Schema schema) {
 
     auto name = schema.name;
     if (schemas_.find(name) != schemas_.end()) {
-        validation.add_error("OO-SCHEMA-REGISTRY-001", "schema already registered: " + name,
-                             "name", "Use a unique schema name or clear the registry.");
+        validation.add_error("OO-SCHEMA-REGISTRY-001", "schema already registered: " + name, "name",
+                             "Use a unique schema name or clear the registry.");
         return validation;
     }
 

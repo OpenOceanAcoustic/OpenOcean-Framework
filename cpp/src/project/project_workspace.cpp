@@ -1,18 +1,17 @@
 #include "openocean/project/project_workspace.hpp"
 
-#include "openocean/cache/fingerprint.hpp"
-#include "openocean/resource/atomic_file_writer.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <sstream>
 #include <utility>
+
+#include "openocean/cache/fingerprint.hpp"
+#include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean::project {
 namespace {
@@ -32,23 +31,22 @@ struct DurableRecord {
     std::vector<std::pair<AssetId, AssetState>> after;
 };
 
-[[nodiscard]] Status workspace_error(ErrorCode code,
-                                     std::string message,
-                                     std::string field,
+[[nodiscard]] Status workspace_error(ErrorCode code, std::string message, std::string field,
                                      std::string suggestion) {
-    return Status::Error(code, std::move(message), "project.workspace", {}, {},
-                         std::move(field), std::move(suggestion));
+    return Status::Error(code, std::move(message), "project.workspace", {}, {}, std::move(field),
+                         std::move(suggestion));
 }
 
 [[nodiscard]] bool safe_asset_path(const fs::path& path) {
     if (path.empty() || path.is_absolute() || path.has_root_name() ||
-        path.generic_string().find('\0') != std::string::npos ||
-        path.lexically_normal() != path) return false;
+        path.generic_string().find('\0') != std::string::npos || path.lexically_normal() != path)
+        return false;
     auto it = path.begin();
     if (it == path.end() || it->generic_string() != "Assets") return false;
     ++it;
     if (it == path.end() || it->generic_string() != "Blueprints") return false;
-    for (const auto& part : path) if (part == "." || part == "..") return false;
+    for (const auto& part : path)
+        if (part == "." || part == "..") return false;
     return path.filename().string().ends_with(".oobp.json");
 }
 
@@ -62,9 +60,10 @@ struct DurableRecord {
 }
 
 [[nodiscard]] Json state_json(const AssetState& state) {
-    return Json{{"asset", state.asset.has_value() ? Json::parse(state.asset->to_json()) : Json(nullptr)},
-                {"relative_path", state.relative_path},
-                {"deleted", state.deleted}};
+    return Json{
+        {"asset", state.asset.has_value() ? Json::parse(state.asset->to_json()) : Json(nullptr)},
+        {"relative_path", state.relative_path},
+        {"deleted", state.deleted}};
 }
 
 [[nodiscard]] Json states_json(const std::vector<std::pair<AssetId, AssetState>>& states) {
@@ -77,10 +76,14 @@ struct DurableRecord {
 
 [[nodiscard]] std::string relation_text(TransactionRelation relation) {
     switch (relation) {
-        case TransactionRelation::kNormal: return "normal";
-        case TransactionRelation::kUndo: return "undo";
-        case TransactionRelation::kRedo: return "redo";
-        case TransactionRelation::kRecovery: return "recovery";
+        case TransactionRelation::kNormal:
+            return "normal";
+        case TransactionRelation::kUndo:
+            return "undo";
+        case TransactionRelation::kRedo:
+            return "redo";
+        case TransactionRelation::kRecovery:
+            return "recovery";
     }
     return "normal";
 }
@@ -92,11 +95,11 @@ struct DurableRecord {
     return TransactionRelation::kNormal;
 }
 
-[[nodiscard]] Json record_json(const DurableRecord& record,
-                               std::string_view state,
+[[nodiscard]] Json record_json(const DurableRecord& record, std::string_view state,
                                bool include_hash) {
     Json affected = Json::array();
-    for (const auto& asset_id : record.summary.affected_assets) affected.push_back(asset_id.value());
+    for (const auto& asset_id : record.summary.affected_assets)
+        affected.push_back(asset_id.value());
     Json out{{"format", "openocean.blueprint_transaction"},
              {"format_version", 1},
              {"state", state},
@@ -106,7 +109,8 @@ struct DurableRecord {
              {"timestamp_utc_ms", record.summary.timestamp_utc_ms},
              {"relation", relation_text(record.summary.relation)},
              {"target_transaction_id", record.summary.target_transaction_id.has_value()
-                 ? Json(record.summary.target_transaction_id->value()) : Json(nullptr)},
+                                           ? Json(record.summary.target_transaction_id->value())
+                                           : Json(nullptr)},
              {"previous_hash", record.summary.previous_hash},
              {"affected_assets", std::move(affected)},
              {"before", states_json(record.before)},
@@ -117,8 +121,7 @@ struct DurableRecord {
 
 [[nodiscard]] Result<std::string> calculate_record_hash(const DurableRecord& record) {
     cache::FingerprintBuilder builder;
-    auto status = builder.feed_json("project_transaction",
-                                    record_json(record, "committed", false));
+    auto status = builder.feed_json("project_transaction", record_json(record, "committed", false));
     if (!status.ok()) return Result<std::string>::Error(std::move(status));
     auto hash = builder.finalize_checked();
     if (hash.is_error()) return Result<std::string>::Error(hash.status());
@@ -126,12 +129,12 @@ struct DurableRecord {
 }
 
 [[nodiscard]] Result<AssetState> parse_state(const Json& json) {
-    if (!json.is_object() || !json.contains("asset") ||
-        !json.contains("relative_path") || !json["relative_path"].is_string() ||
-        !json.contains("deleted") || !json["deleted"].is_boolean()) {
-        return Result<AssetState>::Error(workspace_error(
-            ErrorCode::kSchemaViolation, "transaction asset state is malformed",
-            "journal.state", "Restore the journal from a valid backup."));
+    if (!json.is_object() || !json.contains("asset") || !json.contains("relative_path") ||
+        !json["relative_path"].is_string() || !json.contains("deleted") ||
+        !json["deleted"].is_boolean()) {
+        return Result<AssetState>::Error(
+            workspace_error(ErrorCode::kSchemaViolation, "transaction asset state is malformed",
+                            "journal.state", "Restore the journal from a valid backup."));
     }
     AssetState state;
     state.relative_path = json["relative_path"].get<std::string>();
@@ -144,11 +147,11 @@ struct DurableRecord {
     return Result<AssetState>::Ok(std::move(state));
 }
 
-[[nodiscard]] Result<std::vector<std::pair<AssetId, AssetState>>> parse_states(
-    const Json& json) {
-    if (!json.is_array()) return Result<std::vector<std::pair<AssetId, AssetState>>>::Error(
-        workspace_error(ErrorCode::kSchemaViolation, "transaction states must be an array",
-                        "journal.states", "Restore the journal from a valid backup."));
+[[nodiscard]] Result<std::vector<std::pair<AssetId, AssetState>>> parse_states(const Json& json) {
+    if (!json.is_array())
+        return Result<std::vector<std::pair<AssetId, AssetState>>>::Error(
+            workspace_error(ErrorCode::kSchemaViolation, "transaction states must be an array",
+                            "journal.states", "Restore the journal from a valid backup."));
     std::vector<std::pair<AssetId, AssetState>> out;
     for (const auto& item : json) {
         if (!item.is_object() || !item.contains("asset_id") || !item["asset_id"].is_string() ||
@@ -158,9 +161,11 @@ struct DurableRecord {
                                 "journal.states", "Restore the journal from a valid backup."));
         }
         auto asset_id = AssetId::parse(item["asset_id"].get<std::string>());
-        if (asset_id.is_error()) return Result<std::vector<std::pair<AssetId, AssetState>>>::Error(asset_id.status());
+        if (asset_id.is_error())
+            return Result<std::vector<std::pair<AssetId, AssetState>>>::Error(asset_id.status());
         auto state = parse_state(item["state"]);
-        if (state.is_error()) return Result<std::vector<std::pair<AssetId, AssetState>>>::Error(state.status());
+        if (state.is_error())
+            return Result<std::vector<std::pair<AssetId, AssetState>>>::Error(state.status());
         out.emplace_back(std::move(asset_id).value(), std::move(state).value());
     }
     return Result<std::vector<std::pair<AssetId, AssetState>>>::Ok(std::move(out));
@@ -171,8 +176,8 @@ struct DurableRecord {
     if (!json.is_object() || json.value("format", "") != "openocean.blueprint_transaction" ||
         json.value("format_version", 0U) != 1U || json.value("state", "") != "committed") {
         return Result<DurableRecord>::Error(workspace_error(
-            ErrorCode::kCacheCorrupt, "journal record is not a committed transaction",
-            "journal", "Do not replay malformed or prepared transaction records."));
+            ErrorCode::kCacheCorrupt, "journal record is not a committed transaction", "journal",
+            "Do not replay malformed or prepared transaction records."));
     }
     try {
         auto transaction_id = AssetId::parse(json.value("transaction_id", ""));
@@ -210,9 +215,9 @@ struct DurableRecord {
         }
         return Result<DurableRecord>::Ok(std::move(record));
     } catch (const Json::exception&) {
-        return Result<DurableRecord>::Error(workspace_error(
-            ErrorCode::kSchemaViolation, "journal record field type mismatch", "journal",
-            "Restore the journal from a valid backup."));
+        return Result<DurableRecord>::Error(
+            workspace_error(ErrorCode::kSchemaViolation, "journal record field type mismatch",
+                            "journal", "Restore the journal from a valid backup."));
     }
 }
 
@@ -226,25 +231,30 @@ struct DurableRecord {
 [[nodiscard]] Result<std::pair<RecoveryCandidate, BlueprintAsset>> parse_recovery_file(
     const fs::path& path) {
     std::ifstream input(path, std::ios::binary);
-    if (!input.is_open()) return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(
-        workspace_error(ErrorCode::kFileNotFound, "recovery candidate cannot be opened",
-                        "recovery.path", "Refresh the recovery candidate list."));
+    if (!input.is_open())
+        return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(
+            workspace_error(ErrorCode::kFileNotFound, "recovery candidate cannot be opened",
+                            "recovery.path", "Refresh the recovery candidate list."));
     std::ostringstream text;
     text << input.rdbuf();
     auto json = Json::parse(text.str(), nullptr, false);
     if (!json.is_object() || json.value("format", "") != "openocean.blueprint_autosave" ||
         json.value("format_version", 0U) != 1U || !json.contains("asset")) {
-        return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(workspace_error(
-            ErrorCode::kCacheCorrupt, "autosave file is malformed", "recovery",
-            "Discard the damaged recovery candidate."));
+        return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(
+            workspace_error(ErrorCode::kCacheCorrupt, "autosave file is malformed", "recovery",
+                            "Discard the damaged recovery candidate."));
     }
     try {
         auto candidate_id = AssetId::parse(json.at("candidate_id").get<std::string>());
-        if (candidate_id.is_error()) return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(candidate_id.status());
+        if (candidate_id.is_error())
+            return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(
+                candidate_id.status());
         auto asset_id = AssetId::parse(json.at("asset_id").get<std::string>());
-        if (asset_id.is_error()) return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(asset_id.status());
+        if (asset_id.is_error())
+            return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(asset_id.status());
         auto asset = BlueprintAsset::from_json(json.at("asset").dump());
-        if (asset.is_error()) return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(asset.status());
+        if (asset.is_error())
+            return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(asset.status());
         if (asset.value().asset_id != asset_id.value()) {
             return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(workspace_error(
                 ErrorCode::kCacheCorrupt, "autosave AssetId does not match embedded asset",
@@ -259,9 +269,9 @@ struct DurableRecord {
         return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Ok(
             {std::move(candidate), std::move(asset).value()});
     } catch (const Json::exception&) {
-        return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(workspace_error(
-            ErrorCode::kSchemaViolation, "autosave field type mismatch", "recovery",
-            "Discard the damaged recovery candidate."));
+        return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(
+            workspace_error(ErrorCode::kSchemaViolation, "autosave field type mismatch", "recovery",
+                            "Discard the damaged recovery candidate."));
     }
 }
 
@@ -289,8 +299,10 @@ struct ProjectWorkspace::Impl {
 
     void apply_states(const std::vector<std::pair<AssetId, AssetState>>& states) {
         for (const auto& [asset_id, state] : states) {
-            if (!state.asset.has_value()) assets.erase(asset_id);
-            else assets[asset_id] = state;
+            if (!state.asset.has_value())
+                assets.erase(asset_id);
+            else
+                assets[asset_id] = state;
         }
     }
 
@@ -303,12 +315,14 @@ struct ProjectWorkspace::Impl {
         }
         if (!record_value.summary.target_transaction_id.has_value()) return;
         if (record_value.summary.relation == TransactionRelation::kUndo) {
-            if (!undo_stack.empty() && undo_stack.back() == *record_value.summary.target_transaction_id) {
+            if (!undo_stack.empty() &&
+                undo_stack.back() == *record_value.summary.target_transaction_id) {
                 undo_stack.pop_back();
             }
             redo_stack.push_back(*record_value.summary.target_transaction_id);
         } else {
-            if (!redo_stack.empty() && redo_stack.back() == *record_value.summary.target_transaction_id) {
+            if (!redo_stack.empty() &&
+                redo_stack.back() == *record_value.summary.target_transaction_id) {
                 redo_stack.pop_back();
             }
             undo_stack.push_back(*record_value.summary.target_transaction_id);
@@ -326,13 +340,15 @@ struct ProjectWorkspace::Impl {
         }
         record_value.summary.sequence = sequence + 1U;
         record_value.summary.previous_hash = last_hash;
-        record_value.summary.timestamp_utc_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
+        record_value.summary.timestamp_utc_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch())
+                .count();
         auto hash = calculate_record_hash(record_value);
         if (hash.is_error()) return Result<TransactionResult>::Error(hash.status());
         record_value.summary.record_hash = std::move(hash).value();
-        const auto path = store.root() / ".openocean/journal" /
-                          journal_filename(record_value.summary);
+        const auto path =
+            store.root() / ".openocean/journal" / journal_filename(record_value.summary);
         auto status = atomic_write(path, record_json(record_value, "prepared", true).dump());
         if (!status.ok()) return Result<TransactionResult>::Error(std::move(status));
         status = atomic_write(path, record_json(record_value, "committed", true).dump());
@@ -353,8 +369,7 @@ struct ProjectWorkspace::Impl {
     }
 };
 
-ProjectWorkspace::ProjectWorkspace(std::unique_ptr<Impl> impl) noexcept
-    : impl_(std::move(impl)) {}
+ProjectWorkspace::ProjectWorkspace(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 ProjectWorkspace::~ProjectWorkspace() = default;
 void ProjectWorkspace::set_asset_validator(AssetValidator validator) {
     impl_->asset_validator = std::move(validator);
@@ -369,10 +384,10 @@ Result<ProjectWorkspace> ProjectWorkspace::open(ProjectStore store) {
         auto asset = impl->store.load_asset(asset_id);
         if (asset.is_error()) return Result<ProjectWorkspace>::Error(asset.status());
         impl->assets.emplace(asset_id, AssetState{
-            .asset = std::move(asset).value(),
-            .relative_path = entry.relative_path,
-            .deleted = false,
-        });
+                                           .asset = std::move(asset).value(),
+                                           .relative_path = entry.relative_path,
+                                           .deleted = false,
+                                       });
     }
 
     std::vector<fs::path> journal_paths;
@@ -383,9 +398,10 @@ Result<ProjectWorkspace> ProjectWorkspace::open(ProjectStore store) {
             journal_paths.push_back(it->path());
         }
     }
-    if (ec) return Result<ProjectWorkspace>::Error(workspace_error(
-        ErrorCode::kIoError, "unable to scan project transaction journal", "journal",
-        "Repair filesystem permissions before opening the project."));
+    if (ec)
+        return Result<ProjectWorkspace>::Error(workspace_error(
+            ErrorCode::kIoError, "unable to scan project transaction journal", "journal",
+            "Repair filesystem permissions before opening the project."));
     std::sort(journal_paths.begin(), journal_paths.end());
     for (const auto& path : journal_paths) {
         std::ifstream input(path, std::ios::binary);
@@ -430,27 +446,28 @@ Result<ProjectWorkspace> ProjectWorkspace::open(ProjectStore store) {
     const auto purged_path = impl->store.root() / ".openocean/trash/purged.json";
     if (fs::exists(purged_path, ec)) {
         std::ifstream input(purged_path, std::ios::binary);
-        const auto value = Json::parse(std::string(std::istreambuf_iterator<char>(input), {}),
-                                       nullptr, false);
+        const auto value =
+            Json::parse(std::string(std::istreambuf_iterator<char>(input), {}), nullptr, false);
         if (!value.is_object() || value.value("format", "") != "openocean.purged_assets" ||
             value.value("format_version", 0U) != 1U || !value.contains("asset_ids") ||
             !value["asset_ids"].is_array()) {
-            return Result<ProjectWorkspace>::Error(workspace_error(
-                ErrorCode::kCacheCorrupt, "purged asset registry is malformed", "trash",
-                "Restore the project from a validated backup."));
+            return Result<ProjectWorkspace>::Error(
+                workspace_error(ErrorCode::kCacheCorrupt, "purged asset registry is malformed",
+                                "trash", "Restore the project from a validated backup."));
         }
         for (const auto& item : value["asset_ids"]) {
-            if (!item.is_string()) return Result<ProjectWorkspace>::Error(workspace_error(
-                ErrorCode::kCacheCorrupt, "purged AssetId must be a string", "trash.asset_ids",
-                "Restore the project from a validated backup."));
+            if (!item.is_string())
+                return Result<ProjectWorkspace>::Error(workspace_error(
+                    ErrorCode::kCacheCorrupt, "purged AssetId must be a string", "trash.asset_ids",
+                    "Restore the project from a validated backup."));
             auto asset_id = AssetId::parse(item.get<std::string>());
             if (asset_id.is_error()) return Result<ProjectWorkspace>::Error(asset_id.status());
             impl->purged_assets.insert(std::move(asset_id).value());
         }
     } else if (ec) {
-        return Result<ProjectWorkspace>::Error(workspace_error(
-            ErrorCode::kIoError, "unable to inspect purged asset registry", "trash",
-            "Repair project directory permissions."));
+        return Result<ProjectWorkspace>::Error(
+            workspace_error(ErrorCode::kIoError, "unable to inspect purged asset registry", "trash",
+                            "Repair project directory permissions."));
     }
     return Result<ProjectWorkspace>::Ok(ProjectWorkspace(std::move(impl)));
 }
@@ -461,20 +478,22 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
             ErrorCode::kPermissionDenied, "read-only project cannot apply transactions", "mode",
             "Open the project with its exclusive writer lock."));
     }
-    if (transaction.transaction_id.empty() || transaction.author.empty() || transaction.commands.empty()) {
+    if (transaction.transaction_id.empty() || transaction.author.empty() ||
+        transaction.commands.empty()) {
         return Result<TransactionResult>::Error(workspace_error(
             ErrorCode::kFieldMissing, "transaction id, author and commands are required",
             "transaction", "Provide one identified non-empty transaction."));
     }
-    if (transaction.expected_sequence.has_value() && *transaction.expected_sequence != impl_->sequence) {
+    if (transaction.expected_sequence.has_value() &&
+        *transaction.expected_sequence != impl_->sequence) {
         return Result<TransactionResult>::Error(workspace_error(
             ErrorCode::kInvalidArgument, "transaction sequence conflicts with project history",
             "expected_sequence", "Reload project history and retry against the current sequence."));
     }
     if (impl_->record(transaction.transaction_id) != nullptr) {
-        return Result<TransactionResult>::Error(workspace_error(
-            ErrorCode::kInvalidArgument, "transaction id already exists", "transaction_id",
-            "Generate one unique UUID v4 transaction id."));
+        return Result<TransactionResult>::Error(
+            workspace_error(ErrorCode::kInvalidArgument, "transaction id already exists",
+                            "transaction_id", "Generate one unique UUID v4 transaction id."));
     }
 
     auto candidate = impl_->assets;
@@ -484,14 +503,13 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
         auto found = candidate.find(command.asset_id);
         auto* stored = found == candidate.end() ? nullptr : &found->second.asset;
         auto* current_asset = stored != nullptr && stored->has_value() ? &stored->value() : nullptr;
-        if (command.kind != AssetCommandKind::kCreate &&
-            command.expected_revision.has_value() &&
+        if (command.kind != AssetCommandKind::kCreate && command.expected_revision.has_value() &&
             found != candidate.end() && current_asset != nullptr &&
             *command.expected_revision != current_asset->document.revision) {
-            return Result<TransactionResult>::Error(workspace_error(
-                ErrorCode::kInvalidArgument, "asset revision conflict",
-                "commands.expected_revision",
-                "Reload the asset and retry against its current revision."));
+            return Result<TransactionResult>::Error(
+                workspace_error(ErrorCode::kInvalidArgument, "asset revision conflict",
+                                "commands.expected_revision",
+                                "Reload the asset and retry against its current revision."));
         }
         switch (command.kind) {
             case AssetCommandKind::kCreate:
@@ -499,20 +517,22 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
                     command.asset->asset_id != command.asset_id ||
                     !safe_asset_path(command.relative_path)) {
                     return Result<TransactionResult>::Error(workspace_error(
-                        ErrorCode::kInvalidArgument, "invalid asset create command", "commands.create",
+                        ErrorCode::kInvalidArgument, "invalid asset create command",
+                        "commands.create",
                         "Use a new AssetId, valid asset and normalized Blueprint path."));
                 }
-                candidate.emplace(command.asset_id, AssetState{
-                    .asset = command.asset,
-                    .relative_path = command.relative_path.generic_string(),
-                    .deleted = false,
-                });
+                candidate.emplace(command.asset_id,
+                                  AssetState{
+                                      .asset = command.asset,
+                                      .relative_path = command.relative_path.generic_string(),
+                                      .deleted = false,
+                                  });
                 break;
             case AssetCommandKind::kApplyGraphPatch: {
                 if (found == candidate.end() || found->second.deleted || current_asset == nullptr) {
                     return Result<TransactionResult>::Error(workspace_error(
-                        ErrorCode::kFileNotFound, "transaction asset does not exist", "commands.asset_id",
-                        "Apply patches only to active project assets."));
+                        ErrorCode::kFileNotFound, "transaction asset does not exist",
+                        "commands.asset_id", "Apply patches only to active project assets."));
                 }
                 command.patch.expected_revision = current_asset->document.revision;
                 auto applied = blueprint::apply_patch(current_asset->document, command.patch);
@@ -521,8 +541,8 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
                 break;
             }
             case AssetCommandKind::kReplaceDocument:
-                if (found == candidate.end() || found->second.deleted || !command.asset.has_value() ||
-                    command.asset->asset_id != command.asset_id) {
+                if (found == candidate.end() || found->second.deleted ||
+                    !command.asset.has_value() || command.asset->asset_id != command.asset_id) {
                     return Result<TransactionResult>::Error(workspace_error(
                         ErrorCode::kInvalidArgument, "invalid asset replacement", "commands.asset",
                         "Replace one existing asset with the same stable AssetId."));
@@ -530,51 +550,60 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
                 found->second.asset = command.asset;
                 break;
             case AssetCommandKind::kRename:
-                if (found == candidate.end() || found->second.deleted || current_asset == nullptr || !safe_asset_path(command.relative_path)) {
-                    return Result<TransactionResult>::Error(workspace_error(
-                        ErrorCode::kInvalidArgument, "invalid asset rename", "commands.relative_path",
-                        "Rename an active asset to a normalized Blueprint path."));
+                if (found == candidate.end() || found->second.deleted || current_asset == nullptr ||
+                    !safe_asset_path(command.relative_path)) {
+                    return Result<TransactionResult>::Error(
+                        workspace_error(ErrorCode::kInvalidArgument, "invalid asset rename",
+                                        "commands.relative_path",
+                                        "Rename an active asset to a normalized Blueprint path."));
                 }
                 found->second.relative_path = command.relative_path.generic_string();
-                if (!command.display_name.empty()) current_asset->display_name = command.display_name;
+                if (!command.display_name.empty())
+                    current_asset->display_name = command.display_name;
                 break;
             case AssetCommandKind::kDelete:
                 if (found == candidate.end() || found->second.deleted) {
-                    return Result<TransactionResult>::Error(workspace_error(
-                        ErrorCode::kFileNotFound, "asset cannot be deleted", "commands.asset_id",
-                        "Delete only an active asset."));
+                    return Result<TransactionResult>::Error(
+                        workspace_error(ErrorCode::kFileNotFound, "asset cannot be deleted",
+                                        "commands.asset_id", "Delete only an active asset."));
                 }
                 for (const auto& [other_id, state] : candidate) {
-                    if (other_id == command.asset_id || state.deleted || !state.asset.has_value()) continue;
-                    const auto depends = std::any_of(state.asset->dependencies.begin(),
-                                                     state.asset->dependencies.end(),
-                                                     [&](const auto& reference) {
-                                                         return reference.asset_id == command.asset_id;
-                                                     });
-                    if (depends) return Result<TransactionResult>::Error(workspace_error(
-                        ErrorCode::kMissingDependency, "asset is still referenced", "commands.asset_id",
-                        "Remove active dependent references before deleting the asset."));
+                    if (other_id == command.asset_id || state.deleted || !state.asset.has_value())
+                        continue;
+                    const auto depends =
+                        std::any_of(state.asset->dependencies.begin(),
+                                    state.asset->dependencies.end(), [&](const auto& reference) {
+                                        return reference.asset_id == command.asset_id;
+                                    });
+                    if (depends)
+                        return Result<TransactionResult>::Error(workspace_error(
+                            ErrorCode::kMissingDependency, "asset is still referenced",
+                            "commands.asset_id",
+                            "Remove active dependent references before deleting the asset."));
                 }
                 found->second.deleted = true;
                 break;
             case AssetCommandKind::kRestore:
                 if (found == candidate.end() || !found->second.deleted) {
                     return Result<TransactionResult>::Error(workspace_error(
-                        ErrorCode::kInvalidArgument, "asset is not in project trash", "commands.asset_id",
-                        "Restore only a deleted asset."));
+                        ErrorCode::kInvalidArgument, "asset is not in project trash",
+                        "commands.asset_id", "Restore only a deleted asset."));
                 }
                 if (impl_->purged_assets.contains(command.asset_id)) {
                     return Result<TransactionResult>::Error(workspace_error(
-                        ErrorCode::kFileNotFound, "asset was permanently removed from project trash",
-                        "commands.asset_id", "Restore the asset from an external backup."));
+                        ErrorCode::kFileNotFound,
+                        "asset was permanently removed from project trash", "commands.asset_id",
+                        "Restore the asset from an external backup."));
                 }
                 found->second.deleted = false;
                 break;
             case AssetCommandKind::kSetMetadata:
-                if (found == candidate.end() || found->second.deleted || current_asset == nullptr || command.display_name.empty()) {
-                    return Result<TransactionResult>::Error(workspace_error(
-                        ErrorCode::kInvalidArgument, "invalid asset metadata update", "commands.display_name",
-                        "Set a non-empty display name on an active asset."));
+                if (found == candidate.end() || found->second.deleted || current_asset == nullptr ||
+                    command.display_name.empty()) {
+                    return Result<TransactionResult>::Error(
+                        workspace_error(ErrorCode::kInvalidArgument,
+                                        "invalid asset metadata update", "commands.display_name",
+                                        "Set a non-empty display name on an active asset."));
                 }
                 current_asset->display_name = command.display_name;
                 break;
@@ -585,18 +614,19 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
     for (const auto& [unused, state] : candidate) {
         (void)unused;
         if (state.deleted) continue;
-        if (!state.asset.has_value()) return Result<TransactionResult>::Error(workspace_error(
-            ErrorCode::kInternal, "active asset has no content", "assets",
-            "Repair the project journal before continuing."));
+        if (!state.asset.has_value())
+            return Result<TransactionResult>::Error(
+                workspace_error(ErrorCode::kInternal, "active asset has no content", "assets",
+                                "Repair the project journal before continuing."));
         auto status = state.asset->validate();
         if (!status.ok()) return Result<TransactionResult>::Error(std::move(status));
         auto path = state.relative_path;
-        std::transform(path.begin(), path.end(), path.begin(), [](unsigned char ch) {
-            return static_cast<char>(std::tolower(ch));
-        });
-        if (!paths.insert(path).second) return Result<TransactionResult>::Error(workspace_error(
-            ErrorCode::kSchemaViolation, "transaction creates duplicate asset paths", "relative_path",
-            "Use one case-insensitively unique path per asset."));
+        std::transform(path.begin(), path.end(), path.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (!paths.insert(path).second)
+            return Result<TransactionResult>::Error(workspace_error(
+                ErrorCode::kSchemaViolation, "transaction creates duplicate asset paths",
+                "relative_path", "Use one case-insensitively unique path per asset."));
     }
 
     DurableRecord record;
@@ -606,22 +636,26 @@ Result<TransactionResult> ProjectWorkspace::apply(BlueprintTransaction transacti
     for (const auto& asset_id : touched) {
         record.summary.affected_assets.push_back(asset_id);
         const auto before = impl_->assets.find(asset_id);
-        record.before.emplace_back(asset_id, before == impl_->assets.end() ? AssetState{} : before->second);
+        record.before.emplace_back(asset_id,
+                                   before == impl_->assets.end() ? AssetState{} : before->second);
         const auto after = candidate.find(asset_id);
-        record.after.emplace_back(asset_id, after == candidate.end() ? AssetState{} : after->second);
+        record.after.emplace_back(asset_id,
+                                  after == candidate.end() ? AssetState{} : after->second);
     }
     return impl_->commit(std::move(record));
 }
 
 Result<TransactionResult> ProjectWorkspace::undo(std::string author) {
-    if (impl_->undo_stack.empty()) return Result<TransactionResult>::Error(workspace_error(
-        ErrorCode::kInvalidArgument, "project history has nothing to undo", "undo",
-        "Apply a project transaction before requesting Undo."));
+    if (impl_->undo_stack.empty())
+        return Result<TransactionResult>::Error(
+            workspace_error(ErrorCode::kInvalidArgument, "project history has nothing to undo",
+                            "undo", "Apply a project transaction before requesting Undo."));
     const auto target_id = impl_->undo_stack.back();
     const auto* target = impl_->record(target_id);
-    if (target == nullptr) return Result<TransactionResult>::Error(workspace_error(
-        ErrorCode::kCacheCorrupt, "Undo target is missing from journal", "undo",
-        "Repair the project journal before continuing."));
+    if (target == nullptr)
+        return Result<TransactionResult>::Error(
+            workspace_error(ErrorCode::kCacheCorrupt, "Undo target is missing from journal", "undo",
+                            "Repair the project journal before continuing."));
     for (const auto& [asset_id, state] : target->before) {
         if (impl_->purged_assets.contains(asset_id) && state.asset.has_value() && !state.deleted) {
             return Result<TransactionResult>::Error(workspace_error(
@@ -643,14 +677,16 @@ Result<TransactionResult> ProjectWorkspace::undo(std::string author) {
 }
 
 Result<TransactionResult> ProjectWorkspace::redo(std::string author) {
-    if (impl_->redo_stack.empty()) return Result<TransactionResult>::Error(workspace_error(
-        ErrorCode::kInvalidArgument, "project history has nothing to redo", "redo",
-        "Undo one project transaction before requesting Redo."));
+    if (impl_->redo_stack.empty())
+        return Result<TransactionResult>::Error(
+            workspace_error(ErrorCode::kInvalidArgument, "project history has nothing to redo",
+                            "redo", "Undo one project transaction before requesting Redo."));
     const auto target_id = impl_->redo_stack.back();
     const auto* target = impl_->record(target_id);
-    if (target == nullptr) return Result<TransactionResult>::Error(workspace_error(
-        ErrorCode::kCacheCorrupt, "Redo target is missing from journal", "redo",
-        "Repair the project journal before continuing."));
+    if (target == nullptr)
+        return Result<TransactionResult>::Error(
+            workspace_error(ErrorCode::kCacheCorrupt, "Redo target is missing from journal", "redo",
+                            "Repair the project journal before continuing."));
     auto transaction_id = AssetId::generate();
     if (transaction_id.is_error()) return Result<TransactionResult>::Error(transaction_id.status());
     DurableRecord forward;
@@ -707,7 +743,8 @@ Status ProjectWorkspace::save_checkpoint() {
                                     {"format_version", 1},
                                     {"sequence", impl_->sequence},
                                     {"transaction_hash", impl_->last_hash},
-                                    {"assets", std::move(assets)}}.dump());
+                                    {"assets", std::move(assets)}}
+                                   .dump());
     if (!status.ok()) return status;
 
     std::error_code ec;
@@ -715,9 +752,10 @@ Status ProjectWorkspace::save_checkpoint() {
     for (fs::directory_iterator it(autosave_root, ec), end; !ec && it != end; it.increment(ec)) {
         if (it->is_regular_file(ec) && it->path().filename().string().ends_with(".oobp.autosave")) {
             fs::remove(it->path(), ec);
-            if (ec) return workspace_error(ErrorCode::kIoError,
-                                           "unable to remove checkpointed autosave",
-                                           "autosave", "Repair project directory permissions.");
+            if (ec)
+                return workspace_error(ErrorCode::kIoError,
+                                       "unable to remove checkpointed autosave", "autosave",
+                                       "Repair project directory permissions.");
         }
     }
     return ec ? workspace_error(ErrorCode::kIoError, "unable to scan autosave directory",
@@ -727,16 +765,16 @@ Status ProjectWorkspace::save_checkpoint() {
 
 Result<RecoveryCandidate> ProjectWorkspace::autosave(const AssetId& asset_id) {
     if (impl_->store.mode() != ProjectOpenMode::kReadWrite) {
-        return Result<RecoveryCandidate>::Error(workspace_error(
-            ErrorCode::kPermissionDenied, "read-only project cannot autosave", "mode",
-            "Open the project with its exclusive writer lock."));
+        return Result<RecoveryCandidate>::Error(
+            workspace_error(ErrorCode::kPermissionDenied, "read-only project cannot autosave",
+                            "mode", "Open the project with its exclusive writer lock."));
     }
     const auto found = impl_->assets.find(asset_id);
     const auto* stored = found == impl_->assets.end() ? nullptr : &found->second.asset;
     if (stored == nullptr || found->second.deleted || !stored->has_value()) {
-        return Result<RecoveryCandidate>::Error(workspace_error(
-            ErrorCode::kFileNotFound, "autosave asset does not exist", "asset_id",
-            "Autosave only an active project asset."));
+        return Result<RecoveryCandidate>::Error(
+            workspace_error(ErrorCode::kFileNotFound, "autosave asset does not exist", "asset_id",
+                            "Autosave only an active project asset."));
     }
     auto candidate_id = AssetId::generate();
     if (candidate_id.is_error()) return Result<RecoveryCandidate>::Error(candidate_id.status());
@@ -747,14 +785,15 @@ Result<RecoveryCandidate> ProjectWorkspace::autosave(const AssetId& asset_id) {
     candidate.transaction_hash = impl_->last_hash;
     candidate.path = impl_->store.root() / ".openocean/autosave" /
                      (candidate.candidate_id.value() + ".oobp.autosave");
-    auto status = atomic_write(candidate.path,
-        Json{{"format", "openocean.blueprint_autosave"},
-             {"format_version", 1},
-             {"candidate_id", candidate.candidate_id.value()},
-             {"asset_id", candidate.asset_id.value()},
-             {"sequence", candidate.sequence},
-             {"transaction_hash", candidate.transaction_hash},
-             {"asset", Json::parse(stored->value().to_json())}}.dump());
+    auto status =
+        atomic_write(candidate.path, Json{{"format", "openocean.blueprint_autosave"},
+                                          {"format_version", 1},
+                                          {"candidate_id", candidate.candidate_id.value()},
+                                          {"asset_id", candidate.asset_id.value()},
+                                          {"sequence", candidate.sequence},
+                                          {"transaction_hash", candidate.transaction_hash},
+                                          {"asset", Json::parse(stored->value().to_json())}}
+                                         .dump());
     if (!status.ok()) return Result<RecoveryCandidate>::Error(std::move(status));
     return Result<RecoveryCandidate>::Ok(std::move(candidate));
 }
@@ -764,33 +803,34 @@ Result<std::vector<RecoveryCandidate>> ProjectWorkspace::recovery_candidates() c
     std::error_code ec;
     const auto root = impl_->store.root() / ".openocean/autosave";
     for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-        if (!it->is_regular_file(ec) ||
-            !it->path().filename().string().ends_with(".oobp.autosave")) continue;
+        if (!it->is_regular_file(ec) || !it->path().filename().string().ends_with(".oobp.autosave"))
+            continue;
         auto parsed = parse_recovery_file(it->path());
-        if (parsed.is_error()) return Result<std::vector<RecoveryCandidate>>::Error(parsed.status());
+        if (parsed.is_error())
+            return Result<std::vector<RecoveryCandidate>>::Error(parsed.status());
         out.push_back(std::move(parsed).value().first);
     }
-    if (ec) return Result<std::vector<RecoveryCandidate>>::Error(workspace_error(
-        ErrorCode::kIoError, "unable to scan autosave directory", "autosave",
-        "Repair project directory permissions."));
-    std::sort(out.begin(), out.end(), [](const auto& lhs, const auto& rhs) {
-        return lhs.candidate_id < rhs.candidate_id;
-    });
+    if (ec)
+        return Result<std::vector<RecoveryCandidate>>::Error(
+            workspace_error(ErrorCode::kIoError, "unable to scan autosave directory", "autosave",
+                            "Repair project directory permissions."));
+    std::sort(out.begin(), out.end(),
+              [](const auto& lhs, const auto& rhs) { return lhs.candidate_id < rhs.candidate_id; });
     return Result<std::vector<RecoveryCandidate>>::Ok(std::move(out));
 }
 
 Result<TransactionResult> ProjectWorkspace::recover(const AssetId& candidate_id,
                                                     std::string author) {
-    const auto path = impl_->store.root() / ".openocean/autosave" /
-                      (candidate_id.value() + ".oobp.autosave");
+    const auto path =
+        impl_->store.root() / ".openocean/autosave" / (candidate_id.value() + ".oobp.autosave");
     auto parsed = parse_recovery_file(path);
     if (parsed.is_error()) return Result<TransactionResult>::Error(parsed.status());
     const auto& candidate = parsed.value().first;
     const auto found = impl_->assets.find(candidate.asset_id);
     if (found == impl_->assets.end() || found->second.deleted || !found->second.asset.has_value()) {
-        return Result<TransactionResult>::Error(workspace_error(
-            ErrorCode::kFileNotFound, "recovery target asset does not exist", "asset_id",
-            "Restore the asset before applying its autosave."));
+        return Result<TransactionResult>::Error(
+            workspace_error(ErrorCode::kFileNotFound, "recovery target asset does not exist",
+                            "asset_id", "Restore the asset before applying its autosave."));
     }
     auto transaction_id = AssetId::generate();
     if (transaction_id.is_error()) return Result<TransactionResult>::Error(transaction_id.status());
@@ -814,8 +854,8 @@ Status ProjectWorkspace::discard_recovery_candidate(const AssetId& candidate_id)
                                "Open the project with its exclusive writer lock.");
     }
     std::error_code ec;
-    const auto path = impl_->store.root() / ".openocean/autosave" /
-                      (candidate_id.value() + ".oobp.autosave");
+    const auto path =
+        impl_->store.root() / ".openocean/autosave" / (candidate_id.value() + ".oobp.autosave");
     if (!fs::remove(path, ec)) {
         return workspace_error(ec ? ErrorCode::kIoError : ErrorCode::kFileNotFound,
                                "recovery candidate could not be removed", "candidate_id",
@@ -826,9 +866,9 @@ Status ProjectWorkspace::discard_recovery_candidate(const AssetId& candidate_id)
 
 Result<std::size_t> ProjectWorkspace::empty_trash() {
     if (impl_->store.mode() != ProjectOpenMode::kReadWrite) {
-        return Result<std::size_t>::Error(workspace_error(
-            ErrorCode::kPermissionDenied, "read-only project cannot empty trash", "mode",
-            "Open the project with its exclusive writer lock."));
+        return Result<std::size_t>::Error(
+            workspace_error(ErrorCode::kPermissionDenied, "read-only project cannot empty trash",
+                            "mode", "Open the project with its exclusive writer lock."));
     }
     std::set<AssetId> candidate = impl_->purged_assets;
     std::vector<AssetId> newly_purged;
@@ -842,18 +882,21 @@ Result<std::size_t> ProjectWorkspace::empty_trash() {
     Json ids = Json::array();
     for (const auto& asset_id : candidate) ids.push_back(asset_id.value());
     auto status = atomic_write(impl_->store.root() / ".openocean/trash/purged.json",
-        Json{{"format", "openocean.purged_assets"},
-             {"format_version", 1},
-             {"asset_ids", std::move(ids)}}.dump());
+                               Json{{"format", "openocean.purged_assets"},
+                                    {"format_version", 1},
+                                    {"asset_ids", std::move(ids)}}
+                                   .dump());
     if (!status.ok()) return Result<std::size_t>::Error(std::move(status));
     impl_->purged_assets = std::move(candidate);
 
     std::error_code ec;
     for (const auto& asset_id : newly_purged) {
         fs::remove_all(impl_->store.root() / ".openocean/trash" / asset_id.value(), ec);
-        if (ec) return Result<std::size_t>::Error(workspace_error(
-            ErrorCode::kIoError, "purged asset was recorded but its trash files remain",
-            "trash", "Repair permissions and retry empty_trash; the asset cannot be restored."));
+        if (ec)
+            return Result<std::size_t>::Error(workspace_error(
+                ErrorCode::kIoError, "purged asset was recorded but its trash files remain",
+                "trash",
+                "Repair permissions and retry empty_trash; the asset cannot be restored."));
     }
     return Result<std::size_t>::Ok(newly_purged.size());
 }
@@ -862,9 +905,9 @@ Result<BlueprintAsset> ProjectWorkspace::load_working_asset(const AssetId& asset
     const auto found = impl_->assets.find(asset_id);
     const auto* stored = found == impl_->assets.end() ? nullptr : &found->second.asset;
     if (stored == nullptr || found->second.deleted || !stored->has_value()) {
-        return Result<BlueprintAsset>::Error(workspace_error(
-            ErrorCode::kFileNotFound, "working asset does not exist", "asset_id",
-            "Open an active AssetId from the project registry."));
+        return Result<BlueprintAsset>::Error(
+            workspace_error(ErrorCode::kFileNotFound, "working asset does not exist", "asset_id",
+                            "Open an active AssetId from the project registry."));
     }
     return Result<BlueprintAsset>::Ok(stored->value());
 }
@@ -888,8 +931,7 @@ Result<AssetRegistry> ProjectWorkspace::working_registry() const {
     return Result<AssetRegistry>::Ok(std::move(registry));
 }
 
-std::vector<WorkingAssetSummary> ProjectWorkspace::list_working_assets(
-    bool include_deleted) const {
+std::vector<WorkingAssetSummary> ProjectWorkspace::list_working_assets(bool include_deleted) const {
     std::vector<WorkingAssetSummary> out;
     for (const auto& [asset_id, state] : impl_->assets) {
         if (state.deleted && !include_deleted) continue;

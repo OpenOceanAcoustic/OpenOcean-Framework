@@ -1,10 +1,5 @@
 #pragma once
 
-#include "openocean/artifact/artifact_transport.hpp"
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-#include "openocean/contracts/artifact_ref.hpp"
-
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -15,6 +10,11 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/artifact/artifact_transport.hpp"
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
+#include "openocean/contracts/artifact_ref.hpp"
 
 namespace openocean::artifact {
 
@@ -48,6 +48,7 @@ public:
     void release(std::size_t bytes) noexcept;
     [[nodiscard]] std::size_t bytes() const noexcept { return bytes_.load(); }
     [[nodiscard]] std::size_t limit() const noexcept { return limit_; }
+
 private:
     const std::size_t limit_;
     std::atomic<std::size_t> bytes_{0};
@@ -114,20 +115,18 @@ public:
 
     [[nodiscard]] bool valid() const noexcept { return data_ != nullptr; }
     [[nodiscard]] std::uint8_t* data() noexcept { return data_ ? data_ + offset_ : nullptr; }
-    [[nodiscard]] const std::uint8_t* data() const noexcept { return data_ ? data_ + offset_ : nullptr; }
+    [[nodiscard]] const std::uint8_t* data() const noexcept {
+        return data_ ? data_ + offset_ : nullptr;
+    }
     [[nodiscard]] std::size_t size() const noexcept { return size_; }
 
 private:
     friend class SharedArtifactStore;
-    friend SharedArtifactMapping make_shared_artifact_mapping(
-        std::uint8_t* data,
-        std::size_t size,
-        std::shared_ptr<void> handle,
-        std::size_t offset) noexcept;
+    friend SharedArtifactMapping make_shared_artifact_mapping(std::uint8_t* data, std::size_t size,
+                                                              std::shared_ptr<void> handle,
+                                                              std::size_t offset) noexcept;
 
-    SharedArtifactMapping(std::uint8_t* data,
-                          std::size_t size,
-                          std::shared_ptr<void> handle,
+    SharedArtifactMapping(std::uint8_t* data, std::size_t size, std::shared_ptr<void> handle,
                           std::size_t offset) noexcept;
 
     void reset() noexcept;
@@ -140,8 +139,7 @@ private:
 
 class SharedArtifactStore {
 public:
-    explicit SharedArtifactStore(SharedArtifactBudget budget = {},
-                                 std::uint64_t generation = 1,
+    explicit SharedArtifactStore(SharedArtifactBudget budget = {}, std::uint64_t generation = 1,
                                  std::shared_ptr<SharedArtifactBudgetLedger> ledger = {});
     ~SharedArtifactStore();
 
@@ -169,26 +167,21 @@ private:
 };
 
 [[nodiscard]] Status validate_shared_artifact_allocation_request(
-    const SharedArtifactAllocationRequest& request,
-    const SharedArtifactBudget& budget,
+    const SharedArtifactAllocationRequest& request, const SharedArtifactBudget& budget,
     const SharedArtifactStats& stats);
 
-[[nodiscard]] bool is_shared_memory_descriptor(
-    const ArtifactDescriptor& descriptor) noexcept;
+[[nodiscard]] bool is_shared_memory_descriptor(const ArtifactDescriptor& descriptor) noexcept;
 
 // Validate descriptor layout identity before opening a worker-visible mapping.
 [[nodiscard]] Status validate_shared_artifact_layout(const ArtifactDescriptor& descriptor);
 
 [[nodiscard]] Result<SharedArtifactMapping> map_named_shared_artifact_for_write(
-    std::string_view shared_name,
-    std::size_t bytes);
+    std::string_view shared_name, std::size_t bytes);
 
 [[nodiscard]] Result<SharedArtifactMapping> map_named_shared_artifact_for_read(
-    std::string_view shared_name,
-    std::size_t bytes);
+    std::string_view shared_name, std::size_t bytes);
 
 [[nodiscard]] std::map<std::string, std::string> shared_artifact_snapshot_attributes(
-    const ArtifactDescriptor& descriptor,
-    std::string_view prefix = "artifact");
+    const ArtifactDescriptor& descriptor, std::string_view prefix = "artifact");
 
 }  // namespace openocean::artifact

@@ -2,13 +2,13 @@
 /// @file version_contract.hpp
 /// @brief M19 version compatibility helpers.
 
-#include "openocean/base/result.hpp"
-#include "openocean/diagnostics/diagnostic.hpp"
-
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/diagnostics/diagnostic.hpp"
 
 namespace openocean {
 namespace versioning {
@@ -21,7 +21,9 @@ struct SemanticVersion {
 
     [[nodiscard]] std::string to_string() const;
     [[nodiscard]] bool operator==(const SemanticVersion& rhs) const noexcept;
-    [[nodiscard]] bool operator!=(const SemanticVersion& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const SemanticVersion& rhs) const noexcept {
+        return !(*this == rhs);
+    }
     [[nodiscard]] bool operator<(const SemanticVersion& rhs) const noexcept;
 };
 
@@ -53,13 +55,9 @@ struct CompatibilityResult {
     std::vector<diagnostics::Diagnostic> diagnostics;
 
     [[nodiscard]] bool ok() const noexcept;
-    void add_error(std::string code,
-                   std::string message,
-                   std::string field_path,
+    void add_error(std::string code, std::string message, std::string field_path,
                    std::string suggestion = {});
-    void add_warning(std::string code,
-                     std::string message,
-                     std::string field_path,
+    void add_warning(std::string code, std::string message, std::string field_path,
                      std::string suggestion = {});
 };
 

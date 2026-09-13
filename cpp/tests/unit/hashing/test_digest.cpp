@@ -1,9 +1,10 @@
 /// @file test_digest.cpp
 /// @brief Digest 的完整测试。
 
-#include "openocean/hashing/digest.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <sstream>
+
+#include "openocean/hashing/digest.hpp"
 
 using namespace openocean::hashing;
 
@@ -51,9 +52,7 @@ TEST_CASE("Digest: short_hex 返回 8 字符 + ...", "[hashing]") {
     REQUIRE(s.find("...") != std::string::npos);
 }
 
-TEST_CASE("Digest: kSize == 32", "[hashing]") {
-    REQUIRE(Digest::kSize == 32);
-}
+TEST_CASE("Digest: kSize == 32", "[hashing]") { REQUIRE(Digest::kSize == 32); }
 
 TEST_CASE("Digest: from_hex 在输入不足时返回零", "[hashing]") {
     Digest d = Digest::from_hex("abc");  // 太短

@@ -1,8 +1,5 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-#include "openocean/simulation/scheduler.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -10,10 +7,12 @@
 #include <string>
 #include <vector>
 
+#include "openocean/base/result.hpp"
+#include "openocean/simulation/scheduler.hpp"
+
 namespace openocean::simulation {
 
-inline constexpr const char* kSimulationCheckpointContract =
-    "openocean.simulation_checkpoint";
+inline constexpr const char* kSimulationCheckpointContract = "openocean.simulation_checkpoint";
 inline constexpr std::uint32_t kSimulationCheckpointVersion = 2;
 inline constexpr std::size_t kDefaultSimulationCheckpointMaxBytes = 16 * 1024 * 1024;
 inline constexpr std::size_t kMaxInlineNodeStateBytes = 64 * 1024;

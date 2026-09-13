@@ -1,7 +1,7 @@
+#include <catch2/catch_test_macros.hpp>
+
 #include "openocean/blueprint/language.hpp"
 #include "openocean/project/models.hpp"
-
-#include <catch2/catch_test_macros.hpp>
 
 namespace {
 
@@ -34,11 +34,17 @@ TEST_CASE("blueprint language contracts round trip typed callable assets",
     asset.language.callable.signature_id = "math.add";
     asset.language.callable.version = 1;
     asset.language.callable.parameters = {
-        {.id = "left", .direction = blueprint::FunctionParameterDirection::kInput,
-         .schema_id = "number.v1", .type_id = "float64", .required = true,
+        {.id = "left",
+         .direction = blueprint::FunctionParameterDirection::kInput,
+         .schema_id = "number.v1",
+         .type_id = "float64",
+         .required = true,
          .default_value = std::nullopt},
-        {.id = "sum", .direction = blueprint::FunctionParameterDirection::kOutput,
-         .schema_id = "number.v1", .type_id = "float64", .required = true,
+        {.id = "sum",
+         .direction = blueprint::FunctionParameterDirection::kOutput,
+         .schema_id = "number.v1",
+         .type_id = "float64",
+         .required = true,
          .default_value = std::nullopt},
     };
 
@@ -50,8 +56,7 @@ TEST_CASE("blueprint language contracts round trip typed callable assets",
     CHECK(parsed.value().language == asset.language);
 }
 
-TEST_CASE("blueprint asset v1 migrates to workflow asset v2",
-          "[language][asset][migration]") {
+TEST_CASE("blueprint asset v1 migrates to workflow asset v2", "[language][asset][migration]") {
     project::BlueprintAsset legacy;
     legacy.format_version = 1;
     legacy.asset_id = asset_id("22222222-2222-4222-8222-222222222222");
@@ -71,11 +76,17 @@ TEST_CASE("language contracts reject duplicate parameters and invalid bindings",
     language.callable.kind = blueprint::CallableKind::kProcedure;
     language.callable.signature_id = "duplicate";
     language.callable.parameters = {
-        {.id = "value", .direction = blueprint::FunctionParameterDirection::kInput,
-         .schema_id = "number.v1", .type_id = "float64", .required = false,
+        {.id = "value",
+         .direction = blueprint::FunctionParameterDirection::kInput,
+         .schema_id = "number.v1",
+         .type_id = "float64",
+         .required = false,
          .default_value = std::nullopt},
-        {.id = "value", .direction = blueprint::FunctionParameterDirection::kOutput,
-         .schema_id = "number.v1", .type_id = "float64", .required = false,
+        {.id = "value",
+         .direction = blueprint::FunctionParameterDirection::kOutput,
+         .schema_id = "number.v1",
+         .type_id = "float64",
+         .required = false,
          .default_value = std::nullopt},
     };
     CHECK_FALSE(language.validate("function_blueprint").ok());
@@ -104,11 +115,11 @@ TEST_CASE("language node specification survives Graph JSON round trip",
     const auto* node = parsed.find_node("call.add");
     REQUIRE(node != nullptr);
     CHECK(node->language.kind == blueprint::LanguageNodeKind::kCall);
-    CHECK(node->language.target_asset_id ==
-          "11111111-1111-4111-8111-111111111111");
+    CHECK(node->language.target_asset_id == "11111111-1111-4111-8111-111111111111");
 }
 
-TEST_CASE("Blueprint language enums cannot silently become a different operation", "[blueprint][language][defensive]") {
+TEST_CASE("Blueprint language enums cannot silently become a different operation",
+          "[blueprint][language][defensive]") {
     using namespace openocean::blueprint;
     REQUIRE_THROWS(nlohmann::json({{"kind", "recursive_magic"}}).get<LanguageNodeSpec>());
     REQUIRE_THROWS(nlohmann::json({{"direction", "sideways"}}).get<FunctionParameter>());

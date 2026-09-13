@@ -1,7 +1,7 @@
+#include <catch2/catch_test_macros.hpp>
+
 #include "openocean/versioning/version_contract.hpp"
 #include "openocean/versioning/version_lock.hpp"
-
-#include <catch2/catch_test_macros.hpp>
 
 using namespace openocean;
 using namespace openocean::compiler;

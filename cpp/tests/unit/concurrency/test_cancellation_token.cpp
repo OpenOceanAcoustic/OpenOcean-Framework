@@ -1,10 +1,11 @@
 /// @file test_cancellation_token.cpp
 /// @brief CancellationToken 和 CancellationTokenSource 的完整测试。
 
-#include "openocean/concurrency/cancellation_token.hpp"
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <thread>
-#include <atomic>
+
+#include "openocean/concurrency/cancellation_token.hpp"
 
 using namespace openocean::concurrency;
 

@@ -1,14 +1,14 @@
 #pragma once
 
-#include "openocean/base/result.hpp"
-#include "openocean/base/status.hpp"
-
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/result.hpp"
+#include "openocean/base/status.hpp"
 
 namespace openocean::runtime {
 
@@ -44,9 +44,7 @@ public:
     [[nodiscard]] Result<ContextAddress> child(ContextSegmentKind kind,
                                                std::string value) const noexcept;
     [[nodiscard]] std::optional<ContextAddress> parent() const;
-    [[nodiscard]] const std::vector<ContextSegment>& segments() const noexcept {
-        return segments_;
-    }
+    [[nodiscard]] const std::vector<ContextSegment>& segments() const noexcept { return segments_; }
     [[nodiscard]] std::string canonical() const;
     [[nodiscard]] std::string digest() const;
 
@@ -79,17 +77,13 @@ class ActivationContext {
 public:
     using DataPayload = std::vector<std::uint8_t>;
 
-    ActivationContext(RunContext& run_context,
-                      ContextAddress address,
-                      ActivationId activation_id,
+    ActivationContext(RunContext& run_context, ContextAddress address, ActivationId activation_id,
                       std::string node_id);
     ActivationContext(const ActivationContext&) = delete;
     ActivationContext& operator=(const ActivationContext&) = delete;
     ~ActivationContext();
 
-    void put_data(std::string pin_id,
-                  std::string schema_id,
-                  std::string type_id,
+    void put_data(std::string pin_id, std::string schema_id, std::string type_id,
                   DataPayload payload);
     [[nodiscard]] Status commit() noexcept;
     void rollback() noexcept;

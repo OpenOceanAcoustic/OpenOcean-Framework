@@ -1,42 +1,33 @@
-#include "openocean/plugin/sdk.hpp"
-#include "openocean/runtime/dag_executor.hpp"
-#include "openocean/runtime/run_context.hpp"
-
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
-
-#include <algorithm>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/plugin/sdk.hpp"
+#include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/run_context.hpp"
 
 using namespace openocean;
 using namespace openocean::plugin;
 
 namespace {
 
-bool has_code(const contracts::ContractValidationResult& result,
-              std::string_view code) {
+bool has_code(const contracts::ContractValidationResult& result, std::string_view code) {
     return std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
-                       [&](const auto& diagnostic) {
-                           return diagnostic.code == code;
-                       });
+                       [&](const auto& diagnostic) { return diagnostic.code == code; });
 }
 
 bool has_target(const PluginStubPackage& package, PluginStubTarget target) {
     return std::any_of(package.descriptors.begin(), package.descriptors.end(),
-                       [&](const auto& descriptor) {
-                           return descriptor.target == target;
-                       });
+                       [&](const auto& descriptor) { return descriptor.target == target; });
 }
 
-const PluginStubDescriptor* find_target(const PluginStubPackage& package,
-                                        PluginStubTarget target) {
-    const auto it = std::find_if(package.descriptors.begin(),
-                                 package.descriptors.end(),
-                                 [&](const auto& descriptor) {
-                                     return descriptor.target == target;
-                                 });
+const PluginStubDescriptor* find_target(const PluginStubPackage& package, PluginStubTarget target) {
+    const auto it =
+        std::find_if(package.descriptors.begin(), package.descriptors.end(),
+                     [&](const auto& descriptor) { return descriptor.target == target; });
     return it == package.descriptors.end() ? nullptr : &(*it);
 }
 
@@ -46,16 +37,11 @@ std::string text(const runtime::RunContext::DataPayload& payload) {
 
 contracts::PayloadValueType all_value_types(std::size_t index) {
     static constexpr contracts::PayloadValueType kTypes[] = {
-        contracts::PayloadValueType::kString,
-        contracts::PayloadValueType::kFloat64,
-        contracts::PayloadValueType::kInt64,
-        contracts::PayloadValueType::kBool,
-        contracts::PayloadValueType::kJson,
-        contracts::PayloadValueType::kArrayFloat64,
-        contracts::PayloadValueType::kTensorFloat64,
-        contracts::PayloadValueType::kArtifactRef,
-        contracts::PayloadValueType::kUnknown,
-        static_cast<contracts::PayloadValueType>(999),
+        contracts::PayloadValueType::kString,        contracts::PayloadValueType::kFloat64,
+        contracts::PayloadValueType::kInt64,         contracts::PayloadValueType::kBool,
+        contracts::PayloadValueType::kJson,          contracts::PayloadValueType::kArrayFloat64,
+        contracts::PayloadValueType::kTensorFloat64, contracts::PayloadValueType::kArtifactRef,
+        contracts::PayloadValueType::kUnknown,       static_cast<contracts::PayloadValueType>(999),
     };
     return kTypes[index];
 }
@@ -121,27 +107,25 @@ TEST_CASE("PluginSdk: builders support explicit SDK declarations", "[unit][plugi
     threshold.display_order = 2;
 
     auto payload = SdkPayloadBuilder("example.builder.payload.v1", "1")
-        .description("Builder payload")
-        .field("name", contracts::PayloadValueType::kString, true, 1)
-        .field(std::move(threshold))
-        .build();
+                       .description("Builder payload")
+                       .field("name", contracts::PayloadValueType::kString, true, 1)
+                       .field(std::move(threshold))
+                       .build();
 
     auto node = SdkNodeBuilder("Example.Builder.Node", "Builder Node")
-        .parameter_schema("example.builder.payload.v1")
-        .input_schema("example.builder.payload.v1")
-        .output_schema("example.builder.payload.v1")
-        .input_mode(InputMode::kOfflineFile)
-        .streaming_mode(StreamingMode::kOutput)
-        .build();
+                    .parameter_schema("example.builder.payload.v1")
+                    .input_schema("example.builder.payload.v1")
+                    .output_schema("example.builder.payload.v1")
+                    .input_mode(InputMode::kOfflineFile)
+                    .streaming_mode(StreamingMode::kOutput)
+                    .build();
 
-    auto spec = PluginSdkBuilder("openocean.example.builder",
-                                 "Builder Example",
-                                 "1.0.0")
-        .abi_version("m14")
-        .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.14"})
-        .payload(std::move(payload))
-        .node(std::move(node))
-        .build();
+    auto spec = PluginSdkBuilder("openocean.example.builder", "Builder Example", "1.0.0")
+                    .abi_version("m14")
+                    .runtime_requirement(RuntimeRequirement{"openocean.runtime", ">=0.14"})
+                    .payload(std::move(payload))
+                    .node(std::move(node))
+                    .build();
 
     auto export_result = export_editor_plugin(spec);
     REQUIRE(export_result.ok());
@@ -214,14 +198,14 @@ TEST_CASE("PluginSdk: target conversions are stable", "[unit][plugin][sdk][m14]"
     REQUIRE(to_string(PluginStubTarget::kUnknown) == "unknown");
     REQUIRE(to_string(static_cast<PluginStubTarget>(999)) == "unknown");
     REQUIRE(plugin_stub_target_from_string("cpp_sdk") == PluginStubTarget::kCppSdk);
-    REQUIRE(plugin_stub_target_from_string("python_pydantic") ==
-            PluginStubTarget::kPythonPydantic);
+    REQUIRE(plugin_stub_target_from_string("python_pydantic") == PluginStubTarget::kPythonPydantic);
     REQUIRE(plugin_stub_target_from_string("command_executable") ==
             PluginStubTarget::kCommandExecutable);
     REQUIRE(plugin_stub_target_from_string("missing") == PluginStubTarget::kUnknown);
 }
 
-TEST_CASE("PluginSdk: python descriptor maps supported payload field types", "[unit][plugin][sdk][m14]") {
+TEST_CASE("PluginSdk: python descriptor maps supported payload field types",
+          "[unit][plugin][sdk][m14]") {
     EditorPayloadSpec payload;
     payload.schema_id = "example.types.v1";
     payload.schema_version = "1";
@@ -245,9 +229,7 @@ TEST_CASE("PluginSdk: python descriptor maps supported payload field types", "[u
                              .output_schema(payload.schema_id)
                              .build());
 
-    const auto descriptor = build_python_pydantic_stub_descriptor(spec,
-                                                                  payload,
-                                                                  "TypesPayload");
+    const auto descriptor = build_python_pydantic_stub_descriptor(spec, payload, "TypesPayload");
     REQUIRE(descriptor.field_order.size() == payload.fields.size());
     const auto body = nlohmann::ordered_json::parse(descriptor.body_json);
     const auto source = body.at("class_source").get<std::string>();
@@ -265,15 +247,14 @@ TEST_CASE("PluginSdk: python descriptor maps supported payload field types", "[u
     EditorPayloadSpec empty_payload;
     empty_payload.schema_id = "example.empty.v1";
     empty_payload.schema_version = "1";
-    const auto empty_descriptor = build_python_pydantic_stub_descriptor(spec,
-                                                                        empty_payload,
-                                                                        "EmptyPayload");
+    const auto empty_descriptor =
+        build_python_pydantic_stub_descriptor(spec, empty_payload, "EmptyPayload");
     const auto empty_body = nlohmann::ordered_json::parse(empty_descriptor.body_json);
-    REQUIRE(empty_body.at("class_source").get<std::string>().find("pass") !=
-            std::string::npos);
+    REQUIRE(empty_body.at("class_source").get<std::string>().find("pass") != std::string::npos);
 }
 
-TEST_CASE("PluginSdk: descriptor equality compares the full audit surface", "[unit][plugin][sdk][m14]") {
+TEST_CASE("PluginSdk: descriptor equality compares the full audit surface",
+          "[unit][plugin][sdk][m14]") {
     const auto package = build_arithmetic_example_plugin_package();
     REQUIRE(package.ok());
     REQUIRE(package.stubs.descriptors.size() >= 2);
@@ -285,7 +266,8 @@ TEST_CASE("PluginSdk: descriptor equality compares the full audit surface", "[un
     REQUIRE(lhs != rhs);
 }
 
-TEST_CASE("PluginSdk: arithmetic runtime sample executes 1 plus 1", "[unit][plugin][sdk][runtime][m14]") {
+TEST_CASE("PluginSdk: arithmetic runtime sample executes 1 plus 1",
+          "[unit][plugin][sdk][runtime][m14]") {
     runtime::NodeExecutorRegistry registry;
     REQUIRE(install_arithmetic_example_executor(registry).ok());
     REQUIRE_FALSE(install_arithmetic_example_executor(registry).ok());
@@ -295,25 +277,21 @@ TEST_CASE("PluginSdk: arithmetic runtime sample executes 1 plus 1", "[unit][plug
 
     auto plan = arithmetic_example_execution_plan("sum_node");
     runtime::RunContext ctx("run-m14-sdk", "M14 SDK arithmetic sample");
-    ctx.put_data("sum_node",
-                 std::string(kArithmeticInputPinId),
-                 std::string(kArithmeticRequestSchemaId),
-                 std::string(kArithmeticRequestTypeId),
+    ctx.put_data("sum_node", std::string(kArithmeticInputPinId),
+                 std::string(kArithmeticRequestSchemaId), std::string(kArithmeticRequestTypeId),
                  arithmetic_example_input_payload(1.0, 1.0));
 
     const auto result = executor.execute(plan, ctx);
 
     REQUIRE(result.all_succeeded);
     REQUIRE(result.succeeded == 1);
-    REQUIRE(ctx.has_data("sum_node",
-                         std::string(kArithmeticOutputPinId),
+    REQUIRE(ctx.has_data("sum_node", std::string(kArithmeticOutputPinId),
                          std::string(kArithmeticResultSchemaId),
                          std::string(kArithmeticResultTypeId)));
 
-    const auto output = ctx.get_data("sum_node",
-                                     std::string(kArithmeticOutputPinId),
-                                     std::string(kArithmeticResultSchemaId),
-                                     std::string(kArithmeticResultTypeId));
+    const auto output =
+        ctx.get_data("sum_node", std::string(kArithmeticOutputPinId),
+                     std::string(kArithmeticResultSchemaId), std::string(kArithmeticResultTypeId));
     const auto parsed = nlohmann::json::parse(text(output));
     REQUIRE(parsed.at("sum").get<double>() == 2.0);
 
@@ -323,7 +301,8 @@ TEST_CASE("PluginSdk: arithmetic runtime sample executes 1 plus 1", "[unit][plug
     REQUIRE(attrs.at("output.schema_id") == std::string(kArithmeticResultSchemaId));
 }
 
-TEST_CASE("PluginSdk: arithmetic runtime sample rejects unsafe inputs", "[unit][plugin][sdk][runtime][m14]") {
+TEST_CASE("PluginSdk: arithmetic runtime sample rejects unsafe inputs",
+          "[unit][plugin][sdk][runtime][m14]") {
     runtime::NodeExecutorRegistry registry;
     REQUIRE(install_arithmetic_example_executor(registry).ok());
 
@@ -356,10 +335,8 @@ TEST_CASE("PluginSdk: arithmetic runtime sample rejects unsafe inputs", "[unit][
 
     SECTION("malformed JSON fails") {
         runtime::RunContext ctx("run-m14-bad-json", "bad json");
-        ctx.put_data("bad",
-                     std::string(kArithmeticInputPinId),
-                     std::string(kArithmeticRequestSchemaId),
-                     std::string(kArithmeticRequestTypeId),
+        ctx.put_data("bad", std::string(kArithmeticInputPinId),
+                     std::string(kArithmeticRequestSchemaId), std::string(kArithmeticRequestTypeId),
                      runtime::RunContext::DataPayload{'{'});
         const auto result = executor.execute(arithmetic_example_execution_plan("bad"), ctx);
         REQUIRE_FALSE(result.all_succeeded);
@@ -370,10 +347,8 @@ TEST_CASE("PluginSdk: arithmetic runtime sample rejects unsafe inputs", "[unit][
     SECTION("non numeric field fails") {
         runtime::RunContext ctx("run-m14-bad-field", "bad field");
         const std::string payload = R"({"lhs":"1","rhs":1})";
-        ctx.put_data("bad_field",
-                     std::string(kArithmeticInputPinId),
-                     std::string(kArithmeticRequestSchemaId),
-                     std::string(kArithmeticRequestTypeId),
+        ctx.put_data("bad_field", std::string(kArithmeticInputPinId),
+                     std::string(kArithmeticRequestSchemaId), std::string(kArithmeticRequestTypeId),
                      runtime::RunContext::DataPayload(payload.begin(), payload.end()));
         const auto result = executor.execute(arithmetic_example_execution_plan("bad_field"), ctx);
         REQUIRE_FALSE(result.all_succeeded);
@@ -385,16 +360,13 @@ TEST_CASE("PluginSdk: arithmetic runtime sample rejects unsafe inputs", "[unit][
         auto plan = arithmetic_example_execution_plan("bad_output");
         plan.nodes.front().outputs.clear();
         runtime::RunContext ctx("run-m14-bad-output", "bad output");
-        ctx.put_data("bad_output",
-                     std::string(kArithmeticInputPinId),
-                     std::string(kArithmeticRequestSchemaId),
-                     std::string(kArithmeticRequestTypeId),
+        ctx.put_data("bad_output", std::string(kArithmeticInputPinId),
+                     std::string(kArithmeticRequestSchemaId), std::string(kArithmeticRequestTypeId),
                      arithmetic_example_input_payload(1.0, 1.0));
         const auto result = executor.execute(plan, ctx);
         REQUIRE_FALSE(result.all_succeeded);
         REQUIRE(result.failed == 1);
-        REQUIRE_FALSE(ctx.has_data("bad_output",
-                                   std::string(kArithmeticOutputPinId),
+        REQUIRE_FALSE(ctx.has_data("bad_output", std::string(kArithmeticOutputPinId),
                                    std::string(kArithmeticResultSchemaId),
                                    std::string(kArithmeticResultTypeId)));
     }

@@ -2,15 +2,14 @@
 /// @file contracts.hpp
 /// @brief PBE-04 deterministic simulation authoring and runtime contracts.
 
-#include "openocean/base/result.hpp"
-
-#include <nlohmann/json_fwd.hpp>
-
 #include <cstdint>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "openocean/base/result.hpp"
 
 namespace openocean::simulation {
 

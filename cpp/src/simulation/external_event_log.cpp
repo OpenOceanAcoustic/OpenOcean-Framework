@@ -1,14 +1,13 @@
 #include "openocean/simulation/external_event_log.hpp"
 
-#include "openocean/hashing/hash_builder.hpp"
-#include "openocean/resource/atomic_file_writer.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <set>
+
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean::simulation {
 namespace {
@@ -80,19 +79,16 @@ Status validate_event(const SimulationEvent& event) {
     }
     const auto expected = digest_payload(event.payload);
     if (event.payload_digest != expected) {
-        return log_error(ErrorCode::kInvalidArgument,
-                         "external event payload digest mismatch");
+        return log_error(ErrorCode::kInvalidArgument, "external event payload digest mismatch");
     }
     return Status::Ok();
 }
 
-Status write_log(const std::filesystem::path& path, ExternalEventLog& log,
-                 std::size_t max_bytes) {
+Status write_log(const std::filesystem::path& path, ExternalEventLog& log, std::size_t max_bytes) {
     log.content_digest = digest_text(log_json(log, false).dump());
     const auto body = log_json(log, true).dump(2);
     if (body.size() > max_bytes) {
-        return log_error(ErrorCode::kResourceExhausted,
-                         "external event log exceeds byte budget");
+        return log_error(ErrorCode::kResourceExhausted, "external event log exceeds byte budget");
     }
     resource::AtomicFileWriter writer(path);
     auto status = writer.open();
@@ -104,8 +100,7 @@ Status write_log(const std::filesystem::path& path, ExternalEventLog& log,
 
 }  // namespace
 
-ExternalEventLogWriter::ExternalEventLogWriter(std::filesystem::path path,
-                                               std::size_t max_bytes)
+ExternalEventLogWriter::ExternalEventLogWriter(std::filesystem::path path, std::size_t max_bytes)
     : path_(std::move(path)), max_bytes_(max_bytes) {}
 
 Status ExternalEventLogWriter::append(const SimulationEvent& admitted_event) {
@@ -115,8 +110,7 @@ Status ExternalEventLogWriter::append(const SimulationEvent& admitted_event) {
         return log_error(ErrorCode::kInvalidArgument,
                          "external event log path and byte budget are required");
     }
-    if (!log_.records.empty() &&
-        admitted_event.sequence <= log_.records.back().event.sequence) {
+    if (!log_.records.empty() && admitted_event.sequence <= log_.records.back().event.sequence) {
         return log_error(ErrorCode::kInvalidArgument,
                          "external event sequence must be strictly increasing");
     }
@@ -139,10 +133,12 @@ Result<ExternalEventLog> read_external_event_log(const std::filesystem::path& pa
                                                  std::size_t max_bytes) {
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);
-    if (ec) return Result<ExternalEventLog>::Error(ErrorCode::kFileNotFound,
-                                                   "external event log cannot be opened");
-    if (size > max_bytes) return Result<ExternalEventLog>::Error(
-        ErrorCode::kResourceExhausted, "external event log exceeds byte budget");
+    if (ec)
+        return Result<ExternalEventLog>::Error(ErrorCode::kFileNotFound,
+                                               "external event log cannot be opened");
+    if (size > max_bytes)
+        return Result<ExternalEventLog>::Error(ErrorCode::kResourceExhausted,
+                                               "external event log exceeds byte budget");
     std::ifstream input(path, std::ios::binary);
     const std::string body((std::istreambuf_iterator<char>(input)), {});
     try {
@@ -151,7 +147,7 @@ Result<ExternalEventLog> read_external_event_log(const std::filesystem::path& pa
             root.at("version").get<std::uint32_t>() != kExternalEventLogVersion ||
             !root.at("records").is_array()) {
             return Result<ExternalEventLog>::Error(ErrorCode::kPluginVersionMismatch,
-                                                    "unsupported external event log contract");
+                                                   "unsupported external event log contract");
         }
         ExternalEventLog log;
         std::set<std::uint64_t> sequences;

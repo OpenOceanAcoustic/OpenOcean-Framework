@@ -4,9 +4,9 @@
 ///
 /// 提供安全比较、十六进制串化和跨平台一致性保证。
 
+#include <array>
 #include <cstdint>
 #include <string>
-#include <array>
 
 namespace openocean {
 namespace hashing {
@@ -26,12 +26,8 @@ struct Digest {
     [[nodiscard]] static Digest from_hex(const std::string& hex);
 
     // 比较运算符
-    [[nodiscard]] bool operator==(const Digest& rhs) const noexcept {
-        return bytes == rhs.bytes;
-    }
-    [[nodiscard]] bool operator!=(const Digest& rhs) const noexcept {
-        return !(*this == rhs);
-    }
+    [[nodiscard]] bool operator==(const Digest& rhs) const noexcept { return bytes == rhs.bytes; }
+    [[nodiscard]] bool operator!=(const Digest& rhs) const noexcept { return !(*this == rhs); }
 
     /// @brief 可打印的简短表示（前 8 个 hex 字符 + "..."）。
     [[nodiscard]] std::string short_hex() const;
