@@ -4,8 +4,12 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
 #include "openocean/base/result.hpp"
 namespace openocean::contracts {
+// Bounded JSON parser rejects duplicate keys before any contract validation.
+[[nodiscard]] Result<nlohmann::json> parse_contract_json(std::string_view bytes);
+
 struct ContractPackageLock {
     std::string package_id;
     std::string version;
@@ -21,8 +25,9 @@ public:
     [[nodiscard]] Status validate_value(std::string_view id, std::string_view version,
                                         const nlohmann::json& value) const;
     [[nodiscard]] bool contains(std::string_view id, std::string_view version) const;
+
 private:
     std::vector<ContractPackageLock> lock_;
-    std::map<std::string,nlohmann::json> contracts_;
+    std::map<std::string, nlohmann::json> contracts_;
 };
-}
+}  // namespace openocean::contracts

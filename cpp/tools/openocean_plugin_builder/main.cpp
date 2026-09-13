@@ -1,4 +1,3 @@
-#include "openocean/hashing/sha256.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -7,6 +6,7 @@
 #include <sstream>
 #include <string>
 
+#include "openocean/hashing/sha256.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/version.hpp"
 
@@ -127,7 +127,8 @@ int main(int argc, const char* const* argv) try {
         package.license_text = spec.plugin.license_text;
         package.certification_fault_fixture = spec.plugin.certification_fault_fixture;
         ApkgBuildOptions build_options;
-        if (spec.execution.kind == PackageExecutionKind::kPythonWorker && spec.execution.runtime_files.empty()) {
+        if (spec.execution.kind == PackageExecutionKind::kPythonWorker &&
+            spec.execution.runtime_files.empty()) {
             std::ifstream source(spec.execution.source_executable, std::ios::binary);
             std::ostringstream bytes;
             bytes << source.rdbuf();
@@ -135,9 +136,9 @@ int main(int argc, const char* const* argv) try {
                 std::cerr << "cannot read Python worker source\n";
                 return 1;
             }
-            spec.execution.runtime_files.push_back(PackageRuntimeFile{
-                spec.execution.source_executable, spec.execution.entrypoint,
-                openocean::hashing::sha256(bytes.str())});
+            spec.execution.runtime_files.push_back(
+                PackageRuntimeFile{spec.execution.source_executable, spec.execution.entrypoint,
+                                   openocean::hashing::sha256(bytes.str())});
         }
         auto runtime_files = read_package_runtime_files(spec.execution);
         if (runtime_files.is_error()) {

@@ -6,6 +6,7 @@
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/contracts/contract_validation.hpp"
+#include "openocean/contracts/domain_contract.hpp"
 namespace openocean::runtime {
 class NodeExecutorRegistry;
 }
@@ -22,6 +23,7 @@ class NodeExecutorRegistry;
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -30,6 +32,10 @@ class NodeExecutorRegistry;
 #include "openocean/wire/stable_abi.hpp"
 
 namespace openocean::plugin {
+
+// Registration identifies the public contract independently of the host type name.
+template <class T>
+struct ContractTraits;
 
 inline constexpr std::string_view kArithmeticExamplePluginId = "openocean.example.arithmetic";
 inline constexpr std::string_view kArithmeticExamplePluginVersion = "0.14.5";
@@ -854,12 +860,42 @@ template <class T>
     detail::SdkJsonArchive archive;
     archive.field("payload", value);
     auto root = archive.json();
+    if constexpr (requires { ContractTraits<T>::schema(); }) {
+        const auto schema = ContractTraits<T>::schema();
+        if (!schema.contract_package_closure.empty()) {
+            auto registry = contracts::DomainContractRegistry::from_descriptors(
+                schema.contract_package_closure);
+            if (!registry.ok()) throw std::invalid_argument(registry.status().message());
+            auto status = registry.value().validate_value(schema.schema_id, schema.schema_version,
+                                                          root.at("payload"));
+            if (!status.ok())
+                throw std::invalid_argument(status.field_path() + ": " + status.message());
+        }
+    }
     return root.at("payload");
 }
 
 template <class T>
 [[nodiscard]] Result<T> typed_payload_from_json(std::string_view json_text) {
-    auto json = nlohmann::ordered_json::parse(json_text, nullptr, false);
+    nlohmann::ordered_json json;
+    if constexpr (requires { ContractTraits<T>::schema(); }) {
+        const auto schema = ContractTraits<T>::schema();
+        if (!schema.contract_package_closure.empty()) {
+            auto parsed = contracts::parse_contract_json(json_text);
+            if (!parsed.ok()) return Result<T>::Error(parsed.status());
+            auto registry = contracts::DomainContractRegistry::from_descriptors(
+                schema.contract_package_closure);
+            if (!registry.ok()) return Result<T>::Error(registry.status());
+            auto status = registry.value().validate_value(schema.schema_id, schema.schema_version,
+                                                          parsed.value());
+            if (!status.ok()) return Result<T>::Error(status);
+            json = std::move(parsed).value();
+        } else {
+            json = nlohmann::ordered_json::parse(json_text, nullptr, false);
+        }
+    } else {
+        json = nlohmann::ordered_json::parse(json_text, nullptr, false);
+    }
     if (json.is_discarded() || !json.is_object()) {
         return Result<T>::Error(
             Status::Error(ErrorCode::kJsonSyntax, "typed payload JSON must be a valid object",
@@ -877,6 +913,15 @@ template <class T>
 [[nodiscard]] Result<wire::PayloadEnvelope> make_typed_payload_envelope(
     const contracts::PayloadSchema& schema, std::string message_name, const T& value,
     const wire::BinaryCodecLimits& limits = {}) {
+    if constexpr (requires { ContractTraits<T>::schema(); }) {
+        const auto declared = ContractTraits<T>::schema();
+        if (declared.schema_id != schema.schema_id ||
+            declared.schema_version != schema.schema_version ||
+            declared.contract_package_closure != schema.contract_package_closure)
+            return Result<wire::PayloadEnvelope>::Error(
+                ErrorCode::kSchemaViolation,
+                "typed contract cannot be encoded with a different or downgraded schema");
+    }
     detail::SdkJsonArchive archive;
     auto copy = value;
     openocean_codec(archive, copy);
@@ -907,10 +952,6 @@ private:
     EditorPayloadSpec spec_;
 };
 
-// A specialization identifies a public contract independently of the host type name.
-template <class T>
-struct ContractTraits;
-
 class SdkNodeBuilder {
 public:
     SdkNodeBuilder(std::string id, std::string display_name);
@@ -924,8 +965,8 @@ public:
     template <class T>
     SdkNodeBuilder& input(std::string id, std::string role = {}) {
         auto schema = ContractTraits<T>::schema();
-        spec_.input_ports.push_back({std::move(id), schema.schema_id, schema.schema_version,
-                                     std::move(role)});
+        spec_.input_ports.push_back(
+            {std::move(id), schema.schema_id, schema.schema_version, std::move(role)});
         input_schema(schema.schema_id);
         spec_.contract_payloads.push_back(std::move(schema));
         return *this;
@@ -933,8 +974,8 @@ public:
     template <class T>
     SdkNodeBuilder& output(std::string id, std::string role = {}) {
         auto schema = ContractTraits<T>::schema();
-        spec_.output_ports.push_back({std::move(id), schema.schema_id, schema.schema_version,
-                                      std::move(role)});
+        spec_.output_ports.push_back(
+            {std::move(id), schema.schema_id, schema.schema_version, std::move(role)});
         output_schema(schema.schema_id);
         spec_.contract_payloads.push_back(std::move(schema));
         return *this;
@@ -1004,7 +1045,7 @@ public:
     InterfaceBindBuilder& native_worker(std::filesystem::path source_executable,
                                         std::string package_entrypoint = {});
     InterfaceBindBuilder& python_worker(std::filesystem::path source_script,
-                                         std::string package_entrypoint = "runtime/worker.py");
+                                        std::string package_entrypoint = "runtime/worker.py");
     InterfaceBindBuilder& generic_cli(std::filesystem::path source_executable,
                                       GenericCliMapping mapping,
                                       std::string package_entrypoint = {});

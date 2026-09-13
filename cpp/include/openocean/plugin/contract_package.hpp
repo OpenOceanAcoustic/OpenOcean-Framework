@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+
 #include "openocean/contracts/domain_contract.hpp"
 namespace openocean::plugin {
 // One atomic catalog publication installs the complete verified descriptor closure.
@@ -11,4 +12,4 @@ namespace openocean::plugin {
 [[nodiscard]] Result<std::vector<std::string>> load_contract_packages(
     const std::filesystem::path& store_root,
     const std::vector<contracts::ContractPackageLock>& exact_lock);
-}
+}  // namespace openocean::plugin

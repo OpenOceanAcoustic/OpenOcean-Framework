@@ -1,4 +1,3 @@
-#include "openocean/plugin/contract_package.hpp"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -11,6 +10,7 @@
 #include <utility>
 
 #include "openocean/io/path_encoding.hpp"
+#include "openocean/plugin/contract_package.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/wire/stable_abi.hpp"
 #include "sdk_codegen.hpp"
@@ -84,11 +84,14 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         if (!package_spec.ok()) return Result<InstalledPluginPackage>::Error(package_spec.status());
         std::set<std::string> unique_descriptors;
         for (const auto& payload : package_spec.value().plugin.spec.payloads)
-            unique_descriptors.insert(payload.contract_package_closure.begin(), payload.contract_package_closure.end());
+            unique_descriptors.insert(payload.contract_package_closure.begin(),
+                                      payload.contract_package_closure.end());
         if (!unique_descriptors.empty()) {
-            auto installed_contracts = install_contract_packages(plugin_store_root,
+            auto installed_contracts = install_contract_packages(
+                plugin_store_root,
                 std::vector<std::string>(unique_descriptors.begin(), unique_descriptors.end()));
-            if (!installed_contracts.ok()) return Result<InstalledPluginPackage>::Error(installed_contracts.status());
+            if (!installed_contracts.ok())
+                return Result<InstalledPluginPackage>::Error(installed_contracts.status());
         }
     }
 

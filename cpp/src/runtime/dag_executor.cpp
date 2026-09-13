@@ -561,6 +561,7 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
             }
             auto cached = runtime_cache_store->get(*runtime_cache_key);
             if (cached.ok()) {
+                const auto before_cache = ctx.checkpoint_node_data({node->node_id});
                 auto restored = restore_runtime_node_cache_entry(*node, cached.value(), ctx);
                 if (restored.ok()) restored = validate_domain_node_values(*node, ctx, true);
                 if (restored.ok()) {
@@ -569,6 +570,14 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                     emit(ExecutionEvent::Type::kTaskSkippedByResume, id,
                          checkpoint.has_value() ? checkpoint->checkpoint_id : std::string{});
                     scheduler.mark_completed(id, true);
+                    return;
+                }
+                const auto rollback_cache =
+                    ctx.restore_node_checkpoint_data({node->node_id}, before_cache);
+                if (!rollback_cache.ok()) {
+                    failed.fetch_add(1, std::memory_order_relaxed);
+                    emit_runtime_contract_diagnostic(ctx, *node, rollback_cache);
+                    scheduler.mark_completed(id, false);
                     return;
                 }
                 failed.fetch_add(1, std::memory_order_relaxed);
@@ -592,6 +601,7 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
         if (runtime_cache_key.has_value() && runtime_cache_store != nullptr) {
             auto cached = runtime_cache_store->get(*runtime_cache_key);
             if (cached.ok()) {
+                const auto before_cache = ctx.checkpoint_node_data({node->node_id});
                 auto restored = restore_runtime_node_cache_entry(*node, cached.value(), ctx);
                 if (restored.ok()) restored = validate_domain_node_values(*node, ctx, true);
                 if (restored.ok()) {
@@ -600,6 +610,14 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                          runtime_cache_key->to_string());
                     (void)debug_boundary(*node, debug::DebugBoundaryKind::kAfterNode, true);
                     scheduler.mark_completed(id, true);
+                    return;
+                }
+                const auto rollback_cache =
+                    ctx.restore_node_checkpoint_data({node->node_id}, before_cache);
+                if (!rollback_cache.ok()) {
+                    failed.fetch_add(1, std::memory_order_relaxed);
+                    emit_runtime_contract_diagnostic(ctx, *node, rollback_cache);
+                    scheduler.mark_completed(id, false);
                     return;
                 }
                 emit_runtime_warning(ctx, "OO-RUNTIME-CACHE-RESTORE-001", restored.message(),
@@ -762,6 +780,11 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                 } catch (...) {
                     error_msg = "unknown exception";
                 }
+
+                if (!ok && !call_paused &&
+                    std::any_of(node->outputs.begin(), node->outputs.end(),
+                                [](const auto& pin) { return !pin.contract_schema_json.empty(); }))
+                    ctx.erase_node_data({node->node_id});
 
                 if (call_paused) {
                     // Leave this scheduler task pending: its continuation owns all unpublished

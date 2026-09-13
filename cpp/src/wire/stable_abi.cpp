@@ -1,4 +1,3 @@
-#include "openocean/contracts/domain_contract.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
 #include <algorithm>
@@ -11,6 +10,7 @@
 #include <string>
 #include <utility>
 
+#include "openocean/contracts/domain_contract.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 
 namespace openocean::wire {
@@ -56,6 +56,12 @@ using Json = nlohmann::ordered_json;
     if (!field.shape.empty()) j["shape"] = field.shape;
     if (!field.semantic_tags.empty()) j["semantic_tags"] = field.semantic_tags;
     return j;
+}
+
+[[nodiscard]] Result<Json> parse_contract_wire_json(std::string_view json_text) {
+    auto parsed = contracts::parse_contract_json(json_text);
+    if (!parsed.ok()) return Result<Json>::Error(parsed.status());
+    return Result<Json>::Ok(Json(parsed.value()));
 }
 
 [[nodiscard]] Result<Json> parse_json_value(std::string_view json_text) {
@@ -370,7 +376,8 @@ std::string canonical_payload_schema_json(const contracts::PayloadSchema& schema
     root["format"] = "openocean.payload_schema.canonical.v1";
     root["schema_id"] = schema.schema_id;
     root["schema_version"] = schema.schema_version;
-    if (!schema.contract_package_closure.empty()) root["contract_package_closure"] = schema.contract_package_closure;
+    if (!schema.contract_package_closure.empty())
+        root["contract_package_closure"] = schema.contract_package_closure;
     root["fields"] = Json::array();
     for (const auto& field : schema.fields) {
         root["fields"].push_back(field_to_canonical_json(field));
@@ -446,13 +453,16 @@ Result<std::vector<std::uint8_t>> encode_json_payload(const contracts::PayloadSc
                            : schema_validation.diagnostics.front().field_path,
                        "Fix the payload schema before encoding."));
     }
-    auto parsed = parse_json_value(json_text);
+    auto parsed = schema.contract_package_closure.empty() ? parse_json_value(json_text)
+                                                          : parse_contract_wire_json(json_text);
     if (parsed.is_error()) return Result<std::vector<std::uint8_t>>::Error(parsed.status());
 
     if (!schema.contract_package_closure.empty()) {
-        auto registry = contracts::DomainContractRegistry::from_descriptors(schema.contract_package_closure);
+        auto registry =
+            contracts::DomainContractRegistry::from_descriptors(schema.contract_package_closure);
         if (!registry.ok()) return Result<std::vector<std::uint8_t>>::Error(registry.status());
-        auto status = registry.value().validate_value(schema.schema_id, schema.schema_version, parsed.value());
+        auto status = registry.value().validate_value(schema.schema_id, schema.schema_version,
+                                                      parsed.value());
         if (!status.ok()) return Result<std::vector<std::uint8_t>>::Error(status);
     }
     BinaryWriter writer;
@@ -646,7 +656,11 @@ Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
             case contracts::PayloadValueType::kJson: {
                 auto text = reader.string_value(limits.max_json_bytes);
                 if (text.is_error()) return Result<std::string>::Error(text.status());
-                auto value = Json::parse(text.value(), nullptr, false);
+                auto checked = schema.contract_package_closure.empty()
+                                   ? Result<Json>::Ok(Json::parse(text.value(), nullptr, false))
+                                   : parse_contract_wire_json(text.value());
+                if (!checked.ok()) return Result<std::string>::Error(checked.status());
+                auto value = std::move(checked).value();
                 if (value.is_discarded()) {
                     return Result<std::string>::Error(
                         wire_error(ErrorCode::kJsonSyntax, "stable ABI json field is invalid",
@@ -667,7 +681,11 @@ Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
             case contracts::PayloadValueType::kArtifactRef: {
                 auto text = reader.string_value(limits.max_json_bytes);
                 if (text.is_error()) return Result<std::string>::Error(text.status());
-                auto value = Json::parse(text.value(), nullptr, false);
+                auto checked = schema.contract_package_closure.empty()
+                                   ? Result<Json>::Ok(Json::parse(text.value(), nullptr, false))
+                                   : parse_contract_wire_json(text.value());
+                if (!checked.ok()) return Result<std::string>::Error(checked.status());
+                auto value = std::move(checked).value();
                 if (value.is_discarded()) {
                     return Result<std::string>::Error(wire_error(
                         ErrorCode::kJsonSyntax, "stable ABI artifact_ref field is invalid",
@@ -686,7 +704,8 @@ Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
     auto done = reader.require_done();
     if (!done.ok()) return Result<std::string>::Error(std::move(done));
     if (!schema.contract_package_closure.empty()) {
-        auto registry = contracts::DomainContractRegistry::from_descriptors(schema.contract_package_closure);
+        auto registry =
+            contracts::DomainContractRegistry::from_descriptors(schema.contract_package_closure);
         if (!registry.ok()) return Result<std::string>::Error(registry.status());
         auto status = registry.value().validate_value(schema.schema_id, schema.schema_version, out);
         if (!status.ok()) return Result<std::string>::Error(status);

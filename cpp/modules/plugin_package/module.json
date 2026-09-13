@@ -59,6 +59,9 @@
     ],
     "test_sdk_store_write_lock": [
       "foundation"
+    ],
+    "test_domain_contract": [
+      "runtime"
     ]
   },
   "implementation_libraries": [

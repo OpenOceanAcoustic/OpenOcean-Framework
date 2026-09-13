@@ -136,7 +136,8 @@ OrderedJson payload_to_editor_json(const EditorPayloadSpec& spec,
     OrderedJson j;
     j["schema_id"] = spec.schema_id;
     j["schema_version"] = spec.schema_version;
-    if (!spec.contract_package_closure.empty()) j["contract_package_closure"] = spec.contract_package_closure;
+    if (!spec.contract_package_closure.empty())
+        j["contract_package_closure"] = spec.contract_package_closure;
     j["description"] = spec.description;
     j["fields"] = OrderedJson::array();
     j["groups"] = OrderedJson::array();
@@ -341,10 +342,12 @@ void validate_node_specs(const EditorPluginSpec& spec,
                                   const std::vector<std::string>& refs) {
             std::set<std::string> ids;
             for (const auto& port : ports) {
-                const auto payload = std::find_if(spec.payloads.begin(), spec.payloads.end(),
+                const auto payload = std::find_if(
+                    spec.payloads.begin(), spec.payloads.end(),
                     [&](const auto& candidate) { return candidate.schema_id == port.schema_id; });
                 if (port.id.empty() || !ids.insert(port.id).second ||
-                    payload == spec.payloads.end() || payload->schema_version != port.schema_version ||
+                    payload == spec.payloads.end() ||
+                    payload->schema_version != port.schema_version ||
                     std::find(refs.begin(), refs.end(), port.schema_id) == refs.end()) {
                     add_error(result, "OO-EDITOR-PORT-001", "invalid or ambiguous contract port",
                               node_path + ".ports." + port.id,

@@ -105,7 +105,8 @@ std::vector<DataInputBinding> sorted_bindings(std::vector<DataInputBinding> bind
 void feed_pin_contract(cache::FingerprintBuilder& builder, const std::string& prefix,
                        const compiler::PlanPinContract& pin) {
     builder.feed_param(prefix + ".pin_id", pin.pin_id);
-    if (!pin.contract_schema_json.empty()) builder.feed_param(prefix + ".contract_schema_json", pin.contract_schema_json);
+    if (!pin.contract_schema_json.empty())
+        builder.feed_param(prefix + ".contract_schema_json", pin.contract_schema_json);
     builder.feed_param(prefix + ".schema_id", pin.schema_id);
     builder.feed_schema_version(prefix + "." + pin.schema_id,
                                 static_cast<int>(pin.contract_version));

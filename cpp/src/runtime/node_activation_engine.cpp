@@ -1,4 +1,3 @@
-#include "runtime_input_binding.hpp"
 #include "openocean/runtime/node_activation_engine.hpp"
 
 #include <algorithm>
@@ -20,6 +19,7 @@
 #include "openocean/trace/trace_recorder.hpp"
 #include "openocean/versioning/version_lock.hpp"
 #include "openocean/wire/stable_abi.hpp"
+#include "runtime_input_binding.hpp"
 
 namespace openocean::runtime {
 namespace {
@@ -78,7 +78,8 @@ Result<cache::CacheKey> build_hybrid_cache_key(const compiler::ExecutionPlan& pl
     for (const auto& input : sorted_data_pins(node.inputs)) {
         const auto prefix = "inputs." + input.pin_id;
         builder.feed_param(prefix + ".schema_id", input.schema_id);
-        if (!input.contract_schema_json.empty()) builder.feed_param(prefix + ".contract_schema_json", input.contract_schema_json);
+        if (!input.contract_schema_json.empty())
+            builder.feed_param(prefix + ".contract_schema_json", input.contract_schema_json);
         builder.feed_param(prefix + ".type_id", input.type_id);
         builder.feed_param(prefix + ".contract_version",
                            static_cast<std::int64_t>(input.contract_version));
@@ -95,7 +96,8 @@ Result<cache::CacheKey> build_hybrid_cache_key(const compiler::ExecutionPlan& pl
     for (const auto& output : sorted_data_pins(node.outputs)) {
         const auto prefix = "outputs." + output.pin_id;
         builder.feed_param(prefix + ".schema_id", output.schema_id);
-        if (!output.contract_schema_json.empty()) builder.feed_param(prefix + ".contract_schema_json", output.contract_schema_json);
+        if (!output.contract_schema_json.empty())
+            builder.feed_param(prefix + ".contract_schema_json", output.contract_schema_json);
         builder.feed_param(prefix + ".type_id", output.type_id);
         builder.feed_param(prefix + ".contract_version",
                            static_cast<std::int64_t>(output.contract_version));
@@ -375,8 +377,11 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
         if (cache_key.has_value() && run_context.cache_store() != nullptr) {
             auto cached = run_context.cache_store()->get(*cache_key);
             if (cached.ok()) {
-                const auto restored = restore_hybrid_cache_entry(node, cached.value(), child);
-                if (restored.ok() && detail::validate_domain_node_values(node, child, true).ok()) {
+                const auto before_cache = child.checkpoint_node_data({node.node_id});
+                auto restored = restore_hybrid_cache_entry(node, cached.value(), child);
+                if (restored.ok())
+                    restored = detail::validate_domain_node_values(node, child, true);
+                if (restored.ok()) {
                     for (const auto& output : sorted_data_pins(node.outputs)) {
                         transaction.put_data(output.pin_id, output.schema_id, output.type_id,
                                              child.get_data(node.node_id, output.pin_id,
@@ -406,6 +411,9 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
                         });
                     return Status::Ok();
                 }
+                const auto rollback_cache =
+                    child.restore_node_checkpoint_data({node.node_id}, before_cache);
+                if (!rollback_cache.ok()) return rollback_cache;
                 emit_cache_warning(run_context, node, "OO-HYBRID-CACHE-RESTORE-001", restored);
             } else if (cached.status().code() != ErrorCode::kFileNotFound) {
                 emit_cache_warning(run_context, node, "OO-HYBRID-CACHE-READ-001", cached.status());

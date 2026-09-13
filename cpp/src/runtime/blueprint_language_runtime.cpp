@@ -1,4 +1,3 @@
-#include "runtime_input_binding.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 
 #include <algorithm>
@@ -12,6 +11,7 @@
 #include "openocean/debug/watch_capture.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
+#include "runtime_input_binding.hpp"
 
 namespace openocean::runtime {
 namespace {

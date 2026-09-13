@@ -262,13 +262,15 @@ SdkNodeBuilder& SdkNodeBuilder::parameter_schema(std::string schema_id) {
 
 SdkNodeBuilder& SdkNodeBuilder::input_schema(std::string schema_id) {
     if (std::find(spec_.input_schema_ids.begin(), spec_.input_schema_ids.end(), schema_id) ==
-        spec_.input_schema_ids.end()) spec_.input_schema_ids.push_back(std::move(schema_id));
+        spec_.input_schema_ids.end())
+        spec_.input_schema_ids.push_back(std::move(schema_id));
     return *this;
 }
 
 SdkNodeBuilder& SdkNodeBuilder::output_schema(std::string schema_id) {
     if (std::find(spec_.output_schema_ids.begin(), spec_.output_schema_ids.end(), schema_id) ==
-        spec_.output_schema_ids.end()) spec_.output_schema_ids.push_back(std::move(schema_id));
+        spec_.output_schema_ids.end())
+        spec_.output_schema_ids.push_back(std::move(schema_id));
     return *this;
 }
 
@@ -308,7 +310,8 @@ PluginSdkBuilder& PluginSdkBuilder::payload(EditorPayloadSpec payload) {
 namespace {
 void merge_contract_payloads(EditorPluginSpec& plugin, const EditorNodeSpec& node) {
     for (const auto& payload : node.contract_payloads) {
-        auto existing = std::find_if(plugin.payloads.begin(), plugin.payloads.end(),
+        auto existing = std::find_if(
+            plugin.payloads.begin(), plugin.payloads.end(),
             [&](const auto& candidate) { return candidate.schema_id == payload.schema_id; });
         if (existing == plugin.payloads.end()) {
             plugin.payloads.push_back(payload);
@@ -532,11 +535,15 @@ PluginSdkPackage InterfaceBindBuilder::build_package() const {
 PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
     PluginPackageSpec out;
     out.plugin = build_package();
-    if (std::any_of(spec_.nodes.begin(), spec_.nodes.end(), [](const auto& node) {
-            return !node.input_ports.empty() || !node.output_ports.empty();
-        }) || std::any_of(spec_.payloads.begin(), spec_.payloads.end(), [](const auto& payload) {
-            return !payload.contract_package_closure.empty();
-        }) || package_execution_.kind == PackageExecutionKind::kPythonWorker) out.format = std::string(kPluginPackageSpecV3Format);
+    if (std::any_of(spec_.nodes.begin(), spec_.nodes.end(),
+                    [](const auto& node) {
+                        return !node.input_ports.empty() || !node.output_ports.empty();
+                    }) ||
+        std::any_of(
+            spec_.payloads.begin(), spec_.payloads.end(),
+            [](const auto& payload) { return !payload.contract_package_closure.empty(); }) ||
+        package_execution_.kind == PackageExecutionKind::kPythonWorker)
+        out.format = std::string(kPluginPackageSpecV3Format);
     out.nodes = package_nodes_;
     if (out.nodes.empty()) {
         for (const auto& node_contract : spec_.nodes) {

@@ -608,7 +608,8 @@ PluginSdkPackage build_sdk_package_from_spec(const EditorPluginSpec& spec,
             build_python_pydantic_stub_descriptor(package.spec, payload, std::move(class_name)));
     }
     for (const auto& node : package.spec.nodes) {
-        if (executor_kind == SdkExecutorKind::kBlueprintProgram || executor_kind == SdkExecutorKind::kPythonPydantic) {
+        if (executor_kind == SdkExecutorKind::kBlueprintProgram ||
+            executor_kind == SdkExecutorKind::kPythonPydantic) {
             continue;
         }
         if (executor_kind == SdkExecutorKind::kProcessWorker) {

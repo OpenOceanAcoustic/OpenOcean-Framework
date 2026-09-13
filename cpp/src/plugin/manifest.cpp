@@ -86,8 +86,10 @@ void from_json(const nlohmann::json& j, RuntimeRequirement& requirement) {
 }
 
 void to_json(nlohmann::json& j, const ManifestPortSpec& port) {
-    j = {{"id", port.id}, {"schema_id", port.schema_id},
-         {"schema_version", port.schema_version}, {"role", port.role}};
+    j = {{"id", port.id},
+         {"schema_id", port.schema_id},
+         {"schema_version", port.schema_version},
+         {"role", port.role}};
 }
 
 void from_json(const nlohmann::json& j, ManifestPortSpec& port) {
@@ -261,6 +263,20 @@ ManifestValidationResult PluginManifestValidator::validate(const PluginManifest&
     for (std::size_t i = 0; i < manifest.nodes.size(); ++i) {
         const auto& node = manifest.nodes[i];
         const auto base = "nodes[" + std::to_string(i) + "]";
+        std::unordered_set<std::string> port_ids;
+        auto check_ports = [&](const auto& ports, const auto& schemas) {
+            for (const auto& port : ports) {
+                if (port.id.empty() || !port_ids.insert(port.id).second ||
+                    port.schema_version.empty() ||
+                    std::find(schemas.begin(), schemas.end(), port.schema_id) == schemas.end())
+                    result.add_error(
+                        "OO-PLUGIN-PORT-001", "invalid contract object port",
+                        base + ".ports." + port.id,
+                        "Declare unique port ids and exact versions referencing exported schemas.");
+            }
+        };
+        check_ports(node.input_ports, node.input_schemas);
+        check_ports(node.output_ports, node.output_schemas);
         if (node.id.empty()) {
             result.add_error("OO-PLUGIN-NODE-001", "node id is required", base + ".id",
                              "Provide a stable node id used by Blueprint Graph.");
