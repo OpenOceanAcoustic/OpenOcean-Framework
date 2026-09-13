@@ -1771,6 +1771,7 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
     }
     auto resolved_environment = std::move(resolved_environment_result).value();
 
+    const auto execution_deadline = std::chrono::steady_clock::now() + spec.timeout;
     const auto pipe_contract = effective_pipe_contract(spec);
     auto request_json = python_worker_request_to_json(request);
     if (request_json.is_error()) {
@@ -1798,6 +1799,14 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
     }
 
     const auto stdin_payload = request_json.value() + '\n';
+
+    process::ProcessWorkerPermit worker_permit;
+    if (request.worker_budget) {
+        auto permit = request.worker_budget->acquire(request.budget_owner, execution_deadline,
+                                                     request.cancellation);
+        if (permit.is_error()) { result.status = permit.status(); return result; }
+        worker_permit = std::move(permit).value();
+    }
 
 #ifdef _WIN32
     SECURITY_ATTRIBUTES security_attributes;
@@ -1837,13 +1846,21 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
     SetHandleInformation(stdout_read.get(), HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(stderr_read.get(), HANDLE_FLAG_INHERIT, 0);
 
-    STARTUPINFOA startup_info{};
-    startup_info.cb = sizeof(STARTUPINFOA);
-    startup_info.dwFlags = STARTF_USESTDHANDLES;
-    startup_info.hStdInput = stdin_read.get();
-    startup_info.hStdOutput = stdout_write.get();
-    startup_info.hStdError = stderr_write.get();
+    STARTUPINFOEXA startup_info{};
+    startup_info.StartupInfo.cb = sizeof(STARTUPINFOEXA);
+    startup_info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup_info.StartupInfo.hStdInput = stdin_read.get();
+    startup_info.StartupInfo.hStdOutput = stdout_write.get();
+    startup_info.StartupInfo.hStdError = stderr_write.get();
 
+    process::detail::InheritedHandles inherited({stdin_read.get(), stdout_write.get(), stderr_write.get()});
+    if (!inherited.valid()) {
+        result.status = python_error(ErrorCode::kIoError,
+            "failed to restrict Python worker handle inheritance", "stdio",
+            "Check Windows process attribute support and handle permissions.");
+        return result;
+    }
+    startup_info.lpAttributeList = inherited.get();
     PROCESS_INFORMATION process_info{};
     auto command_line = build_windows_command_line(resolved_environment.python_executable, spec);
     std::vector<char> command_buffer(command_line.begin(), command_line.end());
@@ -1857,10 +1874,10 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
                                         nullptr,
                                         nullptr,
                                         TRUE,
-                                        CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                                        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
                                         environment_block.empty() ? nullptr : environment_block.data(),
                                         working_directory_text.c_str(),
-                                        &startup_info,
+                                        &startup_info.StartupInfo,
                                         &process_info);
     stdin_read.reset();
     stdout_write.reset();
@@ -1899,7 +1916,7 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
         stdin_write.reset();
     });
 
-    const auto deadline = std::chrono::steady_clock::now() + spec.timeout;
+    const auto deadline = execution_deadline;
     DWORD wait_result = WAIT_TIMEOUT;
     while (!request.cancellation.is_cancelled() && std::chrono::steady_clock::now() < deadline) {
         wait_result = WaitForSingleObject(process_handle.get(), 10U);
@@ -1921,6 +1938,7 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
         result.exit_code = static_cast<int>(exit_code);
     }
     if (!process_job.terminate(process_handle.get())) {
+        worker_permit.mark_cleanup_failed();
         result.status = python_error(ErrorCode::kIoError,
             "Python worker process tree cleanup failed", "process_tree",
             "Inspect owned process tree and operating system diagnostics.");
@@ -2012,7 +2030,7 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
                               spec.max_stderr_bytes,
                               std::ref(result.stderr_text),
                               std::ref(result.stderr_truncated), std::cref(stop_readers));
-    const auto deadline = std::chrono::steady_clock::now() + spec.timeout;
+    const auto deadline = execution_deadline;
     (void)process::detail::write_pipe(stdin_pipe[1], stdin_payload, deadline, request.cancellation);
     ::close(stdin_pipe[1]);
 
@@ -2036,6 +2054,7 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     if (!process::detail::terminate_tree(pid) || !process::detail::reap_child(pid, child_status)) {
+        worker_permit.mark_cleanup_failed();
         result.status = python_error(ErrorCode::kIoError,
             "Python worker process tree cleanup failed", "process_tree",
             "Inspect owned process tree and operating system diagnostics.");
@@ -2190,6 +2209,8 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
 
         PythonWorkerRequest request;
         request.cancellation = context.cancellation_token();
+        request.worker_budget = executor_options->worker_budget;
+        request.budget_owner = executor_options->budget_owner;
         request.request_id = context.run_id() + ":" + node.node_id;
         request.node_id = node.node_id;
         request.manifest_node_id = node.manifest_node_id;

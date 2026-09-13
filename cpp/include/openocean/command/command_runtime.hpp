@@ -1,6 +1,7 @@
 #pragma once
 
 #include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/process/process_pool.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
@@ -61,6 +62,8 @@ struct CommandSpec {
 };
 
 struct ProcessRunRequest {
+    std::shared_ptr<process::ProcessWorkerBudget> worker_budget;
+    const void* budget_owner = nullptr;
     // In-memory control only; never serialized or included in cache identity.
     concurrency::CancellationToken cancellation;
     std::filesystem::path executable;
@@ -121,10 +124,14 @@ class CommandRuntime {
 public:
     [[nodiscard]] CommandResult run(const CommandSpec& spec,
                                     const DataPayload& input_payload,
-                                    concurrency::CancellationToken cancellation = {}) const;
+                                    concurrency::CancellationToken cancellation = {},
+                                    std::shared_ptr<process::ProcessWorkerBudget> worker_budget = nullptr,
+                                    const void* budget_owner = nullptr) const;
 };
 
 struct CommandRuntimeOptions {
+    std::shared_ptr<process::ProcessWorkerBudget> worker_budget;
+    const void* budget_owner = nullptr;
     std::unordered_map<std::string, CommandSpec> specs_by_node_id;
     std::unordered_map<std::string, CommandSpec> specs_by_executor_key;
     std::unordered_map<std::string, CommandSpec> specs_by_manifest_node_id;

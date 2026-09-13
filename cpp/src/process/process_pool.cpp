@@ -231,7 +231,10 @@ void read_windows_stream(HANDLE handle,
             if (split_lines) {
                 if (ch == '\n') {
                     if (!current.empty() && current.back() == '\r') current.pop_back();
-                    lines.push_back(std::move(current));
+                    std::size_t queued_bytes = current.size();
+                    for (const auto& queued : lines) queued_bytes += queued.size() + 1U;
+                    if (lines.size() >= 64U || queued_bytes > max_bytes) truncated = true;
+                    else lines.push_back(std::move(current));
                     current.clear();
                     cv.notify_all();
                 } else if (current.size() < max_bytes) {
@@ -280,7 +283,10 @@ void read_posix_stream(int fd,
             if (split_lines) {
                 if (ch == '\n') {
                     if (!current.empty() && current.back() == '\r') current.pop_back();
-                    lines.push_back(std::move(current));
+                    std::size_t queued_bytes = current.size();
+                    for (const auto& queued : lines) queued_bytes += queued.size() + 1U;
+                    if (lines.size() >= 64U || queued_bytes > max_bytes) truncated = true;
+                    else lines.push_back(std::move(current));
                     current.clear();
                     cv.notify_all();
                 } else if (current.size() < max_bytes) {
@@ -319,6 +325,7 @@ struct WorkerBudgetState {
     std::deque<Waiter> waiters;
     std::uint64_t next_ticket = 0;
     const void* last_owner = nullptr;
+    std::map<const void*, std::function<bool()>> reclaimers;
 };
 
 struct WorkerBudgetPermit {
@@ -398,13 +405,18 @@ public:
         SetHandleInformation(stdout_read_.get(), HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(stderr_read_.get(), HANDLE_FLAG_INHERIT, 0);
 
-        STARTUPINFOA startup_info{};
-        startup_info.cb = sizeof(STARTUPINFOA);
-        startup_info.dwFlags = STARTF_USESTDHANDLES;
-        startup_info.hStdInput = stdin_read.get();
-        startup_info.hStdOutput = stdout_write.get();
-        startup_info.hStdError = stderr_write.get();
+        STARTUPINFOEXA startup_info{};
+        startup_info.StartupInfo.cb = sizeof(STARTUPINFOEXA);
+        startup_info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup_info.StartupInfo.hStdInput = stdin_read.get();
+        startup_info.StartupInfo.hStdOutput = stdout_write.get();
+        startup_info.StartupInfo.hStdError = stderr_write.get();
 
+        process::detail::InheritedHandles inherited({stdin_read.get(), stdout_write.get(), stderr_write.get()});
+        if (!inherited.valid()) return process_error(ErrorCode::kIoError,
+            "failed to restrict worker handle inheritance", "stdio",
+            "Check Windows process attribute support and handle permissions.");
+        startup_info.lpAttributeList = inherited.get();
         PROCESS_INFORMATION process_info{};
         auto command_line = build_command_line(spec_);
         std::vector<char> command_buffer(command_line.begin(), command_line.end());
@@ -417,10 +429,10 @@ public:
                                             nullptr,
                                             nullptr,
                                             TRUE,
-                                            CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                                            CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
                                             environment_block.data(),
                                             working_directory.c_str(),
-                                            &startup_info,
+                                            &startup_info.StartupInfo,
                                             &process_info);
         stdin_read.reset();
         stdout_write.reset();
@@ -709,7 +721,8 @@ public:
         stderr_read_.reset();
 #endif
         if (budget_permit_) {
-            std::static_pointer_cast<WorkerBudgetPermit>(budget_permit_)->release_allowed = cleaned;
+            std::static_pointer_cast<WorkerBudgetPermit>(budget_permit_)->release_allowed =
+                std::static_pointer_cast<WorkerBudgetPermit>(budget_permit_)->release_allowed && cleaned;
             budget_permit_.reset();
         }
         std::error_code ec;
@@ -884,6 +897,12 @@ private:
             return result;
         }
         while (true) {
+            if (cancellation.is_cancelled()) {
+                result.status = process_error(ErrorCode::kCancelled, "process worker request cancelled",
+                    "cancellation", "The owned process tree will be stopped.");
+                kill();
+                return result;
+            }
             const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
                 deadline - std::chrono::steady_clock::now());
             if (remaining <= std::chrono::milliseconds::zero()) {
@@ -982,20 +1001,32 @@ private:
                                  "Reduce payload size or use artifact references.");
         }
 #ifdef _WIN32
-        (void)deadline;
-        (void)cancellation;
-        DWORD written = 0;
-        const BOOL ok = WriteFile(stdin_write_.get(),
-                                  line.data(),
-                                  static_cast<DWORD>(line.size()),
-                                  &written,
-                                  nullptr);
-        if (!ok || written != line.size()) {
-            return process_error(ErrorCode::kIoError,
-                                 "failed to write process worker stdin",
-                                 "stdin",
-                                 "Restart the worker and retry.");
+        const auto write_deadline = std::min(deadline, std::chrono::steady_clock::now() + spec_.control_timeout);
+        std::atomic<bool> done{false};
+        bool ok = false;
+        std::thread writer([&] {
+            DWORD written = 0;
+            ok = WriteFile(stdin_write_.get(), line.data(), static_cast<DWORD>(line.size()),
+                           &written, nullptr) && written == line.size();
+            done.store(true);
+        });
+        while (!done.load() && !cancellation.is_cancelled() &&
+               std::chrono::steady_clock::now() < write_deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const bool interrupted = !done.load();
+        if (interrupted) {
+            // Only this job inherits the read end. Killing the complete job
+            // breaks a blocked synchronous WriteFile, including descendants.
+            if (!process_job_.terminate(process_handle_.get()) && budget_permit_)
+                std::static_pointer_cast<WorkerBudgetPermit>(budget_permit_)->release_allowed = false;
         }
+        writer.join();
+        if (interrupted || !ok) return process_error(
+            cancellation.is_cancelled() ? ErrorCode::kCancelled :
+                (interrupted ? ErrorCode::kTimeout : ErrorCode::kIoError),
+            "failed or timed out writing process worker stdin", "stdin",
+            "Restart the worker and retry.");
+
 #else
         if (!process::detail::write_pipe(stdin_fd_, line,
                 std::min(deadline, std::chrono::steady_clock::now() + spec_.control_timeout), cancellation)) {
@@ -1398,10 +1429,34 @@ void WorkerLease::release() noexcept {
 ProcessWorkerBudget::ProcessWorkerBudget(std::size_t max_workers)
     : state_(std::make_shared<WorkerBudgetState>(max_workers)) {}
 
+void ProcessWorkerPermit::mark_cleanup_failed() noexcept {
+    if (state_) std::static_pointer_cast<WorkerBudgetPermit>(state_)->release_allowed = false;
+}
+
+Result<ProcessWorkerPermit> ProcessWorkerBudget::acquire(
+    const void* owner, std::chrono::steady_clock::time_point deadline,
+    const concurrency::CancellationToken& cancellation) {
+    auto permit = reserve(owner, deadline, cancellation);
+    if (permit.is_error()) return Result<ProcessWorkerPermit>::Error(permit.status());
+    return Result<ProcessWorkerPermit>::Ok(ProcessWorkerPermit(std::move(permit).value()));
+}
+
 ProcessWorkerBudgetStats ProcessWorkerBudget::stats() const {
     const auto state = std::static_pointer_cast<WorkerBudgetState>(state_);
     std::lock_guard lock(state->mutex);
     return state->stats;
+}
+
+void ProcessWorkerBudget::attach_owner(const void* owner, std::function<bool()> reclaim_idle) {
+    const auto state = std::static_pointer_cast<WorkerBudgetState>(state_);
+    std::lock_guard lock(state->mutex);
+    state->reclaimers[owner] = std::move(reclaim_idle);
+}
+
+void ProcessWorkerBudget::detach_owner(const void* owner) {
+    const auto state = std::static_pointer_cast<WorkerBudgetState>(state_);
+    std::lock_guard lock(state->mutex);
+    state->reclaimers.erase(owner);
 }
 
 Result<std::shared_ptr<void>> ProcessWorkerBudget::reserve(
@@ -1437,17 +1492,54 @@ Result<std::shared_ptr<void>> ProcessWorkerBudget::reserve(
             state->cv.notify_all();
             return Result<std::shared_ptr<void>>::Ok(std::move(permit));
         }
-        (void)state->cv.wait_for(lock, std::chrono::milliseconds(20));
+        // Ask owners to retire unused workers without holding the budget lock.
+        // Owners alone mutate their pool and resources; active leases are never reclaimed.
+        std::vector<std::function<bool()>> reclaimers;
+        if (state->stats.active_workers >= state->stats.max_workers) {
+            for (const auto& [_, reclaim] : state->reclaimers) reclaimers.push_back(reclaim);
+        }
+        lock.unlock();
+        bool reclaimed = false;
+        for (const auto& reclaim : reclaimers) {
+            if (reclaim()) { reclaimed = true; break; }
+        }
+        lock.lock();
+        if (!reclaimed) (void)state->cv.wait_for(lock, std::chrono::milliseconds(20));
     }
 }
 
 ProcessPoolManager::ProcessPoolManager(ProcessPoolPolicy policy,
     std::shared_ptr<ProcessWorkerBudget> budget)
     : state_(std::make_shared<PoolState>(policy, budget ? std::move(budget)
-                : std::make_shared<ProcessWorkerBudget>(policy.max_workers))) {}
+                : std::make_shared<ProcessWorkerBudget>(policy.max_workers))) {
+    const auto state = state_from(state_);
+    const std::weak_ptr<PoolState> weak_state = state;
+    state->budget->attach_owner(state.get(), [weak_state] {
+        const auto owner = weak_state.lock();
+        if (!owner) return false;
+        std::shared_ptr<PersistentProcessWorker> idle;
+        {
+            std::lock_guard lock(owner->mutex);
+            for (auto& [_, bucket] : owner->buckets) {
+                if (bucket.idle.empty()) continue;
+                idle = std::move(bucket.idle.front());
+                bucket.idle.pop_front();
+                --bucket.total;
+                ++owner->stats.workers_destroyed;
+                break;
+            }
+        }
+        if (!idle) return false;
+        idle->kill();
+        owner->cv.notify_all();
+        return true;
+    });
+}
 
 ProcessPoolManager::~ProcessPoolManager() {
     shutdown();
+    const auto state = state_from(state_);
+    state->budget->detach_owner(state.get());
 }
 
 Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,

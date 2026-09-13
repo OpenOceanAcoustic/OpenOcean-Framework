@@ -1,6 +1,7 @@
 #pragma once
 
 #include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/process/process_pool.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
@@ -101,6 +102,8 @@ struct PythonWorkerSpec {
 };
 
 struct PythonWorkerRequest {
+    std::shared_ptr<process::ProcessWorkerBudget> worker_budget;
+    const void* budget_owner = nullptr;
     // In-memory control only; never serialized or included in cache identity.
     concurrency::CancellationToken cancellation;
     std::string protocol = std::string(kPythonProtocolVersion);
@@ -149,6 +152,8 @@ public:
 };
 
 struct PythonWorkerOptions {
+    std::shared_ptr<process::ProcessWorkerBudget> worker_budget;
+    const void* budget_owner = nullptr;
     std::unordered_map<std::string, PythonWorkerSpec> specs_by_node_id;
     std::unordered_map<std::string, PythonWorkerSpec> specs_by_manifest_node_id;
     std::unordered_map<std::string, DataPayload> default_inputs_by_node_id;

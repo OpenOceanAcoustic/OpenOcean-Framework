@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <future>
 #include <vector>
 
 #ifndef OO_PYTHON_EXECUTABLE_PATH
@@ -1301,4 +1302,27 @@ TEST_CASE("Python cancellation interrupts a blocked input pipe", "[python][unit]
     CHECK(result.status.code() == ErrorCode::kCancelled);
     CHECK_FALSE(result.timed_out);
     CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
+}
+
+TEST_CASE("Python workers share cancellable admission with pooled workers", "[python][unit][worker-budget]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    auto budget = std::make_shared<process::ProcessWorkerBudget>(1);
+    auto reserved = budget->acquire(budget.get(), std::chrono::steady_clock::now() + std::chrono::seconds(1));
+    REQUIRE(reserved.ok());
+    auto held = std::move(reserved).value();
+    auto request = request_with_input();
+    request.worker_budget = budget;
+    request.budget_owner = &request;
+    concurrency::CancellationTokenSource cancelled;
+    request.cancellation = cancelled.token();
+    auto waiting = std::async(std::launch::async, [&] { return python::PythonProcess{}.run(spec, request); });
+    CHECK(waiting.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout);
+    cancelled.cancel();
+    CHECK(waiting.get().status.code() == ErrorCode::kCancelled);
+    held = process::ProcessWorkerPermit{};
+    request.cancellation = concurrency::CancellationToken{};
+    CHECK(python::PythonProcess{}.run(spec, request).ok());
+    CHECK(budget->stats().active_workers == 0);
+    CHECK(budget->stats().peak_workers == 1);
 }

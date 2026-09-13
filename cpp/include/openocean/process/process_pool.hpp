@@ -1,6 +1,7 @@
 #pragma once
 
 #include "openocean/concurrency/cancellation_token.hpp"
+#include <functional>
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
@@ -144,6 +145,21 @@ private:
     bool return_to_pool_ = true;
 };
 
+class ProcessWorkerPermit {
+public:
+    ProcessWorkerPermit() = default;
+    ProcessWorkerPermit(const ProcessWorkerPermit&) = delete;
+    ProcessWorkerPermit& operator=(const ProcessWorkerPermit&) = delete;
+    ProcessWorkerPermit(ProcessWorkerPermit&&) noexcept = default;
+    ProcessWorkerPermit& operator=(ProcessWorkerPermit&&) noexcept = default;
+    // Keep the capacity charged when the OS did not confirm cleanup.
+    void mark_cleanup_failed() noexcept;
+private:
+    friend class ProcessWorkerBudget;
+    explicit ProcessWorkerPermit(std::shared_ptr<void> state) : state_(std::move(state)) {}
+    std::shared_ptr<void> state_;
+};
+
 struct ProcessWorkerBudgetStats {
     std::size_t max_workers = 0;
     std::size_t active_workers = 0;  // includes reservations, leased and idle workers
@@ -156,8 +172,13 @@ class ProcessWorkerBudget {
 public:
     explicit ProcessWorkerBudget(std::size_t max_workers = 8);
     [[nodiscard]] ProcessWorkerBudgetStats stats() const;
+    [[nodiscard]] Result<ProcessWorkerPermit> acquire(
+        const void* owner, std::chrono::steady_clock::time_point deadline,
+        const concurrency::CancellationToken& cancellation = {});
 private:
     friend class ProcessPoolManager;
+    void attach_owner(const void* owner, std::function<bool()> reclaim_idle);
+    void detach_owner(const void* owner);
     [[nodiscard]] Result<std::shared_ptr<void>> reserve(
         const void* owner, std::chrono::steady_clock::time_point deadline,
         const concurrency::CancellationToken& cancellation);

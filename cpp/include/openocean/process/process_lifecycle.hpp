@@ -3,7 +3,9 @@
 // Shared platform mechanics for one-shot and persistent process adapters.
 // This is fault containment, not a sandbox for deliberately escaping children.
 #include "openocean/concurrency/cancellation_token.hpp"
+#include <array>
 #include <atomic>
+#include <vector>
 #include <chrono>
 #include <string_view>
 #include <thread>
@@ -28,6 +30,33 @@ namespace openocean::process::detail {
 inline constexpr std::chrono::milliseconds kCleanupTimeout{2000};
 
 #ifdef _WIN32
+// An allow-list prevents simultaneously launching workers from inheriting one
+// another's pipe ends and keeping unrelated runs alive.
+class InheritedHandles {
+public:
+    explicit InheritedHandles(std::array<HANDLE, 3> handles) : handles_(handles) {
+        SIZE_T bytes = 0;
+        (void)InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+        if (bytes == 0) return;
+        storage_.resize(bytes);
+        auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage_.data());
+        if (!InitializeProcThreadAttributeList(attributes, 1, 0, &bytes)) return;
+        attributes_ = attributes;
+        valid_ = UpdateProcThreadAttribute(attributes_, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                           handles_.data(), sizeof(handles_), nullptr, nullptr) != FALSE;
+    }
+    ~InheritedHandles() { if (attributes_) DeleteProcThreadAttributeList(attributes_); }
+    InheritedHandles(const InheritedHandles&) = delete;
+    InheritedHandles& operator=(const InheritedHandles&) = delete;
+    [[nodiscard]] bool valid() const noexcept { return valid_; }
+    [[nodiscard]] LPPROC_THREAD_ATTRIBUTE_LIST get() const noexcept { return attributes_; }
+private:
+    std::array<HANDLE, 3> handles_;
+    std::vector<unsigned char> storage_;
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes_ = nullptr;
+    bool valid_ = false;
+};
+
 class ProcessJob {
 public:
     ProcessJob() = default;

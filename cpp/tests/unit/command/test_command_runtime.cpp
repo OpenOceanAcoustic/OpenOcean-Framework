@@ -20,6 +20,7 @@
 #include <string_view>
 #include <vector>
 #include <thread>
+#include <future>
 
 #ifndef OO_COMMAND_MOCK_TOOL_PATH
 #error "OO_COMMAND_MOCK_TOOL_PATH must be defined by CMake"
@@ -1114,4 +1115,31 @@ TEST_CASE("ProcessRunner cancellation stops owned descendants", "[command][unit]
     REQUIRE(std::filesystem::exists(marker.string() + ".started"));
     std::this_thread::sleep_for(std::chrono::milliseconds(1700));
     CHECK_FALSE(std::filesystem::exists(marker));
+}
+
+TEST_CASE("One-shot commands share admission with pooled workers", "[command][unit][worker-budget]") {
+    TempDir temp;
+    auto budget = std::make_shared<process::ProcessWorkerBudget>(1);
+    auto reserved = budget->acquire(budget.get(), std::chrono::steady_clock::now() + std::chrono::seconds(1));
+    REQUIRE(reserved.ok());
+    auto held = std::move(reserved).value();
+    command::ProcessRunRequest request;
+    request.executable = mock_tool_path();
+    request.arguments = {"tree-exit", (temp.root / "blocked").string()};
+    request.working_directory = temp.root;
+    request.worker_budget = budget;
+    request.budget_owner = &request;
+    concurrency::CancellationTokenSource cancelled;
+    request.cancellation = cancelled.token();
+    auto waiting = std::async(std::launch::async, [&] { return command::ProcessRunner{}.run(request); });
+    CHECK(waiting.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout);
+    cancelled.cancel();
+    CHECK(waiting.get().status().code() == ErrorCode::kCancelled);
+    CHECK_FALSE(std::filesystem::exists(temp.root / "blocked.started"));
+    held = process::ProcessWorkerPermit{};
+    request.cancellation = concurrency::CancellationToken{};
+    request.arguments = {"sleep", "0"};
+    CHECK(command::ProcessRunner{}.run(request).ok());
+    CHECK(budget->stats().active_workers == 0);
+    CHECK(budget->stats().peak_workers == 1);
 }

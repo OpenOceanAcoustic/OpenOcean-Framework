@@ -6,6 +6,8 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <cstdint>
+#include <string_view>
 #include <cstring>
 #include <iostream>
 #include <string>

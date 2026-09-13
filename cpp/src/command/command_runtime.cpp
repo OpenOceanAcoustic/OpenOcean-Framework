@@ -1008,6 +1008,14 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
             "Create the working directory before launching the command."));
     }
 
+    const auto execution_deadline = std::chrono::steady_clock::now() + request.timeout;
+    process::ProcessWorkerPermit worker_permit;
+    if (request.worker_budget) {
+        auto permit = request.worker_budget->acquire(request.budget_owner, execution_deadline,
+                                                     request.cancellation);
+        if (permit.is_error()) return Result<ProcessResult>::Error(permit.status());
+        worker_permit = std::move(permit).value();
+    }
     const auto stdout_path = request.working_directory / ".openocean_stdout.txt";
     const auto stderr_path = request.working_directory / ".openocean_stderr.txt";
 
@@ -1052,13 +1060,21 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
             "Check staging directory permissions."));
     }
 
-    STARTUPINFOA startup_info{};
-    startup_info.cb = sizeof(STARTUPINFOA);
-    startup_info.dwFlags = STARTF_USESTDHANDLES;
-    startup_info.hStdInput = stdin_handle;
-    startup_info.hStdOutput = stdout_handle;
-    startup_info.hStdError = stderr_handle;
+    STARTUPINFOEXA startup_info{};
+    startup_info.StartupInfo.cb = sizeof(STARTUPINFOEXA);
+    startup_info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup_info.StartupInfo.hStdInput = stdin_handle;
+    startup_info.StartupInfo.hStdOutput = stdout_handle;
+    startup_info.StartupInfo.hStdError = stderr_handle;
 
+    process::detail::InheritedHandles inherited({stdin_handle, stdout_handle, stderr_handle});
+    if (!inherited.valid()) {
+        CloseHandle(stdin_handle); CloseHandle(stdout_handle); CloseHandle(stderr_handle);
+        return Result<ProcessResult>::Error(command_error(ErrorCode::kIoError,
+            "failed to restrict command handle inheritance", "stdio",
+            "Check Windows process attribute support and handle permissions."));
+    }
+    startup_info.lpAttributeList = inherited.get();
     PROCESS_INFORMATION process_info{};
     auto command_line = build_windows_command_line(request);
     std::vector<char> command_buffer(command_line.begin(), command_line.end());
@@ -1071,10 +1087,10 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
                                         nullptr,
                                         nullptr,
                                         TRUE,
-                                        CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                                        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
                                         nullptr,
                                         working_directory.c_str(),
-                                        &startup_info,
+                                        &startup_info.StartupInfo,
                                         &process_info);
     CloseHandle(stdout_handle);
     CloseHandle(stderr_handle);
@@ -1096,7 +1112,7 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
             "process_tree", "Check Job Object permissions and nesting restrictions."));
     }
     ProcessResult result;
-    const auto deadline = std::chrono::steady_clock::now() + request.timeout;
+    const auto deadline = execution_deadline;
     DWORD wait_result = WAIT_TIMEOUT;
     while (!request.cancellation.is_cancelled() && std::chrono::steady_clock::now() < deadline) {
         wait_result = WaitForSingleObject(process_info.hProcess, 10U);
@@ -1123,6 +1139,7 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     const bool cleaned = process_job.terminate(process_info.hProcess);
     CloseHandle(process_info.hThread);
     CloseHandle(process_info.hProcess);
+    if (!cleaned) worker_permit.mark_cleanup_failed();
     if (!cleaned) return Result<ProcessResult>::Error(command_error(
         ErrorCode::kIoError, "command process tree cleanup failed", "process_tree",
         "Inspect owned process tree and operating system diagnostics."));
@@ -1183,7 +1200,7 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
 
     ProcessResult result;
     int status = 0;
-    const auto deadline = std::chrono::steady_clock::now() + request.timeout;
+    const auto deadline = execution_deadline;
     while (true) {
         const pid_t waited = ::waitpid(pid, &status, WNOHANG);
         if (waited == pid) break;
@@ -1200,14 +1217,18 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
         if (request.cancellation.is_cancelled() || std::chrono::steady_clock::now() >= deadline) {
             result.timed_out = !request.cancellation.is_cancelled();
             (void)process::detail::terminate_tree(pid);
-            if (!process::detail::reap_child(pid, status)) return Result<ProcessResult>::Error(command_error(
+            const bool reaped = process::detail::reap_child(pid, status);
+            if (!reaped) worker_permit.mark_cleanup_failed();
+            if (!reaped) return Result<ProcessResult>::Error(command_error(
                 ErrorCode::kIoError, "command process cleanup timed out", "process_tree",
                 "Inspect owned process tree and operating system diagnostics."));
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    if (!process::detail::terminate_tree(pid)) return Result<ProcessResult>::Error(command_error(
+    const bool descendants_cleaned = process::detail::terminate_tree(pid);
+    if (!descendants_cleaned) worker_permit.mark_cleanup_failed();
+    if (!descendants_cleaned) return Result<ProcessResult>::Error(command_error(
         ErrorCode::kIoError, "command descendant cleanup failed", "process_tree",
         "Inspect owned process tree and operating system diagnostics."));
     if (WIFEXITED(status)) {
@@ -1236,7 +1257,9 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
 
 CommandResult CommandRuntime::run(const CommandSpec& spec,
                                   const DataPayload& input_payload,
-                                  concurrency::CancellationToken cancellation) const {
+                                  concurrency::CancellationToken cancellation,
+                                  std::shared_ptr<process::ProcessWorkerBudget> worker_budget,
+                                  const void* budget_owner) const {
     CommandResult result;
     FileStaging staging;
 
@@ -1251,6 +1274,8 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
 
     ProcessRunRequest request;
     request.cancellation = cancellation;
+    request.worker_budget = std::move(worker_budget);
+    request.budget_owner = budget_owner;
     request.executable = spec.executable;
     auto arguments = expand_arguments(spec.arguments, area, input_payload);
     if (arguments.is_error()) {
@@ -1386,7 +1411,8 @@ Status install_command_node_executor(runtime::NodeExecutorRegistry& registry,
         }
 
         CommandRuntime runtime;
-        auto result = runtime.run(*spec, input.value(), context.cancellation_token());
+        auto result = runtime.run(*spec, input.value(), context.cancellation_token(),
+                                  executor_options->worker_budget, executor_options->budget_owner);
         if (!result.ok()) {
             emit_command_diagnostic(context, node, result.status);
             throw std::runtime_error(result.status.message());

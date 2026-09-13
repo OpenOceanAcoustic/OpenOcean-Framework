@@ -810,12 +810,9 @@ TEST_CASE("Shared worker budget counts idle workers across run managers", "[unit
     policy.max_workers = 4;
     policy.lease_timeout = 2s;
     ProcessPoolManager first(policy, budget), second(policy, budget);
-    {
-        auto lease = first.acquire(make_key(), make_spec(first_root.path));
-        REQUIRE(lease.ok());
-        CHECK(budget->stats().active_workers == 1);
-    }
-    CHECK(budget->stats().active_workers == 1); // idle is still a live process
+    auto first_lease = first.acquire(make_key(), make_spec(first_root.path));
+    REQUIRE(first_lease.ok());
+    CHECK(budget->stats().active_workers == 1);
     concurrency::CancellationTokenSource cancelled;
     auto waiting = std::async(std::launch::async, [&] {
         return second.acquire(make_key(8), make_spec(second_root.path), cancelled.token());
@@ -826,13 +823,16 @@ TEST_CASE("Shared worker budget counts idle workers across run managers", "[unit
     REQUIRE(cancelled_lease.is_error());
     CHECK(cancelled_lease.status().code() == ErrorCode::kCancelled);
     CHECK(budget->stats().active_workers == 1);
-    first.shutdown();
-    CHECK(budget->stats().active_workers == 0);
+    first_lease.value() = WorkerLease{};
+    CHECK(budget->stats().active_workers == 1); // idle still consumes capacity
     {
         auto lease = second.acquire(make_key(8), make_spec(second_root.path));
         REQUIRE(lease.ok());
         CHECK(budget->stats().peak_workers == 1);
+        CHECK(first.stats().idle_workers == 0); // another run can reclaim idle capacity
+        CHECK(first.stats().workers_destroyed == 1);
     }
+    first.shutdown();
     second.shutdown();
     CHECK(budget->stats().active_workers == 0);
     CHECK(budget->stats().cleanup_failures == 0);
