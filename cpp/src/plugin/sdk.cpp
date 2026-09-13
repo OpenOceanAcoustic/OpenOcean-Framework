@@ -1175,10 +1175,10 @@ EditorPayloadSpec opaque_json_payload(std::string schema_id,
     payload.semantic_tags = {"openocean.sdk.payload_mode:opaque_json"};
     payload.display_order = 1;
 
-    return SdkPayloadBuilder(std::move(schema_id), std::move(schema_version))
-        .description(payload.description)
-        .field(std::move(payload))
-        .build();
+    SdkPayloadBuilder builder(std::move(schema_id), std::move(schema_version));
+    builder.description(payload.description);
+    builder.field(std::move(payload));
+    return builder.build();
 }
 
 EditorPayloadSpec artifact_payload(std::string schema_id,
@@ -1196,10 +1196,10 @@ EditorPayloadSpec artifact_payload(std::string schema_id,
     artifact.semantic_tags = {"openocean.sdk.payload_mode:artifact"};
     artifact.display_order = 1;
 
-    return SdkPayloadBuilder(std::move(schema_id), std::move(schema_version))
-        .description(artifact.description)
-        .field(std::move(artifact))
-        .build();
+    SdkPayloadBuilder builder(std::move(schema_id), std::move(schema_version));
+    builder.description(artifact.description);
+    builder.field(std::move(artifact));
+    return builder.build();
 }
 
 SdkNodeBuilder::SdkNodeBuilder(std::string id, std::string display_name) {
@@ -1492,22 +1492,15 @@ PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
         }
         const auto ensure_outcome = [&](PluginExecOutcomeContract required,
                                         std::size_t position) {
+            // Explicit declarations own both their ID and semantic class. Never
+            // overwrite a success named "failed" while supplying defaults.
             const auto found = std::find_if(
                 node.exec_outcomes.begin(), node.exec_outcomes.end(),
                 [&](const PluginExecOutcomeContract& existing) {
-                    return existing.outcome_id == required.outcome_id;
+                    return existing.outcome_class == required.outcome_class ||
+                           existing.outcome_id == required.outcome_id;
                 });
-            if (found != node.exec_outcomes.end()) {
-                *found = std::move(required);
-                const auto value = std::move(*found);
-                node.exec_outcomes.erase(found);
-                node.exec_outcomes.insert(
-                    node.exec_outcomes.begin() +
-                        static_cast<std::ptrdiff_t>(
-                            std::min(position, node.exec_outcomes.size())),
-                    std::move(value));
-                return;
-            }
+            if (found != node.exec_outcomes.end()) return;
             node.exec_outcomes.insert(
                 node.exec_outcomes.begin() +
                     static_cast<std::ptrdiff_t>(
@@ -2157,8 +2150,8 @@ contracts::ContractValidationResult validate_plugin_package_spec(
         }
         if (node.activation_mode == PluginNodeActivationMode::kExecAction) {
             std::set<std::string> outcome_ids;
-            bool has_done = false;
-            bool has_failed = false;
+            bool has_success = false;
+            bool has_failure = false;
             for (std::size_t outcome_index = 0;
                  outcome_index < node.exec_outcomes.size(); ++outcome_index) {
                 const auto& outcome = node.exec_outcomes[outcome_index];
@@ -2171,16 +2164,11 @@ contracts::ContractValidationResult validate_plugin_package_spec(
                               "exec outcome requires a unique id and semantic class",
                               outcome_path);
                 }
-                if (outcome.outcome_id == "done") {
-                    has_done = outcome.outcome_class ==
-                                   blueprint::ExecOutcomeClass::kSuccess &&
-                               outcome.terminal_allowed;
-                }
-                if (outcome.outcome_id == "failed") {
-                    has_failed = outcome.outcome_class ==
-                                     blueprint::ExecOutcomeClass::kFailure &&
-                                 !outcome.terminal_allowed;
-                }
+                has_success = has_success ||
+                    outcome.outcome_class == blueprint::ExecOutcomeClass::kSuccess;
+                has_failure = has_failure ||
+                    (outcome.outcome_class == blueprint::ExecOutcomeClass::kFailure &&
+                     !outcome.terminal_allowed);
                 if (outcome.outcome_class == blueprint::ExecOutcomeClass::kFailure &&
                     outcome.terminal_allowed) {
                     add_error(result, "package_spec.failure_outcome_terminal",
@@ -2188,11 +2176,11 @@ contracts::ContractValidationResult validate_plugin_package_spec(
                               outcome_path + ".terminal_allowed");
                 }
             }
-            if (!has_done || !has_failed) {
+            if (!has_success || !has_failure) {
                 add_error(result, "package_spec.base_exec_outcomes",
-                          "exec_action requires semantic done and failed outcomes",
+                          "exec_action requires success and nonterminal failure outcomes",
                           path + ".exec_outcomes",
-                          "Build the package through interface_bind so base outcomes are generated.");
+                          "Declare explicit success and failure classes independently of outcome IDs.");
             }
         } else if (!node.exec_outcomes.empty()) {
             add_error(result, "package_spec.pure_data_exec_outcomes",
@@ -3413,6 +3401,7 @@ Result<ApkgPackage> build_composite_apkg_archive(
             composite.root_asset_path, composite.root_asset_id, {},
             composite.content_digest, composite.execution_digest});
     }
+    std::optional<project::BlueprintAsset> root_asset;
     for (std::size_t index = 0; index < asset_specs.size(); ++index) {
         const auto& declared = asset_specs[index];
         const auto field_path = "execution.composite.assets[" +
@@ -3449,11 +3438,44 @@ Result<ApkgPackage> build_composite_apkg_archive(
                 field_path,
                 "Refresh the composite PackageSpec from the current Blueprint assets."));
         }
+        if (declared.asset_id == composite.root_asset_id) {
+            root_asset = std::move(asset).value();
+        }
         build_options.additional_files.push_back(GeneratedFile{
             GeneratedFileKind::kBlueprintAsset,
             declared.asset_path,
             asset_text.value(),
         });
+    }
+
+    if (!root_asset) {
+        return Result<ApkgPackage>::Error(sdk_status(
+            ErrorCode::kMissingDependency, "composite root asset is not packaged",
+            "execution.composite.root_asset_id", "Package the declared root Blueprint asset."));
+    }
+    for (std::size_t index = 0; index < composite.public_bindings.size(); ++index) {
+        const auto& binding = composite.public_bindings[index];
+        const auto path = "execution.composite.public_bindings[" + std::to_string(index) + "]";
+        if (binding.internal_asset_id != composite.root_asset_id) {
+            return Result<ApkgPackage>::Error(sdk_status(
+                ErrorCode::kMissingDependency, "public binding must target the root asset",
+                path + ".internal_asset_id", "Expose nested interfaces through the root asset."));
+        }
+        const auto* pin = root_asset->document.graph.find_pin(
+            binding.internal_node_id, binding.internal_pin_id);
+        const auto expected_direction = binding.direction == CompositePortDirection::kInput
+            ? blueprint::PinDirection::kOutput : blueprint::PinDirection::kInput;
+        const auto expected_kind = binding.kind == CompositePortKind::kExec
+            ? blueprint::PinKind::kExec : (binding.kind == CompositePortKind::kEvent
+                ? blueprint::PinKind::kEvent : blueprint::PinKind::kData);
+        if (pin == nullptr || pin->direction != expected_direction ||
+            pin->kind != expected_kind || (expected_kind == blueprint::PinKind::kData &&
+                (pin->schema_id != binding.schema_id || pin->type_id != binding.type_id))) {
+            return Result<ApkgPackage>::Error(Status::Error(
+                ErrorCode::kTypeMismatch, "public binding does not match the internal pin contract",
+                "plugin.sdk", binding.internal_node_id, binding.internal_pin_id, path,
+                "Map public inputs to internal outputs and public outputs to internal inputs; match kind, schema and type."));
+        }
     }
 
     OrderedJson dependency_lock{

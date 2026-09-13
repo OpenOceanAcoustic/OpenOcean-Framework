@@ -1282,6 +1282,125 @@ TEST_CASE("canonical package spec rejects missing or terminal failure outcomes",
     REQUIRE(has_code(validation, "package_spec.base_exec_outcomes"));
 }
 
+TEST_CASE("SDK preserves execution classes independently of outcome names",
+          "[unit][plugin][sdk][package-spec][outcome]") {
+    auto spec = interface_bind("openocean.example.typed_outcomes", "Typed Outcomes", "1.0.0")
+        .abi_version("m20-sdk")
+        .payload(toolchain_payload())
+        .node(toolchain_node())
+        .exec_outcome("Example.Sdk.Sum", "failed", "Succeeded",
+                      blueprint::ExecOutcomeClass::kSuccess, false)
+        .exec_outcome("Example.Sdk.Sum", "problem", "Failed",
+                      blueprint::ExecOutcomeClass::kFailure, false)
+        .native_worker("typed_worker", "runtime/typed_worker.exe")
+        .build_package_spec();
+    const auto validation = validate_plugin_package_spec(spec);
+    for (const auto& diagnostic : validation.diagnostics) {
+        INFO(diagnostic.code << ": " << diagnostic.message);
+        CHECK(validation.ok());
+    }
+    REQUIRE(validation.ok());
+    REQUIRE(spec.nodes.front().exec_outcomes.size() == 2);
+    const auto parsed = plugin_package_spec_from_json(plugin_package_spec_to_json(spec).dump());
+    REQUIRE(parsed.ok());
+    const auto& outcomes = parsed.value().nodes.front().exec_outcomes;
+    CHECK(outcomes[0].outcome_id == "failed");
+    CHECK(outcomes[0].outcome_class == blueprint::ExecOutcomeClass::kSuccess);
+    CHECK_FALSE(outcomes[0].terminal_allowed);
+    CHECK(outcomes[1].outcome_id == "problem");
+    CHECK(outcomes[1].outcome_class == blueprint::ExecOutcomeClass::kFailure);
+
+    auto package = spec.plugin;
+    REQUIRE(package.ok());
+    package.package_spec_json = plugin_package_spec_to_json(spec).dump();
+    const auto files = generate_sdk_files(package);
+    const auto* package_file = find_file(files, "package-spec.json");
+    REQUIRE(package_file != nullptr);
+    const auto exported = plugin_package_spec_from_json(package_file->content);
+    REQUIRE(exported.ok());
+    CHECK(plugin_package_spec_to_json(exported.value()) == plugin_package_spec_to_json(spec));
+
+    spec.nodes.front().exec_outcomes[1].terminal_allowed = true;
+    CHECK(has_code(validate_plugin_package_spec(spec), "package_spec.failure_outcome_terminal"));
+    spec.nodes.front().exec_outcomes.pop_back();
+    CHECK(has_code(validate_plugin_package_spec(spec), "package_spec.base_exec_outcomes"));
+}
+
+TEST_CASE("composite packaging validates public bindings before writing archives",
+          "[unit][plugin][sdk][composite][defensive]") {
+    TempRoot temp;
+    const std::string asset_id = "11111111-1111-4111-8111-111111111111";
+    auto asset = composite_asset(asset_id);
+    blueprint::Node node;
+    node.id = "return";
+    node.manifest_node_id = "Function.Return";
+    node.inputs.push_back(blueprint::Pin{
+        .id = "value", .display_name = "Value",
+        .direction = blueprint::PinDirection::kInput,
+        .kind = blueprint::PinKind::kData, .schema_id = "demo.value", .contract_version = 1,
+        .type_id = "json", .adapter_id = {}, .dataset_mapping_id = {}, .exec = {}});
+    auto output = node.inputs.front();
+    output.id = "ordinary_output";
+    output.direction = blueprint::PinDirection::kOutput;
+    node.outputs.push_back(std::move(output));
+    auto graph = asset.document.graph;
+    graph.nodes.push_back(std::move(node));
+    auto document = blueprint::BlueprintDocument::from_graph(std::move(graph));
+    REQUIRE(document.ok());
+    asset.document = std::move(document).value();
+    write_text(temp.path / "root.oobp.json", asset.to_json());
+    auto execution_digest = asset.document.compute_execution_digest();
+    REQUIRE(execution_digest.ok());
+    PluginPackageSpec spec;
+    spec.format = std::string(kPluginPackageSpecV2Format);
+    spec.plugin = build_arithmetic_example_plugin_package();
+    spec.nodes.push_back(PackageNodeContract{
+        std::string(kArithmeticExampleNodeId), PluginNodeRole::kAlgorithm, std::nullopt});
+    spec.execution.kind = PackageExecutionKind::kBlueprintProgram;
+    spec.execution.composite = CompositeProgramSpec{
+        .root_asset_path = "root.oobp.json", .root_asset_id = asset_id,
+        .content_digest = asset.document.content_digest,
+        .execution_digest = execution_digest.value(), .max_call_depth = 64, .assets = {},
+        .public_bindings = {CompositePublicPortBinding{
+            .public_pin_id = "result", .direction = CompositePortDirection::kOutput,
+            .kind = CompositePortKind::kData, .schema_id = "demo.value", .type_id = "json",
+            .internal_asset_id = asset_id, .internal_node_id = "return",
+            .internal_pin_id = "value", .field_path = {}}}, .dependencies = {}};
+    CompositeApkgBuildOptions options;
+    options.authoring_root = temp.path;
+    auto& binding = spec.execution.composite->public_bindings.front();
+    bool valid = false;
+    SECTION("valid public output maps to internal input") { valid = true; }
+    SECTION("valid public input maps to internal output") {
+        binding.direction = CompositePortDirection::kInput;
+        binding.internal_pin_id = "ordinary_output";
+        valid = true;
+    }
+    SECTION("ordinary output cannot expose a public output") {
+        binding.internal_pin_id = "ordinary_output";
+    }
+    SECTION("input cannot target another internal input") {
+        binding.direction = CompositePortDirection::kInput;
+    }
+    SECTION("missing node") { binding.internal_node_id = "missing"; }
+    SECTION("missing pin") { binding.internal_pin_id = "missing"; }
+    SECTION("nested asset cannot bypass the public root") { binding.internal_asset_id = "other"; }
+    SECTION("kind mismatch") { binding.kind = CompositePortKind::kEvent; }
+    SECTION("schema mismatch") { binding.schema_id = "other.schema"; }
+    SECTION("type mismatch") { binding.type_id = "float64"; }
+    const auto archive = temp.path / "result.apkg";
+    const auto built = build_composite_apkg_archive(spec, archive, options);
+    INFO((built.is_error() ? built.status().message() : "package built"));
+    if (valid) {
+        REQUIRE(built.ok());
+        REQUIRE(std::filesystem::exists(archive));
+    } else {
+        REQUIRE(built.is_error());
+        REQUIRE_FALSE(std::filesystem::exists(archive));
+        REQUIRE(built.status().field_path().find("public_bindings[0]") != std::string::npos);
+    }
+}
+
 TEST_CASE("package spec v2 preserves composite blueprint contracts",
           "[unit][plugin][sdk][package-spec][composite]") {
     PluginPackageSpec spec;

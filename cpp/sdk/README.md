@@ -48,6 +48,21 @@ repository.
 - Runtime execution still goes through Runner, ProcessPool, VersionLock,
   Cache, and RunSnapshot. The SDK does not define acoustic physical payloads.
 
+## Control outcomes and composite ports
+
+Execution outcomes are identified by their declared semantic class, independently
+of their IDs. An `exec_action` requires a success and a nonterminal failure
+outcome. Success may require an explicit successor (`terminal_allowed=false`);
+the compiler checks that connection when preparing a run. `interface_bind`
+preserves explicit declarations and only supplies missing default classes when
+the default ID is available. It does not change a success named `failed` into a
+failure. Conflicting declarations remain invalid and produce diagnostics.
+
+Composite packaging checks public bindings against the locked root asset before
+writing an archive. Public inputs map to internal output pins, and public outputs
+map to internal input pins (for example a Return input). Pin kind, schema and type
+must match. A nested dependency cannot be exposed by bypassing the root interface.
+
 ## Native platform and module consumption
 
 The bundle uses the producer's native library names, so Linux GCC, MinGW GCC,
