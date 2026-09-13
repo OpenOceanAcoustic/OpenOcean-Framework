@@ -488,11 +488,6 @@ TEST_CASE("SDK Toolchain: worker context reads verified shared artifacts",
     request.shape = {4};
 
     auto allocation = store.allocate(request);
-    if (allocation.is_error() &&
-        allocation.status().code() == ErrorCode::kNotImplemented) {
-        SUCCEED("shared memory is not implemented on this platform");
-        return;
-    }
     REQUIRE(allocation.ok());
     auto mapping = store.map_for_write(allocation.value().lease_id);
     REQUIRE(mapping.ok());
@@ -515,6 +510,13 @@ TEST_CASE("SDK Toolchain: worker context reads verified shared artifacts",
         "openocean-hash256:" + std::string(hashing::Digest::kSize * 2U, '0');
     REQUIRE(context.read_artifact(tampered, 4).is_error());
     REQUIRE(context.read_artifact(descriptor.value(), 3).is_error());
+    auto legacy = descriptor.value();
+    legacy.transport.attributes.erase("layout_version");
+    REQUIRE(context.read_artifact(legacy, 4).is_error());
+    auto wrong_generation = descriptor.value();
+    wrong_generation.transport.attributes["generation"] = "10";
+    REQUIRE(context.read_artifact(wrong_generation, 4).is_error());
+
 }
 
 TEST_CASE("SDK Toolchain: opaque JSON and artifact payload modes keep complex objects simple",

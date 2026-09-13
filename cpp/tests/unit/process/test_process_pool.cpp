@@ -774,6 +774,16 @@ TEST_CASE("PBE02 process fault matrix returns to a healthy quiescent pool",
                      ErrorCode::kInvalidArgument,
                      1024);
     }
+    SECTION("legacy shared layout is rejected before allocation") {
+        run_v2_fault({{"mode", "shared_artifact"}, {"text", "abc"},
+                      {"shared_layout", "openocean.shared.v1"}},
+                     ErrorCode::kPluginVersionMismatch, 1024);
+    }
+    SECTION("missing shared layout is rejected before allocation") {
+        run_v2_fault({{"mode", "shared_artifact"}, {"text", "abc"},
+                      {"shared_layout", ""}},
+                     ErrorCode::kPluginVersionMismatch, 1024);
+    }
     SECTION("artifact allocation budget exhaustion") {
         run_v2_fault({{"mode", "shared_artifact"}, {"text", std::string(64, 'x')}},
                      ErrorCode::kResourceExhausted,

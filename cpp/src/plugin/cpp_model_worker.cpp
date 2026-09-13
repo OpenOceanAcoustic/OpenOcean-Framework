@@ -240,6 +240,7 @@ Result<artifact::ArtifactDescriptor> WorkerInvocationContext::publish_artifact(
                          {"producer_plugin_id", state->plugin_id},
                          {"producer_plugin_version", state->plugin_version},
                          {"bytes", bytes.size()},
+                         {"shared_layout", artifact::kSharedArtifactLayoutVersion},
                          {"dtype", spec.dtype},
                          {"shape", spec.shape},
                          {"layout", spec.layout},
@@ -260,7 +261,8 @@ Result<artifact::ArtifactDescriptor> WorkerInvocationContext::publish_artifact(
     const auto lease_id = allocation_payload.value("lease_id", std::string{});
     const auto shared_name = allocation_payload.value("shared_name", std::string{});
     const auto allocated_bytes = allocation_payload.value("bytes", std::size_t{0});
-    if (lease_id.empty() || shared_name.empty() || allocated_bytes != bytes.size()) {
+    if (lease_id.empty() || shared_name.empty() || allocated_bytes != bytes.size() ||
+        allocation_payload.value("shared_layout", "") != artifact::kSharedArtifactLayoutVersion) {
         return Result<artifact::ArtifactDescriptor>::Error(
             ErrorCode::kPluginError,
             "Framework shared artifact allocation response is incomplete");
@@ -307,6 +309,8 @@ Result<std::vector<std::uint8_t>> WorkerInvocationContext::read_artifact(
             ErrorCode::kInvalidArgument,
             "C++ model workers can only read shared_memory artifacts directly");
     }
+    const auto layout_status = artifact::validate_shared_artifact_layout(descriptor);
+    if (!layout_status.ok()) return Result<std::vector<std::uint8_t>>::Error(layout_status);
     const auto declared_bytes = descriptor.artifact.size_bytes;
     if (declared_bytes == 0U || declared_bytes > max_bytes ||
         declared_bytes > std::numeric_limits<std::size_t>::max()) {

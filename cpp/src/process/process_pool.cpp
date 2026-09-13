@@ -769,6 +769,11 @@ private:
                                  "Attach SharedArtifactStore to ProcessWorkerSpec.");
         }
         const auto payload = response.value("payload", Json::object());
+        if (payload.value("shared_layout", "") != artifact::kSharedArtifactLayoutVersion) {
+            return process_error(ErrorCode::kPluginVersionMismatch,
+                "worker shared artifact layout was not negotiated", "shared_layout",
+                "Declare openocean.shared.v2 in the allocation request or use file transport.");
+        }
         artifact::SharedArtifactAllocationRequest request;
         request.run_id = payload.value("run_id", "");
         request.node_id = payload.value("node_id", "");
@@ -808,6 +813,7 @@ private:
         Json payload_out{
             {"lease_id", allocated.value().lease_id},
             {"shared_name", allocated.value().shared_name},
+            {"shared_layout", artifact::kSharedArtifactLayoutVersion},
             {"bytes", allocated.value().bytes},
             {"descriptor", descriptor},
         };

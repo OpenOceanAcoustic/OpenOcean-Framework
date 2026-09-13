@@ -20,7 +20,18 @@ namespace openocean::artifact {
 
 inline constexpr std::string_view kSharedArtifactTransportKind = "shared_memory";
 inline constexpr std::string_view kSharedArtifactRootId = "openocean.shared";
+// Explicit alpha wire layout. V1 raw mappings are rejected, never guessed.
+// 64-byte header: magic "OOSHM002" then seven little-endian uint64 words:
+// version=2, header_bytes=64, payload_bytes, generation, ~payload_bytes,
+// ~generation, FNV-1a-64 of the first 56 bytes. Payload starts at offset 64.
+// This detects metadata corruption, not deliberate modification by hostile code.
+// alloc_request/alloc_response negotiate shared_layout; descriptors carry
+// layout_version, offset and mapping_bytes in transport.attributes.
+inline constexpr std::string_view kSharedArtifactLayoutVersion = "openocean.shared.v2";
+inline constexpr std::size_t kSharedArtifactHeaderBytes = 64;
 
+// Per-store/run/node limits count logical payload bytes. The shared ledger below
+// bounds OS backing pages, including the versioned header and page rounding.
 struct SharedArtifactBudget {
     std::size_t max_total_bytes = 0;
     std::size_t max_run_bytes = 0;
@@ -76,11 +87,18 @@ struct SharedArtifactAllocation {
     std::chrono::steady_clock::time_point expires_at{};
 };
 
+// Required backing bytes for one mapping (header plus payload, rounded to OS pages).
+[[nodiscard]] Result<std::size_t> shared_artifact_reserved_bytes(std::size_t payload_bytes);
+
 struct SharedArtifactStats {
     std::size_t active_allocations = 0;
     std::size_t committed_allocations = 0;
     std::size_t total_bytes = 0;
     std::size_t peak_bytes = 0;
+    // Backing pages for live store leases; the global ledger also retains pages
+    // held by local views after a lease is released.
+    std::size_t reserved_bytes = 0;
+    std::size_t peak_reserved_bytes = 0;
     std::uint64_t generation = 0;
 };
 
@@ -95,8 +113,8 @@ public:
     SharedArtifactMapping& operator=(SharedArtifactMapping&& other) noexcept;
 
     [[nodiscard]] bool valid() const noexcept { return data_ != nullptr; }
-    [[nodiscard]] std::uint8_t* data() noexcept { return data_; }
-    [[nodiscard]] const std::uint8_t* data() const noexcept { return data_; }
+    [[nodiscard]] std::uint8_t* data() noexcept { return data_ ? data_ + offset_ : nullptr; }
+    [[nodiscard]] const std::uint8_t* data() const noexcept { return data_ ? data_ + offset_ : nullptr; }
     [[nodiscard]] std::size_t size() const noexcept { return size_; }
 
 private:
@@ -104,16 +122,19 @@ private:
     friend SharedArtifactMapping make_shared_artifact_mapping(
         std::uint8_t* data,
         std::size_t size,
-        std::shared_ptr<void> handle) noexcept;
+        std::shared_ptr<void> handle,
+        std::size_t offset) noexcept;
 
     SharedArtifactMapping(std::uint8_t* data,
                           std::size_t size,
-                          std::shared_ptr<void> handle) noexcept;
+                          std::shared_ptr<void> handle,
+                          std::size_t offset) noexcept;
 
     void reset() noexcept;
 
     std::uint8_t* data_ = nullptr;
     std::size_t size_ = 0;
+    std::size_t offset_ = 0;
     std::shared_ptr<void> handle_;
 };
 
@@ -154,6 +175,9 @@ private:
 
 [[nodiscard]] bool is_shared_memory_descriptor(
     const ArtifactDescriptor& descriptor) noexcept;
+
+// Validate descriptor layout identity before opening a worker-visible mapping.
+[[nodiscard]] Status validate_shared_artifact_layout(const ArtifactDescriptor& descriptor);
 
 [[nodiscard]] Result<SharedArtifactMapping> map_named_shared_artifact_for_write(
     std::string_view shared_name,

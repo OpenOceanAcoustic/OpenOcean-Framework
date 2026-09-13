@@ -1,3 +1,4 @@
+#include "openocean/artifact/shared_artifact_store.hpp"
 #include "descendant_process.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
@@ -70,50 +71,10 @@ bool read_control_response(Json& response) {
 bool write_shared_memory(const std::string& shared_name,
                          const std::string& text,
                          std::string& error) {
-#ifdef _WIN32
-    const auto handle = OpenFileMappingA(FILE_MAP_WRITE, FALSE, shared_name.c_str());
-    if (handle == nullptr) {
-        error = "OpenFileMappingA failed";
-        return false;
-    }
-    auto* view = static_cast<unsigned char*>(MapViewOfFile(handle,
-                                                           FILE_MAP_WRITE,
-                                                           0,
-                                                           0,
-                                                           text.size()));
-    if (view == nullptr) {
-        CloseHandle(handle);
-        error = "MapViewOfFile failed";
-        return false;
-    }
-    std::memcpy(view, text.data(), text.size());
-    UnmapViewOfFile(view);
-    CloseHandle(handle);
+    auto mapping = openocean::artifact::map_named_shared_artifact_for_write(shared_name, text.size());
+    if (mapping.is_error()) { error = mapping.status().message(); return false; }
+    std::memcpy(mapping.value().data(), text.data(), text.size());
     return true;
-#else
-    constexpr std::string_view prefix = "Local\\";
-    if (!shared_name.starts_with(prefix) || text.empty()) {
-        error = "invalid Framework shared mapping name or size";
-        return false;
-    }
-    const auto name = "/" + shared_name.substr(prefix.size());
-    const int fd = ::shm_open(name.c_str(), O_RDWR | O_CLOEXEC, 0);
-    if (fd < 0) { error = "shm_open failed"; return false; }
-    struct stat info{};
-    if (::fstat(fd, &info) != 0 || info.st_size < 0 ||
-        static_cast<std::uint64_t>(info.st_size) < text.size()) {
-        ::close(fd);
-        error = "shared mapping size is invalid";
-        return false;
-    }
-    void* view = ::mmap(nullptr, text.size(), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    ::close(fd);
-    if (view == MAP_FAILED) { error = "mmap failed"; return false; }
-    std::memcpy(view, text.data(), text.size());
-    const bool unmapped = ::munmap(view, text.size()) == 0;
-    if (!unmapped) error = "munmap failed";
-    return unmapped;
-#endif
 }
 
 void handle_shared_artifact_run(const Json& request, const Json& payload) {
@@ -130,6 +91,7 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
         {"producer_plugin_id", "example.process.sum"},
         {"producer_plugin_version", "1.0.0"},
         {"bytes", text.size()},
+        {"shared_layout", payload.value("shared_layout", std::string(openocean::artifact::kSharedArtifactLayoutVersion))},
         {"dtype", "u8"},
         {"shape", Json::array({text.size()})},
         {"layout", "contiguous"},
@@ -146,7 +108,8 @@ void handle_shared_artifact_run(const Json& request, const Json& payload) {
     const auto alloc_payload = alloc_response.value("payload", Json::object());
     const auto lease_id = alloc_payload.value("lease_id", "");
     const auto shared_name = alloc_payload.value("shared_name", "");
-    if (lease_id.empty() || shared_name.empty()) {
+    if (lease_id.empty() || shared_name.empty() ||
+        alloc_payload.value("shared_layout", "") != openocean::artifact::kSharedArtifactLayoutVersion) {
         respond_error(request, "allocation response is missing shared artifact identity");
         return;
     }

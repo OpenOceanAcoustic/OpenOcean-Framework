@@ -10,7 +10,14 @@
 #include <memory>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -22,6 +29,31 @@ using namespace openocean;
 using namespace openocean::artifact;
 
 namespace {
+
+// A genuine legacy allocation has no header and only eight raw payload bytes.
+struct RawSharedFixture {
+    const std::string name = "Local\\OpenOcean_1_legacy_" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+#ifdef _WIN32
+    HANDLE handle = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+                                      0, 8, name.c_str());
+    bool valid() const { return handle != nullptr; }
+    ~RawSharedFixture() { if (handle) CloseHandle(handle); }
+#else
+    const std::string posix_name = "/" + name.substr(std::string_view("Local\\").size());
+    int handle = ::shm_open(posix_name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+    bool valid() const { return handle >= 0 && ::ftruncate(handle, 8) == 0; }
+    ~RawSharedFixture() {
+        if (handle >= 0) { ::close(handle); ::shm_unlink(posix_name.c_str()); }
+    }
+#endif
+};
+
+std::size_t allocation_budget_for(std::size_t bytes) {
+    const auto budget = shared_artifact_reserved_bytes(bytes);
+    REQUIRE(budget.ok());
+    return budget.value();
+}
 
 SharedArtifactAllocationRequest request(std::size_t bytes = 16U) {
     SharedArtifactAllocationRequest req;
@@ -327,7 +359,7 @@ TEST_CASE("SharedArtifactStore verifies bytes at commit and detects subsequent c
 
 TEST_CASE("SharedArtifactStore identity and budgets isolate simultaneous stores",
           "[unit][artifact][shared][budget]") {
-    auto ledger = std::make_shared<SharedArtifactBudgetLedger>(16);
+    auto ledger = std::make_shared<SharedArtifactBudgetLedger>(2 * allocation_budget_for(8));
     SharedArtifactStore first({}, 1, ledger);
     SharedArtifactStore second({}, 1, ledger);
     auto a = first.allocate(request(8));
@@ -336,13 +368,13 @@ TEST_CASE("SharedArtifactStore identity and budgets isolate simultaneous stores"
     REQUIRE(b.ok());
     REQUIRE(a.value().shared_name != b.value().shared_name);
     REQUIRE(a.value().lease_id != b.value().lease_id);
-    REQUIRE(ledger->bytes() == 16);
+    REQUIRE(ledger->bytes() == 2 * allocation_budget_for(8));
     REQUIRE_FALSE(first.allocate(request(1)).ok());
     REQUIRE_FALSE(second.allocate(request(1)).ok());
     REQUIRE(first.release(b.value().lease_id).ok());
-    REQUIRE(ledger->bytes() == 16);
+    REQUIRE(ledger->bytes() == 2 * allocation_budget_for(8));
     first.shutdown();
-    REQUIRE(ledger->bytes() == 8);
+    REQUIRE(ledger->bytes() == allocation_budget_for(8));
     REQUIRE(second.map_for_write(b.value().lease_id).ok());
     REQUIRE_FALSE(first.allocate(request(1)).ok());
     second.shutdown();
@@ -351,7 +383,7 @@ TEST_CASE("SharedArtifactStore identity and budgets isolate simultaneous stores"
 
 TEST_CASE("SharedArtifactStore mappings retain physical budget until unmapped",
           "[unit][artifact][shared][budget]") {
-    auto ledger = std::make_shared<SharedArtifactBudgetLedger>(8);
+    auto ledger = std::make_shared<SharedArtifactBudgetLedger>(allocation_budget_for(8));
     SharedArtifactMapping kept;
     std::string name;
     {
@@ -366,12 +398,10 @@ TEST_CASE("SharedArtifactStore mappings retain physical budget until unmapped",
         REQUIRE(kept.valid());
         REQUIRE(store.release(allocation.value().lease_id).ok());
         REQUIRE(store.stats().total_bytes == 0);
-        REQUIRE(ledger->bytes() == 8);
-#ifndef _WIN32
+        REQUIRE(ledger->bytes() == allocation_budget_for(8));
         REQUIRE_FALSE(map_named_shared_artifact_for_read(name, 8).ok());
-#endif
     }
-    REQUIRE(ledger->bytes() == 8);
+    REQUIRE(ledger->bytes() == allocation_budget_for(8));
     REQUIRE(kept.data()[0] == 0);
     kept = SharedArtifactMapping{};
     REQUIRE(ledger->bytes() == 0);
@@ -399,7 +429,7 @@ TEST_CASE("SharedArtifactStore expiry prevents late commit and descriptor public
 
 TEST_CASE("SharedArtifactBudgetLedger atomically bounds parallel allocation",
           "[unit][artifact][shared][budget]") {
-    auto ledger = std::make_shared<SharedArtifactBudgetLedger>(32);
+    auto ledger = std::make_shared<SharedArtifactBudgetLedger>(4 * allocation_budget_for(8));
     std::atomic<int> allocated{0};
     std::atomic<int> ready{0};
     std::atomic<bool> release{false};
@@ -419,13 +449,12 @@ TEST_CASE("SharedArtifactBudgetLedger atomically bounds parallel allocation",
     release = true;
     for (auto& thread : threads) thread.join();
     REQUIRE(accepted == 4);
-    REQUIRE(used == 32);
+    REQUIRE(used == 4 * allocation_budget_for(8));
     REQUIRE(ledger->bytes() == 0);
     REQUIRE_FALSE(ledger->try_reserve(std::numeric_limits<std::size_t>::max()));
 }
 
-#ifndef _WIN32
-TEST_CASE("SharedArtifactStore POSIX mappings enforce size and namespace",
+TEST_CASE("SharedArtifactStore mappings enforce exact logical size and namespace",
           "[unit][artifact][shared][defensive]") {
     SharedArtifactStore store;
     auto allocation = store.allocate(request(8));
@@ -437,6 +466,7 @@ TEST_CASE("SharedArtifactStore POSIX mappings enforce size and namespace",
     REQUIRE_FALSE(map_named_shared_artifact_for_read("Local\\OpenOcean_", 8).ok());
 }
 
+#ifndef _WIN32
 TEST_CASE("SharedArtifactStore exchanges bytes with an external POSIX process",
           "[unit][artifact][shared][worker]") {
     SharedArtifactStore store;
@@ -498,4 +528,91 @@ TEST_CASE("SharedArtifactStore returns engine budget after platform allocation f
     REQUIRE(oversized.status().code() == ErrorCode::kResourceExhausted);
     REQUIRE(ledger->bytes() == 0);
     REQUIRE(store.stats().active_allocations == 0);
+}
+
+TEST_CASE("SharedArtifactStore publishes explicit layout and rejects legacy or corrupted headers",
+          "[unit][artifact][shared][layout][defensive]") {
+    SharedArtifactStore store({}, 42);
+    auto allocation = store.allocate(request(8));
+    REQUIRE(allocation.ok());
+    const auto& attrs = allocation.value().descriptor.transport.attributes;
+    REQUIRE(attrs.at("layout_version") == kSharedArtifactLayoutVersion);
+    REQUIRE(attrs.at("offset") == std::to_string(kSharedArtifactHeaderBytes));
+    REQUIRE(attrs.at("mapping_bytes") == std::to_string(8 + kSharedArtifactHeaderBytes));
+    REQUIRE(attrs.at("generation") == "42");
+    auto writer = store.map_for_write(allocation.value().lease_id);
+    REQUIRE(writer.ok());
+    REQUIRE(writer.value().size() == 8);
+    auto* header = writer.value().data() - kSharedArtifactHeaderBytes;
+    SECTION("legacy raw layout") {
+        std::memset(header, 0, kSharedArtifactHeaderBytes);
+        std::memcpy(header, "raw-v1", 6);
+    }
+    SECTION("unknown version") { header[8] = 3; }
+    SECTION("wrong payload size") { header[24] = 9; }
+    SECTION("wrong generation") { header[32] = 43; }
+    SECTION("invalid integrity") { header[56] ^= 1; }
+    SECTION("invalid header size") { header[16] = 32; }
+    auto read = map_named_shared_artifact_for_read(allocation.value().shared_name, 8);
+    auto write = map_named_shared_artifact_for_write(allocation.value().shared_name, 8);
+    REQUIRE_FALSE(read.ok());
+    REQUIRE_FALSE(write.ok());
+    REQUIRE(read.status().field_path() == "shared_layout");
+    REQUIRE_FALSE(store.commit({allocation.value().lease_id, "legacy:payload", 8}).ok());
+}
+
+TEST_CASE("SharedArtifactStore includes layout overhead and rejects size overflow before allocation",
+          "[unit][artifact][shared][layout][budget]") {
+    auto ledger = std::make_shared<SharedArtifactBudgetLedger>(allocation_budget_for(8) - 1);
+    SharedArtifactStore store({}, 1, ledger);
+    REQUIRE_FALSE(store.allocate(request(8)).ok());
+    REQUIRE(ledger->bytes() == 0);
+    REQUIRE_FALSE(store.allocate(request(std::numeric_limits<std::size_t>::max())).ok());
+    REQUIRE(ledger->bytes() == 0);
+}
+
+TEST_CASE("SharedArtifactStore validates external descriptor layout identity",
+          "[unit][artifact][shared][layout][defensive]") {
+    SharedArtifactStore store({}, 13);
+    auto allocation = store.allocate(request(8));
+    REQUIRE(allocation.ok());
+    auto descriptor = allocation.value().descriptor;
+    REQUIRE(validate_shared_artifact_layout(descriptor).ok());
+    SECTION("missing layout") { descriptor.transport.attributes.erase("layout_version"); }
+    SECTION("old layout") { descriptor.transport.attributes["layout_version"] = "openocean.shared.v1"; }
+    SECTION("raw offset") { descriptor.transport.attributes["offset"] = "0"; }
+    SECTION("generation disagrees with mapping identity") { descriptor.transport.attributes["generation"] = "14"; }
+    SECTION("logical size") { descriptor.transport.attributes["bytes"] = "7"; }
+    SECTION("physical size") { descriptor.transport.attributes["mapping_bytes"] = "8"; }
+    REQUIRE_FALSE(validate_shared_artifact_layout(descriptor).ok());
+}
+
+TEST_CASE("SharedArtifactStore physical statistics distinguish payload bytes from backing pages",
+          "[unit][artifact][shared][layout][budget]") {
+    const auto page = allocation_budget_for(1);
+    REQUIRE(page >= kSharedArtifactHeaderBytes + 1);
+    REQUIRE(allocation_budget_for(page - kSharedArtifactHeaderBytes) == page);
+    REQUIRE(allocation_budget_for(page - kSharedArtifactHeaderBytes + 1) == 2 * page);
+    auto ledger = std::make_shared<SharedArtifactBudgetLedger>(2 * page);
+    SharedArtifactStore store({}, 1, ledger);
+    auto first = store.allocate(request(1));
+    auto second = store.allocate(request(1));
+    REQUIRE(first.ok());
+    REQUIRE(second.ok());
+    REQUIRE(store.stats().total_bytes == 2);
+    REQUIRE(store.stats().reserved_bytes == 2 * page);
+    REQUIRE(ledger->bytes() == 2 * page);
+    REQUIRE_FALSE(store.allocate(request(1)).ok());
+    REQUIRE(store.release(first.value().lease_id).ok());
+    REQUIRE(store.stats().total_bytes == 1);
+    REQUIRE(store.stats().reserved_bytes == page);
+    REQUIRE(store.stats().peak_reserved_bytes == 2 * page);
+}
+
+TEST_CASE("SharedArtifactStore rejects genuine raw v1 OS mappings on both platforms",
+          "[unit][artifact][shared][layout][defensive]") {
+    RawSharedFixture legacy;
+    REQUIRE(legacy.valid());
+    REQUIRE_FALSE(map_named_shared_artifact_for_write(legacy.name, 8).ok());
+    REQUIRE_FALSE(map_named_shared_artifact_for_read(legacy.name, 8).ok());
 }
