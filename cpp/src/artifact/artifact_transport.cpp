@@ -83,7 +83,7 @@ namespace {
                           diagnostic.suggestion);
 }
 
-[[nodiscard]] Result<ArtifactTransport> transport_from_json(const nlohmann::json& j) noexcept {
+[[nodiscard]] Result<ArtifactTransport> transport_from_json(const nlohmann::json& j) {
     if (!j.is_object()) {
         return Result<ArtifactTransport>::Error(artifact_error(
             ErrorCode::kTypeMismatch,
@@ -98,11 +98,15 @@ namespace {
     transport.path = std::filesystem::path(j.value("path", ""));
     transport.content_encoding = j.value("content_encoding", "binary");
     transport.mmap_hint = j.value("mmap_hint", false);
-    if (const auto it = j.find("attributes"); it != j.end() && it->is_object()) {
+    if (const auto it = j.find("attributes"); it != j.end()) {
+        if (!it->is_object()) return Result<ArtifactTransport>::Error(artifact_error(
+            ErrorCode::kTypeMismatch, "transport attributes must be an object", "transport.attributes",
+            "Provide string-valued transport metadata."));
         for (auto attr = it->begin(); attr != it->end(); ++attr) {
-            if (attr.value().is_string()) {
-                transport.attributes.emplace(attr.key(), attr.value().get<std::string>());
-            }
+            if (!attr.value().is_string()) return Result<ArtifactTransport>::Error(artifact_error(
+                ErrorCode::kTypeMismatch, "transport attribute must be a string", "transport.attributes." + attr.key(),
+                "Encode transport metadata as strings."));
+            transport.attributes.emplace(attr.key(), attr.value().get<std::string>());
         }
     }
     return Result<ArtifactTransport>::Ok(std::move(transport));
@@ -222,12 +226,14 @@ bool ArtifactDescriptor::operator==(const ArtifactDescriptor& rhs) const noexcep
            attributes == rhs.attributes;
 }
 
-bool is_artifact_descriptor_json(std::string_view json_text) noexcept {
+bool is_artifact_descriptor_json(std::string_view json_text) noexcept try {
     const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (parsed.is_discarded() || !parsed.is_object()) return false;
     const auto it = parsed.find("kind");
     return it != parsed.end() && it->is_string() &&
            it->get<std::string>() == kArtifactDescriptorKind;
+} catch (...) {
+    return false;
 }
 
 bool is_artifact_descriptor_payload(const std::vector<std::uint8_t>& payload) noexcept {
@@ -247,7 +253,7 @@ std::string artifact_descriptor_to_json(const ArtifactDescriptor& descriptor) {
     return j.dump();
 }
 
-Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_text) noexcept {
+Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_text) try {
     const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (parsed.is_discarded() || !parsed.is_object()) {
         return Result<ArtifactDescriptor>::Error(artifact_error(
@@ -264,8 +270,20 @@ Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_t
             "Use kind=openocean.artifact_descriptor."));
     }
 
+    const auto version = parsed.find("descriptor_version");
+    if (version != parsed.end() && !version->is_number_unsigned()) {
+        return Result<ArtifactDescriptor>::Error(artifact_error(ErrorCode::kTypeMismatch,
+            "artifact descriptor_version must be an unsigned integer", "descriptor_version",
+            "Use the exact supported integer descriptor version."));
+    }
     ArtifactDescriptor descriptor;
-    descriptor.descriptor_version = parsed.value("descriptor_version", 0U);
+    const auto version_number = version == parsed.end() ? 0 : version->get<std::uint64_t>();
+    if (version_number > kArtifactDescriptorVersion) {
+        return Result<ArtifactDescriptor>::Error(artifact_error(ErrorCode::kPluginVersionMismatch,
+            "artifact descriptor_version is unsupported", "descriptor_version",
+            "Use a descriptor version supported by this runtime."));
+    }
+    descriptor.descriptor_version = static_cast<std::uint32_t>(version_number);
     if (descriptor.descriptor_version == 0U) {
         return Result<ArtifactDescriptor>::Error(artifact_error(
             ErrorCode::kInvalidArgument,
@@ -305,21 +323,28 @@ Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_t
     if (transport_result.is_error()) return Result<ArtifactDescriptor>::Error(transport_result.status());
     descriptor.transport = std::move(transport_result).value();
 
-    if (const auto it = parsed.find("attributes"); it != parsed.end() && it->is_object()) {
+    if (const auto it = parsed.find("attributes"); it != parsed.end()) {
+        if (!it->is_object()) return Result<ArtifactDescriptor>::Error(artifact_error(
+            ErrorCode::kTypeMismatch, "artifact attributes must be an object", "attributes",
+            "Provide string-valued artifact metadata."));
         for (auto attr = it->begin(); attr != it->end(); ++attr) {
-            if (attr.value().is_string()) {
-                descriptor.attributes.emplace(attr.key(), attr.value().get<std::string>());
-            }
+            if (!attr.value().is_string()) return Result<ArtifactDescriptor>::Error(artifact_error(
+                ErrorCode::kTypeMismatch, "artifact attribute must be a string", "attributes." + attr.key(),
+                "Encode artifact metadata as strings."));
+            descriptor.attributes.emplace(attr.key(), attr.value().get<std::string>());
         }
     }
 
     auto status = validate_artifact_descriptor(descriptor);
     if (!status.ok()) return Result<ArtifactDescriptor>::Error(std::move(status));
     return Result<ArtifactDescriptor>::Ok(std::move(descriptor));
+} catch (const nlohmann::json::exception& error) {
+    return Result<ArtifactDescriptor>::Error(artifact_error(ErrorCode::kTypeMismatch,
+        error.what(), "artifact_descriptor", "Use the declared JSON types for every descriptor field."));
 }
 
 Result<ArtifactDescriptor> artifact_descriptor_from_payload(
-    const std::vector<std::uint8_t>& payload) noexcept {
+    const std::vector<std::uint8_t>& payload) {
     if (payload.empty()) {
         return Result<ArtifactDescriptor>::Error(artifact_error(
             ErrorCode::kInvalidArgument,
@@ -332,7 +357,7 @@ Result<ArtifactDescriptor> artifact_descriptor_from_payload(
 }
 
 Status validate_artifact_descriptor(const ArtifactDescriptor& descriptor,
-                                    const ArtifactPathPolicy& policy) noexcept {
+                                    const ArtifactPathPolicy& policy) {
     auto shape_status = validate_artifact_descriptor_shape(descriptor,
                                                            policy.allow_path_traversal);
     if (!shape_status.ok()) return shape_status;
@@ -347,7 +372,7 @@ Status validate_artifact_descriptor(const ArtifactDescriptor& descriptor,
 
 Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(
     const ArtifactDescriptor& descriptor,
-    const ArtifactPathPolicy& policy) noexcept {
+    const ArtifactPathPolicy& policy) {
     auto status = validate_artifact_descriptor_shape(descriptor,
                                                      policy.allow_path_traversal);
     if (!status.ok()) return Result<ResolvedArtifactDescriptor>::Error(std::move(status));

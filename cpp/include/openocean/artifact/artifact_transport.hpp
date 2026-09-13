@@ -80,18 +80,20 @@ struct ResolvedArtifactDescriptor {
 
 [[nodiscard]] std::string artifact_descriptor_to_json(
     const ArtifactDescriptor& descriptor);
+// Malformed authoring/wire fields return structured errors; allocation failures
+// may propagate to the owning execution boundary rather than calling terminate.
 [[nodiscard]] Result<ArtifactDescriptor> artifact_descriptor_from_json(
-    std::string_view json_text) noexcept;
+    std::string_view json_text);
 [[nodiscard]] Result<ArtifactDescriptor> artifact_descriptor_from_payload(
-    const std::vector<std::uint8_t>& payload) noexcept;
+    const std::vector<std::uint8_t>& payload);
 
 [[nodiscard]] Status validate_artifact_descriptor(
     const ArtifactDescriptor& descriptor,
-    const ArtifactPathPolicy& policy = {}) noexcept;
+    const ArtifactPathPolicy& policy = {});
 
 [[nodiscard]] Result<ResolvedArtifactDescriptor> resolve_artifact_descriptor(
     const ArtifactDescriptor& descriptor,
-    const ArtifactPathPolicy& policy) noexcept;
+    const ArtifactPathPolicy& policy);
 
 [[nodiscard]] std::map<std::string, std::string> artifact_snapshot_attributes(
     const ArtifactDescriptor& descriptor,

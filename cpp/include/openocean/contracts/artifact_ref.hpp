@@ -25,7 +25,7 @@ struct ArtifactRef {
 
     [[nodiscard]] ContractValidationResult validate() const;
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static Result<ArtifactRef> from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] static Result<ArtifactRef> from_json(std::string_view json_text);
 
     [[nodiscard]] bool operator==(const ArtifactRef& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const ArtifactRef& rhs) const noexcept { return !(*this == rhs); }
@@ -51,7 +51,7 @@ struct AuditReport {
     [[nodiscard]] std::map<std::string, std::string> to_snapshot_attributes(
         std::string_view prefix) const;
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static Result<AuditReport> from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] static Result<AuditReport> from_json(std::string_view json_text);
 
     [[nodiscard]] bool operator==(const AuditReport& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const AuditReport& rhs) const noexcept { return !(*this == rhs); }

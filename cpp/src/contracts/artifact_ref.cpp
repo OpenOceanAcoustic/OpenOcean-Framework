@@ -94,11 +94,16 @@ std::string ArtifactRef::to_json() const {
     return j.dump();
 }
 
-Result<ArtifactRef> ArtifactRef::from_json(std::string_view json_text) noexcept {
+Result<ArtifactRef> ArtifactRef::from_json(std::string_view json_text) try {
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
         return Result<ArtifactRef>::Error(ErrorCode::kParseError,
                                           "artifact reference json is invalid");
+    }
+    if (const auto size = j.find("size_bytes"); size != j.end() && !size->is_number_unsigned()) {
+        return Result<ArtifactRef>::Error(Status::Error(ErrorCode::kTypeMismatch,
+            "artifact size_bytes must be an unsigned integer", "contracts.artifact_ref", {}, {},
+            "size_bytes", "Provide an exact non-negative byte count."));
     }
     ArtifactRef ref;
     ref.artifact_id = j.value("artifact_id", "");
@@ -112,6 +117,9 @@ Result<ArtifactRef> ArtifactRef::from_json(std::string_view json_text) noexcept 
     ref.producer_plugin_id = j.value("producer_plugin_id", "");
     ref.producer_plugin_version = j.value("producer_plugin_version", "");
     return Result<ArtifactRef>::Ok(std::move(ref));
+} catch (const nlohmann::json::exception& error) {
+    return Result<ArtifactRef>::Error(Status::Error(ErrorCode::kTypeMismatch,
+        error.what(), "contracts.artifact_ref", {}, {}, "artifact", "Use the declared ArtifactRef JSON types."));
 }
 
 bool ArtifactRef::operator==(const ArtifactRef& rhs) const noexcept {
@@ -182,25 +190,33 @@ std::string AuditReport::to_json() const {
     return j.dump();
 }
 
-Result<AuditReport> AuditReport::from_json(std::string_view json_text) noexcept {
+Result<AuditReport> AuditReport::from_json(std::string_view json_text) try {
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
         return Result<AuditReport>::Error(ErrorCode::kParseError,
                                           "audit report json is invalid");
     }
     AuditReport report;
-    if (auto it = j.find("artifact"); it != j.end() && it->is_object()) {
+    if (auto it = j.find("artifact"); it != j.end()) {
         auto artifact_result = ArtifactRef::from_json(it->dump());
-        if (artifact_result.ok()) report.artifact = std::move(artifact_result).value();
+        if (artifact_result.is_error()) return Result<AuditReport>::Error(artifact_result.status());
+        report.artifact = std::move(artifact_result).value();
     }
     report.trace_status = audit_status_from_string(j.value("trace_status", ""));
     report.semantic_status = audit_status_from_string(j.value("semantic_status", ""));
-    if (auto it = j.find("diagnostics"); it != j.end() && it->is_array()) {
+    if (auto it = j.find("diagnostics"); it != j.end()) {
+        if (!it->is_array()) return Result<AuditReport>::Error(ErrorCode::kTypeMismatch,
+            "audit diagnostics must be an array");
         for (const auto& item : *it) {
-            if (item.is_object()) report.diagnostics.push_back(diagnostic_from_json(item));
+            if (!item.is_object()) return Result<AuditReport>::Error(ErrorCode::kTypeMismatch,
+                "each audit diagnostic must be an object");
+            report.diagnostics.push_back(diagnostic_from_json(item));
         }
     }
     return Result<AuditReport>::Ok(std::move(report));
+} catch (const nlohmann::json::exception& error) {
+    return Result<AuditReport>::Error(Status::Error(ErrorCode::kTypeMismatch,
+        error.what(), "contracts.audit_report", {}, {}, "audit_report", "Use the declared audit JSON types."));
 }
 
 bool AuditReport::operator==(const AuditReport& rhs) const noexcept {

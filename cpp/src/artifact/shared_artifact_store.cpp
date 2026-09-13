@@ -1068,12 +1068,15 @@ std::map<std::string, std::string> shared_artifact_snapshot_attributes(
     const ArtifactDescriptor& descriptor,
     std::string_view prefix) {
     auto attrs = artifact_snapshot_attributes(descriptor, prefix);
-    const std::string p(prefix);
+    auto transport_prefix = std::string(prefix);
+    transport_prefix += ".transport.";
+    auto attribute_prefix = std::string(prefix);
+    attribute_prefix += ".attribute.";
     for (const auto& [key, value] : descriptor.transport.attributes) {
-        attrs[p + ".transport." + key] = value;
+        attrs[transport_prefix + key] = value;
     }
     for (const auto& [key, value] : descriptor.attributes) {
-        attrs[p + ".attribute." + key] = value;
+        attrs[attribute_prefix + key] = value;
     }
     return attrs;
 }

@@ -279,7 +279,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     }
 
     hashing::HashBuilder builder;
-    std::array<char, 64U * 1024U> buffer{};
+    std::array<char, std::size_t{64} * 1024> buffer{};
     while (input) {
         input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const auto read_count = input.gcount();
@@ -1273,7 +1273,7 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
     result.output_path = area.output_path;
 
     ProcessRunRequest request;
-    request.cancellation = cancellation;
+    request.cancellation = std::move(cancellation);
     request.worker_budget = std::move(worker_budget);
     request.budget_owner = budget_owner;
     request.executable = spec.executable;
