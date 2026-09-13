@@ -51,7 +51,8 @@ public:
         std::string request_id,
         std::string run_id,
         std::string node_id,
-        ProcessPoolManager* pool_manager) const;
+        ProcessPoolManager* pool_manager,
+        concurrency::CancellationToken cancellation = {}) const;
 };
 
 class ProtocolWorkerSimulationSession {

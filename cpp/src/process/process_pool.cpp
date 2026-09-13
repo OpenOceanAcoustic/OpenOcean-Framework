@@ -1,5 +1,5 @@
 #include "openocean/process/process_pool.hpp"
-#include "openocean/process/detail/process_lifecycle.hpp"
+#include "openocean/process/process_lifecycle.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -310,23 +310,48 @@ void read_posix_stream(int fd,
 }
 #endif
 
+struct WorkerBudgetState {
+    explicit WorkerBudgetState(std::size_t limit) { stats.max_workers = limit; }
+    struct Waiter { std::uint64_t ticket; const void* owner; };
+    std::mutex mutex;
+    std::condition_variable cv;
+    ProcessWorkerBudgetStats stats;
+    std::deque<Waiter> waiters;
+    std::uint64_t next_ticket = 0;
+    const void* last_owner = nullptr;
+};
+
+struct WorkerBudgetPermit {
+    explicit WorkerBudgetPermit(std::shared_ptr<WorkerBudgetState> state_in)
+        : state(std::move(state_in)) {}
+    ~WorkerBudgetPermit() {
+        std::lock_guard lock(state->mutex);
+        if (release_allowed) --state->stats.active_workers;
+        else ++state->stats.cleanup_failures;
+        state->cv.notify_all();
+    }
+    std::shared_ptr<WorkerBudgetState> state;
+    bool release_allowed = true;
+};
+
 class PersistentProcessWorker {
 public:
     PersistentProcessWorker(ProcessWorkerSpec spec,
                             ProcessPoolKey key,
                             std::string worker_id,
-                            std::filesystem::path worker_dir)
+                            std::filesystem::path worker_dir,
+                            std::shared_ptr<void> budget_permit)
         : spec_(std::move(spec)),
           key_(std::move(key)),
           worker_id_(std::move(worker_id)),
-          worker_dir_(std::move(worker_dir)) {}
+          worker_dir_(std::move(worker_dir)), budget_permit_(std::move(budget_permit)) {}
 
     ~PersistentProcessWorker() { shutdown(); }
 
     PersistentProcessWorker(const PersistentProcessWorker&) = delete;
     PersistentProcessWorker& operator=(const PersistentProcessWorker&) = delete;
 
-    [[nodiscard]] Status start() {
+    [[nodiscard]] Status start(const concurrency::CancellationToken& cancellation = {}) {
         std::error_code ec;
         std::filesystem::create_directories(worker_dir_, ec);
         if (ec || !path_inside_root(worker_dir_, spec_.pool_root)) {
@@ -524,7 +549,7 @@ public:
 #endif
         alive_ = true;
         auto init = transact("init", worker_id_ + ":init", worker_id_, worker_id_,
-                             Json::object(), spec_.init_timeout);
+                             Json::object(), spec_.init_timeout, cancellation);
         if (!init.ok()) {
             kill();
             return init.status;
@@ -544,6 +569,11 @@ public:
         result.worker_id = worker_id_;
         result.process_id = process_id_;
         result.reused_worker = reused;
+        if (request.cancellation.is_cancelled()) {
+            result.status = process_error(ErrorCode::kCancelled, "worker request cancelled",
+                "cancellation", "Start a new run to execute this worker.");
+            return result;
+        }
         if (!alive_) {
             result.status = process_error(ErrorCode::kRuntimeError,
                                           "process worker is not alive",
@@ -596,7 +626,7 @@ public:
             return result;
         }
         auto response = transact(request.command, request.request_id,
-                                 request.run_id, request.node_id, payload, timeout);
+                                 request.run_id, request.node_id, payload, timeout, request.cancellation);
         result.stderr_text = stderr_snapshot();
         result.request_index = request_count_;
         if (!response.ok()) {
@@ -652,18 +682,19 @@ public:
     void kill() noexcept {
         if (!alive_) return;
         alive_ = false;
+        bool cleaned = true;
 #ifdef _WIN32
         if (process_handle_.valid()) {
-            (void)process_job_.terminate(process_handle_.get());
+            cleaned = process_job_.terminate(process_handle_.get());
         }
 
         stdin_write_.reset();
 
 #else
         if (process_id_ != 0U) {
-            (void)process::detail::terminate_tree(static_cast<pid_t>(process_id_));
+            cleaned = process::detail::terminate_tree(static_cast<pid_t>(process_id_));
             int status = 0;
-            (void)process::detail::reap_child(static_cast<pid_t>(process_id_), status);
+            cleaned = process::detail::reap_child(static_cast<pid_t>(process_id_), status) && cleaned;
         }
         if (stdin_fd_ >= 0) {
             ::close(stdin_fd_);
@@ -677,6 +708,10 @@ public:
         stdout_read_.reset();
         stderr_read_.reset();
 #endif
+        if (budget_permit_) {
+            std::static_pointer_cast<WorkerBudgetPermit>(budget_permit_)->release_allowed = cleaned;
+            budget_permit_.reset();
+        }
         std::error_code ec;
         std::filesystem::remove_all(worker_dir_, ec);
     }
@@ -818,7 +853,8 @@ private:
                                              std::string run_id,
                                              std::string node_id,
                                              const Json& payload,
-                                             std::chrono::milliseconds timeout) {
+                                             std::chrono::milliseconds timeout,
+                                             const concurrency::CancellationToken& cancellation = {}) {
         struct PendingCleanup {
             PersistentProcessWorker* worker;
             ~PendingCleanup() { worker->release_pending_artifacts(); }
@@ -841,7 +877,7 @@ private:
         request["node_id"] = std::move(node_id);
         request["payload"] = payload;
         const auto deadline = std::chrono::steady_clock::now() + timeout;
-        auto status = write_line(request.dump() + "\n", deadline);
+        auto status = write_line(request.dump() + "\n", deadline, cancellation);
         if (!status.ok()) {
             result.status = std::move(status);
             kill();
@@ -857,7 +893,7 @@ private:
                 kill();
                 return result;
             }
-            auto line = read_line(remaining);
+            auto line = read_line(remaining, cancellation);
             if (line.is_error()) {
                 result.status = line.status();
                 kill();
@@ -937,7 +973,8 @@ private:
     }
 
     [[nodiscard]] Status write_line(const std::string& line,
-        std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max()) {
+        std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max(),
+        const concurrency::CancellationToken& cancellation = {}) {
         if (line.size() > spec_.max_message_bytes) {
             return process_error(ErrorCode::kResourceExhausted,
                                  "process worker request exceeds max_message_bytes",
@@ -946,6 +983,7 @@ private:
         }
 #ifdef _WIN32
         (void)deadline;
+        (void)cancellation;
         DWORD written = 0;
         const BOOL ok = WriteFile(stdin_write_.get(),
                                   line.data(),
@@ -960,8 +998,8 @@ private:
         }
 #else
         if (!process::detail::write_pipe(stdin_fd_, line,
-                std::min(deadline, std::chrono::steady_clock::now() + spec_.control_timeout))) {
-            return process_error(ErrorCode::kIoError,
+                std::min(deadline, std::chrono::steady_clock::now() + spec_.control_timeout), cancellation)) {
+            return process_error(cancellation.is_cancelled() ? ErrorCode::kCancelled : ErrorCode::kIoError,
                 "failed or timed out writing process worker stdin", "stdin",
                 "Restart the worker and retry.");
         }
@@ -969,11 +1007,16 @@ private:
         return Status::Ok();
     }
 
-    [[nodiscard]] Result<std::string> read_line(std::chrono::milliseconds timeout) {
+    [[nodiscard]] Result<std::string> read_line(std::chrono::milliseconds timeout,
+        const concurrency::CancellationToken& cancellation) {
         const auto deadline = std::chrono::steady_clock::now() + timeout;
         std::unique_lock<std::mutex> lock(io_mutex_);
         while (stdout_lines_.empty() && !stdout_truncated_ && !stdout_closed_) {
-            if (line_cv_.wait_until(lock, deadline) == std::cv_status::timeout) {
+            if (cancellation.is_cancelled()) return Result<std::string>::Error(process_error(
+                ErrorCode::kCancelled, "process worker request cancelled", "cancellation",
+                "The owned process tree will be stopped."));
+            (void)line_cv_.wait_for(lock, std::chrono::milliseconds(20));
+            if (std::chrono::steady_clock::now() >= deadline) {
                 return Result<std::string>::Error(process_error(
                     ErrorCode::kTimeout,
                     "process worker request timed out",
@@ -1023,6 +1066,7 @@ private:
     ProcessPoolKey key_;
     std::string worker_id_;
     std::filesystem::path worker_dir_;
+    std::shared_ptr<void> budget_permit_;
     bool alive_ = false;
     std::atomic<bool> stop_readers_{false};
     std::uint64_t process_id_ = 0;
@@ -1066,11 +1110,13 @@ struct PoolBucket {
 };
 
 struct PoolState {
-    explicit PoolState(ProcessPoolPolicy policy_in) : policy(std::move(policy_in)) {}
+    explicit PoolState(ProcessPoolPolicy policy_in, std::shared_ptr<ProcessWorkerBudget> budget_in)
+        : policy(std::move(policy_in)), budget(std::move(budget_in)) {}
 
     mutable std::mutex mutex;
     std::condition_variable cv;
     ProcessPoolPolicy policy;
+    std::shared_ptr<ProcessWorkerBudget> budget;
     std::map<std::string, PoolBucket> buckets;
     ProcessPoolStats stats;
     bool shutting_down = false;
@@ -1349,15 +1395,64 @@ void WorkerLease::release() noexcept {
     worker_.reset();
 }
 
-ProcessPoolManager::ProcessPoolManager(ProcessPoolPolicy policy)
-    : state_(std::make_shared<PoolState>(std::move(policy))) {}
+ProcessWorkerBudget::ProcessWorkerBudget(std::size_t max_workers)
+    : state_(std::make_shared<WorkerBudgetState>(max_workers)) {}
+
+ProcessWorkerBudgetStats ProcessWorkerBudget::stats() const {
+    const auto state = std::static_pointer_cast<WorkerBudgetState>(state_);
+    std::lock_guard lock(state->mutex);
+    return state->stats;
+}
+
+Result<std::shared_ptr<void>> ProcessWorkerBudget::reserve(
+    const void* owner, std::chrono::steady_clock::time_point deadline,
+    const concurrency::CancellationToken& cancellation) {
+    const auto state = std::static_pointer_cast<WorkerBudgetState>(state_);
+    std::unique_lock lock(state->mutex);
+    if (state->stats.max_workers == 0) return Result<std::shared_ptr<void>>::Error(process_error(
+        ErrorCode::kInvalidArgument, "worker budget must be positive", "worker_budget",
+        "Configure a positive engine-wide worker limit."));
+    const auto ticket = state->next_ticket++;
+    state->waiters.push_back({ticket, owner});
+    while (true) {
+        const bool cancelled = cancellation.is_cancelled();
+        if (cancelled || std::chrono::steady_clock::now() >= deadline) {
+            std::erase_if(state->waiters, [ticket](const auto& waiter) { return waiter.ticket == ticket; });
+            state->cv.notify_all();
+            return Result<std::shared_ptr<void>>::Error(process_error(
+                cancelled ? ErrorCode::kCancelled : ErrorCode::kTimeout,
+                cancelled ? "worker budget wait cancelled" : "worker budget wait timed out",
+                "worker_budget", "Release idle workers or wait for an active run to complete."));
+        }
+        auto next = std::find_if(state->waiters.begin(), state->waiters.end(),
+            [&](const auto& waiter) { return waiter.owner != state->last_owner; });
+        if (next == state->waiters.end()) next = state->waiters.begin();
+        if (next->ticket == ticket && state->stats.active_workers < state->stats.max_workers) {
+            // Allocate before accounting so allocation failure cannot leak a slot.
+            auto permit = std::make_shared<WorkerBudgetPermit>(state);
+            ++state->stats.active_workers;
+            state->stats.peak_workers = std::max(state->stats.peak_workers, state->stats.active_workers);
+            state->last_owner = owner;
+            state->waiters.erase(next);
+            state->cv.notify_all();
+            return Result<std::shared_ptr<void>>::Ok(std::move(permit));
+        }
+        (void)state->cv.wait_for(lock, std::chrono::milliseconds(20));
+    }
+}
+
+ProcessPoolManager::ProcessPoolManager(ProcessPoolPolicy policy,
+    std::shared_ptr<ProcessWorkerBudget> budget)
+    : state_(std::make_shared<PoolState>(policy, budget ? std::move(budget)
+                : std::make_shared<ProcessWorkerBudget>(policy.max_workers))) {}
 
 ProcessPoolManager::~ProcessPoolManager() {
     shutdown();
 }
 
 Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
-                                                const ProcessWorkerSpec& spec) {
+                                                const ProcessWorkerSpec& spec,
+                                                concurrency::CancellationToken cancellation) {
     auto key_status = validate_process_pool_key(key);
     if (!key_status.ok()) return Result<WorkerLease>::Error(std::move(key_status));
     auto spec_status = validate_process_worker_spec(spec);
@@ -1374,7 +1469,7 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
     {
         std::unique_lock<std::mutex> lock(state->mutex);
         while (true) {
-            if (state->shutting_down) {
+            if (state->shutting_down || cancellation.is_cancelled()) {
                 return Result<WorkerLease>::Error(process_error(
                     ErrorCode::kCancelled,
                     "process pool is shutting down",
@@ -1396,12 +1491,28 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
                     WorkerLease(state_, std::move(worker), key, true));
             }
             if (bucket.total < state->policy.max_workers) {
+                const auto budget_stats = state->budget->stats();
+                if (budget_stats.active_workers >= budget_stats.max_workers) {
+                    // Reclaim our own idle worker for another key; never steal an
+                    // active lease or clean another run's store.
+                    for (auto& [other_key, other_bucket] : state->buckets) {
+                        if (other_key != key_text && !other_bucket.idle.empty()) {
+                            auto idle = std::move(other_bucket.idle.front());
+                            other_bucket.idle.pop_front();
+                            idle->kill();
+                            --other_bucket.total;
+                            ++state->stats.workers_destroyed;
+                            break;
+                        }
+                    }
+                }
                 ++bucket.total;
                 worker_number = state->next_worker_id++;
                 reserved_new_worker = true;
                 break;
             }
-            if (state->cv.wait_until(lock, deadline) == std::cv_status::timeout) {
+            (void)state->cv.wait_for(lock, std::chrono::milliseconds(20));
+            if (std::chrono::steady_clock::now() >= deadline) {
                 ++state->stats.leases_timed_out;
                 return Result<WorkerLease>::Error(process_error(
                     ErrorCode::kTimeout,
@@ -1412,13 +1523,31 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
         }
     }
 
+    auto permit = state->budget->reserve(state.get(), deadline, cancellation);
+    if (permit.is_error()) {
+        std::lock_guard lock(state->mutex);
+        auto& bucket = state->buckets[key_text];
+        if (reserved_new_worker && bucket.total > 0U) --bucket.total;
+        state->cv.notify_all();
+        return Result<WorkerLease>::Error(permit.status());
+    }
+    {
+        std::lock_guard lock(state->mutex);
+        if (state->shutting_down || cancellation.is_cancelled()) {
+            auto& bucket = state->buckets[key_text];
+            if (reserved_new_worker && bucket.total > 0U) --bucket.total;
+            state->cv.notify_all();
+            return Result<WorkerLease>::Error(process_error(ErrorCode::kCancelled,
+                "worker launch cancelled", "pool", "Create a new run for new work."));
+        }
+    }
     const auto worker_id = "worker-" + std::to_string(worker_number);
     const auto worker_dir = spec.pool_root / safe_token(key_text) / worker_id;
     auto worker = std::make_shared<PersistentProcessWorker>(spec,
                                                             key,
                                                             worker_id,
-                                                            worker_dir);
-    auto started = worker->start();
+                                                            worker_dir, std::move(permit).value());
+    auto started = worker->start(cancellation);
     if (!started.ok()) {
         std::lock_guard<std::mutex> lock(state->mutex);
         auto& bucket = state->buckets[key_text];
@@ -1429,6 +1558,15 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
     }
     {
         std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->shutting_down || cancellation.is_cancelled()) {
+            worker->kill();
+            auto& bucket = state->buckets[key_text];
+            if (bucket.total > 0U) --bucket.total;
+            ++state->stats.workers_destroyed;
+            state->cv.notify_all();
+            return Result<WorkerLease>::Error(process_error(ErrorCode::kCancelled,
+                "worker launch cancelled", "pool", "Create a new run for new work."));
+        }
         ++state->stats.workers_started;
         ++state->stats.leases_acquired;
         ++state->stats.active_leases;

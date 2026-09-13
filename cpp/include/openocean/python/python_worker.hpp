@@ -1,5 +1,6 @@
 #pragma once
 
+#include "openocean/concurrency/cancellation_token.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
@@ -100,6 +101,8 @@ struct PythonWorkerSpec {
 };
 
 struct PythonWorkerRequest {
+    // In-memory control only; never serialized or included in cache identity.
+    concurrency::CancellationToken cancellation;
     std::string protocol = std::string(kPythonProtocolVersion);
     std::string kind = "run";
     std::string request_id;

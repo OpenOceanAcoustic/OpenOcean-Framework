@@ -1,5 +1,6 @@
 #pragma once
 
+#include "openocean/concurrency/cancellation_token.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
@@ -81,6 +82,8 @@ struct ProcessPoolStats {
 };
 
 struct ProcessRunRequest {
+    // In-memory control only; never serialized or included in cache identity.
+    concurrency::CancellationToken cancellation;
     std::string request_id;
     std::string run_id;
     std::string node_id;
@@ -141,9 +144,30 @@ private:
     bool return_to_pool_ = true;
 };
 
+struct ProcessWorkerBudgetStats {
+    std::size_t max_workers = 0;
+    std::size_t active_workers = 0;  // includes reservations, leased and idle workers
+    std::size_t peak_workers = 0;
+    std::size_t cleanup_failures = 0;
+};
+
+// Share one instance across per-run managers to impose an engine-wide cap.
+class ProcessWorkerBudget {
+public:
+    explicit ProcessWorkerBudget(std::size_t max_workers = 8);
+    [[nodiscard]] ProcessWorkerBudgetStats stats() const;
+private:
+    friend class ProcessPoolManager;
+    [[nodiscard]] Result<std::shared_ptr<void>> reserve(
+        const void* owner, std::chrono::steady_clock::time_point deadline,
+        const concurrency::CancellationToken& cancellation);
+    std::shared_ptr<void> state_;
+};
+
 class ProcessPoolManager {
 public:
-    explicit ProcessPoolManager(ProcessPoolPolicy policy = {});
+    explicit ProcessPoolManager(ProcessPoolPolicy policy = {},
+                                std::shared_ptr<ProcessWorkerBudget> budget = nullptr);
     ~ProcessPoolManager();
 
     ProcessPoolManager(const ProcessPoolManager&) = delete;
@@ -152,7 +176,8 @@ public:
     ProcessPoolManager& operator=(ProcessPoolManager&&) = delete;
 
     [[nodiscard]] Result<WorkerLease> acquire(const ProcessPoolKey& key,
-                                              const ProcessWorkerSpec& spec);
+                                              const ProcessWorkerSpec& spec,
+                                              concurrency::CancellationToken cancellation = {});
     [[nodiscard]] ProcessPoolStats stats() const;
     void shutdown();
 

@@ -1,5 +1,5 @@
 #include "openocean/python/python_worker.hpp"
-#include "openocean/process/detail/process_lifecycle.hpp"
+#include "openocean/process/process_lifecycle.hpp"
 
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/cache/fingerprint.hpp"
@@ -1754,6 +1754,11 @@ Result<PythonWorkerResponse> python_worker_response_from_json(std::string_view j
 PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
                                        const PythonWorkerRequest& request) const {
     PythonProcessResult result;
+    if (request.cancellation.is_cancelled()) {
+        result.status = python_error(ErrorCode::kCancelled, "Python worker cancelled before launch",
+            "cancellation", "Start a new run to execute this worker.");
+        return result;
+    }
     auto status = validate_python_worker_spec(spec);
     if (!status.ok()) {
         result.status = std::move(status);
@@ -1894,13 +1899,14 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
         stdin_write.reset();
     });
 
-    const DWORD wait_millis = spec.timeout.count() >
-            static_cast<long long>(std::numeric_limits<DWORD>::max())
-        ? std::numeric_limits<DWORD>::max()
-        : static_cast<DWORD>(spec.timeout.count());
-    const DWORD wait_result = WaitForSingleObject(process_handle.get(), wait_millis);
+    const auto deadline = std::chrono::steady_clock::now() + spec.timeout;
+    DWORD wait_result = WAIT_TIMEOUT;
+    while (!request.cancellation.is_cancelled() && std::chrono::steady_clock::now() < deadline) {
+        wait_result = WaitForSingleObject(process_handle.get(), 10U);
+        if (wait_result != WAIT_TIMEOUT) break;
+    }
     if (wait_result == WAIT_TIMEOUT) {
-        result.timed_out = true;
+        result.timed_out = !request.cancellation.is_cancelled();
         (void)process_job.terminate(process_handle.get());
     } else if (wait_result != WAIT_OBJECT_0) {
         (void)process_job.terminate(process_handle.get());
@@ -2007,7 +2013,7 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
                               std::ref(result.stderr_text),
                               std::ref(result.stderr_truncated), std::cref(stop_readers));
     const auto deadline = std::chrono::steady_clock::now() + spec.timeout;
-    (void)process::detail::write_pipe(stdin_pipe[1], stdin_payload, deadline);
+    (void)process::detail::write_pipe(stdin_pipe[1], stdin_payload, deadline, request.cancellation);
     ::close(stdin_pipe[1]);
 
     int child_status = 0;
@@ -2022,8 +2028,8 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
                                          "Retry the worker or inspect the operating system process state.");
             break;
         }
-        if (std::chrono::steady_clock::now() >= deadline) {
-            result.timed_out = true;
+        if (request.cancellation.is_cancelled() || std::chrono::steady_clock::now() >= deadline) {
+            result.timed_out = !request.cancellation.is_cancelled();
             (void)process::detail::terminate_tree(pid);
             break;
         }
@@ -2045,6 +2051,11 @@ PythonProcessResult PythonProcess::run(const PythonWorkerSpec& spec,
 #endif
 
     if (!result.status.ok()) return result;
+    if (request.cancellation.is_cancelled()) {
+        result.status = python_error(ErrorCode::kCancelled, "Python worker execution cancelled",
+            "cancellation", "The owned process tree has been stopped.");
+        return result;
+    }
     if (result.timed_out) {
         result.status = python_error(ErrorCode::kTimeout,
                                      "Python worker process timed out",
@@ -2178,6 +2189,7 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
         }
 
         PythonWorkerRequest request;
+        request.cancellation = context.cancellation_token();
         request.request_id = context.run_id() + ":" + node.node_id;
         request.node_id = node.node_id;
         request.manifest_node_id = node.manifest_node_id;

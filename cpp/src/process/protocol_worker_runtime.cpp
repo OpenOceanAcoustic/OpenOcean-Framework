@@ -492,7 +492,8 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
     std::string request_id,
     std::string run_id,
     std::string node_id,
-    ProcessPoolManager* pool_manager) const {
+    ProcessPoolManager* pool_manager,
+    concurrency::CancellationToken cancellation) const {
     ProtocolWorkerRuntimeResult result;
     result.pooled = spec.use_pool;
 
@@ -530,6 +531,7 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
     }
 
     ProcessRunRequest request;
+    request.cancellation = cancellation;
     request.request_id = std::move(request_id);
     request.run_id = std::move(run_id);
     request.node_id = std::move(node_id);
@@ -537,7 +539,7 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
     request.timeout = spec.worker.run_timeout;
 
     auto execute_with_pool = [&](ProcessPoolManager& pool) -> ProtocolWorkerRuntimeResult {
-        auto lease = pool.acquire(spec.pool_key, spec.worker);
+        auto lease = pool.acquire(spec.pool_key, spec.worker, cancellation);
         if (lease.is_error()) {
             ProtocolWorkerRuntimeResult out;
             out.pooled = spec.use_pool;
@@ -856,7 +858,7 @@ Status install_protocol_worker_node_executor(
                                   context.run_id() + ":" + node.node_id,
                                   context.run_id(),
                                   node.node_id,
-                                  executor_options->pool_manager);
+                                  executor_options->pool_manager, context.cancellation_token());
         record_process_trace(context,
                              node,
                              *spec,

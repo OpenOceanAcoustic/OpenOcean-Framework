@@ -14,6 +14,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <future>
 
 using namespace openocean;
 using namespace openocean::artifact;
@@ -319,10 +320,6 @@ TEST_CASE("Process pool v2 mediates framework-owned shared artifacts", "[unit][p
                                                  {"artifact_id", "shared_bytes"},
                                                  {"text", text},
                                                  {"digest", "sha256:mock-digest"}}));
-    if (result.status.code() == ErrorCode::kNotImplemented) {
-        SUCCEED("shared memory is not implemented on this platform");
-        return;
-    }
     REQUIRE(result.ok());
 
     const auto payload = nlohmann::json::parse(result.payload_json);
@@ -803,4 +800,64 @@ TEST_CASE("Process pool destroys descendants on timeout and malformed protocol",
         std::this_thread::sleep_for(1700ms);
         CHECK_FALSE(std::filesystem::exists(marker));
     }
+}
+
+TEST_CASE("Shared worker budget counts idle workers across run managers", "[unit][process][worker-budget]") {
+    require_worker_available();
+    TempRoot first_root, second_root;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    ProcessPoolPolicy policy;
+    policy.max_workers = 4;
+    policy.lease_timeout = 2s;
+    ProcessPoolManager first(policy, budget), second(policy, budget);
+    {
+        auto lease = first.acquire(make_key(), make_spec(first_root.path));
+        REQUIRE(lease.ok());
+        CHECK(budget->stats().active_workers == 1);
+    }
+    CHECK(budget->stats().active_workers == 1); // idle is still a live process
+    concurrency::CancellationTokenSource cancelled;
+    auto waiting = std::async(std::launch::async, [&] {
+        return second.acquire(make_key(8), make_spec(second_root.path), cancelled.token());
+    });
+    CHECK(waiting.wait_for(100ms) == std::future_status::timeout);
+    cancelled.cancel();
+    auto cancelled_lease = waiting.get();
+    REQUIRE(cancelled_lease.is_error());
+    CHECK(cancelled_lease.status().code() == ErrorCode::kCancelled);
+    CHECK(budget->stats().active_workers == 1);
+    first.shutdown();
+    CHECK(budget->stats().active_workers == 0);
+    {
+        auto lease = second.acquire(make_key(8), make_spec(second_root.path));
+        REQUIRE(lease.ok());
+        CHECK(budget->stats().peak_workers == 1);
+    }
+    second.shutdown();
+    CHECK(budget->stats().active_workers == 0);
+    CHECK(budget->stats().cleanup_failures == 0);
+}
+
+TEST_CASE("Pool cancellation destroys the active worker tree and releases its budget", "[unit][process][process-tree][worker-budget]") {
+    require_worker_available();
+    TempRoot root;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    ProcessPoolManager pool({}, budget);
+    auto lease = pool.acquire(make_key(), make_spec(root.path));
+    REQUIRE(lease.ok());
+    const auto marker = root.path / "cancelled-child";
+    auto request = run_request("cancel", {{"mode", "tree_timeout"}, {"marker", marker.string()}});
+    request.timeout = 10s;
+    concurrency::CancellationTokenSource cancelled;
+    request.cancellation = cancelled.token();
+    std::jthread trigger([&] { std::this_thread::sleep_for(250ms); cancelled.cancel(); });
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = lease.value().run(request);
+    CHECK(result.status.code() == ErrorCode::kCancelled);
+    CHECK(result.worker_destroyed);
+    CHECK(std::chrono::steady_clock::now() - started < 3s);
+    CHECK(budget->stats().active_workers == 0);
+    REQUIRE(std::filesystem::exists(marker.string() + ".started"));
+    std::this_thread::sleep_for(1700ms);
+    CHECK_FALSE(std::filesystem::exists(marker));
 }

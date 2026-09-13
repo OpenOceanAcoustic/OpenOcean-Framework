@@ -1,5 +1,6 @@
 #pragma once
 
+#include "openocean/concurrency/cancellation_token.hpp"
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
@@ -60,6 +61,8 @@ struct CommandSpec {
 };
 
 struct ProcessRunRequest {
+    // In-memory control only; never serialized or included in cache identity.
+    concurrency::CancellationToken cancellation;
     std::filesystem::path executable;
     std::vector<std::string> arguments;
     std::filesystem::path working_directory;
@@ -117,7 +120,8 @@ public:
 class CommandRuntime {
 public:
     [[nodiscard]] CommandResult run(const CommandSpec& spec,
-                                    const DataPayload& input_payload) const;
+                                    const DataPayload& input_payload,
+                                    concurrency::CancellationToken cancellation = {}) const;
 };
 
 struct CommandRuntimeOptions {

@@ -1,5 +1,5 @@
 #include "openocean/command/command_runtime.hpp"
-#include "openocean/process/detail/process_lifecycle.hpp"
+#include "openocean/process/process_lifecycle.hpp"
 
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
@@ -982,6 +982,9 @@ Status FileStaging::cleanup(const StagingArea& area) const {
 }
 
 Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const {
+    if (request.cancellation.is_cancelled()) return Result<ProcessResult>::Error(command_error(
+        ErrorCode::kCancelled, "command cancelled before launch", "cancellation",
+        "Start a new run to execute this command."));
     if (request.executable.empty()) {
         return Result<ProcessResult>::Error(command_error(
             ErrorCode::kInvalidArgument,
@@ -1093,13 +1096,14 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
             "process_tree", "Check Job Object permissions and nesting restrictions."));
     }
     ProcessResult result;
-    const DWORD wait_millis = request.timeout.count() >
-            static_cast<long long>(std::numeric_limits<DWORD>::max())
-        ? std::numeric_limits<DWORD>::max()
-        : static_cast<DWORD>(request.timeout.count());
-    const DWORD wait_result = WaitForSingleObject(process_info.hProcess, wait_millis);
+    const auto deadline = std::chrono::steady_clock::now() + request.timeout;
+    DWORD wait_result = WAIT_TIMEOUT;
+    while (!request.cancellation.is_cancelled() && std::chrono::steady_clock::now() < deadline) {
+        wait_result = WaitForSingleObject(process_info.hProcess, 10U);
+        if (wait_result != WAIT_TIMEOUT) break;
+    }
     if (wait_result == WAIT_TIMEOUT) {
-        result.timed_out = true;
+        result.timed_out = !request.cancellation.is_cancelled();
         (void)process_job.terminate(process_info.hProcess);
     } else if (wait_result != WAIT_OBJECT_0) {
         (void)process_job.terminate(process_info.hProcess);
@@ -1193,8 +1197,8 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
                 "process",
                 "Retry the command or inspect the operating system process state."));
         }
-        if (std::chrono::steady_clock::now() >= deadline) {
-            result.timed_out = true;
+        if (request.cancellation.is_cancelled() || std::chrono::steady_clock::now() >= deadline) {
+            result.timed_out = !request.cancellation.is_cancelled();
             (void)process::detail::terminate_tree(pid);
             if (!process::detail::reap_child(pid, status)) return Result<ProcessResult>::Error(command_error(
                 ErrorCode::kIoError, "command process cleanup timed out", "process_tree",
@@ -1213,6 +1217,9 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     }
 #endif
 
+    if (request.cancellation.is_cancelled()) return Result<ProcessResult>::Error(command_error(
+        ErrorCode::kCancelled, "command execution cancelled", "cancellation",
+        "The owned process tree has been stopped."));
     bool stdout_truncated = false;
     auto stdout_text = read_text_file_limited(stdout_path, request.max_stdout_bytes, stdout_truncated);
     if (stdout_text.is_error()) return Result<ProcessResult>::Error(stdout_text.status());
@@ -1228,7 +1235,8 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
 }
 
 CommandResult CommandRuntime::run(const CommandSpec& spec,
-                                  const DataPayload& input_payload) const {
+                                  const DataPayload& input_payload,
+                                  concurrency::CancellationToken cancellation) const {
     CommandResult result;
     FileStaging staging;
 
@@ -1242,6 +1250,7 @@ CommandResult CommandRuntime::run(const CommandSpec& spec,
     result.output_path = area.output_path;
 
     ProcessRunRequest request;
+    request.cancellation = cancellation;
     request.executable = spec.executable;
     auto arguments = expand_arguments(spec.arguments, area, input_payload);
     if (arguments.is_error()) {
@@ -1377,7 +1386,7 @@ Status install_command_node_executor(runtime::NodeExecutorRegistry& registry,
         }
 
         CommandRuntime runtime;
-        auto result = runtime.run(*spec, input.value());
+        auto result = runtime.run(*spec, input.value(), context.cancellation_token());
         if (!result.ok()) {
             emit_command_diagnostic(context, node, result.status);
             throw std::runtime_error(result.status.message());

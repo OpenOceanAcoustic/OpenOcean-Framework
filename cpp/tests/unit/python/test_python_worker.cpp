@@ -1284,3 +1284,21 @@ TEST_CASE("Python timeout includes a blocked stdin writer", "[python][unit][proc
     CHECK(result.status.code() == ErrorCode::kTimeout);
     CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
 }
+
+TEST_CASE("Python cancellation interrupts a blocked input pipe", "[python][unit][process-tree]") {
+    TempDir temp;
+    auto spec = success_spec(temp.root);
+    spec.worker_script = temp.root / "ignore_stdin.py";
+    std::ofstream(spec.worker_script) << "import time; time.sleep(15)\n";
+    spec.timeout = std::chrono::seconds(10);
+    auto request = request_with_input();
+    request.inputs.begin()->second.payload = bytes(nlohmann::json({{"large", std::string(128 * 1024, 'x')}}).dump());
+    concurrency::CancellationTokenSource cancelled;
+    request.cancellation = cancelled.token();
+    std::jthread trigger([&] { std::this_thread::sleep_for(std::chrono::milliseconds(250)); cancelled.cancel(); });
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = python::PythonProcess{}.run(spec, request);
+    CHECK(result.status.code() == ErrorCode::kCancelled);
+    CHECK_FALSE(result.timed_out);
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
+}

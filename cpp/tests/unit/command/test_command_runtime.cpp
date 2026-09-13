@@ -1094,3 +1094,24 @@ TEST_CASE("ProcessRunner owns descendants after timeout and normal parent exit",
         CHECK_FALSE(std::filesystem::exists(marker));
     }
 }
+
+TEST_CASE("ProcessRunner cancellation stops owned descendants", "[command][unit][process-tree]") {
+    TempDir temp;
+    const auto marker = temp.root / "cancelled-child";
+    command::ProcessRunRequest request;
+    request.executable = mock_tool_path();
+    request.arguments = {"tree-timeout", marker.string()};
+    request.working_directory = temp.root;
+    request.timeout = std::chrono::seconds(10);
+    concurrency::CancellationTokenSource cancelled;
+    request.cancellation = cancelled.token();
+    std::jthread trigger([&] { std::this_thread::sleep_for(std::chrono::milliseconds(250)); cancelled.cancel(); });
+    const auto started = std::chrono::steady_clock::now();
+    const auto result = command::ProcessRunner{}.run(request);
+    REQUIRE(result.is_error());
+    CHECK(result.status().code() == ErrorCode::kCancelled);
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(3));
+    REQUIRE(std::filesystem::exists(marker.string() + ".started"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1700));
+    CHECK_FALSE(std::filesystem::exists(marker));
+}
