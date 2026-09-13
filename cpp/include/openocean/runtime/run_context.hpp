@@ -85,6 +85,8 @@ struct ResumeCheckpoint {
     std::string hybrid_checkpoint_json;
     std::string hybrid_checkpoint_digest;
     std::map<std::string, std::string> language_checkpoints{};
+    // Frozen, validated observation records; never used to schedule or skip work.
+    std::string nested_snapshot_records_json{};
 };
 
 /// @brief 单次运行的上下文环境。

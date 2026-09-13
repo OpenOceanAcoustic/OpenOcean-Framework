@@ -19,6 +19,7 @@
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/provenance/run_snapshot_comparator.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/debug/watch_capture.hpp"
 #include "openocean/versioning/version_lock.hpp"
@@ -40,6 +41,7 @@
 #include <optional>
 #include <filesystem>
 #include <sstream>
+#include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <tuple>
@@ -319,18 +321,116 @@ void append_node_provenance_attributes(const compiler::ExecutionPlan& plan,
             plan.nodes.begin(), plan.nodes.end(), [&](const auto& candidate) {
                 return candidate.node_id == node_id;
             });
-        if (plan_node == plan.nodes.end()) {
-            ++internal_node_count;
-            continue;
-        }
         auto& record = node_record_for_plan_node(plan, node_id, snapshot);
         for (const auto& [key, value] : attributes) {
             if (!key.empty()) record.attributes[key] = value;
         }
+        if (plan_node != plan.nodes.end()) continue;
+        ++internal_node_count;
+        record.attributes["language.internal"] = "true";
+        const auto asset = attributes.find("language.asset_id");
+        const auto source = attributes.find("language.source_node_id");
+        if (asset == attributes.end() || source == attributes.end()) continue;
+        const auto callable = std::find_if(plan.language.callables.begin(),
+            plan.language.callables.end(), [&](const auto& item) { return item.asset_id == asset->second; });
+        if (callable == plan.language.callables.end()) continue;
+        const auto definition = std::find_if(callable->nodes.begin(), callable->nodes.end(),
+            [&](const auto& item) { return item.node_id == source->second; });
+        if (definition == callable->nodes.end()) continue;
+        record.manifest_node_id = definition->manifest_node_id;
+        record.plugin_id = definition->plugin_id;
+        record.adapter_id = definition->adapter_id;
+        record.dataset_mapping_id = definition->dataset_mapping_id;
+        if (!definition->outputs.empty()) {
+            record.schema_id = definition->outputs.front().schema_id;
+            record.type_id = definition->outputs.front().type_id;
+        } else if (!definition->inputs.empty()) {
+            record.schema_id = definition->inputs.front().schema_id;
+            record.type_id = definition->inputs.front().type_id;
+        }
+        auto locked = versioning::make_version_lock(*definition).to_snapshot_attributes("version_lock");
+        record.attributes.insert(locked.begin(), locked.end());
+        record.attributes["configuration_digest"] = definition->configuration_digest;
+        auto control = control_provenance_attributes(definition->control);
+        record.attributes.insert(control.begin(), control.end());
     }
     if (internal_node_count != 0U) {
         snapshot.attributes["language.internal_provenance_node_count"] =
             std::to_string(internal_node_count);
+    }
+}
+
+void append_language_definition_attributes(const compiler::LanguageProgram& language,
+                                           provenance::RunSnapshot& snapshot) {
+    // Definitions are recorded once; node execution records carry distinct frame
+    // identities. Index keys avoid interpreting user-controlled asset/node IDs.
+    std::vector<const compiler::CompiledCallable*> callables;
+    for (const auto& callable : language.callables) callables.push_back(&callable);
+    std::sort(callables.begin(), callables.end(), [](const auto* lhs, const auto* rhs) {
+        return std::tie(lhs->asset_id, lhs->asset_digest) < std::tie(rhs->asset_id, rhs->asset_digest);
+    });
+    for (std::size_t index = 0; index < callables.size(); ++index) {
+        const auto& callable = *callables[index];
+        const auto prefix = "language.callable." + std::to_string(index) + ".";
+        snapshot.attributes[prefix + "asset_id"] = callable.asset_id;
+        snapshot.attributes[prefix + "asset_digest"] = callable.asset_digest;
+        snapshot.attributes[prefix + "signature_id"] = callable.signature.signature_id;
+        snapshot.attributes[prefix + "signature_version"] = std::to_string(callable.signature.version);
+        snapshot.attributes[prefix + "execution_model"] = std::string(blueprint::to_string(callable.execution_model));
+        snapshot.attributes[prefix + "node_count"] = std::to_string(callable.nodes.size());
+        snapshot.attributes[prefix + "max_call_depth"] = std::to_string(callable.max_call_depth);
+        for (std::size_t node_index = 0; node_index < callable.nodes.size(); ++node_index) {
+            const auto& node = callable.nodes[node_index];
+            const auto node_prefix = prefix + "node." + std::to_string(node_index);
+            auto attrs = versioning::make_version_lock(node).to_snapshot_attributes(node_prefix);
+            snapshot.attributes.insert(attrs.begin(), attrs.end());
+            snapshot.attributes[node_prefix + ".configuration_digest"] = node.configuration_digest;
+            if (!node.language.target_asset_id.empty()) {
+                snapshot.attributes[node_prefix + ".target_asset_id"] = node.language.target_asset_id;
+            }
+        }
+    }
+
+    using PackageKey = std::tuple<std::string, std::string, std::string>;
+    std::map<PackageKey, std::string> closure;
+    for (const auto& site : language.composite_call_sites) {
+        closure.try_emplace({site.plugin_id, site.plugin_version, site.package_digest}, "");
+        for (const auto& dependency : site.dependencies) {
+            closure[{dependency.plugin_id, dependency.plugin_version, dependency.package_digest}] =
+                dependency.interface_hash;
+        }
+    }
+    snapshot.attributes["language.dependency_closure.count"] = std::to_string(closure.size());
+    std::size_t index = 0;
+    for (const auto& [key, interface_hash] : closure) {
+        const auto prefix = "language.dependency_closure." + std::to_string(index++) + ".";
+        snapshot.attributes[prefix + "plugin_id"] = std::get<0>(key);
+        snapshot.attributes[prefix + "plugin_version"] = std::get<1>(key);
+        snapshot.attributes[prefix + "package_digest"] = std::get<2>(key);
+        snapshot.attributes[prefix + "interface_hash"] = interface_hash;
+    }
+}
+
+void append_language_frame_attributes(provenance::RunSnapshot& snapshot) {
+    std::map<std::string, std::map<std::string, std::string>> frames;
+    for (const auto& node : snapshot.nodes) {
+        const auto frame = node.attributes.find("language.frame_id");
+        if (frame == node.attributes.end() || frame->second.empty() ||
+            !node.attributes.contains("language.asset_id")) continue;
+        auto& attributes = frames[frame->second];
+        for (const auto key : {"language.asset_id", "language.asset_digest",
+                               "language.parent_frame_id", "language.instance_path",
+                               "language.call_site_path"}) {
+            const auto value = node.attributes.find(key);
+            if (value != node.attributes.end()) attributes[key] = value->second;
+        }
+    }
+    snapshot.attributes["language.frame.count"] = std::to_string(frames.size());
+    std::size_t index = 0;
+    for (const auto& [frame_id, attributes] : frames) {
+        const auto prefix = "language.frame." + std::to_string(index++) + ".";
+        snapshot.attributes[prefix + "frame_id"] = frame_id;
+        for (const auto& [key, value] : attributes) snapshot.attributes[prefix + key.substr(9)] = value;
     }
 }
 
@@ -343,6 +443,11 @@ void append_pause_checkpoint_attributes(const compiler::ExecutionPlan& plan,
     std::vector<std::string> completed_nodes;
     completed_nodes.reserve(snapshot.nodes.size());
     for (const auto& record : snapshot.nodes) {
+        // The outer checkpoint's completion set drives only this plan. Nested
+        // continuations are restored from their own frame checkpoint records.
+        if (std::none_of(plan.nodes.begin(), plan.nodes.end(), [&](const auto& node) {
+                return node.node_id == record.node_id;
+            })) continue;
         if (!record.node_id.empty() &&
             (record.completed || record.skipped_by_cache || record.skipped_by_resume)) {
             completed_nodes.push_back(record.node_id);
@@ -468,6 +573,34 @@ public:
         , enabled_(ctx.run_snapshot_enabled()) {
         if (!enabled_) return;
 
+        if (const auto checkpoint = ctx_.resume_checkpoint(); checkpoint &&
+            !checkpoint->nested_snapshot_records_json.empty()) {
+            const auto& text = checkpoint->nested_snapshot_records_json;
+            if (text.size() > 16U * 1024U * 1024U) {
+                throw std::invalid_argument("nested snapshot provenance exceeds 16 MiB");
+            }
+            const auto records = nlohmann::json::parse(text);
+            if (!records.is_array() || records.size() > 65536U) {
+                throw std::invalid_argument("nested snapshot provenance must be a bounded array");
+            }
+            std::unordered_set<std::string> ids;
+            for (const auto& encoded : records) {
+                if (!encoded.is_object() || !encoded.contains("node_id") ||
+                    !encoded["node_id"].is_string() || !encoded.contains("attributes") ||
+                    !encoded["attributes"].is_object()) {
+                    throw std::invalid_argument("malformed nested snapshot provenance record");
+                }
+                auto record = encoded.get<provenance::NodeExecutionRecord>();
+                if (encoded != nlohmann::json(record) || record.node_id.empty() ||
+                    !ids.insert(record.node_id).second ||
+                    !provenance::matches_nested_snapshot_source(plan_, record)) {
+                    throw std::invalid_argument("nested snapshot provenance source is missing or duplicated");
+                }
+                record.attributes["resume.source_run_id"] = checkpoint->source_run_id;
+                resumed_internal_records_.push_back(std::move(record));
+            }
+        }
+
         original_sink_ = ctx_.event_sink();
         builder_ = std::make_unique<provenance::RunSnapshotBuilder>(
             ctx_.run_id(), plan_.graph_id, plan_.id);
@@ -494,9 +627,28 @@ public:
         emit_trace_write_diagnostic(ctx_, trace_status);
         builder_->record_diagnostics(ctx_.diagnostic_sink());
         auto snapshot = builder_->finish(outcome_from_result(result));
+        for (const auto& previous : resumed_internal_records_) {
+            const auto current = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
+                [&](const auto& record) { return record.node_id == previous.node_id; });
+            if (current == snapshot.nodes.end()) {
+                snapshot.nodes.push_back(previous);
+                continue;
+            }
+            current->attributes.insert(previous.attributes.begin(), previous.attributes.end());
+            current->started = current->started || previous.started;
+            current->failed = current->failed || previous.failed;
+            current->failure_handled = current->failure_handled || previous.failure_handled;
+            current->completed = (current->completed || previous.completed) && !current->failed && !current->cancelled;
+            if (current->started_unix_millis == 0 || (previous.started_unix_millis != 0 &&
+                previous.started_unix_millis < current->started_unix_millis)) {
+                current->started_unix_millis = previous.started_unix_millis;
+            }
+            if (current->finished_unix_millis == 0) current->finished_unix_millis = previous.finished_unix_millis;
+        }
         snapshot.metadata.workflow_name = ctx_.workflow_name();
         snapshot.attributes["plan_version"] = std::to_string(plan_.version);
         if (!plan_.language.empty()) {
+            append_language_definition_attributes(plan_.language, snapshot);
             snapshot.attributes["language.root_asset_id"] = plan_.language.root_asset_id;
             snapshot.attributes["language.program_digest"] = plan_.language.digest;
             snapshot.attributes["language.callable_count"] =
@@ -567,6 +719,7 @@ public:
         snapshot.attributes.insert(lock_attrs.begin(), lock_attrs.end());
         append_plan_control_attributes(plan_, snapshot);
         append_node_provenance_attributes(plan_, ctx_, snapshot);
+        append_language_frame_attributes(snapshot);
         append_runtime_payload_digests(plan_, ctx_, snapshot);
         append_pause_checkpoint_attributes(plan_, ctx_, result, snapshot);
         append_resume_checkpoint_attributes(ctx_, result, snapshot);
@@ -595,6 +748,7 @@ private:
     bool enabled_ = false;
     RunContext::EventSink original_sink_;
     std::unique_ptr<provenance::RunSnapshotBuilder> builder_;
+    std::vector<provenance::NodeExecutionRecord> resumed_internal_records_;
 };
 
 void emit_runtime_diagnostic(RunContext& ctx,

@@ -183,6 +183,9 @@ NodeExecutionRecord& node_record_for(RunSnapshot& snapshot,
     const auto node_id = fallback_node_id(event);
     auto it = std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(),
                            [&](const NodeExecutionRecord& record) {
+                               // Nested schedulers may reuse a task number. An explicit
+                               // instance node identity always takes precedence.
+                               if (!event.node_id.empty()) return record.node_id == event.node_id;
                                if (!node_id.empty() && record.node_id == node_id) return true;
                                return event.task_id != 0 && record.task_id == event.task_id;
                            });
@@ -208,9 +211,10 @@ NodeExecutionRecord& node_record_for(RunSnapshot& snapshot,
 }
 
 void remember_runtime_ids(RunSnapshot& snapshot, const runtime::ExecutionEvent& event) {
-    if (!event.run_id.empty()) snapshot.metadata.run_id = event.run_id;
-    if (!event.graph_id.empty()) snapshot.metadata.graph_id = event.graph_id;
-    if (!event.plan_id.empty()) snapshot.metadata.plan_id = event.plan_id;
+    // A child frame's local plan must not replace the enclosing run identity.
+    if (snapshot.metadata.run_id.empty()) snapshot.metadata.run_id = event.run_id;
+    if (snapshot.metadata.graph_id.empty()) snapshot.metadata.graph_id = event.graph_id;
+    if (snapshot.metadata.plan_id.empty()) snapshot.metadata.plan_id = event.plan_id;
 }
 
 bool cache_record_exists(const RunSnapshot& snapshot,

@@ -33,5 +33,10 @@ struct RunSnapshotComparison {
     const runtime::ExecutionResult& execution,
     const RunSnapshot& snapshot);
 
+/// Match an instance record to an immutable callable/source definition. This
+/// validates observation identity only; it does not authorize skipping execution.
+[[nodiscard]] bool matches_nested_snapshot_source(
+    const compiler::ExecutionPlan& plan, const NodeExecutionRecord& record);
+
 }  // namespace provenance
 }  // namespace openocean

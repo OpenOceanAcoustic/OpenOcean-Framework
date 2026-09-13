@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <set>
 #include <filesystem>
 #include <memory>
 #include <system_error>
@@ -368,11 +369,28 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
         checkpoint.hybrid_checkpoint_digest = value.payload_digest;
     }
 
+    nlohmann::json nested_records = nlohmann::json::array();
+    std::size_t nested_record_bytes = 1;
+    std::set<std::string> nested_record_ids;
     for (const auto& node : snapshot.nodes) {
         if (node.node_id.empty()) continue;
         if (!has_plan_node(plan, node.node_id)) {
+            if (provenance::matches_nested_snapshot_source(plan, node) &&
+                nested_record_ids.insert(node.node_id).second) {
+                const nlohmann::json encoded = node;
+                nested_record_bytes += encoded.dump().size() + 1U;
+                if (nested_records.size() >= 65536U || nested_record_bytes > 16U * 1024U * 1024U) {
+                    diagnostics.push_back(runner_error("OO-RUNNER-RESUME-PROVENANCE-001",
+                        "Nested snapshot provenance exceeds 65536 records or 16 MiB",
+                        "resume_snapshot_path.nodes",
+                        "Use a bounded paused run; provenance cannot be silently truncated."));
+                    return diagnostics;
+                }
+                nested_records.push_back(encoded);
+                continue; // Observations never become outer completed_nodes.
+            }
             diagnostics.push_back(runner_error("OO-RUNNER-RESUME-005",
-                                               "Resume snapshot references a node not present in the compiled plan",
+                                               "Resume snapshot node does not match the locked plan or callable source",
                                                "resume_snapshot_path.nodes[].node_id",
                                                "Resume with the same graph revision or discard the stale checkpoint."));
             continue;
@@ -382,6 +400,7 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
             checkpoint.completed_nodes.push_back(node.node_id);
         }
     }
+    if (!nested_records.empty()) checkpoint.nested_snapshot_records_json = nested_records.dump();
 
     for (const auto& node : plan.nodes) {
         const auto completed = std::find(checkpoint.completed_nodes.begin(),

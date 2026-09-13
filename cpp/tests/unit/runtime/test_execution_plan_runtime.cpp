@@ -9,6 +9,7 @@
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/report/html_report.hpp"
 #include "openocean/runtime/dag_executor.hpp"
+#include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "openocean/runtime/scheduler.hpp"
 
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -2458,4 +2460,142 @@ TEST_CASE("RunContext: data store isolates canonical node pin contracts", "[runt
     REQUIRE(ctx.get_data("node-a", "out", "SchemaA", "type.A").size() == 2);
     REQUIRE(ctx.get_data("node-a", "out", "SchemaA", "type.B").size() == 1);
     REQUIRE_FALSE(ctx.has_data("node-a", "out", "SchemaB", "type.A"));
+}
+
+TEST_CASE("DAG snapshot records nested definitions once and every invocation separately",
+          "[runtime][provenance][nested]") {
+    TempCacheRoot temp;
+    ExecutionPlan plan;
+    plan.id = "outer-plan";
+    plan.graph_id = "outer-graph";
+    plan.version = 3;
+    plan.language.root_asset_id = plan.graph_id;
+    plan.language.digest = "locked-program";
+    CompiledCallable leaf;
+    leaf.asset_id = "leaf-asset";
+    leaf.asset_digest = "leaf-digest";
+    leaf.signature.kind = blueprint::CallableKind::kProcedure;
+    leaf.signature.signature_id = "leaf-signature";
+    PlanNode work;
+    work.node_id = "work::source#id";
+    work.manifest_node_id = "test.nested.work";
+    work.plugin_id = "native.plugin";
+    work.plugin_version = "2.0.0";
+    work.configuration_digest = "native-config";
+    leaf.nodes = {work};
+    leaf.topological_order = {work.node_id};
+    CompiledCallable middle;
+    middle.asset_id = "middle-asset";
+    middle.asset_digest = "middle-digest";
+    middle.signature.kind = blueprint::CallableKind::kProcedure;
+    middle.signature.signature_id = "middle-signature";
+    PlanNode call;
+    call.node_id = "call-child";
+    call.manifest_node_id = "Builtin.Language";
+    call.plugin_id = "leaf.plugin";
+    call.plugin_version = "1.0.0";
+    call.language.kind = blueprint::LanguageNodeKind::kCall;
+    call.language.target_asset_id = leaf.asset_id;
+    middle.nodes = {call};
+    middle.topological_order = {call.node_id};
+    plan.language.callables = {middle, leaf};
+    for (const std::string id : {"left", "right"}) {
+        call.node_id = id;
+        call.plugin_id = "middle.plugin";
+        call.language.target_asset_id = middle.asset_id;
+        plan.nodes.push_back(call);
+        plan.topological_order.push_back(id);
+        plan.language.composite_call_sites.push_back({
+            id, "middle.plugin", "1.0.0", "middle-package", middle.asset_id, "middle-lock",
+            {{"leaf.plugin", "1.0.0", "leaf-package", "leaf-interface"}}, 64});
+    }
+    plan.language.composite_call_sites.push_back({
+        "middle-asset/call-child", "leaf.plugin", "1.0.0", "leaf-package", leaf.asset_id, "leaf-lock",
+        {{"native.plugin", "2.0.0", "native-package", "native-interface"}}, 64});
+    bool fail = false;
+    SECTION("success") {}
+    SECTION("failure remains attached to its internal source") { fail = true; }
+    std::atomic<int> calls{0};
+    NodeExecutorRegistry registry;
+    REQUIRE(registry.register_executor("test.nested.work", [&](const PlanNode&, RunContext&) {
+        ++calls;
+        if (fail) throw std::runtime_error("nested source failure");
+    }));
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    LanguageStateStore state;
+    BlueprintLanguageRuntime language(plan.language, registry, nullptr, state);
+    executor.set_blueprint_language_runtime(&language);
+    RunContext context("nested-run", "nested-snapshot");
+    context.set_run_snapshot_path(temp.path / "nested.json");
+    const auto result = executor.execute(plan, context);
+    std::string diagnostic_messages;
+    for (const auto& diagnostic : context.diagnostic_sink().collect_all()) {
+        diagnostic_messages += diagnostic.code + ": " + diagnostic.message + "\n";
+    }
+    INFO(diagnostic_messages);
+    REQUIRE(context.last_run_snapshot_status().ok());
+    provenance::ProvenanceWriter writer;
+    const auto read = writer.read_json(context.run_snapshot_path());
+    REQUIRE(read.ok());
+    const auto& snapshot = read.value();
+    INFO(nlohmann::json(snapshot).dump());
+    REQUIRE(result.all_succeeded == !fail);
+    REQUIRE(snapshot.metadata.graph_id == plan.graph_id);
+    REQUIRE(snapshot.metadata.plan_id == plan.id);
+    REQUIRE(snapshot.attributes.at("language.callable_count") == "2");
+    REQUIRE(snapshot.attributes.at("language.dependency_closure.count") == "3");
+    REQUIRE(snapshot.attributes.at("language.callable.0.asset_id") == "leaf-asset");
+    REQUIRE(snapshot.attributes.at("language.callable.0.node.0.plugin_id") == "native.plugin");
+    REQUIRE(snapshot.attributes.at("language.callable.0.node.0.plugin_version") == "2.0.0");
+    std::set<std::string> worker_frames;
+    for (const auto& record : snapshot.nodes) {
+        if (record.manifest_node_id != work.manifest_node_id) continue;
+        REQUIRE(record.attributes.at("language.asset_id") == leaf.asset_id);
+        REQUIRE(record.attributes.at("language.asset_digest") == leaf.asset_digest);
+        REQUIRE(record.attributes.at("language.source_node_id") == work.node_id);
+        REQUIRE(record.attributes.at("configuration_digest") == work.configuration_digest);
+        REQUIRE(record.attributes.at("version_lock.plugin_version") == work.plugin_version);
+        REQUIRE(record.attributes.at("language.internal") == "true");
+        REQUIRE(record.started);
+        REQUIRE(record.failed == fail);
+        REQUIRE(record.completed == !fail);
+        worker_frames.insert(record.attributes.at("language.frame_id"));
+    }
+    REQUIRE(worker_frames.size() == static_cast<std::size_t>(calls.load()));
+    REQUIRE_FALSE(worker_frames.empty());
+    if (!fail) {
+        REQUIRE(calls == 2);
+        REQUIRE(worker_frames.size() == 2);
+        REQUIRE(snapshot.attributes.at("language.frame.count") == "4");
+    }
+    REQUIRE(nlohmann::json(snapshot).get<provenance::RunSnapshot>() == snapshot);
+}
+
+TEST_CASE("DAG rejects malformed frozen resume observations before activating nodes",
+          "[runtime][provenance][nested][defensive]") {
+    TempCacheRoot temp;
+    const auto plan = independent_sources_plan();
+    NodeExecutorRegistry registry;
+    int activations = 0;
+    for (const auto& source : plan.nodes) {
+        (void)registry.register_executor(source.manifest_node_id,
+            [&](const PlanNode&, RunContext&) { ++activations; });
+    }
+    ResumeCheckpoint checkpoint;
+    SECTION("malformed JSON") { checkpoint.nested_snapshot_records_json = "{"; }
+    SECTION("wrong container") { checkpoint.nested_snapshot_records_json = "{}"; }
+    SECTION("missing source") { checkpoint.nested_snapshot_records_json = R"([{"node_id":"unowned","attributes":{}}])"; }
+    SECTION("record count budget") {
+        auto records = nlohmann::json::array();
+        for (std::size_t index = 0; index < 65537; ++index) records.push_back(nullptr);
+        checkpoint.nested_snapshot_records_json = records.dump();
+    }
+    RunContext context("malformed-observation", "defensive");
+    context.set_run_snapshot_path(temp.path / "run.json");
+    context.set_resume_checkpoint(std::move(checkpoint));
+    DAGExecutor executor;
+    executor.set_node_executor_registry(&registry);
+    REQUIRE_THROWS(executor.execute(plan, context));
+    REQUIRE(activations == 0);
 }

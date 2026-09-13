@@ -28,9 +28,9 @@ Official Builder, then uses browser interaction to browse A → B → C, derive 
 edit and publish its working copy, and explicitly update the parent reference.
 It checks immutable source identity, persisted edits, unchanged wiring, stale
 revision refusal, incompatible interface refusal, and real nested execution.
-Evidence includes each installed dependency lock and the final native snapshot.
-The snapshot currently exposes root and immediate dependency identities; this
-suite does not certify complete per-frame trace or snapshot provenance.
+Evidence includes each installed dependency lock and the final native snapshot,
+including the complete compiled dependency closure and actual internal node
+records with source assets, call paths, parent frames and lifecycle facts.
 A separate scenario verifies that a malformed control draft receives native
 compiler diagnostics in Studio and never starts a run.
 

@@ -122,6 +122,33 @@ TEST_CASE("RunSnapshotBuilder: records successful run events and cache hits", "[
     REQUIRE(snapshot.cache_records[0].outcome == "hit");
 }
 
+TEST_CASE("RunSnapshotBuilder keeps nested instances separate when task ids repeat",
+          "[unit][provenance][nested]") {
+    RunSnapshotBuilder builder("run-1", "outer-graph", "outer-plan");
+    auto first = make_event(runtime::ExecutionEvent::Type::kTaskStarted, 1, "frame-1::node");
+    first.graph_id = "callable-asset";
+    first.plan_id = "language.callable-asset";
+    builder.record_event(first);
+    auto second = first;
+    second.node_id = "frame-2::node";
+    builder.record_event(second);
+    first.type = runtime::ExecutionEvent::Type::kTaskFailed;
+    first.message = "first instance failed";
+    builder.record_event(first);
+    second.type = runtime::ExecutionEvent::Type::kTaskCompleted;
+    builder.record_event(second);
+    const auto snapshot = builder.finish();
+    REQUIRE(snapshot.metadata.graph_id == "outer-graph");
+    REQUIRE(snapshot.metadata.plan_id == "outer-plan");
+    REQUIRE(snapshot.nodes.size() == 2);
+    REQUIRE(find_node(snapshot, "frame-1::node")->failed);
+    REQUIRE_FALSE(find_node(snapshot, "frame-1::node")->completed);
+    REQUIRE(find_node(snapshot, "frame-2::node")->completed);
+    REQUIRE_FALSE(find_node(snapshot, "frame-2::node")->failed);
+    const nlohmann::json serialized = snapshot;
+    REQUIRE(serialized.get<RunSnapshot>() == snapshot);
+}
+
 TEST_CASE("RunSnapshotBuilder: records failed run diagnostics", "[unit][provenance]") {
     RunSnapshotBuilder builder("run-1", "graph-A", "plan-A");
     builder.record_event(make_event(runtime::ExecutionEvent::Type::kRunStarted, 0, {}, "pipeline-workflow"));

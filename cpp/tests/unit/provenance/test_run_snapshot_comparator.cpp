@@ -130,6 +130,48 @@ TEST_CASE("RunSnapshotConsistency: rejects missing node and wrong status count",
     REQUIRE_FALSE(diagnostics.empty());
 }
 
+TEST_CASE("RunSnapshotConsistency validates internal sources without adding them to outer counters",
+          "[unit][provenance][nested][defensive]") {
+    auto plan = plan_fixture();
+    compiler::CompiledCallable callable;
+    callable.asset_id = "child";
+    callable.asset_digest = "child-v1";
+    compiler::PlanNode source;
+    source.node_id = "work";
+    source.manifest_node_id = "Work";
+    source.plugin_id = "test.work";
+    source.plugin_version = "1.0.0";
+    callable.nodes.push_back(source);
+    plan.language.callables.push_back(callable);
+    auto snapshot = snapshot_fixture();
+    NodeExecutionRecord internal;
+    internal.node_id = "frame::work";
+    internal.manifest_node_id = source.manifest_node_id;
+    internal.plugin_id = source.plugin_id;
+    internal.started = true;
+    internal.completed = true;
+    internal.attributes = {{"language.asset_id", "child"}, {"language.asset_digest", "child-v1"},
+        {"language.frame_id", "frame"}, {"language.source_node_id", "work"},
+        {"language.call_site_path", "graph-core/source"}, {"version_lock.plugin_version", "1.0.0"}};
+    snapshot.nodes.push_back(internal);
+    runtime::ExecutionResult execution;
+    execution.total_tasks = 2;
+    execution.succeeded = 1;
+    execution.skipped_by_cache = 1;
+    execution.all_succeeded = true;
+    REQUIRE(matches_nested_snapshot_source(plan, internal));
+    REQUIRE(validate_run_snapshot_consistency(plan, execution, snapshot).empty());
+    SECTION("changed source digest") { snapshot.nodes.back().attributes["language.asset_digest"] = "changed"; }
+    SECTION("unknown source") { snapshot.nodes.back().attributes["language.source_node_id"] = "absent"; }
+    SECTION("wrong frame identity") { snapshot.nodes.back().node_id = "unrelated"; }
+    SECTION("wrong plugin version") { snapshot.nodes.back().attributes["version_lock.plugin_version"] = "2.0.0"; }
+    REQUIRE_FALSE(matches_nested_snapshot_source(plan, snapshot.nodes.back()));
+    const auto diagnostics = validate_run_snapshot_consistency(plan, execution, snapshot);
+    REQUIRE(std::any_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.code == "OO-SNAPSHOT-CONSISTENCY-007";
+    }));
+}
+
 TEST_CASE("RunSnapshotComparator: strict mode detects timestamp and fact drift",
           "[unit][provenance][core][defensive]") {
     auto expected = snapshot_fixture();

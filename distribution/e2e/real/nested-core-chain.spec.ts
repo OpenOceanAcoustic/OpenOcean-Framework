@@ -147,10 +147,22 @@ test('real Service preserves nested package identities through browsing, derivat
         package_digest: expect.stringMatching(/^xxh256:/), interface_hash: expect.stringMatching(/^xxh256:/) }),
     ]));
   }
-  // Snapshot currently exposes root identity and its immediate dependency lock;
-  // full nested provenance is tracked separately from this browser acceptance.
+  for (const id of [aId, bId, cId, 'openocean.example.core_chain']) {
+    expect(JSON.stringify(snapshot)).toContain(id);
+  }
+  const nativeRecord = snapshot.nodes.find((node: any) => node.manifest_node_id === 'Example.CoreChain.Sum');
+  expect(nativeRecord).toMatchObject({ started: true, completed: true, failed: false,
+    plugin_id: 'openocean.example.core_chain', attributes: {
+      'language.asset_id': fixtures.cAsset, 'language.source_node_id': 'Example.CoreChain.Sum',
+      'version_lock.plugin_version': '1.0.0', 'language.internal': 'true',
+    } });
+  expect(nativeRecord.attributes['language.frame_id']).toBeTruthy();
+  expect(nativeRecord.attributes['language.parent_frame_id']).toBeTruthy();
+  expect(nativeRecord.attributes['language.call_site_path']).toContain('/Composite.Run/Composite.Run/Composite.Run');
   expect(snapshot.attributes).toMatchObject({
     'language.callable_count': '3',
+    'language.frame.count': '3',
+    'language.dependency_closure.count': '4',
     'language.composite.Composite.Run.plugin_id': aId,
     'language.composite.Composite.Run.plugin_version': '1.0.0',
     'language.composite.Composite.Run.dependency.0.plugin_id': bId,

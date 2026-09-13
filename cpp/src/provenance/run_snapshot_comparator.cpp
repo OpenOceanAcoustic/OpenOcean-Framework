@@ -141,6 +141,29 @@ RunSnapshotComparison compare_run_snapshots(const RunSnapshot& expected,
     return comparison;
 }
 
+bool matches_nested_snapshot_source(const compiler::ExecutionPlan& plan,
+                                    const NodeExecutionRecord& record) {
+    const auto attr = [&](const char* key) -> std::string {
+        const auto value = record.attributes.find(key);
+        return value == record.attributes.end() ? std::string{} : value->second;
+    };
+    const auto asset_id = attr("language.asset_id");
+    const auto asset_digest = attr("language.asset_digest");
+    const auto source_node_id = attr("language.source_node_id");
+    const auto frame_id = attr("language.frame_id");
+    if (frame_id.empty() || attr("language.call_site_path").empty() ||
+        record.node_id != frame_id + "::" + source_node_id) return false;
+    for (const auto& callable : plan.language.callables) {
+        if (callable.asset_id != asset_id || callable.asset_digest != asset_digest) continue;
+        for (const auto& source : callable.nodes) {
+            if (source.node_id == source_node_id && record.manifest_node_id == source.manifest_node_id &&
+                record.plugin_id == source.plugin_id &&
+                attr("version_lock.plugin_version") == source.plugin_version) return true;
+        }
+    }
+    return false;
+}
+
 std::vector<diagnostics::Diagnostic> validate_run_snapshot_consistency(
     const compiler::ExecutionPlan& plan,
     const runtime::ExecutionResult& execution,
@@ -177,7 +200,17 @@ std::vector<diagnostics::Diagnostic> validate_run_snapshot_consistency(
              "RunSnapshot contains duplicate node records",
              {}, "nodes", "Record each plan node exactly once.");
     }
-    if (snapshot.nodes.size() != plan.nodes.size()) {
+    std::size_t root_record_count = 0;
+    for (const auto& record : snapshot.nodes) {
+        const bool root = std::any_of(plan.nodes.begin(), plan.nodes.end(),
+            [&](const auto& node) { return node.node_id == record.node_id; });
+        if (root) ++root_record_count;
+        else if (!matches_nested_snapshot_source(plan, record)) {
+            emit("OO-SNAPSHOT-CONSISTENCY-007", "Nested record does not match a locked callable source",
+                 record.node_id, "nodes.attributes.language", "Preserve exact asset, frame and source node identities.");
+        }
+    }
+    if (root_record_count != plan.nodes.size()) {
         emit("OO-SNAPSHOT-CONSISTENCY-004",
              "RunSnapshot node count does not match ExecutionPlan node count",
              {}, "nodes", "Ensure every plan node receives an auditable snapshot record.");
@@ -208,6 +241,9 @@ std::vector<diagnostics::Diagnostic> validate_run_snapshot_consistency(
     std::size_t skipped_by_resume = 0;
     std::size_t skipped_by_control = 0;
     for (const auto& node : snapshot.nodes) {
+        if (std::none_of(plan.nodes.begin(), plan.nodes.end(), [&](const auto& root) {
+                return root.node_id == node.node_id;
+            })) continue;
         if (node.failed && node.failure_handled) {
             ++handled_failures;
         } else if (node.failed) {

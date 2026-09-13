@@ -1137,6 +1137,14 @@ TEST_CASE("Runner persists a paused nested DAG continuation without replaying si
     REQUIRE(resumed.execution.succeeded == 1);
     REQUIRE(first_effects == 1);
     REQUIRE(second_effects == 1);
+    const auto resumed_snapshot = writer.read_json(request.snapshot_path);
+    REQUIRE(resumed_snapshot.ok());
+    const auto previous_effect = std::find_if(resumed_snapshot.value().nodes.begin(), resumed_snapshot.value().nodes.end(),
+        [](const auto& node) { return node.manifest_node_id == "FirstEffect"; });
+    REQUIRE(previous_effect != resumed_snapshot.value().nodes.end());
+    REQUIRE(previous_effect->completed);
+    REQUIRE(previous_effect->attributes.at("language.source_node_id") == "first");
+    REQUIRE(previous_effect->attributes.at("resume.source_run_id") == "nested-original");
 
     SECTION("altered nested call binding is rejected before any activation") {
         auto altered = saved.value();
@@ -1158,6 +1166,34 @@ TEST_CASE("Runner persists a paused nested DAG continuation without replaying si
         request.precompiled_plan->language.callables[0].asset_digest = "child-v2";
         const auto rejected = runner.resume(request);
         REQUIRE_FALSE(rejected.ok());
+        REQUIRE(first_effects == 1);
+        REQUIRE(second_effects == 1);
+    }
+    SECTION("forged internal source is rejected without replay") {
+        auto altered = saved.value();
+        const auto source = std::find_if(altered.nodes.begin(), altered.nodes.end(),
+            [](const auto& node) { return node.manifest_node_id == "FirstEffect"; });
+        REQUIRE(source != altered.nodes.end());
+        source->attributes["language.asset_digest"] = "forged-source";
+        REQUIRE(writer.write_json(altered, temp.path / "forged-source.json").ok());
+        request.resume_snapshot_path = temp.path / "forged-source.json";
+        const auto rejected = runner.resume(request);
+        REQUIRE_FALSE(rejected.ok());
+        REQUIRE(has_code(rejected.diagnostics, "OO-RUNNER-RESUME-005"));
+        REQUIRE(first_effects == 1);
+        REQUIRE(second_effects == 1);
+    }
+    SECTION("oversized internal observation is rejected without replay") {
+        auto altered = saved.value();
+        const auto source = std::find_if(altered.nodes.begin(), altered.nodes.end(),
+            [](const auto& node) { return node.manifest_node_id == "FirstEffect"; });
+        REQUIRE(source != altered.nodes.end());
+        source->attributes["large"] = std::string(16U * 1024U * 1024U, 'x');
+        REQUIRE(writer.write_json(altered, temp.path / "oversized-source.json").ok());
+        request.resume_snapshot_path = temp.path / "oversized-source.json";
+        const auto rejected = runner.resume(request);
+        REQUIRE_FALSE(rejected.ok());
+        REQUIRE(has_code(rejected.diagnostics, "OO-RUNNER-RESUME-PROVENANCE-001"));
         REQUIRE(first_effects == 1);
         REQUIRE(second_effects == 1);
     }
