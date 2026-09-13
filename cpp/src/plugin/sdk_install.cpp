@@ -15,6 +15,7 @@
 #include "sdk_codegen.hpp"
 #include "sdk_diagnostics.hpp"
 #include "sdk_files.hpp"
+#include "sdk_store_write_lock.hpp"
 
 namespace openocean::plugin {
 using OrderedJson = nlohmann::ordered_json;
@@ -23,6 +24,9 @@ using namespace sdk_detail;
 
 namespace sdk_detail {
 [[nodiscard]] Result<OrderedJson> read_plugin_registry(const std::filesystem::path& store_root);
+Result<RemovedPluginPackage> uninstall_apkg_package_under_write_lock(
+    std::string_view plugin_id, std::string_view plugin_version,
+    const PluginInstallOptions& options, const PluginStoreWriteGuard& writer);
 
 Status append_rollback_failure(Status primary, const Status& rollback) {
     if (rollback.ok()) return primary;
@@ -33,7 +37,8 @@ Status append_rollback_failure(Status primary, const Status& rollback) {
 }
 
 Result<InstalledPluginPackage> install_single_apkg_package(
-    const std::filesystem::path& package_root, const PluginInstallOptions& options) {
+    const std::filesystem::path& package_root, const PluginInstallOptions& options,
+    const PluginStoreWriteGuard&) {
     if (options.plugin_store_root.empty()) {
         return Result<InstalledPluginPackage>::Error(sdk_status(
             ErrorCode::kInvalidArgument, "plugin store root is required", "plugin_store_root",
@@ -358,8 +363,10 @@ struct CompositeInstallCandidate {
 }
 }  // namespace sdk_detail
 
-Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path& package_root,
-                                                    const PluginInstallOptions& options) {
+namespace sdk_detail {
+Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
+    const std::filesystem::path& package_root, const PluginInstallOptions& options,
+    const PluginStoreWriteGuard& writer) {
     if (options.plugin_store_root.empty()) {
         return Result<InstalledPluginPackage>::Error(
             sdk_status(ErrorCode::kInvalidArgument, "plugin store root is required",
@@ -383,7 +390,7 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
         root_package.value().files.begin(), root_package.value().files.end(),
         [](const GeneratedFile& file) { return file.kind == GeneratedFileKind::kBundledPackage; });
     if (root_spec_file == nullptr && !has_bundled_dependencies) {
-        return install_single_apkg_package(package_root, options);
+        return install_single_apkg_package(package_root, options, writer);
     }
     if (root_spec_file != nullptr) {
         auto parsed_root_spec = plugin_package_spec_from_json(root_spec_file->content);
@@ -392,7 +399,7 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
         }
         if (parsed_root_spec.value().execution.kind != PackageExecutionKind::kBlueprintProgram &&
             !has_bundled_dependencies) {
-            return install_single_apkg_package(package_root, options);
+            return install_single_apkg_package(package_root, options, writer);
         }
     }
 
@@ -617,11 +624,12 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
         if (registry_package(registry, candidate.package.manifest.plugin_id,
                              candidate.package.manifest.version) != nullptr)
             continue;
-        auto installed = install_single_apkg_package(candidate.source_path, options);
+        auto installed = install_single_apkg_package(candidate.source_path, options, writer);
         if (installed.is_error()) {
             auto failure = installed.status();
             for (auto it = newly_installed.rbegin(); it != newly_installed.rend(); ++it) {
-                auto rollback = uninstall_apkg_package(it->first, it->second, options);
+                auto rollback =
+                    uninstall_apkg_package_under_write_lock(it->first, it->second, options, writer);
                 if (!rollback.ok())
                     failure = append_rollback_failure(std::move(failure), rollback.status());
             }
@@ -635,7 +643,8 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
         if (refreshed.is_error()) {
             auto failure = refreshed.status();
             for (auto it = newly_installed.rbegin(); it != newly_installed.rend(); ++it) {
-                auto rollback = uninstall_apkg_package(it->first, it->second, options);
+                auto rollback =
+                    uninstall_apkg_package_under_write_lock(it->first, it->second, options, writer);
                 if (!rollback.ok())
                     failure = append_rollback_failure(std::move(failure), rollback.status());
             }
@@ -654,9 +663,9 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
     return Result<InstalledPluginPackage>::Ok(std::move(*installed_root));
 }
 
-Result<RemovedPluginPackage> uninstall_apkg_package(std::string_view plugin_id,
-                                                    std::string_view plugin_version,
-                                                    const PluginInstallOptions& options) {
+Result<RemovedPluginPackage> uninstall_apkg_package_under_write_lock(
+    std::string_view plugin_id, std::string_view plugin_version,
+    const PluginInstallOptions& options, const PluginStoreWriteGuard&) {
     if (options.plugin_store_root.empty()) {
         return Result<RemovedPluginPackage>::Error(
             sdk_status(ErrorCode::kInvalidArgument, "plugin store root is required",
@@ -808,6 +817,29 @@ Result<RemovedPluginPackage> uninstall_apkg_package(std::string_view plugin_id,
     removed.former_install_root = install_root;
     removed.generation = generation;
     return Result<RemovedPluginPackage>::Ok(std::move(removed));
+}
+
+}  // namespace sdk_detail
+
+Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path& package_root,
+                                                    const PluginInstallOptions& options) {
+    auto writer = sdk_detail::PluginStoreWriteGuard::acquire(options.plugin_store_root);
+    if (!writer.ok()) return Result<InstalledPluginPackage>::Error(writer.status());
+    auto locked_options = options;
+    locked_options.plugin_store_root = writer.value().store_root();
+    return sdk_detail::install_apkg_package_under_write_lock(package_root, locked_options,
+                                                             writer.value());
+}
+
+Result<RemovedPluginPackage> uninstall_apkg_package(std::string_view plugin_id,
+                                                    std::string_view plugin_version,
+                                                    const PluginInstallOptions& options) {
+    auto writer = sdk_detail::PluginStoreWriteGuard::acquire(options.plugin_store_root);
+    if (!writer.ok()) return Result<RemovedPluginPackage>::Error(writer.status());
+    auto locked_options = options;
+    locked_options.plugin_store_root = writer.value().store_root();
+    return sdk_detail::uninstall_apkg_package_under_write_lock(plugin_id, plugin_version,
+                                                               locked_options, writer.value());
 }
 
 }  // namespace openocean::plugin

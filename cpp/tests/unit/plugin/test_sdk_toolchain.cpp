@@ -1664,4 +1664,28 @@ TEST_CASE("composite APKG recursively bundles A to B to C into an empty store",
     CHECK(contains("openocean.composite.a"));
     CHECK(contains("openocean.composite.b"));
     CHECK(contains("openocean.example.arithmetic"));
+
+    // Fail only after bundled dependencies have been published. Rollback must
+    // reuse the outer writer guard rather than reacquiring and refusing itself.
+    PluginInstallOptions rollback_store;
+    rollback_store.plugin_store_root = temp.path / "rollback-store";
+    const auto directory_token = [](std::string value) {
+        for (auto& ch : value) {
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')))
+                ch = '_';
+        }
+        return value;
+    };
+    const auto conflicting_root = rollback_store.plugin_store_root /
+                                  directory_token(a.value().manifest.plugin_id) /
+                                  directory_token(a.value().manifest.version);
+    std::filesystem::create_directories(conflicting_root);
+    auto rejected = install_apkg_package(a.value().package_root, rollback_store);
+    REQUIRE_FALSE(rejected.ok());
+    REQUIRE(rejected.status().code() == ErrorCode::kPluginVersionMismatch);
+    REQUIRE(rejected.status().message().find("rollback failed") == std::string::npos);
+    std::ifstream rolled_back_file(rollback_store.plugin_store_root / "registry.json");
+    REQUIRE(rolled_back_file.is_open());
+    REQUIRE(nlohmann::json::parse(rolled_back_file).at("packages").empty());
+    REQUIRE(std::filesystem::is_directory(conflicting_root));
 }

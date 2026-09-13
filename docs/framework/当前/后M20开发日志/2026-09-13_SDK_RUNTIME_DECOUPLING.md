@@ -24,7 +24,8 @@
 ## 明确保留的缺口
 
 - 复合包仍按依赖顺序逐包发布，HotReload 与 store generation 逐步前进。完整闭包的崩溃原子性尚未实现；系统崩溃可能留下部分安装结果。文件原子写入不能代替整个闭包事务。
-- 独立 SDK 进程对同一个 store 的并发写入未获得跨进程事务锁；Engine 维护占用解决的是其自身准入协调。
+- SDK install/uninstall 已加入协作式 OS 写锁：Linux `flock`、Windows `LockFileEx`，竞争立即返回 `ResourceExhausted`；异常/进程退出由 RAII/OS 释放。锁文件保留，不能用文件存在性推断占用，也不能删除锁文件“解锁”。嵌套安装及回滚传递同一 guard，不递归获取锁。只读检查保持可用。
+- 写锁只串行化遵循该协议的 SDK/CLI 写入者。运行中的 Engine 对插件文件的使用尚无跨进程读租约，因此外部 SDK 替换/卸载与 Engine 活动运行的互斥仍未完成；不能把写入串行化称为完整读写事务。
 - 部分发布前回滚、最终临时资源删除仍未统一到可重试的所有者日志。generation 已在 HotReload 发布后的回退也需要专门的事务协议，不能把磁盘回滚等同于内存 generation 回退。
 - Trace 的持久性规则保持 AtomicFileWriter 提交；标准 Trace 的既有磁盘性能不达标没有通过本次拆分被宣称消除。
 - Runtime 只是职责提取，没有重写调度器、调用栈或状态提交算法。本轮静态审阅不能代替嵌套、取消、并发与恢复的运行验证。
@@ -41,3 +42,9 @@
 - 仅格式化修改文件。证据日志位于本轮环境 `/tmp/decouple-final-build.log`、`/tmp/decouple-link.log`、`/tmp/decouple-test-syntax.log`；集成负责人归档固定候选提交的证据。
 
 恢复运行验收后，需要重新执行 SDK/APKG、DAG 映射与缓存、嵌套 Snapshot、Trace 负向回归；历史测试通过数字不能作为此次重构的通过证据。
+
+## SDK 写锁补充证据
+
+新增未运行用例覆盖独立句柄竞争、失败竞争者不释放持有者、只读包检查、move/异常释放、Linux 子进程死亡后 OS 释放及完整嵌套安装失败后的回滚复用。Windows 子进程故障用例与平台执行证据仍待补充。
+
+GCC 15/Werror Plugin Package 构建、SDK 安装/卸载独立消费工程链接、两个修改的回归翻译单元语法检查及模块检查通过；未执行任何测试。日志为 `/tmp/decouple-writer-lock-build.log`、`/tmp/decouple-store-lock-link.log` 和 `/tmp/decouple-store-lock-test-syntax.log`。完整闭包崩溃原子性仍保留为缺口。

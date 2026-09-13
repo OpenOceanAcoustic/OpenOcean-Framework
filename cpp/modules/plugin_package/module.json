@@ -21,7 +21,8 @@
     "cpp/src/plugin/sdk_install.cpp",
     "cpp/src/plugin/sdk_package_build.cpp",
     "cpp/src/plugin/sdk_package_spec.cpp",
-    "cpp/src/plugin/sdk_validation.cpp"
+    "cpp/src/plugin/sdk_validation.cpp",
+    "cpp/src/plugin/sdk_store_write_lock.cpp"
   ],
   "headers": [
     "cpp/include/openocean/plugin/hot_reload.hpp",
@@ -32,13 +33,15 @@
     "cpp/src/plugin/sdk_diagnostics.hpp",
     "cpp/src/plugin/sdk_files.hpp",
     "cpp/src/plugin/sdk_package_spec.hpp",
-    "cpp/src/plugin/sdk_validation.hpp"
+    "cpp/src/plugin/sdk_validation.hpp",
+    "cpp/src/plugin/sdk_store_write_lock.hpp"
   ],
   "tests": [
     "test_hot_reload",
     "test_plugin_sdk",
     "test_sdk_package_boundary",
-    "test_sdk_toolchain"
+    "test_sdk_toolchain",
+    "test_sdk_store_write_lock"
   ],
   "test_dependencies": {
     "test_sdk_toolchain": [
@@ -50,6 +53,9 @@
     "test_plugin_sdk": [
       "application",
       "runtime"
+    ],
+    "test_sdk_store_write_lock": [
+      "foundation"
     ]
   },
   "implementation_libraries": [
