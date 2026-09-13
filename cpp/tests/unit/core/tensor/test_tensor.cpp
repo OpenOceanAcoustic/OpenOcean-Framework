@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 
 using namespace openocean::core;
 
@@ -37,3 +39,18 @@ TEST_CASE("Tensor: P0 JSON round-trip (含dtype/unit/coord)", "[core][tensor]") 
     REQUIRE(t2.coordinate_frame() == "UTM50N");
 }
 TEST_CASE("Tensor: 默认构造 empty", "[core][tensor]") { Tensor t; REQUIRE(t.empty()); REQUIRE(t.size()==0); }
+
+TEST_CASE("Tensor allocation rounds alignment and rejects overflow", "[core][tensor][defensive]") {
+    for (const std::size_t size : {1U, 2U, 7U, 8U, 9U}) {
+        Tensor tensor({size}, TensorDType::kFloat64);
+        REQUIRE(reinterpret_cast<std::uintptr_t>(tensor.float64_data()) % 64U == 0);
+        tensor.float64_data()[size - 1U] = 42;
+        REQUIRE(tensor.float64_data()[size - 1U] == 42);
+    }
+    const auto maximum = std::numeric_limits<std::size_t>::max();
+    REQUIRE_THROWS_AS(Tensor({maximum, 2}, TensorDType::kFloat64), std::length_error);
+    REQUIRE_THROWS_AS(Tensor({maximum / 8 + 1}, TensorDType::kFloat64), std::length_error);
+    REQUIRE_THROWS_AS(Tensor({maximum / 8}, TensorDType::kFloat64), std::length_error);
+    REQUIRE_THROWS_AS(Tensor({1}, TensorDType::kFloat64, Unit::dimensionless(), "", TensorPolicy{.alignment = 3}), std::invalid_argument);
+    REQUIRE(Tensor({maximum, 0, maximum}, TensorDType::kFloat64).empty());
+}

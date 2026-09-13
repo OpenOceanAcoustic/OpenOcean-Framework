@@ -70,7 +70,7 @@ public:
 
     // ---- 序列化（P0 修复：完整 round-trip） ----
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static Tensor from_json(std::string_view json) noexcept;
+    [[nodiscard]] static Tensor from_json(std::string_view json);
 
 private:
     static void* aligned_alloc(std::size_t size, std::size_t alignment);
