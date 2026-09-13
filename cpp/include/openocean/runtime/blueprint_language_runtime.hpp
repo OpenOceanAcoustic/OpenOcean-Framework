@@ -95,6 +95,7 @@ private:
     std::vector<std::string> active_instance_keys_;
     std::vector<std::string> active_frame_ids_;
     std::vector<std::string> transaction_nodes_;
+    std::map<std::string, std::pair<std::string, std::string>> transaction_frame_sources_;
     std::size_t invoke_depth_ = 0;
     LanguageSourceLocation source_location_;
     LanguageSourceLocation current_location_;

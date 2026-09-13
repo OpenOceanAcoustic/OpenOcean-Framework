@@ -20,6 +20,21 @@ std::string state_address(std::string_view run_id, std::string_view call_path, s
            std::to_string(call_path.size()) + ":" + std::string(call_path) + "/" + std::string(state_id);
 }
 
+bool address_belongs_to_instance(std::string_view address, std::string_view run_id,
+                                 std::string_view instance, bool descendants = true) {
+    const auto prefix = std::to_string(run_id.size()) + ":" + std::string(run_id) + "/";
+    if (!address.starts_with(prefix)) return false;
+    address.remove_prefix(prefix.size());
+    const auto separator = address.find(':');
+    if (separator == std::string_view::npos) return false;
+    std::size_t length = 0;
+    const auto parsed = std::from_chars(address.data(), address.data() + separator, length);
+    if (parsed.ec != std::errc{} || parsed.ptr != address.data() + separator ||
+        length >= address.size() - separator) return false;
+    const auto owner = address.substr(separator + 1, length);
+    return owner == instance || (descendants && owner.starts_with(std::string(instance) + "/"));
+}
+
 std::string frame_identifier(std::string_view path, std::uint64_t invocation) {
     std::string prefix(path);
     if (prefix.size() > 64) {
@@ -502,6 +517,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
         current_location_ = {std::string(callable_asset_id), call_site_path, {}, {}};
         if (!resume_checkpoint_) pending_state_.clear();
         transaction_nodes_.clear();
+        transaction_frame_sources_.clear();
     }
     else if (!active_instance_paths_.empty()) {
         const auto prefix = active_frame_ids_.back() + "::";
@@ -509,7 +525,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
         if (separator != std::string::npos)
             call_site_path = active_instance_paths_.back() + "/" + call_site_path.substr(separator + prefix.size());
     }
-    const auto instance_mutex = outermost ? state_store_.mutex_for_instance(
+    const auto instance_mutex = outermost && !resume_checkpoint_ ? state_store_.mutex_for_instance(
         state_address(context.run_id(), std::to_string(call_site_path.size()) + ":" + call_site_path, "instance")) : nullptr;
     std::unique_lock<std::mutex> instance_lock;
     if (instance_mutex) instance_lock = std::unique_lock<std::mutex>(*instance_mutex);
@@ -608,6 +624,23 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
     if (checkpoint.program_identity != language_program_identity(program_) || checkpoint.program_digest != program_.digest)
         return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kPluginVersionMismatch,
             "checkpoint callable program identity differs from the frozen runtime program"));
+    const auto root_instance = checkpoint.frames.front().instance_key;
+    auto owned_state = [&](const auto& values) {
+        return std::all_of(values.begin(), values.end(), [&](const auto& entry) {
+            return address_belongs_to_instance(entry.first, checkpoint.source_run_id, root_instance);
+        });
+    };
+    if (!owned_state(checkpoint.pending_state) || !owned_state(checkpoint.committed_state))
+        return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kSchemaViolation,
+            "checkpoint contains state outside its owned instance tree"));
+    for (const auto& frame : checkpoint.frames) {
+        if (std::any_of(frame.previous_state.begin(), frame.previous_state.end(), [&](const auto& entry) {
+            return !address_belongs_to_instance(entry.first, checkpoint.source_run_id, frame.instance_key);
+        }) || std::any_of(frame.absent_state.begin(), frame.absent_state.end(), [&](const auto& key) {
+            return !address_belongs_to_instance(key, checkpoint.source_run_id, frame.instance_key);
+        })) return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kSchemaViolation,
+            "checkpoint rollback journal contains state outside its instance tree"));
+    }
     const auto old_prefix = std::to_string(checkpoint.source_run_id.size()) + ":" + checkpoint.source_run_id + "/";
     const auto new_prefix = std::to_string(context.run_id().size()) + ":" + context.run_id() + "/";
     auto remap = [&](auto& values) -> Status {
@@ -639,11 +672,28 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
     pending_state_ = checkpoint.pending_state;
     const auto root_id = checkpoint.frames.front().asset_id;
     const auto root_path = checkpoint.frames.front().call_site_path;
+    const auto& root_source_path = checkpoint.frames.front().call_site_path;
+    std::set<std::string> verified_nodes;
+    for (const auto& [frame_id, source] : checkpoint.owned_frame_sources) {
+        const auto* callable = find_callable(program_, source.first);
+        if (callable == nullptr || !matches_frame_identifier(frame_id, source.second) ||
+            (source.second != root_source_path && !source.second.starts_with(root_source_path + "/")))
+            return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kCacheCorrupt,
+                "checkpoint frame source is outside its frozen callable instance tree"));
+        for (const auto& node : callable->nodes) verified_nodes.insert(frame_id + "::" + node.node_id);
+    }
+    if (verified_nodes != std::set<std::string>(checkpoint.owned_node_ids.begin(), checkpoint.owned_node_ids.end()))
+        return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kCacheCorrupt,
+            "checkpoint owned node ledger does not match its frozen frame sources"));
+    const auto owned_nodes = checkpoint.owned_node_ids;
+    const auto instance_mutex = state_store_.mutex_for_instance(state_address(context.run_id(),
+        std::to_string(root_path.size()) + ":" + root_path, "instance"));
+    std::unique_lock<std::mutex> instance_lock(*instance_mutex);
     resume_checkpoint_ = std::move(checkpoint);
-    const auto prior_data = context.checkpoint_data();
+    const auto prior_data = context.checkpoint_node_data(owned_nodes);
     auto result = invoke(root_id, root_path, {}, context, error_location);
     resume_checkpoint_.reset();
-    if (!result.ok()) (void)context.restore_checkpoint_data(prior_data);
+    if (!result.ok()) (void)context.restore_node_checkpoint_data(owned_nodes, prior_data);
     return result;
 }
 
@@ -858,6 +908,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         active_instance_paths_.push_back(frame->path);
         active_instance_keys_.push_back(frame->state_path);
         active_frame_ids_.push_back(frame->frame_id);
+        transaction_frame_sources_[frame->frame_id] = {callable->asset_id, frame->path};
         frame->active_assets = &active_asset_ids_;
         frame->instance_paths = &active_instance_paths_;
         frame->frame_ids = &active_frame_ids_;
@@ -870,7 +921,9 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         resume_checkpoint_.reset();
         for (const auto& saved : checkpoint.frames) {
             if (!frames.empty() && (frames.back()->waiting_call == nullptr ||
-                frames.back()->waiting_call->language.target_asset_id != saved.asset_id))
+                frames.back()->waiting_call->language.target_asset_id != saved.asset_id ||
+                saved.call_site_path != frames.back()->path + "/" +
+                    frames.back()->waiting_call->node_id.substr(frames.back()->frame_id.size() + 2)))
                 return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kCacheCorrupt,
                     "checkpoint child does not match its parent call target"));
             auto restored = make_frame(saved.asset_id, saved.call_site_path, saved.inputs, &saved);
@@ -884,15 +937,19 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             if (index != 0 && frame.owned_node_begin < frames[index - 1]->owned_node_begin)
                 return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kCacheCorrupt,
                     "checkpoint child ledger starts before its parent"));
-            for (const auto& node : frame.local.nodes) {
-                const auto begin = checkpoint.owned_node_ids.begin() + static_cast<std::ptrdiff_t>(frame.owned_node_begin);
-                if (std::find(begin, checkpoint.owned_node_ids.end(), node.node_id) == checkpoint.owned_node_ids.end())
+            if ((index == 0 && frame.owned_node_begin != 0) ||
+                frame.local.nodes.size() > checkpoint.owned_node_ids.size() - frame.owned_node_begin)
+                return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kCacheCorrupt,
+                    "checkpoint frame rollback range is invalid"));
+            for (std::size_t node_index = 0; node_index < frame.local.nodes.size(); ++node_index) {
+                if (checkpoint.owned_node_ids[frame.owned_node_begin + node_index] != frame.local.nodes[node_index].node_id)
                     return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kCacheCorrupt,
-                        "checkpoint rollback ledger omits an active frame node"));
+                        "checkpoint rollback ledger does not match its frame node range"));
             }
         }
         transaction_nodes_ = checkpoint.owned_node_ids;
-        const auto data_status = context.restore_checkpoint_data(checkpoint.scoped_data);
+        transaction_frame_sources_ = checkpoint.owned_frame_sources;
+        const auto data_status = context.restore_node_checkpoint_data(checkpoint.owned_node_ids, checkpoint.scoped_data);
         if (!data_status.ok()) return Result<LanguageInvocationResult>::Error(data_status);
         const auto state_status = state_store_.commit(checkpoint.committed_state);
         if (!state_status.ok()) return Result<LanguageInvocationResult>::Error(state_status);
@@ -907,14 +964,22 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         checkpoint.source_run_id = context.run_id();
         checkpoint.program_digest = program_.digest;
         checkpoint.program_identity = language_program_identity(program_);
-        checkpoint.scoped_data = context.checkpoint_data();
+        checkpoint.scoped_data = context.checkpoint_node_data(transaction_nodes_);
         checkpoint.pending_state = pending_state;
         checkpoint.owned_node_ids = transaction_nodes_;
-        const auto prefix = std::to_string(context.run_id().size()) + ":" + context.run_id() + "/";
+        const std::set<std::string> owned_nodes(transaction_nodes_.begin(), transaction_nodes_.end());
+        for (const auto& [id, source] : transaction_frame_sources_) {
+            const auto* callable = find_callable(program_, source.first);
+            if (callable != nullptr && std::all_of(callable->nodes.begin(), callable->nodes.end(), [&](const auto& node) {
+                return owned_nodes.contains(id + "::" + node.node_id);
+            })) checkpoint.owned_frame_sources.emplace(id, source);
+        }
         for (const auto& [key, value] : state_store_.snapshot())
-            if (key.starts_with(prefix)) checkpoint.committed_state.emplace(key, value);
+            if (address_belongs_to_instance(key, context.run_id(), frames.front()->state_path))
+                checkpoint.committed_state.emplace(key, value);
         for (const auto& [key, value] : invocation_counters_)
-            if (key.starts_with(prefix)) checkpoint.invocation_counters.emplace(key, value);
+            if (address_belongs_to_instance(key, context.run_id(), frames.front()->path))
+                checkpoint.invocation_counters.emplace(key, value);
         for (const auto& active : frames) {
             auto hybrid_json = active->hybrid_checkpoint_json;
             if (active->hybrid_wait_started && !hybrid_json.empty()) {

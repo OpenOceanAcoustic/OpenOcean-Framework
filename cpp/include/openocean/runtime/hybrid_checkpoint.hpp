@@ -80,6 +80,7 @@ struct LanguageExecutionCheckpoint {
     std::string program_digest;
     std::vector<LanguageFrameCheckpoint> frames;
     std::vector<std::string> owned_node_ids;
+    std::map<std::string, std::pair<std::string, std::string>> owned_frame_sources;
     std::map<std::string, std::vector<std::uint8_t>> scoped_data;
     std::map<std::string, std::vector<std::uint8_t>> pending_state;
     std::map<std::string, std::vector<std::uint8_t>> committed_state;

@@ -909,8 +909,10 @@ private:
             return runtime_error(nullptr,
                 "Hybrid checkpoint does not match plan, Blueprint, version lock, or context schema");
         }
-        const auto restored_data = context_.restore_checkpoint_data(
-            std::move(checkpoint.scoped_data));
+        std::vector<std::string> owned_nodes;
+        for (const auto& node : plan_.nodes) owned_nodes.push_back(node.node_id);
+        const auto restored_data = context_.restore_node_checkpoint_data(
+            owned_nodes, std::move(checkpoint.scoped_data));
         if (!restored_data.ok()) return restored_data;
 
         next_sequence_ = checkpoint.next_sequence;
@@ -1023,7 +1025,9 @@ private:
         }
         checkpoint.pending_call = pending_call_;
         checkpoint.language_checkpoint_json = restored_language_checkpoint_;
-        checkpoint.scoped_data = context_.checkpoint_data();
+        std::vector<std::string> owned_nodes;
+        for (const auto& node : plan_.nodes) owned_nodes.push_back(node.node_id);
+        checkpoint.scoped_data = context_.checkpoint_node_data(owned_nodes);
         checkpoint.succeeded_nodes.assign(resumed_nodes_.begin(), resumed_nodes_.end());
         checkpoint.succeeded_nodes.insert(checkpoint.succeeded_nodes.end(),
                                           succeeded_nodes_.begin(), succeeded_nodes_.end());

@@ -301,6 +301,50 @@ std::map<std::string, RunContext::DataPayload> RunContext::checkpoint_data() con
     return {data_store_.begin(), data_store_.end()};
 }
 
+std::map<std::string, RunContext::DataPayload> RunContext::checkpoint_node_data(
+    const std::vector<std::string>& node_ids) const {
+    const std::unordered_set<std::string> owned(node_ids.begin(), node_ids.end());
+    std::map<std::string, DataPayload> result;
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    for (const auto& [key, payload] : data_store_) {
+        const auto first = key.find('\x1f');
+        const auto second = key.find('\x1f', first == std::string::npos ? first : first + 1);
+        if (first != std::string::npos && second != std::string::npos &&
+            owned.contains(key.substr(first + 1, second - first - 1))) result.emplace(key, payload);
+    }
+    return result;
+}
+
+Status RunContext::restore_node_checkpoint_data(const std::vector<std::string>& node_ids,
+    std::map<std::string, DataPayload> entries) noexcept {
+    const std::unordered_set<std::string> owned(node_ids.begin(), node_ids.end());
+    if (entries.size() > kMaxCheckpointDataEntries) return Status::Error(ErrorCode::kResourceExhausted,
+        "Checkpoint contains too many owned data entries", "runtime.run_context.checkpoint_data");
+    std::size_t total_bytes = 0;
+    for (const auto& [key, payload] : entries) {
+        const auto first = key.find('\x1f');
+        const auto second = key.find('\x1f', first == std::string::npos ? first : first + 1);
+        if (key.empty() || key.size() > kMaxCheckpointStorageKeyBytes ||
+            std::count(key.begin(), key.end(), '\x1f') != 4 || first == std::string::npos || second == std::string::npos ||
+            !owned.contains(key.substr(first + 1, second - first - 1)))
+            return Status::Error(ErrorCode::kSchemaViolation, "Checkpoint contains data outside its owned nodes",
+                "runtime.run_context.checkpoint_data");
+        if (payload.size() > kMaxCheckpointDataBytes - std::min(total_bytes, kMaxCheckpointDataBytes))
+            return Status::Error(ErrorCode::kResourceExhausted, "Checkpoint owned data exceeds 64 MiB",
+                "runtime.run_context.checkpoint_data");
+        total_bytes += payload.size();
+    }
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    std::erase_if(data_store_, [&](const auto& entry) {
+        const auto first = entry.first.find('\x1f');
+        const auto second = entry.first.find('\x1f', first == std::string::npos ? first : first + 1);
+        return first != std::string::npos && second != std::string::npos &&
+            owned.contains(entry.first.substr(first + 1, second - first - 1));
+    });
+    data_store_.insert(entries.begin(), entries.end());
+    return Status::Ok();
+}
+
 Status RunContext::restore_checkpoint_data(
     std::map<std::string, DataPayload> entries) noexcept {
     if (entries.size() > kMaxCheckpointDataEntries) {

@@ -438,6 +438,7 @@ Result<std::string> serialize_language_checkpoint(const LanguageExecutionCheckpo
             {"source_run_id", checkpoint.source_run_id}, {"program_identity", checkpoint.program_identity},
             {"program_digest", checkpoint.program_digest}, {"frames", OrderedJson::array()},
             {"owned_node_ids", checkpoint.owned_node_ids},
+            {"owned_frame_sources", checkpoint.owned_frame_sources},
             {"scoped_data", encode_language_bytes(checkpoint.scoped_data)},
             {"pending_state", encode_language_bytes(checkpoint.pending_state)},
             {"committed_state", encode_language_bytes(checkpoint.committed_state)},
@@ -491,6 +492,9 @@ Result<LanguageExecutionCheckpoint> parse_language_checkpoint(std::string_view t
             return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(ErrorCode::kResourceExhausted,
                 "Language checkpoint frame depth is invalid"));
         result.owned_node_ids = json.at("owned_node_ids").get<std::vector<std::string>>();
+        result.owned_frame_sources = json.at("owned_frame_sources").get<std::map<std::string, std::pair<std::string, std::string>>>();
+        if (result.owned_frame_sources.size() > 65536) return Result<LanguageExecutionCheckpoint>::Error(
+            checkpoint_error(ErrorCode::kResourceExhausted, "Language checkpoint frame source table exceeds entry limit"));
         const std::set<std::string> owned_nodes(result.owned_node_ids.begin(), result.owned_node_ids.end());
         if (owned_nodes.size() != result.owned_node_ids.size() || owned_nodes.size() > 65536 ||
             std::any_of(owned_nodes.begin(), owned_nodes.end(), [](const auto& key) { return key.empty() || key.size() > kMaxStorageKeyBytes; }))

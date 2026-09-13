@@ -668,6 +668,10 @@ TEST_CASE("nested continuation persists and resumes in a fresh RunContext withou
     runtime::RunContext invalid("invalid","language");
     CHECK_FALSE(second.resume(corrupted.value(),invalid).ok());
     CHECK(invalid.checkpoint_data().empty());
+    checkpoint.value().frames.back().next_node=3;
+    checkpoint.value().frames.back().owned_node_begin=0;
+    const auto wrong_owner=runtime::serialize_language_checkpoint(checkpoint.value());REQUIRE(wrong_owner.ok());
+    CHECK_FALSE(second.resume(wrong_owner.value(),invalid).ok());CHECK(invalid.checkpoint_data().empty());
     auto old=nlohmann::json::parse(paused.value().checkpoint_json);old["version"]=0;
     CHECK_FALSE(runtime::parse_language_checkpoint(old.dump()).ok());
 }
@@ -869,4 +873,86 @@ TEST_CASE("invocation runtimes run independent instances concurrently with isola
     runtime::RunContext invalid("invalid","language");
     CHECK_FALSE(left->invoke("work","root/missing",{},invalid,&source).ok());
     CHECK(source.asset_id=="work");CHECK(source.call_site_path=="root/missing");CHECK(source.node_id=="entry");
+}
+
+TEST_CASE("concurrent frame checkpoint restores preserve other instances and live data", "[language][runtime][parallel][checkpoint][isolation]") {
+    auto callable=stateful_callable("work");
+    compiler::PlanNode pause;pause.node_id="pause";pause.manifest_node_id="test.isolation.pause";
+    compiler::PlanNode after;after.node_id="after";after.manifest_node_id="test.isolation.after";
+    callable.nodes.insert(callable.nodes.end()-1,{pause,after});
+    callable.topological_order={"entry","write","pause","after","return"};
+    compiler::LanguageProgram program;program.digest="isolation";program.callables={callable};
+    bool pause_enabled=false,concurrent_restore=false;
+    std::mutex mutex;std::condition_variable entered;unsigned active=0,peak=0;
+    runtime::NodeExecutorRegistry executors;
+    REQUIRE(executors.register_executor("test.isolation.pause",[&](const auto&,auto& context){
+        if(pause_enabled) context.request_pause("own frames only");
+    }));
+    REQUIRE(executors.register_executor("test.isolation.after",[&](const auto& node,auto& context){
+        if(!concurrent_restore) return;
+        context.put_data("live_other_node","value","bytes.v1","bytes",{88});
+        std::unique_lock lock(mutex);++active;peak=std::max(peak,active);entered.notify_all();
+        (void)entered.wait_for(lock,std::chrono::seconds(2),[&]{return peak==2;});--active;
+        if(node.node_id.find("right")!=std::string::npos) throw std::runtime_error("right failed after restore");
+    }));
+    runtime::LanguageStateStore source_state;
+    runtime::BlueprintLanguageRuntime source_factory(program,executors,nullptr,source_state);
+    auto source_left=source_factory.make_invocation_runtime();auto source_right=source_factory.make_invocation_runtime();
+    runtime::RunContext left_context("source","language"),right_context("source","language");
+    REQUIRE(source_left->invoke("work","root/left",{{"value",{1}}},left_context).ok());
+    REQUIRE(source_right->invoke("work","root/right",{{"value",{2}}},right_context).ok());
+    pause_enabled=true;
+    auto left_pause=source_left->invoke("work","root/left",{{"value",{9}}},left_context);
+    auto right_pause=source_right->invoke("work","root/right",{{"value",{10}}},right_context);
+    REQUIRE(left_pause.ok());REQUIRE(left_pause.value().paused);REQUIRE(right_pause.ok());REQUIRE(right_pause.value().paused);
+    auto left_checkpoint=runtime::parse_language_checkpoint(left_pause.value().checkpoint_json);
+    auto right_checkpoint=runtime::parse_language_checkpoint(right_pause.value().checkpoint_json);
+    REQUIRE(left_checkpoint.ok());REQUIRE(right_checkpoint.ok());
+    REQUIRE(left_checkpoint.value().committed_state.size()==1);REQUIRE(right_checkpoint.value().committed_state.size()==1);
+    for(const auto& [key,payload]:left_checkpoint.value().scoped_data) { (void)payload;CHECK(key.find("right")==std::string::npos); }
+    pause_enabled=false;
+    runtime::LanguageStateStore target_state;runtime::RunContext target("target","language");
+    runtime::BlueprintLanguageRuntime target_factory(program,executors,nullptr,target_state);
+    REQUIRE(target_factory.invoke("work","root/unrelated",{{"value",{55}}},target).ok());
+    target.put_data("already_present","value","bytes.v1","bytes",{77});
+    auto target_left=target_factory.make_invocation_runtime();auto target_right=target_factory.make_invocation_runtime();
+    concurrent_restore=true;
+    std::optional<Result<runtime::LanguageInvocationResult>> left_result,right_result;
+    runtime::LanguageSourceLocation left_error,right_error;
+    std::thread first([&]{left_result=target_left->resume(left_pause.value().checkpoint_json,target,&left_error);});
+    std::thread second([&]{right_result=target_right->resume(right_pause.value().checkpoint_json,target,&right_error);});
+    first.join();second.join();
+    REQUIRE(left_result.has_value());REQUIRE(right_result.has_value());REQUIRE(left_result->ok());CHECK_FALSE(right_result->ok());
+    CHECK(peak==2);CHECK(left_result->value().outputs.at("result")==runtime::RunContext::DataPayload{9});
+    CHECK(target.get_data("already_present","value","bytes.v1","bytes")==runtime::RunContext::DataPayload{77});
+    CHECK(target.get_data("live_other_node","value","bytes.v1","bytes")==runtime::RunContext::DataPayload{88});
+    CHECK(target.has_data("root/left#1::return","result","bytes.v1","bytes"));
+    CHECK_FALSE(target.has_data("root/right#1::entry","value","bytes.v1","bytes"));
+    REQUIRE(target_state.snapshot().size()==3);
+    std::multiset<runtime::RunContext::DataPayload> states;
+    for(const auto& [key,value]:target_state.snapshot()) {CHECK(key.starts_with("6:target/"));states.insert(value);}
+    CHECK(states==std::multiset<runtime::RunContext::DataPayload>{{9},{2},{55}});
+    CHECK(right_error.asset_id=="work");CHECK(right_error.call_site_path=="root/right");CHECK(right_error.node_id=="after");
+    // An integrity-valid checkpoint may still not claim another instance's state.
+    left_checkpoint.value().committed_state.insert(right_checkpoint.value().committed_state.begin(),right_checkpoint.value().committed_state.end());
+    auto forged=runtime::serialize_language_checkpoint(left_checkpoint.value());REQUIRE(forged.ok());
+    runtime::RunContext invalid("invalid","language");
+    CHECK_FALSE(target_left->resume(forged.value(),invalid).ok());CHECK(invalid.checkpoint_data().empty());
+    auto foreign_nodes=runtime::parse_language_checkpoint(left_pause.value().checkpoint_json);REQUIRE(foreign_nodes.ok());
+    foreign_nodes.value().owned_node_ids.push_back("live_other_node");
+    auto foreign=runtime::serialize_language_checkpoint(foreign_nodes.value());REQUIRE(foreign.ok());
+    CHECK_FALSE(target_left->resume(foreign.value(),target).ok());
+    CHECK(target.get_data("live_other_node","value","bytes.v1","bytes")==runtime::RunContext::DataPayload{88});
+}
+
+TEST_CASE("owned checkpoint data rejects out of scope keys without touching live values", "[language][runtime][checkpoint][isolation]") {
+    runtime::RunContext context("owned","language");
+    context.put_data("owned","value","bytes.v1","bytes",{1});
+    context.put_data("owned.other","value","bytes.v1","bytes",{2});
+    const auto saved=context.checkpoint_node_data({"owned"});REQUIRE(saved.size()==1);
+    CHECK_FALSE(context.restore_node_checkpoint_data({"owned"},context.checkpoint_data()).ok());
+    CHECK(context.checkpoint_data().size()==2);
+    context.put_data("owned.other","value","bytes.v1","bytes",{3});
+    REQUIRE(context.restore_node_checkpoint_data({"owned"},saved).ok());
+    CHECK(context.get_data("owned.other","value","bytes.v1","bytes")==runtime::RunContext::DataPayload{3});
 }

@@ -192,6 +192,10 @@ public:
     // Used to roll back callable-local data without replacing unrelated writes.
     void erase_node_data(const std::vector<std::string>& node_ids);
     [[nodiscard]] std::map<std::string, DataPayload> checkpoint_data() const;
+    [[nodiscard]] std::map<std::string, DataPayload> checkpoint_node_data(
+        const std::vector<std::string>& node_ids) const;
+    [[nodiscard]] Status restore_node_checkpoint_data(const std::vector<std::string>& node_ids,
+        std::map<std::string, DataPayload> entries) noexcept;
     [[nodiscard]] Status restore_checkpoint_data(
         std::map<std::string, DataPayload> entries) noexcept;
     void set_data_input_bindings(const std::string& node_id,
