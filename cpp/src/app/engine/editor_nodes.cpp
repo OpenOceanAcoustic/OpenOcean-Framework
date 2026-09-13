@@ -1,5 +1,3 @@
-#include "openocean/app/openocean_engine.hpp"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -16,6 +14,12 @@
 #include <utility>
 
 #include "../composite_package_service.hpp"
+#include "bindings.hpp"
+#include "catalog.hpp"
+#include "diagnostics.hpp"
+#include "document.hpp"
+#include "editor.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -26,23 +30,23 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include "diagnostics.hpp"
-#include "snapshot.hpp"
-#include "document.hpp"
-#include "catalog.hpp"
-#include "resources.hpp"
-#include "templates.hpp"
-#include "bindings.hpp"
 #include "preparation.hpp"
-#include "sessions.hpp"
 #include "projects.hpp"
-#include "editor.hpp"
+#include "resources.hpp"
+#include "sessions.hpp"
+#include "snapshot.hpp"
+#include "templates.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
 Result<GraphMutationResult> GraphEditor::create_node_from_template(
     const CreateNodeFromTemplateRequest& request) {
+    auto edit = sessions.begin_edit(request.session_id);
+    if (edit.is_error()) return Result<GraphMutationResult>::Error(edit.status());
+    return create_node_from_template(request, edit.value());
+}
+Result<GraphMutationResult> GraphEditor::create_node_from_template(
+    const CreateNodeFromTemplateRequest& request, SessionEdit& session_edit) {
     if (request.session_id.empty() || request.template_id.empty()) {
         return Result<GraphMutationResult>::Error(
             app_status(ErrorCode::kFieldMissing, "session_id and template_id are required",
@@ -58,10 +62,7 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
             ErrorCode::kPluginNotFound, "node template is not available for product authoring",
             "template_id", "Install the plugin or select a visible plugin template."));
     }
-    auto document_text = sessions.export_blueprint_document_json(request.session_id);
-    if (document_text.is_error()) return Result<GraphMutationResult>::Error(document_text.status());
-    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
-    if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
+    auto document = Result<blueprint::BlueprintDocument>::Ok(session_edit.document);
 
     const auto* previous = request.replace_node_id.empty()
                                ? nullptr
@@ -180,24 +181,20 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
         payload_operation.payload_json = default_payload.dump();
         patch.operations.push_back(std::move(payload_operation));
     }
-    const auto status = apply_graph_patch(request.session_id, patch);
+    const auto status = apply_graph_patch(session_edit, patch);
     if (!status.ok()) return Result<GraphMutationResult>::Error(status);
-    auto graph = sessions.export_graph_json(request.session_id);
     GraphMutationResult result;
     if (previous)
         result.updated_node_id = node.id;
     else
         result.created_node_id = node.id;
     result.affected_binding_count = affected_bindings;
-    result.graph_json = graph.ok() ? graph.value() : std::string{};
-    for (const auto& session : sessions.list_sessions()) {
-        if (session.session_id == request.session_id) result.session = session;
-    }
+    result.graph_json = session_edit.document.graph.to_json();
+    result.session = session_edit.summary;
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
-Result<GraphMutationResult> GraphEditor::create_flow_node(
-    const CreateFlowNodeRequest& request) {
+Result<GraphMutationResult> GraphEditor::create_flow_node(const CreateFlowNodeRequest& request) {
     if (request.kind == blueprint::ControlNodeKind::kNone ||
         request.kind == blueprint::ControlNodeKind::kUnknown ||
         request.kind == blueprint::ControlNodeKind::kSubWorkflow ||
@@ -206,10 +203,9 @@ Result<GraphMutationResult> GraphEditor::create_flow_node(
             ErrorCode::kInvalidArgument, "unsupported Framework flow node kind", "kind",
             "Use Entry, Branch, Sequence, ForEach, While, Continue, Break, Phi, or Return."));
     }
-    auto document_text = sessions.export_blueprint_document_json(request.session_id);
-    if (!document_text.ok()) return Result<GraphMutationResult>::Error(document_text.status());
-    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
-    if (!document.ok()) return Result<GraphMutationResult>::Error(document.status());
+    auto edit = sessions.begin_edit(request.session_id);
+    if (edit.is_error()) return Result<GraphMutationResult>::Error(edit.status());
+    auto document = Result<blueprint::BlueprintDocument>::Ok(edit.value().document);
     if (document.value().graph.execution_model != blueprint::GraphExecutionModel::kHybridToken) {
         return Result<GraphMutationResult>::Error(
             app_status(ErrorCode::kInvalidArgument,
@@ -229,9 +225,10 @@ Result<GraphMutationResult> GraphEditor::create_flow_node(
             app_status(ErrorCode::kPluginNotFound, "Framework flow node template is unavailable",
                        "kind", "Rebuild the Core flow template catalog."));
     }
-    return create_node_from_template(CreateNodeFromTemplateRequest{
-        request.session_id, found->node_template_id, request.position_x, request.position_y});
+    return create_node_from_template(
+        CreateNodeFromTemplateRequest{request.session_id, found->node_template_id,
+                                      request.position_x, request.position_y},
+        edit.value());
 }
-
 
 }  // namespace openocean::app::engine

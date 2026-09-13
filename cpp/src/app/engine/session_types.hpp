@@ -1,9 +1,7 @@
 #pragma once
-#include "openocean/app/openocean_engine.hpp"
-#include "resources.hpp"
-#include <deque>
 #include <mutex>
-#include <thread>
+
+#include "openocean/app/openocean_engine.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -18,5 +16,7 @@ struct SessionState {
     blueprint::BlueprintDocument document;
     std::optional<ProjectBinding> project_binding;
     bool transaction_in_progress = false;
+    bool edit_in_progress = false;
+    std::uint64_t incarnation = 0;
 };
 }  // namespace openocean::app::engine

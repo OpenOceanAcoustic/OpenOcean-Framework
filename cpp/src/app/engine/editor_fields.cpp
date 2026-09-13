@@ -1,5 +1,3 @@
-#include "openocean/app/openocean_engine.hpp"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -16,6 +14,12 @@
 #include <utility>
 
 #include "../composite_package_service.hpp"
+#include "bindings.hpp"
+#include "catalog.hpp"
+#include "diagnostics.hpp"
+#include "document.hpp"
+#include "editor.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -26,18 +30,12 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include "diagnostics.hpp"
-#include "snapshot.hpp"
-#include "document.hpp"
-#include "catalog.hpp"
-#include "resources.hpp"
-#include "templates.hpp"
-#include "bindings.hpp"
 #include "preparation.hpp"
-#include "sessions.hpp"
 #include "projects.hpp"
-#include "editor.hpp"
+#include "resources.hpp"
+#include "sessions.hpp"
+#include "snapshot.hpp"
+#include "templates.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -50,10 +48,9 @@ Result<GraphMutationResult> GraphEditor::update_node_field_value(
     }
     auto templates = list_blueprint_node_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
-    auto document_text = sessions.export_blueprint_document_json(request.session_id);
-    if (document_text.is_error()) return Result<GraphMutationResult>::Error(document_text.status());
-    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
-    if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
+    auto edit = sessions.begin_edit(request.session_id);
+    if (edit.is_error()) return Result<GraphMutationResult>::Error(edit.status());
+    auto document = Result<blueprint::BlueprintDocument>::Ok(edit.value().document);
     const auto* node = document.value().graph.find_node(request.node_id);
     if (node == nullptr || find_socket(templates.value(), *node, request.pin_id, request.field_path,
                                        SocketDirection::kInput) == nullptr) {
@@ -101,22 +98,19 @@ Result<GraphMutationResult> GraphEditor::update_node_field_value(
     operation.node_id = request.node_id;
     operation.payload_json = payload.dump();
     patch.operations.push_back(std::move(operation));
-    auto status = apply_graph_patch(request.session_id, patch);
+    auto status = apply_graph_patch(edit.value(), patch);
     if (!status.ok()) return Result<GraphMutationResult>::Error(status);
     GraphMutationResult result;
-    auto graph = sessions.export_graph_json(request.session_id);
-    result.graph_json = graph.ok() ? graph.value() : std::string{};
-    for (const auto& session : sessions.list_sessions())
-        if (session.session_id == request.session_id) result.session = session;
+    result.graph_json = edit.value().document.graph.to_json();
+    result.session = edit.value().summary;
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
-Result<GraphMutationResult> GraphEditor::remove_blueprint_connection(
-    const std::string& session_id, const std::string& edge_id) {
-    auto document_text = sessions.export_blueprint_document_json(session_id);
-    if (document_text.is_error()) return Result<GraphMutationResult>::Error(document_text.status());
-    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
-    if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
+Result<GraphMutationResult> GraphEditor::remove_blueprint_connection(const std::string& session_id,
+                                                                     const std::string& edge_id) {
+    auto edit = sessions.begin_edit(session_id);
+    if (edit.is_error()) return Result<GraphMutationResult>::Error(edit.status());
+    auto document = Result<blueprint::BlueprintDocument>::Ok(edit.value().document);
     if (document.value().graph.find_edge(edge_id) == nullptr) {
         return Result<GraphMutationResult>::Error(
             app_status(ErrorCode::kInvalidArgument, "connection edge does not exist", "edge_id",
@@ -128,15 +122,12 @@ Result<GraphMutationResult> GraphEditor::remove_blueprint_connection(
     operation.kind = GraphPatchKind::kRemoveEdge;
     operation.edge_id = edge_id;
     patch.operations.push_back(std::move(operation));
-    auto status = apply_graph_patch(session_id, patch);
+    auto status = apply_graph_patch(edit.value(), patch);
     if (!status.ok()) return Result<GraphMutationResult>::Error(status);
     GraphMutationResult result;
-    auto graph = sessions.export_graph_json(session_id);
-    result.graph_json = graph.ok() ? graph.value() : std::string{};
-    for (const auto& session : sessions.list_sessions())
-        if (session.session_id == session_id) result.session = session;
+    result.graph_json = edit.value().document.graph.to_json();
+    result.session = edit.value().summary;
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
-
 
 }  // namespace openocean::app::engine

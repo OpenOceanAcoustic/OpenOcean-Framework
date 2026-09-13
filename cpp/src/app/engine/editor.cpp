@@ -1,4 +1,4 @@
-#include "openocean/app/openocean_engine.hpp"
+#include "editor.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -16,6 +16,11 @@
 #include <utility>
 
 #include "../composite_package_service.hpp"
+#include "bindings.hpp"
+#include "catalog.hpp"
+#include "diagnostics.hpp"
+#include "document.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -26,33 +31,24 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include "diagnostics.hpp"
-#include "snapshot.hpp"
-#include "document.hpp"
-#include "catalog.hpp"
-#include "resources.hpp"
-#include "templates.hpp"
-#include "bindings.hpp"
 #include "preparation.hpp"
-#include "sessions.hpp"
 #include "projects.hpp"
-#include "editor.hpp"
+#include "resources.hpp"
+#include "sessions.hpp"
+#include "snapshot.hpp"
+#include "templates.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
 Status GraphEditor::apply_graph_patch(const std::string& session_id, const GraphPatch& patch) {
-    std::optional<ProjectBinding> binding;
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        auto it = sessions.entries.find(session_id);
-        if (it == sessions.entries.end()) {
-            return app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
-                              "session_id", "Create a session before patching its graph.");
-        }
-        binding = it->second.project_binding;
-        if (!binding.has_value()) return sessions.apply_patch_locked(it->second, patch);
-    }
+    auto edit = sessions.begin_edit(session_id);
+    if (edit.is_error()) return edit.status();
+    return apply_graph_patch(edit.value(), patch);
+}
+Status GraphEditor::apply_graph_patch(SessionEdit& edit, const GraphPatch& patch) {
+    const auto& binding = edit.project_binding;
+    const auto& session_id = edit.summary.session_id;
+    if (!binding) return sessions.apply_patch(edit, patch);
     auto transaction_id = project::AssetId::generate();
     if (transaction_id.is_error()) return transaction_id.status();
     project::BlueprintTransaction transaction;
@@ -64,13 +60,15 @@ Status GraphEditor::apply_graph_patch(const std::string& session_id, const Graph
     command.expected_revision = binding->loaded_revision;
     command.patch = patch;
     transaction.commands.push_back(std::move(command));
-    auto applied = projects.apply_blueprint_transaction(binding->project_id, std::move(transaction));
-    return applied.ok() ? Status::Ok() : applied.status();
+    auto applied =
+        projects.apply_blueprint_transaction(binding->project_id, std::move(transaction));
+    if (applied.is_error()) return applied.status();
+    return sessions.refresh_edit(edit);
 }
 
 Status GraphEditor::set_graph_execution_model(const std::string& session_id,
-                                                  blueprint::GraphExecutionModel model,
-                                                  std::optional<std::uint64_t> expected_revision) {
+                                              blueprint::GraphExecutionModel model,
+                                              std::optional<std::uint64_t> expected_revision) {
     GraphPatch patch;
     patch.expected_revision = expected_revision;
     GraphPatchOperation operation;
@@ -79,7 +77,5 @@ Status GraphEditor::set_graph_execution_model(const std::string& session_id,
     patch.operations.push_back(std::move(operation));
     return apply_graph_patch(session_id, patch);
 }
-
-
 
 }  // namespace openocean::app::engine

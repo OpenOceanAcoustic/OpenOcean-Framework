@@ -3,6 +3,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
@@ -10,6 +12,8 @@
 #include <thread>
 #include <utility>
 
+#include "../../../src/app/engine/preparation.hpp"
+#include "../../../src/app/engine/sessions.hpp"
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
@@ -1971,4 +1975,92 @@ TEST_CASE("OpenOceanEngine cancels a paused checkpoint and releases the authorin
     REQUIRE(snapshot.value().attributes.at("checkpoint.abandoned") == "true");
     REQUIRE(engine.resume_run("debug.session", {}).is_error());
     REQUIRE(engine.set_graph_json("debug.session", builtin_control_sink_graph().to_json()).ok());
+}
+
+TEST_CASE("Session edit reservations isolate one identity without holding the Engine gate",
+          "[unit][app][session][edit-reservation]") {
+    TempRoot temp;
+    const auto config = engine_config(temp);
+    std::mutex gate;
+    app::engine::RunPreparation preparation(config,
+                                            std::make_shared<process::ProcessWorkerBudget>());
+    app::engine::SessionService sessions(gate, preparation);
+    REQUIRE(sessions.create_session("reserved", minimal_graph()).ok());
+    REQUIRE(sessions.create_session("independent", minimal_graph()).ok());
+    {
+        auto edit = sessions.begin_edit("reserved");
+        REQUIRE(edit.ok());
+        auto moved = std::move(edit).value();
+        auto read = std::async(std::launch::async, [&] { return sessions.list_sessions(); });
+        REQUIRE(read.wait_for(std::chrono::seconds(1)) == std::future_status::ready);
+        CHECK(read.get().size() == 2);
+        CHECK(sessions.begin_edit("reserved").is_error());
+        CHECK_FALSE(sessions.close_session("reserved").ok());
+        CHECK(sessions.create_session("reserved", minimal_graph()).is_error());
+        auto independent = sessions.begin_edit("independent");
+        REQUIRE(independent.ok());
+        CHECK(moved.document.graph.id == minimal_graph().id);
+    }
+    REQUIRE(sessions.close_session("reserved").ok());
+    REQUIRE(sessions.create_session("reserved", minimal_graph()).ok());
+    REQUIRE(sessions.begin_edit("reserved").ok());
+}
+
+TEST_CASE("Failed reserved graph edits roll back and release the session for the next author",
+          "[unit][app][session][edit-reservation]") {
+    TempRoot temp;
+    const auto config = engine_config(temp);
+    std::mutex gate;
+    app::engine::RunPreparation preparation(config,
+                                            std::make_shared<process::ProcessWorkerBudget>());
+    app::engine::SessionService sessions(gate, preparation);
+    REQUIRE(sessions.create_session("reserved", minimal_graph()).ok());
+    const auto before = sessions.export_blueprint_document_json("reserved");
+    REQUIRE(before.ok());
+    {
+        auto edit = sessions.begin_edit("reserved");
+        REQUIRE(edit.ok());
+        app::GraphPatch patch;
+        app::GraphPatchOperation duplicate;
+        duplicate.kind = app::GraphPatchKind::kAddNode;
+        duplicate.node = minimal_node("node_a");
+        patch.operations.push_back(std::move(duplicate));
+        CHECK_FALSE(sessions.apply_patch(edit.value(), patch).ok());
+        CHECK(sessions.export_blueprint_document_json("reserved").value() == before.value());
+    }
+    auto next = sessions.begin_edit("reserved");
+    REQUIRE(next.ok());
+    app::GraphPatch patch;
+    patch.expected_revision = next.value().document.revision;
+    app::GraphPatchOperation update;
+    update.kind = app::GraphPatchKind::kUpdateNode;
+    update.node = minimal_node("node_a");
+    update.node.display_name = "Updated after rollback";
+    patch.operations.push_back(std::move(update));
+    REQUIRE(sessions.apply_patch(next.value(), patch).ok());
+    CHECK(next.value().document.graph.find_node("node_a")->display_name ==
+          "Updated after rollback");
+    CHECK(next.value().summary.graph_revision == 1);
+}
+
+TEST_CASE("Session edit reservations cannot cross service owners with matching ids and revisions",
+          "[unit][app][session][edit-reservation]") {
+    TempRoot temp;
+    const auto config = engine_config(temp);
+    std::mutex first_gate;
+    std::mutex second_gate;
+    app::engine::RunPreparation preparation(config,
+                                            std::make_shared<process::ProcessWorkerBudget>());
+    app::engine::SessionService first(first_gate, preparation);
+    app::engine::SessionService second(second_gate, preparation);
+    REQUIRE(first.create_session("same-id", minimal_graph()).ok());
+    REQUIRE(second.create_session("same-id", minimal_graph()).ok());
+    auto first_edit = first.begin_edit("same-id");
+    auto second_edit = second.begin_edit("same-id");
+    REQUIRE(first_edit.ok());
+    REQUIRE(second_edit.ok());
+    CHECK_FALSE(second.apply_patch(first_edit.value(), {}).ok());
+    CHECK_FALSE(second.refresh_edit(first_edit.value()).ok());
+    CHECK(first.apply_patch(first_edit.value(), {}).ok());
+    CHECK(second.apply_patch(second_edit.value(), {}).ok());
 }

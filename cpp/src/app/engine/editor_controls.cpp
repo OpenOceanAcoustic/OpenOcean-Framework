@@ -1,5 +1,3 @@
-#include "openocean/app/openocean_engine.hpp"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -16,6 +14,12 @@
 #include <utility>
 
 #include "../composite_package_service.hpp"
+#include "bindings.hpp"
+#include "catalog.hpp"
+#include "diagnostics.hpp"
+#include "document.hpp"
+#include "editor.hpp"
+#include "openocean/app/openocean_engine.hpp"
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
@@ -26,18 +30,12 @@
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/resource/failure_artifact_materializer.hpp"
-
-#include "diagnostics.hpp"
-#include "snapshot.hpp"
-#include "document.hpp"
-#include "catalog.hpp"
-#include "resources.hpp"
-#include "templates.hpp"
-#include "bindings.hpp"
 #include "preparation.hpp"
-#include "sessions.hpp"
 #include "projects.hpp"
-#include "editor.hpp"
+#include "resources.hpp"
+#include "sessions.hpp"
+#include "snapshot.hpp"
+#include "templates.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
@@ -58,22 +56,10 @@ Result<GraphMutationResult> GraphEditor::create_value_control_for_socket(
     auto templates = preparation.list_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
 
-    std::unique_lock<std::mutex> lock(mutex);
-    auto session_it = sessions.entries.find(request.session_id);
-    if (session_it == sessions.entries.end()) {
-        return Result<GraphMutationResult>::Error(
-            app_status(ErrorCode::kInvalidArgument, "session does not exist: " + request.session_id,
-                       "session_id", "Create a session before creating socket controls."));
-    }
-    if (running(session_it->second.summary.lifecycle) ||
-        session_it->second.summary.lifecycle == SessionLifecycle::kPaused) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument,
-            "cannot create socket control while session has active work", "session.lifecycle",
-            "Cancel or finish the active run before editing sockets."));
-    }
+    auto edit = sessions.begin_edit(request.session_id);
+    if (edit.is_error()) return Result<GraphMutationResult>::Error(edit.status());
 
-    auto* target_node = session_it->second.document.graph.find_node(request.target_node_id);
+    auto* target_node = edit.value().document.graph.find_node(request.target_node_id);
     if (target_node == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kPluginNotFound, "target node does not exist: " + request.target_node_id,
@@ -92,7 +78,7 @@ Result<GraphMutationResult> GraphEditor::create_value_control_for_socket(
             ErrorCode::kInvalidArgument, "target field socket is not declared by the node template",
             "target_field", "Use a field path exported by the plugin editor schema."));
     }
-    if (target_field_already_bound(session_it->second.document.graph, request.target_node_id,
+    if (target_field_already_bound(edit.value().document.graph, request.target_node_id,
                                    request.target_pin_id, request.target_field)) {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kInvalidArgument, "target field socket is already connected", "target_field",
@@ -112,9 +98,9 @@ Result<GraphMutationResult> GraphEditor::create_value_control_for_socket(
     if (!value_status.ok()) return Result<GraphMutationResult>::Error(value_status);
 
     const auto control_id =
-        unique_node_id(session_it->second.document.graph,
+        unique_node_id(edit.value().document.graph,
                        "control-" + request.target_node_id + "-" + request.target_field);
-    const auto edge_id = unique_edge_id(session_it->second.document.graph,
+    const auto edge_id = unique_edge_id(edit.value().document.graph,
                                         "edge-" + control_id + "-to-" + request.target_node_id);
     const auto manifest_node_id = manifest_node_for_value_kind(kind);
     auto control = make_value_control_node(
@@ -143,27 +129,15 @@ Result<GraphMutationResult> GraphEditor::create_value_control_for_socket(
     add_edge.edge = std::move(edge);
     patch.operations.push_back(std::move(add_edge));
 
-    if (session_it->second.project_binding.has_value()) {
-        patch.expected_revision = session_it->second.document.revision;
-        lock.unlock();
-        auto status = apply_graph_patch(request.session_id, patch);
-        if (!status.ok()) return Result<GraphMutationResult>::Error(status);
-        lock.lock();
-        session_it = sessions.entries.find(request.session_id);
-        if (session_it == sessions.entries.end())
-            return Result<GraphMutationResult>::Error(
-                app_status(ErrorCode::kInvalidArgument, "session closed during socket mutation",
-                           "session_id", "Retry against an active session."));
-    } else {
-        auto status = sessions.apply_patch_locked(session_it->second, patch);
-        if (!status.ok()) return Result<GraphMutationResult>::Error(status);
-    }
+    patch.expected_revision = edit.value().document.revision;
+    auto status = apply_graph_patch(edit.value(), patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
 
     GraphMutationResult result;
-    result.session = sessions.make_summary(session_it->second);
+    result.session = edit.value().summary;
     result.created_node_id = control_id;
     result.created_edge_id = edge_id;
-    result.graph_json = session_it->second.document.graph.to_json();
+    result.graph_json = edit.value().document.graph.to_json();
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
@@ -189,21 +163,10 @@ Result<GraphMutationResult> GraphEditor::create_sink_for_socket(
     auto templates = preparation.list_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
 
-    std::unique_lock<std::mutex> lock(mutex);
-    auto session_it = sessions.entries.find(request.session_id);
-    if (session_it == sessions.entries.end()) {
-        return Result<GraphMutationResult>::Error(
-            app_status(ErrorCode::kInvalidArgument, "session does not exist: " + request.session_id,
-                       "session_id", "Create a session before creating socket sinks."));
-    }
-    if (running(session_it->second.summary.lifecycle) ||
-        session_it->second.summary.lifecycle == SessionLifecycle::kPaused) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument, "cannot create socket sink while session has active work",
-            "session.lifecycle", "Cancel or finish the active run before editing sockets."));
-    }
+    auto edit = sessions.begin_edit(request.session_id);
+    if (edit.is_error()) return Result<GraphMutationResult>::Error(edit.status());
 
-    auto* source_node = session_it->second.document.graph.find_node(request.source_node_id);
+    auto* source_node = edit.value().document.graph.find_node(request.source_node_id);
     if (source_node == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kPluginNotFound, "source node does not exist: " + request.source_node_id,
@@ -225,10 +188,9 @@ Result<GraphMutationResult> GraphEditor::create_sink_for_socket(
     auto sink_status = validate_sink_kind(request.sink_kind, *socket);
     if (!sink_status.ok()) return Result<GraphMutationResult>::Error(sink_status);
 
-    const auto sink_id =
-        unique_node_id(session_it->second.document.graph,
-                       "sink-" + request.source_node_id + "-" + request.source_field);
-    const auto edge_id = unique_edge_id(session_it->second.document.graph,
+    const auto sink_id = unique_node_id(
+        edit.value().document.graph, "sink-" + request.source_node_id + "-" + request.source_field);
+    const auto edge_id = unique_edge_id(edit.value().document.graph,
                                         "edge-" + request.source_node_id + "-to-" + sink_id);
     auto sink = make_sink_node(sink_id, request.sink_kind, source_node->metadata.position_x + 420.0,
                                source_node->metadata.position_y + 24.0);
@@ -255,27 +217,15 @@ Result<GraphMutationResult> GraphEditor::create_sink_for_socket(
     add_edge.edge = std::move(edge);
     patch.operations.push_back(std::move(add_edge));
 
-    if (session_it->second.project_binding.has_value()) {
-        patch.expected_revision = session_it->second.document.revision;
-        lock.unlock();
-        auto status = apply_graph_patch(request.session_id, patch);
-        if (!status.ok()) return Result<GraphMutationResult>::Error(status);
-        lock.lock();
-        session_it = sessions.entries.find(request.session_id);
-        if (session_it == sessions.entries.end())
-            return Result<GraphMutationResult>::Error(
-                app_status(ErrorCode::kInvalidArgument, "session closed during socket mutation",
-                           "session_id", "Retry against an active session."));
-    } else {
-        auto status = sessions.apply_patch_locked(session_it->second, patch);
-        if (!status.ok()) return Result<GraphMutationResult>::Error(status);
-    }
+    patch.expected_revision = edit.value().document.revision;
+    auto status = apply_graph_patch(edit.value(), patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
 
     GraphMutationResult result;
-    result.session = sessions.make_summary(session_it->second);
+    result.session = edit.value().summary;
     result.created_node_id = sink_id;
     result.created_edge_id = edge_id;
-    result.graph_json = session_it->second.document.graph.to_json();
+    result.graph_json = edit.value().document.graph.to_json();
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
 
