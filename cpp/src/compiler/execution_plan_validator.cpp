@@ -1,4 +1,5 @@
 #include "openocean/compiler/execution_plan_validator.hpp"
+#include "control_data_validation.hpp"
 
 #include "openocean/contracts/field_binding.hpp"
 
@@ -453,6 +454,40 @@ void validate_hybrid_contracts(
                 "control_flow.successors",
                 "Recompile the structured loop and preserve its Continue/Break transfer."));
         }
+    }
+
+    if (entry != nodes.end()) {
+        blueprint::Graph control_graph;
+        for (const auto& plan_node : plan.nodes) {
+            blueprint::Node node;
+            node.id = plan_node.node_id;
+            node.activation_mode = plan_node.activation_mode;
+            node.control = plan_node.control;
+            control_graph.nodes.push_back(std::move(node));
+        }
+        for (const auto& plan_edge : plan.edges) {
+            if (plan_edge.kind != blueprint::EdgeKind::kData) continue;
+            blueprint::Edge edge;
+            edge.id = plan_edge.edge_id;
+            edge.kind = blueprint::EdgeKind::kData;
+            edge.from_node_id = plan_edge.from_node_id;
+            edge.from_pin_id = plan_edge.from_pin_id;
+            edge.to_node_id = plan_edge.to_node_id;
+            edge.to_pin_id = plan_edge.to_pin_id;
+            control_graph.edges.push_back(std::move(edge));
+        }
+        for (const auto& successor : plan.control_flow.successors) {
+            blueprint::Edge edge;
+            edge.id = successor.edge_id;
+            edge.kind = blueprint::EdgeKind::kExec;
+            edge.from_node_id = successor.source_node_id;
+            edge.from_pin_id = successor.source_pin_id;
+            edge.to_node_id = successor.target_node_id;
+            edge.to_pin_id = successor.target_pin_id;
+            control_graph.edges.push_back(std::move(edge));
+        }
+        auto availability = detail::validate_control_data(control_graph, entry->first);
+        diagnostics.insert(diagnostics.end(), availability.begin(), availability.end());
     }
 
     if (entry != nodes.end()) {

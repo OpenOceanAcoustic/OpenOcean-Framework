@@ -59,19 +59,47 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                               root_graph.diagnostics.end());
     if (!root_graph.ok() || !root_graph.plan) return result;
     auto plan = std::move(*root_graph.plan);
-    plan.version = 3;
+    plan.version = std::max(plan.version, std::uint32_t{3});
     plan.language.root_asset_id = root.asset_id.value();
 
     std::map<std::string, project::BlueprintAsset> loaded;
     std::set<std::string> visiting;
     std::set<std::string> complete;
+    std::map<std::string, std::size_t> callable_depth;
+    std::vector<std::string> path;
+    auto contextualize = [&](diagnostics::Diagnostic& diagnostic) {
+        std::string prefix = "assets";
+        for (const auto& asset_id : path) prefix += "/" + asset_id;
+        diagnostic.field_path = prefix + (diagnostic.field_path.empty() ? "" : "/" + diagnostic.field_path);
+        if (diagnostic.suggestion.empty()) diagnostic.suggestion = "Repair this asset and recompile the locked dependency closure.";
+    };
     std::function<bool(const project::BlueprintAsset&)> visit;
     visit = [&](const project::BlueprintAsset& owner) {
         const auto owner_id = owner.asset_id.value();
-        if (complete.contains(owner_id)) return true;
+        struct PathScope {
+            std::vector<std::string>& path;
+            ~PathScope() { path.pop_back(); }
+        };
+        path.push_back(owner_id);
+        const PathScope path_scope{path};
+        if (path.size() > 64 || loaded.size() > 256) {
+            add_error(result, "OO-LANGUAGE-LIMIT-001", "Callable closure exceeds depth 64 or 256 assets", owner_id);
+            contextualize(result.diagnostics.back());
+            return false;
+        }
+        if (complete.contains(owner_id)) {
+            if (path.size() - 1 + callable_depth.at(owner_id) > 64) {
+                add_error(result, "OO-LANGUAGE-LIMIT-001", "Reused callable closure exceeds depth 64", owner_id);
+                contextualize(result.diagnostics.back());
+                return false;
+            }
+            return true;
+        }
+        callable_depth[owner_id] = 1;
         if (!visiting.insert(owner_id).second) {
             add_error(result, "OO-LANGUAGE-RECURSION-001",
                       "Blueprint function recursion is forbidden", owner_id);
+            contextualize(result.diagnostics.back());
             return false;
         }
         for (const auto& node : owner.document.graph.nodes) {
@@ -101,7 +129,9 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                 }
                 const auto* interface_entry = registry.find(interface_id.value());
                 auto interface_asset = resolver(interface_id.value());
-                if (interface_entry == nullptr || !interface_asset.ok() ||
+                if (interface_entry == nullptr || interface_entry->deleted || !interface_asset.ok() ||
+                    interface_asset.value().asset_id != interface_id.value() ||
+                    !interface_asset.value().validate().ok() ||
                     interface_asset.value().asset_type != "blueprint_interface" ||
                     interface_asset.value().document.content_digest !=
                         interface_entry->document_digest) {
@@ -124,9 +154,10 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                                interface_asset.value());
             }
             auto parsed = project::AssetId::parse(target);
-            if (!parsed.ok() || target == owner_id) {
+            if (!parsed.ok() || visiting.contains(target)) {
                 add_error(result, "OO-LANGUAGE-RECURSION-001",
                           "Blueprint function recursion is forbidden", node.id);
+                contextualize(result.diagnostics.back());
                 visiting.erase(owner_id);
                 return false;
             }
@@ -150,17 +181,21 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                 visiting.erase(owner_id);
                 return false;
             }
-            auto resolved = resolver(parsed.value());
+            const auto cached = loaded.find(target);
+            auto resolved = cached == loaded.end()
+                ? resolver(parsed.value()) : Result<project::BlueprintAsset>::Ok(cached->second);
             if (!resolved.ok()) {
                 result.diagnostics.push_back(diagnostics::Diagnostic::from_status(resolved.status()));
                 visiting.erase(owner_id);
                 return false;
             }
             auto target_asset = std::move(resolved).value();
-            if (target_asset.asset_type != "function_blueprint" ||
+            if (target_asset.asset_id != parsed.value() || !target_asset.validate().ok() ||
+                target_asset.asset_type != "function_blueprint" ||
                 target_asset.document.content_digest != entry->document_digest) {
                 add_error(result, "OO-LANGUAGE-ASSET-002",
-                          "Function asset type or digest does not match registry", node.id);
+                          "Function asset identity, validity, type or digest does not match registry", node.id);
+                contextualize(result.diagnostics.back());
                 visiting.erase(owner_id);
                 return false;
             }
@@ -201,6 +236,7 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
             }
             loaded.emplace(target, target_asset);
             if (!visit(target_asset)) { visiting.erase(owner_id); return false; }
+            callable_depth[owner_id] = std::max(callable_depth[owner_id], 1 + callable_depth.at(target));
         }
         visiting.erase(owner_id);
         complete.insert(owner_id);
@@ -221,6 +257,35 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
                       "Function graph requires exactly one entry and one return", asset_id);
             continue;
         }
+        for (const auto& parameter : callable_asset.language.callable.parameters) {
+            const bool input = parameter.direction == blueprint::FunctionParameterDirection::kInput;
+            const auto endpoint = std::find_if(callable_asset.document.graph.nodes.begin(),
+                callable_asset.document.graph.nodes.end(), [&](const auto& node) {
+                    return input ? (node.language.kind == blueprint::LanguageNodeKind::kEntry ||
+                                    node.language.kind == blueprint::LanguageNodeKind::kEventEntry)
+                                 : node.language.kind == blueprint::LanguageNodeKind::kReturn;
+                });
+            if (endpoint == callable_asset.document.graph.nodes.end()) continue;
+            const auto& pins = input ? endpoint->outputs : endpoint->inputs;
+            const auto pin = std::find_if(pins.begin(), pins.end(), [&](const auto& item) {
+                return item.id == parameter.id && item.kind == blueprint::PinKind::kData &&
+                       item.schema_id == parameter.schema_id && item.type_id == parameter.type_id;
+            });
+            if (pin == pins.end()) {
+                add_error(result, "OO-LANGUAGE-SIGNATURE-001",
+                    "Callable parameter has no matching typed entry/return pin", endpoint->id);
+                result.diagnostics.back().pin_id = parameter.id;
+                result.diagnostics.back().field_path = "assets/" + asset_id + "/signature.parameters." + parameter.id;
+            } else if (!input && parameter.required && !parameter.default_value.has_value() &&
+                std::none_of(callable_asset.document.graph.edges.begin(), callable_asset.document.graph.edges.end(),
+                    [&](const auto& edge) { return edge.kind == blueprint::EdgeKind::kData &&
+                        edge.to_node_id == endpoint->id && edge.to_pin_id == parameter.id; })) {
+                add_error(result, "OO-LANGUAGE-RETURN-001",
+                    "Required callable output is not bound at Return", endpoint->id);
+                result.diagnostics.back().pin_id = parameter.id;
+                result.diagnostics.back().field_path = "assets/" + asset_id + "/nodes." + endpoint->id;
+            }
+        }
         if (callable_asset.language.callable.kind == blueprint::CallableKind::kPureFunction &&
             (!callable_asset.language.state_cells.empty() ||
              std::any_of(callable_asset.document.graph.nodes.begin(),
@@ -234,8 +299,10 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
             continue;
         }
         auto compiled = graph_compiler_.compile(callable_asset.document, options);
-        result.diagnostics.insert(result.diagnostics.end(), compiled.diagnostics.begin(),
-                                  compiled.diagnostics.end());
+        for (auto diagnostic : compiled.diagnostics) {
+            diagnostic.field_path = "assets/" + asset_id + "/" + diagnostic.field_path;
+            result.diagnostics.push_back(std::move(diagnostic));
+        }
         if (!compiled.ok() || !compiled.plan) continue;
         for (auto& node : compiled.plan->nodes) {
             if (node.language.kind != blueprint::LanguageNodeKind::kInterfaceCall) continue;

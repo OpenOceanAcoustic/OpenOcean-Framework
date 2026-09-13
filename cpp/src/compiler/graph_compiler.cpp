@@ -1,7 +1,9 @@
 #include "openocean/compiler/graph_compiler.hpp"
+#include "control_data_validation.hpp"
 
 #include <algorithm>
 #include <deque>
+#include <set>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -190,6 +192,133 @@ void append_contract_diagnostics(CompileResult& result,
             edge.to_pin_id == "continue") ||
            (source->control.kind == ControlNodeKind::kBreak &&
             edge.to_pin_id == "break");
+}
+
+// Dominators are computed on the control graph with structured backedges removed.
+// Data dependencies have their own DAG: a lazy pure node does not make values
+// from an unexecuted action available on another control path.
+void validate_control_data_availability(const Graph& graph, const std::string& entry,
+                                       CompileResult& result) {
+    using NodeSet = std::set<std::string>;
+    std::unordered_map<std::string, std::vector<std::string>> predecessors;
+    std::unordered_map<std::string, std::vector<std::string>> successors;
+    for (const auto& edge : graph.edges) {
+        if (edge.kind != EdgeKind::kExec || is_structured_loop_return_edge(graph, edge)) continue;
+        predecessors[edge.to_node_id].push_back(edge.from_node_id);
+        successors[edge.from_node_id].push_back(edge.to_node_id);
+    }
+    NodeSet reachable;
+    std::deque<std::string> pending{entry};
+    while (!pending.empty()) {
+        auto current = pending.front();
+        pending.pop_front();
+        if (!reachable.insert(current).second) continue;
+        for (const auto& next : successors[current]) pending.push_back(next);
+    }
+    std::unordered_map<std::string, NodeSet> dominators;
+    for (const auto& node : reachable) dominators[node] = node == entry ? NodeSet{entry} : reachable;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto& node : reachable) {
+            if (node == entry) continue;
+            NodeSet next = reachable;
+            for (const auto& predecessor : predecessors[node]) {
+                if (!reachable.contains(predecessor)) continue;
+                std::erase_if(next, [&](const auto& value) {
+                    return !dominators[predecessor].contains(value);
+                });
+            }
+            next.insert(node);
+            if (next != dominators[node]) {
+                dominators[node] = std::move(next);
+                changed = true;
+            }
+        }
+    }
+    const auto in_loop_body = [&](const Node& loop, const std::string& target) {
+        std::deque<std::string> frontier;
+        const auto body_pin = loop.control.body_entry_pin_id.empty() ? std::string("body") : loop.control.body_entry_pin_id;
+        for (const auto& edge : graph.edges) {
+            if (edge.kind == EdgeKind::kExec && edge.from_node_id == loop.id && edge.from_pin_id == body_pin)
+                frontier.push_back(edge.to_node_id);
+        }
+        NodeSet visited;
+        while (!frontier.empty()) {
+            const auto current = frontier.front();
+            frontier.pop_front();
+            if (!visited.insert(current).second) continue;
+            if (current == target) return true;
+            const auto* node = graph.find_node(current);
+            if (node == nullptr || node->control.kind == ControlNodeKind::kContinue ||
+                node->control.kind == ControlNodeKind::kBreak || node->control.kind == ControlNodeKind::kReturn) continue;
+            for (const auto& next : successors[current]) frontier.push_back(next);
+        }
+        return false;
+    };
+    // A transfer belongs to the innermost dominating loop, not merely any loop
+    // from which the transfer happens to be reachable.
+    for (const auto& node : graph.nodes) {
+        if (node.control.kind != ControlNodeKind::kContinue &&
+            node.control.kind != ControlNodeKind::kBreak) continue;
+        const Node* owner = nullptr;
+        for (const auto& candidate : graph.nodes) {
+            if (!is_loop_kind(candidate.control.kind) || !dominators[node.id].contains(candidate.id) ||
+                !in_loop_body(candidate, node.id)) continue;
+            if (owner == nullptr || dominators[candidate.id].contains(owner->id)) owner = &candidate;
+        }
+        for (const auto& edge : graph.edges) {
+            if (edge.kind == EdgeKind::kExec && edge.from_node_id == node.id &&
+                (owner == nullptr || edge.to_node_id != owner->id)) {
+                result.add_error("OO-COMPILER-HYBRID-011",
+                    "loop transfer escapes its innermost enclosing loop", node.id, edge.from_pin_id,
+                    "edges." + edge.id, "Return to the innermost loop; use an explicit outer-loop decision after completion.");
+            }
+        }
+    }
+    for (const auto& consumer : graph.nodes) {
+        if (consumer.activation_mode != blueprint::NodeActivationMode::kExecAction ||
+            !reachable.contains(consumer.id)) continue;
+        if (consumer.control.kind == ControlNodeKind::kPhi) {
+            // Phi selects an already produced value, unlike lazy ordinary inputs.
+            for (const auto& predecessor : predecessors[consumer.id]) {
+                if (!reachable.contains(predecessor)) continue;
+                std::size_t available = 0;
+                for (const auto& edge : graph.edges) {
+                    if (edge.kind != EdgeKind::kData || edge.to_node_id != consumer.id) continue;
+                    const auto* source = graph.find_node(edge.from_node_id);
+                    if (source != nullptr && source->activation_mode == blueprint::NodeActivationMode::kExecAction &&
+                        dominators[predecessor].contains(source->id)) ++available;
+                }
+                if (available != 1) result.add_error("OO-COMPILER-HYBRID-013",
+                    "Phi requires exactly one produced input on every incoming control path",
+                    consumer.id, {}, "nodes." + consumer.id + ".inputs",
+                    "Bind one branch-local action output per incoming path and merge explicitly.");
+            }
+            continue;
+        }
+        NodeSet checked;
+        std::deque<std::string> dependencies{consumer.id};
+        while (!dependencies.empty()) {
+            const auto target = dependencies.front();
+            dependencies.pop_front();
+            if (!checked.insert(target).second) continue;
+            for (const auto& edge : graph.edges) {
+                if (edge.kind != EdgeKind::kData || edge.to_node_id != target) continue;
+                const auto* source = graph.find_node(edge.from_node_id);
+                if (source == nullptr) continue;
+                if (source->activation_mode == blueprint::NodeActivationMode::kPureData) {
+                    dependencies.push_back(source->id);
+                } else if (source->id == consumer.id || !dominators[consumer.id].contains(source->id) ||
+                           (is_loop_kind(source->control.kind) && !in_loop_body(*source, consumer.id))) {
+                    result.add_error("OO-COMPILER-HYBRID-012",
+                        "data producer is not available on every control path to the consuming activation",
+                        consumer.id, edge.to_pin_id, "edges." + edge.id,
+                        "Move the producer before the branch or merge branch-local values with Flow.Phi.");
+                }
+            }
+        }
+    }
 }
 
 CompiledControlFlow compile_control_flow(const Graph& graph, CompileResult& result) {
@@ -431,6 +560,7 @@ CompiledControlFlow compile_control_flow(const Graph& graph, CompileResult& resu
                              "Connect the action to the explicit exec control plane.");
         }
     }
+    validate_control_data_availability(graph, control_flow.entry_node_id, result);
     return control_flow;
 }
 
@@ -478,6 +608,26 @@ void validate_control_specs(const Graph& graph, CompileResult& result) {
         if (control.empty()) continue;
         const auto base = "nodes[" + std::to_string(i) + "].control";
 
+        if (graph.execution_model == blueprint::GraphExecutionModel::kHybridToken &&
+            (control.kind == ControlNodeKind::kIf || control.kind == ControlNodeKind::kWhile)) {
+            const auto condition_id = control.condition_pin_id.empty() ? std::string("condition") : control.condition_pin_id;
+            const auto condition = std::find_if(node.inputs.begin(), node.inputs.end(), [&](const Pin& pin) {
+                return pin.id == condition_id && pin.kind == PinKind::kData && pin.type_id == "bool";
+            });
+            if (condition == node.inputs.end()) {
+                result.add_error("OO-COMPILER-HYBRID-014", "branch or while condition must be a declared boolean data input",
+                    node.id, condition_id, base + ".condition_pin_id", "Declare a bool input and bind the condition explicitly.");
+            }
+        }
+        if (control.kind == ControlNodeKind::kPhi) {
+            const auto input_count = std::count_if(node.inputs.begin(), node.inputs.end(),
+                [](const Pin& pin) { return pin.kind == PinKind::kData; });
+            const auto output_count = std::count_if(node.outputs.begin(), node.outputs.end(),
+                [](const Pin& pin) { return pin.kind == PinKind::kData; });
+            if (input_count < 2 || output_count != 1) result.add_error("OO-COMPILER-HYBRID-015",
+                "Phi requires at least two data inputs and exactly one data output", node.id, {},
+                "nodes." + node.id + ".pins", "Declare branch inputs and one typed merged output.");
+        }
         if (control.version == 0) {
             result.add_error("OO-COMPILER-CONTROL-001",
                              "control spec version must be greater than zero",
@@ -1170,6 +1320,13 @@ CompileResult GraphCompiler::compile(const blueprint::BlueprintDocument& documen
         node.configuration_digest = std::move(digest).value();
     }
     return result;
+}
+
+std::vector<diagnostics::Diagnostic> detail::validate_control_data(
+    const blueprint::Graph& graph, const std::string& entry) {
+    CompileResult result;
+    validate_control_data_availability(graph, entry, result);
+    return std::move(result.diagnostics);
 }
 
 }  // namespace compiler

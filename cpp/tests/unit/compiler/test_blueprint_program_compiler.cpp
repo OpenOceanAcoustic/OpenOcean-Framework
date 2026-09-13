@@ -232,3 +232,103 @@ TEST_CASE("program compiler rewrites interface calls inside compiled functions",
     REQUIRE(nested!=compiled->nodes.end());
     CHECK(nested->language.target_asset_id==implementation.asset_id.value());
 }
+
+TEST_CASE("call closure resolves diamond dependencies once and rejects identity substitution",
+          "[language][compiler][defensive]") {
+    auto root = asset("11111111-1111-4111-8111-111111111111", "workflow_blueprint");
+    auto middle = asset("22222222-2222-4222-8222-222222222222", "function_blueprint", blueprint::CallableKind::kProcedure);
+    auto leaf = asset("33333333-3333-4333-8333-333333333333", "function_blueprint", blueprint::CallableKind::kProcedure);
+    for (auto* target : {&middle, &leaf}) {
+        add_language_node(*target, "entry", blueprint::LanguageNodeKind::kEntry);
+        add_language_node(*target, "return", blueprint::LanguageNodeKind::kReturn);
+    }
+    add_language_node(root, "middle", blueprint::LanguageNodeKind::kCall, middle.asset_id.value());
+    add_language_node(root, "leaf", blueprint::LanguageNodeKind::kCall, leaf.asset_id.value());
+    add_language_node(middle, "leaf", blueprint::LanguageNodeKind::kCall, leaf.asset_id.value());
+    std::map<project::AssetId, project::BlueprintAsset> assets{{root.asset_id, root}, {middle.asset_id, middle}, {leaf.asset_id, leaf}};
+    auto registry = registry_for(assets);
+    std::map<project::AssetId, unsigned> resolutions;
+    auto result = compiler::BlueprintProgramCompiler{}.compile(root, registry, [&](const auto& target) {
+        ++resolutions[target];
+        return Result<project::BlueprintAsset>::Ok(assets.at(target));
+    }, permissive_options());
+    REQUIRE(result.ok());
+    CHECK(result.plan->language.callables.size() == 2);
+    CHECK(resolutions[leaf.asset_id] == 1);
+    result = compiler::BlueprintProgramCompiler{}.compile(root, registry, [&](const auto& target) {
+        auto resolved = assets.at(target);
+        resolved.asset_id = root.asset_id;
+        return Result<project::BlueprintAsset>::Ok(resolved);
+    }, permissive_options());
+    REQUIRE_FALSE(result.ok());
+    CHECK(result.diagnostics.back().code == "OO-LANGUAGE-ASSET-002");
+    CHECK(result.diagnostics.back().field_path.find(root.asset_id.value()) != std::string::npos);
+}
+
+TEST_CASE("indirect recursion preserves the full asset call path", "[language][compiler][defensive]") {
+    auto root = asset("11111111-1111-4111-8111-111111111111", "function_blueprint", blueprint::CallableKind::kProcedure);
+    auto child = asset("22222222-2222-4222-8222-222222222222", "function_blueprint", blueprint::CallableKind::kProcedure);
+    for (auto* target : {&root, &child}) {
+        add_language_node(*target, "entry", blueprint::LanguageNodeKind::kEntry);
+        add_language_node(*target, "return", blueprint::LanguageNodeKind::kReturn);
+    }
+    add_language_node(root, "call-child", blueprint::LanguageNodeKind::kCall, child.asset_id.value());
+    add_language_node(child, "call-root", blueprint::LanguageNodeKind::kCall, root.asset_id.value());
+    const std::map<project::AssetId, project::BlueprintAsset> assets{{root.asset_id, root}, {child.asset_id, child}};
+    const auto result = compiler::BlueprintProgramCompiler{}.compile(root, registry_for(assets), [&](const auto& target) {
+        return Result<project::BlueprintAsset>::Ok(assets.at(target));
+    }, permissive_options());
+    REQUIRE_FALSE(result.ok());
+    CHECK(result.diagnostics.back().code == "OO-LANGUAGE-RECURSION-001");
+    CHECK(result.diagnostics.back().node_id == "call-root");
+    CHECK(result.diagnostics.back().field_path.find(child.asset_id.value()) != std::string::npos);
+}
+
+TEST_CASE("required callable return values need typed signature pins and bindings", "[language][compiler][defensive]") {
+    auto root = asset("11111111-1111-4111-8111-111111111111", "workflow_blueprint");
+    auto child = asset("22222222-2222-4222-8222-222222222222", "function_blueprint", blueprint::CallableKind::kProcedure);
+    add_language_node(child, "entry", blueprint::LanguageNodeKind::kEntry);
+    add_language_node(child, "return", blueprint::LanguageNodeKind::kReturn);
+    add_language_node(root, "call-child", blueprint::LanguageNodeKind::kCall, child.asset_id.value());
+    child.language.callable.parameters.push_back({.id="answer", .direction=blueprint::FunctionParameterDirection::kOutput,
+        .schema_id="schema.answer", .type_id="int64", .required=true, .default_value=std::nullopt});
+    auto compile = [&] {
+        const std::map<project::AssetId, project::BlueprintAsset> assets{{root.asset_id, root}, {child.asset_id, child}};
+        return compiler::BlueprintProgramCompiler{}.compile(root, registry_for(assets), [&](const auto& target) {
+            return Result<project::BlueprintAsset>::Ok(assets.at(target));
+        }, permissive_options());
+    };
+    auto result = compile();
+    REQUIRE_FALSE(result.ok());
+    CHECK(result.diagnostics.back().code == "OO-LANGUAGE-SIGNATURE-001");
+    blueprint::Pin pin;
+    pin.id="answer"; pin.direction=blueprint::PinDirection::kInput;
+    pin.schema_id="schema.answer"; pin.type_id="int64";
+    child.document.graph.find_node("return")->inputs.push_back(pin);
+    REQUIRE(child.document.refresh_content_digest().ok());
+    result=compile();
+    REQUIRE_FALSE(result.ok());
+    CHECK(result.diagnostics.back().code == "OO-LANGUAGE-RETURN-001");
+    CHECK(result.diagnostics.back().pin_id == "answer");
+}
+
+TEST_CASE("call closure depth is bounded before recursive compilation", "[language][compiler][defensive]") {
+    std::vector<project::BlueprintAsset> chain;
+    for (unsigned index = 0; index < 65; ++index) {
+        const auto number = std::to_string(index + 1);
+        chain.push_back(asset(std::string(8 - number.size(), '0') + number + "-1111-4111-8111-111111111111",
+                              "function_blueprint", blueprint::CallableKind::kProcedure));
+        add_language_node(chain.back(), "entry", blueprint::LanguageNodeKind::kEntry);
+        add_language_node(chain.back(), "return", blueprint::LanguageNodeKind::kReturn);
+    }
+    for (std::size_t index = 0; index + 1 < chain.size(); ++index)
+        add_language_node(chain[index], "call", blueprint::LanguageNodeKind::kCall, chain[index + 1].asset_id.value());
+    std::map<project::AssetId, project::BlueprintAsset> assets;
+    for (const auto& value : chain) assets.emplace(value.asset_id, value);
+    const auto result = compiler::BlueprintProgramCompiler{}.compile(chain.front(), registry_for(assets), [&](const auto& target) {
+        return Result<project::BlueprintAsset>::Ok(assets.at(target));
+    }, permissive_options());
+    REQUIRE_FALSE(result.ok());
+    CHECK(result.diagnostics.back().code == "OO-LANGUAGE-LIMIT-001");
+    CHECK(result.diagnostics.back().field_path.find(chain.back().asset_id.value()) != std::string::npos);
+}
