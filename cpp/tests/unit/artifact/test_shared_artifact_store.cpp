@@ -351,7 +351,12 @@ TEST_CASE("SharedArtifactStore verifies bytes at commit and detects subsequent c
     auto descriptor = store.descriptor_for_lease(allocation.value().lease_id);
     REQUIRE(descriptor.ok());
     REQUIRE(store.map_for_read(descriptor.value()).ok());
-    writer.value().data()[0] = 'x';
+    auto* payload = writer.value().data();
+    if (!payload) {
+        FAIL("A live writable Artifact mapping must retain its payload");
+        return;
+    }
+    payload[0] = 'x';
     auto corrupted = store.map_for_read(descriptor.value());
     REQUIRE_FALSE(corrupted.ok());
     REQUIRE(corrupted.status().field_path() == "digest");
