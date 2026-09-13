@@ -14,13 +14,24 @@
     "cpp/src/nodes/builtin_nodes.cpp",
     "cpp/src/plugin/cpp_model_worker.cpp",
     "cpp/src/process/protocol_worker_runtime.cpp",
-    "cpp/src/python/python_worker.cpp"
+    "cpp/src/python/python_worker.cpp",
+    "cpp/src/python/python_codec.cpp",
+    "cpp/src/python/python_declarations.cpp",
+    "cpp/src/python/python_environment.cpp",
+    "cpp/src/python/python_payload.cpp",
+    "cpp/src/python/python_support.cpp"
   ],
   "headers": [
     "cpp/include/openocean/command/command_runtime.hpp",
     "cpp/include/openocean/nodes/builtin_nodes.hpp",
     "cpp/include/openocean/process/protocol_worker_runtime.hpp",
-    "cpp/include/openocean/python/python_worker.hpp"
+    "cpp/include/openocean/python/python_worker.hpp",
+    "cpp/src/python/python_codec.hpp",
+    "cpp/src/python/python_declarations.hpp",
+    "cpp/src/python/python_environment.hpp",
+    "cpp/src/python/python_execution.hpp",
+    "cpp/src/python/python_payload.hpp",
+    "cpp/src/python/python_support.hpp"
   ],
   "tests": [
     "test_protocol_worker_runtime"
