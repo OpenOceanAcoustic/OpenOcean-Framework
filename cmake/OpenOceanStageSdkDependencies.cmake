@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
+if(POLICY CMP0207)
+    cmake_policy(SET CMP0207 NEW)
+endif()
 if(NOT INPUTS OR NOT MANIFEST)
     message(FATAL_ERROR "SDK staging requires generated INPUTS and MANIFEST")
 endif()
@@ -37,11 +40,17 @@ foreach(_setting IN ITEMS PLATFORM TOOL COMMAND)
         message(FATAL_ERROR "Runtime dependency scanner ${_setting} was not selected at configure time")
     endif()
 endforeach()
+include("${SDK_SOURCE}/sdk/OpenOceanRuntimeDependencyTool.cmake")
 file(GET_RUNTIME_DEPENDENCIES EXECUTABLES ${SDK_TOOLS}
     DIRECTORIES ${SDK_RUNTIME_SEARCH}
     RESOLVED_DEPENDENCIES_VAR _resolved UNRESOLVED_DEPENDENCIES_VAR _unresolved
+    CONFLICTING_DEPENDENCIES_PREFIX _conflicts
     PRE_EXCLUDE_REGEXES "api-ms-" "ext-ms-"
     POST_EXCLUDE_REGEXES ${_exclude})
+openocean_verified_runtime_conflicts(_conflicts _verified_copies)
+list(APPEND _resolved ${_verified_copies})
+list(REMOVE_DUPLICATES _resolved)
+list(SORT _resolved)
 if(_unresolved)
     message(FATAL_ERROR "Unresolved SDK runtime dependencies: ${_unresolved}")
 endif()

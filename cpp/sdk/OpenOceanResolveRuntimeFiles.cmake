@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
+if(POLICY CMP0207)
+    cmake_policy(SET CMP0207 NEW)
+endif()
 if(NOT EXECUTABLE OR NOT OUTPUT OR NOT SDK_RUNTIME)
     message(FATAL_ERROR "Runtime dependency locking requires EXECUTABLE, OUTPUT and SDK_RUNTIME")
 endif()
@@ -12,10 +15,16 @@ foreach(_setting IN ITEMS PLATFORM TOOL COMMAND)
         message(FATAL_ERROR "Runtime dependency scanner ${_setting} was not selected at configure time")
     endif()
 endforeach()
+include("${CMAKE_CURRENT_LIST_DIR}/OpenOceanRuntimeDependencyTool.cmake")
 file(GET_RUNTIME_DEPENDENCIES EXECUTABLES "${EXECUTABLE}"
     DIRECTORIES "${SDK_RUNTIME}"
     RESOLVED_DEPENDENCIES_VAR _resolved UNRESOLVED_DEPENDENCIES_VAR _unresolved
+    CONFLICTING_DEPENDENCIES_PREFIX _conflicts
     PRE_EXCLUDE_REGEXES "api-ms-" "ext-ms-" POST_EXCLUDE_REGEXES ${_exclude})
+openocean_verified_runtime_conflicts(_conflicts _verified_copies)
+list(APPEND _resolved ${_verified_copies})
+list(REMOVE_DUPLICATES _resolved)
+list(SORT _resolved)
 if(_unresolved)
     message(FATAL_ERROR "Worker runtime dependency closure is incomplete: ${_unresolved}")
 endif()

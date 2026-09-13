@@ -8,6 +8,25 @@ set(SOURCE_DIR "${BINARY_DIR}-source")
 if(NOT BUILD_CONFIG)
     set(BUILD_CONFIG Debug)
 endif()
+foreach(mismatch IN ITEMS OFF ON)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+            "-DHELPER=${SDK_DIR}/cmake/OpenOceanRuntimeDependencyTool.cmake"
+            "-DTEST_ROOT=${BINARY_DIR}-conflicts"
+            "-DMISMATCH=${mismatch}"
+            -P "${SOURCE_DIR}/runtime_conflict_probe.cmake"
+        RESULT_VARIABLE conflict_result
+        OUTPUT_VARIABLE conflict_output
+        ERROR_VARIABLE conflict_error)
+    if(mismatch)
+        if(conflict_result EQUAL 0 OR NOT conflict_error MATCHES "Runtime dependency SHA256 conflict")
+            message(FATAL_ERROR "SDK accepted differing runtime copies: ${conflict_output} ${conflict_error}")
+        endif()
+    elseif(NOT conflict_result EQUAL 0)
+        message(FATAL_ERROR "SDK rejected identical runtime copies: ${conflict_output} ${conflict_error}")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${BINARY_DIR}-conflicts")
 include("${SDK_DIR}/cmake/OpenOceanSDKManifest.cmake")
 foreach(module IN LISTS OO_SDK_MODULES)
     if(NOT EXISTS "${SDK_DIR}/lib/${OO_SDK_LIBRARY_openocean_${module}}")
