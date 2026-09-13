@@ -1,0 +1,151 @@
+#include "host_internal.hpp"
+
+namespace openocean::app_host {
+
+[[nodiscard]] openocean::Status host_status(openocean::ErrorCode code, std::string message,
+                                            std::string field_path, std::string suggestion) {
+    return openocean::Status::Error(code, std::move(message), "app_host", {}, {},
+                                    std::move(field_path), std::move(suggestion));
+}
+
+[[nodiscard]] Json status_json(const openocean::Status& status) {
+    return Json{
+        {"code", std::string(openocean::to_string(status.code()))},
+        {"message", status.message()},
+        {"field_path", status.field_path()},
+        {"suggestion", status.suggestion()},
+    };
+}
+
+[[nodiscard]] Json diagnostic_json(const openocean::diagnostics::Diagnostic& diagnostic) {
+    return Json{
+        {"severity", std::string(openocean::diagnostics::to_string(diagnostic.severity))},
+        {"code", diagnostic.code},
+        {"message", diagnostic.message},
+        {"node_id", diagnostic.node_id},
+        {"pin_id", diagnostic.pin_id},
+        {"field_path", diagnostic.field_path},
+        {"suggestion", diagnostic.suggestion},
+        {"asset_id", diagnostic.asset_id},
+        {"call_site_path", diagnostic.call_site_path},
+    };
+}
+
+[[nodiscard]] fs::path resolve_path(const fs::path& workspace_root, const Json& object,
+                                    std::string_view key) {
+    if (!object.contains(key) || !object.at(key).is_string()) return {};
+    fs::path path = object.at(key).get<std::string>();
+    if (path.is_relative()) path = workspace_root / path;
+    return path;
+}
+
+[[nodiscard]] openocean::Status ensure_output_parent(const fs::path& path) {
+    if (path.empty()) {
+        return host_status(openocean::ErrorCode::kInvalidArgument, "output path is required", "out",
+                           "Pass --out <result.json>.");
+    }
+    const auto parent = path.parent_path();
+    if (parent.empty()) return openocean::Status::Ok();
+    std::error_code ec;
+    if (fs::exists(parent, ec)) {
+        if (!fs::is_directory(parent, ec) || ec) {
+            return host_status(openocean::ErrorCode::kInvalidArgument,
+                               "output parent is not a directory: " + parent.string(), "out",
+                               "Choose an output path whose parent is a directory.");
+        }
+        return openocean::Status::Ok();
+    }
+    fs::create_directories(parent, ec);
+    if (ec) {
+        return host_status(openocean::ErrorCode::kIoError,
+                           "failed to create output parent: " + parent.string(), "out",
+                           "Choose a writable output directory.");
+    }
+    return openocean::Status::Ok();
+}
+
+[[nodiscard]] std::string json_text_value(const Json& object, std::string_view key) {
+    if (!object.contains(key)) return {};
+    const auto& value = object.at(key);
+    if (value.is_string()) return value.get<std::string>();
+    return value.dump();
+}
+
+[[nodiscard]] Json session_json(const openocean::app::SessionSummary& session) {
+    return Json{
+        {"session_id", session.session_id},
+        {"graph_id", session.graph_id},
+        {"graph_revision", session.graph_revision},
+        {"lifecycle", std::string(openocean::app::to_string(session.lifecycle))},
+        {"active_run_id", session.active_run_id},
+        {"last_snapshot_path", session.last_snapshot_path.string()},
+    };
+}
+
+[[nodiscard]] Json plugin_entry_json(const openocean::plugin::PluginStoreEntry& entry) {
+    return Json{
+        {"plugin_id", entry.plugin_id},
+        {"plugin_version", entry.plugin_version},
+        {"abi_version", entry.abi_version},
+        {"package_digest", entry.package_digest},
+        {"install_root", entry.install_root.string()},
+        {"generation", entry.generation},
+    };
+}
+
+[[nodiscard]] Json command_failure(const std::string& command, const openocean::Status& status) {
+    return Json{
+        {"command", command},
+        {"ok", false},
+        {"status", status_json(status)},
+    };
+}
+
+[[nodiscard]] Json command_success(std::string command) {
+    return Json{{"command", std::move(command)}, {"ok", true}};
+}
+
+[[nodiscard]] Json interactive_failure(std::string id, std::string command,
+                                       const openocean::Status& status) {
+    return Json{
+        {"id", std::move(id)},
+        {"ok", false},
+        {"command", std::move(command)},
+        {"status", status_json(status)},
+    };
+}
+
+[[nodiscard]] Json interactive_success(std::string id, std::string command,
+                                       Json result) {
+    return Json{
+        {"id", std::move(id)},
+        {"ok", true},
+        {"command", std::move(command)},
+        {"result", std::move(result)},
+    };
+}
+
+[[nodiscard]] Json interactive_response(std::string id, const std::string& command,
+                                        Json command_result) {
+    const auto ok = command_result.value("ok", false);
+    const auto result_command = command_result.value("command", command);
+    if (!ok) {
+        return Json{
+            {"id", std::move(id)},
+            {"ok", false},
+            {"command", result_command},
+            {"status", command_result.value("status", Json::object())},
+        };
+    }
+    command_result.erase("ok");
+    command_result.erase("command");
+    return interactive_success(std::move(id), result_command, std::move(command_result));
+}
+
+[[nodiscard]] openocean::Status command_field_missing(const std::string& command,
+                                                      const std::string& field) {
+    return host_status(openocean::ErrorCode::kFieldMissing, command + " requires " + field,
+                       "commands[]." + field, "Add the required command field.");
+}
+
+}
