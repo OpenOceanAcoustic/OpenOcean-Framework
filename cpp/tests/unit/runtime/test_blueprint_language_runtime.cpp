@@ -1,5 +1,6 @@
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/execution_context.hpp"
+#include "openocean/runtime/hybrid_token_executor.hpp"
 #include "openocean/cache/cache_store.hpp"
 #include "openocean/debug/debug_controller.hpp"
 
@@ -561,6 +562,7 @@ compiler::CompiledCallable hybrid_calling_callable(std::string name,std::string 
          .schema_id="bytes.v1",.type_id="bytes",.internal_node_id="entry",.internal_pin_id="value",.field_path=""},
         {.public_pin_id="result",.direction=blueprint::PinDirection::kOutput,.kind=blueprint::PinKind::kData,
          .schema_id="bytes.v1",.type_id="bytes",.internal_node_id="return",.internal_pin_id="result",.field_path=""}};
+    for (auto& node : callable.nodes) { node.plugin_id="test.language"; node.plugin_version="1.0.0"; }
     return callable;
 }
 }
@@ -583,7 +585,7 @@ TEST_CASE("hybrid reentry shares parent transaction and stable child instance st
     CHECK(failed_context.checkpoint_data().empty());
     runtime::RunContext context("hybrid-instance","language");
     auto result=language.invoke("middle","root",{{"value",{1}}},context);
-    if (!result.ok()) INFO(result.status().message());
+    CAPTURE(result.ok() ? std::string{} : result.status().message());
     REQUIRE(result.ok());
     REQUIRE(state.snapshot().size()==1);
     result=language.invoke("middle","root",{{"value",{2}}},context);
@@ -619,4 +621,252 @@ TEST_CASE("repeated nested callable assets have separate mutable instances", "[l
     REQUIRE(language.invoke("parent","root",{{"value",{2}}},context).ok());
     REQUIRE(state.snapshot().size()==2);
     for(const auto& [key,value]:state.snapshot()) {CHECK_FALSE(key.empty());CHECK(value==runtime::RunContext::DataPayload{2});}
+}
+
+TEST_CASE("nested continuation persists and resumes in a fresh RunContext without replaying effects", "[language][runtime][checkpoint]") {
+    auto leaf=stateful_callable("leaf");
+    compiler::PlanNode pause;pause.node_id="pause";pause.manifest_node_id="test.persist.pause";
+    leaf.nodes.insert(leaf.nodes.end()-1,pause);
+    leaf.topological_order={"entry","write","pause","return"};
+    compiler::LanguageProgram program;program.digest="checkpoint-program";
+    program.callables={calling_callable("parent","middle"),calling_callable("middle","leaf"),leaf};
+    runtime::NodeExecutorRegistry executors;
+    unsigned calls=0;
+    REQUIRE(executors.register_executor("test.persist.pause",[&](const auto&,auto& context){
+        ++calls;context.request_pause("persist nested call stack");
+    }));
+    runtime::LanguageStateStore initial_state;
+    runtime::RunContext initial("source-run","language");
+    runtime::BlueprintLanguageRuntime first(program,executors,nullptr,initial_state);
+    const auto paused=first.invoke("parent","root",{{"value",{8}}},initial);
+    REQUIRE(paused.ok());REQUIRE(paused.value().paused);
+    REQUIRE_FALSE(paused.value().checkpoint_json.empty());
+    CHECK(initial_state.snapshot().empty());
+    CHECK(initial.checkpoint_data().empty());
+    auto checkpoint=runtime::parse_language_checkpoint(paused.value().checkpoint_json);
+    REQUIRE(checkpoint.ok());CHECK(checkpoint.value().frames.size()==3);
+    CHECK_FALSE(checkpoint.value().pending_state.empty());
+    CHECK(checkpoint.value().frames.back().next_node==3);
+    runtime::LanguageStateStore resumed_state;
+    runtime::RunContext resumed("new-run","language");
+    runtime::BlueprintLanguageRuntime second(program,executors,nullptr,resumed_state);
+    const auto result=second.resume(paused.value().checkpoint_json,resumed);
+    if(!result.ok()) INFO(result.status().message());
+    REQUIRE(result.ok());CHECK_FALSE(result.value().paused);
+    CHECK(result.value().outputs.at("result")==runtime::RunContext::DataPayload{8});
+    CHECK(calls==1);
+    REQUIRE(resumed_state.snapshot().size()==1);
+    CHECK(resumed_state.snapshot().begin()->first.starts_with("7:new-run/"));
+    auto changed=program;changed.callables.back().nodes.front().outputs.front().type_id="different";
+    runtime::RunContext drift("drift","language");runtime::LanguageStateStore drift_state;
+    runtime::BlueprintLanguageRuntime incompatible(changed,executors,nullptr,drift_state);
+    const auto refused=incompatible.resume(paused.value().checkpoint_json,drift);
+    CHECK_FALSE(refused.ok());CHECK(drift.checkpoint_data().empty());CHECK(drift_state.snapshot().empty());
+    checkpoint.value().frames.back().next_node=100000;
+    const auto corrupted=runtime::serialize_language_checkpoint(checkpoint.value());
+    REQUIRE(corrupted.ok());
+    runtime::RunContext invalid("invalid","language");
+    CHECK_FALSE(second.resume(corrupted.value(),invalid).ok());
+    CHECK(invalid.checkpoint_data().empty());
+    auto old=nlohmann::json::parse(paused.value().checkpoint_json);old["version"]=0;
+    CHECK_FALSE(runtime::parse_language_checkpoint(old.dump()).ok());
+}
+
+TEST_CASE("hybrid and dataflow frames persist one explicit nested continuation stack", "[language][runtime][hybrid][checkpoint]") {
+    auto leaf=stateful_callable("leaf");
+    compiler::PlanNode pause;pause.node_id="pause";pause.manifest_node_id="test.nested.pause";
+    leaf.nodes.insert(leaf.nodes.end()-1,pause);leaf.topological_order={"entry","write","pause","return"};
+    compiler::LanguageProgram program;program.digest="mixed-program";
+    program.callables={calling_callable("parent","middle"),hybrid_calling_callable("middle","leaf"),leaf};
+    runtime::NodeExecutorRegistry executors;unsigned calls=0;
+    REQUIRE(executors.register_executor("test.nested.pause",[&](const auto&,auto& context){++calls;context.request_pause("nested");}));
+    runtime::LanguageStateStore state;runtime::RunContext context("mixed-source","language");
+    runtime::BlueprintLanguageRuntime language(program,executors,nullptr,state);
+    const auto paused=language.invoke("parent","root",{{"value",{5}}},context);
+    REQUIRE(paused.ok());REQUIRE(paused.value().paused);
+    auto checkpoint=runtime::parse_language_checkpoint(paused.value().checkpoint_json);
+    REQUIRE(checkpoint.ok());REQUIRE(checkpoint.value().frames.size()==3);
+    REQUIRE_FALSE(checkpoint.value().frames[1].hybrid_checkpoint_json.empty());
+    auto hybrid=runtime::parse_hybrid_checkpoint(checkpoint.value().frames[1].hybrid_checkpoint_json);
+    REQUIRE(hybrid.ok());CHECK(hybrid.value().pending_call.has_value());CHECK(hybrid.value().version==4);
+    runtime::LanguageStateStore new_state;runtime::RunContext resumed("mixed-resumed","language");
+    runtime::BlueprintLanguageRuntime new_language(program,executors,nullptr,new_state);
+    const auto result=new_language.resume(paused.value().checkpoint_json,resumed);
+    CAPTURE(result.ok()?std::string{}:result.status().message());
+    REQUIRE(result.ok());CHECK_FALSE(result.value().paused);
+    CHECK(result.value().outputs.at("result")==runtime::RunContext::DataPayload{5});
+    CHECK(calls==1);CHECK(new_state.snapshot().size()==1);
+}
+
+TEST_CASE("top-level hybrid snapshot carries and resumes its suspended language frames", "[language][runtime][hybrid][checkpoint][integration]") {
+    auto leaf=stateful_callable("leaf");
+    compiler::PlanNode pause;pause.node_id="pause";pause.manifest_node_id="test.outer.pause";
+    leaf.nodes.insert(leaf.nodes.end()-1,pause);leaf.topological_order={"entry","write","pause","return"};
+    compiler::LanguageProgram program;program.root_asset_id="root";program.digest="outer-program";program.callables={leaf};
+    const auto top=hybrid_calling_callable("top","leaf");
+    compiler::ExecutionPlan plan;plan.id="top-plan";plan.graph_id="top";plan.version=4;
+    plan.context_schema_version=1;plan.execution_model=blueprint::GraphExecutionModel::kHybridToken;
+    plan.nodes=top.nodes;plan.edges=top.edges;plan.topological_order=top.topological_order;
+    plan.control_flow=top.control_flow;plan.language=program;
+    runtime::NodeExecutorRegistry executors;unsigned calls=0;
+    REQUIRE(executors.register_executor("test.outer.pause",[&](const auto&,auto& context){++calls;context.request_pause("outer");}));
+    runtime::LanguageStateStore state;runtime::RunContext context("outer-source","language");
+    context.put_data("entry","value","bytes.v1","bytes",{3});
+    const auto directory=std::filesystem::temp_directory_path()/("openocean-language-resume-"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    context.set_run_snapshot_path(directory/"run.json");
+    runtime::BlueprintLanguageRuntime language(program,executors,nullptr,state);
+    runtime::HybridTokenExecutor engine(&executors,nullptr,&language);
+    const auto paused=engine.execute(plan,context);
+    REQUIRE(paused.paused==1);
+    auto checkpoint=runtime::read_hybrid_checkpoint(directory/"run.json.hybrid_checkpoint.json");
+    REQUIRE(checkpoint.ok());REQUIRE(checkpoint.value().pending_call.has_value());
+    REQUIRE_FALSE(checkpoint.value().language_checkpoint_json.empty());
+    const auto serialized=runtime::serialize_hybrid_checkpoint(checkpoint.value());REQUIRE(serialized.ok());
+    runtime::RunContext resumed("outer-resumed","language");
+    runtime::ResumeCheckpoint resume;resume.checkpoint_id="nested";resume.hybrid_checkpoint_json=serialized.value();
+    resumed.set_resume_checkpoint(resume);
+    runtime::LanguageStateStore new_state;runtime::BlueprintLanguageRuntime new_language(program,executors,nullptr,new_state);
+    runtime::HybridTokenExecutor new_engine(&executors,nullptr,&new_language);
+    const auto result=new_engine.execute(plan,resumed);
+    for(const auto& diagnostic:resumed.diagnostic_sink().collect_all()) INFO(diagnostic.message);
+    CHECK(result.all_succeeded);CHECK(result.paused==0);CHECK(calls==1);
+    CHECK(resumed.get_data("return","result","bytes.v1","bytes")==runtime::RunContext::DataPayload{3});
+    CHECK(new_state.snapshot().size()==1);
+    std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("resumed failed child rolls back its state and follows a typed recovery outlet", "[language][runtime][hybrid][checkpoint][recovery]") {
+    auto leaf=stateful_callable("leaf");
+    compiler::PlanNode pause;pause.node_id="pause";pause.manifest_node_id="test.recovery.pause";
+    compiler::PlanNode fail;fail.node_id="explode";fail.manifest_node_id="test.recovery.fail";
+    auto nested=calling_callable("unused","grandchild").nodes[1];nested.node_id="nested";
+    leaf.nodes.insert(leaf.nodes.end()-1,{nested,pause,fail});
+    leaf.edges.push_back(edge("nested-input","entry","value","nested","value"));
+    leaf.topological_order={"entry","write","nested","pause","explode","return"};
+    auto middle=hybrid_calling_callable("middle","leaf");
+    auto failure=middle.nodes[1].outputs.back();failure.pin_id="problem";
+    failure.exec.outcome_class=blueprint::ExecOutcomeClass::kFailure;
+    middle.nodes[1].outputs.push_back(failure);
+    compiler::PlanNode recover;recover.node_id="recover";recover.manifest_node_id="test.recovery.value";
+    recover.plugin_id="test.language";recover.plugin_version="1.0.0";
+    recover.inputs={middle.nodes[1].inputs.back()};recover.outputs={pin("result"),middle.nodes[1].outputs[1]};
+    middle.nodes.insert(middle.nodes.end()-1,recover);
+    middle.control_flow.successors.push_back({.edge_id="failed-recover",.source_node_id="child",.source_pin_id="problem",
+        .target_node_id="recover",.target_pin_id="in"});
+    // Both terminal routes deliberately avoid reading the failed child's output.
+    middle.nodes.back().inputs.erase(middle.nodes.back().inputs.begin());
+    middle.edges.erase(middle.edges.begin()+1);
+    middle.public_bindings.back().internal_node_id="recover";
+    middle.control_flow.successors.push_back({.edge_id="recovered-return",.source_node_id="recover",.source_pin_id="out",
+        .target_node_id="return",.target_pin_id="in"});
+    middle.topological_order={"entry","child","recover","return"};
+    compiler::LanguageProgram program;program.digest="recover-program";
+    program.callables={calling_callable("parent","middle"),middle,leaf,stateful_callable("grandchild")};
+    runtime::NodeExecutorRegistry executors;unsigned calls=0;
+    REQUIRE(executors.register_executor("test.recovery.pause",[&](const auto&,auto& context){++calls;context.request_pause("recover");}));
+    REQUIRE(executors.register_executor("test.recovery.fail",[](const auto&,auto&){throw std::runtime_error("deep failure");}));
+    REQUIRE(executors.register_executor("test.recovery.value",[](const auto& node,auto& context){
+        context.put_data(node.node_id,"result","bytes.v1","bytes",{42});
+    }));
+    runtime::LanguageStateStore initial_state;runtime::RunContext initial("recovery-source","language");
+    runtime::BlueprintLanguageRuntime first(program,executors,nullptr,initial_state);
+    auto paused=first.invoke("parent","root",{{"value",{9}}},initial);
+    CAPTURE(paused.ok()?std::string{}:paused.status().message());
+    REQUIRE(paused.ok());REQUIRE(paused.value().paused);
+    runtime::LanguageStateStore state;runtime::RunContext resumed("recovery-target","language");
+    runtime::BlueprintLanguageRuntime second(program,executors,nullptr,state);
+    auto result=second.resume(paused.value().checkpoint_json,resumed);
+    CAPTURE(result.ok()?std::string{}:result.status().message());
+    REQUIRE(result.ok());CHECK_FALSE(result.value().paused);
+    CHECK(result.value().outputs.at("result")==runtime::RunContext::DataPayload{42});
+    CHECK(result.value().completed_with_recovery);
+    CHECK(calls==1);CHECK(state.snapshot().empty());
+    for (const auto& [key,bytes] : resumed.checkpoint_data()) { (void)bytes;CHECK(key.find("root/child/child")==std::string::npos); }
+    CHECK(second.failure_location().asset_id=="leaf");
+    CHECK(second.failure_location().call_site_path=="root/child/child");
+    CHECK(second.failure_location().node_id=="explode");
+    CHECK(resumed.node_provenance_attributes("root/child#0::child").at("control.failure.outcome")=="problem");
+}
+
+TEST_CASE("a resumed unhandled failure publishes neither outputs nor staged state", "[language][runtime][checkpoint][rollback]") {
+    auto leaf=stateful_callable("leaf");
+    compiler::PlanNode pause;pause.node_id="pause";pause.manifest_node_id="test.rollback.pause";
+    compiler::PlanNode fail;fail.node_id="fail";fail.manifest_node_id="test.rollback.fail";
+    leaf.nodes.insert(leaf.nodes.end()-1,{pause,fail});leaf.topological_order={"entry","write","pause","fail","return"};
+    compiler::LanguageProgram program;program.callables={calling_callable("parent","leaf"),leaf};
+    runtime::NodeExecutorRegistry executors;
+    REQUIRE(executors.register_executor("test.rollback.pause",[](const auto&,auto& context){context.request_pause("persist");}));
+    REQUIRE(executors.register_executor("test.rollback.fail",[](const auto&,auto&){throw std::runtime_error("resume fails");}));
+    runtime::LanguageStateStore state;runtime::RunContext source("rollback-source","language");
+    runtime::BlueprintLanguageRuntime first(program,executors,nullptr,state);
+    auto paused=first.invoke("parent","root",{{"value",{9}}},source);REQUIRE(paused.ok());REQUIRE(paused.value().paused);
+    runtime::LanguageStateStore new_state;runtime::RunContext target("rollback-target","language");
+    target.put_data("unrelated","value","bytes.v1","bytes",{7});
+    runtime::BlueprintLanguageRuntime second(program,executors,nullptr,new_state);
+    auto result=second.resume(paused.value().checkpoint_json,target);CHECK_FALSE(result.ok());
+    CHECK(new_state.snapshot().empty());CHECK(target.checkpoint_data().size()==1);
+    CHECK(target.get_data("unrelated","value","bytes.v1","bytes")==runtime::RunContext::DataPayload{7});
+    CHECK(second.failure_location().asset_id=="leaf");CHECK(second.failure_location().node_id=="fail");
+}
+
+TEST_CASE("a success outlet literally named failed follows its declared semantics", "[language][runtime][hybrid][outcome]") {
+    auto middle=hybrid_calling_callable("middle","leaf");
+    middle.nodes[1].outputs.back().pin_id="failed";
+    middle.nodes[1].outputs.back().exec.outcome_class=blueprint::ExecOutcomeClass::kSuccess;
+    middle.nodes[1].outputs.back().exec.outcome_id="ready";
+    middle.control_flow.successors.back().source_pin_id="failed";
+    compiler::LanguageProgram program;program.callables={middle,identity_callable("leaf")};
+    runtime::NodeExecutorRegistry executors;runtime::LanguageStateStore state;
+    runtime::BlueprintLanguageRuntime language(program,executors,nullptr,state);
+    runtime::RunContext context("typed-success","language");
+    const auto result=language.invoke("middle","root",{{"value",{4}}},context);
+    CAPTURE(result.ok()?std::string{}:result.status().message());
+    REQUIRE(result.ok());CHECK_FALSE(result.value().completed_with_recovery);
+    CHECK(result.value().outputs.at("result")==runtime::RunContext::DataPayload{4});
+}
+
+TEST_CASE("mixed hybrid and dataflow nesting uses the bounded continuation stack", "[language][runtime][hybrid][frames]") {
+    compiler::LanguageProgram program;program.digest="mixed-depth";
+    for (unsigned index=0;index<63;++index) {
+        const auto id="f"+std::to_string(index);const auto child="f"+std::to_string(index+1);
+        program.callables.push_back(index%2==0?hybrid_calling_callable(id,child):calling_callable(id,child));
+    }
+    program.callables.push_back(identity_callable("f63"));
+    runtime::NodeExecutorRegistry executors;runtime::LanguageStateStore state;
+    runtime::BlueprintLanguageRuntime language(program,executors,nullptr,state);
+    runtime::RunContext context("mixed-depth","language");
+    const auto result=language.invoke("f0","root",{{"value",{6}}},context);
+    CAPTURE(result.ok()?std::string{}:result.status().message());
+    REQUIRE(result.ok());CHECK(result.value().outputs.at("result")==runtime::RunContext::DataPayload{6});
+}
+
+TEST_CASE("invocation runtimes run independent instances concurrently with isolated diagnostics", "[language][runtime][parallel]") {
+    auto callable=stateful_callable("work");
+    compiler::PlanNode wait;wait.node_id="wait";wait.manifest_node_id="test.parallel.wait";
+    callable.nodes.insert(callable.nodes.end()-1,wait);callable.topological_order={"entry","write","wait","return"};
+    compiler::LanguageProgram program;program.callables={callable};
+    runtime::NodeExecutorRegistry executors;
+    std::mutex mutex;std::condition_variable entered;unsigned active=0,peak=0;
+    REQUIRE(executors.register_executor("test.parallel.wait",[&](const auto&,auto&){
+        std::unique_lock lock(mutex);++active;peak=std::max(peak,active);entered.notify_all();
+        (void)entered.wait_for(lock,std::chrono::seconds(2),[&]{return peak==2;});
+        --active;
+    }));
+    runtime::LanguageStateStore state;runtime::BlueprintLanguageRuntime factory(program,executors,nullptr,state);
+    auto left=factory.make_invocation_runtime();auto right=factory.make_invocation_runtime();
+    runtime::RunContext left_context("parallel","language"),right_context("parallel","language");
+    std::optional<Result<runtime::LanguageInvocationResult>> left_result,right_result;
+    std::thread first([&]{left_result=left->invoke("work","root/left",{{"value",{1}}},left_context);});
+    std::thread second([&]{right_result=right->invoke("work","root/right",{{"value",{2}}},right_context);});
+    first.join();second.join();
+    REQUIRE(left_result.has_value());REQUIRE(right_result.has_value());REQUIRE(left_result->ok());REQUIRE(right_result->ok());
+    CHECK(peak==2);CHECK(state.snapshot().size()==2);
+    CHECK(left_result->value().outputs.at("result")==runtime::RunContext::DataPayload{1});
+    CHECK(right_result->value().outputs.at("result")==runtime::RunContext::DataPayload{2});
+    runtime::LanguageSourceLocation source;
+    runtime::RunContext invalid("invalid","language");
+    CHECK_FALSE(left->invoke("work","root/missing",{},invalid,&source).ok());
+    CHECK(source.asset_id=="work");CHECK(source.call_site_path=="root/missing");CHECK(source.node_id=="entry");
 }

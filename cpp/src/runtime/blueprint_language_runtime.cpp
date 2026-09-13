@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <set>
 
 namespace openocean::runtime {
@@ -19,6 +20,27 @@ std::string state_address(std::string_view run_id, std::string_view call_path, s
            std::to_string(call_path.size()) + ":" + std::string(call_path) + "/" + std::string(state_id);
 }
 
+std::string frame_identifier(std::string_view path, std::uint64_t invocation) {
+    std::string prefix(path);
+    if (prefix.size() > 64) {
+        hashing::HashBuilder builder;
+        builder.update("openocean.language_frame.v1");
+        builder.update(path);
+        prefix = "frame." + builder.finalize().to_hex();
+    }
+    return prefix + "#" + std::to_string(invocation);
+}
+
+bool matches_frame_identifier(std::string_view frame, std::string_view path) {
+    const auto split = frame.rfind('#');
+    if (split == std::string_view::npos) return false;
+    const auto counter = frame.substr(split + 1);
+    std::uint64_t invocation = 0;
+    const auto parsed = std::from_chars(counter.data(), counter.data() + counter.size(), invocation);
+    return parsed.ec == std::errc{} && parsed.ptr == counter.data() + counter.size() &&
+           frame_identifier(path, invocation) == frame;
+}
+
 std::string instance_key(const std::string& path, const std::vector<std::string>& paths,
                          const std::vector<std::string>& keys) {
     if (!paths.empty() && path.starts_with(paths.back() + "/")) {
@@ -26,6 +48,13 @@ std::string instance_key(const std::string& path, const std::vector<std::string>
         return keys.back() + "/" + std::to_string(component.size()) + ":" + component;
     }
     return std::to_string(path.size()) + ":" + path;
+}
+
+std::string language_program_identity(const compiler::LanguageProgram& program) {
+    hashing::HashBuilder builder;
+    builder.update("openocean.language_program_identity.v1");
+    builder.update(nlohmann::json(program).dump());
+    return builder.finalize().to_hex();
 }
 
 Status language_error(ErrorCode code, std::string message) {
@@ -424,27 +453,66 @@ Status LanguageStateStore::restore(
     return Status::Ok();
 }
 
+std::shared_ptr<std::mutex> LanguageStateStore::mutex_for_instance(const std::string& address) {
+    std::lock_guard lock(mutex_);
+    // Keep idle run identities from accumulating after drain.
+    for (auto found = instance_mutexes_.begin(); found != instance_mutexes_.end();) {
+        if (found->second.expired()) found = instance_mutexes_.erase(found);
+        else ++found;
+    }
+    auto& weak = instance_mutexes_[address];
+    auto instance = weak.lock();
+    if (!instance) { instance = std::make_shared<std::mutex>(); weak = instance; }
+    return instance;
+}
+
+std::unique_ptr<BlueprintLanguageRuntime> BlueprintLanguageRuntime::make_invocation_runtime() const {
+    return std::make_unique<BlueprintLanguageRuntime>(program_, executors_, adapters_, state_store_);
+}
+
 BlueprintLanguageRuntime::BlueprintLanguageRuntime(
     const compiler::LanguageProgram& program, const NodeExecutorRegistry& executors,
     const ContractAdapterExecutorRegistry* adapters, LanguageStateStore& state_store)
     : program_(program), executors_(executors), adapters_(adapters), state_store_(state_store) {}
 
+LanguageSourceLocation BlueprintLanguageRuntime::failure_location() const {
+    std::lock_guard<std::recursive_mutex> lock(invoke_mutex_);
+    return source_location_;
+}
+
 Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
     std::string_view callable_asset_id, std::string call_site_path,
-    std::map<std::string, RunContext::DataPayload> inputs, RunContext& context) {
+    std::map<std::string, RunContext::DataPayload> inputs, RunContext& context, LanguageSourceLocation* error_location) {
     std::lock_guard<std::recursive_mutex> lock(invoke_mutex_);
+    struct ErrorLocationScope {
+        LanguageSourceLocation* output;
+        const LanguageSourceLocation& failure;
+        const LanguageSourceLocation& current;
+        const bool& recorded;
+        ~ErrorLocationScope() { if (output != nullptr) *output = recorded ? failure : current; }
+    } error_scope{error_location, source_location_, current_location_, failure_recorded_};
     const bool outermost = invoke_depth_++ == 0;
     struct InvocationScope {
         std::size_t& depth;
         ~InvocationScope() { --depth; }
     } invocation_scope{invoke_depth_};
-    if (outermost) { pending_state_.clear(); transaction_nodes_.clear(); }
+    if (outermost) {
+        failure_recorded_ = false;
+        source_location_ = {};
+        current_location_ = {std::string(callable_asset_id), call_site_path, {}, {}};
+        if (!resume_checkpoint_) pending_state_.clear();
+        transaction_nodes_.clear();
+    }
     else if (!active_instance_paths_.empty()) {
         const auto prefix = active_frame_ids_.back() + "::";
         const auto separator = call_site_path.find(prefix);
         if (separator != std::string::npos)
             call_site_path = active_instance_paths_.back() + "/" + call_site_path.substr(separator + prefix.size());
     }
+    const auto instance_mutex = outermost ? state_store_.mutex_for_instance(
+        state_address(context.run_id(), std::to_string(call_site_path.size()) + ":" + call_site_path, "instance")) : nullptr;
+    std::unique_lock<std::mutex> instance_lock;
+    if (instance_mutex) instance_lock = std::unique_lock<std::mutex>(*instance_mutex);
     if (context.cancellation_token().is_cancelled()) return Result<LanguageInvocationResult>::Error(
         language_error(ErrorCode::kCancelled, "callable invocation cancelled before execution"));
     if (std::find(active_asset_ids_.begin(), active_asset_ids_.end(), callable_asset_id) != active_asset_ids_.end())
@@ -454,7 +522,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
     if (callable == nullptr) return Result<LanguageInvocationResult>::Error(
         language_error(ErrorCode::kMissingDependency, "compiled callable is missing"));
     std::optional<cache::CacheKey> key;
-    if (callable->signature.kind == blueprint::CallableKind::kPureFunction &&
+    if (!resume_checkpoint_ && callable->signature.kind == blueprint::CallableKind::kPureFunction &&
         context.cache_store() != nullptr) {
         auto built = pure_cache_key(program_, *callable, call_site_path, inputs);
         if (built.ok()) {
@@ -489,7 +557,12 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
                                std::move(inputs), context, pending_state_, active_asset_ids_.size());
     if (result.ok() && context.cancellation_token().is_cancelled()) result = Result<LanguageInvocationResult>::Error(
         language_error(ErrorCode::kCancelled, "callable invocation cancelled before commit"));
+    if (result.ok() && result.value().paused) {
+        pending_state_ = state_before;
+        return result;
+    }
     if (!result.ok()) {
+        if (!failure_recorded_) source_location_ = current_location_;
         pending_state_ = state_before;
         if (result.status().field_path().empty()) {
             const auto status = result.status();
@@ -514,11 +587,63 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
         (void)controller->on_boundary(std::move(boundary));
     }
     result.value().state_digest = state_store_.digest();
-    if (key.has_value() && context.cache_store() != nullptr) {
+    if (key.has_value() && context.cache_store() != nullptr && !result.value().completed_with_recovery) {
         auto status = context.cache_store()->put(*key, pure_cache_entry(result.value()));
         if (!status.ok()) context.diagnostic_sink().emit(
             diagnostics::Diagnostic::from_status(status, context.run_id()));
     }
+    return result;
+}
+
+Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
+    std::string_view checkpoint_json, RunContext& context, LanguageSourceLocation* error_location) {
+    std::lock_guard<std::recursive_mutex> lock(invoke_mutex_);
+    if (invoke_depth_ != 0 || !active_asset_ids_.empty()) return Result<LanguageInvocationResult>::Error(
+        language_error(ErrorCode::kInvalidArgument, "resume requires an idle language interpreter"));
+    if (error_location != nullptr) *error_location = {};
+    auto parsed = parse_language_checkpoint(checkpoint_json);
+    if (!parsed.ok()) return Result<LanguageInvocationResult>::Error(parsed.status());
+    auto checkpoint = std::move(parsed).value();
+    if (error_location != nullptr) *error_location = {checkpoint.frames.front().asset_id, checkpoint.frames.front().call_site_path, {}, {}};
+    if (checkpoint.program_identity != language_program_identity(program_) || checkpoint.program_digest != program_.digest)
+        return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kPluginVersionMismatch,
+            "checkpoint callable program identity differs from the frozen runtime program"));
+    const auto old_prefix = std::to_string(checkpoint.source_run_id.size()) + ":" + checkpoint.source_run_id + "/";
+    const auto new_prefix = std::to_string(context.run_id().size()) + ":" + context.run_id() + "/";
+    auto remap = [&](auto& values) -> Status {
+        auto mapped = values;
+        mapped.clear();
+        for (const auto& [key, value] : values) {
+            if (!key.starts_with(old_prefix)) return language_error(ErrorCode::kSchemaViolation,
+                "checkpoint contains state owned by a different run");
+            mapped.emplace(new_prefix + key.substr(old_prefix.size()), value);
+        }
+        values = std::move(mapped);
+        return Status::Ok();
+    };
+    for (auto* values : {&checkpoint.pending_state, &checkpoint.committed_state}) {
+        const auto status = remap(*values);
+        if (!status.ok()) return Result<LanguageInvocationResult>::Error(status);
+    }
+    for (auto& frame : checkpoint.frames) {
+        auto status = remap(frame.previous_state);
+        if (!status.ok()) return Result<LanguageInvocationResult>::Error(status);
+        for (auto& key : frame.absent_state) {
+            if (!key.starts_with(old_prefix)) return Result<LanguageInvocationResult>::Error(language_error(
+                ErrorCode::kSchemaViolation, "checkpoint rollback journal contains state owned by a different run"));
+            key = new_prefix + key.substr(old_prefix.size());
+        }
+    }
+    const auto counter_status = remap(checkpoint.invocation_counters);
+    if (!counter_status.ok()) return Result<LanguageInvocationResult>::Error(counter_status);
+    pending_state_ = checkpoint.pending_state;
+    const auto root_id = checkpoint.frames.front().asset_id;
+    const auto root_path = checkpoint.frames.front().call_site_path;
+    resume_checkpoint_ = std::move(checkpoint);
+    const auto prior_data = context.checkpoint_data();
+    auto result = invoke(root_id, root_path, {}, context, error_location);
+    resume_checkpoint_.reset();
+    if (!result.ok()) (void)context.restore_checkpoint_data(prior_data);
     return result;
 }
 
@@ -544,6 +669,12 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         std::vector<std::string>* instance_paths = nullptr;
         std::vector<std::string>* frame_ids = nullptr;
         std::vector<std::string>* instance_keys = nullptr;
+        std::string hybrid_checkpoint_json;
+        std::optional<HybridCallCompletion> hybrid_completion;
+        std::optional<std::chrono::steady_clock::time_point> hybrid_wait_started;
+        std::size_t owned_node_begin = 0;
+        std::map<std::string, RunContext::DataPayload> previous_state;
+        std::set<std::string> absent_state;
         ~Frame() {
             if (active_assets == nullptr) return;
             const auto found = std::find(active_assets->begin(), active_assets->end(), callable->asset_id);
@@ -557,8 +688,10 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         }
     };
     const auto make_frame = [&](std::string_view callable_asset_id, std::string call_site_path,
-                                std::map<std::string, RunContext::DataPayload> inputs)
+                                std::map<std::string, RunContext::DataPayload> inputs,
+                                const LanguageFrameCheckpoint* restored = nullptr)
                                 -> Result<std::unique_ptr<Frame>> {
+        current_location_ = {std::string(callable_asset_id), call_site_path, {}, {}};
         diagnostic_call_path_ = "calls/" + call_site_path;
         diagnostic_node_.clear();
         if (active_asset_ids_.size() >= 64) return Result<std::unique_ptr<Frame>>::Error(
@@ -597,8 +730,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 return Result<std::unique_ptr<Frame>>::Error(language_error(ErrorCode::kCacheCorrupt,
                     "callable topological order must contain every node exactly once"));
         }
-        const auto invocation = invocation_counters_[state_address(context.run_id(), call_site_path, "invocation")]++;
-        const auto frame_id = call_site_path + "#" + std::to_string(invocation);
+        const auto frame_id = restored != nullptr ? restored->frame_id : frame_identifier(call_site_path,
+            invocation_counters_[state_address(context.run_id(), call_site_path, "invocation")]++);
         auto debug_controller = context.debug_controller();
         auto frame_guard = std::make_unique<DebugFrameGuard>(debug_controller, debug::DebugCallFrame{
             .frame_id=frame_id,.asset_id=callable->asset_id,.asset_digest=callable->asset_digest,
@@ -624,6 +757,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         local.edges = callable->edges;
         local.topological_order = callable->topological_order;
         local.control_flow = callable->control_flow;
+        const auto owned_node_begin = transaction_nodes_.size();
         for (auto& node : local.nodes) {
             node.node_id = frame_id + "::" + node.node_id;
             transaction_nodes_.push_back(node.node_id);
@@ -650,6 +784,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         }
 
         for (const auto& [node_id, payload] : callable->node_payloads) {
+            if (restored != nullptr) break;
             const auto local_node_id = frame_id + "::" + node_id;
             const auto node = std::find_if(
                 local.nodes.begin(), local.nodes.end(), [&](const auto& item) {
@@ -686,12 +821,38 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
 
         auto frame = std::make_unique<Frame>();
         frame->callable = callable;
+        frame->owned_node_begin = owned_node_begin;
         frame->state_path = instance_key(call_site_path, active_instance_paths_, active_instance_keys_);
         frame->path = std::move(call_site_path);
         frame->frame_id = frame_id;
         frame->inputs = std::move(inputs);
         frame->local = std::move(local);
         frame->output.frame_id = frame_id;
+        if (restored != nullptr) {
+            if (restored->asset_digest != callable->asset_digest || restored->instance_key != frame->state_path ||
+                !matches_frame_identifier(frame_id, frame->path) || restored->next_node > frame->local.topological_order.size())
+                return Result<std::unique_ptr<Frame>>::Error(language_error(ErrorCode::kCacheCorrupt,
+                    "checkpoint callable source, frame identity or continuation is invalid"));
+            frame->owned_node_begin = static_cast<std::size_t>(restored->owned_node_begin);
+            frame->previous_state = restored->previous_state;
+            frame->absent_state.insert(restored->absent_state.begin(), restored->absent_state.end());
+            frame->next_node = static_cast<std::size_t>(restored->next_node);
+            frame->finished = restored->finished;
+            frame->output.completed_with_recovery = restored->completed_with_recovery;
+            frame->output.outputs = restored->outputs;
+            frame->hybrid_checkpoint_json = restored->hybrid_checkpoint_json;
+            if (!frame->hybrid_checkpoint_json.empty()) frame->hybrid_wait_started = std::chrono::steady_clock::now();
+            if (!restored->waiting_node_id.empty()) {
+                const auto found = std::find_if(frame->local.nodes.begin(), frame->local.nodes.end(),
+                    [&](const auto& node) { return node.node_id == restored->waiting_node_id; });
+                if (found == frame->local.nodes.end() || found->language.target_asset_id.empty() ||
+                    (callable->execution_model != blueprint::GraphExecutionModel::kHybridToken &&
+                     (frame->next_node == 0 || frame->local.topological_order[frame->next_node - 1] != found->node_id)))
+                    return Result<std::unique_ptr<Frame>>::Error(language_error(ErrorCode::kCacheCorrupt,
+                        "checkpoint parent continuation does not name its waiting call"));
+                frame->waiting_call = &*found;
+            }
+        }
         frame->debug_frame = std::move(frame_guard);
         active_asset_ids_.push_back(callable->asset_id);
         active_instance_paths_.push_back(frame->path);
@@ -703,11 +864,91 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         frame->instance_keys = &active_instance_keys_;
         return Result<std::unique_ptr<Frame>>::Ok(std::move(frame));
     };
-    auto initial = make_frame(initial_callable_id, std::move(initial_path), std::move(initial_inputs));
-    if (!initial.ok()) return Result<LanguageInvocationResult>::Error(initial.status());
     std::vector<std::unique_ptr<Frame>> frames;
-    frames.push_back(std::move(initial).value());
+    if (resume_checkpoint_) {
+        const auto checkpoint = std::move(*resume_checkpoint_);
+        resume_checkpoint_.reset();
+        for (const auto& saved : checkpoint.frames) {
+            if (!frames.empty() && (frames.back()->waiting_call == nullptr ||
+                frames.back()->waiting_call->language.target_asset_id != saved.asset_id))
+                return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kCacheCorrupt,
+                    "checkpoint child does not match its parent call target"));
+            auto restored = make_frame(saved.asset_id, saved.call_site_path, saved.inputs, &saved);
+            if (!restored.ok()) return Result<LanguageInvocationResult>::Error(restored.status());
+            frames.push_back(std::move(restored).value());
+        }
+        if (frames.back()->waiting_call != nullptr) return Result<LanguageInvocationResult>::Error(
+            language_error(ErrorCode::kCacheCorrupt, "checkpoint leaf is waiting for a missing child"));
+        for (std::size_t index = 0; index < frames.size(); ++index) {
+            const auto& frame = *frames[index];
+            if (index != 0 && frame.owned_node_begin < frames[index - 1]->owned_node_begin)
+                return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kCacheCorrupt,
+                    "checkpoint child ledger starts before its parent"));
+            for (const auto& node : frame.local.nodes) {
+                const auto begin = checkpoint.owned_node_ids.begin() + static_cast<std::ptrdiff_t>(frame.owned_node_begin);
+                if (std::find(begin, checkpoint.owned_node_ids.end(), node.node_id) == checkpoint.owned_node_ids.end())
+                    return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kCacheCorrupt,
+                        "checkpoint rollback ledger omits an active frame node"));
+            }
+        }
+        transaction_nodes_ = checkpoint.owned_node_ids;
+        const auto data_status = context.restore_checkpoint_data(checkpoint.scoped_data);
+        if (!data_status.ok()) return Result<LanguageInvocationResult>::Error(data_status);
+        const auto state_status = state_store_.commit(checkpoint.committed_state);
+        if (!state_status.ok()) return Result<LanguageInvocationResult>::Error(state_status);
+        invocation_counters_ = checkpoint.invocation_counters;
+    } else {
+        auto initial = make_frame(initial_callable_id, std::move(initial_path), std::move(initial_inputs));
+        if (!initial.ok()) return Result<LanguageInvocationResult>::Error(initial.status());
+        frames.push_back(std::move(initial).value());
+    }
+    const auto save_continuation = [&]() -> Result<LanguageInvocationResult> {
+        LanguageExecutionCheckpoint checkpoint;
+        checkpoint.source_run_id = context.run_id();
+        checkpoint.program_digest = program_.digest;
+        checkpoint.program_identity = language_program_identity(program_);
+        checkpoint.scoped_data = context.checkpoint_data();
+        checkpoint.pending_state = pending_state;
+        checkpoint.owned_node_ids = transaction_nodes_;
+        const auto prefix = std::to_string(context.run_id().size()) + ":" + context.run_id() + "/";
+        for (const auto& [key, value] : state_store_.snapshot())
+            if (key.starts_with(prefix)) checkpoint.committed_state.emplace(key, value);
+        for (const auto& [key, value] : invocation_counters_)
+            if (key.starts_with(prefix)) checkpoint.invocation_counters.emplace(key, value);
+        for (const auto& active : frames) {
+            auto hybrid_json = active->hybrid_checkpoint_json;
+            if (active->hybrid_wait_started && !hybrid_json.empty()) {
+                auto hybrid = parse_hybrid_checkpoint(hybrid_json);
+                if (!hybrid.ok()) return Result<LanguageInvocationResult>::Error(hybrid.status());
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - *active->hybrid_wait_started).count();
+                for (auto& loop : hybrid.value().loops) loop.elapsed_ms += static_cast<std::uint64_t>(elapsed);
+                auto encoded = serialize_hybrid_checkpoint(hybrid.value());
+                if (!encoded.ok()) return Result<LanguageInvocationResult>::Error(encoded.status());
+                hybrid_json = std::move(encoded).value();
+            }
+            checkpoint.frames.push_back({active->callable->asset_id, active->callable->asset_digest, active->frame_id,
+                active->path, active->state_path, active->next_node, active->finished, active->output.completed_with_recovery,
+                active->waiting_call == nullptr ? std::string{} : active->waiting_call->node_id,
+                active->inputs, active->output.outputs, std::move(hybrid_json), active->owned_node_begin, active->previous_state,
+                std::vector<std::string>(active->absent_state.begin(), active->absent_state.end())});
+        }
+        auto serialized = serialize_language_checkpoint(checkpoint);
+        if (!serialized.ok()) return Result<LanguageInvocationResult>::Error(serialized.status());
+        LanguageInvocationResult paused;
+        paused.frame_id = frames.front()->frame_id;
+        paused.paused = true;
+        paused.checkpoint_json = std::move(serialized).value();
+        context.mark_paused("language:" + frames.front()->frame_id);
+        return Result<LanguageInvocationResult>::Ok(std::move(paused));
+    };
+    struct FrameFailure { Status status; };
+    const auto fail_frame = [&](Status status) -> Result<LanguageInvocationResult> {
+        if (!failure_recorded_) { source_location_ = current_location_; failure_recorded_ = true; }
+        throw FrameFailure{std::move(status)};
+    };
     while (!frames.empty()) {
+        try {
         auto& frame = *frames.back();
         const auto* callable = frame.callable;
         const auto& call_site_path = frame.path;
@@ -716,11 +957,13 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         auto& output = frame.output;
         auto& inputs = frame.inputs;
         auto debug_controller = context.debug_controller();
+        current_location_ = {callable->asset_id, call_site_path, {}, {}};
         diagnostic_call_path_ = "calls/" + call_site_path;
         diagnostic_node_.clear();
-        if (context.cancellation_token().is_cancelled()) return Result<LanguageInvocationResult>::Error(
+        if (context.cancellation_token().is_cancelled()) return fail_frame(
             Status::Error(ErrorCode::kCancelled, "callable execution cancelled", "runtime.language",
                           {}, {}, "calls/" + call_site_path, "Resume from a validated checkpoint or run again."));
+        if (context.pause_requested() && !frame.hybrid_completion) return save_continuation();
         if (frame.finished || (callable->execution_model != blueprint::GraphExecutionModel::kHybridToken &&
                                frame.next_node == local.topological_order.size())) {
             if (callable->public_bindings.empty()) {
@@ -728,7 +971,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     if (parameter.direction != blueprint::FunctionParameterDirection::kOutput ||
                         output.outputs.contains(parameter.id)) continue;
                     if (parameter.default_value.has_value()) output.outputs[parameter.id] = encode_state_default(*parameter.default_value);
-                    else if (parameter.required) return Result<LanguageInvocationResult>::Error(
+                    else if (parameter.required) return fail_frame(
                         language_error(ErrorCode::kFieldMissing, "required callable output was not produced: " + parameter.id));
                 }
             }
@@ -736,9 +979,16 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             frames.pop_back();
             if (frames.empty()) return Result<LanguageInvocationResult>::Ok(std::move(completed));
             auto& parent = *frames.back();
+            parent.output.completed_with_recovery = parent.output.completed_with_recovery || completed.completed_with_recovery;
             const auto* call = parent.waiting_call;
-            if (call == nullptr) return Result<LanguageInvocationResult>::Error(
+            if (call == nullptr) return fail_frame(
                 language_error(ErrorCode::kRuntimeError, "child frame has no continuation"));
+            if (parent.callable->execution_model == blueprint::GraphExecutionModel::kHybridToken) {
+                parent.hybrid_completion = HybridCallCompletion{Status::Ok(), std::move(completed.outputs), completed.frame_id, completed.completed_with_recovery};
+                parent.waiting_call = nullptr;
+                parent.pending_debug_node.reset();
+                continue;
+            }
             for (const auto& pin : call->outputs) {
                 const auto value = completed.outputs.find(pin.pin_id);
                 if (value != completed.outputs.end()) context.put_data(
@@ -759,7 +1009,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 const auto node_id = frame_id + "::" + binding.internal_node_id;
                 const auto* pin = find_callable_pin(local, node_id, binding.internal_pin_id);
                 if (pin == nullptr) {
-                    return Result<LanguageInvocationResult>::Error(language_error(
+                    return fail_frame(language_error(
                         ErrorCode::kFieldMissing,
                         "composite public input targets a missing data pin"));
                 }
@@ -770,7 +1020,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 auto value = materialize_bound_input(
                     *callable, target.first, target.second, inputs);
                 if (value.is_error()) {
-                    return Result<LanguageInvocationResult>::Error(value.status());
+                    return fail_frame(value.status());
                 }
                 context.put_data(frame_id + "::" + target.first, target.second,
                                  pin->schema_id, pin->type_id,
@@ -778,15 +1028,54 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             }
 
             HybridTokenExecutor executor(&executors_, adapters_, this);
-            const auto execution = executor.execute(local, context);
-            if (execution.failed != 0U || execution.cancelled != 0U ||
-                execution.paused != 0U) {
-                return Result<LanguageInvocationResult>::Error(language_error(
-                    execution.paused != 0U ? ErrorCode::kCapabilityMissing :
-                        (execution.cancelled != 0U ? ErrorCode::kCancelled : ErrorCode::kTaskFailed),
-                    execution.paused != 0U
-                        ? "durable nested pause requires serialized call-stack checkpoint support"
-                        : "composite hybrid call frame did not complete"));
+            std::optional<HybridExecutionCheckpoint> checkpoint;
+            if (!frame.hybrid_checkpoint_json.empty()) {
+                auto parsed = parse_hybrid_checkpoint(frame.hybrid_checkpoint_json);
+                if (!parsed.ok()) return fail_frame(parsed.status());
+                checkpoint = std::move(parsed).value();
+                if (frame.hybrid_wait_started) {
+                    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - *frame.hybrid_wait_started).count();
+                    for (auto& loop : checkpoint->loops) loop.elapsed_ms += static_cast<std::uint64_t>(elapsed);
+                    frame.hybrid_wait_started.reset();
+                }
+            }
+            auto step = executor.step(local, context, checkpoint ? &*checkpoint : nullptr,
+                                      frame.hybrid_completion ? &*frame.hybrid_completion : nullptr);
+            frame.hybrid_completion.reset();
+            if (step.checkpoint) {
+                auto serialized = serialize_hybrid_checkpoint(*step.checkpoint);
+                if (!serialized.ok()) return fail_frame(serialized.status());
+                frame.hybrid_checkpoint_json = std::move(serialized).value();
+            }
+            if (step.call) {
+                frame.hybrid_wait_started = std::chrono::steady_clock::now();
+                const auto found = std::find_if(local.nodes.begin(), local.nodes.end(),
+                    [&](const auto& node) { return node.node_id == step.call->node_id; });
+                if (found == local.nodes.end()) return fail_frame(
+                    language_error(ErrorCode::kCacheCorrupt, "hybrid continuation references an unknown call node"));
+                const auto child_node_begin = transaction_nodes_.size();
+                auto child = make_frame(step.call->target_asset_id,
+                    call_site_path + "/" + found->node_id.substr(frame_id.size() + 2), std::move(step.call->inputs));
+                if (!child.ok()) {
+                    if (!failure_recorded_) { source_location_ = current_location_; failure_recorded_ = true; }
+                    context.erase_node_data(std::vector<std::string>(transaction_nodes_.begin() + static_cast<std::ptrdiff_t>(child_node_begin), transaction_nodes_.end()));
+                    transaction_nodes_.resize(child_node_begin);
+                    frame.hybrid_completion = HybridCallCompletion{child.status(), {}, {}};
+                    continue;
+                }
+                frame.waiting_call = &*found;
+                frames.push_back(std::move(child).value());
+                continue;
+            }
+            const auto& execution = step.execution;
+            output.completed_with_recovery = output.completed_with_recovery || execution.completed_with_recovery;
+            if (execution.paused != 0U) return save_continuation();
+            if (execution.failed != 0U || execution.cancelled != 0U) {
+                const auto diagnostics = context.diagnostic_sink().collect_all();
+                return fail_frame(language_error(
+                    execution.cancelled != 0U ? ErrorCode::kCancelled : ErrorCode::kTaskFailed,
+                    diagnostics.empty() ? "composite hybrid call frame did not complete" : diagnostics.back().message));
             }
             for (const auto& binding : callable->public_bindings) {
                 if (binding.direction != blueprint::PinDirection::kOutput ||
@@ -797,11 +1086,11 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     context, local, frame_id + "::" + binding.internal_node_id,
                     binding.internal_pin_id);
                 if (value.is_error()) {
-                    return Result<LanguageInvocationResult>::Error(value.status());
+                    return fail_frame(value.status());
                 }
                 auto extracted = extract_bound_field(value.value(), binding.field_path);
                 if (extracted.is_error()) {
-                    return Result<LanguageInvocationResult>::Error(extracted.status());
+                    return fail_frame(extracted.status());
                 }
                 output.outputs[binding.public_pin_id] = std::move(extracted).value();
             }
@@ -812,11 +1101,12 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         const auto& node_id = local.topological_order[frame.next_node++];
         const auto found = std::find_if(local.nodes.begin(), local.nodes.end(),
                                         [&](const auto& node) { return node.node_id == node_id; });
-        if (found == local.nodes.end()) return Result<LanguageInvocationResult>::Error(
+        if (found == local.nodes.end()) return fail_frame(
             language_error(ErrorCode::kCacheCorrupt, "callable topological order is invalid"));
         const auto& node = *found;
         const auto original_node_id = node.node_id.substr(frame_id.size() + 2);
         diagnostic_node_ = original_node_id;
+        current_location_.node_id = original_node_id;
         if (debug_controller) debug_controller->update_current_node(frame_id, original_node_id);
         debug::DebugBoundary node_boundary;
         node_boundary.kind = debug::DebugBoundaryKind::kBeforeNode;
@@ -828,12 +1118,12 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         if (debug_controller) {
             const auto captured = debug::capture_node_watches(
                 debug_node, debug::DebugBoundaryKind::kBeforeNode, context, *debug_controller);
-            if (!captured.ok()) return Result<LanguageInvocationResult>::Error(captured);
+            if (!captured.ok()) return fail_frame(captured);
             const auto state_captured = capture_state_watches(
                 *callable, node, context.run_id(), frame.state_path, pending_state, state_store_, *debug_controller);
-            if (!state_captured.ok()) return Result<LanguageInvocationResult>::Error(state_captured);
+            if (!state_captured.ok()) return fail_frame(state_captured);
             const auto status = debug_controller->on_boundary(node_boundary);
-            if (!status.ok()) return Result<LanguageInvocationResult>::Error(status);
+            if (!status.ok()) return fail_frame(status);
         }
         auto node_guard = std::make_unique<DebugNodeGuard>(debug_controller, std::move(node_boundary),
                                   std::move(debug_node), context);
@@ -848,21 +1138,21 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                                          pin.schema_id, pin.type_id,
                                          std::move(value).value());
                     } else if (!callable->public_bindings.empty()) {
-                        return Result<LanguageInvocationResult>::Error(value.status());
+                        return fail_frame(value.status());
                     } else {
                         const auto parameter = std::find_if(callable->signature.parameters.begin(), callable->signature.parameters.end(),
                             [&](const auto& item) { return item.direction == blueprint::FunctionParameterDirection::kInput && item.id == pin.pin_id; });
                         if (parameter != callable->signature.parameters.end() && parameter->default_value.has_value()) {
                             context.put_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id, encode_state_default(*parameter->default_value));
                         } else if (parameter != callable->signature.parameters.end() && parameter->required) {
-                            return Result<LanguageInvocationResult>::Error(value.status());
+                            return fail_frame(value.status());
                         }
                     }
                 }
                 continue;
             }
             auto materialized = materialize_plan_node_inputs(local, node, context, adapters_);
-            if (!materialized.ok()) return Result<LanguageInvocationResult>::Error(materialized);
+            if (!materialized.ok()) return fail_frame(materialized);
             if (node.language.kind == blueprint::LanguageNodeKind::kReturn) {
                 for (const auto& pin : node.inputs) if (context.has_data(
                     node.node_id, pin.pin_id, pin.schema_id, pin.type_id)) {
@@ -878,7 +1168,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                         }
                         auto extracted = extract_bound_field(payload, binding.field_path);
                         if (extracted.is_error()) {
-                            return Result<LanguageInvocationResult>::Error(
+                            return fail_frame(
                                 extracted.status());
                         }
                         output.outputs[binding.public_pin_id] =
@@ -893,7 +1183,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             }
             if (node.language.kind == blueprint::LanguageNodeKind::kStateRead) {
                 const auto* cell = find_state_cell(*callable, node.language.state_id);
-                if (cell == nullptr) return Result<LanguageInvocationResult>::Error(
+                if (cell == nullptr) return fail_frame(
                     language_error(ErrorCode::kFieldMissing,
                                    "state read references an undeclared cell"));
                 const auto address = state_address(context.run_id(), frame.state_path, node.language.state_id);
@@ -908,19 +1198,26 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             }
             if (node.language.kind == blueprint::LanguageNodeKind::kStateWrite) {
                 const auto* cell = find_state_cell(*callable, node.language.state_id);
-                if (cell == nullptr) return Result<LanguageInvocationResult>::Error(
+                if (cell == nullptr) return fail_frame(
                     language_error(ErrorCode::kFieldMissing,
                                    "state write references an undeclared cell"));
-                if (node.inputs.empty()) return Result<LanguageInvocationResult>::Error(
+                if (node.inputs.empty()) return fail_frame(
                     language_error(ErrorCode::kFieldMissing, "state write has no input"));
                 const auto& pin = node.inputs.front();
                 auto value = context.get_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id);
                 if (value.size() > cell->max_bytes) {
-                    return Result<LanguageInvocationResult>::Error(language_error(
+                    return fail_frame(language_error(
                         ErrorCode::kResourceExhausted,
                         "state write exceeds the declared cell byte budget"));
                 }
-                pending_state[state_address(context.run_id(), frame.state_path, node.language.state_id)] = std::move(value);
+                const auto address = state_address(context.run_id(), frame.state_path, node.language.state_id);
+                for (auto& active : frames) {
+                    if (active->previous_state.contains(address) || active->absent_state.contains(address)) continue;
+                    const auto previous = pending_state.find(address);
+                    if (previous != pending_state.end()) active->previous_state.emplace(address, previous->second);
+                    else active->absent_state.insert(address);
+                }
+                pending_state[address] = std::move(value);
                 continue;
             }
             if (node.language.kind == blueprint::LanguageNodeKind::kCall ||
@@ -933,19 +1230,43 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 }
                 auto child = make_frame(node.language.target_asset_id,
                     call_site_path + "/" + original_node_id, std::move(child_inputs));
-                if (!child.ok()) return Result<LanguageInvocationResult>::Error(child.status());
+                if (!child.ok()) return fail_frame(child.status());
                 frame.waiting_call = &node;
                 frame.pending_debug_node = std::move(node_guard);
                 frames.push_back(std::move(child).value());
                 continue;
             }
             const auto* executor = executors_.find_executor(node);
-            if (executor == nullptr) return Result<LanguageInvocationResult>::Error(
+            if (executor == nullptr) return fail_frame(
                 language_error(ErrorCode::kCapabilityMissing, "callable node executor is missing"));
             (*executor)(node, context);
         } catch (const std::exception& exception) {
-            return Result<LanguageInvocationResult>::Error(
+            return fail_frame(
                 language_error(ErrorCode::kTaskFailed, exception.what()));
+        }
+        } catch (const FrameFailure& failure) {
+            source_location_.pin_id = failure.status.pin_id();
+            if (failure.status.code() == ErrorCode::kCancelled) return Result<LanguageInvocationResult>::Error(failure.status);
+            std::size_t handler = frames.size();
+            for (std::size_t index = frames.size(); index-- > 0;) {
+                if (frames[index]->callable->execution_model == blueprint::GraphExecutionModel::kHybridToken &&
+                    frames[index]->waiting_call != nullptr) { handler = index; break; }
+            }
+            if (handler == frames.size()) return Result<LanguageInvocationResult>::Error(failure.status);
+            if (handler + 1 >= frames.size()) return Result<LanguageInvocationResult>::Error(failure.status);
+            auto& failed_root = *frames[handler + 1];
+            for (const auto& [key, value] : failed_root.previous_state) pending_state[key] = value;
+            for (const auto& key : failed_root.absent_state) pending_state.erase(key);
+            const auto begin = failed_root.owned_node_begin;
+            context.erase_node_data(std::vector<std::string>(transaction_nodes_.begin() + static_cast<std::ptrdiff_t>(begin), transaction_nodes_.end()));
+            transaction_nodes_.resize(begin);
+            while (frames.size() > handler + 1) frames.pop_back();
+            auto& parent = *frames.back();
+            parent.hybrid_completion = HybridCallCompletion{Status::Error(failure.status.code(), failure.status.message(),
+                failure.status.location(), source_location_.node_id, source_location_.pin_id,
+                "calls/" + source_location_.call_site_path, failure.status.suggestion()), {}, {}};
+            parent.waiting_call = nullptr;
+            parent.pending_debug_node.reset();
         }
     }
     return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kRuntimeError, "call frame stack ended without a result"));

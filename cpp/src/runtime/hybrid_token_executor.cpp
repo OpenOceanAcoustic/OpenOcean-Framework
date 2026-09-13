@@ -1,5 +1,6 @@
 #include "openocean/identity/execution_identity.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
+#include "openocean/runtime/blueprint_language_runtime.hpp"
 
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
@@ -389,9 +390,12 @@ public:
                   RunContext& context,
                   const NodeExecutorRegistry* nodes,
                   const ContractAdapterExecutorRegistry* adapters,
-                  BlueprintLanguageRuntime* language_runtime)
+                  BlueprintLanguageRuntime* language_runtime,
+                  const HybridExecutionCheckpoint* checkpoint = nullptr,
+                  const HybridCallCompletion* completion = nullptr, bool yield_calls = false)
         : plan_(plan), context_(context),
-          activation_engine_(nodes, adapters, language_runtime) {}
+          activation_engine_(nodes, adapters, language_runtime),
+          initial_checkpoint_(checkpoint), completion_(completion), yield_calls_(yield_calls) {}
 
     ExecutionResult run() {
         if (plan_.execution_model != blueprint::GraphExecutionModel::kHybridToken ||
@@ -402,9 +406,14 @@ public:
             return result_;
         }
 
-        emit_run_event(ExecutionEvent::Type::kRunStarted, context_.workflow_name());
+        if (initial_checkpoint_ == nullptr || initial_checkpoint_->source_run_id != context_.run_id())
+            emit_run_event(ExecutionEvent::Type::kRunStarted, context_.workflow_name());
         const auto resume = context_.resume_checkpoint();
-        if (resume.has_value() && !resume->hybrid_checkpoint_json.empty()) {
+        if (initial_checkpoint_ != nullptr) {
+            auto serialized = serialize_hybrid_checkpoint(*initial_checkpoint_);
+            const auto restored = serialized.ok() ? restore_checkpoint(serialized.value(), "call-continuation") : serialized.status();
+            if (!restored.ok()) { fail(nullptr, restored); finalize_node_states(); return result_; }
+        } else if (resume.has_value() && !resume->hybrid_checkpoint_json.empty()) {
             const auto restored = restore_checkpoint(resume->hybrid_checkpoint_json,
                                                      resume->checkpoint_id);
             if (!restored.ok()) {
@@ -427,7 +436,30 @@ public:
             entry_token.sequence = next_sequence_++;
             queue_.push(std::move(entry_token));
         }
-        while (!queue_.empty() && !fatal_error_ && !cancelled_run_) {
+        if (pending_call_) {
+            const auto token = *pending_call_;
+            const auto* node = find_node(plan_, token.target_node_id);
+            if (node == nullptr) { fail(nullptr, runtime_error(nullptr, "pending language call target is missing")); }
+            else if (completion_ != nullptr) {
+                pending_call_.reset();
+                auto status = completion_->status;
+                nested_recovery_ = nested_recovery_ || completion_->completed_with_recovery;
+                if (status.ok()) {
+                    ActivationContext transaction(context_, token.context, token.activation_id, node->node_id);
+                    for (const auto& pin : node->outputs) {
+                        if (pin.kind != blueprint::PinKind::kData) continue;
+                        const auto value = completion_->outputs.find(pin.pin_id);
+                        if (value == completion_->outputs.end()) { status = runtime_error(node, "language call omitted a declared output"); break; }
+                        transaction.put_data(pin.pin_id, pin.schema_id, pin.type_id, value->second);
+                    }
+                    if (status.ok()) status = transaction.commit();
+                    else transaction.rollback();
+                    if (status.ok()) context_.set_node_provenance_attribute(node->node_id, "language.frame_id", completion_->frame_id);
+                }
+                finish_activation(*node, token, status);
+            } else { yield_language_call(*node, token, false); }
+        }
+        while (!queue_.empty() && !fatal_error_ && !cancelled_run_ && !call_request_) {
             if (context_.pause_requested()) {
                 pause_run();
                 break;
@@ -445,6 +477,7 @@ public:
             ++processed_tokens_;
             activate(std::move(token));
         }
+        if (call_request_) return result_;
         if (!fatal_error_ && !cancelled_run_ && !paused_run_ && !loop_states_.empty()) {
             fail(nullptr, runtime_error(nullptr,
                 "Hybrid execution ended while a loop was waiting for Continue, Break, or Return"));
@@ -471,8 +504,31 @@ public:
         return checkpoint_;
     }
 
+    [[nodiscard]] const std::optional<HybridCallRequest>& call_request() const noexcept { return call_request_; }
+
 private:
+    void yield_language_call(const compiler::PlanNode& node, const ExecutionToken& token, bool materialize = true) {
+        if (materialize) {
+            const auto status = activation_engine_.materialize_inputs(plan_, node, context_, token.context, token.activation_id);
+            if (!status.ok()) { fail(&node, status); return; }
+        }
+        HybridCallRequest request;
+        request.target_asset_id = node.language.target_asset_id;
+        request.node_id = node.node_id;
+        for (const auto& pin : node.inputs) {
+            if (pin.kind != blueprint::PinKind::kData) continue;
+            auto value = resolve_data(context_, token.context, node.node_id, pin);
+            if (value) request.inputs.emplace(pin.pin_id, std::move(*value));
+        }
+        pending_call_ = token;
+        call_request_ = std::move(request);
+        pause_run(true);
+        if (fatal_error_) { call_request_.reset(); pending_call_.reset(); }
+    }
+
     void activate(ExecutionToken token) {
+        current_token_ = token;
+        activation_loop_snapshot_ = loop_states_;
         const auto* node = find_node(plan_, token.target_node_id);
         if (node == nullptr) {
             fail(nullptr, runtime_error(nullptr, "Execution token targets an unknown node"));
@@ -490,6 +546,7 @@ private:
                 activate_branch(*node, token.context, token.activation_id);
                 return;
             case blueprint::ControlNodeKind::kReturn: {
+                if (call_request_) return;
                 const auto materialized = activation_engine_.materialize_inputs(
                     plan_, *node, context_, token.context,
                     token.activation_id + ":return");
@@ -533,11 +590,33 @@ private:
             fail(node, dependencies);
             return;
         }
+        if (call_request_) return;
+        if (yield_calls_ && (node->language.kind == blueprint::LanguageNodeKind::kCall ||
+                            node->language.kind == blueprint::LanguageNodeKind::kInterfaceCall)) {
+            yield_language_call(*node, token);
+            return;
+        }
         const auto status = activation_engine_.execute(
             plan_, *node, context_, token.context, token.activation_id);
+        finish_activation(*node, token, status);
+    }
+
+    void finish_activation(const compiler::PlanNode& value, const ExecutionToken& token, const Status& status) {
+        const auto* node = &value;
+        if (status.code() == ErrorCode::kCancelled) { cancelled_run_ = true; return; }
         if (!status.ok()) {
-            const auto* route = outcome_route_for(plan_, node->node_id, "failed");
-            const auto failed_successors = successors_for(plan_, node->node_id, "failed");
+            std::string failure_pin = "failed";
+            std::size_t typed_failures = 0;
+            for (const auto& pin : node->outputs) {
+                if (pin.kind == blueprint::PinKind::kExec && pin.exec.outcome_class == blueprint::ExecOutcomeClass::kFailure) {
+                    failure_pin = pin.pin_id;
+                    ++typed_failures;
+                }
+            }
+            if (typed_failures > 1) { fail(node, runtime_error(node,
+                "generic failure cannot choose between multiple declared failure outcomes")); return; }
+            const auto* route = outcome_route_for(plan_, node->node_id, failure_pin);
+            const auto failed_successors = successors_for(plan_, node->node_id, failure_pin);
             const bool explicit_recovery =
                 route != nullptr
                     ? route->route_kind == compiler::OutcomeRouteKind::kExplicitSuccessor
@@ -550,34 +629,36 @@ private:
                 context_.merge_node_provenance_attributes(node->node_id, {
                     {"control.failure.handled", "true"},
                     {"control.failure.code", std::string(to_string(status.code()))},
-                    {"control.failure.outcome", "failed"},
+                    {"control.failure.outcome", failure_pin},
                     {"control.failure.route", "explicit_successor"},
                 });
+                context_.diagnostic_sink().emit(diagnostics::Diagnostic::from_status(status, context_.run_id()));
                 context_.diagnostic_sink().emit(diagnostics::Diagnostic::from_status(
                     Status::Error(status.code(),
-                                  "Node failure was routed through its explicit failed outlet",
+                                  "Node failure was routed through its declared failure outlet",
                                   "runtime/hybrid_token_executor",
                                   node->node_id,
-                                  "failed",
+                                  failure_pin,
                                   {},
                                   "Inspect the original worker diagnostics and the failed branch"),
                     context_.run_id()));
-                emit_outcome_event(*node, route, true);
-                enqueue_successors(*node, token.context, std::nullopt, "failed");
+                emit_outcome_event(*node, route, true, failure_pin);
+                enqueue_successors(*node, token.context, std::nullopt, failure_pin);
                 return;
             }
             context_.merge_node_provenance_attributes(node->node_id, {
                 {"control.failure.handled", "false"},
                 {"control.failure.code", std::string(to_string(status.code()))},
-                {"control.failure.outcome", "failed"},
+                {"control.failure.outcome", failure_pin},
                 {"control.failure.route", "graph_failed"},
             });
-            emit_outcome_event(*node, route, false);
+            emit_outcome_event(*node, route, false, failure_pin);
             emit_graph_terminal_event(*node, status.message());
             fail(node, status);
             return;
         }
-        enqueue_successors(*node, token.context, "failed");
+        if (node->activation_mode == blueprint::NodeActivationMode::kExecAction)
+            enqueue_successors(*node, token.context, "failed");
         mark_succeeded(*node);
     }
 
@@ -589,6 +670,7 @@ private:
             fail(&node, dependencies);
             return;
         }
+        if (call_request_) return;
         const auto materialized = activation_engine_.materialize_inputs(
             plan_, node, context_, context, activation_id + ":inputs");
         if (!materialized.ok()) {
@@ -739,6 +821,7 @@ private:
             }
             const auto status = evaluate_pure_node(*source, context, visiting);
             if (!status.ok()) return status;
+            if (call_request_) return Status::Ok();
         }
         return Status::Ok();
     }
@@ -750,6 +833,12 @@ private:
             return runtime_error(&node,
                 "Action data dependency has not been activated before it is consumed");
         }
+        const bool language_call = node.language.kind == blueprint::LanguageNodeKind::kCall ||
+                                   node.language.kind == blueprint::LanguageNodeKind::kInterfaceCall;
+        if (language_call && std::all_of(node.outputs.begin(), node.outputs.end(), [&](const auto& pin) {
+                return pin.kind != blueprint::PinKind::kData ||
+                    context_.has_data(context, node.node_id, pin.pin_id, pin.schema_id, pin.type_id); }))
+            return Status::Ok();
         if (!visiting.insert(node.node_id).second) {
             return runtime_error(&node, "Pure data dependency cycle detected at runtime");
         }
@@ -761,10 +850,26 @@ private:
                 return runtime_error(&node, "Pure data dependency source is missing");
             }
             const auto status = evaluate_pure_node(*source, context, visiting);
-            if (!status.ok()) {
+            if (!status.ok() || call_request_) {
                 visiting.erase(node.node_id);
                 return status;
             }
+        }
+        if (call_request_) { visiting.erase(node.node_id); return Status::Ok(); }
+        if (yield_calls_ && (node.language.kind == blueprint::LanguageNodeKind::kCall ||
+                            node.language.kind == blueprint::LanguageNodeKind::kInterfaceCall)) {
+            ExecutionToken token;
+            token.activation_id = next_activation_id(node);
+            token.context = context;
+            token.target_node_id = node.node_id;
+            token.sequence = next_sequence_++;
+            if (current_token_) {
+                queue_.push(*current_token_);
+                loop_states_ = activation_loop_snapshot_;
+            }
+            yield_language_call(node, token);
+            visiting.erase(node.node_id);
+            return Status::Ok();
         }
         emit_node_event(ExecutionEvent::Type::kTaskStarted, node);
         const auto status = activation_engine_.execute(
@@ -811,13 +916,17 @@ private:
         next_sequence_ = checkpoint.next_sequence;
         next_activation_sequence_ = checkpoint.next_activation_sequence;
         processed_tokens_ = checkpoint.processed_tokens;
+        nested_recovery_ = checkpoint.nested_recovery;
         for (auto& token : checkpoint.pending_tokens) {
-            token.activation_id = context_.run_id() + ":resume:" +
-                                  std::to_string(next_activation_sequence_++) + ":" +
-                                  token.target_node_id;
+            if (checkpoint.source_run_id != context_.run_id()) token.activation_id = context_.run_id() + ":resume:" +
+                std::to_string(next_activation_sequence_++) + ":" + token.target_node_id;
             queue_.push(std::move(token));
         }
-        if (queue_.empty()) {
+        pending_call_ = checkpoint.pending_call;
+        if (pending_call_ && checkpoint.source_run_id != context_.run_id()) pending_call_->activation_id =
+            context_.run_id() + ":resume:" + std::to_string(next_activation_sequence_++) + ":" + pending_call_->target_node_id;
+        restored_language_checkpoint_ = checkpoint.language_checkpoint_json;
+        if (queue_.empty() && !pending_call_) {
             return runtime_error(nullptr, "Hybrid checkpoint has no pending execution token");
         }
         const auto now = std::chrono::steady_clock::now();
@@ -842,9 +951,12 @@ private:
                 return runtime_error(nullptr,
                     "Hybrid checkpoint references an unknown succeeded node");
             }
-            resumed_nodes_.insert(node_id);
-            emit_node_event(ExecutionEvent::Type::kTaskSkippedByResume, *node,
-                            checkpoint_id);
+            if (initial_checkpoint_ != nullptr && checkpoint.source_run_id == context_.run_id()) {
+                succeeded_nodes_.insert(node_id);
+            } else {
+                resumed_nodes_.insert(node_id);
+                emit_node_event(ExecutionEvent::Type::kTaskSkippedByResume, *node, checkpoint_id);
+            }
         }
         for (const auto& node_id : checkpoint.handled_failure_nodes) {
             const auto* node = find_node(plan_, node_id);
@@ -858,9 +970,14 @@ private:
                 {"control.failure.route", "explicit_successor"},
                 {"resume.skipped", "true"},
             });
-            emit_node_event(ExecutionEvent::Type::kTaskFailed, *node,
-                            "restored handled failure from checkpoint");
-            emit_outcome_event(*node, outcome_route_for(plan_, node_id, "failed"), true);
+            if (initial_checkpoint_ == nullptr || checkpoint.source_run_id != context_.run_id()) {
+                std::string failure_pin = "failed";
+                for (const auto& pin : node->outputs)
+                    if (pin.kind == blueprint::PinKind::kExec && pin.exec.outcome_class == blueprint::ExecOutcomeClass::kFailure)
+                        failure_pin = pin.pin_id;
+                emit_node_event(ExecutionEvent::Type::kTaskFailed, *node, "restored handled failure from checkpoint");
+                emit_outcome_event(*node, outcome_route_for(plan_, node_id, failure_pin), true, failure_pin);
+            }
         }
         return Status::Ok();
     }
@@ -870,7 +987,7 @@ private:
         return parent.canonical() + "|" + std::string(node_id);
     }
 
-    void pause_run() {
+    void pause_run(bool for_call = false) {
         HybridExecutionCheckpoint checkpoint;
         checkpoint.context_schema_version = plan_.context_schema_version;
         checkpoint.source_run_id = context_.run_id();
@@ -886,6 +1003,7 @@ private:
         checkpoint.next_sequence = next_sequence_;
         checkpoint.next_activation_sequence = next_activation_sequence_;
         checkpoint.processed_tokens = processed_tokens_;
+        checkpoint.nested_recovery = nested_recovery_;
         auto queue_copy = queue_;
         while (!queue_copy.empty()) {
             checkpoint.pending_tokens.push_back(queue_copy.top());
@@ -903,6 +1021,8 @@ private:
                                         static_cast<std::uint64_t>(
                                             std::max<std::int64_t>(0, elapsed.count()))});
         }
+        checkpoint.pending_call = pending_call_;
+        checkpoint.language_checkpoint_json = restored_language_checkpoint_;
         checkpoint.scoped_data = context_.checkpoint_data();
         checkpoint.succeeded_nodes.assign(resumed_nodes_.begin(), resumed_nodes_.end());
         checkpoint.succeeded_nodes.insert(checkpoint.succeeded_nodes.end(),
@@ -910,6 +1030,7 @@ private:
         checkpoint.handled_failure_nodes.assign(handled_failed_nodes_.begin(),
                                                 handled_failed_nodes_.end());
         checkpoint_ = std::move(checkpoint);
+        if (for_call) return;
         paused_run_ = true;
         const auto checkpoint_id = context_.run_id() + ".hybrid.pause";
         context_.mark_paused(checkpoint_id);
@@ -976,6 +1097,7 @@ private:
                     fail(&node, dependencies);
                     return;
                 }
+                if (call_request_) return;
                 const auto materialized = activation_engine_.materialize_inputs(
                     plan_, node, context_, token.context, token.activation_id + ":inputs");
                 if (!materialized.ok()) {
@@ -1089,6 +1211,7 @@ private:
             fail(&node, dependencies);
             return;
         }
+        if (call_request_) return;
         const auto materialized = activation_engine_.materialize_inputs(
             plan_, node, context_, iteration.value(), next_activation_id(node) + ":inputs");
         if (!materialized.ok()) {
@@ -1134,7 +1257,17 @@ private:
                             std::optional<std::string_view> selected_pin = std::nullopt) {
         auto successors = successors_for(plan_, node.node_id, selected_pin);
         for (const auto* successor : successors) {
-            if (excluded_pin.has_value() && successor->source_pin_id == *excluded_pin) continue;
+            if (excluded_pin.has_value()) {
+                const auto pin = std::find_if(node.outputs.begin(), node.outputs.end(), [&](const auto& output) {
+                    return output.pin_id == successor->source_pin_id;
+                });
+                if (*excluded_pin == "failed") {
+                    if (pin != node.outputs.end() &&
+                        (pin->exec.outcome_class == blueprint::ExecOutcomeClass::kFailure ||
+                         pin->exec.outcome_class == blueprint::ExecOutcomeClass::kCancellation)) continue;
+                    if ((pin == node.outputs.end() || pin->exec.empty()) && successor->source_pin_id == "failed") continue;
+                } else if (successor->source_pin_id == *excluded_pin) continue;
+            }
             ExecutionToken token;
             token.activation_id = context_.run_id() + ":" +
                                   std::to_string(next_activation_sequence_++) + ":" +
@@ -1219,13 +1352,13 @@ private:
         if (paused_run_ && result_.paused == 0) result_.paused = 1;
         result_.completed_with_recovery =
             result_.failed == 0 && result_.cancelled == 0 && result_.paused == 0 &&
-            result_.handled_failures > 0 &&
+            (result_.handled_failures > 0 || nested_recovery_) &&
             result_.succeeded + result_.handled_failures + result_.skipped_by_cache +
                     result_.skipped_by_resume + result_.skipped_by_control ==
                 result_.total_tasks;
         result_.all_succeeded = result_.failed == 0 && result_.cancelled == 0 &&
                                 result_.paused == 0 &&
-                                result_.handled_failures == 0 &&
+                                result_.handled_failures == 0 && !nested_recovery_ &&
                                 result_.succeeded + result_.skipped_by_cache +
                                     result_.skipped_by_resume + result_.skipped_by_control ==
                                     result_.total_tasks;
@@ -1233,7 +1366,7 @@ private:
 
     void emit_outcome_event(const compiler::PlanNode& node,
                             const compiler::CompiledOutcomeRoute* route,
-                            bool handled) {
+                            bool handled, std::string_view fallback_outcome = "failed") {
         ExecutionEvent event;
         event.type = ExecutionEvent::Type::kControlOutcomeRouted;
         event.run_id = context_.run_id();
@@ -1243,7 +1376,7 @@ private:
         event.manifest_node_id = node.manifest_node_id;
         event.plugin_id = node.plugin_id;
         event.node_name = node.manifest_node_id;
-        event.outcome_id = route == nullptr ? "failed" : route->outcome_id;
+        event.outcome_id = route == nullptr ? std::string(fallback_outcome) : route->outcome_id;
         event.outcome_class = route == nullptr
             ? "failure"
             : std::string(blueprint::to_string(route->outcome_class));
@@ -1314,8 +1447,16 @@ private:
     const compiler::ExecutionPlan& plan_;
     RunContext& context_;
     NodeActivationEngine activation_engine_;
+    const HybridExecutionCheckpoint* initial_checkpoint_ = nullptr;
+    const HybridCallCompletion* completion_ = nullptr;
+    bool yield_calls_ = false;
+    std::optional<ExecutionToken> pending_call_;
+    std::optional<ExecutionToken> current_token_;
+    std::optional<HybridCallRequest> call_request_;
+    std::string restored_language_checkpoint_;
     std::priority_queue<ExecutionToken, std::vector<ExecutionToken>, TokenLater> queue_;
     std::map<std::string, LoopState> loop_states_;
+    std::map<std::string, LoopState> activation_loop_snapshot_;
     ExecutionResult result_;
     std::uint64_t next_sequence_ = 0;
     std::uint64_t next_activation_sequence_ = 0;
@@ -1328,19 +1469,74 @@ private:
     std::optional<HybridExecutionCheckpoint> checkpoint_;
     bool cancelled_run_ = false;
     bool paused_run_ = false;
+    bool nested_recovery_ = false;
     bool fatal_error_ = false;
 };
 
 }  // namespace
 
+HybridExecutionStep HybridTokenExecutor::step(const compiler::ExecutionPlan& plan, RunContext& context,
+    const HybridExecutionCheckpoint* checkpoint, const HybridCallCompletion* completion) const {
+    HybridRuntime runtime(plan, context, node_executors_, adapter_executors_, language_runtime_, checkpoint, completion, true);
+    HybridExecutionStep result;
+    result.execution = runtime.run();
+    result.checkpoint = runtime.checkpoint();
+    result.call = runtime.call_request();
+    return result;
+}
+
 ExecutionResult HybridTokenExecutor::execute(const compiler::ExecutionPlan& plan,
                                              RunContext& context) const {
     HybridSnapshotSession snapshot_session(context, plan);
-    HybridRuntime runtime(plan, context, node_executors_, adapter_executors_,
-                          language_runtime_);
-    auto result = runtime.run();
-    snapshot_session.write(result, runtime.checkpoint());
-    return result;
+    if (language_runtime_ == nullptr) {
+        HybridRuntime runtime(plan, context, node_executors_, adapter_executors_, nullptr);
+        auto result = runtime.run();
+        snapshot_session.write(result, runtime.checkpoint());
+        return result;
+    }
+    std::optional<HybridExecutionCheckpoint> checkpoint;
+    std::optional<HybridCallCompletion> completion;
+    for (;;) {
+        auto current = step(plan, context, checkpoint ? &*checkpoint : nullptr,
+                            completion ? &*completion : nullptr);
+        completion.reset();
+        if (!current.call) {
+            snapshot_session.write(current.execution, current.checkpoint);
+            return current.execution;
+        }
+        checkpoint = std::move(current.checkpoint);
+        if (!checkpoint) {
+            ExecutionResult failed; failed.failed = 1;
+            snapshot_session.write(failed, std::nullopt);
+            return failed;
+        }
+        const auto child_started = std::chrono::steady_clock::now();
+        auto invoked = !checkpoint->language_checkpoint_json.empty()
+            ? language_runtime_->resume(checkpoint->language_checkpoint_json, context)
+            : language_runtime_->invoke(current.call->target_asset_id,
+                plan.language.root_asset_id + "/" + current.call->node_id,
+                std::move(current.call->inputs), context);
+        const auto child_elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - child_started).count();
+        for (auto& loop : checkpoint->loops) loop.elapsed_ms += static_cast<std::uint64_t>(child_elapsed);
+        if (invoked.ok() && invoked.value().paused) {
+            checkpoint->language_checkpoint_json = std::move(invoked.value().checkpoint_json);
+            ExecutionResult paused;
+            paused.total_tasks = plan.nodes.size();
+            paused.paused = 1;
+            context.mark_paused(context.run_id() + ".hybrid.language.pause");
+            snapshot_session.write(paused, checkpoint);
+            return paused;
+        }
+        completion = HybridCallCompletion{};
+        if (!invoked.ok()) completion->status = invoked.status();
+        else {
+            completion->outputs = std::move(invoked.value().outputs);
+            completion->frame_id = std::move(invoked.value().frame_id);
+            completion->completed_with_recovery = invoked.value().completed_with_recovery;
+        }
+        checkpoint->language_checkpoint_json.clear();
+    }
 }
 
 }  // namespace openocean::runtime

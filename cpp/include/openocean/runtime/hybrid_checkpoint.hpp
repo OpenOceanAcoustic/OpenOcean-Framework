@@ -18,7 +18,7 @@ namespace openocean::runtime {
 
 inline constexpr std::string_view kHybridCheckpointFormat =
     "openocean.hybrid_execution_checkpoint";
-inline constexpr std::uint32_t kHybridCheckpointVersion = 3;
+inline constexpr std::uint32_t kHybridCheckpointVersion = 4;
 
 struct HybridLoopCheckpoint {
     std::string node_id;
@@ -41,12 +41,54 @@ struct HybridExecutionCheckpoint {
     std::uint64_t next_activation_sequence = 0;
     std::uint64_t processed_tokens = 0;
     std::vector<ExecutionToken> pending_tokens;
+    std::optional<ExecutionToken> pending_call;
+    std::string language_checkpoint_json;
     std::vector<HybridLoopCheckpoint> loops;
     std::map<std::string, std::vector<std::uint8_t>> scoped_data;
     std::vector<std::string> succeeded_nodes;
     std::vector<std::string> handled_failure_nodes;
+    bool nested_recovery = false;
     std::string payload_digest;
 };
+
+
+inline constexpr std::uint32_t kLanguageCheckpointVersion = 1;
+
+struct LanguageFrameCheckpoint {
+    std::string asset_id;
+    std::string asset_digest;
+    std::string frame_id;
+    std::string call_site_path;
+    std::string instance_key;
+    std::uint64_t next_node = 0;
+    bool finished = false;
+    bool completed_with_recovery = false;
+    std::string waiting_node_id;
+    std::map<std::string, std::vector<std::uint8_t>> inputs;
+    std::map<std::string, std::vector<std::uint8_t>> outputs;
+    std::string hybrid_checkpoint_json;
+    std::uint64_t owned_node_begin = 0;
+    std::map<std::string, std::vector<std::uint8_t>> previous_state;
+    std::vector<std::string> absent_state;
+};
+
+struct LanguageExecutionCheckpoint {
+    std::string format = "openocean.language_execution_checkpoint";
+    std::uint32_t version = kLanguageCheckpointVersion;
+    std::string source_run_id;
+    std::string program_identity;
+    std::string program_digest;
+    std::vector<LanguageFrameCheckpoint> frames;
+    std::vector<std::string> owned_node_ids;
+    std::map<std::string, std::vector<std::uint8_t>> scoped_data;
+    std::map<std::string, std::vector<std::uint8_t>> pending_state;
+    std::map<std::string, std::vector<std::uint8_t>> committed_state;
+    std::map<std::string, std::uint64_t> invocation_counters;
+    std::string payload_digest;
+};
+
+[[nodiscard]] Result<std::string> serialize_language_checkpoint(const LanguageExecutionCheckpoint&) noexcept;
+[[nodiscard]] Result<LanguageExecutionCheckpoint> parse_language_checkpoint(std::string_view) noexcept;
 
 [[nodiscard]] std::string hybrid_version_lock_digest(
     const compiler::ExecutionPlan& plan);
