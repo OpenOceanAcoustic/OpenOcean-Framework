@@ -3,6 +3,25 @@ project(OpenOceanSdkBundleSmoke LANGUAGES CXX)
 
 find_package(OpenOceanSDK CONFIG REQUIRED)
 
+# Runtime scans run in script mode, where compiler auto-detection is unavailable.
+if(MSVC)
+    set(_expected_scan_tool dumpbin)
+else()
+    set(_expected_scan_tool objdump)
+endif()
+if(NOT CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL STREQUAL _expected_scan_tool OR
+   NOT EXISTS "${CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND}")
+    message(FATAL_ERROR "SDK runtime scanner does not match the consumer compiler")
+endif()
+if(WIN32)
+    set(_expected_scan_platform "windows+pe")
+else()
+    set(_expected_scan_platform "linux+elf")
+endif()
+if(NOT CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM STREQUAL _expected_scan_platform)
+    message(FATAL_ERROR "SDK runtime scanner does not match the consumer binary format")
+endif()
+
 set(SMOKE_FACTORY_FUNCTION "openocean::sdk_smoke::build_smoke_plugin"
     CACHE STRING "Factory used to exercise SDK CMake validation")
 set(SMOKE_PLUGIN_OUTPUT "${CMAKE_BINARY_DIR}/smoke_plugin.apkg"

@@ -1,4 +1,6 @@
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/OpenOceanRuntimeDependencyTool.cmake")
+openocean_select_runtime_dependency_tool()
 get_filename_component(_OO_SDK_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 include("${CMAKE_CURRENT_LIST_DIR}/OpenOceanSDKManifest.cmake")
 if(NOT CMAKE_SYSTEM_NAME STREQUAL OO_SDK_SYSTEM OR
@@ -234,6 +236,9 @@ function(openocean_add_plugin)
         OUTPUT "${_spec}"
         COMMAND "${CMAKE_COMMAND}" "-DEXECUTABLE=$<TARGET_FILE:${OO_PLUGIN_WORKER}>"
                 "-DOUTPUT=${_spec}.runtime-files.txt" "-DSDK_RUNTIME=${_OO_SDK_ROOT}/runtime"
+                "-DCMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM=${CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM}"
+                "-DCMAKE_GET_RUNTIME_DEPENDENCIES_TOOL=${CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL}"
+                "-DCMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND=${CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND}"
                 -P "${_OO_SDK_ROOT}/cmake/OpenOceanResolveRuntimeFiles.cmake"
         COMMAND ${OO_PLUGIN_TARGET}_spec_exporter
                 "$<TARGET_FILE:${OO_PLUGIN_WORKER}>" "${_spec}" "${_spec}.runtime-files.txt"
@@ -356,6 +361,9 @@ function(openocean_add_cpp_model_plugin)
         OUTPUT "${_spec}"
         COMMAND "${CMAKE_COMMAND}" "-DEXECUTABLE=$<TARGET_FILE:${OO_MODEL_TARGET}_worker>"
                 "-DOUTPUT=${_spec}.runtime-files.txt" "-DSDK_RUNTIME=${_OO_SDK_ROOT}/runtime"
+                "-DCMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM=${CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM}"
+                "-DCMAKE_GET_RUNTIME_DEPENDENCIES_TOOL=${CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL}"
+                "-DCMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND=${CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND}"
                 -P "${_OO_SDK_ROOT}/cmake/OpenOceanResolveRuntimeFiles.cmake"
         COMMAND ${OO_MODEL_TARGET}_spec_exporter
                 "$<TARGET_FILE:${OO_MODEL_TARGET}_worker>" "${_spec}" "${_spec}.runtime-files.txt"

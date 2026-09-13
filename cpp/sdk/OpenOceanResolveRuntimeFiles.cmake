@@ -7,6 +7,11 @@ if(WIN32)
 else()
     set(_exclude "/ld-linux[^/]*\\.so" "/lib(c|m|pthread|dl|rt|resolv)\\.so")
 endif()
+foreach(_setting IN ITEMS PLATFORM TOOL COMMAND)
+    if(NOT CMAKE_GET_RUNTIME_DEPENDENCIES_${_setting})
+        message(FATAL_ERROR "Runtime dependency scanner ${_setting} was not selected at configure time")
+    endif()
+endforeach()
 file(GET_RUNTIME_DEPENDENCIES EXECUTABLES "${EXECUTABLE}"
     DIRECTORIES "${SDK_RUNTIME}"
     RESOLVED_DEPENDENCIES_VAR _resolved UNRESOLVED_DEPENDENCIES_VAR _unresolved

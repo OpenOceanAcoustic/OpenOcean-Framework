@@ -82,7 +82,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        compiler: [cl, clang-cl]
+        include:
+          - compiler: cl
+            asan: 'OFF'
+          - compiler: clang-cl
+            asan: 'ON'
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
@@ -94,14 +98,13 @@ jobs:
       - name: Configure Windows compiler
         shell: pwsh
         run: |
-          $asan = if ('${{ matrix.compiler }}' -eq 'clang-cl') { 'ON' } else { 'OFF' }
           cmake -S . -B build/windows-${{ matrix.compiler }} -G Ninja `
             -DCMAKE_BUILD_TYPE=RelWithDebInfo `
             -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} `
             -DCMAKE_C_COMPILER=${{ matrix.compiler }} `
             -DOPENOCEAN_BUILD_SDK_BUNDLE=ON `
             "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
-            -DOPENOCEAN_ENABLE_ASAN=$asan -DOPENOCEAN_WERROR=ON
+            "-DOPENOCEAN_ENABLE_ASAN=${{ matrix.asan }}" -DOPENOCEAN_WERROR=ON
       - run: cmake --build build/windows-${{ matrix.compiler }} -j 4
       - name: Test native behavior
         shell: pwsh

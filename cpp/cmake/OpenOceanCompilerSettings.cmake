@@ -57,12 +57,16 @@ function(oo_apply_compiler_warnings target_name)
             /W4
             /permissive-
             /Zc:__cplusplus
-            /Zc:preprocessor
             /wd4100
             /wd4127
             /wd4834
             /wd4996
         )
+        # clang-cl already uses its conforming preprocessor and rejects this
+        # cl-only compatibility switch as unused under /WX.
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+            target_compile_options(${target_name} PRIVATE /Zc:preprocessor)
+        endif()
         if(OPENOCEAN_WERROR)
             target_compile_options(${target_name} PRIVATE /WX)
         endif()
