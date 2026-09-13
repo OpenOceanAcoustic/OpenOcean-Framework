@@ -22,7 +22,8 @@
     "test_execution_plan_validator",
     "test_graph_compiler",
     "test_hybrid_control_compiler",
-    "test_versioned_execution_plan"
+    "test_versioned_execution_plan",
+    "test_reference_control_model"
   ],
   "test_dependencies": {
     "test_execution_plan_validator": [
@@ -40,6 +41,11 @@
       "contracts",
       "plugin_execution",
       "runtime"
+    ],
+    "test_reference_control_model": [
+      "application",
+      "runtime",
+      "identity"
     ]
   }
 }

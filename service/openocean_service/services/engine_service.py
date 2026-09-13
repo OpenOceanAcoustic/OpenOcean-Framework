@@ -473,6 +473,18 @@ class EngineService:
         })
         return self._save_graph_mutation(record, command)
 
+    def update_plugin_reference(self, session_id: str, node_id: str,
+                                template_id: str, expected_revision: int) -> dict:
+        record = self.store.get_session(session_id)
+        self._reject_graph_edit_if_active(record)
+        self._ensure_host_session(record)
+        self._sync_graph_or_sample_to_host(record)
+        command = self._host_command({
+            "command": "update_node_plugin_reference", "session_id": self._host_session_id(session_id),
+            "node_id": node_id, "template_id": template_id, "expected_revision": expected_revision,
+        })
+        return self._save_graph_mutation(record, command)
+
     def set_graph_execution_model(
         self,
         session_id: str,
@@ -1000,6 +1012,7 @@ class EngineService:
             "graph_revision": record.graph_revision,
             "created_node_id": str(mutation.get("created_node_id", "")),
             "created_edge_id": str(mutation.get("created_edge_id", "")),
+            "updated_node_id": str(mutation.get("updated_node_id", "")),
             "affected_binding_count": int(mutation.get("affected_binding_count", 0)),
             "graph_json": _json_value(record.graph_json),
         }

@@ -197,6 +197,7 @@ struct GraphMutationResult {
     SessionSummary session;
     std::string created_node_id;
     std::string created_edge_id;
+    std::string updated_node_id{};
     std::size_t affected_binding_count = 0;
     std::string graph_json;
 };
@@ -268,6 +269,8 @@ struct CreateNodeFromTemplateRequest {
     std::string template_id;
     double position_x = 0.0;
     double position_y = 0.0;
+    std::string replace_node_id{};
+    std::optional<std::uint64_t> expected_revision{};
 };
 
 struct ConnectBlueprintSocketsRequest {

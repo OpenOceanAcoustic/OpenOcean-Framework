@@ -9,6 +9,7 @@ from openocean_service.models.graphs import (
     ConnectExecSocketsRequest,
     CreateFlowNodeRequest,
     CreateNodeFromTemplateRequest,
+    UpdatePluginReferenceRequest,
     ConnectSocketsRequest,
     UpdateNodeFieldRequest,
     GraphPatchRequest,
@@ -210,3 +211,10 @@ def validate_graph(session_id: str, service: EngineService = Depends(engine_serv
         "ok": bool(result.get("validation_ok", result.get("ok", False))),
         "result": result.get("result", result),
     }
+
+
+@router.put("/nodes/{node_id}/plugin-reference", response_model=GraphMutationResponse,
+            summary="Explicitly update one parent call site to an installed plugin template")
+def update_plugin_reference(session_id: str, node_id: str, request: UpdatePluginReferenceRequest,
+                            service: EngineService = Depends(engine_service)) -> dict:
+    return service.update_plugin_reference(session_id, node_id, request.template_id, request.expected_revision)

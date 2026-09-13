@@ -476,6 +476,7 @@ export interface GraphMutationResponse {
   graph_revision: number;
   created_node_id?: string;
   created_edge_id?: string;
+  updated_node_id?: string;
   affected_binding_count?: number;
   graph_json: OpenOceanGraph;
 }
@@ -1077,4 +1078,15 @@ async function ensureOk(response: Response, prefix: string): Promise<void> {
     if (text) message = `${message} ${text.slice(0, 240)}`;
   }
   throw new Error(message);
+}
+
+
+export async function updatePluginReference(sessionId: string, nodeId: string,
+  templateId: string, expectedRevision: number): Promise<GraphMutationResponse> {
+  const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes/${encodeURIComponent(nodeId)}/plugin-reference`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ template_id: templateId, expected_revision: expectedRevision }),
+  });
+  await ensureOk(response, '插件引用更新失败，请检查版本冲突或接口变化');
+  return response.json() as Promise<GraphMutationResponse>;
 }

@@ -1805,6 +1805,12 @@
             "description": "Mutated UI session id.",
             "title": "Session Id",
             "type": "string"
+          },
+          "updated_node_id": {
+            "default": "",
+            "description": "Existing call site explicitly updated by the backend.",
+            "title": "Updated Node Id",
+            "type": "string"
           }
         },
         "required": [
@@ -3557,6 +3563,25 @@
           "value"
         ],
         "title": "UpdateNodeFieldRequest",
+        "type": "object"
+      },
+      "UpdatePluginReferenceRequest": {
+        "properties": {
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "template_id": {
+            "title": "Template Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template_id",
+          "expected_revision"
+        ],
+        "title": "UpdatePluginReferenceRequest",
         "type": "object"
       },
       "ValidateCompositeRequest": {
@@ -7977,6 +8002,67 @@
           }
         },
         "summary": "Set an unconnected plugin input field",
+        "tags": [
+          "graphs"
+        ]
+      }
+    },
+    "/sessions/{session_id}/graph/nodes/{node_id}/plugin-reference": {
+      "put": {
+        "operationId": "update_plugin_reference_sessions__session_id__graph_nodes__node_id__plugin_reference_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePluginReferenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphMutationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Explicitly update one parent call site to an installed plugin template",
         "tags": [
           "graphs"
         ]

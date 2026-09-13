@@ -57,6 +57,7 @@ const std::vector<AppControlCommandDescriptor>& application_control_commands() {
         {"create_value_control_for_socket", "graph", {"session_id", "target_node_id", "target_pin_id", "target_field"}, "Create a value control node and field binding for an input socket.", true, true, true},
         {"create_sink_for_socket", "graph", {"session_id", "source_node_id", "source_pin_id", "source_field"}, "Create a sink node and field binding for an output socket.", true, true, true},
         {"create_node_from_template", "graph", {"session_id", "template_id"}, "Create a backend-declared node template.", true, true, true},
+        {"update_node_plugin_reference", "graph", {"session_id", "node_id", "template_id", "expected_revision"}, "Explicitly update one call site while preserving compatible bindings.", true, true, true},
         {"create_flow_node", "graph", {"session_id", "kind"}, "Create one Framework-owned control-flow node.", true, true, true},
         {"connect_blueprint_sockets", "graph", {"session_id", "source_node_id", "source_pin_id", "target_node_id", "target_pin_id"}, "Connect typed data field sockets.", true, true, true},
         {"connect_exec_sockets", "graph", {"session_id", "source_node_id", "source_pin_id", "target_node_id", "target_pin_id"}, "Connect two execution-token sockets.", true, true, true},

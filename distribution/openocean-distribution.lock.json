@@ -16,7 +16,7 @@
       "contracts": {
         "rest": "openocean.service.rest.v1"
       },
-      "openapi_sha256": "81033156c81e0cae63658b8dbe215f6dfab89924c4cb11d6eebb0b41a2d3d022",
+      "openapi_sha256": "2be2873d52261eee163319e9eaa509d43bbb488a678ef5c47dbdada83ee6119d",
       "path": "service"
     },
     "studio": {

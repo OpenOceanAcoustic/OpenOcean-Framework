@@ -794,6 +794,7 @@ bool parse_interactive_args(int argc,
     return Json{
         {"session", session_json(result.session)},
         {"created_node_id", result.created_node_id},
+                {"updated_node_id", result.updated_node_id},
         {"created_edge_id", result.created_edge_id},
         {"affected_binding_count", result.affected_binding_count},
         {"graph_json", result.graph_json},
@@ -1934,12 +1935,19 @@ parse_blueprint_transaction(const Json& command) {
         return out;
     }
 
-    if (name == "create_node_from_template") {
+    if (name == "create_node_from_template" || name == "update_node_plugin_reference") {
         openocean::app::CreateNodeFromTemplateRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.template_id = command.value("template_id", std::string{});
         request.position_x = command.value("position_x", 0.0);
         request.position_y = command.value("position_y", 0.0);
+        if (name == "update_node_plugin_reference") {
+            request.replace_node_id = command.value("node_id", std::string{});
+            if (command.contains("expected_revision"))
+                request.expected_revision = command.at("expected_revision").get<std::uint64_t>();
+            if (request.replace_node_id.empty()) return command_failure(name, host_status(
+                openocean::ErrorCode::kFieldMissing, "node_id is required", "node_id", "Select a parent call site."));
+        }
         auto mutation = engine.create_node_from_template(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
         auto out = command_success(name);

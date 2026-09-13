@@ -13,6 +13,7 @@ import {
   createSession,
   deriveCompositePackage,
   createNodeFromTemplate,
+  updatePluginReference,
   createFlowNode,
   connectBlueprintSockets,
   connectExecSockets,
@@ -88,6 +89,7 @@ import { WatchPanel } from './panels/WatchPanel';
 import { ProjectExplorer } from './project/ProjectExplorer';
 import type { CompositeBuildDraft } from './project/CompositePackagePanel';
 import { CompositeExplorer, type CompositeLocation } from './project/CompositeExplorer';
+import { PluginReferencePanel } from './project/PluginReferencePanel';
 import { diagnosticProblems, frameSourceLocation } from './diagnosticNavigation';
 import {
   CompositePublishPanel,
@@ -477,10 +479,31 @@ export function ScratchStudio() {
     },
     onError: appendError,
   });
+  const updateReferenceMutation = useMutation({
+    mutationFn: (templateId: string) => authoringQueueRef.current.run(async () => {
+      if (!selectedNodeId) throw new Error('请选择父级调用点');
+      const template = nodeTemplatesQuery.data?.templates.find((item) => item.node_template_id === templateId);
+      if (!template) throw new Error('目标插件模板已不可用，请刷新插件列表');
+      const inspected = await inspectPlugin(template.plugin_id, template.plugin_version);
+      const mutation = await updatePluginReference(sessionId, selectedNodeId, templateId, graphRevisionRef.current);
+      return { mutation, inspected };
+    }),
+    onSuccess: ({ mutation, inspected }) => {
+      const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
+      setPluginMetadata(nextMetadata);
+      const converted = graphToReactFlow(mutation.graph_json, {
+        pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates,
+        payloadDrafts: nodePayloadDrafts,
+      });
+      setNodes(converted.nodes); setEdges(converted.edges);
+      recordGraphRevision(mutation.graph_revision);
+      appendLog(`调用引用已更新 ${mutation.updated_node_id}，校验 ${mutation.affected_binding_count ?? 0} 条连线`);
+      void projectHistoryQuery.refetch();
+    },
+    onError: appendError,
+  });
   const validateMutation = useMutation({
     mutationFn: async () => {
-      const local = preflightBlueprint(flowNodes, edges);
-      if (local.length > 0) throw new Error(`蓝图预检失败：${local[0].message}`);
       return validateGraph(sessionId);
     },
     onSuccess: (result) => {
@@ -491,8 +514,6 @@ export function ScratchStudio() {
   });
   const runMutation = useMutation({
     mutationFn: async () => {
-      const local = preflightBlueprint(flowNodes, edges);
-      if (local.length > 0) throw new Error(`蓝图预检失败：${local[0].message}`);
       const validated = await validateGraph(sessionId);
       setValidationProblems(diagnosticProblems(validated.result, '编译器'));
       if (!validated.ok) throw new Error('后端蓝图校验未通过，运行未启动。');
@@ -707,7 +728,7 @@ export function ScratchStudio() {
     || loadSampleMutation.isPending || createTemplateNodeMutation.isPending || validateMutation.isPending || runMutation.isPending
     || createProjectMutation.isPending || openProjectMutation.isPending || createAssetMutation.isPending
     || deriveCompositeMutation.isPending || buildCompositeMutation.isPending
-    || publishCompositeMutation.isPending;
+    || publishCompositeMutation.isPending || updateReferenceMutation.isPending;
 
   function selectNode(nodeId: string) {
     dispatch({ type: 'node/select', nodeId });
@@ -1247,7 +1268,7 @@ export function ScratchStudio() {
           onUndo={() => undoMutation.mutate()}
           onRedo={() => redoMutation.mutate()}
           validateDisabled={Boolean(compositeView) || !sessionId || validateMutation.isPending}
-          runDisabled={Boolean(compositeView) || !sessionId || runMutation.isPending || preflightProblems.length > 0}
+          runDisabled={Boolean(compositeView) || !sessionId || runMutation.isPending}
           debugDisabled={!sessionId || debugRunMutation.isPending || graphEditDisabled}
           debugControlDisabled={debugState !== 'paused' || debugActionMutation.isPending}
           pauseDisabled={run?.lifecycle !== 'running' || pauseMutation.isPending}
@@ -1330,6 +1351,15 @@ export function ScratchStudio() {
         </div>
       }
       inspector={
+        <>
+        {selectedNode && typeof selectedNode.data.pluginId === 'string' ? <PluginReferencePanel
+          key={selectedNode.id}
+          nodeId={selectedNode.id} pluginId={selectedNode.data.pluginId}
+          version={String(selectedNode.data.pluginVersion ?? '')}
+          templates={nodeTemplatesQuery.data?.templates ?? []}
+          connectionCount={edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id).length}
+          disabled={graphEditDisabled || updateReferenceMutation.isPending}
+          onUpdate={(templateId) => updateReferenceMutation.mutate(templateId)} /> : null}
         <ScratchInspectorPanel
           contract={contractQuery.data}
           contractLoading={contractQuery.isLoading}
@@ -1349,6 +1379,7 @@ export function ScratchStudio() {
           onLoadSnapshot={() => snapshotMutation.mutate()}
           onLoadReport={() => reportMutation.mutate()}
         />
+        </>
       }
       breakpoints={<BreakpointsPanel
         breakpoints={studioState.breakpoints}

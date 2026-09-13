@@ -211,6 +211,7 @@ class GraphMutationResponse(BaseModel):
     graph_revision: int = Field(description="New graph revision.")
     created_node_id: str = Field(description="Node id created by the backend.")
     created_edge_id: str = Field(description="Edge id created by the backend.")
+    updated_node_id: str = Field(default="", description="Existing call site explicitly updated by the backend.")
     affected_binding_count: int = Field(default=0, description="Number of field bindings created or changed atomically.")
     graph_json: dict[str, Any] | str = Field(description="Updated Blueprint Graph JSON.")
 
@@ -219,6 +220,11 @@ class CreateNodeFromTemplateRequest(BaseModel):
     template_id: str
     position_x: float = 0.0
     position_y: float = 0.0
+
+
+class UpdatePluginReferenceRequest(BaseModel):
+    template_id: str
+    expected_revision: int = Field(ge=0)
 
 
 class SetExecutionModelRequest(BaseModel):

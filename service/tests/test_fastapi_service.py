@@ -869,3 +869,23 @@ def test_typed_project_asset_lifecycle_stays_on_engine_transactions(
     reloaded = client.get(f"/projects/{project_id}/assets/{asset_id}")
     assert reloaded.status_code == 200, reloaded.text
     assert reloaded.json()["asset"]["display_name"] == "Renamed"
+
+
+def test_explicit_plugin_reference_update_uses_native_revision_and_preserves_node(client, core_chain_apkg: Path) -> None:
+    response = client.post("/plugins/install", json={"apkg_path": str(core_chain_apkg)})
+    assert response.status_code == 200, response.text
+    assert client.post("/sessions", json={"session_id": "parent.reference"}).status_code == 200
+    template = next(item for item in client.get("/blueprint/node-templates").json()["templates"]
+                    if item["plugin_id"] == "openocean.example.core_chain")
+    created = client.post("/sessions/parent.reference/graph/nodes", json={"template_id": template["node_template_id"]})
+    assert created.status_code == 200, created.text
+    node_id = created.json()["created_node_id"]
+    revision = created.json()["graph_revision"]
+    endpoint = f"/sessions/parent.reference/graph/nodes/{node_id}/plugin-reference"
+    stale = client.put(endpoint, json={"template_id": template["node_template_id"], "expected_revision": revision - 1})
+    assert stale.status_code == 409, stale.text
+    updated = client.put(endpoint, json={"template_id": template["node_template_id"], "expected_revision": revision})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["updated_node_id"] == node_id
+    assert updated.json()["created_node_id"] == ""
+    assert len(updated.json()["graph_json"]["nodes"]) == 1

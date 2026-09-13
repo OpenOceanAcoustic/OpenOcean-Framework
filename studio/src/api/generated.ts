@@ -1426,6 +1426,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/graph/nodes/{node_id}/plugin-reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Explicitly update one parent call site to an installed plugin template */
+        put: operations["update_plugin_reference_sessions__session_id__graph_nodes__node_id__plugin_reference_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/graph/socket-control": {
         parameters: {
             query?: never;
@@ -2711,6 +2728,12 @@ export interface components {
              * @description Mutated UI session id.
              */
             session_id: string;
+            /**
+             * Updated Node Id
+             * @description Existing call site explicitly updated by the backend.
+             * @default
+             */
+            updated_node_id: string;
         };
         /**
          * GraphPatchRequest
@@ -3771,6 +3794,13 @@ export interface components {
             pin_id: string;
             /** Value */
             value: unknown;
+        };
+        /** UpdatePluginReferenceRequest */
+        UpdatePluginReferenceRequest: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Template Id */
+            template_id: string;
         };
         /** ValidateCompositeRequest */
         ValidateCompositeRequest: {
@@ -6809,6 +6839,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateNodeFieldRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphMutationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_plugin_reference_sessions__session_id__graph_nodes__node_id__plugin_reference_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePluginReferenceRequest"];
             };
         };
         responses: {

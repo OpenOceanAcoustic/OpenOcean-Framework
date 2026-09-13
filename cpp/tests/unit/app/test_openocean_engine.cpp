@@ -1789,3 +1789,72 @@ TEST_CASE("Engine admits four overlapping runs and isolates cancellation and dra
     REQUIRE(result.ok());
     REQUIRE(result.value().ok());
 }
+
+TEST_CASE("Explicit parent plugin updates preserve call sites and reject stale or incompatible interfaces",
+          "[unit][app][plugin][revision]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    install_mock_process_package(engine, temp.path / "reference-v1.apkg");
+    auto editor = plugin::build_core_chain_process_worker_package(OO_PROCESS_POOL_MOCK_WORKER_PATH).spec;
+    editor.version = "2.0.0";
+    auto package = plugin::build_sdk_package_from_spec(editor, plugin::SdkExecutorKind::kProcessWorker,
+                                                      OO_PROCESS_POOL_MOCK_WORKER_PATH);
+    plugin::PluginPackageSpec spec;
+    spec.plugin = package;
+    spec.execution.kind = plugin::PackageExecutionKind::kNativeWorker;
+    spec.execution.entrypoint = "runtime/" + std::filesystem::path(OO_PROCESS_POOL_MOCK_WORKER_PATH).filename().string();
+    spec.nodes.push_back(plugin::PackageNodeContract{
+        std::string(plugin::kCoreChainNodeId), plugin::PluginNodeRole::kAlgorithm, std::nullopt,
+        plugin::PluginNodeActivationMode::kExecAction});
+    package.package_spec_json = plugin::plugin_package_spec_to_json(spec).dump();
+    REQUIRE(plugin::build_apkg_package(package, temp.path / "reference-v2.apkg").ok());
+    REQUIRE(engine.install_plugin(temp.path / "reference-v2.apkg").ok());
+    const auto templates = engine.list_blueprint_node_templates().value();
+    const auto lookup = [&](std::string_view version) {
+        const auto found = std::find_if(templates.begin(), templates.end(), [&](const auto& item) {
+            return item.plugin_id == plugin::kCoreChainPluginId && item.plugin_version == version;
+        });
+        REQUIRE(found != templates.end());
+        return found->node_template_id;
+    };
+    REQUIRE(engine.create_session("reference").ok());
+    app::CreateNodeFromTemplateRequest request;
+    request.session_id = "reference";
+    request.template_id = lookup("1.0.0");
+    const auto first = engine.create_node_from_template(request).value().created_node_id;
+    const auto second = engine.create_node_from_template(request).value().created_node_id;
+    app::GraphPatch patch;
+    app::GraphPatchOperation operation;
+    operation.kind = app::GraphPatchKind::kAddEdge;
+    operation.edge.id = "preserved-edge";
+    operation.edge.from_node_id = first;
+    operation.edge.from_pin_id = "done";
+    operation.edge.to_node_id = second;
+    operation.edge.to_pin_id = "in";
+    operation.edge.kind = blueprint::EdgeKind::kExec;
+    patch.operations.push_back(operation);
+    REQUIRE(engine.apply_graph_patch("reference", patch).ok());
+    const auto before = blueprint::BlueprintDocument::from_json(engine.export_blueprint_document_json("reference").value()).value();
+    request.template_id = lookup("2.0.0");
+    request.replace_node_id = first;
+    REQUIRE(engine.create_node_from_template(request).is_error()); // revision is mandatory
+    request.expected_revision = before.revision;
+    auto updated = engine.create_node_from_template(request);
+    REQUIRE(updated.ok());
+    CHECK(updated.value().updated_node_id == first);
+    CHECK(updated.value().affected_binding_count == 1);
+    const auto after = blueprint::BlueprintDocument::from_json(engine.export_blueprint_document_json("reference").value()).value();
+    CHECK(after.graph.nodes.size() == before.graph.nodes.size());
+    CHECK(after.graph.edges == before.graph.edges);
+    CHECK(after.graph.find_node(first)->plugin_version == "2.0.0");
+    CHECK(after.graph.find_node(second)->plugin_version == "1.0.0");
+    REQUIRE(engine.create_node_from_template(request).is_error()); // stale revision cannot overwrite
+    const auto incompatible = std::find_if(templates.begin(), templates.end(), [](const auto& item) {
+        return item.manifest_node_id == "Builtin.Value.Number";
+    });
+    REQUIRE(incompatible != templates.end());
+    request.template_id = incompatible->node_template_id;
+    request.expected_revision = after.revision;
+    REQUIRE(engine.create_node_from_template(request).is_error());
+    CHECK(engine.export_blueprint_document_json("reference").value() == after.to_json());
+}

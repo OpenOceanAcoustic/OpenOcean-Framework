@@ -3801,6 +3801,19 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     auto document = blueprint::BlueprintDocument::from_json(document_text.value());
     if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
 
+    const auto* previous = request.replace_node_id.empty() ? nullptr :
+        document.value().graph.find_node(request.replace_node_id);
+    if (!request.replace_node_id.empty()) {
+        if (!request.expected_revision.has_value() ||
+            *request.expected_revision != document.value().revision) {
+            return Result<GraphMutationResult>::Error(app_status(ErrorCode::kInvalidArgument,
+                "plugin reference update requires the current asset revision", "expected_revision",
+                "Reload the parent asset and explicitly retry this call-site update."));
+        }
+        if (previous == nullptr) return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "parent call site does not exist", "node_id",
+            "Select an existing parent call site."));
+    }
     blueprint::Node node;
     node.id = unique_node_id(document.value().graph, templ_it->manifest_node_id);
     node.manifest_node_id = templ_it->manifest_node_id;
@@ -3830,6 +3843,7 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     }
     node.metadata.position_x = request.position_x;
     node.metadata.position_y = request.position_y;
+    if (previous != nullptr) { node.id = previous->id; node.metadata = previous->metadata; }
     Json default_payload = Json::object();
     for (const auto& socket : templ_it->sockets) {
         auto& pins = socket.direction == SocketDirection::kInput ? node.inputs : node.outputs;
@@ -3859,13 +3873,39 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
         }
     }
 
+    std::size_t affected_bindings = 0;
+    if (previous != nullptr) {
+        // Existing wires retain their identities and bindings. An incompatible interface
+        // must be explicitly reconnected instead of losing edges during an update.
+        for (const auto& edge : document.value().graph.edges) {
+            const bool source = edge.from_node_id == previous->id;
+            const bool target = edge.to_node_id == previous->id;
+            if (!source && !target) continue;
+            const auto& pin_id = source ? edge.from_pin_id : edge.to_pin_id;
+            const auto& old_pins = source ? previous->outputs : previous->inputs;
+            const auto& new_pins = source ? node.outputs : node.inputs;
+            const auto old_pin = std::find_if(old_pins.begin(), old_pins.end(),
+                [&](const auto& pin) { return pin.id == pin_id; });
+            const auto new_pin = std::find_if(new_pins.begin(), new_pins.end(),
+                [&](const auto& pin) { return pin.id == pin_id; });
+            if (old_pin == old_pins.end() || new_pin == new_pins.end() ||
+                old_pin->kind != new_pin->kind || old_pin->direction != new_pin->direction ||
+                old_pin->schema_id != new_pin->schema_id ||
+                old_pin->type_id != new_pin->type_id || old_pin->exec != new_pin->exec) {
+                return Result<GraphMutationResult>::Error(app_status(ErrorCode::kInvalidArgument,
+                    "updated plugin interface is incompatible with connected pin " + pin_id,
+                    "edges." + edge.id, "Review this call site and reconnect the changed public interface."));
+            }
+            affected_bindings += std::max(std::size_t{1}, edge.field_bindings.size());
+        }
+    }
     GraphPatch patch;
     patch.expected_revision = document.value().revision;
     GraphPatchOperation operation;
-    operation.kind = GraphPatchKind::kAddNode;
+    operation.kind = previous ? GraphPatchKind::kUpdateNode : GraphPatchKind::kAddNode;
     operation.node = node;
     patch.operations.push_back(std::move(operation));
-    if (!default_payload.empty()) {
+    if (previous == nullptr && !default_payload.empty()) {
         GraphPatchOperation payload_operation;
         payload_operation.kind = GraphPatchKind::kSetNodePayloadJson;
         payload_operation.node_id = node.id;
@@ -3876,7 +3916,9 @@ Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     if (!status.ok()) return Result<GraphMutationResult>::Error(status);
     auto graph = export_graph_json(request.session_id);
     GraphMutationResult result;
-    result.created_node_id = node.id;
+    if (previous) result.updated_node_id = node.id;
+    else result.created_node_id = node.id;
+    result.affected_binding_count = affected_bindings;
     result.graph_json = graph.ok() ? graph.value() : std::string{};
     for (const auto& session : list_sessions()) {
         if (session.session_id == request.session_id) result.session = session;
