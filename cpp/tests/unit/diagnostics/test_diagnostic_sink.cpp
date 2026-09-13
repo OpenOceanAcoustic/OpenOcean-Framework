@@ -142,3 +142,19 @@ TEST_CASE("DiagnosticSink: 多线程并发写入", "[diagnostics][thread]") {
 
     REQUIRE(sink.count() == kThreads * kMsgs);
 }
+
+TEST_CASE("Diagnostic preserves native status location and explicit overrides", "[diagnostics]") {
+    const auto status = openocean::Status::Error(
+        openocean::ErrorCode::kTypeMismatch, "invalid input", "compiler",
+        "inner-node", "input", "inputs.value", "Bind a compatible value.");
+    const auto diagnostic = Diagnostic::from_status(status, "run-1");
+    REQUIRE(diagnostic.node_id == "inner-node");
+    REQUIRE(diagnostic.pin_id == "input");
+    REQUIRE(diagnostic.field_path == "inputs.value");
+    REQUIRE(diagnostic.suggestion == "Bind a compatible value.");
+    REQUIRE(diagnostic.run_id == "run-1");
+    const auto overridden = Diagnostic::from_status(status, "run-2", "outer-node", "public-input");
+    REQUIRE(overridden.node_id == "outer-node");
+    REQUIRE(overridden.pin_id == "public-input");
+    REQUIRE(overridden.field_path == diagnostic.field_path);
+}

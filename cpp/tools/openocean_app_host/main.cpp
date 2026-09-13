@@ -85,6 +85,8 @@ void print_usage(std::ostream& out) {
         {"pin_id", diagnostic.pin_id},
         {"field_path", diagnostic.field_path},
         {"suggestion", diagnostic.suggestion},
+        {"asset_id", diagnostic.asset_id},
+        {"call_site_path", diagnostic.call_site_path},
     };
 }
 

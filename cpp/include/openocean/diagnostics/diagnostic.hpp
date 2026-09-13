@@ -37,6 +37,9 @@ struct Diagnostic {
     std::string field_path;                 ///< 字段路径（点分隔）
     std::string suggestion;                 ///< 修复建议
 
+    std::string asset_id{};                 ///< Locked authoring asset identity
+    std::string call_site_path{};           ///< Exact nested invocation path
+
     /// @brief 构建一条简单的错误消息。
     [[nodiscard]] static Diagnostic error(std::string code, std::string message) noexcept {
         Diagnostic d;
@@ -74,8 +77,10 @@ struct Diagnostic {
         d.code     = std::string(to_string(s.code()));
         d.message  = s.message();
         d.run_id   = run_id;
-        d.node_id  = node_id;
-        d.pin_id   = pin_id;
+        d.node_id  = node_id.empty() ? s.node_id() : node_id;
+        d.pin_id   = pin_id.empty() ? s.pin_id() : pin_id;
+        d.field_path = s.field_path();
+        d.suggestion = s.suggestion();
         return d;
     }
 

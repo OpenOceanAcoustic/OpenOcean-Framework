@@ -165,6 +165,8 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
         {"pin_id", diagnostic.pin_id},
         {"field_path", diagnostic.field_path},
         {"suggestion", diagnostic.suggestion},
+        {"asset_id", diagnostic.asset_id},
+        {"call_site_path", diagnostic.call_site_path},
     };
 }
 
@@ -178,6 +180,8 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     diagnostic.pin_id = j.value("pin_id", "");
     diagnostic.field_path = j.value("field_path", "");
     diagnostic.suggestion = j.value("suggestion", "");
+    diagnostic.asset_id = j.value("asset_id", "");
+    diagnostic.call_site_path = j.value("call_site_path", "");
     return diagnostic;
 }
 

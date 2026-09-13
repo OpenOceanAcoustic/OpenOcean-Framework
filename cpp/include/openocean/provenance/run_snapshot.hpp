@@ -83,6 +83,9 @@ struct DiagnosticRecord {
     std::string field_path;
     std::string suggestion;
 
+    std::string asset_id{};
+    std::string call_site_path{};
+
     [[nodiscard]] bool operator==(const DiagnosticRecord& rhs) const noexcept;
 };
 

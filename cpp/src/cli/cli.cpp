@@ -479,6 +479,8 @@ nlohmann::json diagnostic_to_json(const diagnostics::Diagnostic& diagnostic) {
         {"pin_id", diagnostic.pin_id},
         {"field_path", diagnostic.field_path},
         {"suggestion", diagnostic.suggestion},
+        {"asset_id", diagnostic.asset_id},
+        {"call_site_path", diagnostic.call_site_path},
     };
 }
 

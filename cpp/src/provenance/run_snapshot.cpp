@@ -126,6 +126,8 @@ DiagnosticRecord diagnostic_record_from(const diagnostics::Diagnostic& diagnosti
     record.pin_id = diagnostic.pin_id;
     record.field_path = diagnostic.field_path;
     record.suggestion = diagnostic.suggestion;
+    record.asset_id = diagnostic.asset_id;
+    record.call_site_path = diagnostic.call_site_path;
     return record;
 }
 
@@ -296,7 +298,9 @@ bool DiagnosticRecord::operator==(const DiagnosticRecord& rhs) const noexcept {
            node_id == rhs.node_id &&
            pin_id == rhs.pin_id &&
            field_path == rhs.field_path &&
-           suggestion == rhs.suggestion;
+           suggestion == rhs.suggestion &&
+           asset_id == rhs.asset_id &&
+           call_site_path == rhs.call_site_path;
 }
 
 bool CacheRecord::operator==(const CacheRecord& rhs) const noexcept {
@@ -635,6 +639,8 @@ void to_json(nlohmann::json& j, const DiagnosticRecord& record) {
         {"pin_id", record.pin_id},
         {"field_path", record.field_path},
         {"suggestion", record.suggestion},
+        {"asset_id", record.asset_id},
+        {"call_site_path", record.call_site_path},
     };
 }
 
@@ -648,6 +654,8 @@ void from_json(const nlohmann::json& j, DiagnosticRecord& record) {
     record.pin_id = string_or(j, "pin_id");
     record.field_path = string_or(j, "field_path");
     record.suggestion = string_or(j, "suggestion");
+    record.asset_id = string_or(j, "asset_id");
+    record.call_site_path = string_or(j, "call_site_path");
 }
 
 void to_json(nlohmann::json& j, const CacheRecord& record) {

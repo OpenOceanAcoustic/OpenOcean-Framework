@@ -31,6 +31,8 @@ nlohmann::json diagnostic_to_json(const diagnostics::Diagnostic& diagnostic) {
     j["pin_id"] = diagnostic.pin_id;
     j["field_path"] = diagnostic.field_path;
     j["suggestion"] = diagnostic.suggestion;
+    j["asset_id"] = diagnostic.asset_id;
+    j["call_site_path"] = diagnostic.call_site_path;
     return j;
 }
 
@@ -41,6 +43,8 @@ diagnostics::Diagnostic diagnostic_from_json(const nlohmann::json& j) {
     diagnostic.pin_id = j.value("pin_id", "");
     diagnostic.field_path = j.value("field_path", "");
     diagnostic.suggestion = j.value("suggestion", "");
+    diagnostic.asset_id = j.value("asset_id", "");
+    diagnostic.call_site_path = j.value("call_site_path", "");
     return diagnostic;
 }
 

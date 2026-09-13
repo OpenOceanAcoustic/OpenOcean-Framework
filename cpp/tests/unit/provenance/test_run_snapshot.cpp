@@ -136,6 +136,8 @@ TEST_CASE("RunSnapshotBuilder: records failed run diagnostics", "[unit][provenan
     diagnostic.run_id = "run-1";
     diagnostic.node_id = "source";
     diagnostic.field_path = "cache.runtime";
+    diagnostic.asset_id = "nested-asset";
+    diagnostic.call_site_path = "root/first/second";
     diagnostic.suggestion = "Ignore the corrupt cache entry and execute the node.";
     sink.emit(std::move(diagnostic));
 
@@ -147,6 +149,17 @@ TEST_CASE("RunSnapshotBuilder: records failed run diagnostics", "[unit][provenan
     REQUIRE(snapshot.diagnostics[0].severity == diagnostics::Severity::kError);
     REQUIRE(snapshot.diagnostics[0].code == "OO-RUNTIME-CACHE-RESTORE-001");
     REQUIRE(snapshot.diagnostics[0].node_id == "source");
+    REQUIRE(snapshot.diagnostics[0].asset_id == "nested-asset");
+    REQUIRE(snapshot.diagnostics[0].call_site_path == "root/first/second");
+    const nlohmann::json serialized = snapshot;
+    REQUIRE(serialized.get<RunSnapshot>() == snapshot);
+    auto legacy = nlohmann::json(snapshot.diagnostics[0]);
+    legacy.erase("asset_id");
+    legacy.erase("call_site_path");
+    const auto legacy_record = legacy.get<DiagnosticRecord>();
+    REQUIRE(legacy_record.asset_id.empty());
+    REQUIRE(legacy_record.call_site_path.empty());
+    REQUIRE(legacy_record.node_id == "source");
 
     const auto* source = find_node(snapshot, "source");
     REQUIRE(source != nullptr);
