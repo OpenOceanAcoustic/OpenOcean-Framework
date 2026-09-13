@@ -56,7 +56,7 @@ def run_clang_tidy(cpp_dir: Path, build_dir: Path) -> Tuple[str, List[str], int]
 
     compile_db = build_dir / "compile_commands.json"
     if not compile_db.exists():
-        return "skipped", [f"compile_commands.json 不存在（{build_dir}），请运行: cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"], 0
+        return "failed", [f"compile_commands.json 不存在（{build_dir}），请运行: cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"], 1
 
     # 收集源文件（排除 third-party 和 tests）
     source_files = []
@@ -69,18 +69,19 @@ def run_clang_tidy(cpp_dir: Path, build_dir: Path) -> Tuple[str, List[str], int]
     print(f"\n  clang-tidy 检查 {len(source_files)} 个源文件...")
 
     warnings = []
-    for f in source_files:
+    for f in sorted(source_files):
         try:
             result = subprocess.run(
                 [tidy, "-p", str(build_dir), "--quiet", str(f)],
                 capture_output=True, text=True, timeout=60
             )
-            if result.returncode != 0 and result.stdout.strip():
-                lines = result.stdout.strip().split("\n")
-                for line in lines:
-                    if "warning:" in line or "error:" in line:
-                        rel = f.relative_to(cpp_dir)
-                        warnings.append(f"{rel}: {line.strip()}")
+            output = (result.stdout or "") + "\n" + (result.stderr or "")
+            reported = [line.strip() for line in output.splitlines()
+                        if "warning:" in line or "error:" in line]
+            warnings.extend(f"{f.relative_to(cpp_dir)}: {line}" for line in reported)
+            if result.returncode != 0 and not reported:
+                detail = output.strip() or "tool exited without diagnostic output"
+                warnings.append(f"{f.relative_to(cpp_dir)}: tool exit {result.returncode}: {detail}")
         except subprocess.TimeoutExpired:
             warnings.append(f"{f.relative_to(cpp_dir)}: TIMEOUT (60s)")
         except Exception as e:
@@ -104,7 +105,7 @@ def run_cppcheck(cpp_dir: Path) -> Tuple[str, List[str], int]:
     src_dir = cpp_dir / "src"
 
     if not src_dir.exists():
-        return "skipped", ["src/ 目录不存在"], 0
+        return "failed", ["src/ 目录不存在"], 1
 
     print(f"\n  cppcheck 检查源码...")
 
@@ -117,7 +118,7 @@ def run_cppcheck(cpp_dir: Path) -> Tuple[str, List[str], int]:
                 "--suppress=unmatchedSuppression",
                 "--suppress=unusedFunction",
                 "--suppress=noExplicitConstructor",
-                f"--include={include_dir}",
+                f"-I{include_dir}",
                 "--inline-suppr",
                 "--quiet",
                 "--error-exitcode=1",
@@ -126,9 +127,11 @@ def run_cppcheck(cpp_dir: Path) -> Tuple[str, List[str], int]:
             capture_output=True, text=True, timeout=120
         )
 
-        lines = [l.strip() for l in result.stdout.split("\n") if l.strip()]
-        # 过滤掉非告警行
-        warnings = [l for l in lines if ":" in l and ("error:" in l or "warning:" in l or "style:" in l or "performance:" in l)]
+        output = (result.stdout or "") + "\n" + (result.stderr or "")
+        warnings = [line.strip() for line in output.splitlines()
+                    if any(label in line for label in ("error:", "warning:", "style:", "performance:", "portability:"))]
+        if result.returncode != 0 and not warnings:
+            warnings.append(f"cppcheck tool exit {result.returncode}: {output.strip() or 'tool exited without diagnostic output'}")
 
         if result.returncode != 0 or warnings:
             return "failed", warnings, 1
@@ -144,6 +147,7 @@ def main():
     parser.add_argument("--cpp-dir", default=None, help="C++ 项目根目录")
     parser.add_argument("--build-dir", default=None, help="构建目录（含 compile_commands.json）")
     parser.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+    parser.add_argument("--report", type=Path, help="Write all tool diagnostics to a JSON artifact")
     args = parser.parse_args()
 
     cpp_dir = Path(args.cpp_dir) if args.cpp_dir else Path(__file__).parent.parent.parent / "cpp"
@@ -171,6 +175,15 @@ def main():
         overall_status = "failed"
         all_warnings.extend(cppcheck_warnings)
 
+
+    if tidy_status == "skipped" and cppcheck_status == "skipped":
+        overall_status = "skipped"
+
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps({"status": overall_status, "tools": results},
+                                         ensure_ascii=False, indent=2), encoding="utf-8")
+
     # --- 汇总 ---
     both_skipped = (results["clang-tidy"]["status"] == "skipped" and
                     results["cppcheck"]["status"] == "skipped")
@@ -191,7 +204,7 @@ def main():
         if len(all_warnings) > 50:
             print(f"    ... 还有 {len(all_warnings) - 50} 条")
         if args.json:
-            print(json.dumps({"status": "failed", "warnings": len(all_warnings), "details": all_warnings[:100]}))
+            print(json.dumps({"status": "failed", "warnings": len(all_warnings), "details": all_warnings}))
         sys.exit(1)
     else:
         print(f"\n  ✅ 静态分析通过")

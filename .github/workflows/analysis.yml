@@ -39,4 +39,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ninja-build libyaml-cpp-dev libarchive-dev clang-tidy cppcheck
       - run: cmake --preset gcc-ci
-      - run: python3 scripts/quality_gates/run_static_analysis.py --cpp-dir cpp --build-dir build/gcc-ci
+      - run: python3 scripts/quality_gates/run_static_analysis.py --cpp-dir cpp --build-dir build/gcc-ci --report build/gcc-ci/static-analysis.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-static-analysis
+          path: build/gcc-ci/static-analysis.json
