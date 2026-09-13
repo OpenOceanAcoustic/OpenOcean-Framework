@@ -3,36 +3,17 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
-#include <cmath>
-#include <deque>
-#include <mutex>
+#include <filesystem>
 #include <nlohmann/json.hpp>
-#include <optional>
-#include <set>
-#include <thread>
-#include <tuple>
-#include <unordered_map>
-#include <unordered_set>
+#include <string>
+#include <string_view>
 #include <utility>
 
-#include "../composite_package_service.hpp"
-#include "bindings.hpp"
-#include "catalog.hpp"
-#include "document.hpp"
+#include "execution.hpp"
+#include "openocean/api/runner.hpp"
 #include "openocean/app/openocean_engine.hpp"
-#include "openocean/command/command_runtime.hpp"
-#include "openocean/compiler/blueprint_program_compiler.hpp"
-#include "openocean/hashing/hash_builder.hpp"
-#include "openocean/nodes/builtin_nodes.hpp"
-#include "openocean/process/process_pool.hpp"
-#include "openocean/process/protocol_worker_runtime.hpp"
-#include "openocean/provenance/provenance_writer.hpp"
-#include "openocean/report/html_report.hpp"
-#include "openocean/resource/atomic_file_writer.hpp"
-#include "openocean/resource/failure_artifact_materializer.hpp"
-#include "resources.hpp"
-#include "snapshot.hpp"
-#include "templates.hpp"
+#include "openocean/runtime/execution_event.hpp"
+
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;

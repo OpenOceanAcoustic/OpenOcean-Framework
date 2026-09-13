@@ -1,5 +1,15 @@
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+
 #include "diagnostics.hpp"
 #include "execution.hpp"
+#include "openocean/app/openocean_engine.hpp"
+#include "openocean/debug/debug_controller.hpp"
+#include "openocean/resource/resource_ledger.hpp"
+
 namespace openocean::app::engine {
 Result<EngineRunStatus> RunService::read_status(const std::string& run_id) const {
     std::lock_guard lock(mutex);
