@@ -14,17 +14,16 @@
 
 ## 当前产品主线
 
-OpenOcean M00-M20 是通用 Blueprint-style simulation framework：
+OpenOcean 是通用 Blueprint-style simulation framework：
 
 ```text
-Blueprint Graph
-  -> GraphCompiler
-  -> ExecutionPlan
-  -> Runner
-  -> DAG Runtime
-  -> Cache
-  -> RunSnapshot
-  -> CLI / HTML Report / E2E Gate
+Revisioned Blueprint Assets
+  -> Locked Dependency Closure
+  -> Data / Control / Call Graph Validation
+  -> Immutable Hierarchical Program
+  -> Runner / Explicit Call Frames
+  -> Payload / Artifact / State
+  -> RunSnapshot / Trace / Report
 ```
 
 ComfyUI-like dataflow 是可参考子集，长期产品形态更接近 UE5 Blueprint：typed pins、data flow、execution/control flow、subgraph、debug/provenance、可保存、可复现、可审计的图。
