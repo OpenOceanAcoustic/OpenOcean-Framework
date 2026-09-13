@@ -8,7 +8,7 @@ export function PluginReferencePanel({ nodeId, pluginId, version, templates, con
   const [target, setTarget] = useState('');
   const candidates = templates.filter((item) => item.plugin_id === pluginId && item.plugin_version !== version);
   if (!candidates.length) return null;
-  return <section className="composite-notice" aria-label="更新插件调用引用">
+  return <section className="plugin-reference-panel" aria-label="更新插件调用引用">
     <h3>插件调用引用</h3>
     <p>{pluginId}@{version}</p>
     <p>更新调用点 {nodeId}，重新校验 {connectionCount} 条连线。其他调用点保留原版本。</p>

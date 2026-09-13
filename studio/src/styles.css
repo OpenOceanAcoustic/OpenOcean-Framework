@@ -1920,3 +1920,7 @@ button {
 .composite-breadcrumb button, .composite-asset-list button, .composite-dependency-list button { text-align: left; overflow-wrap: anywhere; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; padding: 5px; cursor: pointer; }
 .composite-breadcrumb button[aria-current], .composite-asset-list button[aria-current] { border-color: #0284c7; background: #e0f2fe; }
 .problem-location, .call-stack-location { border: 0; background: transparent; color: #0369a1; cursor: pointer; text-align: left; }
+
+.plugin-reference-panel { min-width: 0; margin: 10px; padding: 10px; border: 1px solid #d2dbe3; border-radius: 4px; background: #f8fafb; overflow-wrap: anywhere; }
+.plugin-reference-panel select { max-width: 100%; }
+.plugin-reference-panel button { margin-top: 8px; }
