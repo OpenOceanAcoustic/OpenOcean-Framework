@@ -251,6 +251,13 @@ export interface CompositePackageInspection {
   root_execution_digest: string;
   max_call_depth: number;
   assets: CompositeAssetFact[];
+  // Present on servers supporting immutable installed-asset visualization.
+  asset_documents?: Record<string, {
+    asset_id: string;
+    display_name?: string;
+    document: BlueprintDocument;
+    language?: Record<string, unknown>;
+  }>;
   public_bindings: Array<Record<string, unknown>>;
   dependencies: Array<Record<string, unknown>>;
 }
@@ -407,7 +414,7 @@ export interface BlueprintNodeTemplate {
   plugin_display_name: string;
   plugin_id: string;
   plugin_version: string;
-  package_execution_kind?: 'native_worker' | 'generic_cli' | 'blueprint_program' | string;
+  package_execution_kind?: components['schemas']['BlueprintNodeTemplate']['package_execution_kind'];
   category: 'algorithm' | 'adapter' | 'output' | 'language' | 'compatibility' | string;
   node_role: 'algorithm' | 'adapter' | 'source' | 'sink' | 'visualization' | string;
   activation_mode?: 'exec_action' | 'pure_data' | string;

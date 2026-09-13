@@ -27,7 +27,9 @@ export function BlueprintCanvas({
   onEdgesDelete,
   edgeDeletionDisabled = false,
   onTemplateDrop,
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   nodes: Node[];
   edges: Edge[];
   nodeTypes: NodeTypes;
@@ -51,27 +53,32 @@ export function BlueprintCanvas({
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
+        zoomOnDoubleClick={!readOnly && !onNodeDoubleClick}
+        nodesDraggable={!readOnly}
+        nodesConnectable={!readOnly}
+        edgesReconnectable={!readOnly}
+        onNodesChange={readOnly ? undefined : onNodesChange}
+        onEdgesChange={readOnly ? undefined : onEdgesChange}
         onNodeClick={(_, node) => onNodeSelect(node.id)}
         onNodeDoubleClick={(_, node) => onNodeDoubleClick?.(node.id)}
-        onNodeDragStop={(_, node) => onNodeDragStop?.(node)}
-        onConnect={onConnect}
-        onEdgesDelete={onEdgesDelete}
+        onNodeDragStop={(_, node) => { if (!readOnly) onNodeDragStop?.(node); }}
+        onConnect={readOnly ? undefined : onConnect}
+        onEdgesDelete={readOnly ? undefined : onEdgesDelete}
         onEdgeContextMenu={(event, edge) => {
           event.preventDefault();
           setEdgeMenu({ edge, position: { x: event.clientX, y: event.clientY } });
         }}
         onPaneClick={() => setEdgeMenu(null)}
         onMoveStart={() => setEdgeMenu(null)}
-        deleteKeyCode={['Backspace', 'Delete']}
+        deleteKeyCode={readOnly || edgeDeletionDisabled ? null : ['Backspace', 'Delete']}
         onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('application/openocean-node-template')) {
+          if (!readOnly && event.dataTransfer.types.includes('application/openocean-node-template')) {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'copy';
           }
         }}
         onDrop={(event) => {
+          if (readOnly) return;
           const templateId = event.dataTransfer.getData('application/openocean-node-template');
           if (!templateId) return;
           event.preventDefault();
@@ -84,12 +91,12 @@ export function BlueprintCanvas({
       >
         <Background color="#9aa9b8" gap={22} variant={BackgroundVariant.Dots} />
         <MiniMap pannable zoomable className="studio-minimap" />
-        <Controls position="bottom-left" />
+        <Controls position="bottom-left" showInteractive={!readOnly} />
       </ReactFlow>
       {edgeMenu ? <EdgeContextMenu
         edge={edgeMenu.edge}
         position={edgeMenu.position}
-        disabled={edgeDeletionDisabled}
+        disabled={readOnly || edgeDeletionDisabled}
         onDelete={(edge) => onEdgesDelete?.([edge])}
         onDismiss={() => setEdgeMenu(null)}
       /> : null}

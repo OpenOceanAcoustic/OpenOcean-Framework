@@ -5,11 +5,17 @@ import { artifactPreview, type SnapshotSummary } from '../scratch/scratchModel';
 import type { StudioProblem } from '../studioState';
 import { PanelEmptyState } from './PanelEmptyState';
 
-export function ProblemsPanel({ problems }: { problems: StudioProblem[] }) {
+export function ProblemsPanel({ problems, onNavigate }: {
+  problems: StudioProblem[]; onNavigate?: (problem: StudioProblem) => void;
+}) {
   if (problems.length === 0) {
     return <PanelEmptyState icon={<CircleCheck size={18} />} title="暂无问题" detail="编译器和运行时诊断将显示在此处。" />;
   }
-  return <div className="problems-list">{problems.map((problem) => <div className={`problem-row ${problem.severity}`} key={problem.id}><strong>{problem.severity}</strong><span>{problem.message}</span><code>{problem.source ?? 'studio'}</code></div>)}</div>;
+  return <div className="problems-list">{problems.map((problem) => <div className={`problem-row ${problem.severity}`} key={problem.id}><strong>{problem.severity}</strong><span>{problem.message}{problem.suggestion ? <small>{problem.suggestion}</small> : null}</span>
+    {onNavigate && (problem.nodeId || problem.assetId) ? <button type="button" className="problem-location"
+      title={[problem.callSite, problem.assetId, problem.nodeId, problem.pinId, problem.fieldPath].filter(Boolean).join(' / ')}
+      onClick={() => onNavigate(problem)}>定位 {problem.nodeId || problem.assetId}</button> : null}
+    <code>{problem.source ?? 'studio'}</code></div>)}</div>;
 }
 
 export function OutputPanel({

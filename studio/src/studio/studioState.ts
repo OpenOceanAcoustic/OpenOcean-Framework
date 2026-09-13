@@ -67,6 +67,12 @@ export interface StudioProblem {
   severity: 'error' | 'warning' | 'info';
   message: string;
   source?: string;
+  nodeId?: string;
+  assetId?: string;
+  pinId?: string;
+  fieldPath?: string;
+  callSite?: string;
+  suggestion?: string;
 }
 
 export interface StudioState {

@@ -19,6 +19,10 @@ export function CompositePackagePanel({
   onClose,
   onDerive,
   onBuild,
+  breadcrumbs,
+  selectedAssetId,
+  onOpenAsset,
+  onOpenDependency,
 }: {
   inspection: CompositePackageInspection;
   dependencyGraph: CompositeDependencyGraph;
@@ -27,6 +31,10 @@ export function CompositePackagePanel({
   onClose: () => void;
   onDerive: () => void;
   onBuild: (draft: CompositeBuildDraft) => void;
+  breadcrumbs?: React.ReactNode;
+  selectedAssetId?: string;
+  onOpenAsset?: (assetId: string, nodeId?: string) => void;
+  onOpenDependency?: (pluginId: string, version: string) => void;
 }) {
   const defaultId = `${inspection.plugin_id}.derived`;
   const [pluginId, setPluginId] = useState(defaultId);
@@ -43,9 +51,10 @@ export function CompositePackagePanel({
       <div><Boxes size={17} /><strong>复合蓝图</strong></div>
       <button type="button" aria-label="关闭复合蓝图" title="关闭" onClick={onClose}><X size={16} /></button>
     </header>
-    <nav className="composite-breadcrumb" aria-label="复合蓝图层级">
+    {breadcrumbs ?? <nav className="composite-breadcrumb" aria-label="复合蓝图层级">
       <span>已安装包</span><strong>{inspection.plugin_id}@{inspection.plugin_version}</strong>
-    </nav>
+    </nav>}
+    <p className="composite-hint">已安装包只读。派生后编辑项目副本，发布新版本不会自动更新父级引用。</p>
     <dl className="composite-facts">
       <div><dt>根资产</dt><dd>{inspection.root_asset_id}</dd></div>
       <div><dt>包摘要</dt><dd title={inspection.package_digest}>{inspection.package_digest}</dd></div>
@@ -54,14 +63,33 @@ export function CompositePackagePanel({
     <section>
       <h3>内部资产</h3>
       <ul className="composite-asset-list">{inspection.assets.map((asset) => <li key={asset.asset_id}>
-        <strong>{asset.asset_path}</strong><span>{asset.asset_type}</span>
+        {onOpenAsset ? <button type="button" disabled={busy}
+          aria-current={selectedAssetId === asset.asset_id ? 'page' : undefined}
+          onClick={() => onOpenAsset(asset.asset_id)}>{asset.asset_path}</button>
+          : <strong>{asset.asset_path}</strong>}<span>{asset.asset_type}</span>
       </li>)}</ul>
+    </section>
+    <section aria-label="公共接口绑定">
+      <h3>公共接口绑定</h3>
+      {inspection.public_bindings.length === 0 ? <p className="studio-inline-empty">未声明公共绑定</p> :
+        <ul className="composite-asset-list">{inspection.public_bindings.map((binding, index) => <li key={index}>
+          <strong>{String(binding.public_pin_id ?? '')} · {String(binding.direction ?? '')} / {String(binding.kind ?? '')}</strong>
+          <span>{String(binding.schema_id ?? binding.type_id ?? '')}</span>
+          <button type="button" disabled={busy || !onOpenAsset}
+            onClick={() => onOpenAsset?.(String(binding.internal_asset_id ?? inspection.root_asset_id),
+              String(binding.internal_node_id ?? ''))}>
+            {String(binding.internal_node_id ?? '')}.{String(binding.internal_pin_id ?? '')}
+          </button>
+        </li>)}</ul>}
     </section>
     <section>
       <h3>精确依赖锁</h3>
       {dependencyGraph.nodes.length === 0 ? <p className="studio-inline-empty">无外部依赖</p> :
         <ul className="composite-dependency-list">{dependencyGraph.nodes.map((node) => <li key={`${node.plugin_id}@${node.plugin_version}`}>
-          <strong>{node.plugin_id}@{node.plugin_version}</strong>
+          {node.composite && node.plugin_id + '@' + node.plugin_version !== dependencyGraph.root && onOpenDependency
+            ? <button type="button" disabled={busy}
+              onClick={() => onOpenDependency(node.plugin_id, node.plugin_version)}>{node.plugin_id}@{node.plugin_version}</button>
+            : <strong>{node.plugin_id}@{node.plugin_version}</strong>}
           {node.dependencies.map((dependency) => <span key={dependency}>{dependency}</span>)}
         </li>)}</ul>}
     </section>

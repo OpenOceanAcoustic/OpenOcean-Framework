@@ -1909,3 +1909,14 @@ button {
     display: none;
   }
 }
+
+.composite-explorer { position: relative; display: flex; width: 100%; height: 100%; min-height: 0; }
+.composite-explorer > .canvas-region { flex: 1; width: 0; height: 100%; min-width: 0; min-height: 0; }
+.composite-explorer > .composite-package-panel { position: relative; flex: 0 0 320px; width: 320px; top: 0; right: 0; max-height: 100%; border-radius: 0; box-shadow: none; }
+.composite-view-label { position: absolute; top: 8px; left: 12px; z-index: 5; display: grid; max-width: calc(100% - 340px); padding: 8px; background: #f8fafb; border: 1px solid #d5dee6; border-radius: 4px; pointer-events: none; }
+.composite-view-label code { max-width: 340px; overflow-wrap: anywhere; }
+.composite-notice { position: absolute; top: 64px; left: 12px; right: 332px; z-index: 6; padding: 8px; background: #fff7ed; border: 1px solid #fdba74; }
+.composite-unavailable { display: grid; flex: 1; place-content: center; padding: 30px; height: 100%; color: #475569; }
+.composite-breadcrumb button, .composite-asset-list button, .composite-dependency-list button { text-align: left; overflow-wrap: anywhere; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; padding: 5px; cursor: pointer; }
+.composite-breadcrumb button[aria-current], .composite-asset-list button[aria-current] { border-color: #0284c7; background: #e0f2fe; }
+.problem-location, .call-stack-location { border: 0; background: transparent; color: #0369a1; cursor: pointer; text-align: left; }

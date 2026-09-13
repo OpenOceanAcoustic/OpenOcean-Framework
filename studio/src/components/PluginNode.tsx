@@ -66,7 +66,9 @@ export function PluginNode({ data, selected }: NodeProps) {
   const node = data as unknown as PluginNodeData;
   return (
     <div className={selected ? 'plugin-node selected' : 'plugin-node'}
-      onDoubleClick={() => node.onOpenComposite?.(node.nodeId)}>
+      onDoubleClick={(event) => {
+        if (node.onOpenComposite) { event.stopPropagation(); node.onOpenComposite(node.nodeId); }
+      }}>
       <div className="plugin-node-header">
         <div className="node-title-line">
           <strong>{node.label}</strong>
