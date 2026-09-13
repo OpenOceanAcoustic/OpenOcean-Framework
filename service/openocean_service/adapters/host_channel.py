@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 
 
-@dataclass(frozen=True)
+@dataclass
 class ChannelFault(Exception):
     code: str
     message: str
