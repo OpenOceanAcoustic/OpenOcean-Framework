@@ -100,6 +100,14 @@ class ModuleGateTests(unittest.TestCase):
         self.write('cpp/tools/tools.json', manifest)
         self.assertTrue(any('unknown tool header dependency' in e for e in checker.inspect(self.root)[1]))
 
+    def test_tool_header_cycle_fails(self):
+        self.tool()
+        manifest = json.loads((self.root / 'cpp/tools/tools.json').read_text())
+        manifest['tools'][0]['header_dependencies'] = ['upper_cli']
+        self.write('cpp/tools/tools.json', manifest)
+        self.assertTrue(any('tool header dependency cycle' in e
+                            for e in checker.inspect(self.root)[1]))
+
 
 if __name__ == '__main__':
     unittest.main()

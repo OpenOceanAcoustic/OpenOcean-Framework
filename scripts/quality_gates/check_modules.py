@@ -63,6 +63,18 @@ def inspect(root: Path) -> tuple[dict, list[str]]:
     for file in (root / 'cpp/tools').rglob('*'):
         if file.suffix in ('.cpp', '.hpp') and file.relative_to(root).as_posix() not in tool_owners:
             errors.append(f'unowned tool source: {file.relative_to(root)}')
+    tool_graph = {tool['target']: tool.get('header_dependencies', []) for tool in tools}
+    tool_visited, tool_active = set(), []
+    def visit_tool(name):
+        if name in tool_active:
+            errors.append('tool header dependency cycle: ' + ' -> '.join(tool_active + [name]))
+            return
+        if name in tool_visited or name not in tool_graph: return
+        tool_active.append(name)
+        for dependency in tool_graph[name]: visit_tool(dependency)
+        tool_active.pop()
+        tool_visited.add(name)
+    for name in tool_graph: visit_tool(name)
     visited, active = set(), []
     def visit(name):
         if name in active:
