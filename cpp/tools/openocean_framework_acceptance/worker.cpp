@@ -60,6 +60,22 @@ int main(int argc, char** argv) {
                     return Result<nlohmann::ordered_json>::Error(ErrorCode::kCacheCorrupt,
                                                                  "artifact roundtrip mismatch");
             }
+            if (mode == "failure_after_artifact" || mode == "crash_after_artifact") {
+                const auto path = input.value("evidence_path", std::string{});
+                if (!path.empty()) {
+                    std::ofstream fault(path + ".fault.json");
+                    fault << nlohmann::json{
+                        {"run_id", context.run_id()},
+                        {"node_id", context.node_id()},
+                        {"mode", mode},
+                        {"artifact_bytes",
+                         size}}.dump();
+                    fault.flush();
+                    if (!fault)
+                        return Result<nlohmann::ordered_json>::Error(
+                            ErrorCode::kIoError, "cannot write injected fault evidence");
+                }
+            }
             if (mode == "failure_after_artifact")
                 return Result<nlohmann::ordered_json>::Error(
                     ErrorCode::kTaskFailed, "acceptance failure after artifact commit");

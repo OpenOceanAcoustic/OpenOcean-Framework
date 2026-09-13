@@ -277,6 +277,23 @@ Json record(app::OpenOceanEngine& engine, const app::EngineRunStatus& status, co
         h.update(expected.data(), expected.size());
         check(proof.at("artifact_digest") == h.finalize().to_hex(),
               "reference artifact content belongs to another invocation");
+        const auto source =
+            std::find_if(snapshot.nodes.begin(), snapshot.nodes.end(), [&](const auto& node) {
+                return node.node_id == proof.at("node_id").get<std::string>();
+            });
+        check(source != snapshot.nodes.end() && source->manifest_node_id == acceptance::node_id &&
+                  source->attributes.at("language.asset_id") == asset_id(1).value(),
+              "worker evidence does not match the nested snapshot source");
+    }
+    if (status.lifecycle == app::SessionLifecycle::kFailed) {
+        std::ifstream fault(root / "worker-evidence" / (status.run_id + ".json.fault.json"));
+        check(fault.good(), "failure happened before the intended post-Artifact injection");
+        fault >> proof;
+        check(proof.at("run_id") == status.run_id && proof.at("artifact_bytes") == artifact_bytes,
+              "fault evidence belongs to another invocation");
+        check(proof.at("mode") == "failure_after_artifact" ||
+                  proof.at("mode") == "crash_after_artifact",
+              "unexpected failure scenario");
     }
     return {{"worker_evidence", proof},
             {"run_id", status.run_id},
@@ -482,11 +499,13 @@ int main(int argc, char** argv) {
             Workload workload(engine, root, worker);
             Observer observer{engine};
             report["dependency_lock"] = workload.locks;
+            if (!output.parent_path().empty()) fs::create_directories(output.parent_path());
             std::ofstream journal(output.string() + ".runs.jsonl");
             std::uint64_t run_count = 0;
             auto append = [&](Json row) {
                 journal << row.dump() << '\n';
                 journal.flush();
+                check(journal.good(), "per-run evidence journal could not be persisted");
                 ++run_count;
                 if (scenario != "soak") report["runs"].push_back(std::move(row));
             };
@@ -655,7 +674,7 @@ int main(int argc, char** argv) {
         std::cerr << error.what() << '\n';
     }
     if (!output.empty() && !fs::exists(output)) {
-        fs::create_directories(output.parent_path());
+        if (!output.parent_path().empty()) fs::create_directories(output.parent_path());
         std::ofstream file(output);
         file << report.dump(2) << '\n';
     }
