@@ -283,6 +283,7 @@ if(OPENOCEAN_BUILD_TESTS)
     oo_apply_compiler_warnings(openocean_reliability_runner)
     oo_set_runtime_output(openocean_reliability_runner "${OO_CORE_BIN_DIR}")
     oo_copy_mingw_runtime_dlls(openocean_reliability_runner)
+    add_subdirectory(tools/openocean_framework_acceptance)
 endif()
 
 configure_file("${OO_ROOT}/sdk/README.md"
