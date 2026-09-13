@@ -43,7 +43,7 @@ class EngineService:
         self.plugins = PluginsService(adapter=self.adapter, config=self.config, host_documents=self.host_documents)
         self.sessions = SessionsService(host_documents=self.host_documents, store=self.store, transactions=self.transactions)
         self.graph_editing = GraphEditingService(host_documents=self.host_documents, sessions=self.sessions, store=self.store, transactions=self.transactions)
-        self.runs = RunsService(adapter=self.adapter, config=self.config, events=self.events, host_documents=self.host_documents, logger=self.logger, store=self.store, transactions=self.transactions)
+        self.runs = RunsService(config=self.config, events=self.events, host_documents=self.host_documents, logger=self.logger, store=self.store, transactions=self.transactions)
         self.observation = ObservationService(config=self.config, events=self.events, host_documents=self.host_documents, store=self.store)
 
     def health(self) -> dict:
@@ -269,9 +269,6 @@ class EngineService:
 
     def read_report(self, run_id: str) -> tuple[Path, str]:
         return self.observation.read_report(run_id)
-
-    def _run_background(self, session: SessionRecord, run: RunRecord, workflow_name: str, write_report: bool) -> None:
-        return self.runs._run_background(session, run, workflow_name, write_report)
 
     def _read_run_file(self, path_text: str, label: str) -> tuple[Path, str]:
         return self.observation._read_run_file(path_text, label)
