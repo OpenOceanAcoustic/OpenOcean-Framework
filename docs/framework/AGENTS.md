@@ -73,7 +73,8 @@ PBE-1 是 M00-M20 后的生产级总收口，不是 M21。M00-M20 的 `Closed` �
 
 PBE-1 固定采用批处理 DAG、控制/事件流、离散事件调度和可选固定步长时钟域。
 不得把它改写为 Actor/World/global Tick，也不得把具体水声算法塞回 Core。每个阶段必须
-独立测试、记录证据并提交；未通过前一阶段退出门禁时不得把后一阶段标记完成。
+独立测试、记录证据并提交；工作包按明确依赖并行推进。组件 Verified、产品 Integrated
+和 Production Closed 分别要求组件、集成及完整生产证据，不按阶段编号串行关闭。
 
 ## Context Lifecycle Rule
 
@@ -91,7 +92,7 @@ PBE-1 固定采用批处理 DAG、控制/事件流、离散事件调度和可选
 
 进程级插件是默认安全边界。不要用主进程 DLL 热卸载、嵌入 Python、pybind-only 执行路径替代进程隔离。
 
-`openocean::process::ProcessPoolManager` 是 M08/M09 进程型插件基础设施补丁：它是安全边界内的性能优化，不是第二条 Runtime 路径。只有显式实现 `openocean.process_worker.v1` 的协议 worker 才允许池化。
+`openocean::process::ProcessPoolManager` 是 M08/M09 进程型插件基础设施补丁：它是安全边界内的性能优化，不是第二条 Runtime 路径。只有显式实现受支持版本协议的 worker 才允许池化；版本与能力事实见根 CONTEXT.md。
 
 ## SDK Rule
 
@@ -111,3 +112,11 @@ SDK Toolchain 是 post-M20 插件基础设施收口切片，不是 M21。`interf
 ## 单仓入口
 
 当前布局以 `当前/MONOREPO_MIGRATION.md` 为准。旧拆仓记录与压缩归档保留作历史证据。产品各组件在同一提交内协同修改，插件与算法继续独立。
+
+## 设计要求与当前事实
+
+用户要求和根 AGENTS.md 定义约束；代码与测试说明实际行为，不自动推翻约束。
+工作包状态见根 CONTEXT.md 及各工作包记录。未验证计划不能写成实现事实。
+数据依赖图、控制流图和插件调用图分别分析；嵌套可用、递归禁止，完整依赖在
+准备期锁定。运行只消费不可变计划。非法结构拒绝，动态失败受预算限制且可诊断。
+历史证据原样保留；可变协议版本、测试计数和临时进度不写入长期规则。

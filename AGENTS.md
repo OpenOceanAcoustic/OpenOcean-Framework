@@ -249,8 +249,8 @@ Pooling must remain generation-aware and defensive:
 - Pool keys must include plugin version, ABI version, manifest node id,
   executable identity, cache identity, protocol version, environment
   fingerprint, and M19 generation.
-- Worker communication uses the explicit `openocean.process_worker.v1` NDJSON
-  stdio protocol.
+- Worker communication uses an explicitly versioned NDJSON stdio protocol.
+  Supported versions and production capabilities are recorded in CONTEXT.md.
 - A timeout, request id mismatch, bad JSON, output overflow, reset failure, or
   health failure must destroy the worker and prevent reuse.
 - A one-shot process path must remain available as the safest fallback.
@@ -389,3 +389,56 @@ update Studio and release consumers together. External plugins and algorithm
 repositories remain separate SDK consumers. Preserve the source history refs
 listed in `docs/migration/sources.json`. Historical split documents record past
 states; `docs/framework/当前/MONOREPO_MIGRATION.md` defines the current layout.
+
+## Modular Development And Context
+
+Read root CONTEXT.md for the current implementation state, evidence and work
+packages. AGENTS.md owns durable constraints; CONTEXT.md owns current facts.
+Code proves existing behavior, not that a design requirement has been met.
+Conflicts must be recorded as a defect or an explicit design decision.
+
+Work packages progress by declared dependencies, not milestone number:
+Planned -> Implementing -> Verified -> Integrated -> Production Closed.
+Verified requires component evidence; Integrated requires consumer evidence;
+Production Closed requires every mandatory platform and production gate.
+Parallel work uses independent branches, worktrees, build directories, runtime
+stores and ports. Each module owns its target and tests. The integration owner
+maintains aggregate builds, shared contracts, root CONTEXT and release locks.
+Keep package progress in its own record to avoid a shared status-file bottleneck.
+
+Every source and public header must have one declared module owner. Dependencies
+must be explicit and acyclic; unknown modules and undeclared dependencies fail.
+Source relocation and behavior changes should be independently reviewable.
+Do not substitute disabled assertions, unsupported-success tests, or mocks for
+required production/platform evidence. Field-level wire contracts must be tested
+through their real producer and serializer, not just matching schema hashes.
+
+## Workflow, Control And Nested Calls
+
+Treat data dependencies, control flow and plugin calls as distinct typed graphs.
+Instantaneous data dependencies are acyclic; feedback requires explicit temporal
+state. Control cycles require structured bounded loops. Plugin calls allow deep
+composition and repeated/diamond dependencies, but reject direct and indirect
+recursion. Do not flatten a composite into an unbounded global graph.
+
+Resolve and lock the complete dependency closure before execution. Runtime only
+executes validated plans and call frames, never a mutable authoring graph or an
+unlocked newly published plugin version. Structural edit errors roll back the
+transaction; incomplete drafts remain saveable but are not executable.
+
+Validate input availability on the actual control path, explicit outcome routes,
+loop ownership, scope and return contracts. No implicit fan-out, hidden repair,
+zero-filling, swallowed exception or skipped node may turn invalid input into
+success. Sequence is ordered; this slice does not introduce parallel Fork/Join.
+
+Invocation locals are frame-scoped. Mutable state is scoped by run, instance path
+and state id. Child outputs and framework state publish only at a successful
+commit boundary. External side effects cannot be automatically rolled back.
+Pause is cooperative; cancellation, event queues, loops, process lifetime and
+call depth are bounded. Diagnostics preserve asset, node/pin and nested call path.
+
+Process isolation provides fault containment and owned-resource cleanup, not an
+OS permission sandbox against actively escaping malicious code. Engine-wide
+budgets must account across runs; run completion cannot clean another run's
+resources. Old identity checkpoints fail explicitly, while old snapshots remain
+available for read-only reporting.
