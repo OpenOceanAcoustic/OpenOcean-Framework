@@ -1483,14 +1483,14 @@ PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
     out.plugin = build_package();
     out.nodes = package_nodes_;
     if (out.nodes.empty()) {
-        for (const auto& node : spec_.nodes) {
+        for (const auto& node_contract : spec_.nodes) {
             out.nodes.push_back(PackageNodeContract{
-                node.id, PluginNodeRole::kAlgorithm, std::nullopt});
+                node_contract.id, PluginNodeRole::kAlgorithm, std::nullopt});
         }
     }
-    for (auto& node : out.nodes) {
-        if (node.activation_mode != PluginNodeActivationMode::kExecAction) {
-            node.exec_outcomes.clear();
+    for (auto& node_contract : out.nodes) {
+        if (node_contract.activation_mode != PluginNodeActivationMode::kExecAction) {
+            node_contract.exec_outcomes.clear();
             continue;
         }
         const auto ensure_outcome = [&](PluginExecOutcomeContract required,
@@ -1498,16 +1498,16 @@ PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
             // Explicit declarations own both their ID and semantic class. Never
             // overwrite a success named "failed" while supplying defaults.
             const auto found = std::find_if(
-                node.exec_outcomes.begin(), node.exec_outcomes.end(),
+                node_contract.exec_outcomes.begin(), node_contract.exec_outcomes.end(),
                 [&](const PluginExecOutcomeContract& existing) {
                     return existing.outcome_class == required.outcome_class ||
                            existing.outcome_id == required.outcome_id;
                 });
-            if (found != node.exec_outcomes.end()) return;
-            node.exec_outcomes.insert(
-                node.exec_outcomes.begin() +
+            if (found != node_contract.exec_outcomes.end()) return;
+            node_contract.exec_outcomes.insert(
+                node_contract.exec_outcomes.begin() +
                     static_cast<std::ptrdiff_t>(
-                        std::min(position, node.exec_outcomes.size())),
+                        std::min(position, node_contract.exec_outcomes.size())),
                 std::move(required));
         };
         ensure_outcome({"done", "Done", blueprint::ExecOutcomeClass::kSuccess, true}, 0);
@@ -3532,9 +3532,10 @@ Result<ApkgPackage> build_composite_apkg_archive(
             dependency_identity(spec.plugin.spec.plugin_id, spec.plugin.spec.version);
         std::vector<std::pair<PluginDependencySpec, std::size_t>> pending;
         pending.reserve(composite.dependencies.size());
-        for (const auto& dependency : composite.dependencies) {
-            pending.emplace_back(dependency, 1U);
-        }
+        std::transform(composite.dependencies.begin(), composite.dependencies.end(),
+            std::back_inserter(pending), [](const PluginDependencySpec& dependency) {
+                return std::pair<PluginDependencySpec, std::size_t>{dependency, 1U};
+            });
         std::map<std::string, PluginDependencySpec> resolved;
         std::map<std::string, std::vector<std::string>> dependency_graph;
         for (const auto& dependency : composite.dependencies) {
@@ -4143,12 +4144,11 @@ Result<InstalledPluginPackage> install_single_apkg_package(
     }
 
     OrderedJson package_metadata = OrderedJson::object();
-    for (const auto& file : package.files) {
-        if (rel_string(file.relative_path) == "package.json") {
-            package_metadata = OrderedJson::parse(file.content, nullptr, false);
-            if (!package_metadata.is_object()) package_metadata = OrderedJson::object();
-            break;
-        }
+    const auto metadata_file = std::find_if(package.files.begin(), package.files.end(),
+        [](const GeneratedFile& file) { return rel_string(file.relative_path) == "package.json"; });
+    if (metadata_file != package.files.end()) {
+        package_metadata = OrderedJson::parse(metadata_file->content, nullptr, false);
+        if (!package_metadata.is_object()) package_metadata = OrderedJson::object();
     }
 
     OrderedJson retained_packages = OrderedJson::array();
@@ -4480,7 +4480,7 @@ Result<InstalledPluginPackage> install_apkg_package(
     std::size_t queue_index = 0;
     while (queue_index < discovery_queue.size()) {
         const auto key = discovery_queue[queue_index++];
-        auto& candidate = candidates.at(key);
+        const auto& candidate = candidates.at(key);
         for (const auto& file : candidate.package.files) {
             if (file.kind != GeneratedFileKind::kBundledPackage) continue;
             if (candidates.size() >= kMaxCompositeInstallPackages) {
@@ -4642,7 +4642,7 @@ Result<InstalledPluginPackage> install_apkg_package(
     std::vector<std::pair<std::string, std::string>> newly_installed;
     std::optional<InstalledPluginPackage> installed_root;
     for (const auto& key : install_order) {
-        auto& candidate = candidates.at(key);
+        const auto& candidate = candidates.at(key);
         const auto* existing = registry_package(
             registry, candidate.package.manifest.plugin_id,
             candidate.package.manifest.version);
@@ -4953,7 +4953,7 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
 
     const auto packaged_worker = std::filesystem::path("runtime") /
                                  std::filesystem::path(worker_entrypoint).filename();
-    auto package = interface_bind(owned(kCoreChainPluginId),
+    auto builder = interface_bind(owned(kCoreChainPluginId),
                                   "OpenOcean CoreChain APKG Gate",
                                   owned(kCoreChainPluginVersion))
         .abi_version("openocean.process.abi.v1")
@@ -4962,11 +4962,11 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
         .payload(core_chain_result_payload())
         .node(core_chain_node())
         .executor_kind(SdkExecutorKind::kProcessWorker)
-        .command_entrypoint(std::move(worker_entrypoint))
-        .shared_artifact_capability(false)
-        .sdk_log(std::move(log))
-        .certification_fault_fixture(std::move(fault_fixture))
-        .build_package();
+        .shared_artifact_capability(false);
+    builder.command_entrypoint(std::move(worker_entrypoint));
+    builder.sdk_log(std::move(log));
+    builder.certification_fault_fixture(std::move(fault_fixture));
+    auto package = builder.build_package();
     PluginPackageSpec package_spec;
     package_spec.plugin = package;
     package_spec.nodes.push_back(PackageNodeContract{

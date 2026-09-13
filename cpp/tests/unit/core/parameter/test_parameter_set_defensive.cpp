@@ -17,8 +17,9 @@ TEST_CASE("ParameterSet: empty keys and missing lookups are defensive",
     REQUIRE(ps.get_path("missing.path") == nullptr);
 
     auto fallback = ps.get_or("missing", Value::from_string("fallback"));
-    REQUIRE(fallback.as_string() != nullptr);
-    REQUIRE(*fallback.as_string() == "fallback");
+    const auto* fallback_text = fallback.as_string();
+    if (fallback_text == nullptr) { FAIL("Fallback must be a string"); return; }
+    REQUIRE(*fallback_text == "fallback");
 }
 
 TEST_CASE("ParameterSet: nested parameter set supports dotted path lookup",
@@ -75,8 +76,10 @@ TEST_CASE("ParameterSet preserves escaped keys arrays and multilevel nested valu
     const auto parsed = ParameterSet::from_json(original.to_json());
     REQUIRE(parsed == original);
     const auto* nested = parsed.get_path("parent.child.value");
-    REQUIRE(nested != nullptr);
-    REQUIRE(*nested->as_string() == "quoted\"\nvalue");
+    if (nested == nullptr) { FAIL("Nested value must exist"); return; }
+    const auto* nested_text = nested->as_string();
+    if (nested_text == nullptr) { FAIL("Nested value must be a string"); return; }
+    REQUIRE(*nested_text == "quoted\"\nvalue");
     ParameterSet malformed;
     malformed.set("child", Value::from_string("{broken}"));
     REQUIRE_THROWS_AS(malformed.get_path("child.value"), std::invalid_argument);

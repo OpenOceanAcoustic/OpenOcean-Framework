@@ -12,6 +12,8 @@ namespace openocean::runtime { class NodeExecutorRegistry; }
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <iterator>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
@@ -527,7 +529,7 @@ public:
           capture_defaults_(capture_defaults) {}
 
     template <class T>
-    void field(std::string id, T& value, SdkCodecFieldOptions options = {}) {
+    void field(std::string id, T& value, const SdkCodecFieldOptions& options = {}) {
         using U = OptionalValueT<T>;
         if constexpr (!IsJsonLike<U>::value && !IsArtifactDescriptor<U>::value &&
                       !kIsVector<U> &&
@@ -613,7 +615,8 @@ private:
             return static_cast<double>(value);
         } else if constexpr (kIsVector<U>) {
             nlohmann::ordered_json array = nlohmann::ordered_json::array();
-            for (const auto& item : value) array.push_back(default_json(item));
+            std::transform(value.begin(), value.end(), std::back_inserter(array),
+                [](const auto& item) { return default_json(item); });
             return array;
         } else if constexpr (IsJsonLike<U>::value) {
             return value;
@@ -640,7 +643,7 @@ private:
 class SdkJsonArchive {
 public:
     template <class T>
-    void field(std::string id, const T& value, SdkCodecFieldOptions options = {}) {
+    void field(std::string id, const T& value, const SdkCodecFieldOptions& options = {}) {
         (void)options;
         json_[std::move(id)] = to_json_value(value);
     }
@@ -673,9 +676,8 @@ private:
             return static_cast<double>(value);
         } else if constexpr (kIsVector<U>) {
             nlohmann::ordered_json array = nlohmann::ordered_json::array();
-            for (const auto& item : value) {
-                array.push_back(to_json_value(item));
-            }
+            std::transform(value.begin(), value.end(), std::back_inserter(array),
+                [](const auto& item) { return to_json_value(item); });
             return array;
         } else if constexpr (IsJsonLike<U>::value) {
             return value;
@@ -705,7 +707,7 @@ public:
     }
 
     template <class T>
-    void field(std::string id, T& value, SdkCodecFieldOptions options = {}) {
+    void field(std::string id, T& value, const SdkCodecFieldOptions& options = {}) {
         if (!status_.ok()) return;
         const auto path = qualified_path(id);
         const auto it = json_.find(id);

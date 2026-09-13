@@ -63,12 +63,17 @@ TEST_CASE("ValueFactory: from_json round-trip 全部标量", "[core][value]") {
     auto b = f.from_json("true");  REQUIRE(b.ok());  REQUIRE(*b.value().as_bool() == true);
     auto i = f.from_json("42");    REQUIRE(i.ok());  REQUIRE(*i.value().as_int64() == 42);
     auto d = f.from_json("3.14");  REQUIRE(d.ok());  REQUIRE(*d.value().as_float64() == Catch::Approx(3.14));
-    auto s = f.from_json("\"hello\""); REQUIRE(s.ok()); REQUIRE(*s.value().as_string() == "hello");
+    auto s = f.from_json("\"hello\""); REQUIRE(s.ok());
+    const auto* parsed_string = s.value().as_string();
+    if (parsed_string == nullptr) { FAIL("Expected string value"); return; }
+    REQUIRE(*parsed_string == "hello");
     REQUIRE(f.from_json("null").value().is_null());
     // P0 修复：数组解析
     auto arr = f.from_json("[1.0, 2.0, 3.0]");
     REQUIRE(arr.ok()); REQUIRE(arr.value().type() == ValueType::kFloat64Array);
-    REQUIRE(arr.value().as_float64_array()->size() == 3);
+    const auto* parsed_array = arr.value().as_float64_array();
+    if (parsed_array == nullptr) { FAIL("Expected float64 array"); return; }
+    REQUIRE(parsed_array->size() == 3);
     // 无效 JSON
     REQUIRE(f.from_json("xyz").is_error());
 }
@@ -80,7 +85,10 @@ TEST_CASE("ValueSerializer: JSON round-trip", "[core][value]") {
 
     auto v2 = Value::from_float64_array({10,20,30});
     auto d2 = ser.deserialize(ser.serialize(v2));
-    REQUIRE(d2.ok()); REQUIRE(d2.value().as_float64_array()->size() == 3);
+    REQUIRE(d2.ok());
+    const auto* parsed_array = d2.value().as_float64_array();
+    if (parsed_array == nullptr) { FAIL("Expected float64 array round-trip"); return; }
+    REQUIRE(parsed_array->size() == 3);
 }
 
 TEST_CASE("Value JSON retains all finite variants and escaping exactly", "[core][value][json]") {
@@ -104,7 +112,7 @@ TEST_CASE("Value JSON retains all finite variants and escaping exactly", "[core]
     }
     REQUIRE(std::signbit(*Value::from_json("-0.0").as_float64()));
     REQUIRE(*Value::from_json("1e3").as_float64() == 1000.0);
-    REQUIRE(*Value::from_json(R"("\u6c34\u58f0")").as_string() == "水声");
+    REQUIRE(Value::from_json(R"("\u6c34\u58f0")") == Value::from_string("水声"));
 }
 
 TEST_CASE("Value JSON rejects invalid input through every parsing entry", "[core][value][json][defensive]") {

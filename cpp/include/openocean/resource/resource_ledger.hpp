@@ -61,7 +61,7 @@ public:
     ResourceLedger& operator=(ResourceLedger&&) = delete;
 
     [[nodiscard]] Status record(std::string label,
-                                ResourceObservation observation) noexcept;
+                                const ResourceObservation& observation) noexcept;
     [[nodiscard]] ResourceLedgerSummary summary() const;
     [[nodiscard]] Status verify_quiescent() const;
     [[nodiscard]] std::string to_json() const;

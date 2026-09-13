@@ -9,6 +9,10 @@
 #include <fstream>
 #include <system_error>
 
+#include <algorithm>
+
+#include <iterator>
+
 namespace openocean::resource {
 namespace {
 
@@ -47,16 +51,16 @@ namespace fs = std::filesystem;
 
 [[nodiscard]] Status write_manifest(const FailureArtifactReport& report) {
     Json items = Json::array();
-    for (const auto& item : report.items) {
-        items.push_back(Json{
+    std::transform(report.items.begin(), report.items.end(), std::back_inserter(items), [](const auto& item) {
+        return Json{
             {"source_relative_path", item.source_relative_path.generic_string()},
             {"materialized_relative_path", item.materialized_relative_path.generic_string()},
             {"size_bytes", item.size_bytes},
             {"digest", item.digest},
             {"outcome", outcome_text(item.outcome)},
             {"message", item.message},
-        });
-    }
+        };
+    });
     const Json manifest{
         {"format", "openocean.failure_artifacts"},
         {"format_version", 1},
@@ -180,7 +184,6 @@ Result<FailureArtifactReport> FailureArtifactMaterializer::materialize(
         while (!ec && iterator != end) {
             const auto path = iterator->path();
             const auto relative = path.lexically_relative(source_root);
-            if (ec) break;
             FailureArtifactItem item;
             item.source_relative_path = fs::path("root_" + std::to_string(root_index)) / relative;
             item.materialized_relative_path = item.source_relative_path;

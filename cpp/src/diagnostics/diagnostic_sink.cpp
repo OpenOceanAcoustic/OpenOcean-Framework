@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <mutex>
 
+#include <iterator>
+
 namespace openocean {
 namespace diagnostics {
 
@@ -31,22 +33,16 @@ std::vector<Diagnostic> DiagnosticSink::collect_filtered(Severity min_severity) 
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<Diagnostic> result;
     result.reserve(diagnostics_.size());
-    for (const auto& d : diagnostics_) {
-        if (static_cast<int>(d.severity) >= static_cast<int>(min_severity)) {
-            result.push_back(d);
-        }
-    }
+    std::copy_if(diagnostics_.begin(), diagnostics_.end(), std::back_inserter(result),
+        [min_severity](const auto& diagnostic) { return diagnostic.severity >= min_severity; });
     return result;
 }
 
 std::vector<Diagnostic> DiagnosticSink::collect_for_node(const std::string& node_id) const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<Diagnostic> result;
-    for (const auto& d : diagnostics_) {
-        if (d.node_id == node_id) {
-            result.push_back(d);
-        }
-    }
+    std::copy_if(diagnostics_.begin(), diagnostics_.end(), std::back_inserter(result),
+        [&node_id](const auto& diagnostic) { return diagnostic.node_id == node_id; });
     return result;
 }
 
@@ -66,24 +62,14 @@ void DiagnosticSink::clear() {
 
 std::size_t DiagnosticSink::error_count() const noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
-    std::size_t count = 0;
-    for (const auto& d : diagnostics_) {
-        if (d.severity == Severity::kError || d.severity == Severity::kFatal) {
-            ++count;
-        }
-    }
-    return count;
+    return static_cast<std::size_t>(std::count_if(diagnostics_.begin(), diagnostics_.end(),
+        [](const auto& d) { return d.severity == Severity::kError || d.severity == Severity::kFatal; }));
 }
 
 std::size_t DiagnosticSink::warning_count() const noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
-    std::size_t count = 0;
-    for (const auto& d : diagnostics_) {
-        if (d.severity == Severity::kWarning) {
-            ++count;
-        }
-    }
-    return count;
+    return static_cast<std::size_t>(std::count_if(diagnostics_.begin(), diagnostics_.end(),
+        [](const auto& d) { return d.severity == Severity::kWarning; }));
 }
 
 }  // namespace diagnostics

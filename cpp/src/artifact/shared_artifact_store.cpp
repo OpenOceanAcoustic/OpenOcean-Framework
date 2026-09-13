@@ -26,6 +26,8 @@
 #include <unistd.h>
 #endif
 
+#include <iterator>
+
 namespace openocean::artifact {
 
 SharedArtifactMapping make_shared_artifact_mapping(std::uint8_t* data,
@@ -61,7 +63,8 @@ namespace {
 [[nodiscard]] std::string safe_token(std::string_view value) {
     std::string out;
     out.reserve(value.size());
-    for (const char ch : value) out.push_back(token_char(ch) ? ch : '_');
+    std::transform(value.begin(), value.end(), std::back_inserter(out),
+        [](char ch) { return token_char(ch) ? ch : '_'; });
     if (out.empty()) out = "artifact";
     if (out.size() > 80U) out.resize(80U);
     return out;
@@ -157,7 +160,7 @@ public:
     SharedHandle& operator=(const SharedHandle&) = delete;
 
     [[nodiscard]] HANDLE get() const noexcept { return handle_; }
-    void unlink() noexcept {}
+    static void unlink() noexcept {}
 
 private:
     HANDLE handle_ = nullptr;
@@ -954,13 +957,11 @@ Status validate_shared_artifact_allocation_request(
                             "layout",
                             "Remove embedded NUL bytes from dtype/layout.");
     }
-    for (const auto dim : request.shape) {
-        if (dim == 0U) {
+    if (std::any_of(request.shape.begin(), request.shape.end(), [](auto dim) { return dim == 0U; })) {
             return shared_error(ErrorCode::kInvalidArgument,
                                 "shared artifact shape dimensions must be positive",
                                 "shape",
                                 "Use positive dimensions or omit shape for opaque bytes.");
-        }
     }
     return Status::Ok();
 }

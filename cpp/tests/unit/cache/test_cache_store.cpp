@@ -13,6 +13,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
 #include <system_error>
 #include <thread>
 
@@ -387,4 +388,18 @@ TEST_CASE("FileCacheStore: node name path traversal is sanitized", "[cache]") {
 
     const auto sibling = temp.path.parent_path() / "outside";
     REQUIRE_FALSE(std::filesystem::exists(sibling));
+}
+
+TEST_CASE("FileCacheStore TTL arithmetic handles maximum durations and future stamps", "[cache][defensive]") {
+    TempCacheRoot temp;
+    FileCacheStore store(temp.path.string(), CachePolicy{.ttl = std::chrono::seconds::max()});
+    auto entry = cache_entry({0x41}, "application/octet-stream");
+    entry.created_unix_millis = 1;
+    const auto ancient = make_key("maximum-ttl", "1.0");
+    REQUIRE(store.put(ancient, entry).ok());
+    REQUIRE(store.get(ancient).ok());
+    entry.created_unix_millis = std::numeric_limits<std::int64_t>::max();
+    const auto future = make_key("future-stamp", "1.0");
+    REQUIRE(store.put(future, entry).ok());
+    REQUIRE(store.get(future).ok());
 }

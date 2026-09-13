@@ -61,10 +61,17 @@ private:
 // =============================================================================
 
 void ThreadPool::set_thread_name(const std::string& name) {
-#if defined(_WIN32) && defined(SetThreadDescription)
-    // Windows 10 1607+ — SetThreadDescription 在 kernel32.dll 中
-    std::wstring wname(name.begin(), name.end());
-    SetThreadDescription(GetCurrentThread(), wname.c_str());
+#ifdef _WIN32
+    // Resolve the optional API at runtime so older supported hosts still load.
+    using SetDescription = HRESULT (WINAPI*)(HANDLE, PCWSTR);
+    const auto kernel = GetModuleHandleW(L"kernel32.dll");
+    if (kernel == nullptr) return;
+    const auto address = GetProcAddress(kernel, "SetThreadDescription");
+    if (address == nullptr) return;
+    const auto set_description = reinterpret_cast<SetDescription>(address);
+    const std::wstring wide_name(name.begin(), name.end());
+    const auto result = set_description(GetCurrentThread(), wide_name.c_str());
+    if (FAILED(result)) return; // Naming is optional observability, never an execution failure.
 #elif defined(__linux__)
     pthread_setname_np(pthread_self(), name.substr(0, 15).c_str());
 #else

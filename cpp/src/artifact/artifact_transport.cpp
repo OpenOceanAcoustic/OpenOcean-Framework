@@ -6,6 +6,8 @@
 #include <system_error>
 #include <utility>
 
+#include <algorithm>
+
 namespace openocean::artifact {
 
 namespace {
@@ -28,10 +30,7 @@ namespace {
 }
 
 [[nodiscard]] bool path_has_parent_ref(const std::filesystem::path& path) {
-    for (const auto& part : path) {
-        if (part == "..") return true;
-    }
-    return false;
+    return std::any_of(path.begin(), path.end(), [](const auto& part) { return part == ".."; });
 }
 
 [[nodiscard]] bool path_has_nul(const std::filesystem::path& path) {
@@ -290,13 +289,6 @@ Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_t
             "artifact descriptor_version must be greater than zero",
             "descriptor_version",
             "Use descriptor_version=1 for the current M15 artifact descriptor."));
-    }
-    if (descriptor.descriptor_version > kArtifactDescriptorVersion) {
-        return Result<ArtifactDescriptor>::Error(artifact_error(
-            ErrorCode::kPluginVersionMismatch,
-            "artifact descriptor_version is newer than this runtime supports",
-            "descriptor_version",
-            "Regenerate the descriptor with the current OpenOcean SDK."));
     }
 
     const auto artifact_it = parsed.find("artifact");

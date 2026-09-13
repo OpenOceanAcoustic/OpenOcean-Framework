@@ -153,15 +153,15 @@ bool matches_nested_snapshot_source(const compiler::ExecutionPlan& plan,
     const auto frame_id = attr("language.frame_id");
     if (frame_id.empty() || attr("language.call_site_path").empty() ||
         record.node_id != frame_id + "::" + source_node_id) return false;
-    for (const auto& callable : plan.language.callables) {
-        if (callable.asset_id != asset_id || callable.asset_digest != asset_digest) continue;
-        for (const auto& source : callable.nodes) {
-            if (source.node_id == source_node_id && record.manifest_node_id == source.manifest_node_id &&
-                record.plugin_id == source.plugin_id &&
-                attr("version_lock.plugin_version") == source.plugin_version) return true;
-        }
-    }
-    return false;
+    return std::any_of(plan.language.callables.begin(), plan.language.callables.end(),
+        [&](const auto& callable) {
+            return callable.asset_id == asset_id && callable.asset_digest == asset_digest &&
+                std::any_of(callable.nodes.begin(), callable.nodes.end(), [&](const auto& source) {
+                    return source.node_id == source_node_id && record.manifest_node_id == source.manifest_node_id &&
+                        record.plugin_id == source.plugin_id &&
+                        attr("version_lock.plugin_version") == source.plugin_version;
+                });
+        });
 }
 
 std::vector<diagnostics::Diagnostic> validate_run_snapshot_consistency(

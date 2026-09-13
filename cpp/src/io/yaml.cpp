@@ -11,6 +11,10 @@
 #include <cstdlib>
 #include <string>
 
+#include <algorithm>
+
+#include <iterator>
+
 namespace openocean::io {
 namespace {
 
@@ -65,9 +69,8 @@ nlohmann::json yaml_node_to_json(const YAML::Node& node) {
     }
     if (node.IsSequence()) {
         auto array = nlohmann::json::array();
-        for (const auto& item : node) {
-            array.push_back(yaml_node_to_json(item));
-        }
+        std::transform(node.begin(), node.end(), std::back_inserter(array),
+            [](const auto& item) { return yaml_node_to_json(item); });
         return array;
     }
     if (node.IsMap()) {

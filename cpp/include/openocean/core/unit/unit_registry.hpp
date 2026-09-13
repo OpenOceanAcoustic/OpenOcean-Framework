@@ -4,7 +4,7 @@
 ///
 /// 设计原则：
 ///   - 异构查找：使用 transparent hash，string_view 查找零 std::string 分配。
-///   - 线程安全：std::shared_mutex，并发读 / 独占写。
+///   - Thread safe: mutex-guarded operations and call_once singleton initialization.
 ///   - 预置 SI + 声学扩展单例，支持自定义单位注册。
 ///
 /// @see core/unit/unit.hpp — Unit 不可变值对象
@@ -39,10 +39,11 @@ public:
     /// @brief 从名称查找单位。找不到返回 kInvalidArgument。
     [[nodiscard]] Result<Unit> from_string(std::string_view name) const noexcept;
 
-    [[nodiscard]] std::string_view to_string(const Unit& unit) const noexcept;
+    /// Returns an owned name snapshot, safe across concurrent registration.
+    [[nodiscard]] std::string to_string(const Unit& unit) const;
 
-    [[nodiscard]] static const UnitRegistry& si() noexcept;
-    [[nodiscard]] static const UnitRegistry& common() noexcept;
+    [[nodiscard]] static const UnitRegistry& si();
+    [[nodiscard]] static const UnitRegistry& common();
 
 private:
     struct TransparentHash {

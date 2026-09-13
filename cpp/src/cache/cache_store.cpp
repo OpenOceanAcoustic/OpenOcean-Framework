@@ -37,12 +37,9 @@ static constexpr std::uint8_t kMagic[4] = {'O', 'O', 'C', '2'};  // OpenOcean Ca
 /// @brief 消毒路径组件：替换危险字符为 '_'。
 std::string sanitize_component(const std::string& input) {
     std::string result = input;
-    for (auto& ch : result) {
-        if (ch == '/' || ch == '\\' || ch == ':' ||
-            ch == '.' || ch < 32 || ch > 126) {
-            ch = '_';
-        }
-    }
+    std::replace_if(result.begin(), result.end(), [](char ch) {
+        return ch == '/' || ch == '\\' || ch == ':' || ch == '.' || ch < 32 || ch > 126;
+    }, '_');
     if (result.empty()) result = "unnamed";
     return result;
 }
@@ -203,8 +200,12 @@ std::uint64_t read_u64_le(const std::uint8_t* data) {
 bool is_expired(const CacheEntry& entry, const CachePolicy& policy) {
     if (policy.ttl <= std::chrono::seconds::zero()) return false;
     if (entry.created_unix_millis <= 0) return true;
-    const auto age = now_unix_millis() - entry.created_unix_millis;
-    return age < 0 ? false : age > std::chrono::duration_cast<std::chrono::milliseconds>(policy.ttl).count();
+    const auto now = now_unix_millis();
+    if (entry.created_unix_millis > now) return false;
+    const auto age = now - entry.created_unix_millis; // Both timestamps are positive and ordered.
+    const auto whole_seconds = age / 1000;
+    return whole_seconds > policy.ttl.count() ||
+        (whole_seconds == policy.ttl.count() && age % 1000 != 0);
 }
 
 Result<CacheEntry> read_cache_file(const std::string& path,

@@ -64,7 +64,7 @@ public:
     [[nodiscard]] Buffer allocate(std::size_t bytes, std::size_t alignment = 16) noexcept;
 
     /// @brief 归还 Buffer（底层调用 mi_free）。
-    void release(Buffer&& buffer) noexcept;
+    static void release(Buffer&& buffer) noexcept;
 
     // -------------------------------------------------------------------------
     // 统计

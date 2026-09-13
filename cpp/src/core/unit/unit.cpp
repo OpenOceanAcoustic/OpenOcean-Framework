@@ -122,30 +122,29 @@ Result<Unit> UnitRegistry::from_string(std::string_view name) const noexcept {
         std::string("Unknown unit: ") + std::string(name));
 }
 
-std::string_view UnitRegistry::to_string(const Unit& unit) const noexcept {
+std::string UnitRegistry::to_string(const Unit& unit) const {
     std::lock_guard<std::mutex> lock(mutex_);
     auto it = unit_to_name_.find(unit);
-    return (it != unit_to_name_.end()) ? std::string_view(it->second) : "(unknown)";
+    return (it != unit_to_name_.end()) ? it->second : "(unknown)";
 }
 
-const UnitRegistry& UnitRegistry::si() noexcept {
+const UnitRegistry& UnitRegistry::si() {
     static UnitRegistry si_reg;
-    static bool init = false;
-    if (!init) {
+    static std::once_flag initialized;
+    std::call_once(initialized, [] {
         si_reg.register_unit("m", Unit::meters());
         si_reg.register_unit("s", Unit::seconds());
         si_reg.register_unit("kg", Unit::kilograms());
         si_reg.register_unit("A", Unit::amperes());
         si_reg.register_unit("K", Unit::kelvin());
-        init = true;
-    }
+    });
     return si_reg;
 }
 
-const UnitRegistry& UnitRegistry::common() noexcept {
+const UnitRegistry& UnitRegistry::common() {
     static UnitRegistry common;
-    static bool init = false;
-    if (!init) {
+    static std::once_flag initialized;
+    std::call_once(initialized, [] {
         common.register_unit("m/s", Unit::meters_per_second());
         common.register_unit("Hz", Unit::hertz()); common.register_unit("kHz", Unit::kilohertz());
         common.register_unit("Pa", Unit::pascals()); common.register_unit("uPa", Unit::micropascals());
@@ -154,8 +153,7 @@ const UnitRegistry& UnitRegistry::common() noexcept {
         common.register_unit("kg/m^3", Unit::kg_per_cubic_meter());
         common.register_unit("W/m^2", Unit::watts_per_square_meter());
         common.register_unit("Np/m", Unit::nepers_per_meter());
-        init = true;
-    }
+    });
     return common;
 }
 

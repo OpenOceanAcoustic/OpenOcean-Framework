@@ -6,6 +6,8 @@
 #include <random>
 #include <stdexcept>
 
+#include <algorithm>
+
 namespace openocean::resource {
 namespace {
 std::atomic<std::uint64_t> cleanup_failures{0};
@@ -15,7 +17,7 @@ std::filesystem::path make_temp_name(const std::string& prefix) {
     std::uniform_int_distribution<> distribution(0, 15);
     constexpr char hex[] = "0123456789abcdef";
     std::string suffix(16, '0');
-    for (auto& character : suffix) character = hex[distribution(generator)];
+    std::generate(suffix.begin(), suffix.end(), [&] { return hex[distribution(generator)]; });
     return std::filesystem::temp_directory_path() / io::path_from_utf8(prefix + suffix);
 }
 } // namespace
@@ -79,12 +81,12 @@ Status ScopedTempDir::cleanup() {
     std::error_code error;
     // remove_all removes symlinks themselves; it never follows a directory link
     // into an unrelated tree as the old stat-based traversal did.
-    const auto path = io::path_from_utf8(path_);
-    const auto parent_status = std::filesystem::status(path.parent_path(), error);
+    const auto owned_path = io::path_from_utf8(path_);
+    const auto parent_status = std::filesystem::status(owned_path.parent_path(), error);
     if (!error && std::filesystem::exists(parent_status) && !std::filesystem::is_directory(parent_status))
         return Status::Error(ErrorCode::kIoError, "Temporary directory parent is no longer a directory");
     error.clear();
-    std::filesystem::remove_all(path, error);
+    std::filesystem::remove_all(owned_path, error);
     if (error) return Status::Error(ErrorCode::kIoError, "Temporary directory cleanup failed: " + error.message());
     owns_ = false;
     return Status::Ok();

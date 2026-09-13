@@ -37,7 +37,7 @@ int main(int argc, char** argv) {
                 return Result<nlohmann::ordered_json>::Error(ErrorCode::kTaskFailed,
                                                              "acceptance injected failure");
             const auto size = input.at("artifact_bytes").get<std::size_t>();
-            if (size > 512U * 1024U * 1024U)
+            if (size > std::size_t{512} * 1024U * 1024U)
                 return Result<nlohmann::ordered_json>::Error(ErrorCode::kResourceExhausted,
                                                              "fixture allocation is bounded");
             std::vector<std::uint8_t> bytes(size,

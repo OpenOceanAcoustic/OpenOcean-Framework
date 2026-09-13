@@ -11,6 +11,8 @@
 #include <iomanip>
 #include <limits>
 #include <mutex>
+#include <numeric>
+#include <iterator>
 #include <sstream>
 #include <set>
 #include <thread>
@@ -236,8 +238,8 @@ void read_windows_stream(HANDLE handle,
             if (split_lines) {
                 if (ch == '\n') {
                     if (!current.empty() && current.back() == '\r') current.pop_back();
-                    std::size_t queued_bytes = current.size();
-                    for (const auto& queued : lines) queued_bytes += queued.size() + 1U;
+                    const auto queued_bytes = std::accumulate(lines.begin(), lines.end(), current.size(),
+                        [](std::size_t total, const std::string& queued) { return total + queued.size() + 1U; });
                     if (lines.size() >= 64U || queued_bytes > max_bytes) truncated = true;
                     else lines.push_back(std::move(current));
                     current.clear();
@@ -288,8 +290,8 @@ void read_posix_stream(int fd,
             if (split_lines) {
                 if (ch == '\n') {
                     if (!current.empty() && current.back() == '\r') current.pop_back();
-                    std::size_t queued_bytes = current.size();
-                    for (const auto& queued : lines) queued_bytes += queued.size() + 1U;
+                    const auto queued_bytes = std::accumulate(lines.begin(), lines.end(), current.size(),
+                        [](std::size_t total, const std::string& queued) { return total + queued.size() + 1U; });
                     if (lines.size() >= 64U || queued_bytes > max_bytes) truncated = true;
                     else lines.push_back(std::move(current));
                     current.clear();
@@ -527,13 +529,15 @@ public:
             owned_args.insert(owned_args.end(), spec_.arguments.begin(), spec_.arguments.end());
             std::vector<char*> argv;
             argv.reserve(owned_args.size() + 1U);
-            for (auto& arg : owned_args) argv.push_back(arg.data());
+            std::transform(owned_args.begin(), owned_args.end(), std::back_inserter(argv),
+                [](std::string& arg) { return arg.data(); });
             argv.push_back(nullptr);
 
             auto owned_env = build_posix_environment(spec_.environment);
             std::vector<char*> envp;
             envp.reserve(owned_env.size() + 1U);
-            for (auto& entry : owned_env) envp.push_back(entry.data());
+            std::transform(owned_env.begin(), owned_env.end(), std::back_inserter(envp),
+                [](std::string& entry) { return entry.data(); });
             envp.push_back(nullptr);
             ::execve(spec_.executable.c_str(), argv.data(), envp.data());
             _exit(127);
@@ -1542,10 +1546,8 @@ Result<std::shared_ptr<void>> ProcessWorkerBudget::reserve(
             for (const auto& [_, reclaim] : state->reclaimers) reclaimers.push_back(reclaim);
         }
         lock.unlock();
-        bool reclaimed = false;
-        for (const auto& reclaim : reclaimers) {
-            if (reclaim()) { reclaimed = true; break; }
-        }
+        const bool reclaimed = std::any_of(reclaimers.begin(), reclaimers.end(),
+            [](const auto& reclaim) { return reclaim(); });
         lock.lock();
         if (!reclaimed) (void)state->cv.wait_for(lock, std::chrono::milliseconds(20));
     }

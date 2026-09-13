@@ -81,10 +81,10 @@ DebugController::DebugController(DebugSessionConfig config) : config_(std::move(
 Result<std::shared_ptr<DebugController>> DebugController::create(DebugSessionConfig config) {
     if (config.debug_session_id.empty() || config.run_id.empty())
         return Result<std::shared_ptr<DebugController>>::Error(invalid("debug session and run ids are required"));
-    auto status = validate_breakpoints(config.breakpoints, config.max_breakpoints);
-    if (!status.ok()) return Result<std::shared_ptr<DebugController>>::Error(status);
-    status = validate_watches(config.watches, config.max_watches);
-    if (!status.ok()) return Result<std::shared_ptr<DebugController>>::Error(status);
+    auto validation = validate_breakpoints(config.breakpoints, config.max_breakpoints);
+    if (!validation.ok()) return Result<std::shared_ptr<DebugController>>::Error(validation);
+    validation = validate_watches(config.watches, config.max_watches);
+    if (!validation.ok()) return Result<std::shared_ptr<DebugController>>::Error(validation);
     if (config.max_watch_preview_bytes == 0 || config.pause_timeout.count() <= 0)
         return Result<std::shared_ptr<DebugController>>::Error(invalid("debug budgets must be positive"));
     return Result<std::shared_ptr<DebugController>>::Ok(

@@ -14,7 +14,7 @@ namespace report {
 
 class HtmlReportBuilder {
 public:
-    [[nodiscard]] std::string render(const provenance::RunSnapshot& snapshot) const;
+    [[nodiscard]] static std::string render(const provenance::RunSnapshot& snapshot);
 };
 
 }  // namespace report

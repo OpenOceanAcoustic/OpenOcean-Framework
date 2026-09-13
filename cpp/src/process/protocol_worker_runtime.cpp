@@ -142,7 +142,7 @@ void merge_json_overlay(Json& base, const Json& overlay) {
     return json_payload(*base);
 }
 
-void record_process_trace(runtime::RunContext& context,
+void record_process_trace(const runtime::RunContext& context,
                           const compiler::PlanNode& node,
                           const ProtocolWorkerRuntimeSpec& spec,
                           std::string name,
@@ -170,7 +170,7 @@ void record_process_trace(runtime::RunContext& context,
     const ProtocolWorkerRuntimeOptions& options,
     const ProtocolWorkerRuntimeSpec& spec,
     const compiler::PlanNode& node,
-    runtime::RunContext& context) {
+    const runtime::RunContext& context) {
     const auto default_it = options.default_inputs_by_node_id.find(node.node_id);
     const auto default_payload = default_it == options.default_inputs_by_node_id.end()
         ? options.default_input_payload

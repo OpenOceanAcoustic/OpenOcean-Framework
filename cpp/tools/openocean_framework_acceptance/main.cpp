@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <thread>
@@ -28,7 +29,7 @@ T require(Result<T> result) {
     if (!result.ok()) throw std::runtime_error(result.status().message());
     return std::move(result).value();
 }
-void require(Status result) { check(result.ok(), result.message()); }
+void require(const Status& result) { check(result.ok(), result.message()); }
 std::string digest(std::string_view bytes) {
     hashing::HashBuilder h;
     h.update(bytes);
@@ -151,7 +152,7 @@ struct Workload {
         node.language.target_asset_id = asset_id(target).value();
         return node;
     }
-    project::BlueprintAsset callable(int id, blueprint::Node action) const {
+    project::BlueprintAsset callable(int id, const blueprint::Node& action) const {
         blueprint::Graph graph;
         graph.id = "acceptance-callable-" + std::to_string(id);
         blueprint::Node entry;
@@ -211,7 +212,7 @@ struct Observer {
         peak_workers = std::max(peak_workers, o.active_process_workers + o.idle_process_workers);
         peak_bytes = std::max(peak_bytes, o.shared_bytes);
         check(o.active_runs <= 4 && o.active_process_workers + o.idle_process_workers <= 8 &&
-                  o.shared_bytes <= 512U * 1024U * 1024U,
+                  o.shared_bytes <= std::size_t{512} * 1024U * 1024U,
               "engine resource cap exceeded");
         const auto value = observation(o);
         if (samples.empty() || samples.back() != value) samples.push_back(value);
@@ -432,7 +433,7 @@ Json trace_benchmark(const fs::path& root, const std::string& mode, int repeats)
 }
 
 }  // namespace
-int main(int argc, char** argv) {
+int run_acceptance(int argc, char** argv) {
     Json report = {{"format", "openocean.framework_acceptance.batch.v1"},
                    {"certified", false},
                    {"compiled_commit", OO_GIT_COMMIT},
@@ -441,7 +442,7 @@ int main(int argc, char** argv) {
     fs::path root, output, worker;
     std::string scenario = "mixed";
     int repeats = 1;
-    std::size_t bytes = 4U * 1024U * 1024U;
+    std::size_t bytes = std::size_t{4} * 1024U * 1024U;
     bool trace = false;
     std::uint64_t duration_ms = 0;
     try {
@@ -679,4 +680,14 @@ int main(int argc, char** argv) {
         file << report.dump(2) << '\n';
     }
     return report.value("passed", false) ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+    try {
+        return run_acceptance(argc, argv);
+    } catch (const std::exception& error) {
+        return std::fprintf(stderr, "%s\n", error.what()) < 0 ? 2 : 1;
+    } catch (...) {
+        return std::fputs("unhandled acceptance runner failure\n", stderr) == EOF ? 2 : 1;
+    }
 }

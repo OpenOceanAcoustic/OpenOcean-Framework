@@ -4,6 +4,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <cmath>
+#include <atomic>
+#include <barrier>
+#include <thread>
+#include <vector>
 
 using namespace openocean::core;
 
@@ -31,3 +35,32 @@ TEST_CASE("UnitRegistry: 声学单例查询", "[core][unit]") {
     auto r2 = common.from_string("unknown_xyz"); REQUIRE(!r2.ok());
 }
 TEST_CASE("Unit: hash 一致性", "[core][unit]") { REQUIRE(Unit::meters().hash() == Unit::meters().hash()); }
+
+TEST_CASE("UnitRegistry initializes concurrently and owns returned names", "[core][unit][concurrency]") {
+    std::barrier ready(8);
+    std::atomic<bool> valid{true};
+    std::vector<std::jthread> callers;
+    for (int i = 0; i < 8; ++i) {
+        callers.emplace_back([&] {
+            ready.arrive_and_wait();
+            for (int n = 0; n < 100; ++n) {
+                const auto si = UnitRegistry::si().from_string("m");
+                const auto acoustic = UnitRegistry::common().from_string("kHz");
+                if (!si.ok() || si.value() != Unit::meters() ||
+                    !acoustic.ok() || acoustic.value() != Unit::kilohertz()) valid = false;
+            }
+        });
+    }
+    callers.clear();
+    REQUIRE(valid.load());
+    UnitRegistry registry;
+    registry.register_unit("original metre name", Unit::meters());
+    const auto saved_name = registry.to_string(Unit::meters());
+    std::jthread writer([&] {
+        for (int n = 0; n < 100; ++n)
+            registry.register_unit("replacement metre name " + std::to_string(n), Unit::meters());
+    });
+    writer.join();
+    REQUIRE(saved_name == "original metre name");
+    REQUIRE(registry.to_string(Unit::meters()) == "replacement metre name 99");
+}

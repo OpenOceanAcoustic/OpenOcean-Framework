@@ -13,8 +13,8 @@ namespace provenance {
 
 class ProvenanceWriter {
 public:
-    [[nodiscard]] Status write_json(const RunSnapshot& snapshot,
-                                    const std::filesystem::path& path) const noexcept;
+    [[nodiscard]] static Status write_json(const RunSnapshot& snapshot,
+                                    const std::filesystem::path& path) noexcept;
 
     [[nodiscard]] Result<RunSnapshot> read_json(const std::filesystem::path& path) const noexcept;
 };

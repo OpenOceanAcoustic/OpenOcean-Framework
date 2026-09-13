@@ -9,6 +9,8 @@
 #include <sstream>
 #include <utility>
 
+#include <iterator>
+
 namespace openocean::resource {
 namespace {
 
@@ -96,7 +98,7 @@ ResourceLedger::ResourceLedger(ResourceLedgerConfig config)
 ResourceLedger::~ResourceLedger() = default;
 
 Status ResourceLedger::record(std::string label,
-                              ResourceObservation observation) noexcept {
+                              const ResourceObservation& observation) noexcept {
     try {
         if (!impl_) {
             return Status::Error(ErrorCode::kInternal, "Resource ledger is unavailable");
@@ -171,7 +173,7 @@ Status ResourceLedger::verify_quiescent() const {
 std::string ResourceLedger::to_json() const {
     const auto value = summary();
     nlohmann::json samples = nlohmann::json::array();
-    for (const auto& sample : value.samples) samples.push_back(sample_json(sample));
+    std::transform(value.samples.begin(), value.samples.end(), std::back_inserter(samples), sample_json);
     return nlohmann::json{
         {"current", observation_json(value.current.observation)},
         {"dropped_samples", value.dropped_samples},

@@ -230,7 +230,7 @@ std::string escape_html(std::string_view text) {
     return escaped;
 }
 
-std::string HtmlReportBuilder::render(const provenance::RunSnapshot& snapshot) const {
+std::string HtmlReportBuilder::render(const provenance::RunSnapshot& snapshot) {
     std::ostringstream out;
     out << "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n"
         << "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"

@@ -17,6 +17,8 @@
 #include <unistd.h>
 #endif
 
+#include <iterator>
+
 namespace openocean {
 namespace resource {
 
@@ -77,12 +79,9 @@ std::string ResourceManager::create_temp_dir(const std::string& prefix) {
 
 void ResourceManager::mark_for_cleanup(const std::string& path) {
     std::lock_guard<std::mutex> lock(mutex_);
-    for (auto& dir : temp_dirs_) {
-        if (dir.path == path) {
-            dir.can_clean = true;
-            return;
-        }
-    }
+    const auto directory = std::find_if(temp_dirs_.begin(), temp_dirs_.end(),
+        [&path](const auto& item) { return item.path == path; });
+    if (directory != temp_dirs_.end()) directory->can_clean = true;
 }
 
 // =============================================================================
@@ -98,7 +97,8 @@ std::vector<std::filesystem::path> ResourceManager::managed_temp_directories() c
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<std::filesystem::path> paths;
     paths.reserve(temp_dirs_.size());
-    for (const auto& dir : temp_dirs_) paths.emplace_back(dir.path);
+    std::transform(temp_dirs_.begin(), temp_dirs_.end(), std::back_inserter(paths),
+        [](const auto& directory) { return std::filesystem::path(directory.path); });
     return paths;
 }
 

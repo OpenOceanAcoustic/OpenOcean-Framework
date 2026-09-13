@@ -11,6 +11,8 @@
 #include <system_error>
 #include <utility>
 
+#include <algorithm>
+
 namespace openocean {
 namespace provenance {
 
@@ -101,17 +103,16 @@ Status validate_run_snapshot_for_write(const RunSnapshot& snapshot) noexcept {
         return Status::Error(ErrorCode::kInvalidArgument,
                              "RunSnapshot finished_unix_millis is earlier than started_unix_millis");
     }
-    for (const auto& node : snapshot.nodes) {
-        if (node.node_id.empty() && node.task_id == 0) {
+    if (std::any_of(snapshot.nodes.begin(), snapshot.nodes.end(),
+            [](const auto& node) { return node.node_id.empty() && node.task_id == 0; })) {
             return Status::Error(ErrorCode::kInvalidArgument,
                                  "RunSnapshot node record must include node_id or task_id");
-        }
     }
     return Status::Ok();
 }
 
 Status ProvenanceWriter::write_json(const RunSnapshot& snapshot,
-                                    const std::filesystem::path& path) const noexcept {
+                                    const std::filesystem::path& path) noexcept {
     try {
         auto status = validate_run_snapshot_for_write(snapshot);
         if (status.is_error()) return status;

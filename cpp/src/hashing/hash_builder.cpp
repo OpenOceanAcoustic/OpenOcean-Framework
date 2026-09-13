@@ -15,6 +15,8 @@
 #include <limits>
 #include <stdexcept>
 
+#include <cmath>
+
 namespace openocean {
 namespace hashing {
 
@@ -117,18 +119,14 @@ void HashBuilder::update_canonical_u64(std::uint64_t value) {
 void HashBuilder::update_canonical_f64(double value) {
     // 规范化双精度浮点：
     //   1. +0.0 和 −0.0 统一为 +0.0（否则 memcpy 得到不同位模式）
-    //   2. NaN 统一为规范的正 signalling NaN (0x7FF4000000000000)
+    //   2. NaN 统一为规范的quiet NaN (0x7FF8000000000000)
     //   3. 非 NaN/零：保留 IEEE 754 位模式
-    if (value == 0.0) {
-        value = 0.0;  // −0.0 → +0.0
+    std::uint64_t bits = 0;
+    static_assert(sizeof(bits) == sizeof(value));
+    if (value != 0.0) {
+        if (std::isnan(value)) bits = 0x7ff8000000000000ULL;
+        else std::memcpy(&bits, &value, sizeof(bits));
     }
-    if (value != value) {  // NaN check (NaN != NaN)
-        // 统一 NaN 模式：正 quiet NaN
-        value = std::numeric_limits<double>::quiet_NaN();
-    }
-
-    std::uint64_t bits;
-    std::memcpy(&bits, &value, sizeof(bits));
     update_canonical_u64(bits);
 }
 
