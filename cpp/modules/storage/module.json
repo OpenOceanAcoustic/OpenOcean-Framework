@@ -21,7 +21,8 @@
     "test_cache_store",
     "test_command_runtime",
     "test_shared_artifact_store",
-    "test_stable_abi"
+    "test_stable_abi",
+    "test_shared_artifact_shutdown"
   ],
   "test_dependencies": {
     "test_cache_store": [
@@ -38,6 +39,9 @@
       "foundation"
     ],
     "test_artifact_transport": [
+      "foundation"
+    ],
+    "test_shared_artifact_shutdown": [
       "foundation"
     ]
   }

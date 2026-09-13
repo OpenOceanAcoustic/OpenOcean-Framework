@@ -15,6 +15,7 @@
 /// 负责，避免 ResourceManager 保留未实现的第二套资源模型。
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -83,9 +84,13 @@ public:
     /// @brief 强制释放所有资源（忽略清理标记），仅在进程退出前使用。
     void force_release_all();
 
+    /// Failed cleanup attempts; explicit failures retain their directory for retry.
+    /// This is process-wide evidence, not a per-run ownership counter.
+    [[nodiscard]] static std::uint64_t cleanup_failure_count() noexcept;
+
 private:
     struct ManagedDir {
-        std::string path;
+        std::filesystem::path path;
         bool can_clean = false;  ///< 是否可安全清理
     };
 

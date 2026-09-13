@@ -387,7 +387,7 @@ enum class MappingAccess : std::uint8_t {
                          "Check OS shared memory limits and retry."));
     }
 #else
-    struct stat info {};
+    struct stat info{};
     if (::fstat(handle->get(), &info) != 0 || info.st_size < 0 ||
         static_cast<std::uintmax_t>(info.st_size) !=
             static_cast<std::uintmax_t>(bytes + kSharedArtifactHeaderBytes)) {
@@ -847,14 +847,27 @@ void SharedArtifactStore::cleanup_expired() {
 void SharedArtifactStore::shutdown() {
     auto state = state_from(state_);
     if (state == nullptr) return;
-    std::vector<std::string> leases;
     {
         std::lock_guard<std::mutex> lock(state->mutex);
         state->closed = true;
-        leases.reserve(state->by_lease.size());
-        for (const auto& [lease, _] : state->by_lease) leases.push_back(lease);
     }
-    for (const auto& lease : leases) (void)release(lease);
+    // Extract existing hash nodes rather than allocating a second lease list.
+    // Node ownership and its mapping reservation survive until destruction below,
+    // after the store mutex is released. External mappings retain their own handle.
+    for (;;) {
+        decltype(state->by_lease)::node_type allocation;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->by_lease.empty()) break;
+            const auto entry = state->by_lease.begin();
+            state->lease_by_name.erase(entry->second.allocation.shared_name);
+            state->total_bytes -= std::min(state->total_bytes, entry->second.bytes);
+            state->reserved_bytes -= std::min(state->reserved_bytes, entry->second.reserved_bytes);
+            allocation = state->by_lease.extract(entry);
+        }
+        secure_zero_mapping(allocation.mapped().handle, allocation.mapped().bytes);
+        allocation.mapped().handle->unlink();
+    }
 }
 
 Status validate_shared_artifact_allocation_request(const SharedArtifactAllocationRequest& request,

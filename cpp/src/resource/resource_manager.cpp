@@ -23,6 +23,20 @@ namespace openocean {
 namespace resource {
 
 namespace {
+std::atomic<std::uint64_t> cleanup_failures{0};
+
+bool remove_managed_directory(const std::filesystem::path& path) noexcept {
+    try {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+        if (!error) return true;
+    } catch (...) {
+        // Filesystem traversal may allocate even through its error_code overload.
+        // Preserve the owned path and let a later cleanup retry after pressure ends.
+    }
+    cleanup_failures.fetch_add(1, std::memory_order_relaxed);
+    return false;
+}
 
 /// @brief 生成唯一临时目录名：前缀 + PID + 时间戳 + 计数器 + 随机数。
 std::string make_temp_path(const std::string& prefix) {
@@ -51,7 +65,17 @@ std::string make_temp_path(const std::string& prefix) {
 // 析构
 // =============================================================================
 
-ResourceManager::~ResourceManager() { cleanup(); }
+ResourceManager::~ResourceManager() {
+    try {
+        cleanup();
+    } catch (...) {
+        cleanup_failures.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+std::uint64_t ResourceManager::cleanup_failure_count() noexcept {
+    return cleanup_failures.load(std::memory_order_relaxed);
+}
 
 // =============================================================================
 // 临时目录
@@ -102,10 +126,7 @@ void ResourceManager::cleanup() {
 
     auto it = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(), [](const ManagedDir& dir) {
         if (dir.can_clean) {
-            std::error_code ec;
-            std::filesystem::remove_all(dir.path, ec);
-            // P0 修复：清理失败不返回 true — 保留跟踪以便审计
-            return !ec;  // 成功删除才移除跟踪
+            return remove_managed_directory(dir.path);
         }
         return false;
     });
@@ -115,11 +136,11 @@ void ResourceManager::cleanup() {
 void ResourceManager::force_release_all() {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    for (const auto& dir : temp_dirs_) {
-        std::error_code ec;
-        std::filesystem::remove_all(dir.path, ec);
-    }
-    temp_dirs_.clear();
+    const auto retained = std::remove_if(temp_dirs_.begin(), temp_dirs_.end(), [](ManagedDir& dir) {
+        dir.can_clean = true;
+        return remove_managed_directory(dir.path);
+    });
+    temp_dirs_.erase(retained, temp_dirs_.end());
 }
 
 }  // namespace resource
