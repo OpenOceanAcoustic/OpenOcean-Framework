@@ -1,19 +1,19 @@
-#include "openocean/runtime/run_context.hpp"
-#include "openocean/trace/trace_recorder.hpp"
-
 #include <catch2/catch_test_macros.hpp>
-
 #include <chrono>
 #include <filesystem>
+
+#include "openocean/runtime/run_context.hpp"
+#include "openocean/trace/trace_recorder.hpp"
 
 namespace runtime = openocean::runtime;
 namespace trace = openocean::trace;
 
 TEST_CASE("RunContext converts execution events into structured trace events",
           "[trace][runtime][unit]") {
-    const auto path = std::filesystem::temp_directory_path() /
-        ("openocean-runtime-trace-" + std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count()) + ".ootrace");
+    const auto path =
+        std::filesystem::temp_directory_path() /
+        ("openocean-runtime-trace-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".ootrace");
     trace::TraceSessionConfig config;
     config.output_path = path;
     auto recorder = std::make_shared<trace::TraceRecorder>(config);
@@ -30,6 +30,9 @@ TEST_CASE("RunContext converts execution events into structured trace events",
     event.node_id = "node-a";
     event.plugin_id = "plugin-a";
     event.message = "cache-key-a";
+    context.merge_node_provenance_attributes("node-a", {{"language.frame_id", "frame-A"},
+                                                        {"language.asset_id", "asset-C"},
+                                                        {"language.call_site_path", "A/B/C"}});
     context.emit_event(event);
 
     trace::TraceEvent process_event;
@@ -51,6 +54,9 @@ TEST_CASE("RunContext converts execution events into structured trace events",
     REQUIRE(artifact.value().events[0].attributes.at("task_id") == "9");
     REQUIRE(artifact.value().events[0].attributes.at("cache_key") == "cache-key-a");
     REQUIRE(artifact.value().events[0].attributes.at("plugin_id") == "plugin-a");
+    REQUIRE(artifact.value().events[0].attributes.at("language.frame_id") == "frame-A");
+    REQUIRE(artifact.value().events[0].attributes.at("language.asset_id") == "asset-C");
+    REQUIRE(artifact.value().events[0].attributes.at("language.call_site_path") == "A/B/C");
     REQUIRE(artifact.value().events[1].channel == trace::TraceChannel::kProcess);
     REQUIRE(artifact.value().events[1].run_id == "run-ctx-trace");
     REQUIRE(artifact.value().events[1].attributes.at("worker_id") == "worker-1");

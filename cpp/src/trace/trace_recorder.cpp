@@ -1,19 +1,19 @@
 #include "openocean/trace/trace_recorder.hpp"
 
-#include "openocean/hashing/hash_builder.hpp"
-#include "openocean/resource/atomic_file_writer.hpp"
-
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <string_view>
 #include <thread>
 #include <utility>
+
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean::trace {
 namespace {
@@ -34,9 +34,7 @@ bool contains_nul(std::string_view value) noexcept {
     return value.find('\0') != std::string_view::npos;
 }
 
-Status validate_string(std::string_view value,
-                       std::size_t max_bytes,
-                       std::string_view field,
+Status validate_string(std::string_view value, std::size_t max_bytes, std::string_view field,
                        bool required = false) {
     if (required && value.empty()) {
         return invalid("Trace event " + std::string(field) + " must not be empty");
@@ -50,8 +48,7 @@ Status validate_string(std::string_view value,
     return Status::Ok();
 }
 
-Status validate_event(const TraceEvent& event,
-                      std::size_t max_attributes,
+Status validate_event(const TraceEvent& event, std::size_t max_attributes,
                       std::size_t max_string_bytes) {
     if (event.attributes.size() > max_attributes) {
         return invalid("Trace event exceeds attribute count limit");
@@ -78,11 +75,10 @@ Status validate_event(const TraceEvent& event,
 
 std::size_t estimated_event_bytes(const TraceEvent& event) noexcept {
     std::size_t size = sizeof(TraceEvent) + event.name.size() + event.run_id.size() +
-                       event.node_id.size() + event.span_id.size() +
-                       event.parent_span_id.size();
+                       event.node_id.size() + event.span_id.size() + event.parent_span_id.size();
     for (const auto& [key, value] : event.attributes) {
-        const auto addition = sizeof(std::pair<const std::string, std::string>) +
-                              key.size() + value.size();
+        const auto addition =
+            sizeof(std::pair<const std::string, std::string>) + key.size() + value.size();
         if (addition > std::numeric_limits<std::size_t>::max() - size) {
             return std::numeric_limits<std::size_t>::max();
         }
@@ -109,8 +105,7 @@ Result<std::uint32_t> read_u32(std::string_view input, std::size_t& offset) {
     }
     std::uint32_t value = 0;
     for (unsigned shift = 0; shift < 32; shift += 8) {
-        value |= static_cast<std::uint32_t>(
-                     static_cast<unsigned char>(input[offset++])) << shift;
+        value |= static_cast<std::uint32_t>(static_cast<unsigned char>(input[offset++])) << shift;
     }
     return Result<std::uint32_t>::Ok(value);
 }
@@ -121,8 +116,7 @@ Result<std::uint64_t> read_u64(std::string_view input, std::size_t& offset) {
     }
     std::uint64_t value = 0;
     for (unsigned shift = 0; shift < 64; shift += 8) {
-        value |= static_cast<std::uint64_t>(
-                     static_cast<unsigned char>(input[offset++])) << shift;
+        value |= static_cast<std::uint64_t>(static_cast<unsigned char>(input[offset++])) << shift;
     }
     return Result<std::uint64_t>::Ok(value);
 }
@@ -131,14 +125,6 @@ std::string digest_bytes(std::string_view bytes) {
     hashing::HashBuilder builder;
     builder.update(bytes.data(), bytes.size());
     return builder.finalize().to_hex();
-}
-
-std::string channel_text(TraceChannel channel) {
-    return std::string(to_string(channel));
-}
-
-std::string importance_text(TraceImportance importance) {
-    return std::string(to_string(importance));
 }
 
 Result<TraceChannel> parse_channel(std::string_view text) {
@@ -164,24 +150,61 @@ Result<TraceImportance> parse_importance(std::string_view text) {
     return Result<TraceImportance>::Error(corrupt("Trace event has unknown importance"));
 }
 
-nlohmann::json event_to_json(const TraceEvent& event) {
-    return nlohmann::json{
-        {"sequence", event.sequence},
-        {"monotonic_ns", event.monotonic_ns},
-        {"thread_id", event.thread_id},
-        {"channel", channel_text(event.channel)},
-        {"importance", importance_text(event.importance)},
-        {"name", event.name},
-        {"run_id", event.run_id},
-        {"node_id", event.node_id},
-        {"span_id", event.span_id},
-        {"parent_span_id", event.parent_span_id},
-        {"attributes", event.attributes},
-    };
+// Preserve the v1 canonical JSON bytes without allocating an object tree per
+// event. The JSON library remains the escaping/UTF-8 authority for complex text.
+void append_json_string(std::string& output, std::string_view value) {
+    const bool simple = std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+        return ch >= 0x20U && ch < 0x80U && ch != '"' && ch != '\\';
+    });
+    if (!simple) {
+        output += nlohmann::json(value).dump();
+        return;
+    }
+    output.push_back('"');
+    output.append(value);
+    output.push_back('"');
+}
+template <class Number>
+void append_json_number(std::string& output, Number value) {
+    std::array<char, 32> digits{};
+    const auto converted = std::to_chars(digits.data(), digits.data() + digits.size(), value);
+    if (converted.ec != std::errc{}) throw std::length_error("Trace integer encoding failed");
+    output.append(digits.data(), converted.ptr);
+}
+void append_event_json(std::string& output, const TraceEvent& event) {
+    output += "{\"attributes\":{";
+    bool first = true;
+    for (const auto& [key, value] : event.attributes) {
+        if (!first) output.push_back(',');
+        first = false;
+        append_json_string(output, key);
+        output.push_back(':');
+        append_json_string(output, value);
+    }
+    output += "},\"channel\":";
+    append_json_string(output, to_string(event.channel));
+    output += ",\"importance\":";
+    append_json_string(output, to_string(event.importance));
+    output += ",\"monotonic_ns\":";
+    append_json_number(output, event.monotonic_ns);
+    output += ",\"name\":";
+    append_json_string(output, event.name);
+    output += ",\"node_id\":";
+    append_json_string(output, event.node_id);
+    output += ",\"parent_span_id\":";
+    append_json_string(output, event.parent_span_id);
+    output += ",\"run_id\":";
+    append_json_string(output, event.run_id);
+    output += ",\"sequence\":";
+    append_json_number(output, event.sequence);
+    output += ",\"span_id\":";
+    append_json_string(output, event.span_id);
+    output += ",\"thread_id\":";
+    append_json_number(output, event.thread_id);
+    output.push_back('}');
 }
 
-Result<TraceEvent> event_from_json(const nlohmann::json& json,
-                                  const TraceReadLimits& limits) {
+Result<TraceEvent> event_from_json(const nlohmann::json& json, const TraceReadLimits& limits) {
     if (!json.is_object()) {
         return Result<TraceEvent>::Error(corrupt("Trace event must be an object"));
     }
@@ -202,9 +225,8 @@ Result<TraceEvent> event_from_json(const nlohmann::json& json,
         event.span_id = json.value("span_id", std::string{});
         event.parent_span_id = json.value("parent_span_id", std::string{});
         event.attributes = json.value("attributes", std::map<std::string, std::string>{});
-        auto status = validate_event(event,
-                                     limits.max_attributes_per_event,
-                                     limits.max_string_bytes);
+        auto status =
+            validate_event(event, limits.max_attributes_per_event, limits.max_string_bytes);
         if (!status.ok()) return Result<TraceEvent>::Error(corrupt(status.message()));
         return Result<TraceEvent>::Ok(std::move(event));
     } catch (const std::exception&) {
@@ -234,22 +256,30 @@ struct TraceRecorder::Impl {
 
 std::string_view to_string(TraceChannel channel) noexcept {
     switch (channel) {
-        case TraceChannel::kRuntime: return "runtime";
-        case TraceChannel::kNode: return "node";
-        case TraceChannel::kCache: return "cache";
-        case TraceChannel::kProcess: return "process";
-        case TraceChannel::kArtifact: return "artifact";
-        case TraceChannel::kScheduler: return "scheduler";
-        case TraceChannel::kControl: return "control";
-        case TraceChannel::kDiagnostic: return "diagnostic";
-        case TraceChannel::kDebug: return "debug";
+        case TraceChannel::kRuntime:
+            return "runtime";
+        case TraceChannel::kNode:
+            return "node";
+        case TraceChannel::kCache:
+            return "cache";
+        case TraceChannel::kProcess:
+            return "process";
+        case TraceChannel::kArtifact:
+            return "artifact";
+        case TraceChannel::kScheduler:
+            return "scheduler";
+        case TraceChannel::kControl:
+            return "control";
+        case TraceChannel::kDiagnostic:
+            return "diagnostic";
+        case TraceChannel::kDebug:
+            return "debug";
     }
     return "runtime";
 }
 
 std::string_view to_string(TraceImportance importance) noexcept {
-    return importance == TraceImportance::kAuditCritical
-        ? "audit_critical" : "telemetry";
+    return importance == TraceImportance::kAuditCritical ? "audit_critical" : "telemetry";
 }
 
 TraceRecorder::TraceRecorder(TraceSessionConfig config)
@@ -257,17 +287,14 @@ TraceRecorder::TraceRecorder(TraceSessionConfig config)
 
 TraceRecorder::~TraceRecorder() = default;
 
-bool TraceRecorder::enabled() const noexcept {
-    return impl_ && impl_->config.enabled;
-}
+bool TraceRecorder::enabled() const noexcept { return impl_ && impl_->config.enabled; }
 
 Status TraceRecorder::record(TraceEvent event) noexcept {
     try {
         if (!impl_) return Status::Error(ErrorCode::kInternal, "Trace recorder is unavailable");
         if (!impl_->config.enabled) return Status::Ok();
 
-        auto status = validate_event(event,
-                                     impl_->config.max_attributes_per_event,
+        auto status = validate_event(event, impl_->config.max_attributes_per_event,
                                      impl_->config.max_string_bytes);
         if (!status.ok()) return status;
 
@@ -282,17 +309,16 @@ Status TraceRecorder::record(TraceEvent event) noexcept {
         const auto event_bytes = estimated_event_bytes(event);
         if (event.importance == TraceImportance::kTelemetry &&
             (impl_->telemetry_count >= impl_->config.max_telemetry_events ||
-             event_bytes > impl_->config.max_telemetry_bytes -
-                               std::min(impl_->config.max_telemetry_bytes,
-                                        impl_->telemetry_bytes))) {
+             event_bytes >
+                 impl_->config.max_telemetry_bytes -
+                     std::min(impl_->config.max_telemetry_bytes, impl_->telemetry_bytes))) {
             ++impl_->dropped_telemetry;
             return Status::Ok();
         }
         if (event.importance == TraceImportance::kAuditCritical &&
             (impl_->critical_count >= impl_->config.max_critical_events ||
              event_bytes > impl_->config.max_critical_bytes -
-                               std::min(impl_->config.max_critical_bytes,
-                                        impl_->critical_bytes))) {
+                               std::min(impl_->config.max_critical_bytes, impl_->critical_bytes))) {
             ++impl_->rejected_critical;
             return Status::Error(ErrorCode::kResourceExhausted,
                                  "Trace audit-critical event budget exhausted");
@@ -301,7 +327,8 @@ Status TraceRecorder::record(TraceEvent event) noexcept {
         event.sequence = impl_->next_sequence++;
         if (event.monotonic_ns <= 0) {
             event.monotonic_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count();
         }
         if (event.thread_id == 0) {
             event.thread_id = static_cast<std::uint64_t>(
@@ -350,14 +377,19 @@ Result<TraceSummary> TraceRecorder::finish() noexcept {
         }
 
         std::string body;
+        body.reserve(impl_->critical_bytes + impl_->telemetry_bytes);
         for (const auto& event : impl_->events) {
-            const auto encoded = event_to_json(event).dump();
-            if (encoded.size() > std::numeric_limits<std::uint32_t>::max()) {
+            const auto length_position = body.size();
+            append_u32(body, 0);
+            append_event_json(body, event);
+            const auto encoded_size = body.size() - length_position - sizeof(std::uint32_t);
+            if (encoded_size > std::numeric_limits<std::uint32_t>::max()) {
                 return Result<TraceSummary>::Error(ErrorCode::kResourceExhausted,
                                                    "Trace event is too large to encode");
             }
-            append_u32(body, static_cast<std::uint32_t>(encoded.size()));
-            body.append(encoded);
+            for (unsigned byte = 0; byte < sizeof(std::uint32_t); ++byte)
+                body[length_position + byte] =
+                    static_cast<char>((encoded_size >> (byte * 8U)) & 0xffU);
         }
         summary.payload_digest = digest_bytes(body);
         summary.output_path = impl_->config.output_path;
@@ -441,8 +473,8 @@ Result<TraceArtifact> read_trace_artifact(const std::filesystem::path& path,
         auto filtered = read_u64(bytes, offset);
         auto rejected = read_u64(bytes, offset);
         auto body_size = read_u64(bytes, offset);
-        if (!event_count.ok() || !critical_count.ok() || !telemetry_count.ok() ||
-            !dropped.ok() || !filtered.ok() || !rejected.ok() || !body_size.ok()) {
+        if (!event_count.ok() || !critical_count.ok() || !telemetry_count.ok() || !dropped.ok() ||
+            !filtered.ok() || !rejected.ok() || !body_size.ok()) {
             return Result<TraceArtifact>::Error(corrupt("Trace header is truncated"));
         }
         if (event_count.value() > limits.max_events) {
@@ -509,12 +541,12 @@ Result<TraceArtifact> read_trace_artifact(const std::filesystem::path& path,
             actual_critical != critical_count.value() ||
             actual_telemetry != telemetry_count.value() ||
             critical_count.value() + telemetry_count.value() != event_count.value()) {
-            return Result<TraceArtifact>::Error(corrupt("Trace summary counts do not match events"));
+            return Result<TraceArtifact>::Error(
+                corrupt("Trace summary counts do not match events"));
         }
         return Result<TraceArtifact>::Ok(std::move(artifact));
     } catch (const std::exception&) {
-        return Result<TraceArtifact>::Error(ErrorCode::kIoError,
-                                            "Unable to decode trace artifact");
+        return Result<TraceArtifact>::Error(ErrorCode::kIoError, "Unable to decode trace artifact");
     }
 }
 
@@ -522,9 +554,8 @@ Result<TraceEventPage> query_trace_artifact(const TraceArtifact& artifact,
                                             const TraceEventQuery& query) noexcept {
     try {
         if (query.limit == 0 || query.limit > 1000) {
-            return Result<TraceEventPage>::Error(
-                ErrorCode::kInvalidArgument,
-                "Trace query limit must be between 1 and 1000");
+            return Result<TraceEventPage>::Error(ErrorCode::kInvalidArgument,
+                                                 "Trace query limit must be between 1 and 1000");
         }
         std::uint64_t previous_sequence = 0;
         for (const auto& event : artifact.events) {
@@ -537,9 +568,8 @@ Result<TraceEventPage> query_trace_artifact(const TraceArtifact& artifact,
         }
 
         const auto matches = [&](const TraceEvent& event) {
-            if (!query.channels.empty() &&
-                std::find(query.channels.begin(), query.channels.end(), event.channel) ==
-                    query.channels.end()) {
+            if (!query.channels.empty() && std::find(query.channels.begin(), query.channels.end(),
+                                                     event.channel) == query.channels.end()) {
                 return false;
             }
             if (!query.node_id.empty() && event.node_id != query.node_id) return false;
@@ -562,8 +592,8 @@ Result<TraceEventPage> query_trace_artifact(const TraceArtifact& artifact,
         }
         return Result<TraceEventPage>::Ok(std::move(page));
     } catch (const std::exception&) {
-        return Result<TraceEventPage>::Error(
-            ErrorCode::kInternal, "Unable to query trace artifact");
+        return Result<TraceEventPage>::Error(ErrorCode::kInternal,
+                                             "Unable to query trace artifact");
     }
 }
 

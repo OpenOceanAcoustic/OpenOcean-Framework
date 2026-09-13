@@ -2,13 +2,14 @@
 /// @brief RunContext 的实现。
 
 #include "openocean/runtime/run_context.hpp"
-#include "openocean/memory/pool_policy.hpp"
-#include "openocean/runtime/execution_context.hpp"
 
 #include <algorithm>
 #include <chrono>
-#include <utility>
 #include <unordered_set>
+#include <utility>
+
+#include "openocean/memory/pool_policy.hpp"
+#include "openocean/runtime/execution_context.hpp"
 
 namespace openocean {
 namespace runtime {
@@ -19,20 +20,17 @@ constexpr std::size_t kMaxCheckpointDataEntries = 4096;
 constexpr std::size_t kMaxCheckpointDataBytes = std::size_t{64} * 1024U * 1024U;
 constexpr std::size_t kMaxCheckpointStorageKeyBytes = 4096;
 
-std::string data_key(const ContextAddress& context,
-                     const std::string& node_id,
-                     const std::string& pin_id,
-                     const std::string& schema_id,
+std::string data_key(const ContextAddress& context, const std::string& node_id,
+                     const std::string& pin_id, const std::string& schema_id,
                      const std::string& type_id) {
-    return context.canonical() + '\x1f' + node_id + '\x1f' + pin_id + '\x1f' +
-           schema_id + '\x1f' + type_id;
+    return context.canonical() + '\x1f' + node_id + '\x1f' + pin_id + '\x1f' + schema_id + '\x1f' +
+           type_id;
 }
 
 void normalize_node_ids(std::vector<std::string>& ids) {
-    ids.erase(std::remove_if(ids.begin(), ids.end(), [](const std::string& id) {
-                  return id.empty();
-              }),
-              ids.end());
+    ids.erase(
+        std::remove_if(ids.begin(), ids.end(), [](const std::string& id) { return id.empty(); }),
+        ids.end());
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
 }
@@ -98,8 +96,7 @@ trace::TraceEvent make_trace_event(const ExecutionEvent& event) {
             trace_event.attributes["route_kind"] = event.route_kind;
             trace_event.attributes["target_node_id"] = event.target_node_id;
             trace_event.attributes["target_pin_id"] = event.target_pin_id;
-            trace_event.attributes["failure_handled"] =
-                event.failure_handled ? "true" : "false";
+            trace_event.attributes["failure_handled"] = event.failure_handled ? "true" : "false";
             break;
         case ExecutionEvent::Type::kGraphTerminalEntered:
             trace_event.channel = trace::TraceChannel::kControl;
@@ -138,10 +135,9 @@ trace::TraceEvent make_trace_event(const ExecutionEvent& event) {
 }  // namespace
 
 RunContext::RunContext(std::string run_id, std::string workflow_name)
-    : run_id_(std::move(run_id))
-    , workflow_name_(std::move(workflow_name))
-    , task_pool_(memory::PoolPolicy{.max_capacity = 256})
-{
+    : run_id_(std::move(run_id)),
+      workflow_name_(std::move(workflow_name)),
+      task_pool_(memory::PoolPolicy{.max_capacity = 256}) {
     // 设置日志的 Run ID
     logger_.set_run_id(run_id_);
     logger_.info("RunContext 创建: " + workflow_name_);
@@ -152,36 +148,40 @@ RunContext::~RunContext() {
     // 资源在成员析构时自动释放
 }
 
-memory::ObjectPool<Task>& RunContext::task_pool() {
-    return task_pool_;
-}
+memory::ObjectPool<Task>& RunContext::task_pool() { return task_pool_; }
 
 resource::ResourceManager& RunContext::resource_manager() {
-    return external_resource_manager_ != nullptr
-        ? *external_resource_manager_
-        : owned_resource_manager_;
+    return external_resource_manager_ != nullptr ? *external_resource_manager_
+                                                 : owned_resource_manager_;
 }
 
-diagnostics::DiagnosticSink& RunContext::diagnostic_sink() {
-    return diagnostic_sink_;
-}
+diagnostics::DiagnosticSink& RunContext::diagnostic_sink() { return diagnostic_sink_; }
 
-logging::Logger& RunContext::logger() {
-    return logger_;
-}
+logging::Logger& RunContext::logger() { return logger_; }
 
 void RunContext::emit_event(const ExecutionEvent& event) const noexcept {
     std::lock_guard<std::mutex> lock(event_mutex_);
-    if (trace_recorder_) {
-        const auto status = trace_recorder_->record(make_trace_event(event));
-        if (!status.ok()) last_trace_status_ = status;
+    if (trace_recorder_ && trace_recorder_->enabled()) {
+        try {
+            auto converted = make_trace_event(event);
+            const auto provenance = node_provenance_attributes(event.node_id);
+            for (const auto& [key, value] : provenance) {
+                if (key.starts_with("language.")) converted.attributes.emplace(key, value);
+            }
+            const auto status = trace_recorder_->record(std::move(converted));
+            if (!status.ok()) last_trace_status_ = status;
+        } catch (const std::exception&) {
+            last_trace_status_ =
+                Status::Error(ErrorCode::kResourceExhausted, "Execution trace conversion failed",
+                              "runtime.events");
+        }
     }
     if (!event_sink_) return;
     try {
         event_sink_(event);
     } catch (...) {
-        last_trace_status_ = Status::Error(ErrorCode::kRuntimeError,
-            "Execution event sink failed", "runtime.events");
+        last_trace_status_ = Status::Error(ErrorCode::kRuntimeError, "Execution event sink failed",
+                                           "runtime.events");
     }
 }
 
@@ -233,52 +233,40 @@ Status RunContext::last_trace_status() const {
     return last_trace_status_;
 }
 
-void RunContext::put_data(const std::string& node_id,
-                          const std::string& pin_id,
-                          const std::string& schema_id,
-                          const std::string& type_id,
+void RunContext::put_data(const std::string& node_id, const std::string& pin_id,
+                          const std::string& schema_id, const std::string& type_id,
                           DataPayload payload) {
-    put_data(ContextAddress::root(), node_id, pin_id, schema_id, type_id,
-             std::move(payload));
+    put_data(ContextAddress::root(), node_id, pin_id, schema_id, type_id, std::move(payload));
 }
 
-void RunContext::put_data(const ContextAddress& context,
-                          const std::string& node_id,
-                          const std::string& pin_id,
-                          const std::string& schema_id,
-                          const std::string& type_id,
-                          DataPayload payload) {
+void RunContext::put_data(const ContextAddress& context, const std::string& node_id,
+                          const std::string& pin_id, const std::string& schema_id,
+                          const std::string& type_id, DataPayload payload) {
     std::lock_guard<std::mutex> lock(data_mutex_);
     data_store_[data_key(context, node_id, pin_id, schema_id, type_id)] = std::move(payload);
 }
 
-bool RunContext::has_data(const std::string& node_id,
-                          const std::string& pin_id,
-                          const std::string& schema_id,
-                          const std::string& type_id) const {
+bool RunContext::has_data(const std::string& node_id, const std::string& pin_id,
+                          const std::string& schema_id, const std::string& type_id) const {
     return has_data(ContextAddress::root(), node_id, pin_id, schema_id, type_id);
 }
 
-bool RunContext::has_data(const ContextAddress& context,
-                          const std::string& node_id,
-                          const std::string& pin_id,
-                          const std::string& schema_id,
+bool RunContext::has_data(const ContextAddress& context, const std::string& node_id,
+                          const std::string& pin_id, const std::string& schema_id,
                           const std::string& type_id) const {
     std::lock_guard<std::mutex> lock(data_mutex_);
     return data_store_.find(data_key(context, node_id, pin_id, schema_id, type_id)) !=
            data_store_.end();
 }
 
-RunContext::DataPayload RunContext::get_data(const std::string& node_id,
-                                             const std::string& pin_id,
+RunContext::DataPayload RunContext::get_data(const std::string& node_id, const std::string& pin_id,
                                              const std::string& schema_id,
                                              const std::string& type_id) const {
     return get_data(ContextAddress::root(), node_id, pin_id, schema_id, type_id);
 }
 
 RunContext::DataPayload RunContext::get_data(const ContextAddress& context,
-                                             const std::string& node_id,
-                                             const std::string& pin_id,
+                                             const std::string& node_id, const std::string& pin_id,
                                              const std::string& schema_id,
                                              const std::string& type_id) const {
     std::lock_guard<std::mutex> lock(data_mutex_);
@@ -295,7 +283,8 @@ void RunContext::erase_node_data(const std::vector<std::string>& node_ids) {
         const auto first = entry.first.find('\x1f');
         if (first == std::string::npos) return false;
         const auto second = entry.first.find('\x1f', first + 1);
-        return second != std::string::npos && owned.contains(entry.first.substr(first + 1, second - first - 1));
+        return second != std::string::npos &&
+               owned.contains(entry.first.substr(first + 1, second - first - 1));
     });
 }
 
@@ -313,43 +302,50 @@ std::map<std::string, RunContext::DataPayload> RunContext::checkpoint_node_data(
         const auto first = key.find('\x1f');
         const auto second = key.find('\x1f', first == std::string::npos ? first : first + 1);
         if (first != std::string::npos && second != std::string::npos &&
-            owned.contains(key.substr(first + 1, second - first - 1))) result.emplace(key, payload);
+            owned.contains(key.substr(first + 1, second - first - 1)))
+            result.emplace(key, payload);
     }
     return result;
 }
 
-Status RunContext::restore_node_checkpoint_data(const std::vector<std::string>& node_ids,
-    std::map<std::string, DataPayload> entries) noexcept {
+Status RunContext::restore_node_checkpoint_data(
+    const std::vector<std::string>& node_ids, std::map<std::string, DataPayload> entries) noexcept {
     const std::unordered_set<std::string> owned(node_ids.begin(), node_ids.end());
-    if (entries.size() > kMaxCheckpointDataEntries) return Status::Error(ErrorCode::kResourceExhausted,
-        "Checkpoint contains too many owned data entries", "runtime.run_context.checkpoint_data");
+    if (entries.size() > kMaxCheckpointDataEntries)
+        return Status::Error(ErrorCode::kResourceExhausted,
+                             "Checkpoint contains too many owned data entries",
+                             "runtime.run_context.checkpoint_data");
     std::size_t total_bytes = 0;
     for (const auto& [key, payload] : entries) {
         const auto first = key.find('\x1f');
         const auto second = key.find('\x1f', first == std::string::npos ? first : first + 1);
         if (key.empty() || key.size() > kMaxCheckpointStorageKeyBytes ||
-            std::count(key.begin(), key.end(), '\x1f') != 4 || first == std::string::npos || second == std::string::npos ||
+            std::count(key.begin(), key.end(), '\x1f') != 4 || first == std::string::npos ||
+            second == std::string::npos ||
             !owned.contains(key.substr(first + 1, second - first - 1)))
-            return Status::Error(ErrorCode::kSchemaViolation, "Checkpoint contains data outside its owned nodes",
-                "runtime.run_context.checkpoint_data");
-        if (payload.size() > kMaxCheckpointDataBytes - std::min(total_bytes, kMaxCheckpointDataBytes))
-            return Status::Error(ErrorCode::kResourceExhausted, "Checkpoint owned data exceeds 64 MiB",
-                "runtime.run_context.checkpoint_data");
+            return Status::Error(ErrorCode::kSchemaViolation,
+                                 "Checkpoint contains data outside its owned nodes",
+                                 "runtime.run_context.checkpoint_data");
+        if (payload.size() >
+            kMaxCheckpointDataBytes - std::min(total_bytes, kMaxCheckpointDataBytes))
+            return Status::Error(ErrorCode::kResourceExhausted,
+                                 "Checkpoint owned data exceeds 64 MiB",
+                                 "runtime.run_context.checkpoint_data");
         total_bytes += payload.size();
     }
     std::lock_guard<std::mutex> lock(data_mutex_);
     std::erase_if(data_store_, [&](const auto& entry) {
         const auto first = entry.first.find('\x1f');
-        const auto second = entry.first.find('\x1f', first == std::string::npos ? first : first + 1);
+        const auto second =
+            entry.first.find('\x1f', first == std::string::npos ? first : first + 1);
         return first != std::string::npos && second != std::string::npos &&
-            owned.contains(entry.first.substr(first + 1, second - first - 1));
+               owned.contains(entry.first.substr(first + 1, second - first - 1));
     });
     data_store_.insert(entries.begin(), entries.end());
     return Status::Ok();
 }
 
-Status RunContext::restore_checkpoint_data(
-    std::map<std::string, DataPayload> entries) noexcept {
+Status RunContext::restore_checkpoint_data(std::map<std::string, DataPayload> entries) noexcept {
     if (entries.size() > kMaxCheckpointDataEntries) {
         return Status::Error(ErrorCode::kResourceExhausted,
                              "Checkpoint contains too many scoped data entries",
@@ -363,8 +359,8 @@ Status RunContext::restore_checkpoint_data(
                                  "Checkpoint contains an invalid scoped data key",
                                  "runtime.run_context.checkpoint_data");
         }
-        if (payload.size() > kMaxCheckpointDataBytes -
-                                 std::min(total_bytes, kMaxCheckpointDataBytes)) {
+        if (payload.size() >
+            kMaxCheckpointDataBytes - std::min(total_bytes, kMaxCheckpointDataBytes)) {
             return Status::Error(ErrorCode::kResourceExhausted,
                                  "Checkpoint scoped data exceeds 64 MiB",
                                  "runtime.run_context.checkpoint_data");
@@ -395,10 +391,12 @@ void RunContext::set_fixed_node_payload(const std::string& node_id, DataPayload 
     fixed_node_payloads_[node_id] = std::move(payload);
 }
 
-std::optional<RunContext::DataPayload> RunContext::fixed_node_payload(const std::string& node_id) const {
+std::optional<RunContext::DataPayload> RunContext::fixed_node_payload(
+    const std::string& node_id) const {
     std::lock_guard<std::mutex> lock(data_mutex_);
     const auto found = fixed_node_payloads_.find(node_id);
-    return found == fixed_node_payloads_.end() ? std::nullopt : std::optional<DataPayload>(found->second);
+    return found == fixed_node_payloads_.end() ? std::nullopt
+                                               : std::optional<DataPayload>(found->second);
 }
 
 void RunContext::erase_fixed_node_payloads(const std::vector<std::string>& node_ids) {
@@ -551,8 +549,7 @@ bool RunContext::should_skip_resume_completed_node(const std::string& node_id) c
     std::lock_guard<std::mutex> lock(resume_mutex_);
     if (!resume_checkpoint_.has_value()) return false;
     return std::binary_search(resume_checkpoint_->completed_nodes.begin(),
-                              resume_checkpoint_->completed_nodes.end(),
-                              node_id);
+                              resume_checkpoint_->completed_nodes.end(), node_id);
 }
 
 std::optional<ResumeCheckpoint> RunContext::resume_checkpoint() const {
@@ -560,17 +557,15 @@ std::optional<ResumeCheckpoint> RunContext::resume_checkpoint() const {
     return resume_checkpoint_;
 }
 
-void RunContext::set_node_provenance_attribute(std::string node_id,
-                                               std::string key,
+void RunContext::set_node_provenance_attribute(std::string node_id, std::string key,
                                                std::string value) {
     if (node_id.empty() || key.empty()) return;
     std::lock_guard<std::mutex> lock(provenance_mutex_);
     node_provenance_attributes_[std::move(node_id)][std::move(key)] = std::move(value);
 }
 
-void RunContext::merge_node_provenance_attributes(
-    std::string node_id,
-    std::map<std::string, std::string> attributes) {
+void RunContext::merge_node_provenance_attributes(std::string node_id,
+                                                  std::map<std::string, std::string> attributes) {
     if (node_id.empty() || attributes.empty()) return;
     std::lock_guard<std::mutex> lock(provenance_mutex_);
     auto& target = node_provenance_attributes_[std::move(node_id)];
