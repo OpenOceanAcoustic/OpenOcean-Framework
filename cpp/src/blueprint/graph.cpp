@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <unordered_set>
 #include <utility>
+#include <stdexcept>
+#include <initializer_list>
 
 namespace openocean {
 namespace blueprint {
@@ -48,6 +50,19 @@ NodeActivationMode node_activation_mode_from_string(std::string_view text) noexc
 }
 
 namespace {
+void require_enum(const nlohmann::json& j, const char* field,
+                  std::initializer_list<std::string_view> values) {
+    if (!j.contains(field)) return;
+    const auto value = j.at(field).get<std::string>();
+    if (std::find(values.begin(), values.end(), value) == values.end())
+        throw std::invalid_argument(std::string("unknown graph enum: ") + field + "=" + value);
+}
+void require_arrays(const nlohmann::json& j, std::initializer_list<const char*> fields) {
+    for (const auto* field : fields)
+        if (j.contains(field) && !j.at(field).is_array())
+            throw std::invalid_argument(std::string("graph field must be an array: ") + field);
+}
+
 
 template <typename T>
 bool contains_id(const std::vector<T>& items, std::string_view id) {
@@ -57,12 +72,7 @@ bool contains_id(const std::vector<T>& items, std::string_view id) {
 }
 
 std::vector<std::string> string_array(const nlohmann::json& j) {
-    std::vector<std::string> values;
-    if (!j.is_array()) return values;
-    for (const auto& item : j) {
-        if (item.is_string()) values.push_back(item.get<std::string>());
-    }
-    return values;
+    return j.get<std::vector<std::string>>();
 }
 
 bool has_duplicate_pin_ids(const Node& node) {
@@ -235,7 +245,8 @@ void to_json(nlohmann::json& j, const ExecPinSemantics& semantics) {
 }
 
 void from_json(const nlohmann::json& j, ExecPinSemantics& semantics) {
-    if (!j.is_object()) return;
+    require_enum(j, "outcome_class", {"none", "success", "control", "failure", "cancellation"});
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     semantics.outcome_id = j.value("outcome_id", "");
     semantics.outcome_class = exec_outcome_class_from_string(
         j.value("outcome_class", "none"));
@@ -258,7 +269,9 @@ void to_json(nlohmann::json& j, const Pin& pin) {
 }
 
 void from_json(const nlohmann::json& j, Pin& pin) {
-    if (!j.is_object()) return;
+    require_enum(j, "kind", {"data", "exec", "event"});
+    require_enum(j, "direction", {"input", "output"});
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     pin.id = j.value("id", "");
     pin.display_name = j.value("display_name", "");
     pin.direction = pin_direction_from_string(j.value("direction", "input"));
@@ -351,7 +364,7 @@ void to_json(nlohmann::json& j, const NodeMetadata& metadata) {
 }
 
 void from_json(const nlohmann::json& j, NodeMetadata& metadata) {
-    if (!j.is_object()) return;
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     metadata.position_x = j.value("position_x", 0.0);
     metadata.position_y = j.value("position_y", 0.0);
     metadata.comment = j.value("comment", "");
@@ -377,7 +390,7 @@ void to_json(nlohmann::json& j, const ControlSpec& control) {
 
 void from_json(const nlohmann::json& j, ControlSpec& control) {
     control = ControlSpec{};
-    if (!j.is_object()) return;
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     control.kind = control_node_kind_from_string(j.value("kind", "none"));
     control.version = j.value("version", 1U);
     control.max_iterations = j.value("max_iterations", std::uint64_t{0});
@@ -419,7 +432,11 @@ void to_json(nlohmann::json& j, const Node& node) {
 }
 
 void from_json(const nlohmann::json& j, Node& node) {
-    if (!j.is_object()) return;
+    require_arrays(j, {"inputs", "outputs"});
+    require_enum(j, "activation_mode", {"exec_action", "pure_data"});
+    for (const auto* field : {"language", "execution"})
+        if (j.contains(field) && !j.at(field).is_object()) throw std::invalid_argument("node field must be an object");
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     node.id = j.value("id", "");
     node.manifest_node_id = j.value("manifest_node_id", "");
     node.display_name = j.value("display_name", "");
@@ -495,7 +512,8 @@ void to_json(nlohmann::json& j, const Edge& edge) {
 }
 
 void from_json(const nlohmann::json& j, Edge& edge) {
-    if (!j.is_object()) return;
+    require_enum(j, "kind", {"data", "exec", "event"});
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     edge.id = j.value("id", "");
     edge.from_node_id = j.value("from_node_id", "");
     edge.from_pin_id = j.value("from_pin_id", "");
@@ -526,8 +544,9 @@ void to_json(nlohmann::json& j, const GraphControlPolicy& policy) {
 }
 
 void from_json(const nlohmann::json& j, GraphControlPolicy& policy) {
+    require_enum(j, "unhandled_failure", {"graph_failed"});
     policy = GraphControlPolicy{};
-    if (!j.is_object()) return;
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     policy.version = j.value("version", 1U);
     policy.unhandled_failure = unhandled_failure_policy_from_string(
         j.value("unhandled_failure", "graph_failed"));
@@ -826,7 +845,7 @@ std::string Graph::to_json() const {
     return GraphSerializer::to_json(*this);
 }
 
-Graph Graph::from_json(std::string_view json_text) noexcept {
+Graph Graph::from_json(std::string_view json_text) {
     return GraphSerializer::from_json(json_text);
 }
 
@@ -840,7 +859,7 @@ void to_json(nlohmann::json& j, const GraphMetadata& metadata) {
 }
 
 void from_json(const nlohmann::json& j, GraphMetadata& metadata) {
-    if (!j.is_object()) return;
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     metadata.name = j.value("name", "");
     metadata.version = j.value("version", 1U);
     metadata.description = j.value("description", "");
@@ -861,7 +880,7 @@ void to_json(nlohmann::json& j, const SubGraph& subgraph) {
 }
 
 void from_json(const nlohmann::json& j, SubGraph& subgraph) {
-    if (!j.is_object()) return;
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     subgraph.id = j.value("id", "");
     subgraph.display_name = j.value("display_name", "");
     subgraph.node_ids.clear();
@@ -884,7 +903,9 @@ void to_json(nlohmann::json& j, const Graph& graph) {
 }
 
 void from_json(const nlohmann::json& j, Graph& graph) {
-    if (!j.is_object()) return;
+    require_arrays(j, {"nodes", "edges", "subgraphs"});
+    require_enum(j, "execution_model", {"dataflow", "hybrid_token"});
+    if (!j.is_object()) throw std::invalid_argument("graph record must be an object");
     graph.id = j.value("id", "");
     graph.execution_model = graph_execution_model_from_string(
         j.value("execution_model", "dataflow"));
@@ -924,7 +945,7 @@ std::string GraphSerializer::to_json(const Graph& graph) {
     return j.dump();
 }
 
-Graph GraphSerializer::from_json(std::string_view json_text) noexcept {
+Graph GraphSerializer::from_json(std::string_view json_text) {
     Graph graph;
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) return graph;

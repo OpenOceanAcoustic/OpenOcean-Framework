@@ -22,7 +22,7 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
-constexpr std::size_t kMaxControlLineBytes = 1024U * 1024U;
+constexpr std::size_t kMaxControlLineBytes = std::size_t{1024U} * 1024U;
 constexpr std::size_t kMaxDiagnostics = 64U;
 constexpr std::size_t kMaxDiagnosticBytes = 4096U;
 

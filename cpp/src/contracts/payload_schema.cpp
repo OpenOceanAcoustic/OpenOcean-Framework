@@ -1,6 +1,7 @@
 #include "openocean/contracts/payload_schema.hpp"
 
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 
 #include <set>
 
@@ -122,13 +123,15 @@ std::string PayloadSchema::to_json() const {
     return j.dump();
 }
 
-Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexcept {
+Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexcept try {
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
         return Result<PayloadSchema>::Error(ErrorCode::kParseError,
                                             "payload schema json is invalid");
     }
 
+    if (j.contains("fields") && !j.at("fields").is_array())
+        throw std::invalid_argument("fields must be an array");
     PayloadSchema schema;
     schema.schema_id = j.value("schema_id", "");
     schema.schema_version = j.value("schema_version", "");
@@ -136,7 +139,7 @@ Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexc
     const auto fields_it = j.find("fields");
     if (fields_it != j.end() && fields_it->is_array()) {
         for (const auto& item : *fields_it) {
-            if (!item.is_object()) continue;
+            if (!item.is_object()) throw std::invalid_argument("array entry must be an object");
             FieldSchema field_schema;
             field_schema.id = item.value("id", "");
             field_schema.type = payload_value_type_from_string(item.value("type", ""));
@@ -163,6 +166,10 @@ Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexc
         }
     }
     return Result<PayloadSchema>::Ok(std::move(schema));
+} catch (const std::exception& error) {
+    return Result<PayloadSchema>::Error(ErrorCode::kParseError, error.what());
+} catch (...) {
+    return Result<PayloadSchema>::Error(ErrorCode::kParseError, "invalid PayloadSchema JSON");
 }
 
 bool PayloadSchema::operator==(const PayloadSchema& rhs) const noexcept {

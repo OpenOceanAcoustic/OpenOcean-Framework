@@ -65,7 +65,7 @@ struct ResolvedCompositePackage {
 
 [[nodiscard]] Result<ResolvedCommandRuntime> resolve_command_runtime(
     const RuntimeResolveOptions& options,
-    std::string manifest_node_id = {});
+    const std::string& manifest_node_id = {});
 
 [[nodiscard]] Result<ResolvedCompositePackage> resolve_composite_package(
     const RuntimeResolveOptions& options);
@@ -77,7 +77,7 @@ struct ResolvedCompositePackage {
 
 [[nodiscard]] Result<compiler::LanguageProgram> compile_composite_program(
     const ResolvedCompositePackage& resolved,
-    types::TypeRegistry type_registry = {},
+    const types::TypeRegistry& type_registry = {},
     const compiler::CompileOptions& options = {});
 
 [[nodiscard]] Result<std::vector<PluginStoreEntry>> list_installed_plugins(
@@ -90,7 +90,7 @@ struct ResolvedCompositePackage {
 
 [[nodiscard]] Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
     const RuntimeResolveOptions& options,
-    std::string manifest_node_id = {});
+    const std::string& manifest_node_id = {});
 
 [[nodiscard]] Result<blueprint::Graph> load_installed_sample_graph(
     const std::filesystem::path& plugin_store_root,

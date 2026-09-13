@@ -543,3 +543,12 @@ TEST_CASE("FieldBinding enum conversion and equality are stable",
     rhs.target_field = "sample_rate_hz";
     REQUIRE(lhs != rhs);
 }
+
+TEST_CASE("Contract JSON parsers reject malformed field types without terminating", "[contracts][defensive]") {
+    for (const auto* text : {R"({"adapter_id":5})", R"({"physical_assumptions":[1]})", R"({"physical_assumptions":false})"})
+        REQUIRE(AdapterManifest::from_json(text).is_error());
+    for (const auto* text : {R"({"target_field":5})", R"({"source":[]})", R"({"mapping":{}})", R"({"mapping":[3]})"})
+        REQUIRE(FieldBinding::from_json(text).is_error());
+    for (const auto* text : {R"({"schema_id":5})", R"({"fields":{}})", R"({"fields":[3]})", R"({"fields":[{"id":"a","shape":["bad"]}]})"})
+        REQUIRE(PayloadSchema::from_json(text).is_error());
+}

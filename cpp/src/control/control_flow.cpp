@@ -3,6 +3,8 @@
 #include <nlohmann/json.hpp>
 
 #include <cmath>
+#include <limits>
+#include <stdexcept>
 #include <sstream>
 #include <utility>
 
@@ -95,30 +97,33 @@ bool ControlValue::is_null() const noexcept {
 }
 
 bool ControlValue::as_bool() const noexcept {
-    return std::holds_alternative<bool>(value_) ? std::get<bool>(value_) : false;
+    const auto* value = std::get_if<bool>(&value_);
+    return value != nullptr && *value;
 }
 
-std::int64_t ControlValue::as_int64() const noexcept {
-    if (std::holds_alternative<std::int64_t>(value_)) return std::get<std::int64_t>(value_);
-    if (std::holds_alternative<bool>(value_)) return std::get<bool>(value_) ? 1 : 0;
-    if (std::holds_alternative<double>(value_)) {
-        return static_cast<std::int64_t>(std::get<double>(value_));
+std::int64_t ControlValue::as_int64() const {
+    if (const auto* value = std::get_if<std::int64_t>(&value_)) return *value;
+    if (const auto* value = std::get_if<bool>(&value_)) return *value ? 1 : 0;
+    if (const auto* value = std::get_if<double>(&value_)) {
+        // The positive limit is exclusive: double(INT64_MAX) rounds to 2^63.
+        constexpr double upper = 9223372036854775808.0;
+        if (!std::isfinite(*value) || *value < -upper || *value >= upper)
+            throw std::out_of_range("control value cannot be represented as int64");
+        return static_cast<std::int64_t>(*value);
     }
     return 0;
 }
 
 double ControlValue::as_double() const noexcept {
-    if (std::holds_alternative<double>(value_)) return std::get<double>(value_);
-    if (std::holds_alternative<std::int64_t>(value_)) {
-        return static_cast<double>(std::get<std::int64_t>(value_));
-    }
-    if (std::holds_alternative<bool>(value_)) return std::get<bool>(value_) ? 1.0 : 0.0;
+    if (const auto* value = std::get_if<double>(&value_)) return *value;
+    if (const auto* value = std::get_if<std::int64_t>(&value_)) return static_cast<double>(*value);
+    if (const auto* value = std::get_if<bool>(&value_)) return *value ? 1.0 : 0.0;
     return 0.0;
 }
 
 const std::string& ControlValue::as_string() const noexcept {
     static const std::string kEmpty;
-    if (std::holds_alternative<std::string>(value_)) return std::get<std::string>(value_);
+    if (const auto* value = std::get_if<std::string>(&value_)) return *value;
     return kEmpty;
 }
 

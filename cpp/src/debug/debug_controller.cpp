@@ -134,7 +134,7 @@ bool DebugController::should_pause_locked(const DebugBoundary& boundary, std::st
     return true;
 }
 
-Status DebugController::on_boundary(DebugBoundary boundary) {
+Status DebugController::on_boundary(const DebugBoundary& boundary) {
     std::unique_lock lock(mutex_);
     if (status_.state == DebugSessionState::kCanceled)
         return Status::Error(ErrorCode::kCancelled, "debug session canceled");

@@ -24,7 +24,7 @@ Status require_text(std::string_view value,
 }
 
 void feed_pin(FingerprintBuilder& builder,
-              std::string prefix,
+              const std::string& prefix,
               const compiler::PlanPinContract& pin) {
     builder.feed_param(prefix + ".pin_id", pin.pin_id);
     builder.feed_param(prefix + ".kind", std::string(blueprint::to_string(pin.kind)));

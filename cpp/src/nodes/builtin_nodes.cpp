@@ -1287,7 +1287,7 @@ std::vector<BuiltinNodeDescriptor> BuiltinNodeRegistry::descriptors() const {
 }
 
 Status BuiltinNodeRegistry::install_into(runtime::NodeExecutorRegistry& registry,
-                                         BuiltinRuntimeOptions options) const {
+                                         const BuiltinRuntimeOptions& options) const {
     for (const auto& entry : nodes_) {
         auto node = entry.second;
         auto installed = registry.register_executor(

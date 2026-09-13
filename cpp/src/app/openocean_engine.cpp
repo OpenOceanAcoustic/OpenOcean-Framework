@@ -130,7 +130,7 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] Status write_text_atomic(const fs::path& path,
                                        const std::string& text,
                                        std::string field_path) {
-    auto status = ensure_parent(path, field_path);
+    auto status = ensure_parent(path, std::move(field_path));
     if (!status.ok()) return status;
 
     resource::AtomicFileWriter writer(path.string());
@@ -266,7 +266,7 @@ using Json = nlohmann::ordered_json;
     return writer.write_json(snapshot.value(), snapshot_path);
 }
 
-[[nodiscard]] Result<blueprint::Graph> parse_graph_json(std::string_view graph_json) {
+[[nodiscard]] Result<blueprint::Graph> parse_graph_json(std::string_view graph_json) try {
     auto parsed = Json::parse(graph_json, nullptr, false);
     if (!parsed.is_object()) {
         return Result<blueprint::Graph>::Error(app_status(
@@ -279,6 +279,12 @@ using Json = nlohmann::ordered_json;
         parsed["id"] = parsed.value("graph_id", std::string{});
     }
     return Result<blueprint::Graph>::Ok(blueprint::Graph::from_json(parsed.dump()));
+} catch (const std::exception& error) {
+    return Result<blueprint::Graph>::Error(app_status(ErrorCode::kParseError,
+        error.what(), "graph_json", "Correct the malformed graph field type."));
+} catch (...) {
+    return Result<blueprint::Graph>::Error(app_status(ErrorCode::kParseError,
+        "invalid graph input", "graph_json", "Provide a valid graph document."));
 }
 
 [[nodiscard]] Json payload_to_json(const runtime::RunContext::DataPayload& payload) {
@@ -1563,9 +1569,9 @@ struct OpenOceanEngine::Impl {
                     if (spec.is_error()) {
                         return Result<ProductCompileCatalog>::Error(spec.status());
                     }
-                    if (spec.value().execution.composite.has_value()) {
-                        for (const auto& binding :
-                             spec.value().execution.composite->public_bindings) {
+                    const auto& composite = spec.value().execution.composite;
+                    if (composite.has_value()) {
+                        for (const auto& binding : composite->public_bindings) {
                             const auto remembered = remember_type(
                                 binding.type_id, binding.schema_id, true);
                             if (!remembered.ok()) {
@@ -1720,6 +1726,22 @@ struct OpenOceanEngine::Impl {
         run->status.dropped_event_count = run->dropped_events;
     }
 
+    [[nodiscard]] compiler::ProgramCompileResult compile_working_project(
+        const compiler::BlueprintProgramCompiler& compiler,
+        const project::BlueprintAsset& root, const project::ProjectWorkspace& workspace,
+        const compiler::CompileOptions& options,
+        const std::set<std::string>& external_call_targets) const {
+        auto registry = workspace.working_registry();
+        if (!registry.ok()) {
+            compiler::ProgramCompileResult failed;
+            failed.diagnostics.push_back(diagnostics::Diagnostic::from_status(registry.status()));
+            return failed;
+        }
+        return compiler.compile(root, registry.value(),
+            [&](const project::AssetId& asset_id) { return workspace.load_working_asset(asset_id); },
+            options, external_call_targets);
+    }
+
     [[nodiscard]] Status validate_edit(const blueprint::Graph& graph) const {
         auto catalog = build_compile_catalog();
         if (!catalog.ok()) return catalog.status();
@@ -1745,7 +1767,7 @@ struct OpenOceanEngine::Impl {
         auto applied = blueprint::apply_patch(session.document, patch);
         if (applied.is_error()) return applied.status();
         if (!applied.value().changed) return Status::Ok();
-        const auto valid = validate_edit(applied.value().document.graph);
+        auto valid = validate_edit(applied.value().document.graph);
         if (!valid.ok()) return valid;
         session.document = std::move(applied).value().document;
         session.summary.graph_revision = session.document.revision;
@@ -1932,10 +1954,10 @@ struct OpenOceanEngine::Impl {
                                          runtime::NodeExecutorRegistry& executors,
                                          simulation::StatefulExecutorFactoryRegistry&
                                              stateful_executors,
-                                         concurrency::CancellationToken run_cancellation) const {
+                                         const concurrency::CancellationToken& run_cancellation) const {
         nodes::BuiltinRuntimeOptions builtin_options;
         builtin_options.allow_output_overwrite = false;
-        builtin_options.max_payload_bytes = 64U * 1024U * 1024U;
+        builtin_options.max_payload_bytes = std::size_t{64U} * 1024U * 1024U;
         const auto artifact_root = config.workspace_root / "artifacts" / run_id;
         auto artifact_dir = ensure_directory(artifact_root, "workspace.artifacts");
         if (!artifact_dir.ok()) return artifact_dir;
@@ -2098,7 +2120,7 @@ struct OpenOceanEngine::Impl {
         process::ProcessPoolManager& pool,
         runtime::NodeExecutorRegistry& executors,
         simulation::StatefulExecutorFactoryRegistry& stateful_executors,
-        concurrency::CancellationToken run_cancellation) const {
+        const concurrency::CancellationToken& run_cancellation) const {
         process::ProtocolWorkerRuntimeOptions process_options;
         process_options.pool_manager = &pool;
         process_options.require_cache_identity = true;
@@ -2198,9 +2220,9 @@ struct OpenOceanEngine::Impl {
     }
 
     [[nodiscard]] EngineRunStatus execute_run(const std::string& session_id,
-                                              std::shared_ptr<RunRecord> run,
+                                              const std::shared_ptr<RunRecord>& run,
                                               blueprint::BlueprintDocument document,
-                                              RunOptions options) {
+                                              const RunOptions& options) {
         const auto run_id = options.run_id;
         auto graph = document.graph;
         auto payloads = runtime_payloads(document);
@@ -2375,15 +2397,10 @@ struct OpenOceanEngine::Impl {
                                             external_call_targets.insert(
                                                 prepared.package.root_asset.asset_id.value());
                                         }
-                                        auto program = program_compiler.compile(
-                                            compile_root,
-                                            project_handle->workspace.store().registry(),
-                                            [&](const project::AssetId& asset_id) {
-                                                return project_handle->workspace.load_working_asset(
-                                                    asset_id);
-                                            }, request.compile_options,
-                                            external_call_targets);
-                                        if (!program.ok()) {
+                                        auto program = compile_working_project(program_compiler,
+                                            compile_root, project_handle->workspace,
+                                            request.compile_options, external_call_targets);
+                                        if (!program.ok() || !program.plan.has_value()) {
                                             result.diagnostics.insert(
                                                 result.diagnostics.end(),
                                                 program.diagnostics.begin(),
@@ -2661,7 +2678,7 @@ Result<SessionSummary> OpenOceanEngine::create_session(std::string session_id,
         }
         session.document = std::move(document).value();
     }
-    const auto valid = impl_->validate_edit(session.document.graph);
+    auto valid = impl_->validate_edit(session.document.graph);
     if (!valid.ok()) return Result<SessionSummary>::Error(valid);
     session.summary.session_id = session_id;
     session.summary.graph_id = session.document.graph.id;
@@ -2960,7 +2977,7 @@ OpenOceanEngine::update_blueprint_language_contract(
     auto asset = get_blueprint_asset(project_id, asset_id);
     if (!asset.ok()) return Result<project::TransactionResult>::Error(asset.status());
     asset.value().language = std::move(language);
-    const auto valid = asset.value().validate();
+    auto valid = asset.value().validate();
     if (!valid.ok()) return Result<project::TransactionResult>::Error(valid);
     auto transaction_id = project::AssetId::generate();
     if (!transaction_id.ok()) {
@@ -2982,6 +2999,7 @@ Result<project::TransactionResult> OpenOceanEngine::apply_blueprint_transaction(
     const std::string& project_id, project::BlueprintTransaction transaction) {
     std::shared_ptr<Impl::ProjectHandle> handle;
     std::vector<project::AssetId> affected;
+    affected.reserve(transaction.commands.size());
     for (const auto& command : transaction.commands) affected.push_back(command.asset_id);
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -3423,7 +3441,7 @@ Status OpenOceanEngine::set_blueprint_document_json(
                           "session.project_binding",
                           "Use a replace_document project transaction.");
     }
-    const auto valid = impl_->validate_edit(document.value().graph);
+    auto valid = impl_->validate_edit(document.value().graph);
     if (!valid.ok()) return valid;
     it->second.document = std::move(document).value();
     it->second.summary.graph_id = it->second.document.graph.id;
@@ -3569,12 +3587,9 @@ api::RunnerResult OpenOceanEngine::validate_graph(const std::string& session_id)
             external_call_targets.insert(
                 prepared.package.root_asset.asset_id.value());
         }
-        auto program = program_compiler.compile(
-            compile_root, project_handle->workspace.store().registry(),
-            [&](const project::AssetId& asset_id) {
-                return project_handle->workspace.load_working_asset(asset_id);
-            }, request.compile_options, external_call_targets);
-        if (!program.ok()) {
+        auto program = impl_->compile_working_project(program_compiler,
+            compile_root, project_handle->workspace, request.compile_options, external_call_targets);
+        if (!program.ok() || !program.plan.has_value()) {
             api::RunnerResult failed;
             failed.stage = api::RunnerStage::kCompile;
             failed.status = api::RunnerStatus::kCompileFailed;
@@ -4839,7 +4854,7 @@ Result<InstalledSample> OpenOceanEngine::load_installed_sample(
             "sample.payload_json",
             "Rebuild the package with a valid sample payload."));
     }
-    document.value().node_payloads[sample.sample_node_id] = std::move(payload_json);
+    document.value().node_payloads[sample.sample_node_id] = payload_json;
     auto digest_status = document.value().refresh_content_digest();
     if (!digest_status.ok()) return Result<InstalledSample>::Error(std::move(digest_status));
     sample.blueprint_document_json = document.value().to_json();
@@ -4864,7 +4879,7 @@ Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id,
                                document = std::move(document),
                                options = std::move(options)]() mutable {
         (void)impl_->execute_run(session_id, run, std::move(document),
-                                 std::move(options));
+                                 options);
     });
     return Result<RunHandle>::Ok(RunHandle{session_id, run_id});
 }
@@ -4890,7 +4905,7 @@ Result<EngineRunStatus> OpenOceanEngine::run_blocking(const std::string& session
         run = std::move(begin).value();
     }
     auto status = impl_->execute_run(session_id, run, std::move(document),
-                                     std::move(options));
+                                     options);
     return Result<EngineRunStatus>::Ok(std::move(status));
 }
 
@@ -5053,13 +5068,14 @@ Result<simulation::SimulationStatus> OpenOceanEngine::simulation_status(
     const std::string& run_id) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     const auto it = impl_->runs.find(run_id);
-    if (it == impl_->runs.end() || !it->second->status.simulation.has_value()) {
+    const auto* status = it == impl_->runs.end() ? nullptr : &it->second->status.simulation;
+    if (status == nullptr || !status->has_value()) {
         return Result<simulation::SimulationStatus>::Error(app_status(
             ErrorCode::kInvalidArgument,
             "simulation status is not available for run: " + run_id,
             "run_id", "Query a simulation run after its first status is available."));
     }
-    return Result<simulation::SimulationStatus>::Ok(*it->second->status.simulation);
+    return Result<simulation::SimulationStatus>::Ok(**status);
 }
 
 Result<EngineRunStatus> OpenOceanEngine::run_status(const std::string& run_id) const {

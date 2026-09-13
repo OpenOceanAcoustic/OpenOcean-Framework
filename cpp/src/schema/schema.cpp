@@ -109,7 +109,7 @@ std::string Schema::to_json() const {
     return j.dump();
 }
 
-Schema Schema::from_json(std::string_view json_text) noexcept {
+Schema Schema::from_json(std::string_view json_text) {
     Schema schema;
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) return schema;

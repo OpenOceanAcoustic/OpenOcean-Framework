@@ -33,8 +33,8 @@ namespace {
 constexpr int kExitOk = 0;
 constexpr int kExitFailure = 1;
 constexpr int kExitUsage = 64;
-constexpr std::uintmax_t kMaxGraphBytes = 16U * 1024U * 1024U;
-constexpr std::uintmax_t kMaxSchemaBytes = 4U * 1024U * 1024U;
+constexpr std::uintmax_t kMaxGraphBytes = std::size_t{16U} * 1024U * 1024U;
+constexpr std::uintmax_t kMaxSchemaBytes = std::size_t{4U} * 1024U * 1024U;
 
 enum class Command {
     kNone = 0,
@@ -182,7 +182,7 @@ ParseResult parse_args(int argc, const char* const* argv) {
                     parsed.message = "--payload-schema is not valid for report";
                     return parsed;
                 }
-                parsed.options.payload_schema_paths.push_back(*value);
+                parsed.options.payload_schema_paths.emplace_back(*value);
             }
             continue;
         }
@@ -449,7 +449,7 @@ compiler::CompileOptions compile_options_from_schemas(
     return options;
 }
 
-Result<LoadedGraph> load_graph_for_cli(const CliOptions& options) noexcept {
+Result<LoadedGraph> load_graph_for_cli(const CliOptions& options) noexcept try {
     auto graph_text = read_text_file(options.input_path, kMaxGraphBytes);
     if (graph_text.is_error()) return Result<LoadedGraph>::Error(graph_text.status());
 
@@ -467,6 +467,10 @@ Result<LoadedGraph> load_graph_for_cli(const CliOptions& options) noexcept {
     loaded.graph = blueprint::Graph::from_json(graph_text.value());
     loaded.compile_options = compile_options_from_schemas(std::move(schemas).value());
     return Result<LoadedGraph>::Ok(std::move(loaded));
+} catch (const std::exception& error) {
+    return Result<LoadedGraph>::Error(ErrorCode::kParseError, error.what());
+} catch (...) {
+    return Result<LoadedGraph>::Error(ErrorCode::kParseError, "invalid graph input");
 }
 
 nlohmann::json diagnostic_to_json(const diagnostics::Diagnostic& diagnostic) {

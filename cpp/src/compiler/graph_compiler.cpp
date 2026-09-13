@@ -644,7 +644,7 @@ void validate_pin_contracts(const Graph& graph, CompileResult& result) {
                              node.id, {}, "nodes[" + std::to_string(node_index) + "].contract_version",
                              "Use the manifest contract version declared by M02.");
         }
-        auto validate_pin = [&](const Pin& pin, std::string field_path) {
+        auto validate_pin = [&](const Pin& pin, const std::string& field_path) {
             if (pin.kind != PinKind::kData) return;
             if (pin.schema_id.empty()) {
                 result.add_error("OO-COMPILER-PIN-001", "data pin schema_id is required",

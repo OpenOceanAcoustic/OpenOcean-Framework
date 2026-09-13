@@ -40,9 +40,9 @@ struct Options {
 };
 
 std::uint64_t profile_duration_ms(std::string_view profile) {
-    if (profile == "smoke") return 60U * 1000U;
-    if (profile == "nightly") return 60U * 60U * 1000U;
-    if (profile == "release") return 8U * 60U * 60U * 1000U;
+    if (profile == "smoke") return std::size_t{60U} * 1000U;
+    if (profile == "nightly") return std::size_t{60U} * 60U * 1000U;
+    if (profile == "release") return std::size_t{8U} * 60U * 60U * 1000U;
     return 0;
 }
 
@@ -97,13 +97,13 @@ openocean::process::ProcessWorkerSpec worker_spec(const Options& options,
     spec.init_timeout = 2s;
     spec.run_timeout = 2s;
     spec.control_timeout = 2s;
-    spec.max_stdout_bytes = 32U * 1024U;
+    spec.max_stdout_bytes = std::size_t{32U} * 1024U;
     spec.max_stderr_bytes = 256;
-    spec.max_message_bytes = 32U * 1024U;
+    spec.max_message_bytes = std::size_t{32U} * 1024U;
     return spec;
 }
 
-openocean::process::ProcessRunRequest request(std::string id, Json payload) {
+openocean::process::ProcessRunRequest request(std::string id, const Json& payload) {
     openocean::process::ProcessRunRequest request;
     request.request_id = std::move(id);
     request.run_id = "reliability-run";
@@ -116,7 +116,7 @@ openocean::process::ProcessRunRequest request(std::string id, Json payload) {
 std::string digest_file(const fs::path& path) {
     std::ifstream stream(path, std::ios::binary);
     openocean::hashing::HashBuilder hash;
-    std::array<char, 64U * 1024U> buffer{};
+    std::array<char, std::size_t{64U} * 1024U> buffer{};
     while (stream) {
         stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         if (stream.gcount() > 0) {
@@ -177,7 +177,7 @@ bool write_json_atomic(const fs::path& path, const Json& value) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     if (argc == 2 && argv != nullptr && argv[1] != nullptr &&
         std::string_view(argv[1]) == "--version") {
         std::cout << openocean::product_version_banner("openocean_reliability_runner") << '\n';
@@ -241,7 +241,7 @@ int main(int argc, char** argv) {
         futures.reserve(4);
         (void)ledger.record("batch.running", observe(4, threads, processes));
         for (std::size_t task_index = 0; task_index < 4; ++task_index) {
-            const auto fault = faults[(iterations + task_index + options.seed) % faults.size()];
+            const auto& fault = faults[(iterations + task_index + options.seed) % faults.size()];
             futures.push_back(threads.submit(
                 openocean::concurrency::TaskPriority::kNormal,
                 [&, fault]() -> std::array<std::uint64_t, 3> {
@@ -373,4 +373,10 @@ int main(int argc, char** argv) {
     if (!write_json_atomic(options.output, report)) return 4;
     std::cout << report.dump() << '\n';
     return unexpected == 0 && quiescence.ok() ? 0 : 5;
+} catch (const std::exception& error) {
+    std::cerr << "OpenOcean command failed: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "OpenOcean command failed with an unknown exception\n";
+    return 1;
 }

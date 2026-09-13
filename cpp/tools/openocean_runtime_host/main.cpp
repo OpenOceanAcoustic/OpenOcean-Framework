@@ -334,7 +334,7 @@ int run_sample(const RunSampleOptions& options) {
 
 }  // namespace
 
-int main(int argc, const char* const* argv) {
+int main(int argc, const char* const* argv) try {
     if (argc < 2) {
         print_usage(std::cerr);
         return 1;
@@ -374,5 +374,11 @@ int main(int argc, const char* const* argv) {
 
     std::cerr << "unknown command: " << command << "\n";
     print_usage(std::cerr);
+    return 1;
+} catch (const std::exception& error) {
+    std::cerr << "OpenOcean command failed: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "OpenOcean command failed with an unknown exception\n";
     return 1;
 }

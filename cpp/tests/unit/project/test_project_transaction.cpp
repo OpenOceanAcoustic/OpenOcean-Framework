@@ -162,3 +162,28 @@ TEST_CASE("Project semantic validation rejects edits and undo before writing the
     REQUIRE(workspace.undo("tester").ok());
     REQUIRE(workspace.redo("tester").ok());
 }
+
+TEST_CASE("ProjectWorkspace registry snapshots include unsaved journal assets and undo", "[project][registry][transaction]") {
+    TempRoot temp;
+    auto workspace = ProjectWorkspace::open(create_store(temp.path)).value();
+    const auto asset = asset_fixture();
+    BlueprintTransaction transaction;
+    transaction.transaction_id = AssetId::generate().value();
+    transaction.author = "test";
+    AssetCommand create;
+    create.kind = AssetCommandKind::kCreate;
+    create.asset_id = asset.asset_id;
+    create.asset = asset;
+    create.relative_path = "Assets/Blueprints/new.oobp.json";
+    transaction.commands.push_back(create);
+    REQUIRE(workspace.apply(std::move(transaction)).ok());
+    REQUIRE(workspace.store().registry().find(asset.asset_id) == nullptr);
+    auto frozen = workspace.working_registry().value();
+    REQUIRE(frozen.find(asset.asset_id) != nullptr);
+    REQUIRE(frozen.find(asset.asset_id)->document_digest == asset.document.content_digest);
+    REQUIRE(workspace.undo("test").ok());
+    REQUIRE(workspace.working_registry().value().find(asset.asset_id) == nullptr);
+    REQUIRE(frozen.find(asset.asset_id) != nullptr);
+    REQUIRE(workspace.redo("test").ok());
+    REQUIRE(workspace.working_registry().value().find(asset.asset_id) != nullptr);
+}

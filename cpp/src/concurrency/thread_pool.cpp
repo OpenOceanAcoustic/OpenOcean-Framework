@@ -84,7 +84,7 @@ ThreadPool::ThreadPool(ThreadPoolOptions options)
     // 自动检测 worker 数
     if (options_.num_workers == 0) {
         auto hw = std::thread::hardware_concurrency();
-        options_.num_workers = std::max(hw, 2u) - 1;  // 留一个核给 OS
+        options_.num_workers = std::max(hw, 2U) - 1;  // 留一个核给 OS
         if (options_.num_workers < 1) options_.num_workers = 1;
         if (options_.num_workers > 8) options_.num_workers = 8;  // 上限保护
     }

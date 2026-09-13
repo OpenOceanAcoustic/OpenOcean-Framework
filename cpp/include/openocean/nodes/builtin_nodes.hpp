@@ -80,7 +80,7 @@ public:
     [[nodiscard]] const BuiltinNode* find_node(std::string_view manifest_node_id) const noexcept;
     [[nodiscard]] std::vector<BuiltinNodeDescriptor> descriptors() const;
     [[nodiscard]] Status install_into(runtime::NodeExecutorRegistry& registry,
-                                      BuiltinRuntimeOptions options = {}) const;
+                                      const BuiltinRuntimeOptions& options = {}) const;
 
 private:
     std::unordered_map<std::string, std::shared_ptr<const BuiltinNode>> nodes_;

@@ -30,7 +30,7 @@ public:
     ProjectStore(const ProjectStore&) = delete;
     ProjectStore& operator=(const ProjectStore&) = delete;
 
-    [[nodiscard]] static Result<ProjectStore> create(ProjectCreateOptions options);
+    [[nodiscard]] static Result<ProjectStore> create(const ProjectCreateOptions& options);
     [[nodiscard]] static Result<ProjectStore> open(const std::filesystem::path& root,
                                                    ProjectOpenMode mode);
     [[nodiscard]] static Result<BlueprintAsset> read_asset_file(

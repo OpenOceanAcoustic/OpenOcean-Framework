@@ -264,7 +264,7 @@ struct ExecutionPlan {
     [[nodiscard]] bool operator!=(const ExecutionPlan& rhs) const noexcept { return !(*this == rhs); }
 
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static ExecutionPlan from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] static ExecutionPlan from_json(std::string_view json_text);
 };
 
 void to_json(nlohmann::json& j, const PlanPinContract& pin);

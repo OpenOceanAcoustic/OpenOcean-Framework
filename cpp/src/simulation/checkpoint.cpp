@@ -220,7 +220,7 @@ Status SimulationCheckpoint::validate() const {
     for (const auto& state : language_states) {
         if (bad_text(state.address) || bad_text(state.schema_id) || bad_text(state.type_id) ||
             bad_text(state.digest) || state.inline_bytes.empty() ||
-            state.inline_bytes.size() > 1024U * 1024U ||
+            state.inline_bytes.size() > std::size_t{1024U} * 1024U ||
             digest_bytes(state.inline_bytes) != state.digest ||
             !language_addresses.insert(state.address).second) {
             return error(ErrorCode::kInvalidArgument,
@@ -315,7 +315,7 @@ Result<SimulationCheckpoint> read_simulation_checkpoint(const std::filesystem::p
                 state.type_id = item.at("type_id").get<std::string>();
                 state.digest = item.at("digest").get<std::string>();
                 auto decoded = base64_decode(item.at("inline_bytes").get<std::string>(),
-                                             1024U * 1024U);
+                                             std::size_t{1024U} * 1024U);
                 if (!decoded.ok()) return Result<SimulationCheckpoint>::Error(decoded.status());
                 state.inline_bytes = std::move(decoded.value());
                 value.language_states.push_back(std::move(state));

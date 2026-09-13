@@ -875,7 +875,7 @@ int probe(const ProbeOptions& options) {
 }
 
 [[nodiscard]] Json interactive_response(std::string id,
-                                        std::string command,
+                                        const std::string& command,
                                         Json command_result) {
     const auto ok = command_result.value("ok", false);
     const auto result_command = command_result.value("command", command);
@@ -892,8 +892,8 @@ int probe(const ProbeOptions& options) {
     return interactive_success(std::move(id), result_command, std::move(command_result));
 }
 
-[[nodiscard]] openocean::Status command_field_missing(std::string command,
-                                                      std::string field) {
+[[nodiscard]] openocean::Status command_field_missing(const std::string& command,
+                                                      const std::string& field) {
     return host_status(openocean::ErrorCode::kFieldMissing,
                        command + " requires " + field,
                        "commands[]." + field,
@@ -2480,7 +2480,7 @@ int run_interactive(const InteractiveOptions& options) {
 
 }  // namespace
 
-int main(int argc, const char* const* argv) {
+int main(int argc, const char* const* argv) try {
     if (argc < 2) {
         print_usage(std::cerr);
         return 1;
@@ -2541,5 +2541,11 @@ int main(int argc, const char* const* argv) {
 
     std::cerr << "unknown command: " << command << "\n";
     print_usage(std::cerr);
+    return 1;
+} catch (const std::exception& error) {
+    std::cerr << "OpenOcean command failed: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "OpenOcean command failed with an unknown exception\n";
     return 1;
 }

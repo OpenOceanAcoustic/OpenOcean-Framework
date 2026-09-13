@@ -117,6 +117,7 @@ public:
     [[nodiscard]] Status discard_recovery_candidate(const AssetId& candidate_id);
     [[nodiscard]] Result<std::size_t> empty_trash();
     [[nodiscard]] Result<BlueprintAsset> load_working_asset(const AssetId& asset_id) const;
+    [[nodiscard]] Result<AssetRegistry> working_registry() const;
     [[nodiscard]] std::vector<WorkingAssetSummary> list_working_assets(
         bool include_deleted = false) const;
     [[nodiscard]] std::vector<TransactionRecord> history() const;

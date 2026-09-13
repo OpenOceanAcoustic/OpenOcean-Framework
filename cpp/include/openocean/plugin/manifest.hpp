@@ -39,7 +39,7 @@ struct PluginManifest {
     [[nodiscard]] bool operator!=(const PluginManifest& rhs) const noexcept { return !(*this == rhs); }
 
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static PluginManifest from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] static PluginManifest from_json(std::string_view json_text);
     [[nodiscard]] std::string to_yaml() const;
     [[nodiscard]] static PluginManifest from_yaml(std::string_view yaml_text) noexcept;
 };

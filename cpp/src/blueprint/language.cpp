@@ -1,9 +1,17 @@
 #include "openocean/blueprint/language.hpp"
 
 #include <set>
+#include <stdexcept>
 
 namespace openocean::blueprint {
 namespace {
+template <typename Enum>
+Enum checked_enum(const std::string& text, Enum (*parse)(std::string_view) noexcept) {
+    const auto result = parse(text);
+    if (to_string(result) != text) throw std::invalid_argument("unknown language enum: " + text);
+    return result;
+}
+
 Status invalid(std::string message, std::string field) {
     return Status::Error(ErrorCode::kSchemaViolation, std::move(message),
                          "blueprint.language", {}, {}, std::move(field),
@@ -79,17 +87,17 @@ Status BlueprintLanguageContract::validate(std::string_view type) const {
 bool LanguageNodeSpec::empty() const noexcept { return kind == LanguageNodeKind::kNone && target_asset_id.empty() && interface_asset_id.empty() && method_id.empty() && state_id.empty(); }
 
 void to_json(nlohmann::json& j,const FunctionParameter& v){j={{"id",v.id},{"direction",std::string(to_string(v.direction))},{"schema_id",v.schema_id},{"type_id",v.type_id},{"required",v.required}};if(v.default_value)j["default_value"]=*v.default_value;}
-void from_json(const nlohmann::json& j,FunctionParameter& v){v.id=j.value("id","");v.direction=function_parameter_direction_from_string(j.value("direction","input"));v.schema_id=j.value("schema_id","");v.type_id=j.value("type_id","");v.required=j.value("required",false);if(j.contains("default_value"))v.default_value=j["default_value"];}
+void from_json(const nlohmann::json& j,FunctionParameter& v){v.id=j.value("id","");v.direction=checked_enum(j.value("direction","input"), function_parameter_direction_from_string);v.schema_id=j.value("schema_id","");v.type_id=j.value("type_id","");v.required=j.value("required",false);if(j.contains("default_value"))v.default_value=j["default_value"];}
 void to_json(nlohmann::json& j,const FunctionSignature& v){j={{"kind",std::string(to_string(v.kind))},{"signature_id",v.signature_id},{"version",v.version},{"parameters",v.parameters}};}
-void from_json(const nlohmann::json& j,FunctionSignature& v){v.kind=callable_kind_from_string(j.value("kind","none"));v.signature_id=j.value("signature_id","");v.version=j.value("version",1U);v.parameters=j.value("parameters",std::vector<FunctionParameter>{});}
+void from_json(const nlohmann::json& j,FunctionSignature& v){v.kind=checked_enum(j.value("kind","none"), callable_kind_from_string);v.signature_id=j.value("signature_id","");v.version=j.value("version",1U);v.parameters=j.value("parameters",std::vector<FunctionParameter>{});}
 void to_json(nlohmann::json& j,const StateCellSpec& v){j={{"id",v.id},{"schema_id",v.schema_id},{"type_id",v.type_id},{"default_value",v.default_value},{"max_bytes",v.max_bytes}};}
-void from_json(const nlohmann::json& j,StateCellSpec& v){v.id=j.value("id","");v.schema_id=j.value("schema_id","");v.type_id=j.value("type_id","");v.default_value=j.value("default_value",nlohmann::json{});v.max_bytes=j.value("max_bytes",std::size_t{1024U*1024U});}
+void from_json(const nlohmann::json& j,StateCellSpec& v){v.id=j.value("id","");v.schema_id=j.value("schema_id","");v.type_id=j.value("type_id","");v.default_value=j.value("default_value",nlohmann::json{});v.max_bytes=j.value("max_bytes",std::size_t{1024U}*1024U);}
 void to_json(nlohmann::json& j,const InterfaceMethodSpec& v){j={{"method_id",v.method_id},{"kind",std::string(to_string(v.kind))},{"signature",v.signature}};}
-void from_json(const nlohmann::json& j,InterfaceMethodSpec& v){v.method_id=j.value("method_id","");v.kind=interface_method_kind_from_string(j.value("kind","function"));v.signature=j.value("signature",FunctionSignature{});}
+void from_json(const nlohmann::json& j,InterfaceMethodSpec& v){v.method_id=j.value("method_id","");v.kind=checked_enum(j.value("kind","function"), interface_method_kind_from_string);v.signature=j.value("signature",FunctionSignature{});}
 void to_json(nlohmann::json& j,const InterfaceBindingSpec& v){j={{"interface_asset_id",v.interface_asset_id},{"method_id",v.method_id},{"implementation_asset_id",v.implementation_asset_id}};}
 void from_json(const nlohmann::json& j,InterfaceBindingSpec& v){v.interface_asset_id=j.value("interface_asset_id","");v.method_id=j.value("method_id","");v.implementation_asset_id=j.value("implementation_asset_id","");}
 void to_json(nlohmann::json& j,const BlueprintLanguageContract& v){j={{"callable",v.callable},{"state_cells",v.state_cells},{"interface_methods",v.interface_methods},{"interface_bindings",v.interface_bindings}};}
 void from_json(const nlohmann::json& j,BlueprintLanguageContract& v){v.callable=j.value("callable",FunctionSignature{});v.state_cells=j.value("state_cells",std::vector<StateCellSpec>{});v.interface_methods=j.value("interface_methods",std::vector<InterfaceMethodSpec>{});v.interface_bindings=j.value("interface_bindings",std::vector<InterfaceBindingSpec>{});}
 void to_json(nlohmann::json& j,const LanguageNodeSpec& v){j={{"kind",std::string(to_string(v.kind))}};if(!v.target_asset_id.empty())j["target_asset_id"]=v.target_asset_id;if(!v.interface_asset_id.empty())j["interface_asset_id"]=v.interface_asset_id;if(!v.method_id.empty())j["method_id"]=v.method_id;if(!v.state_id.empty())j["state_id"]=v.state_id;}
-void from_json(const nlohmann::json& j,LanguageNodeSpec& v){v.kind=language_node_kind_from_string(j.value("kind","none"));v.target_asset_id=j.value("target_asset_id","");v.interface_asset_id=j.value("interface_asset_id","");v.method_id=j.value("method_id","");v.state_id=j.value("state_id","");}
+void from_json(const nlohmann::json& j,LanguageNodeSpec& v){v.kind=checked_enum(j.value("kind","none"), language_node_kind_from_string);v.target_asset_id=j.value("target_asset_id","");v.interface_asset_id=j.value("interface_asset_id","");v.method_id=j.value("method_id","");v.state_id=j.value("state_id","");}
 }  // namespace openocean::blueprint

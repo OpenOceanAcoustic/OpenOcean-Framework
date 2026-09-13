@@ -406,9 +406,9 @@ struct PackageRuntimeFacts {
     worker.init_timeout = std::chrono::milliseconds{30000};
     worker.run_timeout = std::chrono::milliseconds{120000};
     worker.control_timeout = std::chrono::milliseconds{5000};
-    worker.max_stdout_bytes = 1024U * 1024U;
-    worker.max_stderr_bytes = 256U * 1024U;
-    worker.max_message_bytes = 4U * 1024U * 1024U;
+    worker.max_stdout_bytes = std::size_t{1024U} * 1024U;
+    worker.max_stderr_bytes = std::size_t{256U} * 1024U;
+    worker.max_message_bytes = std::size_t{4U} * 1024U * 1024U;
 
     const auto capabilities = stub.value("capabilities", Json::object());
     if (capabilities.is_object() &&
@@ -494,7 +494,7 @@ Result<PluginStoreEntry> find_installed_plugin(const fs::path& plugin_store_root
 
 Result<ResolvedPluginRuntime> resolve_process_worker_runtime(
     const RuntimeResolveOptions& options,
-    std::string manifest_node_id) {
+    const std::string& manifest_node_id) {
     auto entry = find_installed_plugin(options.plugin_store_root,
                                       options.plugin_id,
                                       options.plugin_version);
@@ -1071,7 +1071,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(
 
 Result<compiler::LanguageProgram> compile_composite_program(
     const ResolvedCompositePackage& resolved,
-    types::TypeRegistry type_registry,
+    const types::TypeRegistry& type_registry,
     const compiler::CompileOptions& options) {
     return compile_composite_program_impl(
         resolved, type_registry, options, {}, 0U);
@@ -1102,7 +1102,7 @@ Result<compiler::CompiledCallable> compile_composite_callable(
 
 Result<ResolvedCommandRuntime> resolve_command_runtime(
     const RuntimeResolveOptions& options,
-    std::string manifest_node_id) {
+    const std::string& manifest_node_id) {
     auto entry = find_installed_plugin(options.plugin_store_root, options.plugin_id,
                                        options.plugin_version);
     if (entry.is_error()) return Result<ResolvedCommandRuntime>::Error(entry.status());
@@ -1144,9 +1144,9 @@ Result<ResolvedCommandRuntime> resolve_command_runtime(
     }
     command_spec.timeout = std::chrono::milliseconds{static_cast<long long>(timeout_ms)};
     command_spec.max_stdout_bytes = stub.value().value(
-        "max_stdout_bytes", std::size_t{1024U * 1024U});
+        "max_stdout_bytes", std::size_t{std::size_t{1024U} * 1024U});
     command_spec.max_stderr_bytes = stub.value().value(
-        "max_stderr_bytes", std::size_t{256U * 1024U});
+        "max_stderr_bytes", std::size_t{std::size_t{256U} * 1024U});
     command_spec.require_json_input = staging.value("require_json_input", true);
     command_spec.require_json_output = staging.value("require_json_output", true);
     command_spec.input_via_stdin = staging.value("input_via_stdin", false);

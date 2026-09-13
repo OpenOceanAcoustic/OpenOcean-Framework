@@ -54,7 +54,7 @@ public:
     [[nodiscard]] ControlValueKind kind() const noexcept;
     [[nodiscard]] bool is_null() const noexcept;
     [[nodiscard]] bool as_bool() const noexcept;
-    [[nodiscard]] std::int64_t as_int64() const noexcept;
+    [[nodiscard]] std::int64_t as_int64() const;
     [[nodiscard]] double as_double() const noexcept;
     [[nodiscard]] const std::string& as_string() const noexcept;
     [[nodiscard]] std::string describe() const;

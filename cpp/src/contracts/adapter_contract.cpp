@@ -1,6 +1,7 @@
 #include "openocean/contracts/adapter_contract.hpp"
 
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 
 namespace openocean::contracts {
 
@@ -75,12 +76,14 @@ std::string AdapterManifest::to_json() const {
     return j.dump();
 }
 
-Result<AdapterManifest> AdapterManifest::from_json(std::string_view json_text) noexcept {
+Result<AdapterManifest> AdapterManifest::from_json(std::string_view json_text) noexcept try {
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
         return Result<AdapterManifest>::Error(ErrorCode::kParseError,
                                               "adapter manifest json is invalid");
     }
+    if (j.contains("physical_assumptions") && !j.at("physical_assumptions").is_array())
+        throw std::invalid_argument("physical_assumptions must be an array");
     AdapterManifest manifest;
     manifest.adapter_id = j.value("adapter_id", "");
     manifest.version = j.value("version", "");
@@ -92,6 +95,10 @@ Result<AdapterManifest> AdapterManifest::from_json(std::string_view json_text) n
         manifest.physical_assumptions = it->get<std::vector<std::string>>();
     }
     return Result<AdapterManifest>::Ok(std::move(manifest));
+} catch (const std::exception& error) {
+    return Result<AdapterManifest>::Error(ErrorCode::kParseError, error.what());
+} catch (...) {
+    return Result<AdapterManifest>::Error(ErrorCode::kParseError, "invalid AdapterManifest JSON");
 }
 
 bool AdapterManifest::operator==(const AdapterManifest& rhs) const noexcept {

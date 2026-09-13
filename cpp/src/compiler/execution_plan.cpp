@@ -133,7 +133,7 @@ std::string ExecutionPlan::to_json() const {
     return j.dump();
 }
 
-ExecutionPlan ExecutionPlan::from_json(std::string_view json_text) noexcept {
+ExecutionPlan ExecutionPlan::from_json(std::string_view json_text) {
     ExecutionPlan plan;
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) return plan;

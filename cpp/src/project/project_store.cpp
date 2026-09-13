@@ -204,7 +204,7 @@ ProjectStore::~ProjectStore() = default;
 ProjectStore::ProjectStore(ProjectStore&&) noexcept = default;
 ProjectStore& ProjectStore::operator=(ProjectStore&&) noexcept = default;
 
-Result<ProjectStore> ProjectStore::create(ProjectCreateOptions options) {
+Result<ProjectStore> ProjectStore::create(const ProjectCreateOptions& options) {
     if (!valid_project_name(options.name)) return Result<ProjectStore>::Error(store_error(ErrorCode::kInvalidArgument, "Project name may only contain letters, digits, '-' and '_'", "name"));
     std::error_code ec;
     if (fs::exists(options.root, ec) && !fs::is_empty(options.root, ec)) return Result<ProjectStore>::Error(store_error(ErrorCode::kSchemaViolation, "Project root must be absent or empty", "root"));

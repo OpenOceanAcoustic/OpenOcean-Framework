@@ -122,7 +122,7 @@ public:
         DebugSessionConfig config);
 
     [[nodiscard]] Status start();
-    [[nodiscard]] Status on_boundary(DebugBoundary boundary);
+    [[nodiscard]] Status on_boundary(const DebugBoundary& boundary);
     [[nodiscard]] Status continue_execution();
     [[nodiscard]] Status step_into();
     [[nodiscard]] Status step_over();

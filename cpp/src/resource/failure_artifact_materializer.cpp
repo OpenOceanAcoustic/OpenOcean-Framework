@@ -30,7 +30,7 @@ namespace fs = std::filesystem;
         return Result<std::string>::Error(ErrorCode::kIoError, "cannot open failure artifact");
     }
     hashing::HashBuilder hash;
-    std::array<char, 64U * 1024U> buffer{};
+    std::array<char, std::size_t{64U} * 1024U> buffer{};
     while (stream) {
         stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const auto count = stream.gcount();

@@ -13,7 +13,7 @@ namespace blueprint {
 class GraphSerializer {
 public:
     [[nodiscard]] static std::string to_json(const Graph& graph);
-    [[nodiscard]] static Graph from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] static Graph from_json(std::string_view json_text);
 };
 
 }  // namespace blueprint

@@ -178,7 +178,7 @@ std::string PluginManifest::to_json() const {
     return j.dump();
 }
 
-PluginManifest PluginManifest::from_json(std::string_view json_text) noexcept {
+PluginManifest PluginManifest::from_json(std::string_view json_text) {
     PluginManifest manifest;
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) return manifest;

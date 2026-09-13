@@ -132,7 +132,7 @@ int validate(const Options& cli) {
 }
 }  // namespace
 
-int main(int argc, const char* const* argv) {
+int main(int argc, const char* const* argv) try {
     if (argc < 2) {
         usage(std::cerr);
         return 2;
@@ -159,4 +159,10 @@ int main(int argc, const char* const* argv) {
         return 2;
     }
     return validate(options);
+} catch (const std::exception& error) {
+    std::cerr << "OpenOcean command failed: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "OpenOcean command failed with an unknown exception\n";
+    return 1;
 }

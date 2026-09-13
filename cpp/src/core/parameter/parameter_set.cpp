@@ -7,7 +7,7 @@ namespace openocean { namespace core {
 
 void ParameterSet::set(const std::string& key, Value value) { if (!key.empty()) params_[key] = std::move(value); }
 
-void ParameterSet::set_parameter_set(const std::string& key, std::shared_ptr<ParameterSet> ps) {
+void ParameterSet::set_parameter_set(const std::string& key, const std::shared_ptr<ParameterSet>& ps) {
     if (key.empty() || !ps) return;
     // 嵌套存储为 JSON 字符串
     params_[key] = Value::from_string(ps->to_json());

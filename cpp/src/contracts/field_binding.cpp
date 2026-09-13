@@ -1,6 +1,7 @@
 #include "openocean/contracts/field_binding.hpp"
 
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 
 #include <cerrno>
 #include <cmath>
@@ -327,12 +328,16 @@ std::string FieldBinding::to_json() const {
     return j.dump();
 }
 
-Result<FieldBinding> FieldBinding::from_json(std::string_view json_text) noexcept {
+Result<FieldBinding> FieldBinding::from_json(std::string_view json_text) noexcept try {
     auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
         return Result<FieldBinding>::Error(ErrorCode::kParseError,
                                            "field binding json is invalid");
     }
+    if (j.contains("source") && !j.at("source").is_object())
+        throw std::invalid_argument("source must be an object");
+    if (j.contains("mapping") && !j.at("mapping").is_array())
+        throw std::invalid_argument("mapping must be an array");
     FieldBinding binding;
     binding.target_field = j.value("target_field", "");
     if (auto it = j.find("source"); it != j.end() && it->is_object()) {
@@ -344,7 +349,7 @@ Result<FieldBinding> FieldBinding::from_json(std::string_view json_text) noexcep
     }
     if (auto it = j.find("mapping"); it != j.end() && it->is_array()) {
         for (const auto& item : *it) {
-            if (!item.is_object()) continue;
+            if (!item.is_object()) throw std::invalid_argument("array entry must be an object");
             binding.mapping.operations.push_back(MappingOperation{
                 .kind = mapping_operation_kind_from_string(item.value("kind", "")),
                 .argument = item.value("argument", ""),
@@ -352,6 +357,10 @@ Result<FieldBinding> FieldBinding::from_json(std::string_view json_text) noexcep
         }
     }
     return Result<FieldBinding>::Ok(std::move(binding));
+} catch (const std::exception& error) {
+    return Result<FieldBinding>::Error(ErrorCode::kParseError, error.what());
+} catch (...) {
+    return Result<FieldBinding>::Error(ErrorCode::kParseError, "invalid FieldBinding JSON");
 }
 
 bool FieldBinding::operator==(const FieldBinding& rhs) const noexcept {

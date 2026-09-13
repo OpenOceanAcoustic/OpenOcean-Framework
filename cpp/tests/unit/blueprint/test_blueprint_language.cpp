@@ -107,3 +107,11 @@ TEST_CASE("language node specification survives Graph JSON round trip",
     CHECK(node->language.target_asset_id ==
           "11111111-1111-4111-8111-111111111111");
 }
+
+TEST_CASE("Blueprint language enums cannot silently become a different operation", "[blueprint][language][defensive]") {
+    using namespace openocean::blueprint;
+    REQUIRE_THROWS(nlohmann::json({{"kind", "recursive_magic"}}).get<LanguageNodeSpec>());
+    REQUIRE_THROWS(nlohmann::json({{"direction", "sideways"}}).get<FunctionParameter>());
+    REQUIRE_THROWS(nlohmann::json({{"kind", "async_unknown"}}).get<FunctionSignature>());
+    REQUIRE_THROWS(nlohmann::json({{"kind", "async_unknown"}}).get<InterfaceMethodSpec>());
+}

@@ -88,7 +88,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 [[nodiscard]] std::filesystem::path normalized_absolute(std::filesystem::path path) {
     std::error_code ec;
     auto absolute = path.is_absolute() ? std::move(path)
-                                       : std::filesystem::absolute(std::move(path), ec);
+                                       : std::filesystem::absolute(path, ec);
     if (ec) return {};
     return absolute.lexically_normal();
 }
@@ -354,7 +354,7 @@ void prepend_environment_path(std::unordered_map<std::string, std::string>& envi
 
     std::vector<std::pair<std::string, std::string>> entries;
     entries.reserve(environment.environment.size());
-    for (const auto& entry : environment.environment) entries.push_back(entry);
+    for (const auto& entry : environment.environment) entries.emplace_back(entry);
     std::sort(entries.begin(), entries.end());
     for (const auto& [key, value] : entries) {
         hash_text(hash, key);
@@ -635,7 +635,7 @@ void emit_worker_diagnostics(runtime::RunContext& context,
     }
 
     hashing::HashBuilder builder;
-    std::array<char, 64U * 1024U> buffer{};
+    std::array<char, std::size_t{64U} * 1024U> buffer{};
     while (input) {
         input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const auto read_count = input.gcount();
@@ -1046,7 +1046,7 @@ Status validate_python_pipe_contract(const PythonPipeContract& contract) {
     const auto check = [&](std::string_view actual,
                            std::string_view expected,
                            std::string field_path,
-                           std::string label) -> Status {
+                           const std::string& label) -> Status {
         if (actual != expected) {
             return python_error(ErrorCode::kInvalidArgument,
                                 "Python pipe contract " + label + " is unsupported",
@@ -1328,7 +1328,7 @@ void from_json(const nlohmann::json& j, PythonPipeContract& contract) {
     contract.stderr_policy = j.value("stderr_policy", owned(kPythonPipeStderrPolicy));
     contract.protocol_version = j.value("protocol_version", owned(kPythonProtocolVersion));
     contract.max_message_bytes = j.value("max_message_bytes",
-                                         static_cast<std::size_t>(1024U * 1024U));
+                                         static_cast<std::size_t>(std::size_t{1024U} * 1024U));
 }
 
 std::string python_pipe_contract_to_json(const PythonPipeContract& contract) {
@@ -1505,9 +1505,9 @@ void from_json(const nlohmann::json& j, PythonWorkerSpec& spec) {
     spec.output_pin_id = j.value("output_pin_id", owned(kPythonOutputPinId));
     spec.cache_identity = j.value("cache_identity", "");
     spec.timeout = std::chrono::milliseconds(j.value("timeout_millis", 30000LL));
-    spec.max_stdout_bytes = j.value("max_stdout_bytes", static_cast<std::size_t>(1024U * 1024U));
-    spec.max_stderr_bytes = j.value("max_stderr_bytes", static_cast<std::size_t>(64U * 1024U));
-    spec.max_message_bytes = j.value("max_message_bytes", static_cast<std::size_t>(1024U * 1024U));
+    spec.max_stdout_bytes = j.value("max_stdout_bytes", static_cast<std::size_t>(std::size_t{1024U} * 1024U));
+    spec.max_stderr_bytes = j.value("max_stderr_bytes", static_cast<std::size_t>(std::size_t{64U} * 1024U));
+    spec.max_message_bytes = j.value("max_message_bytes", static_cast<std::size_t>(std::size_t{1024U} * 1024U));
     spec.allow_path_traversal = j.value("allow_path_traversal", false);
     if (!j.contains("protocol_version") && j.contains("pipe_contract")) {
         spec.protocol_version = spec.pipe_contract.protocol_version;

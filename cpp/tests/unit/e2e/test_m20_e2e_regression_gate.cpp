@@ -227,6 +227,7 @@ TEST_CASE("M20 E2E smoke gate: CLI validate, run, report, and golden summary",
     const auto first_snapshot = read_snapshot(first_snapshot_path);
     REQUIRE(first_snapshot.metadata.run_id == "m20-smoke-run-1<script>alert(1)</script>");
     REQUIRE(first_snapshot.metadata.outcome == provenance::RunOutcome::kSucceeded);
+    REQUIRE(first_snapshot.attributes.at("language.frame.count") == "0");
     REQUIRE(stable_snapshot_summary(first_snapshot) == parse_json(read_text(golden_path)));
 
     REQUIRE(invoke_cli({"openocean_cli",

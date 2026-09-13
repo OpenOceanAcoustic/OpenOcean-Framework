@@ -1903,3 +1903,16 @@ TEST_CASE("socket kind parsers reject unknown execution intent", "[app][validati
     }
     REQUIRE(app::socket_value_kind_from_string("numeric").is_error());
 }
+
+TEST_CASE("OpenOceanEngine malformed graph imports fail without replacing session state", "[app][defensive][authoring]") {
+    TempRoot temp;
+    app::OpenOceanEngine engine(engine_config(temp));
+    REQUIRE(engine.create_session("malformed", builtin_control_sink_graph()).ok());
+    const auto before = engine.export_graph_json("malformed").value();
+    for (const auto* text : {R"({"id":3})", R"({"id":"bad","nodes":[{"id":false}]})", R"({"graph_id":[]})", R"({"id":"bad","nodes":{}})", R"({"id":"bad","execution_model":"unknown"})"}) {
+        const auto status = engine.set_graph_json("malformed", text);
+        REQUIRE_FALSE(status.ok());
+        REQUIRE(status.field_path() == "graph_json");
+        REQUIRE(engine.export_graph_json("malformed").value() == before);
+    }
+}

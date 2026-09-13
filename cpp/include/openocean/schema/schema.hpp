@@ -26,7 +26,7 @@ struct Schema {
     [[nodiscard]] bool operator!=(const Schema& rhs) const noexcept { return !(*this == rhs); }
 
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static Schema from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] static Schema from_json(std::string_view json_text);
 };
 
 void to_json(nlohmann::json& j, const Schema& schema);

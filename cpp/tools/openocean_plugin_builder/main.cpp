@@ -38,7 +38,7 @@ void print_status(const openocean::Status& status) {
 
 }  // namespace
 
-int main(int argc, const char* const* argv) {
+int main(int argc, const char* const* argv) try {
     using namespace openocean;
     using namespace openocean::plugin;
 
@@ -241,4 +241,10 @@ int main(int argc, const char* const* argv) {
 
     print_usage(std::cerr);
     return 2;
+} catch (const std::exception& error) {
+    std::cerr << "OpenOcean command failed: " << error.what() << '\n';
+    return 1;
+} catch (...) {
+    std::cerr << "OpenOcean command failed with an unknown exception\n";
+    return 1;
 }

@@ -14,8 +14,8 @@ void require_non_empty(ContractValidationResult& result,
                        std::string field_path,
                        std::string suggestion) {
     if (value.empty()) {
-        result.add_error(std::move(code),
-                         "artifact reference requires " + field_path,
+        const auto message = "artifact reference requires " + field_path;
+        result.add_error(std::move(code), message,
                          std::move(field_path),
                          std::move(suggestion));
     }

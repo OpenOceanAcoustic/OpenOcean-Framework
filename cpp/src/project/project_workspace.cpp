@@ -865,6 +865,25 @@ Result<BlueprintAsset> ProjectWorkspace::load_working_asset(const AssetId& asset
     return Result<BlueprintAsset>::Ok(*found->second.asset);
 }
 
+Result<AssetRegistry> ProjectWorkspace::working_registry() const {
+    AssetRegistry registry;
+    for (const auto& [asset_id, state] : impl_->assets) {
+        if (state.deleted || !state.asset.has_value()) continue;
+        const auto& asset = *state.asset;
+        AssetRegistryEntry entry;
+        entry.asset_id = asset_id;
+        entry.relative_path = state.relative_path;
+        entry.asset_type = asset.asset_type;
+        entry.document_digest = asset.document.content_digest;
+        entry.revision = asset.document.revision;
+        for (const auto& dependency : asset.dependencies)
+            entry.dependencies.push_back(dependency.asset_id);
+        auto valid = registry.insert(std::move(entry));
+        if (!valid.ok()) return Result<AssetRegistry>::Error(std::move(valid));
+    }
+    return Result<AssetRegistry>::Ok(std::move(registry));
+}
+
 std::vector<WorkingAssetSummary> ProjectWorkspace::list_working_assets(
     bool include_deleted) const {
     std::vector<WorkingAssetSummary> out;

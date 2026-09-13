@@ -100,7 +100,7 @@ public:
     [[nodiscard]] bool operator!=(const Graph& rhs) const noexcept { return !(*this == rhs); }
 
     [[nodiscard]] std::string to_json() const;
-    [[nodiscard]] static Graph from_json(std::string_view json_text) noexcept;
+    [[nodiscard]] static Graph from_json(std::string_view json_text);
 };
 
 void to_json(nlohmann::json& j, const GraphMetadata& metadata);

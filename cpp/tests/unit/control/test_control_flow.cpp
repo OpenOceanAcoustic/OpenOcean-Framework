@@ -6,6 +6,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -444,4 +446,12 @@ TEST_CASE("SubWorkflowNode: validates node id, workflow id, and handler presence
 
     control::SubWorkflowNode missing_handler("sub", "wf");
     REQUIRE(missing_handler.execute(inputs, {}).is_error());
+}
+
+TEST_CASE("ControlValue rejects nonrepresentable integer conversion", "[control][defensive]") {
+    for (const auto value : {9223372036854775808.0, -18446744073709551616.0,
+                            std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+        REQUIRE_THROWS_AS(control::ControlValue::from_double(value).as_int64(), std::out_of_range);
+    REQUIRE(control::ControlValue::from_double(3.5).as_int64() == 3);
+    REQUIRE(control::ControlValue::from_double(-9223372036854775808.0).as_int64() == std::numeric_limits<std::int64_t>::min());
 }

@@ -32,7 +32,7 @@ namespace {
 // ---------------------------------------------------------------------------
 
 HashBuilder::HashBuilder() {
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         auto* state = XXH64_createState();
         if (!state) throw std::bad_alloc();
         states_[i] = state;
@@ -41,7 +41,7 @@ HashBuilder::HashBuilder() {
 }
 
 HashBuilder::~HashBuilder() {
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         if (states_[i]) {
             XXH64_freeState(static_cast<XXH64_state_t*>(states_[i]));
             states_[i] = nullptr;
@@ -50,7 +50,7 @@ HashBuilder::~HashBuilder() {
 }
 
 HashBuilder::HashBuilder(HashBuilder&& other) noexcept {
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         states_[i] = other.states_[i];
         other.states_[i] = nullptr;
     }
@@ -59,7 +59,7 @@ HashBuilder::HashBuilder(HashBuilder&& other) noexcept {
 
 HashBuilder& HashBuilder::operator=(HashBuilder&& other) noexcept {
     if (this != &other) {
-        for (int i = 0; i < 4; ++i) {
+        for (std::size_t i = 0; i < 4; ++i) {
             if (states_[i]) XXH64_freeState(static_cast<XXH64_state_t*>(states_[i]));
             states_[i] = other.states_[i];
             other.states_[i] = nullptr;
@@ -75,7 +75,7 @@ HashBuilder& HashBuilder::operator=(HashBuilder&& other) noexcept {
 
 void HashBuilder::ensure_initialized() {
     if (initialized_) return;
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         XXH64_reset(static_cast<XXH64_state_t*>(states_[i]), kSeeds[i]);
     }
     initialized_ = true;
@@ -100,7 +100,7 @@ void HashBuilder::u64_to_be(std::uint64_t value, std::uint8_t out[8]) {
 void HashBuilder::update(const void* data, std::size_t size_bytes) {
     if (size_bytes == 0) return;
     ensure_initialized();
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         XXH64_update(static_cast<XXH64_state_t*>(states_[i]), data, size_bytes);
     }
 }
@@ -109,7 +109,7 @@ void HashBuilder::update_canonical_u64(std::uint64_t value) {
     ensure_initialized();
     std::uint8_t be[8];
     u64_to_be(value, be);
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         XXH64_update(static_cast<XXH64_state_t*>(states_[i]), be, 8);
     }
 }
@@ -135,7 +135,7 @@ void HashBuilder::update_canonical_f64(double value) {
 Digest HashBuilder::finalize() {
     ensure_initialized();
     Digest d{};
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         XXH64_hash_t hash = XXH64_digest(static_cast<XXH64_state_t*>(states_[i]));
         std::memcpy(d.bytes.data() + i * 8, &hash, 8);
     }
@@ -144,7 +144,7 @@ Digest HashBuilder::finalize() {
 }
 
 void HashBuilder::reset() {
-    for (int i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         if (states_[i]) {
             XXH64_reset(static_cast<XXH64_state_t*>(states_[i]), kSeeds[i]);
         }

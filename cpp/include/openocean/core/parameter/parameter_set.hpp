@@ -43,7 +43,7 @@ public:
 
     // ---- 写入 ----
     void set(const std::string& key, Value value);
-    void set_parameter_set(const std::string& key, std::shared_ptr<ParameterSet> ps);
+    void set_parameter_set(const std::string& key, const std::shared_ptr<ParameterSet>& ps);
 
     // ---- 读取（异构查找） ----
     [[nodiscard]] const Value* get(std::string_view key) const noexcept;

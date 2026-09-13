@@ -48,7 +48,7 @@ std::optional<double> parse_float_literal(const std::string& text) noexcept {
 }
 
 nlohmann::json yaml_scalar_to_json(const YAML::Node& node) {
-    const auto scalar = node.Scalar();
+    const auto& scalar = node.Scalar();
     if (auto integer = parse_integer_literal(scalar)) return *integer;
     if (auto real = parse_float_literal(scalar)) return *real;
     if (scalar == "true" || scalar == "True" || scalar == "TRUE") return true;
