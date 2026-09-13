@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <tuple>
 
 namespace openocean {
 namespace compiler {
@@ -236,6 +237,76 @@ void validate_control_data_availability(const Graph& graph, const std::string& e
             }
         }
     }
+    // Dominance describes control reachability, but not successful production:
+    // failed outlets do not publish their source's outputs. Sequence additionally
+    // guarantees that its earlier *direct* successors activate before later ones
+    // in the FIFO scheduler; it does not await their transitive descendants.
+    std::unordered_map<std::string, std::vector<const Edge*>> incoming_edges;
+    std::unordered_map<std::string, std::vector<const Edge*>> sequence_edges;
+    const auto failure_edge = [&](const Edge& edge) {
+        const auto* source = graph.find_node(edge.from_node_id);
+        if (source == nullptr) return false;
+        const auto pin = std::find_if(source->outputs.begin(), source->outputs.end(),
+            [&](const auto& output) { return output.id == edge.from_pin_id; });
+        if (pin != source->outputs.end() && pin->exec.outcome_class == blueprint::ExecOutcomeClass::kFailure)
+            return true;
+        // Preserve the runtime's legacy untyped failed outlet compatibility.
+        const bool typed_failure = std::any_of(source->outputs.begin(), source->outputs.end(),
+            [](const auto& output) { return output.exec.outcome_class == blueprint::ExecOutcomeClass::kFailure; });
+        return !typed_failure && edge.from_pin_id == "failed";
+    };
+    for (const auto& edge : graph.edges) {
+        if (edge.kind != EdgeKind::kExec || is_structured_loop_return_edge(graph, edge)) continue;
+        incoming_edges[edge.to_node_id].push_back(&edge);
+        const auto* source = graph.find_node(edge.from_node_id);
+        if (source != nullptr && source->control.kind == ControlNodeKind::kSequence)
+            sequence_edges[source->id].push_back(&edge);
+    }
+    for (auto& [_, edges] : sequence_edges) {
+        std::sort(edges.begin(), edges.end(), [](const auto* lhs, const auto* rhs) {
+            return std::tie(lhs->from_pin_id, lhs->id, lhs->to_node_id) <
+                   std::tie(rhs->from_pin_id, rhs->id, rhs->to_node_id);
+        });
+    }
+    std::unordered_map<std::string, NodeSet> available_before;
+    for (const auto& node : reachable) available_before[node] = node == entry ? NodeSet{} : reachable;
+    const auto available_on_edge = [&](const Edge& edge) {
+        auto available = available_before[edge.from_node_id];
+        if (failure_edge(edge)) available.erase(edge.from_node_id);
+        else available.insert(edge.from_node_id);
+        if (const auto ordered = sequence_edges.find(edge.from_node_id); ordered != sequence_edges.end()) {
+            for (const auto* earlier : ordered->second) {
+                if (earlier == &edge) break;
+                const auto* producer = graph.find_node(earlier->to_node_id);
+                // A recovered failure leaves already queued siblings runnable.
+                // Therefore that sibling's output is not definitely produced.
+                const bool can_recover = std::any_of(graph.edges.begin(), graph.edges.end(),
+                    [&](const auto& route) { return route.kind == EdgeKind::kExec &&
+                        route.from_node_id == earlier->to_node_id && failure_edge(route); });
+                if (producer != nullptr && producer->control.kind == ControlNodeKind::kNone &&
+                    producer->activation_mode == blueprint::NodeActivationMode::kExecAction && !can_recover)
+                    available.insert(producer->id);
+            }
+        }
+        return available;
+    };
+    changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto& node : reachable) {
+            if (node == entry) continue;
+            NodeSet next = reachable;
+            for (const auto* edge : incoming_edges[node]) {
+                if (!reachable.contains(edge->from_node_id)) continue;
+                const auto incoming = available_on_edge(*edge);
+                std::erase_if(next, [&](const auto& value) { return !incoming.contains(value); });
+            }
+            if (next != available_before[node]) {
+                available_before[node] = std::move(next);
+                changed = true;
+            }
+        }
+    }
     const auto in_loop_body = [&](const Node& loop, const std::string& target) {
         std::deque<std::string> frontier;
         const auto body_pin = loop.control.body_entry_pin_id.empty() ? std::string("body") : loop.control.body_entry_pin_id;
@@ -281,14 +352,15 @@ void validate_control_data_availability(const Graph& graph, const std::string& e
             !reachable.contains(consumer.id)) continue;
         if (consumer.control.kind == ControlNodeKind::kPhi) {
             // Phi selects an already produced value, unlike lazy ordinary inputs.
-            for (const auto& predecessor : predecessors[consumer.id]) {
-                if (!reachable.contains(predecessor)) continue;
+            for (const auto* incoming : incoming_edges[consumer.id]) {
+                if (!reachable.contains(incoming->from_node_id)) continue;
+                const auto produced = available_on_edge(*incoming);
                 std::size_t available = 0;
                 for (const auto& edge : graph.edges) {
                     if (edge.kind != EdgeKind::kData || edge.to_node_id != consumer.id) continue;
                     const auto* source = graph.find_node(edge.from_node_id);
                     if (source != nullptr && source->activation_mode == blueprint::NodeActivationMode::kExecAction &&
-                        dominators[predecessor].contains(source->id)) ++available;
+                        produced.contains(source->id)) ++available;
                 }
                 if (available != 1) result.add_error("OO-COMPILER-HYBRID-013",
                     "Phi requires exactly one produced input on every incoming control path",
@@ -309,7 +381,7 @@ void validate_control_data_availability(const Graph& graph, const std::string& e
                 if (source == nullptr) continue;
                 if (source->activation_mode == blueprint::NodeActivationMode::kPureData) {
                     dependencies.push_back(source->id);
-                } else if (source->id == consumer.id || !dominators[consumer.id].contains(source->id) ||
+                } else if (source->id == consumer.id || !available_before[consumer.id].contains(source->id) ||
                            (is_loop_kind(source->control.kind) && !in_loop_body(*source, consumer.id))) {
                     result.add_error("OO-COMPILER-HYBRID-012",
                         "data producer is not available on every control path to the consuming activation",
