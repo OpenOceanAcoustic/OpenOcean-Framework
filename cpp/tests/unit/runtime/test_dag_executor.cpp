@@ -10,6 +10,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <algorithm>
 #include <filesystem>
 #include <string>
@@ -211,20 +213,29 @@ TEST_CASE("DAGExecutor: 并行分支同时执行", "[runtime]") {
     DAGExecutor executor;
     RunContext ctx("run-parallel", "parallel");
 
-    std::atomic<int> running{0};
-    std::atomic<int> max_concurrent{0};
-    std::mutex mtx;
+    // Exercise a declared two-worker pool even on single-core CI hosts. The
+    // rendezvous proves overlap; a broken serial scheduler exits at the deadline
+    // instead of hanging the test or depending on a short scheduling window.
+    concurrency::ThreadPoolOptions options;
+    options.num_workers = 2;
+    concurrency::ThreadPool pool(options);
+    ctx.set_thread_pool(&pool);
+    std::mutex mutex;
+    std::condition_variable rendezvous;
+    int running = 0;
+    bool overlapped = false;
+    bool timed_out = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 
     auto make_concurrent_node = [&](TaskId id, const std::string& name) {
         return SimplePlanNode{id, name, {}, [&] {
-            int cur = running.fetch_add(1) + 1;
-            {
-                int prev = max_concurrent.load();
-                while (cur > prev &&
-                       !max_concurrent.compare_exchange_weak(prev, cur));
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            running.fetch_sub(1);
+            std::unique_lock lock(mutex);
+            ++running;
+            overlapped = overlapped || running >= 2;
+            rendezvous.notify_all();
+            if (!rendezvous.wait_until(lock, deadline, [&] { return overlapped; }))
+                timed_out = true;
+            --running;
         }};
     };
 
@@ -242,7 +253,8 @@ TEST_CASE("DAGExecutor: 并行分支同时执行", "[runtime]") {
     REQUIRE(result.total_tasks == 4);
     REQUIRE(result.succeeded == 4);
     // 至少有两个任务同时运行
-    REQUIRE(max_concurrent.load() >= 2);
+    REQUIRE_FALSE(timed_out);
+    REQUIRE(overlapped);
 }
 
 TEST_CASE("DAGExecutor: 任务执行失败被捕获", "[runtime]") {
