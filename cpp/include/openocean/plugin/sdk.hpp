@@ -1260,7 +1260,7 @@ template <class Request, class Response>
 [[nodiscard]] PluginSdkPackage build_sdk_package_from_spec(
     const EditorPluginSpec& spec,
     SdkExecutorKind executor_kind = SdkExecutorKind::kInProcessCpp,
-    std::string command_entrypoint = "${OPENOCEAN_PLUGIN_EXECUTABLE}",
+    const std::string& command_entrypoint = "${OPENOCEAN_PLUGIN_EXECUTABLE}",
     bool shared_artifacts = false,
     SdkLogOptions sdk_log = {});
 // Explicit native dependency closure. Digests detect content changes; they are not signatures.

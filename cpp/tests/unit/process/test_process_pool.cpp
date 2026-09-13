@@ -637,6 +637,51 @@ TEST_CASE("Process pool destroys unsafe workers before reuse", "[unit][process]"
     }
 }
 
+TEST_CASE("Wrong worker field types cannot escape cleanup or leak reservations",
+          "[unit][process][defensive]") {
+    require_worker_available();
+    TempRoot root;
+    ProcessPoolPolicy policy;
+    policy.max_workers = 1;
+    policy.lease_timeout = 500ms;
+    auto budget = std::make_shared<ProcessWorkerBudget>(1);
+    ProcessPoolManager pool(policy, budget);
+    const auto key = make_key();
+    const auto spec = make_spec(root.path);
+    std::string fault;
+    SECTION("run response") { fault = "run"; }
+    SECTION("reset in lease destructor") { fault = "reset"; }
+    SECTION("health in lease destructor") { fault = "health"; }
+    SECTION("shutdown protocol") { fault = "shutdown"; }
+    {
+        auto lease = pool.acquire(key, spec);
+        REQUIRE(lease.ok());
+        const auto result = lease.value().run(run_request("wrong-types", {
+            {"mode", fault == "run" ? "wrong_field_type" : "malformed_control"},
+            {"fault_kind", fault}}));
+        if (fault == "run") {
+            REQUIRE_FALSE(result.ok());
+            CHECK(result.status.code() == ErrorCode::kTypeMismatch);
+            CHECK(result.worker_destroyed);
+        } else {
+            REQUIRE(result.ok());
+        }
+    }
+    if (fault == "shutdown") pool.shutdown();
+    const auto stats = pool.stats();
+    CHECK(stats.active_leases == 0);
+    CHECK(stats.active_workers == 0);
+    CHECK(stats.idle_workers == 0);
+    CHECK(stats.workers_destroyed == 1);
+    CHECK(budget->stats().active_workers == 0);
+    if (fault != "shutdown") {
+        auto next = pool.acquire(key, spec);
+        REQUIRE(next.ok());
+        CHECK_FALSE(next.value().reused());
+        CHECK(next.value().run(run_request("healthy", {{"lhs", 1}, {"rhs", 2}})).ok());
+    }
+}
+
 TEST_CASE("Process pool shutdown clears idle workers", "[unit][process]") {
     require_worker_available();
     TempRoot root;

@@ -38,6 +38,7 @@ constexpr const char* kProtocolV4 = "openocean.process_worker.v4";
 std::string test_executable;
 bool fail_reset = false;
 bool fail_health = false;
+std::string malformed_control;
 
 void write_response(Json response) {
     std::cout << response.dump() << '\n';
@@ -188,6 +189,16 @@ void handle_run(const Json& request) {
     const auto payload = request.value("payload", Json::object());
     const auto mode = payload.value("mode", "sum");
 
+    if (mode == "wrong_field_type") {
+        auto response = base_response(request);
+        response["ok"] = Json::array({true});
+        write_response(std::move(response));
+        return;
+    }
+    if (mode == "malformed_control") {
+        malformed_control = payload.value("fault_kind", "");
+    }
+
     if (mode == "tree_timeout" || mode == "tree_bad_json") {
         if (!spawn_test_descendant(test_executable, payload.at("marker").get<std::string>())) {
             respond_error(request, "failed to spawn descendant");
@@ -326,6 +337,12 @@ void handle_request(const Json& request) {
                                    {"schema_version", 1},
                                    {"state", "AQID"},
                                    {"digest", state_hash.finalize().to_hex()}};
+        write_response(std::move(response));
+        return;
+    }
+    if (!malformed_control.empty() && kind == malformed_control) {
+        auto response = base_response(request);
+        response["ok"] = Json::array({true});
         write_response(std::move(response));
         return;
     }

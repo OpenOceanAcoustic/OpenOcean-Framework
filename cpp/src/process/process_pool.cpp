@@ -87,7 +87,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 [[nodiscard]] std::filesystem::path normalized_absolute(std::filesystem::path path) {
     std::error_code ec;
     auto absolute = path.is_absolute() ? std::move(path)
-                                       : std::filesystem::absolute(std::move(path), ec);
+                                       : std::filesystem::absolute(path, ec);
     if (ec) return {};
     return absolute.lexically_normal();
 }
@@ -172,7 +172,12 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 
     std::vector<std::string> owned;
     owned.reserve(merged.size());
-    for (const auto& [key, value] : merged) owned.push_back(key + "=" + value);
+    for (const auto& [key, value] : merged) {
+        auto entry = key;
+        entry += '=';
+        entry += value;
+        owned.push_back(std::move(entry));
+    }
     return owned;
 }
 #endif
@@ -685,9 +690,16 @@ public:
     }
 
     void shutdown() noexcept {
-        if (alive_) {
-            (void)transact("shutdown", worker_id_ + ":shutdown", worker_id_, worker_id_,
-                           Json::object(), spec_.control_timeout);
+        try {
+            if (alive_) {
+                (void)transact("shutdown", worker_id_ + ":shutdown", worker_id_, worker_id_,
+                               Json::object(), spec_.control_timeout);
+            }
+        } catch (...) {
+            // Shutdown is best effort; allocation/protocol exceptions must still
+            // reach process-tree cleanup even if the exchange cannot finish.
+            kill();
+            return;
         }
         kill();
     }
@@ -869,12 +881,12 @@ private:
     }
 
     [[nodiscard]] TransactionResult transact(std::string kind,
-                                             std::string request_id,
+                                             const std::string& request_id,
                                              std::string run_id,
                                              std::string node_id,
                                              const Json& payload,
                                              std::chrono::milliseconds timeout,
-                                             const concurrency::CancellationToken& cancellation = {}) {
+                                             const concurrency::CancellationToken& cancellation = {}) try {
         struct PendingCleanup {
             PersistentProcessWorker* worker;
             ~PendingCleanup() { worker->release_pending_artifacts(); }
@@ -996,6 +1008,13 @@ private:
                                                                : Json::object().dump();
             return result;
         }
+    } catch (const Json::exception&) {
+        kill();
+        TransactionResult result;
+        result.status = process_error(ErrorCode::kTypeMismatch,
+            "process worker response contains a field with an invalid type", "response",
+            "Emit the declared protocol field types; the worker was destroyed.");
+        return result;
     }
 
     [[nodiscard]] Status write_line(const std::string& line,
@@ -1157,7 +1176,7 @@ struct PoolState {
     ProcessPoolPolicy policy;
     std::shared_ptr<ProcessWorkerBudget> budget;
     const void* budget_owner = nullptr;
-    std::map<std::string, PoolBucket> buckets;
+    std::map<ProcessPoolKey, PoolBucket> buckets;
     ProcessPoolStats stats;
     bool shutting_down = false;
     concurrency::CancellationTokenSource shutdown_source;
@@ -1201,22 +1220,35 @@ void release_worker(const std::shared_ptr<PoolState>& state,
         worker->request_count() >= state->policy.max_requests_per_worker) {
         return_to_pool = false;
     }
-    if (return_to_pool && state->policy.reset_after_run) {
-        return_to_pool = worker->reset(state->policy.lease_timeout);
-    }
-    if (return_to_pool) {
-        return_to_pool = worker->health(state->policy.lease_timeout);
+    try {
+        if (return_to_pool && state->policy.reset_after_run) {
+            return_to_pool = worker->reset(state->policy.lease_timeout);
+        }
+        if (return_to_pool) return_to_pool = worker->health(state->policy.lease_timeout);
+    } catch (...) {
+        // A lease destructor must destroy an unhealthy worker even if encoding
+        // the reset/health exchange could not allocate memory.
+        return_to_pool = false;
     }
 
     std::lock_guard<std::mutex> lock(state->mutex);
     if (state->stats.active_leases > 0U) --state->stats.active_leases;
-    auto& bucket = state->buckets[key.to_string()];
-    if (!return_to_pool || state->shutting_down) {
+    const auto found = state->buckets.find(key);
+    bool returned = false;
+    if (return_to_pool && !state->shutting_down && found != state->buckets.end()) {
+        try {
+            found->second.idle.push_back(worker);
+            returned = true;
+        } catch (...) {
+            // Failed idle-queue growth falls back to destruction, not a leaked
+            // active-worker reservation or a falsely reusable lease.
+            worker->kill();
+        }
+    }
+    if (!returned) {
         worker->kill();
-        if (bucket.total > 0U) --bucket.total;
+        if (found != state->buckets.end() && found->second.total > 0U) --found->second.total;
         ++state->stats.workers_destroyed;
-    } else {
-        bucket.idle.push_back(worker);
     }
     state->cv.notify_all();
 }
@@ -1556,7 +1588,7 @@ ProcessPoolManager::~ProcessPoolManager() {
 
 Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
                                                 const ProcessWorkerSpec& spec,
-                                                concurrency::CancellationToken cancellation) {
+                                                const concurrency::CancellationToken& cancellation) {
     auto key_status = validate_process_pool_key(key);
     if (!key_status.ok()) return Result<WorkerLease>::Error(std::move(key_status));
     auto spec_status = validate_process_worker_spec(spec);
@@ -1580,7 +1612,7 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
                     "pool",
                     "Create a new ProcessPoolManager for new work."));
             }
-            auto& bucket = state->buckets[key_text];
+            auto& bucket = state->buckets[key];
             cleanup_expired_idle_locked(*state, bucket);
             if (!bucket.idle.empty()) {
                 auto worker = bucket.idle.front();
@@ -1600,7 +1632,7 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
                     // Reclaim our own idle worker for another key; never steal an
                     // active lease or clean another run's store.
                     for (auto& [other_key, other_bucket] : state->buckets) {
-                        if (other_key != key_text && !other_bucket.idle.empty()) {
+                        if (other_key != key && !other_bucket.idle.empty()) {
                             auto idle = std::move(other_bucket.idle.front());
                             other_bucket.idle.pop_front();
                             idle->kill();
@@ -1630,7 +1662,7 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
     auto permit = state->budget->reserve(state->budget_owner, deadline, cancellation, state->shutdown_source.token());
     if (permit.is_error()) {
         std::lock_guard lock(state->mutex);
-        auto& bucket = state->buckets[key_text];
+        auto& bucket = state->buckets[key];
         if (reserved_new_worker && bucket.total > 0U) --bucket.total;
         state->cv.notify_all();
         return Result<WorkerLease>::Error(permit.status());
@@ -1638,7 +1670,7 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
     {
         std::lock_guard lock(state->mutex);
         if (state->shutting_down || cancellation.is_cancelled()) {
-            auto& bucket = state->buckets[key_text];
+            auto& bucket = state->buckets[key];
             if (reserved_new_worker && bucket.total > 0U) --bucket.total;
             state->cv.notify_all();
             return Result<WorkerLease>::Error(process_error(ErrorCode::kCancelled,
@@ -1655,7 +1687,7 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
     auto started = worker->start(cancellation);
     if (!started.ok()) {
         std::lock_guard<std::mutex> lock(state->mutex);
-        auto& bucket = state->buckets[key_text];
+        auto& bucket = state->buckets[key];
         if (reserved_new_worker && bucket.total > 0U) --bucket.total;
         ++state->stats.workers_destroyed;
         state->cv.notify_all();
@@ -1665,7 +1697,7 @@ Result<WorkerLease> ProcessPoolManager::acquire(const ProcessPoolKey& key,
         std::lock_guard<std::mutex> lock(state->mutex);
         if (state->shutting_down || cancellation.is_cancelled()) {
             worker->kill();
-            auto& bucket = state->buckets[key_text];
+            auto& bucket = state->buckets[key];
             if (bucket.total > 0U) --bucket.total;
             ++state->stats.workers_destroyed;
             state->cv.notify_all();

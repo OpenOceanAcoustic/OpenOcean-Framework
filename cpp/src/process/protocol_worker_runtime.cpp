@@ -121,7 +121,7 @@ void merge_json_overlay(Json& base, const Json& overlay) {
     }
 }
 
-[[nodiscard]] ProtocolWorkerPayload json_payload(Json value) {
+[[nodiscard]] ProtocolWorkerPayload json_payload(const Json& value) {
     const auto text = value.dump();
     return ProtocolWorkerPayload(text.begin(), text.end());
 }
@@ -139,7 +139,7 @@ void merge_json_overlay(Json& base, const Json& overlay) {
     auto overlay = parse_object_payload(overlay_payload);
     if (!base.has_value() || !overlay.has_value()) return overlay_payload;
     merge_json_overlay(*base, *overlay);
-    return json_payload(std::move(*base));
+    return json_payload(*base);
 }
 
 void record_process_trace(runtime::RunContext& context,
@@ -669,6 +669,8 @@ public:
         if (session_) session_->set_cancellation_token(cancellation_);
         auto status = ensure_session();
         if (!status.ok()) return Result<simulation::ActivationResult>::Error(status);
+        if (!session_) return Result<simulation::ActivationResult>::Error(Status::Error(
+            ErrorCode::kInternal, "successful initialization produced no worker session"));
         const std::string payload(event.payload.begin(), event.payload.end());
         auto response = session_->activate(payload.empty() ? "{}" : payload);
         if (!response.ok()) return Result<simulation::ActivationResult>::Error(response.status);
@@ -716,6 +718,8 @@ public:
         if (!status.ok()) return status;
         status = ensure_session();
         if (!status.ok()) return status;
+        if (!session_) return Status::Error(ErrorCode::kInternal,
+            "successful initialization produced no worker session");
         const std::string encoded(payload.bytes.begin(), payload.bytes.end());
         auto response = session_->restore(encoded);
         if (!response.ok()) return response.status;
@@ -776,7 +780,7 @@ Status install_protocol_worker_stateful_executor(
     auto counter = std::make_shared<std::atomic<std::uint64_t>>(0);
     return registry.register_factory(
         spec.pool_key.manifest_node_id,
-        [spec, &pool_manager, run_id = std::move(run_id), counter, cancellation]() mutable {
+        [spec, &pool_manager, run_id = std::move(run_id), counter, cancellation = std::move(cancellation)]() mutable {
             const auto serial = counter->fetch_add(1, std::memory_order_relaxed) + 1;
             return std::make_unique<ProcessStatefulExecutor>(
                 spec, &pool_manager, run_id,

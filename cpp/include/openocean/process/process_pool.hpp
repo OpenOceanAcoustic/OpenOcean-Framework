@@ -200,7 +200,7 @@ public:
 
     [[nodiscard]] Result<WorkerLease> acquire(const ProcessPoolKey& key,
                                               const ProcessWorkerSpec& spec,
-                                              concurrency::CancellationToken cancellation = {});
+                                              const concurrency::CancellationToken& cancellation = {});
     [[nodiscard]] ProcessPoolStats stats() const;
     [[nodiscard]] const void* budget_owner() const noexcept;
     [[nodiscard]] std::shared_ptr<ProcessWorkerBudget> worker_budget() const;

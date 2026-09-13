@@ -33,8 +33,8 @@ namespace {
 
 using OrderedJson = nlohmann::ordered_json;
 
-inline constexpr std::uint64_t kMaxSdkLogBytesPerRun = 16U * 1024U * 1024U;
-inline constexpr std::uint64_t kMaxApkgArchiveBytes = 512U * 1024U * 1024U;
+inline constexpr std::uint64_t kMaxSdkLogBytesPerRun = 16ULL * 1024ULL * 1024U;
+inline constexpr std::uint64_t kMaxApkgArchiveBytes = 512ULL * 1024ULL * 1024U;
 inline constexpr std::size_t kMaxApkgArchiveEntries = 4096U;
 
 [[nodiscard]] std::string owned(std::string_view value) {
@@ -542,7 +542,10 @@ void add_error(contracts::ContractValidationResult& result,
     for (const auto& field : fields) {
         const auto type = python_type_for(field.type);
         const auto identifier = python_identifier_for(field.id);
-        source += "    " + identifier + ": " + type;
+        source += "    ";
+        source += identifier;
+        source += ": ";
+        source += type;
         if (!field.required) source += " | None";
         source += " = Field(";
         if (field.required) {
@@ -919,7 +922,7 @@ contracts::ContractValidationResult validate_certification_fault_fixture(
 
     const auto healthy = OrderedJson::parse(fixture.healthy_payload_json,
                                             nullptr, false);
-    if (fixture.healthy_payload_json.size() > 64U * 1024U ||
+    if (fixture.healthy_payload_json.size() > 64ULL * 1024U ||
         contains_nul(fixture.healthy_payload_json) ||
         !healthy.is_object()) {
         add_error(result, "OO-SDK-CERT-003",
@@ -963,7 +966,7 @@ contracts::ContractValidationResult validate_certification_fault_fixture(
         }
         const auto payload = OrderedJson::parse(fault.payload_json,
                                                 nullptr, false);
-        if (fault.payload_json.size() > 64U * 1024U ||
+        if (fault.payload_json.size() > 64ULL * 1024U ||
             contains_nul(fault.payload_json) ||
             !payload.is_object()) {
             add_error(result, "OO-SDK-CERT-008",
@@ -971,14 +974,14 @@ contracts::ContractValidationResult validate_certification_fault_fixture(
                       base + ".payload",
                       "Declare a JSON object no larger than 64 KiB.");
         }
-        if (fault.timeout_ms == 0U || fault.timeout_ms > 60U * 1000U) {
+        if (fault.timeout_ms == 0U || fault.timeout_ms > 60ULL * 1000U) {
             add_error(result, "OO-SDK-CERT-009",
                       "certification fault timeout is outside the allowed range",
                       base + ".timeout_ms",
                       "Use a timeout from 1 to 60000 milliseconds.");
         }
         if (fault.max_message_bytes == 0U ||
-            fault.max_message_bytes > 16U * 1024U * 1024U) {
+            fault.max_message_bytes > 16ULL * 1024ULL * 1024U) {
             add_error(result, "OO-SDK-CERT-010",
                       "certification fault message limit is outside the allowed range",
                       base + ".max_message_bytes",
@@ -1171,7 +1174,7 @@ EditorPayloadSpec opaque_json_payload(std::string schema_id,
     payload.required = true;
     payload.description = description.empty()
         ? "Opaque JSON payload owned by the plugin."
-        : description;
+        : std::move(description);
     payload.semantic_tags = {"openocean.sdk.payload_mode:opaque_json"};
     payload.display_order = 1;
 
@@ -1192,7 +1195,7 @@ EditorPayloadSpec artifact_payload(std::string schema_id,
     artifact.required = true;
     artifact.description = description.empty()
         ? "ArtifactDescriptor payload for large or externally materialized data."
-        : description;
+        : std::move(description);
     artifact.semantic_tags = {"openocean.sdk.payload_mode:artifact"};
     artifact.display_order = 1;
 
@@ -2250,13 +2253,15 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
                 {"terminal_allowed", outcome.terminal_allowed},
             });
         }
-        if (node.adapter.has_value()) {
-            item["adapter"] = OrderedJson{{"source_schema_id", node.adapter->source_schema_id},
-                                           {"target_schema_id", node.adapter->target_schema_id},
-                                           {"lossless", node.adapter->lossless},
-                                           {"deterministic", node.adapter->deterministic},
-                                           {"stateful", node.adapter->stateful},
-                                           {"streaming", node.adapter->streaming}};
+        const auto& maybe_adapter = node.adapter;
+        if (maybe_adapter.has_value()) {
+            const auto& adapter = *maybe_adapter;
+            item["adapter"] = OrderedJson{{"source_schema_id", adapter.source_schema_id},
+                                           {"target_schema_id", adapter.target_schema_id},
+                                           {"lossless", adapter.lossless},
+                                           {"deterministic", adapter.deterministic},
+                                           {"stateful", adapter.stateful},
+                                           {"streaming", adapter.streaming}};
         }
         json["nodes"].push_back(std::move(item));
     }
@@ -2278,7 +2283,7 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
         PluginPackageSpec spec;
         spec.format = json.value("format", "");
         spec.plugin.spec = editor_spec_from_json(json.at("plugin"));
-        const auto execution = json.at("execution");
+        const auto& execution = json.at("execution");
         spec.execution.kind = package_execution_kind_from_string(execution.value("kind", ""));
         spec.execution.entrypoint = execution.value("entrypoint", "");
         spec.execution.source_executable = io::path_from_utf8(
@@ -2289,8 +2294,8 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
                 file.at("relative_path").get<std::string>(), file.at("digest").get<std::string>()});
         }
         spec.execution.timeout_ms = execution.value("timeout_ms", std::uint64_t{30000});
-        spec.execution.max_stdout_bytes = execution.value("max_stdout_bytes", std::size_t{1024U * 1024U});
-        spec.execution.max_stderr_bytes = execution.value("max_stderr_bytes", std::size_t{256U * 1024U});
+        spec.execution.max_stdout_bytes = execution.value("max_stdout_bytes", std::size_t{1024ULL * 1024U});
+        spec.execution.max_stderr_bytes = execution.value("max_stderr_bytes", std::size_t{256ULL * 1024U});
         const auto cli = execution.value("cli", OrderedJson::object());
         spec.execution.cli.argv_template = cli.value("argv_template", std::vector<std::string>{});
         spec.execution.cli.stdin_json = cli.value("stdin_json", false);
@@ -2735,9 +2740,9 @@ PluginStubDescriptor build_process_worker_stub_descriptor(
     pin["display_name"] = std::move(display_name);
     pin["direction"] = std::move(direction);
     pin["kind"] = "data";
-    pin["schema_id"] = schema_id;
     pin["contract_version"] = 1;
     pin["type_id"] = schema_id + ".payload";
+    pin["schema_id"] = std::move(schema_id);
     return pin;
 }
 
@@ -2869,7 +2874,7 @@ InterfaceBindBuilder interface_bind(std::string plugin_id,
 PluginSdkPackage build_sdk_package_from_spec(
     const EditorPluginSpec& spec,
     SdkExecutorKind executor_kind,
-    std::string command_entrypoint,
+    const std::string& command_entrypoint,
     bool shared_artifacts,
     SdkLogOptions sdk_log) {
     PluginSdkPackage package;
@@ -2914,7 +2919,7 @@ PluginSdkPackage build_sdk_package_from_spec(
             !((class_name.front() >= 'a' && class_name.front() <= 'z') ||
               (class_name.front() >= 'A' && class_name.front() <= 'Z') ||
               class_name.front() == '_')) {
-            class_name = "Payload_" + class_name;
+            class_name.insert(0, "Payload_");
         }
         class_name += "_Model";
         package.stubs.descriptors.push_back(
@@ -3526,6 +3531,7 @@ Result<ApkgPackage> build_composite_apkg_archive(
         const auto root_dependency_key =
             dependency_identity(spec.plugin.spec.plugin_id, spec.plugin.spec.version);
         std::vector<std::pair<PluginDependencySpec, std::size_t>> pending;
+        pending.reserve(composite.dependencies.size());
         for (const auto& dependency : composite.dependencies) {
             pending.emplace_back(dependency, 1U);
         }
@@ -4909,7 +4915,7 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
     log.capture_stderr = true;
     log.include_payload_summary = true;
     log.include_artifact_summary = true;
-    log.max_bytes_per_run = 64U * 1024U;
+    log.max_bytes_per_run = 64ULL * 1024U;
     log.attributes = {
         {"gate", "core_chain_full_e2e"},
         {"worker_protocol", "openocean.process_worker.v3"},
@@ -4922,22 +4928,22 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
                                CertificationFaultKind::kWorkerCrash,
                                R"({"mode":"abrupt_exit"})",
                                1000,
-                               1024U * 1024U},
+                               1024ULL * 1024U},
         CertificationFaultCase{"timeout",
                                CertificationFaultKind::kRunTimeout,
                                R"({"mode":"sleep","ms":500})",
                                50,
-                               1024U * 1024U},
+                               1024ULL * 1024U},
         CertificationFaultCase{"bad-json",
                                CertificationFaultKind::kMalformedJson,
                                R"({"mode":"bad_json"})",
                                1000,
-                               1024U * 1024U},
+                               1024ULL * 1024U},
         CertificationFaultCase{"request-id",
                                CertificationFaultKind::kRequestIdMismatch,
                                R"({"mode":"mismatch"})",
                                1000,
-                               1024U * 1024U},
+                               1024ULL * 1024U},
         CertificationFaultCase{"output-limit",
                                CertificationFaultKind::kOutputLimit,
                                R"({"mode":"large_output","bytes":2048})",
