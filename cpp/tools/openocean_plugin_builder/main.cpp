@@ -1,3 +1,4 @@
+#include "openocean/hashing/sha256.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -92,7 +93,9 @@ int main(int argc, const char* const* argv) try {
             std::cerr << "package spec source executable does not exist\n";
             return 1;
         }
-        const auto sdk_kind = spec.execution.kind == PackageExecutionKind::kNativeWorker
+        const auto sdk_kind = spec.execution.kind == PackageExecutionKind::kPythonWorker
+                                  ? SdkExecutorKind::kPythonPydantic
+                              : spec.execution.kind == PackageExecutionKind::kNativeWorker
                                   ? SdkExecutorKind::kProcessWorker
                                   : SdkExecutorKind::kCommandExecutable;
         auto package = build_sdk_package_from_spec(
@@ -124,6 +127,18 @@ int main(int argc, const char* const* argv) try {
         package.license_text = spec.plugin.license_text;
         package.certification_fault_fixture = spec.plugin.certification_fault_fixture;
         ApkgBuildOptions build_options;
+        if (spec.execution.kind == PackageExecutionKind::kPythonWorker && spec.execution.runtime_files.empty()) {
+            std::ifstream source(spec.execution.source_executable, std::ios::binary);
+            std::ostringstream bytes;
+            bytes << source.rdbuf();
+            if (!source || !bytes) {
+                std::cerr << "cannot read Python worker source\n";
+                return 1;
+            }
+            spec.execution.runtime_files.push_back(PackageRuntimeFile{
+                spec.execution.source_executable, spec.execution.entrypoint,
+                openocean::hashing::sha256(bytes.str())});
+        }
         auto runtime_files = read_package_runtime_files(spec.execution);
         if (runtime_files.is_error()) {
             print_status(runtime_files.status());

@@ -136,6 +136,7 @@ OrderedJson payload_to_editor_json(const EditorPayloadSpec& spec,
     OrderedJson j;
     j["schema_id"] = spec.schema_id;
     j["schema_version"] = spec.schema_version;
+    if (!spec.contract_package_closure.empty()) j["contract_package_closure"] = spec.contract_package_closure;
     j["description"] = spec.description;
     j["fields"] = OrderedJson::array();
     j["groups"] = OrderedJson::array();
@@ -384,6 +385,7 @@ contracts::PayloadSchema export_editor_payload_schema(const EditorPayloadSpec& s
     contracts::PayloadSchema schema;
     schema.schema_id = spec.schema_id;
     schema.schema_version = spec.schema_version;
+    schema.contract_package_closure = spec.contract_package_closure;
     schema.description = spec.description;
     for (const auto& field : ordered_fields(spec, options)) {
         schema.fields.push_back(to_field_schema(field));

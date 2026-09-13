@@ -80,6 +80,7 @@ void append_contract_diagnostics(CompileResult& result,
         .dataset_mapping_id = pin.dataset_mapping_id,
         .kind = pin.kind,
         .exec = pin.exec,
+        .contract_schema_json = {},
     };
 }
 
@@ -1186,7 +1187,19 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
 
     for (const auto& node_id : order) {
         const auto* node = graph.find_node(node_id);
-        if (node != nullptr) plan.nodes.push_back(plan_node_from_node(*node));
+        if (node != nullptr) {
+            auto compiled = plan_node_from_node(*node);
+            auto lock_pins = [&](auto& pins) {
+                for (auto& pin : pins) {
+                    const auto* schema = find_payload_schema(options, pin.schema_id);
+                    if (schema != nullptr && !schema->contract_package_closure.empty())
+                        pin.contract_schema_json = schema->to_json();
+                }
+            };
+            lock_pins(compiled.inputs);
+            lock_pins(compiled.outputs);
+            plan.nodes.push_back(std::move(compiled));
+        }
     }
     for (const auto& edge : graph.edges) {
         const auto* source_pin = graph.find_pin(edge.from_node_id, edge.from_pin_id);

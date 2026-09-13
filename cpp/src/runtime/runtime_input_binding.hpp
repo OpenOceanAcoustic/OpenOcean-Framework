@@ -6,6 +6,9 @@ namespace openocean::runtime::detail {
 using IncomingEdgeMap = std::unordered_map<std::string, std::vector<const compiler::PlanEdge*>>;
 enum class AdapterMaterializationMode : std::uint8_t { kSkipAdapters, kExecuteAdapters };
 
+Status validate_domain_node_values(const compiler::PlanNode& node, RunContext& context,
+                                   bool outputs);
+
 std::string connection_prefix(const compiler::PlanEdge& edge);
 
 std::map<std::string, std::string> connection_provenance_attributes(const compiler::PlanEdge& edge);

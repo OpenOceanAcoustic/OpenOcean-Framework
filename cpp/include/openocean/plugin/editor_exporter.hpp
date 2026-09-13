@@ -71,6 +71,7 @@ struct EditorPayloadSpec {
     std::string description;
     std::vector<EditorFieldSpec> fields;
     std::vector<EditorFieldGroupSpec> groups;
+    std::vector<std::string> contract_package_closure;
 };
 
 using EditorPortSpec = ManifestPortSpec;

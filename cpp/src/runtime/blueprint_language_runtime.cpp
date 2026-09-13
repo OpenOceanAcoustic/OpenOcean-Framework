@@ -1,3 +1,4 @@
+#include "runtime_input_binding.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 
 #include <algorithm>
@@ -1538,6 +1539,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     return fail_frame(language_error(ErrorCode::kCapabilityMissing,
                                                      "callable node executor is missing"));
                 (*executor)(node, context);
+                auto domain_output = detail::validate_domain_node_values(node, context, true);
+                if (!domain_output.ok()) return fail_frame(domain_output);
             } catch (const std::exception& exception) {
                 return fail_frame(language_error(context.cancellation_token().is_cancelled()
                                                      ? ErrorCode::kCancelled

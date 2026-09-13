@@ -47,6 +47,7 @@ struct PayloadSchema {
     std::string schema_version;
     std::string description;
     std::vector<FieldSchema> fields;
+    std::vector<std::string> contract_package_closure;
 
     [[nodiscard]] const FieldSchema* field(std::string_view id) const noexcept;
     [[nodiscard]] ContractValidationResult validate() const;

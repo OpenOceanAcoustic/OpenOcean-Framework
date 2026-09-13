@@ -488,6 +488,16 @@ InterfaceBindBuilder& InterfaceBindBuilder::native_worker(std::filesystem::path 
     return *this;
 }
 
+InterfaceBindBuilder& InterfaceBindBuilder::python_worker(std::filesystem::path source_script,
+                                                          std::string package_entrypoint) {
+    executor_kind_ = SdkExecutorKind::kPythonPydantic;
+    package_execution_.kind = PackageExecutionKind::kPythonWorker;
+    package_execution_.source_executable = std::move(source_script);
+    package_execution_.entrypoint = std::move(package_entrypoint);
+    command_entrypoint_ = io::path_to_utf8(package_execution_.source_executable);
+    return *this;
+}
+
 InterfaceBindBuilder& InterfaceBindBuilder::generic_cli(std::filesystem::path source_executable,
                                                         GenericCliMapping mapping,
                                                         std::string package_entrypoint) {
@@ -522,6 +532,11 @@ PluginSdkPackage InterfaceBindBuilder::build_package() const {
 PluginPackageSpec InterfaceBindBuilder::build_package_spec() const {
     PluginPackageSpec out;
     out.plugin = build_package();
+    if (std::any_of(spec_.nodes.begin(), spec_.nodes.end(), [](const auto& node) {
+            return !node.input_ports.empty() || !node.output_ports.empty();
+        }) || std::any_of(spec_.payloads.begin(), spec_.payloads.end(), [](const auto& payload) {
+            return !payload.contract_package_closure.empty();
+        }) || package_execution_.kind == PackageExecutionKind::kPythonWorker) out.format = std::string(kPluginPackageSpecV3Format);
     out.nodes = package_nodes_;
     if (out.nodes.empty()) {
         for (const auto& node_contract : spec_.nodes) {
@@ -604,6 +619,8 @@ PluginNodeActivationMode plugin_node_activation_mode_from_string(std::string_vie
 
 std::string_view to_string(PackageExecutionKind kind) noexcept {
     switch (kind) {
+        case PackageExecutionKind::kPythonWorker:
+            return "python_worker";
         case PackageExecutionKind::kNativeWorker:
             return "native_worker";
         case PackageExecutionKind::kGenericCli:
@@ -617,6 +634,7 @@ std::string_view to_string(PackageExecutionKind kind) noexcept {
 }
 
 PackageExecutionKind package_execution_kind_from_string(std::string_view text) noexcept {
+    if (text == "python_worker") return PackageExecutionKind::kPythonWorker;
     if (text == "native_worker") return PackageExecutionKind::kNativeWorker;
     if (text == "generic_cli") return PackageExecutionKind::kGenericCli;
     if (text == "blueprint_program") return PackageExecutionKind::kBlueprintProgram;

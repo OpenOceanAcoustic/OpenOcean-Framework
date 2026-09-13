@@ -205,6 +205,7 @@ namespace sdk_detail {
                          {"description", payload.description},
                          {"fields", OrderedJson::array()},
                          {"groups", OrderedJson::array()}};
+        if (!payload.contract_package_closure.empty()) item["contract_package_closure"] = payload.contract_package_closure;
         for (const auto& field : payload.fields)
             item["fields"].push_back(package_field_json(field));
         for (const auto& group : payload.groups)
@@ -243,6 +244,7 @@ namespace sdk_detail {
         EditorPayloadSpec payload;
         payload.schema_id = item.value("schema_id", "");
         payload.schema_version = item.value("schema_version", "");
+        payload.contract_package_closure = item.value("contract_package_closure", std::vector<std::string>{});
         payload.description = item.value("description", "");
         for (const auto& field : item.value("fields", OrderedJson::array())) {
             payload.fields.push_back(package_field_from_json(field));
@@ -272,10 +274,17 @@ namespace sdk_detail {
 
 contracts::ContractValidationResult validate_plugin_package_spec(const PluginPackageSpec& spec) {
     contracts::ContractValidationResult result;
-    if (spec.format != kPluginPackageSpecFormat && spec.format != kPluginPackageSpecV2Format) {
+    if (spec.format != kPluginPackageSpecFormat && spec.format != kPluginPackageSpecV2Format && spec.format != kPluginPackageSpecV3Format) {
         add_error(result, "package_spec.format", "unsupported package spec format", "format");
     }
     result.merge(validate_editor_plugin_spec(spec.plugin.spec));
+    const bool domain_contracts = std::any_of(spec.plugin.spec.payloads.begin(), spec.plugin.spec.payloads.end(),
+        [](const auto& payload) { return !payload.contract_package_closure.empty(); });
+    const bool object_ports = std::any_of(spec.plugin.spec.nodes.begin(), spec.plugin.spec.nodes.end(),
+        [](const auto& node) { return !node.input_ports.empty() || !node.output_ports.empty(); });
+    if ((domain_contracts || object_ports || spec.execution.kind == PackageExecutionKind::kPythonWorker) && spec.format != kPluginPackageSpecV3Format)
+        add_error(result, "package_spec.contract_capability", "object ports and contract closures require package spec v3", "format");
+
     std::set<std::string> runtime_paths;
     bool has_entrypoint = spec.execution.runtime_files.empty();
     if (spec.execution.runtime_files.size() > 256U ||
@@ -287,8 +296,10 @@ contracts::ContractValidationResult validate_plugin_package_spec(const PluginPac
     }
     for (const auto& file : spec.execution.runtime_files) {
         const auto key = runtime_path_key(file.relative_path);
-        if (!key || !runtime_paths.insert(*key).second || !file.digest.starts_with("xxh256:") ||
-            !valid_digest(file.digest)) {
+        const bool valid_hash = (file.digest.starts_with("xxh256:") && valid_digest(file.digest)) ||
+            (spec.format == kPluginPackageSpecV3Format && file.digest.starts_with("sha256:") &&
+             valid_digest(std::string_view(file.digest).substr(7)));
+        if (!key || !runtime_paths.insert(*key).second || !valid_hash) {
             add_error(
                 result, "package_spec.runtime_file",
                 "Runtime file requires a unique safe runtime path and canonical content digest",
@@ -301,6 +312,10 @@ contracts::ContractValidationResult validate_plugin_package_spec(const PluginPac
                   "An explicit runtime closure must include the executable entrypoint",
                   "execution.runtime_files");
 
+    if (spec.execution.kind == PackageExecutionKind::kPythonWorker &&
+        (!spec.execution.entrypoint.starts_with("runtime/") ||
+         std::filesystem::path(spec.execution.entrypoint).extension() != ".py"))
+        add_error(result, "package_spec.python_entrypoint", "Python worker requires a runtime/*.py entrypoint", "execution.entrypoint");
     if (spec.execution.kind == PackageExecutionKind::kUnknown) {
         add_error(result, "package_spec.execution_kind", "execution kind is required",
                   "execution.kind");
@@ -317,7 +332,7 @@ contracts::ContractValidationResult validate_plugin_package_spec(const PluginPac
                       "execution.composite");
         }
     } else {
-        if (spec.format != kPluginPackageSpecV2Format) {
+        if (spec.format != kPluginPackageSpecV2Format && spec.format != kPluginPackageSpecV3Format) {
             add_error(result, "package_spec.composite_format",
                       "blueprint_program requires package spec v2", "format");
         }
@@ -571,6 +586,7 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
                                  {"stdout_json", spec.execution.cli.stdout_json},
                                  {"input_artifact_field", spec.execution.cli.input_artifact_field},
                                  {"output_file_field", spec.execution.cli.output_file_field}}}}}};
+    if (spec.format == kPluginPackageSpecV3Format) json["required_capabilities"] = OrderedJson::array({"domain_contracts.v1"});
     json["execution"]["runtime_files"] = OrderedJson::array();
     for (const auto& file : spec.execution.runtime_files) {
         json["execution"]["runtime_files"].push_back(
@@ -619,6 +635,10 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
         if (!json.is_object()) throw std::runtime_error("package spec root is not an object");
         PluginPackageSpec spec;
         spec.format = json.value("format", "");
+        const auto capabilities = json.value("required_capabilities", std::vector<std::string>{});
+        if ((spec.format == kPluginPackageSpecV3Format && capabilities != std::vector<std::string>{"domain_contracts.v1"}) ||
+            (spec.format != kPluginPackageSpecV3Format && !capabilities.empty()))
+            throw std::invalid_argument("unsupported or missing required contract capabilities");
         spec.plugin.spec = editor_spec_from_json(json.at("plugin"));
         const auto& execution = json.at("execution");
         spec.execution.kind = package_execution_kind_from_string(execution.value("kind", ""));
@@ -645,7 +665,9 @@ Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
         if (execution.contains("composite") && execution["composite"].is_object()) {
             spec.execution.composite = composite_program_from_json(execution["composite"]);
         }
-        const auto sdk_kind = spec.execution.kind == PackageExecutionKind::kNativeWorker
+        const auto sdk_kind = spec.execution.kind == PackageExecutionKind::kPythonWorker
+                                  ? SdkExecutorKind::kPythonPydantic
+                              : spec.execution.kind == PackageExecutionKind::kNativeWorker
                                   ? SdkExecutorKind::kProcessWorker
                               : spec.execution.kind == PackageExecutionKind::kGenericCli
                                   ? SdkExecutorKind::kCommandExecutable

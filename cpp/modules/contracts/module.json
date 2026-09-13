@@ -28,7 +28,8 @@
     "cpp/src/schema/validator.cpp",
     "cpp/src/simulation/contracts.cpp",
     "cpp/src/types/pin_type.cpp",
-    "cpp/src/versioning/version_contract.cpp"
+    "cpp/src/versioning/version_contract.cpp",
+    "cpp/src/contracts/domain_contract.cpp"
   ],
   "headers": [
     "cpp/include/openocean/blueprint/document.hpp",
@@ -67,7 +68,8 @@
     "cpp/include/openocean/types/pin_type.hpp",
     "cpp/include/openocean/types/type_registry.hpp",
     "cpp/include/openocean/types/type_relation.hpp",
-    "cpp/include/openocean/versioning/version_contract.hpp"
+    "cpp/include/openocean/versioning/version_contract.hpp",
+    "cpp/include/openocean/contracts/domain_contract.hpp"
   ],
   "tests": [
     "test_blueprint_document",

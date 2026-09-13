@@ -562,6 +562,7 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
             auto cached = runtime_cache_store->get(*runtime_cache_key);
             if (cached.ok()) {
                 auto restored = restore_runtime_node_cache_entry(*node, cached.value(), ctx);
+                if (restored.ok()) restored = validate_domain_node_values(*node, ctx, true);
                 if (restored.ok()) {
                     skipped_resume.fetch_add(1, std::memory_order_relaxed);
                     const auto checkpoint = ctx.resume_checkpoint();
@@ -592,6 +593,7 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
             auto cached = runtime_cache_store->get(*runtime_cache_key);
             if (cached.ok()) {
                 auto restored = restore_runtime_node_cache_entry(*node, cached.value(), ctx);
+                if (restored.ok()) restored = validate_domain_node_values(*node, ctx, true);
                 if (restored.ok()) {
                     skipped.fetch_add(1, std::memory_order_relaxed);
                     emit(ExecutionEvent::Type::kTaskSkippedByCache, id,
@@ -745,6 +747,15 @@ ExecutionResult DAGExecutor::execute(const compiler::ExecutionPlan& plan, RunCon
                     } else {
                         (*node_executor)(*node, ctx);
                         ok = true;
+                    }
+                    if (ok) {
+                        const auto validated = validate_domain_node_values(*node, ctx, true);
+                        if (!validated.ok()) {
+                            ok = false;
+                            contract_error = validated;
+                            error_msg = validated.message();
+                            ctx.erase_node_data({node->node_id});
+                        }
                     }
                 } catch (const std::exception& e) {
                     error_msg = e.what();

@@ -1,3 +1,4 @@
+#include "openocean/hashing/sha256.hpp"
 #include "sdk_files.hpp"
 
 #include <algorithm>
@@ -193,8 +194,9 @@ Result<std::vector<GeneratedFile>> read_package_runtime_files(
                        "execution.runtime_files", "Reduce the explicit closure."));
     for (const auto& file : execution.runtime_files) {
         const auto key = runtime_path_key(file.relative_path);
-        if (!key || !paths.insert(*key).second || !file.digest.starts_with("xxh256:") ||
-            !valid_digest(file.digest)) {
+        const bool valid_hash = (file.digest.starts_with("xxh256:") && valid_digest(file.digest)) ||
+            (file.digest.starts_with("sha256:") && valid_digest(std::string_view(file.digest).substr(7)));
+        if (!key || !paths.insert(*key).second || !valid_hash) {
             return Result<std::vector<GeneratedFile>>::Error(sdk_status(
                 ErrorCode::kInvalidArgument, "Invalid explicit runtime file path or digest",
                 "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));
@@ -210,7 +212,8 @@ Result<std::vector<GeneratedFile>> read_package_runtime_files(
         std::ifstream input(file.source_path, std::ios::binary);
         std::string content(static_cast<std::size_t>(size), '\0');
         if (!input.read(content.data(), static_cast<std::streamsize>(size)) ||
-            input.peek() != std::char_traits<char>::eof() || digest_text(content) != file.digest) {
+            input.peek() != std::char_traits<char>::eof() ||
+            (file.digest.starts_with("sha256:") ? hashing::sha256(content) : digest_text(content)) != file.digest) {
             return Result<std::vector<GeneratedFile>>::Error(sdk_status(
                 ErrorCode::kInvalidArgument, "Runtime file digest mismatch: " + file.relative_path,
                 "execution.runtime_files", "Regenerate the explicit runtime dependency lock."));

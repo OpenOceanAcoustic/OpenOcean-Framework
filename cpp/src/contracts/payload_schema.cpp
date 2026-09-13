@@ -1,3 +1,4 @@
+#include "openocean/contracts/domain_contract.hpp"
 #include "openocean/contracts/payload_schema.hpp"
 
 #include <nlohmann/json.hpp>
@@ -87,6 +88,13 @@ ContractValidationResult PayloadSchema::validate() const {
                              "fields." + field_schema.id, "Fix the field range.");
         }
     }
+    if (!contract_package_closure.empty()) {
+        auto registry = DomainContractRegistry::from_descriptors(contract_package_closure);
+        if (!registry.ok() || !registry.value().contains(schema_id, schema_version))
+            result.add_error("OO-CONTRACT-PACKAGE-001",
+                registry.ok() ? "schema is absent from the exact contract closure" : registry.status().message(),
+                "contract_package_closure", "Install and bind the complete exact contract closure.");
+    }
     return result;
 }
 
@@ -94,6 +102,7 @@ std::string PayloadSchema::to_json() const {
     nlohmann::json j;
     j["schema_id"] = schema_id;
     j["schema_version"] = schema_version;
+    if (!contract_package_closure.empty()) j["contract_package_closure"] = contract_package_closure;
     j["description"] = description;
     j["fields"] = nlohmann::json::array();
     for (const auto& field_schema : fields) {
@@ -126,6 +135,7 @@ Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexc
     PayloadSchema schema;
     schema.schema_id = j.value("schema_id", "");
     schema.schema_version = j.value("schema_version", "");
+    schema.contract_package_closure = j.value("contract_package_closure", std::vector<std::string>{});
     schema.description = j.value("description", "");
     const auto fields_it = j.find("fields");
     if (fields_it != j.end() && fields_it->is_array()) {
@@ -164,7 +174,7 @@ Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexc
 }
 
 bool PayloadSchema::operator==(const PayloadSchema& rhs) const noexcept {
-    return schema_id == rhs.schema_id && schema_version == rhs.schema_version &&
+    return schema_id == rhs.schema_id && schema_version == rhs.schema_version && contract_package_closure == rhs.contract_package_closure &&
            description == rhs.description && fields == rhs.fields;
 }
 

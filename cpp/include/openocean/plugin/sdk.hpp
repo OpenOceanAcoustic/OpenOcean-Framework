@@ -122,6 +122,7 @@ enum class PackageExecutionKind : std::uint8_t {
     kNativeWorker,
     kGenericCli,
     kBlueprintProgram,
+    kPythonWorker,
 };
 
 enum class CompositePortDirection : std::uint8_t {
@@ -1002,6 +1003,8 @@ public:
     InterfaceBindBuilder& adapter_contract(std::string node_id, AdapterContract contract);
     InterfaceBindBuilder& native_worker(std::filesystem::path source_executable,
                                         std::string package_entrypoint = {});
+    InterfaceBindBuilder& python_worker(std::filesystem::path source_script,
+                                         std::string package_entrypoint = "runtime/worker.py");
     InterfaceBindBuilder& generic_cli(std::filesystem::path source_executable,
                                       GenericCliMapping mapping,
                                       std::string package_entrypoint = {});
@@ -1037,6 +1040,7 @@ struct PluginSdkPackage {
 
 inline constexpr std::string_view kPluginPackageSpecFormat = "openocean.plugin_package_spec.v1";
 inline constexpr std::string_view kPluginPackageSpecV2Format = "openocean.plugin_package_spec.v2";
+inline constexpr std::string_view kPluginPackageSpecV3Format = "openocean.plugin_package_spec.v3";
 
 [[nodiscard]] std::string_view to_string(PluginNodeRole role) noexcept;
 [[nodiscard]] PluginNodeRole plugin_node_role_from_string(std::string_view text) noexcept;

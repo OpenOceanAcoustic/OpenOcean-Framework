@@ -1,3 +1,6 @@
+#include "openocean/contracts/domain_contract.hpp"
+#include "openocean/contracts/payload_schema.hpp"
+#include <nlohmann/json.hpp>
 /// @file dag_executor.cpp
 /// @brief DAGExecutor — 完整 DAG 调度 + 缓存 + 事件链 + 失败传播。
 ///
@@ -24,6 +27,31 @@ namespace openocean::runtime {
 namespace detail {}
 using namespace detail;
 namespace detail {
+Status validate_domain_node_values(const compiler::PlanNode& node, RunContext& ctx, bool outputs) {
+    for (const auto& pin : outputs ? node.outputs : node.inputs) {
+        if (pin.contract_schema_json.empty() || pin.kind != blueprint::PinKind::kData) continue;
+        auto schema = contracts::PayloadSchema::from_json(pin.contract_schema_json);
+        if (!schema.ok()) return schema.status();
+        if (schema.value().schema_id != pin.schema_id || schema.value().contract_package_closure.empty())
+            return Status::Error(ErrorCode::kSchemaViolation, "locked contract pin schema identity mismatch");
+        auto registry = contracts::DomainContractRegistry::from_descriptors(schema.value().contract_package_closure);
+        if (!registry.ok()) return registry.status();
+        if (!ctx.has_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id))
+            return Status::Error(ErrorCode::kFieldMissing, "required contract object is unavailable",
+                                 "runtime.contract", node.node_id, pin.pin_id, pin.pin_id,
+                                 "Produce the complete declared contract object before activation.");
+        const auto bytes = ctx.get_data(node.node_id, pin.pin_id, pin.schema_id, pin.type_id);
+        auto value = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false);
+        if (value.is_discarded()) return Status::Error(ErrorCode::kJsonSyntax,
+            "contract object must be JSON; large arrays belong in Artifact descriptors",
+            "runtime.contract", node.node_id, pin.pin_id, pin.pin_id, "Use the generated contract codec.");
+        auto status = registry.value().validate_value(schema.value().schema_id, schema.value().schema_version, value);
+        if (!status.ok()) return Status::Error(status.code(), status.message(), "runtime.contract",
+            node.node_id, pin.pin_id, status.field_path(), status.suggestion());
+    }
+    return Status::Ok();
+}
+
 std::string connection_prefix(const compiler::PlanEdge& edge) {
     return "connection." + edge.edge_id;
 }
@@ -149,13 +177,15 @@ Status materialize_m13_inputs_for_node(const compiler::PlanNode& node,
                                        const ContractAdapterExecutorRegistry* registry,
                                        AdapterMaterializationMode mode) {
     const auto it = incoming_edges.find(node.node_id);
-    if (it == incoming_edges.end()) return Status::Ok();
+    if (it == incoming_edges.end()) return mode == AdapterMaterializationMode::kExecuteAdapters
+        ? validate_domain_node_values(node, ctx, false) : Status::Ok();
     for (const auto* edge : it->second) {
         if (edge == nullptr) continue;
         auto status = materialize_m13_edge(*edge, ctx, registry, mode);
         if (!status.ok()) return status;
     }
-    return Status::Ok();
+    return mode == AdapterMaterializationMode::kExecuteAdapters
+        ? validate_domain_node_values(node, ctx, false) : Status::Ok();
 }
 
 }  // namespace detail

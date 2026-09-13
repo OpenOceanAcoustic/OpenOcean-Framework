@@ -1,3 +1,4 @@
+#include "openocean/contracts/payload_schema.hpp"
 #include "openocean/compiler/execution_plan_validator.hpp"
 
 #include <algorithm>
@@ -50,6 +51,15 @@ void validate_pin_contracts(const PlanNode& node, std::string_view container,
             diagnostics.push_back(plan_error(
                 "OO-PLAN-VALIDATION-021", "ExecutionPlan node has duplicate pin_id", node.node_id,
                 pin.pin_id, base + ".pin_id", "Plan pin ids must be unique inside each node."));
+        }
+        if (!pin.contract_schema_json.empty()) {
+            const auto schema = contracts::PayloadSchema::from_json(pin.contract_schema_json);
+            if (!schema.ok() || schema.value().schema_id != pin.schema_id ||
+                schema.value().contract_package_closure.empty() || !schema.value().validate().ok()) {
+                diagnostics.push_back(plan_error("OO-PLAN-CONTRACT-001", "invalid locked domain contract",
+                    node.node_id, pin.pin_id, base + ".contract_schema_json",
+                    "Compile with a validated exact contract closure."));
+            }
         }
         if (pin.kind != blueprint::PinKind::kData) continue;
         if (pin.contract_version == 0) {

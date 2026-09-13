@@ -27,6 +27,8 @@ struct PlanPinContract {
     std::string dataset_mapping_id;
     blueprint::PinKind kind = blueprint::PinKind::kData;
     blueprint::ExecPinSemantics exec{};
+    // Immutable registered schema, including exact dependency descriptor bytes.
+    std::string contract_schema_json;
 
     [[nodiscard]] bool operator==(const PlanPinContract& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PlanPinContract& rhs) const noexcept {

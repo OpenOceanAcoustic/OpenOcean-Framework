@@ -1,3 +1,4 @@
+#include "openocean/plugin/contract_package.hpp"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -36,6 +37,8 @@ Status append_rollback_failure(Status primary, const Status& rollback) {
         "Preserve the plugin store and repair the reported rollback resource before retrying.");
 }
 
+[[nodiscard]] const GeneratedFile* package_file(const ApkgPackage& package, std::string_view path);
+
 Result<InstalledPluginPackage> install_single_apkg_package(
     const std::filesystem::path& package_root, const PluginInstallOptions& options,
     const PluginStoreWriteGuard&) {
@@ -71,6 +74,21 @@ Result<InstalledPluginPackage> install_single_apkg_package(
                            "plugin package version is already installed", "plugin_id",
                            "Install a different plugin version or explicitly choose replacement "
                            "outside SDK v1 defaults."));
+        }
+    }
+
+    // Descriptor publication is a separate immutable catalog transaction. A later plugin
+    // failure may leave reusable descriptors installed, but never changes an old identity.
+    if (const auto* spec_file = package_file(package, "package-spec.json")) {
+        auto package_spec = plugin_package_spec_from_json(spec_file->content);
+        if (!package_spec.ok()) return Result<InstalledPluginPackage>::Error(package_spec.status());
+        std::set<std::string> unique_descriptors;
+        for (const auto& payload : package_spec.value().plugin.spec.payloads)
+            unique_descriptors.insert(payload.contract_package_closure.begin(), payload.contract_package_closure.end());
+        if (!unique_descriptors.empty()) {
+            auto installed_contracts = install_contract_packages(plugin_store_root,
+                std::vector<std::string>(unique_descriptors.begin(), unique_descriptors.end()));
+            if (!installed_contracts.ok()) return Result<InstalledPluginPackage>::Error(installed_contracts.status());
         }
     }
 

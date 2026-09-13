@@ -52,7 +52,7 @@ bool PlanPinContract::operator==(const PlanPinContract& rhs) const noexcept {
     return pin_id == rhs.pin_id && kind == rhs.kind && schema_id == rhs.schema_id &&
            contract_version == rhs.contract_version && type_id == rhs.type_id &&
            adapter_id == rhs.adapter_id && dataset_mapping_id == rhs.dataset_mapping_id &&
-           exec == rhs.exec;
+           exec == rhs.exec && contract_schema_json == rhs.contract_schema_json;
 }
 
 bool PlanConnectionContract::operator==(const PlanConnectionContract& rhs) const noexcept {
@@ -128,6 +128,7 @@ void to_json(nlohmann::json& j, const PlanPinContract& pin) {
     if (!pin.adapter_id.empty()) j["adapter_id"] = pin.adapter_id;
     if (!pin.dataset_mapping_id.empty()) j["dataset_mapping_id"] = pin.dataset_mapping_id;
     if (!pin.exec.empty()) j["exec"] = pin.exec;
+    if (!pin.contract_schema_json.empty()) j["contract_schema_json"] = pin.contract_schema_json;
 }
 
 void from_json(const nlohmann::json& j, PlanPinContract& pin) {
@@ -135,6 +136,7 @@ void from_json(const nlohmann::json& j, PlanPinContract& pin) {
     pin.pin_id = j.value("pin_id", "");
     pin.kind = blueprint::pin_kind_from_string(j.value("kind", "data"));
     pin.schema_id = j.value("schema_id", "");
+    pin.contract_schema_json = j.value("contract_schema_json", "");
     pin.contract_version = j.value("contract_version", 1U);
     pin.type_id = j.value("type_id", "");
     pin.adapter_id = j.value("adapter_id", "");
