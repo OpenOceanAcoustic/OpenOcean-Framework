@@ -1,10 +1,12 @@
 """Coverage gates reject missing producers, moved-code evasions and bad LCOV."""
 import contextlib
+import copy
 import importlib.util
 import io
 import json
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import tempfile
 import unittest
@@ -28,6 +30,14 @@ def record(path, lines, branches=None):
 
 
 class LcovTests(unittest.TestCase):
+    def test_exception_blocks_remain_distinct_and_counted(self):
+        data = record("a.cpp", {1: 2}, {(1, "e10", 0): "-", (1, "10", 0): 2})
+        coverage = checker.parse_lcov(data)["a.cpp"]
+        self.assertEqual(coverage.branches, {(1, "e10", "0"): 0, (1, "10", "0"): 2})
+        for invalid in ("e", "ee10", "e-1", "x10"):
+            with self.subTest(block=invalid), self.assertRaises(checker.CoverageError):
+                checker.parse_lcov(data.replace("e10", invalid))
+
     def test_initial_and_executed_records_merge(self):
         data = record("a.cpp", {1: 0, 2: 0}, {(1, 0, 0): "-"})
         data += record("a.cpp", {1: 2, 2: 0}, {(1, 0, 0): 1})
@@ -66,6 +76,77 @@ class LcovTests(unittest.TestCase):
             self.assertTrue(checker.production(path), path)
         for path in ["cpp/tests/test.cpp", "cpp/third-party/foo.cpp", "studio/main.ts"]:
             self.assertFalse(checker.production(path), path)
+
+
+class GcovrTests(unittest.TestCase):
+    def report(self):
+        branch = {"count": 0, "fallthrough": False, "throw": True,
+                  "source_block_id": 2, "destination_block_id": 3}
+        rows = [{"line_number": 4, "function_name": "first", "count": 2, "branches": [branch]},
+                {"line_number": 4, "function_name": "second", "count": 0, "branches": [dict(branch, count=1)]},
+                {"line_number": 7, "function_name": "never", "count": 0, "branches": []}]
+        return {"gcovr/format_version": "0.14", "files": [{"file": "a.cpp", "lines": rows}]}
+
+    def test_physical_lines_merge_but_instantiation_branches_stay_distinct(self):
+        data = self.report()
+        result = checker.parse_gcovr(json.dumps(data))["a.cpp"]
+        self.assertEqual(result.lines, {4: 2, 7: 0})
+        self.assertEqual(sorted(result.branches.values()), [0, 1])
+        data["files"][0]["lines"].reverse()
+        self.assertEqual(checker.parse_gcovr(json.dumps(data))["a.cpp"], result)
+
+    def test_old_gcov_branch_numbers_are_supported(self):
+        data = self.report()
+        for row in data["files"][0]["lines"]:
+            row["branches"] = [{"branchno": 0, "count": 0, "fallthrough": False, "throw": False}]
+        self.assertEqual(len(checker.parse_gcovr(json.dumps(data))["a.cpp"].branches), 3)
+
+    def test_exclusions_duplicates_and_invalid_counters_fail(self):
+        mutations = [
+            lambda d: d.update({"gcovr/format_version": "unknown"}),
+            lambda d: d["files"].append(copy.deepcopy(d["files"][0])),
+            lambda d: d["files"][0]["lines"].append(copy.deepcopy(d["files"][0]["lines"][0])),
+            lambda d: d["files"][0]["lines"][0].update(count=-1),
+            lambda d: d["files"][0]["lines"][0].update(count=True),
+            lambda d: d["files"][0]["lines"][0].update({"gcovr/excluded": True}),
+            lambda d: d["files"][0]["lines"][0]["branches"][0].update({"gcovr/excluded": True}),
+            lambda d: d["files"][0]["lines"][0]["branches"][0].update(throw="false"),
+            lambda d: d["files"][0]["lines"][0]["branches"][0].update(count=-1),
+            lambda d: d["files"][0]["lines"][0]["branches"].append(copy.deepcopy(d["files"][0]["lines"][0]["branches"][0])),
+            lambda d: d["files"][0]["lines"][0]["branches"][0].pop("destination_block_id"),
+        ]
+        for mutate in mutations:
+            data = self.report()
+            mutate(data)
+            with self.subTest(data=data), self.assertRaises(checker.CoverageError):
+                checker.parse_gcovr(json.dumps(data))
+        for text in ('{}', '[]', 'null', '{"files":[],"files":[]}'):
+            with self.subTest(text=text), self.assertRaises(checker.CoverageError):
+                checker.parse_gcovr(text)
+
+
+class GcovrCaptureTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("g++") and shutil.which("gcovr"), "GCC and pinned gcovr required")
+    def test_real_capture_keeps_unexecuted_units_and_exception_paths(self):
+        with tempfile.TemporaryDirectory(prefix="openocean-coverage-reader-") as temp:
+            root = Path(temp)
+            (root / "main.cpp").write_text("#include <stdexcept>\nint choose(int n) { if (!n) throw std::runtime_error(\"zero\"); return n; }\nint main() { return choose(1) - 1; }\n")
+            (root / "never.cpp").write_text("int never(int n) { if (n) return 1; return 0; }\n")
+            def run(*args):
+                return subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=60, check=True)
+            run("g++", "--coverage", "-O0", "main.cpp", "-o", "probe")
+            run("g++", "--coverage", "-O0", "-c", "never.cpp")
+            run(str(root / "probe"))
+            run("gcovr", "--root", str(root), "--no-markers", "--no-exclude-noncode-lines",
+                "--include-internal-functions", "--json", "capture.json", str(root))
+            data = checker.parse_gcovr((root / "capture.json").read_text())
+            self.assertEqual(set(data), {"main.cpp", "never.cpp"})
+            self.assertTrue(data["never.cpp"].lines)
+            self.assertFalse(any(data["never.cpp"].lines.values()))
+            self.assertTrue(data["never.cpp"].branches)
+            self.assertFalse(any(data["never.cpp"].branches.values()))
+            self.assertTrue(any(hits for hits in data["main.cpp"].branches.values()))
+            self.assertTrue(any(not hits for hits in data["main.cpp"].branches.values()))
 
 
 class CoverageRepositoryTests(unittest.TestCase):

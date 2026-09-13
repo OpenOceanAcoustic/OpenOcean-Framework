@@ -107,3 +107,29 @@ cpp/
 .github/workflows/
 └── quality_gate.yml           ← GitHub Actions CI 流水线
 ```
+
+
+## 修复版本覆盖率
+
+Linux CI 固定 gcovr 8.6，采集整个 `gcc-coverage` 构建目录，包括只有 gcno、尚未运行的编译单元。
+不排除异常分支、不可达分支或历史源码中的覆盖率排除标记。原始 `coverage.json` 保留函数实例和
+基本块身份，`check_coverage.py --gcovr` 按物理源码行计数，并分别计入各实例的分支。生成的
+HTML/summary 按 gcovr 的函数实例统计，行分母可能与物理行门禁不同。
+
+```sh
+cmake --preset gcc-coverage
+cmake --build --preset gcc-coverage
+cmake --build --preset gcc-coverage --target coverage_reset
+ctest --test-dir build/gcc-coverage --output-on-failure
+cmake --build --preset gcc-coverage --target coverage
+python3 scripts/quality_gates/check_coverage.py \
+  --base f5709ce526e4bbf60a57e85e5e9551e804e237de \
+  --gcovr build/gcc-coverage/coverage.json \
+  --report build/gcc-coverage/coverage-gate.json
+```
+
+测试和采集必须来自同一干净提交。门禁保持修改行 95%、修改分支 90%、关键链行 90%；
+低于门槛即失败。`--lcov` 仍可读取旧采集器的报告，包括 LCOV 2.x 的 `e` 异常基本块标记。
+严格检查汇总与逐行记录一致性，不能用修正汇总或忽略 merge 错误制造通过。gcovr 原生 JSON
+避免 LCOV 中间读取器的模板分支冲突，以及 gcovr LCOV 导出器的函数起始行/行汇总不一致。
+真实 GCC fixture 验证未执行编译单元仍以零命中进入分母。

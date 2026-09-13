@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 
 def main():
@@ -15,6 +16,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="openocean-framework-acceptance-") as temp:
         root = Path(temp)
         for scenario in ("determinism", "mixed", "pressure", "trace-baseline", "trace-off", "trace-standard"):
+            started = time.monotonic()
+            print(f"Starting {scenario}", flush=True)
             output = root / f"{scenario}.json"
             command = [str(args.runner), "--worker", str(args.worker), "--root", str(root / scenario),
                        "--output", str(output), "--scenario", scenario, "--repeats", "2" if scenario == "determinism" else "1",
@@ -30,6 +33,7 @@ def main():
             # A completed evidence root may not be silently reused or overwritten.
             again = subprocess.run(command, capture_output=True, text=True, timeout=10)
             assert again.returncode != 0
+            print(f"Passed {scenario} in {time.monotonic() - started:.3f}s", flush=True)
         unknown = subprocess.run([str(args.runner), "--scenario", "made-up"], capture_output=True, timeout=10)
         assert unknown.returncode != 0
     return 0

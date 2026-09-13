@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Strict LCOV gate for the pinned Framework repair baseline.
+"""Strict gcovr JSON / LCOV gate for the pinned Framework repair baseline.
 
-Requires merged initial (gcno) and executed coverage, including branches and tools.
+Requires all initial (gcno) and executed coverage, including branches and tools.
 Changed lines use a conservative text diff; formatting changes are NOT exempted.
 Only compiler-instrumented DA/BRDA positions enter percentage denominators.
 This cannot prove that uninstantiated templates were instrumented or authenticate
-that LCOV was captured from the reported commit; the CI capture step owns that.
+that coverage was captured from the reported commit; the CI capture step owns that.
 """
 from __future__ import annotations
 
@@ -101,7 +101,10 @@ def parse_lcov(text: str) -> dict[str, Coverage]:
             if len(parts) != 4 or not parts[1] or not parts[2]:
                 raise CoverageError(f"{context}: malformed BRDA")
             key = (integer(parts[0], context, True), parts[1], parts[2])
-            integer(parts[1], context)
+            # LCOV 2.x prefixes exception blocks with 'e'. Keep that tag in
+            # the identity and denominator; exception branches are not waived.
+            if not re.fullmatch(r"e?[0-9]+", parts[1]):
+                raise CoverageError(f"{context}: malformed branch block {parts[1]!r}")
             integer(parts[2], context)
             count = 0 if parts[3] == "-" else integer(parts[3], context)
             if key in current.branches:
@@ -131,6 +134,73 @@ def production(path: str) -> bool:
     return (len(parts) >= 3 and parts[0] == "cpp"
             and parts[1] not in {"tests", "third-party"}
             and PurePosixPath(path).suffix.lower() in SOURCE_SUFFIXES | HEADER_SUFFIXES)
+
+
+def parse_gcovr(text: str) -> dict[str, Coverage]:
+    """Read pinned gcovr JSON without its lossy LCOV line-summary conversion.
+
+    Count physical source lines once; retain branches from distinct instantiated
+    functions separately. No exception, unexecuted or marked code is excluded.
+    """
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise CoverageError(f"duplicate gcovr JSON key {key!r}")
+            result[key] = value
+        return result
+
+    def number(value, context, positive=False):
+        if type(value) is not int or value < (1 if positive else 0):
+            raise CoverageError(f"{context}: invalid counter {value!r}")
+        return value
+
+    try:
+        data = json.loads(text, object_pairs_hook=unique_object)
+        if data["gcovr/format_version"] != "0.14" or not isinstance(data["files"], list):
+            raise CoverageError("expected gcovr JSON format 0.14 (gcovr 8.6)")
+        result = {}
+        for source in data["files"]:
+            name = source["file"]
+            if not isinstance(name, str) or not name or any(c in name for c in "\r\n\x00") or name in result:
+                raise CoverageError("duplicate or invalid gcovr source path")
+            coverage = Coverage()
+            seen = set()
+            if not isinstance(source["lines"], list):
+                raise CoverageError(f"{name}: invalid line table")
+            for row in source["lines"]:
+                if row.get("gcovr/excluded", False):
+                    raise CoverageError(f"{name}: excluded line; capture with --no-markers")
+                line = number(row["line_number"], name, True)
+                count = number(row["count"], name)
+                function = row.get("function_name", "")
+                if not isinstance(function, str) or (line, function) in seen:
+                    raise CoverageError(f"{name}:{line}: duplicate or invalid function line")
+                seen.add((line, function))
+                coverage.lines[line] = coverage.lines.get(line, 0) + count
+                if not isinstance(row["branches"], list):
+                    raise CoverageError(f"{name}:{line}: invalid branch table")
+                for branch in row["branches"]:
+                    if branch.get("gcovr/excluded", False):
+                        raise CoverageError(f"{name}:{line}: excluded branch")
+                    if "branchno" not in branch and not {"source_block_id", "destination_block_id"} <= branch.keys():
+                        raise CoverageError(f"{name}:{line}: branch identity is missing")
+                    branch_id = number(branch.get("branchno", 0), name)
+                    source_id = number(branch.get("source_block_id", 0), name)
+                    target_id = number(branch.get("destination_block_id", 0), name)
+                    if type(branch["throw"]) is not bool or type(branch["fallthrough"]) is not bool:
+                        raise CoverageError(f"{name}:{line}: invalid branch flags")
+                    block = json.dumps([function, source_id, target_id, branch["throw"]], separators=(",", ":"))
+                    key = (line, block, str(branch_id))
+                    if key in coverage.branches:
+                        raise CoverageError(f"{name}:{line}: duplicate branch identity")
+                    coverage.branches[key] = number(branch["count"], name)
+            result[name] = coverage
+        if not result:
+            raise CoverageError("gcovr contains no source records")
+        return result
+    except (KeyError, TypeError, json.JSONDecodeError) as error:
+        raise CoverageError(f"invalid gcovr report: {error}") from error
 
 
 def git(repo: Path, *args: str) -> str:
@@ -174,7 +244,7 @@ def metric(covered: int, total: int, threshold: int) -> dict:
 
 
 def evaluate(repo: Path, lcov: Path, base: str | None, head: str = "HEAD",
-             capture_root: str | None = None) -> dict:
+             capture_root: str | None = None, input_format: str = "lcov") -> dict:
     report = {"format": "openocean.coverage_gate.v1", "status": "failed", "errors": [],
               "thresholds": THRESHOLDS.copy(), "required_base": BASE_COMMIT,
               "critical_modules": sorted(CRITICAL_MODULES), "files": [],
@@ -183,7 +253,7 @@ def evaluate(repo: Path, lcov: Path, base: str | None, head: str = "HEAD",
               "ignored_records": [], "limitations": [
                   "Text-diff changed lines are conservative: formatting can increase the changed set.",
                   "DA/BRDA describe compiler-instrumented positions; uninstantiated templates cannot be measured here.",
-                  "CI must merge initial gcno coverage and capture LCOV from the reported commit; LCOV does not authenticate its producer."]}
+                  "CI must capture every gcno, including unexecuted units, from the reported commit; coverage data does not authenticate its producer."]}
     try:
         if not base:
             raise CoverageError("--base must explicitly name the pinned baseline")
@@ -230,7 +300,11 @@ def evaluate(repo: Path, lcov: Path, base: str | None, head: str = "HEAD",
                 owners[source] = module
         if not CRITICAL_MODULES <= modules:
             raise CoverageError(f"missing critical module manifests: {sorted(CRITICAL_MODULES - modules)}")
-        raw = parse_lcov(lcov.read_text(encoding="utf-8"))
+        reader = {"lcov": parse_lcov, "gcovr": parse_gcovr}.get(input_format)
+        if reader is None:
+            raise CoverageError(f"unknown coverage input format {input_format!r}")
+        report["input_format"] = input_format
+        raw = reader(lcov.read_text(encoding="utf-8"))
         coverage: dict[str, Coverage] = {}
         for name, record in raw.items():
             path = source_path(name, capture_root or str(repo))
@@ -309,13 +383,16 @@ def evaluate(repo: Path, lcov: Path, base: str | None, head: str = "HEAD",
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
-    parser.add_argument("--lcov", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--lcov", type=Path)
+    inputs.add_argument("--gcovr", type=Path)
     parser.add_argument("--base", help=f"must resolve to {BASE_COMMIT}")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--source-root", help="exact checkout prefix used by the LCOV capture, for relocated reports")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    report = evaluate(args.repo, args.lcov, args.base, args.head, args.source_root)
+    report = evaluate(args.repo, args.lcov or args.gcovr, args.base, args.head, args.source_root,
+                      "lcov" if args.lcov else "gcovr")
     encoded = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)

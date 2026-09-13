@@ -18,5 +18,8 @@ if(OPENOCEAN_BUILD_TESTS AND Python3_Interpreter_FOUND)
       --runner "$<TARGET_FILE:openocean_framework_acceptance>"
       --worker "$<TARGET_FILE:openocean_acceptance_worker>")
   set_tests_properties(test_framework_acceptance_evidence PROPERTIES LABELS "acceptance;unit")
-  set_tests_properties(test_framework_acceptance_engine_smoke PROPERTIES LABELS "acceptance;integration" TIMEOUT 180)
+  # Six scenarios each have a 120-second process deadline, plus seven bounded
+  # rejection probes. Keep the CTest envelope above those existing deadlines;
+  # coverage instrumentation can otherwise kill a healthy multi-scenario run.
+  set_tests_properties(test_framework_acceptance_engine_smoke PROPERTIES LABELS "acceptance;integration" TIMEOUT 840)
 endif()

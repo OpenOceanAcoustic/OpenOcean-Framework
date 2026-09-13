@@ -23,6 +23,12 @@ jobs:
         with:
           fetch-depth: 0
       - run: sudo apt-get update && sudo apt-get install -y ninja-build libyaml-cpp-dev libarchive-dev lcov
+      - name: Install pinned GCC coverage reader
+        if: matrix.preset == 'gcc-coverage'
+        run: |
+          python3 -m venv .coverage-tools
+          .coverage-tools/bin/pip install gcovr==8.6
+          echo "$PWD/.coverage-tools/bin" >> "$GITHUB_PATH"
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }} -j 4
       - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --timeout 180
@@ -33,7 +39,7 @@ jobs:
         run: >-
           python3 scripts/quality_gates/check_coverage.py
           --base f5709ce526e4bbf60a57e85e5e9551e804e237de
-          --lcov build/gcc-coverage/coverage.info
+          --gcovr build/gcc-coverage/coverage.json
           --report build/gcc-coverage/coverage-gate.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -43,6 +49,7 @@ jobs:
             build/${{ matrix.preset }}/Testing/Temporary/
             build/${{ matrix.preset }}/coverage_report/
             build/${{ matrix.preset }}/coverage*.info
+            build/${{ matrix.preset }}/coverage*.json
             build/${{ matrix.preset }}/coverage-gate.json
   static-analysis:
     runs-on: ubuntu-latest

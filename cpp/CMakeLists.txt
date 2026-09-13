@@ -422,6 +422,7 @@ endif()
 if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
     find_package(Perl QUIET)
     find_program(GCOV gcov)
+    find_program(GCOVR gcovr)
     find_program(LCOV lcov)
     find_program(GENHTML genhtml)
     set(OO_COVERAGE_TOOLS_AVAILABLE OFF)
@@ -457,7 +458,7 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
         endif()
     endif()
 
-    if(OO_COVERAGE_TOOLS_AVAILABLE)
+    if((GCOVR AND GCOV) OR OO_COVERAGE_TOOLS_AVAILABLE)
         add_custom_target(coverage_reset
             COMMAND ${CMAKE_COMMAND}
                     -DCOVERAGE_BUILD_DIR=${CMAKE_BINARY_DIR}
@@ -465,12 +466,34 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
             COMMENT "Remove stale GCC coverage counters before a test run"
             VERBATIM
         )
+        if(GCOVR)
+        # GCOV JSON keeps function/block identities which LCOV's intermediate
+        # reader can conflate for inline/template code. gcovr reads every gcno,
+        # including units without gcda. Preserve raw function/branch identities;
+        # the gate reads JSON directly (LCOV export can miscount function lines).
+        add_custom_target(coverage
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/coverage_report"
+            COMMAND "${GCOVR}" --root "${CMAKE_SOURCE_DIR}"
+                    --filter "${OO_ROOT}/" --exclude "${OO_ROOT}/tests/" --exclude "${OO_ROOT}/third-party/"
+                    --gcov-executable "${GCOV}" --no-exclude-noncode-lines
+                    --include-internal-functions --no-markers
+                    --json "${CMAKE_BINARY_DIR}/coverage.json"
+                    --json-summary "${CMAKE_BINARY_DIR}/coverage-summary.json"
+                    --html-details "${CMAKE_BINARY_DIR}/coverage_report/index.html"
+                    -j 4 "${CMAKE_BINARY_DIR}"
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            COMMENT "Capture all GCC units with gcovr (including unexecuted gcno and exception branches)"
+            VERBATIM
+        )
+        else()
         add_custom_target(coverage
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
                     ${OO_LCOV_COMMAND} --capture --initial --directory ${OO_COVERAGE_CAPTURE_DIR}
+                     --include "${OO_ROOT}/*" --exclude "${OO_ROOT}/tests/*" --exclude "${OO_ROOT}/third-party/*"
                      --output-file coverage-initial.info --rc lcov_branch_coverage=1 --gcov-tool ${GCOV}
             COMMAND ${CMAKE_COMMAND} -E env "PATH=${OO_COVERAGE_ENV_PATH}"
                     ${OO_LCOV_COMMAND} --capture --directory ${OO_COVERAGE_CAPTURE_DIR}
+                     --include "${OO_ROOT}/*" --exclude "${OO_ROOT}/tests/*" --exclude "${OO_ROOT}/third-party/*"
                      --output-file coverage-run.info
                      --rc lcov_branch_coverage=1
                      --gcov-tool ${GCOV}
@@ -492,6 +515,7 @@ if(OPENOCEAN_ENABLE_COVERAGE AND CMAKE_COMPILER_IS_GNUCXX)
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             COMMENT "生成代码覆盖率报告 → ${CMAKE_BINARY_DIR}/coverage_report/index.html"
         )
+        endif()
         message(STATUS "Coverage reset: cmake --build build --target coverage_reset")
         message(STATUS "覆盖率报告: cmake --build build --target coverage")
     else()

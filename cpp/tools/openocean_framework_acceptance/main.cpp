@@ -46,8 +46,13 @@ std::string file_digest(const fs::path& path) {
     }
     std::ifstream in(path, std::ios::binary);
     check(in.good(), "cannot read " + path.string());
-    std::string bytes{std::istreambuf_iterator<char>(in), {}};
-    return digest(bytes);
+    hashing::HashBuilder hash;
+    std::array<char, 65536> buffer{};
+    while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || in.gcount()) {
+        hash.update(buffer.data(), static_cast<std::size_t>(in.gcount()));
+    }
+    check(in.eof() && !in.bad(), "incomplete read of " + path.string());
+    return hash.finalize().to_hex();
 }
 Json observation(const resource::ResourceObservation& o) {
     return {{"active_runs", o.active_runs},
