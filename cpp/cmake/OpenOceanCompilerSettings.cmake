@@ -120,6 +120,11 @@ endif()
 if(OPENOCEAN_ENABLE_COVERAGE)
     if(NOT MSVC)
         add_compile_options(--coverage -fprofile-arcs -ftest-coverage)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            # Runtime workers update shared gcov counters concurrently. Lost updates
+            # can produce impossible negative branch counts during lcov capture.
+            add_compile_options(-fprofile-update=atomic)
+        endif()
         add_link_options(--coverage)
     endif()
 endif()
