@@ -16,6 +16,7 @@
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
 #include "openocean/project/models.hpp"
+#include "openocean/python/python_worker.hpp"
 
 namespace openocean::plugin {
 
@@ -35,6 +36,8 @@ struct RuntimeResolveOptions {
     std::filesystem::path process_root;
     artifact::SharedArtifactStore* shared_artifacts = nullptr;
     std::unordered_map<std::string, std::string> environment;
+    // Host-approved roots only; package metadata cannot grant filesystem access.
+    std::vector<std::filesystem::path> allowed_artifact_roots;
 };
 
 struct ResolvedPluginRuntime {
@@ -48,6 +51,13 @@ struct ResolvedCommandRuntime {
     ApkgPackage package;
     std::string manifest_node_id;
     command::CommandSpec spec;
+};
+
+struct ResolvedPythonRuntime {
+    PluginStoreEntry entry;
+    ApkgPackage package;
+    std::string manifest_node_id;
+    python::PythonWorkerSpec spec;
 };
 
 struct ResolvedCompositePackage {
@@ -65,6 +75,14 @@ struct ResolvedCompositePackage {
 
 [[nodiscard]] Result<ResolvedCommandRuntime> resolve_command_runtime(
     const RuntimeResolveOptions& options, const std::string& manifest_node_id = {});
+
+[[nodiscard]] Result<ResolvedPythonRuntime> resolve_python_worker_runtime(
+    const RuntimeResolveOptions& options, const std::string& manifest_node_id);
+[[nodiscard]] Status patch_graph_node_for_python_runtime(blueprint::Graph& graph,
+                                                         const ResolvedPythonRuntime& resolved,
+                                                         const std::string& node_id);
+[[nodiscard]] Status patch_plan_node_for_python_runtime(compiler::PlanNode& node,
+                                                        const ResolvedPythonRuntime& resolved);
 
 [[nodiscard]] Result<ResolvedCompositePackage> resolve_composite_package(
     const RuntimeResolveOptions& options);

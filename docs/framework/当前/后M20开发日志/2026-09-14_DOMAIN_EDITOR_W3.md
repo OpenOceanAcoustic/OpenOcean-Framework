@@ -63,3 +63,31 @@ late response from a retired asset session. All are **unrun by user instruction*
 Root integration must supply the full native build/link evidence, full contract
 SDK regression integration, real AppHost-to-browser flow, model capability
 rejection and later runtime/stress evidence. No Verified/Production Closed claim.
+
+## Packaged Python execution integration
+
+A separate follow-up commit adds `python_runtime_resolver.cpp` owned by Application
+and the public `ResolvedPythonRuntime` resolve/targeted-patch API. It inspects the
+installed package and checks its registry digest, reads its v3 Python entrypoint,
+requires the canonical script to remain inside the installed runtime, and freezes
+an interpreter selected by host `OPENOCEAN_PYTHON_EXECUTABLE` or absolute PATH entry.
+The existing PythonEnvResolver validates/fingerprints that environment. Package
+runtime and optional runtime/python are the explicit import roots; user site and
+bytecode writes are disabled. The cache identity includes package digest,
+generation, manifest, entrypoint and environment fingerprint.
+
+Both main-graph and compiled-callable preparation register the existing isolated
+Python executor by plugin/version/manifest key. Scheduled modes fail, object pin
+IDs are retained, and only the requested graph node is patched. A callable reuses
+an already installed exact executor without registering the same default manifest
+again. Configuration remains RunContext frame-local: no fallback to a main graph
+node-ID payload map. Host-approved Artifact roots include persistent artifact
+storage and the current run process directory; packages cannot grant roots.
+
+Syntax compilation of the new resolver, prepare_executors and resolver regression
+TU passes; authoritative check_modules and run_boundary_check report 12 modules,
+zero violations. The historical scripts/check_cpp_boundaries.py still reports
+six pre-existing dependencies using obsolete namespace-based rules; it is not the
+current module inventory gate. Targeted patch/version/missing-root regressions are
+authored and unrun. Full build/link and real package/model execution remain root
+integration/later runtime evidence respectively.

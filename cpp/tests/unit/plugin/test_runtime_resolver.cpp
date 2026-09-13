@@ -488,3 +488,56 @@ TEST_CASE("RuntimeResolver: composite package compiles its complete Blueprint as
     REQUIRE(program.value().call_sites.size() == 1);
     CHECK(program.value().call_sites.front().target_asset_id == helper.asset_id.value());
 }
+
+TEST_CASE("Packaged Python runtime patches one exact node without rewriting object pins",
+          "[unit][plugin][python][contract]") {
+    ResolvedPythonRuntime resolved;
+    resolved.entry.plugin_id = "domain.provider";
+    resolved.entry.plugin_version = "1.0.0";
+    resolved.entry.abi_version = "domain-v1";
+    resolved.manifest_node_id = "Provider";
+    resolved.spec.cache_identity = "package:fixed-generation";
+    NodeManifest declaration;
+    declaration.id = "Provider";
+    resolved.package.manifest.nodes.push_back(declaration);
+    blueprint::Graph graph;
+    graph.id = "python-runtime-patch";
+    blueprint::Node node;
+    node.id = "selected";
+    node.plugin_id = resolved.entry.plugin_id;
+    node.plugin_version = resolved.entry.plugin_version;
+    node.manifest_node_id = resolved.manifest_node_id;
+    blueprint::Pin input;
+    input.id = "ocean_environment";
+    input.schema_id = "marine.water";
+    input.type_id = "marine.water.payload";
+    input.direction = blueprint::PinDirection::kInput;
+    node.inputs.push_back(input);
+    auto output = input;
+    output.id = "public_view";
+    output.direction = blueprint::PinDirection::kOutput;
+    node.outputs.push_back(output);
+    graph.nodes.push_back(node);
+    node.id = "other-instance";
+    node.manifest_node_id = "OtherProvider";
+    graph.nodes.push_back(node);
+    REQUIRE(patch_graph_node_for_python_runtime(graph, resolved, "selected").ok());
+    CHECK(graph.nodes.front().inputs == std::vector<blueprint::Pin>{input});
+    CHECK(graph.nodes.front().outputs == std::vector<blueprint::Pin>{output});
+    CHECK(graph.nodes.back() == node);
+    const auto before = graph.to_json();
+    CHECK_FALSE(patch_graph_node_for_python_runtime(graph, resolved, "other-instance").ok());
+    CHECK_FALSE(patch_graph_node_for_python_runtime(graph, resolved, "missing").ok());
+    CHECK(graph.to_json() == before);
+    compiler::PlanNode planned;
+    planned.plugin_id = resolved.entry.plugin_id;
+    planned.plugin_version = "2.0.0";
+    planned.manifest_node_id = resolved.manifest_node_id;
+    CHECK_FALSE(patch_plan_node_for_python_runtime(planned, resolved).ok());
+    planned.plugin_version = resolved.entry.plugin_version;
+    REQUIRE(patch_plan_node_for_python_runtime(planned, resolved).ok());
+    CHECK(planned.adapter_id == resolved.spec.cache_identity);
+    CHECK(planned.adapter_version == python::kPythonProtocolVersion);
+    RuntimeResolveOptions empty;
+    CHECK_FALSE(resolve_python_worker_runtime(empty, "Provider").ok());
+}

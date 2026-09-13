@@ -96,6 +96,9 @@ using Json = nlohmann::ordered_json;
     command_options.worker_budget = worker_budget;
     command_options.budget_owner = pool.budget_owner();
     bool has_command_runtime = false;
+    python::PythonWorkerOptions python_options;
+    python_options.worker_budget = worker_budget;
+    python_options.budget_owner = pool.budget_owner();
 
     std::set<std::pair<std::string, std::string>> resolved_plugins;
     std::set<std::string> stateful_manifests;
@@ -112,6 +115,7 @@ using Json = nlohmann::ordered_json;
         options.plugin_version = node.plugin_version;
         options.process_root = config.process_pool_root / run_id;
         options.shared_artifacts = &artifact_store;
+        options.allowed_artifact_roots = {config.workspace_root / "artifacts"};
         if (!config.export_root.empty()) {
             options.environment["OPENOCEAN_EXPORT_ROOT"] = config.export_root.string();
         }
@@ -126,6 +130,24 @@ using Json = nlohmann::ordered_json;
         }
         if (execution_kind.ok() &&
             execution_kind.value() == plugin::PackageExecutionKind::kBlueprintProgram) {
+            continue;
+        }
+        if (execution_kind.ok() &&
+            execution_kind.value() == plugin::PackageExecutionKind::kPythonWorker) {
+            if (node.execution.mode != simulation::NodeExecutionMode::kBatch) {
+                return app_status(
+                    ErrorCode::kPluginVersionMismatch,
+                    "packaged Python workers support only batch execution", "node.execution.mode",
+                    "Use batch nodes or a protocol worker with scheduled execution support.");
+            }
+            auto resolved = plugin::resolve_python_worker_runtime(options, node.manifest_node_id);
+            if (!resolved.ok()) return resolved.status();
+            const auto patched =
+                plugin::patch_graph_node_for_python_runtime(graph, resolved.value(), node.id);
+            if (!patched.ok()) return patched;
+            const auto key =
+                node.plugin_id + "@" + node.plugin_version + "::" + node.manifest_node_id;
+            python_options.specs_by_executor_key.emplace(key, resolved.value().spec);
             continue;
         }
         if (generic_cli) {
@@ -191,6 +213,12 @@ using Json = nlohmann::ordered_json;
         if (!command_install.ok()) return command_install;
     }
 
+    if (!python_options.specs_by_executor_key.empty()) {
+        auto installed =
+            python::install_python_worker_node_executor(executors, std::move(python_options));
+        if (!installed.ok()) return installed;
+    }
+
     (void)resolved_plugins;
     return Status::Ok();
 }
@@ -209,6 +237,9 @@ using Json = nlohmann::ordered_json;
     command_options.require_cache_identity = true;
     command_options.worker_budget = worker_budget;
     command_options.budget_owner = pool.budget_owner();
+    python::PythonWorkerOptions python_options;
+    python_options.worker_budget = worker_budget;
+    python_options.budget_owner = pool.budget_owner();
     std::set<std::string> stateful_executor_keys;
 
     for (auto& callable : plan.language.callables) {
@@ -226,6 +257,7 @@ using Json = nlohmann::ordered_json;
             options.plugin_version = node.plugin_version;
             options.process_root = config.process_pool_root / run_id;
             options.shared_artifacts = &artifact_store;
+            options.allowed_artifact_roots = {config.workspace_root / "artifacts"};
             if (!config.export_root.empty()) {
                 options.environment["OPENOCEAN_EXPORT_ROOT"] = config.export_root.string();
             }
@@ -240,6 +272,26 @@ using Json = nlohmann::ordered_json;
                     "Rebuild the composite package against its exact dependency lock.");
             }
 
+            if (execution_kind.value() == plugin::PackageExecutionKind::kPythonWorker) {
+                if (node.execution.mode != simulation::NodeExecutionMode::kBatch) {
+                    return app_status(ErrorCode::kPluginVersionMismatch,
+                                      "nested Python workers support only batch execution",
+                                      "language.callables[].nodes[].execution.mode",
+                                      "Use batch execution for packaged Python plugins.");
+                }
+                auto resolved =
+                    plugin::resolve_python_worker_runtime(options, node.manifest_node_id);
+                if (!resolved.ok()) return resolved.status();
+                const auto patched =
+                    plugin::patch_plan_node_for_python_runtime(node, resolved.value());
+                if (!patched.ok()) return patched;
+                const auto key = runtime::node_executor_key(node);
+                // Root and nested instances of the same exact package share an immutable
+                // executor spec; frame-local inputs/configuration remain in RunContext.
+                if (!executors.find_executor(key))
+                    python_options.specs_by_executor_key.emplace(key, resolved.value().spec);
+                continue;
+            }
             if (execution_kind.value() == plugin::PackageExecutionKind::kGenericCli) {
                 auto resolved = plugin::resolve_command_runtime(options, node.manifest_node_id);
                 if (resolved.is_error()) return resolved.status();
@@ -280,6 +332,11 @@ using Json = nlohmann::ordered_json;
     if (!process_options.specs_by_executor_key.empty()) {
         auto status =
             process::install_protocol_worker_node_executor(executors, std::move(process_options));
+        if (!status.ok()) return status;
+    }
+    if (!python_options.specs_by_executor_key.empty()) {
+        auto status =
+            python::install_python_worker_node_executor(executors, std::move(python_options));
         if (!status.ok()) return status;
     }
     if (!command_options.specs_by_executor_key.empty()) {

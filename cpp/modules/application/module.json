@@ -21,6 +21,7 @@
     "cpp/src/app/openocean_engine.cpp",
     "cpp/src/cli/cli.cpp",
     "cpp/src/plugin/runtime_resolver.cpp",
+    "cpp/src/plugin/python_runtime_resolver.cpp",
     "cpp/src/plugin/sdk_runtime_example.cpp",
     "cpp/src/plugin/certification.cpp",
     "cpp/src/app/engine_enums.cpp",
