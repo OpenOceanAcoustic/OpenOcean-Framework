@@ -1,12 +1,11 @@
 #pragma once
 
-#include <optional>
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -126,6 +125,7 @@ struct PythonWorkerRequest {
     std::optional<PythonResourceGrant> resources;
     std::string parameters_json = "{}";
     std::unordered_map<std::string, PythonDataRef> output_contracts;
+    std::vector<std::string> artifact_roots;
 };
 
 struct PythonWorkerResponse {

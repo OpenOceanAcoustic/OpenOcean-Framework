@@ -6,6 +6,7 @@
 /// 支持手动释放（release()）以保留目录供审计。
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 #include "openocean/base/status.hpp"
@@ -30,7 +31,8 @@ public:
     /// @brief 在系统临时目录下创建子目录。
     /// @param prefix 目录名前缀（默认为 "openocean_"）。
     /// @throws std::runtime_error 如果创建失败。
-    explicit ScopedTempDir(const std::string& prefix = "openocean_");
+    explicit ScopedTempDir(const std::string& prefix = "openocean_",
+                           const std::filesystem::path& root = {});
 
     /// @brief 析构时递归删除目录。
     ~ScopedTempDir();

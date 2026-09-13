@@ -173,7 +173,9 @@ namespace detail {
 
     descriptor.transport.kind = artifact::ArtifactTransportKind::kFile;
     descriptor.transport.root_id = "python.staging_root";
-    descriptor.transport.path = ref.path;
+    // Each activation has its own root. Persist an unambiguous verified path;
+    // a relative path would resolve against another call's staging directory.
+    descriptor.transport.path = python_artifact_candidate_path(spec, ref);
     descriptor.transport.content_encoding = ref.encoding;
     descriptor.transport.mmap_hint = ref.encoding == "npy_file";
     descriptor.transport.attributes["dtype"] = ref.dtype;

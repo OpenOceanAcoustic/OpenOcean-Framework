@@ -504,26 +504,29 @@ Result<std::string> python_worker_request_to_json(const PythonWorkerRequest& req
     };
     const auto parameters = nlohmann::json::parse(request.parameters_json, nullptr, false);
     if (!parameters.is_object()) {
-        return Result<std::string>::Error(python_error(
-            ErrorCode::kTypeMismatch, "Worker parameters must be an object", "parameters",
-            "Pass the immutable prepared node parameter object."));
+        return Result<std::string>::Error(
+            python_error(ErrorCode::kTypeMismatch, "Worker parameters must be an object",
+                         "parameters", "Pass the immutable prepared node parameter object."));
     }
     j["parameters"] = parameters;
+    j["artifact_roots"] = request.artifact_roots;
     j["output_contracts"] = nlohmann::json::object();
     for (const auto& [pin_id, ref] : request.output_contracts) {
-        j["output_contracts"][pin_id] = {{"schema_id", ref.schema_id}, {"type_id", ref.type_id},
-                                       {"contract_version", ref.contract_version}};
+        j["output_contracts"][pin_id] = {{"schema_id", ref.schema_id},
+                                         {"type_id", ref.type_id},
+                                         {"contract_version", ref.contract_version}};
     }
     if (request.resources) {
         const auto& grant = *request.resources;
         if (grant.threads != 1U || grant.memory_bytes == 0U ||
             grant.memory_bytes > 256U * 1024U * 1024U || grant.max_output_bytes == 0U ||
             grant.timeout_millis == 0U || grant.timeout_millis > 86400000U) {
-            return Result<std::string>::Error(python_error(
-                ErrorCode::kInvalidArgument, "Python worker resource grant is invalid",
-                "resources", "Use a finite host-issued solver allowance."));
+            return Result<std::string>::Error(
+                python_error(ErrorCode::kInvalidArgument, "Python worker resource grant is invalid",
+                             "resources", "Use a finite host-issued solver allowance."));
         }
-        j["resources"] = {{"threads", grant.threads}, {"memory_bytes", grant.memory_bytes},
+        j["resources"] = {{"threads", grant.threads},
+                          {"memory_bytes", grant.memory_bytes},
                           {"max_output_bytes", grant.max_output_bytes},
                           {"timeout_millis", grant.timeout_millis}};
     }
@@ -559,6 +562,7 @@ Result<PythonWorkerRequest> python_worker_request_from_json(std::string_view jso
         request.node_id = parsed.value("node_id", "");
         request.manifest_node_id = parsed.value("manifest_node_id", "");
         request.adapter_id = parsed.value("adapter_id", "");
+        request.artifact_roots = parsed.value("artifact_roots", std::vector<std::string>{});
         if (parsed.contains("parameters")) {
             if (!parsed.at("parameters").is_object()) {
                 return Result<PythonWorkerRequest>::Error(python_error(
@@ -569,9 +573,9 @@ Result<PythonWorkerRequest> python_worker_request_from_json(std::string_view jso
         }
         if (parsed.contains("output_contracts")) {
             if (!parsed.at("output_contracts").is_object()) {
-                return Result<PythonWorkerRequest>::Error(python_error(
-                    ErrorCode::kTypeMismatch, "Output contracts must be an object", "output_contracts",
-                    "Pass the compiled output contract map."));
+                return Result<PythonWorkerRequest>::Error(
+                    python_error(ErrorCode::kTypeMismatch, "Output contracts must be an object",
+                                 "output_contracts", "Pass the compiled output contract map."));
             }
             for (const auto& [pin_id, value] : parsed.at("output_contracts").items()) {
                 PythonDataRef ref;
@@ -588,24 +592,27 @@ Result<PythonWorkerRequest> python_worker_request_from_json(std::string_view jso
         }
         if (parsed.contains("resources")) {
             const auto& value = parsed.at("resources");
-            for (const auto* key : {"threads", "memory_bytes", "max_output_bytes", "timeout_millis"}) {
-                if (!value.at(key).is_number_unsigned() || value.at(key).get<std::uint64_t>() == 0U) {
-                    return Result<PythonWorkerRequest>::Error(python_error(
-                        ErrorCode::kInvalidArgument, "Resource grant must contain positive integers",
-                        "resources", "Use the host-issued resource grant unchanged."));
+            for (const auto* key :
+                 {"threads", "memory_bytes", "max_output_bytes", "timeout_millis"}) {
+                if (!value.at(key).is_number_unsigned() ||
+                    value.at(key).get<std::uint64_t>() == 0U) {
+                    return Result<PythonWorkerRequest>::Error(
+                        python_error(ErrorCode::kInvalidArgument,
+                                     "Resource grant must contain positive integers", "resources",
+                                     "Use the host-issued resource grant unchanged."));
                 }
             }
             if (value.at("threads").get<std::uint64_t>() != 1U ||
                 value.at("memory_bytes").get<std::uint64_t>() > 256U * 1024U * 1024U ||
                 value.at("timeout_millis").get<std::uint64_t>() > 86400000U) {
-                return Result<PythonWorkerRequest>::Error(python_error(
-                    ErrorCode::kInvalidArgument, "Resource grant exceeds host limits", "resources",
-                    "Use the host-issued resource grant unchanged."));
+                return Result<PythonWorkerRequest>::Error(
+                    python_error(ErrorCode::kInvalidArgument, "Resource grant exceeds host limits",
+                                 "resources", "Use the host-issued resource grant unchanged."));
             }
-            request.resources = PythonResourceGrant{
-                1U, value.at("memory_bytes").get<std::uint64_t>(),
-                value.at("max_output_bytes").get<std::uint64_t>(),
-                value.at("timeout_millis").get<std::uint64_t>()};
+            request.resources =
+                PythonResourceGrant{1U, value.at("memory_bytes").get<std::uint64_t>(),
+                                    value.at("max_output_bytes").get<std::uint64_t>(),
+                                    value.at("timeout_millis").get<std::uint64_t>()};
         }
         if (request.request_id.empty() || request.node_id.empty()) {
             return Result<PythonWorkerRequest>::Error(

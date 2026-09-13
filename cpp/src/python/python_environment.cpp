@@ -211,8 +211,9 @@ Result<std::string> python_worker_effective_cache_identity(const PythonWorkerSpe
     builder.feed_param("kind", "python_worker_effective_cache_identity.v1");
     builder.feed_param("resources.policy", "host-solver-grant.v1:threads=1:memory=268435456");
     builder.feed_param("resources.timeout_millis", spec.timeout.count());
-    builder.feed_param("resources.max_output_bytes",
-                       static_cast<std::int64_t>(std::min(spec.max_message_bytes, spec.max_stdout_bytes)));
+    builder.feed_param(
+        "resources.max_output_bytes",
+        static_cast<std::int64_t>(std::min(spec.max_message_bytes, spec.max_stdout_bytes)));
     builder.feed_param("base_cache_identity", spec.cache_identity);
     builder.feed_param("environment_id", resolved.environment_id);
     builder.feed_param("environment_fingerprint", resolved.fingerprint);

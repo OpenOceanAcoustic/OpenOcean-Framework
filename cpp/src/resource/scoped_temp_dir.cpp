@@ -12,23 +12,25 @@
 namespace openocean::resource {
 namespace {
 std::atomic<std::uint64_t> cleanup_failures{0};
-std::filesystem::path make_temp_name(const std::string& prefix) {
+std::filesystem::path make_temp_name(const std::string& prefix, const std::filesystem::path& root) {
     std::random_device source;
     std::mt19937 generator(source());
     std::uniform_int_distribution<> distribution(0, 15);
     constexpr char hex[] = "0123456789abcdef";
     std::string suffix(16, '0');
     std::generate(suffix.begin(), suffix.end(), [&] { return hex[distribution(generator)]; });
-    return std::filesystem::temp_directory_path() / io::path_from_utf8(prefix + suffix);
+    return root / io::path_from_utf8(prefix + suffix);
 }
 }  // namespace
 
-ScopedTempDir::ScopedTempDir(const std::string& prefix) {
+ScopedTempDir::ScopedTempDir(const std::string& prefix, const std::filesystem::path& root) {
     if (prefix.find_first_of("/\\") != std::string::npos || prefix.find('\0') != std::string::npos)
         throw std::invalid_argument(
             "Temporary directory prefix must be a single filename component");
+    const auto parent = root.empty() ? std::filesystem::temp_directory_path() : root;
+    std::filesystem::create_directories(parent);
     for (int attempt = 0; attempt < 16; ++attempt) {
-        const auto candidate = make_temp_name(prefix);
+        const auto candidate = make_temp_name(prefix, parent);
         // Allocate the retained path before acquiring filesystem ownership.
         path_ = io::path_to_utf8(candidate);
         std::error_code error;
