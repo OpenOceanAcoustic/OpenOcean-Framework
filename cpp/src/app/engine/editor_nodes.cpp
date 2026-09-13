@@ -1,0 +1,237 @@
+#include "openocean/app/openocean_engine.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <deque>
+#include <mutex>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <set>
+#include <thread>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+
+#include "../composite_package_service.hpp"
+#include "openocean/command/command_runtime.hpp"
+#include "openocean/compiler/blueprint_program_compiler.hpp"
+#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/nodes/builtin_nodes.hpp"
+#include "openocean/process/process_pool.hpp"
+#include "openocean/process/protocol_worker_runtime.hpp"
+#include "openocean/provenance/provenance_writer.hpp"
+#include "openocean/report/html_report.hpp"
+#include "openocean/resource/atomic_file_writer.hpp"
+#include "openocean/resource/failure_artifact_materializer.hpp"
+
+#include "diagnostics.hpp"
+#include "snapshot.hpp"
+#include "document.hpp"
+#include "catalog.hpp"
+#include "resources.hpp"
+#include "templates.hpp"
+#include "bindings.hpp"
+#include "preparation.hpp"
+#include "sessions.hpp"
+#include "projects.hpp"
+#include "editor.hpp"
+namespace openocean::app::engine {
+namespace fs = std::filesystem;
+using Json = nlohmann::ordered_json;
+Result<GraphMutationResult> GraphEditor::create_node_from_template(
+    const CreateNodeFromTemplateRequest& request) {
+    if (request.session_id.empty() || request.template_id.empty()) {
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kFieldMissing, "session_id and template_id are required",
+                       "template_id", "Choose an installed node template for an active session."));
+    }
+    auto templates = list_blueprint_node_templates();
+    if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
+    const auto templ_it = std::find_if(
+        templates.value().begin(), templates.value().end(),
+        [&](const auto& item) { return item.node_template_id == request.template_id; });
+    if (templ_it == templates.value().end() || templ_it->category == "compatibility") {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kPluginNotFound, "node template is not available for product authoring",
+            "template_id", "Install the plugin or select a visible plugin template."));
+    }
+    auto document_text = sessions.export_blueprint_document_json(request.session_id);
+    if (document_text.is_error()) return Result<GraphMutationResult>::Error(document_text.status());
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    if (document.is_error()) return Result<GraphMutationResult>::Error(document.status());
+
+    const auto* previous = request.replace_node_id.empty()
+                               ? nullptr
+                               : document.value().graph.find_node(request.replace_node_id);
+    if (!request.replace_node_id.empty()) {
+        if (!request.expected_revision.has_value() ||
+            *request.expected_revision != document.value().revision) {
+            return Result<GraphMutationResult>::Error(app_status(
+                ErrorCode::kInvalidArgument,
+                "plugin reference update requires the current asset revision", "expected_revision",
+                "Reload the parent asset and explicitly retry this call-site update."));
+        }
+        if (previous == nullptr)
+            return Result<GraphMutationResult>::Error(
+                app_status(ErrorCode::kInvalidArgument, "parent call site does not exist",
+                           "node_id", "Select an existing parent call site."));
+    }
+    blueprint::Node node;
+    node.id = unique_node_id(document.value().graph, templ_it->manifest_node_id);
+    node.manifest_node_id = templ_it->manifest_node_id;
+    node.display_name = templ_it->display_name;
+    node.plugin_id = templ_it->plugin_id;
+    node.plugin_version = templ_it->plugin_version;
+    node.abi_version = templ_it->abi_version;
+    node.contract_version = 1;
+    node.activation_mode = blueprint::node_activation_mode_from_string(templ_it->activation_mode);
+    if (!templ_it->flow_node_kind.empty()) {
+        node.control.kind = blueprint::control_node_kind_from_string(templ_it->flow_node_kind);
+        if (node.control.kind == blueprint::ControlNodeKind::kIf) {
+            node.control.condition_pin_id = "condition";
+        } else if (node.control.kind == blueprint::ControlNodeKind::kForEach) {
+            node.control.parameter_pin_id = "items";
+            node.control.body_entry_pin_id = "body";
+            node.control.max_iterations = 1000;
+            node.control.max_elapsed_ms = 60000;
+        } else if (node.control.kind == blueprint::ControlNodeKind::kWhile) {
+            node.control.condition_pin_id = "condition";
+            node.control.body_entry_pin_id = "body";
+            node.control.max_iterations = 1000;
+            node.control.max_elapsed_ms = 60000;
+        }
+    }
+    node.metadata.position_x = request.position_x;
+    node.metadata.position_y = request.position_y;
+    if (previous != nullptr) {
+        node.id = previous->id;
+        node.metadata = previous->metadata;
+    }
+    Json default_payload = Json::object();
+    for (const auto& socket : templ_it->sockets) {
+        auto& pins = socket.direction == SocketDirection::kInput ? node.inputs : node.outputs;
+        if (std::none_of(pins.begin(), pins.end(),
+                         [&](const auto& pin) { return pin.id == socket.pin_id; })) {
+            auto pin = graph_pin(socket.pin_id,
+                                 socket.direction == SocketDirection::kInput
+                                     ? blueprint::PinDirection::kInput
+                                     : blueprint::PinDirection::kOutput,
+                                 socket.schema_id, socket.type_id,
+                                 socket.socket_kind == "exec" ? blueprint::PinKind::kExec
+                                                              : blueprint::PinKind::kData);
+            if (socket.socket_kind == "exec" && !socket.outcome_id.empty()) {
+                pin.exec.outcome_id = socket.outcome_id;
+                pin.exec.outcome_class =
+                    blueprint::exec_outcome_class_from_string(socket.outcome_class);
+                pin.exec.terminal_allowed = socket.terminal_allowed;
+            }
+            pins.push_back(std::move(pin));
+        }
+        if (socket.direction == SocketDirection::kInput && !socket.default_value.empty()) {
+            auto default_status = write_json_path(default_payload, socket.field_path,
+                                                  parse_json_or_string(socket.default_value));
+            if (!default_status.ok()) {
+                return Result<GraphMutationResult>::Error(std::move(default_status));
+            }
+        }
+    }
+
+    std::size_t affected_bindings = 0;
+    if (previous != nullptr) {
+        // Existing wires retain their identities and bindings. An incompatible interface
+        // must be explicitly reconnected instead of losing edges during an update.
+        for (const auto& edge : document.value().graph.edges) {
+            const bool source = edge.from_node_id == previous->id;
+            const bool target = edge.to_node_id == previous->id;
+            if (!source && !target) continue;
+            const auto& pin_id = source ? edge.from_pin_id : edge.to_pin_id;
+            const auto& old_pins = source ? previous->outputs : previous->inputs;
+            const auto& new_pins = source ? node.outputs : node.inputs;
+            const auto old_pin = std::find_if(old_pins.begin(), old_pins.end(),
+                                              [&](const auto& pin) { return pin.id == pin_id; });
+            const auto new_pin = std::find_if(new_pins.begin(), new_pins.end(),
+                                              [&](const auto& pin) { return pin.id == pin_id; });
+            if (old_pin == old_pins.end() || new_pin == new_pins.end() ||
+                old_pin->kind != new_pin->kind || old_pin->direction != new_pin->direction ||
+                old_pin->schema_id != new_pin->schema_id || old_pin->type_id != new_pin->type_id ||
+                old_pin->exec != new_pin->exec) {
+                return Result<GraphMutationResult>::Error(app_status(
+                    ErrorCode::kInvalidArgument,
+                    "updated plugin interface is incompatible with connected pin " + pin_id,
+                    "edges." + edge.id,
+                    "Review this call site and reconnect the changed public interface."));
+            }
+            affected_bindings += std::max(std::size_t{1}, edge.field_bindings.size());
+        }
+    }
+    GraphPatch patch;
+    patch.expected_revision = document.value().revision;
+    GraphPatchOperation operation;
+    operation.kind = previous ? GraphPatchKind::kUpdateNode : GraphPatchKind::kAddNode;
+    operation.node = node;
+    patch.operations.push_back(std::move(operation));
+    if (previous == nullptr && !default_payload.empty()) {
+        GraphPatchOperation payload_operation;
+        payload_operation.kind = GraphPatchKind::kSetNodePayloadJson;
+        payload_operation.node_id = node.id;
+        payload_operation.payload_json = default_payload.dump();
+        patch.operations.push_back(std::move(payload_operation));
+    }
+    const auto status = apply_graph_patch(request.session_id, patch);
+    if (!status.ok()) return Result<GraphMutationResult>::Error(status);
+    auto graph = sessions.export_graph_json(request.session_id);
+    GraphMutationResult result;
+    if (previous)
+        result.updated_node_id = node.id;
+    else
+        result.created_node_id = node.id;
+    result.affected_binding_count = affected_bindings;
+    result.graph_json = graph.ok() ? graph.value() : std::string{};
+    for (const auto& session : sessions.list_sessions()) {
+        if (session.session_id == request.session_id) result.session = session;
+    }
+    return Result<GraphMutationResult>::Ok(std::move(result));
+}
+
+Result<GraphMutationResult> GraphEditor::create_flow_node(
+    const CreateFlowNodeRequest& request) {
+    if (request.kind == blueprint::ControlNodeKind::kNone ||
+        request.kind == blueprint::ControlNodeKind::kUnknown ||
+        request.kind == blueprint::ControlNodeKind::kSubWorkflow ||
+        request.kind == blueprint::ControlNodeKind::kOptimizer) {
+        return Result<GraphMutationResult>::Error(app_status(
+            ErrorCode::kInvalidArgument, "unsupported Framework flow node kind", "kind",
+            "Use Entry, Branch, Sequence, ForEach, While, Continue, Break, Phi, or Return."));
+    }
+    auto document_text = sessions.export_blueprint_document_json(request.session_id);
+    if (!document_text.ok()) return Result<GraphMutationResult>::Error(document_text.status());
+    auto document = blueprint::BlueprintDocument::from_json(document_text.value());
+    if (!document.ok()) return Result<GraphMutationResult>::Error(document.status());
+    if (document.value().graph.execution_model != blueprint::GraphExecutionModel::kHybridToken) {
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument,
+                       "flow nodes require an explicitly selected hybrid_token execution model",
+                       "execution_model",
+                       "Switch the Blueprint to hybrid_token before adding Framework flow nodes."));
+    }
+    auto templates = list_blueprint_node_templates();
+    if (!templates.ok()) return Result<GraphMutationResult>::Error(templates.status());
+    const auto kind_text = std::string(blueprint::to_string(request.kind));
+    const auto found =
+        std::find_if(templates.value().begin(), templates.value().end(), [&](const auto& item) {
+            return item.category == "flow" && item.flow_node_kind == kind_text;
+        });
+    if (found == templates.value().end()) {
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kPluginNotFound, "Framework flow node template is unavailable",
+                       "kind", "Rebuild the Core flow template catalog."));
+    }
+    return create_node_from_template(CreateNodeFromTemplateRequest{
+        request.session_id, found->node_template_id, request.position_x, request.position_y});
+}
+
+
+}  // namespace openocean::app::engine
