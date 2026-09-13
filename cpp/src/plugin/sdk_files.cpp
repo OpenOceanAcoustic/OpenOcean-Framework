@@ -1,3 +1,4 @@
+#include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/plugin/sdk.hpp"
 
 
@@ -103,37 +104,21 @@ namespace sdk_detail {
                           io::path_to_utf8(path.parent_path()),
                           "Choose a writable package directory.");
     }
-    auto temp = path;
-    temp += ".tmp";
-    {
-        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-        if (!file.is_open()) {
-            return sdk_status(ErrorCode::kIoError, "failed to open SDK output file",
-                              io::path_to_utf8(path), "Choose a writable package directory.");
+    resource::AtomicFileWriter writer(path);
+    auto status = writer.open();
+    if (status.ok()) status = writer.write(content.data(), content.size());
+    if (status.ok()) status = writer.commit();
+    if (!status.ok()) {
+        auto message = std::string("failed to write SDK output file: ") + status.message();
+        if (writer.committed()) {
+            message += "; publication succeeded but directory durability failed";
         }
-        file.write(content.data(), static_cast<std::streamsize>(content.size()));
-        if (!file.good()) {
-            return sdk_status(ErrorCode::kIoError, "failed to write SDK output file",
-                              io::path_to_utf8(path),
-                              "Check available disk space and permissions.");
-        }
+        const auto rollback = writer.rollback_checked();
+        if (!rollback.ok()) message += "; temporary-file cleanup failed: " + rollback.message();
+        return sdk_status(status.code(), std::move(message), io::path_to_utf8(path),
+                          "Inspect the reported write/publication phase before retrying.");
     }
-    std::filesystem::rename(temp, path, ec);
-    if (ec) {
-        std::error_code remove_ec;
-        if (std::filesystem::is_regular_file(path, remove_ec) && !remove_ec) {
-            std::filesystem::remove(path, remove_ec);
-            if (!remove_ec) {
-                ec.clear();
-                std::filesystem::rename(temp, path, ec);
-            }
-        }
-    }
-    if (ec) {
-        std::filesystem::remove(temp, ec);
-        return sdk_status(ErrorCode::kIoError, "failed to commit SDK output file",
-                          io::path_to_utf8(path), "Check package directory permissions.");
-    }
+
     return Status::Ok();
 }
 [[nodiscard]] Status write_generated_file(const std::filesystem::path& root,

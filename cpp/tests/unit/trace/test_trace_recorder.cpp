@@ -1,3 +1,5 @@
+#include <sstream>
+#include "../../../src/trace/trace_storage.hpp"
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -486,4 +488,22 @@ TEST_CASE("Trace encoder preserves canonical v1 JSON bytes including escaping",
     REQUIRE(bytes.substr(136) == single_event_body(canonical.dump()));
     REQUIRE(trace::read_trace_artifact(path).ok());
     std::filesystem::remove(path);
+}
+
+TEST_CASE("Trace storage enforces the byte limit on stream content", "[trace][unit][stability]") {
+    // A stream larger than its earlier filesystem metadata must still be bounded.
+    std::istringstream grown(std::string(128, 'x'));
+    const auto rejected = trace::detail::read_trace_bytes(grown, 64);
+    REQUIRE_FALSE(rejected.ok());
+    REQUIRE(rejected.status().code() == openocean::ErrorCode::kResourceExhausted);
+    std::istringstream exact(std::string(64, 'x'));
+    const auto accepted = trace::detail::read_trace_bytes(exact, 64);
+    REQUIRE(accepted.ok());
+    REQUIRE(accepted.value() == std::string(64, 'x'));
+    std::istringstream empty;
+    REQUIRE(trace::detail::read_trace_bytes(empty, 0).ok());
+    std::istringstream broken("incomplete");
+    broken.setstate(std::ios::badbit);
+    REQUIRE(trace::detail::read_trace_bytes(broken, 64).status().code() ==
+            openocean::ErrorCode::kIoError);
 }

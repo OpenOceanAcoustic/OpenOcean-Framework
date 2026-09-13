@@ -31,6 +31,14 @@ namespace sdk_detail {}
 using namespace sdk_detail;
 
 namespace sdk_detail {
+[[nodiscard]] Result<OrderedJson> read_plugin_registry(const std::filesystem::path& store_root);
+
+Status append_rollback_failure(Status primary, const Status& rollback) {
+    if (rollback.ok()) return primary;
+    return sdk_status(primary.code(), primary.message() + "; rollback failed: " + rollback.message(),
+                      primary.field_path(), "Preserve the plugin store and repair the reported rollback resource before retrying.");
+}
+
 Result<InstalledPluginPackage> install_single_apkg_package(
     const std::filesystem::path& package_root, const PluginInstallOptions& options) {
     if (options.plugin_store_root.empty()) {
@@ -94,18 +102,13 @@ Result<InstalledPluginPackage> install_single_apkg_package(
     }
 
     const auto registry_path = plugin_store_root / "registry.json";
-    OrderedJson registry;
+    auto parsed_registry = read_plugin_registry(plugin_store_root);
+    if (!parsed_registry.ok()) {
+        std::filesystem::remove_all(staging_root, ec);
+        return Result<InstalledPluginPackage>::Error(parsed_registry.status());
+    }
+    auto registry = std::move(parsed_registry).value();
     auto registry_text = read_text_file(registry_path, "registry.json");
-    if (registry_text.ok()) {
-        registry = OrderedJson::parse(registry_text.value(), nullptr, false);
-        if (!registry.is_object()) registry = OrderedJson::object();
-    } else {
-        registry = OrderedJson::object();
-    }
-    if (!registry.contains("format")) registry["format"] = "openocean.plugin_store.v1";
-    if (!registry.contains("packages") || !registry["packages"].is_array()) {
-        registry["packages"] = OrderedJson::array();
-    }
 
     OrderedJson package_metadata = OrderedJson::object();
     const auto metadata_file = std::find_if(
@@ -192,22 +195,31 @@ Result<InstalledPluginPackage> install_single_apkg_package(
             ErrorCode::kIoError, "failed to atomically publish plugin package",
             io::path_to_utf8(install_root), "Verify plugin store permissions and retry."));
     }
-    const auto rollback_install = [&] {
+    const auto rollback_install = [&]() -> Status {
         std::error_code rollback_ec;
         std::filesystem::remove_all(install_root, rollback_ec);
-        if (replacing && std::filesystem::exists(backup_root, rollback_ec)) {
-            rollback_ec.clear();
+        if (rollback_ec) return sdk_status(ErrorCode::kIoError, rollback_ec.message(),
+                                          io::path_to_utf8(install_root), "Remove only this transaction's published package.");
+        if (replacing) {
             std::filesystem::rename(backup_root, install_root, rollback_ec);
+            if (rollback_ec) return sdk_status(ErrorCode::kIoError, rollback_ec.message(),
+                                              io::path_to_utf8(backup_root), "Restore the retained package backup.");
         }
-        std::filesystem::remove_all(staging_parent, rollback_ec);
+        // The shared staging parent can contain another transaction's resources.
+        std::filesystem::remove(staging_parent, rollback_ec);
+        return Status::Ok();
     };
-    const auto rollback_registry = [&] {
+    const auto rollback_registry = [&]() -> Status {
+        if (registry_text.ok()) return write_text_file(registry_path, registry_text.value());
         std::error_code rollback_ec;
-        if (registry_text.ok()) {
-            (void)write_text_file(registry_path, registry_text.value());
-        } else {
-            std::filesystem::remove(registry_path, rollback_ec);
-        }
+        std::filesystem::remove(registry_path, rollback_ec);
+        if (rollback_ec) return sdk_status(ErrorCode::kIoError, rollback_ec.message(),
+                                          io::path_to_utf8(registry_path), "Restore the original absent registry.");
+        return Status::Ok();
+    };
+    const auto rollback_transaction = [&](Status failure) {
+        failure = append_rollback_failure(std::move(failure), rollback_registry());
+        return append_rollback_failure(std::move(failure), rollback_install());
     };
 
     OrderedJson registry_entry{
@@ -234,8 +246,7 @@ Result<InstalledPluginPackage> install_single_apkg_package(
 
     auto status = write_text_file(registry_path, registry.dump());
     if (!status.ok()) {
-        rollback_install();
-        return Result<InstalledPluginPackage>::Error(std::move(status));
+        return Result<InstalledPluginPackage>::Error(rollback_transaction(std::move(status)));
     }
 
     std::uint64_t generation = store_generation;
@@ -253,23 +264,19 @@ Result<InstalledPluginPackage> install_single_apkg_package(
             auto installed_generation =
                 options.hot_reload->install_generation(std::move(manifests));
             if (installed_generation.is_error()) {
-                rollback_registry();
-                rollback_install();
-                return Result<InstalledPluginPackage>::Error(installed_generation.status());
+                return Result<InstalledPluginPackage>::Error(rollback_transaction(installed_generation.status()));
             }
             if (installed_generation.value() != store_generation) {
-                rollback_registry();
-                rollback_install();
-                return Result<InstalledPluginPackage>::Error(sdk_status(
+                return Result<InstalledPluginPackage>::Error(rollback_transaction(sdk_status(
                     ErrorCode::kPluginVersionMismatch,
                     "plugin store and hot reload generations diverged", "registry.json.generation",
-                    "Reopen the Engine against a clean plugin store."));
+                    "Reopen the Engine against a clean plugin store.")));
             }
         }
     }
 
     std::filesystem::remove_all(backup_root, ec);
-    std::filesystem::remove_all(staging_parent, ec);
+    std::filesystem::remove(staging_parent, ec);
 
     InstalledPluginPackage installed;
     installed.install_root = install_root;
@@ -310,7 +317,11 @@ struct CompositeInstallCandidate {
 [[nodiscard]] Result<OrderedJson> read_plugin_registry(const std::filesystem::path& store_root) {
     const auto registry_path = store_root / "registry.json";
     std::error_code ec;
-    if (!std::filesystem::exists(registry_path, ec) || ec) {
+    const bool exists = std::filesystem::exists(registry_path, ec);
+    if (ec) return Result<OrderedJson>::Error(sdk_status(
+        ErrorCode::kIoError, "cannot inspect plugin registry: " + ec.message(),
+        io::path_to_utf8(registry_path), "Restore registry access before installing packages."));
+    if (!exists) {
         OrderedJson empty{
             {"format", "openocean.plugin_store.v1"},
             {"generation", 0U},
@@ -563,8 +574,6 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
         }
     }
 
-    std::vector<std::pair<std::string, std::string>> newly_installed;
-    std::optional<InstalledPluginPackage> installed_root;
     for (const auto& key : install_order) {
         const auto& candidate = candidates.at(key);
         const auto* existing = registry_package(registry, candidate.package.manifest.plugin_id,
@@ -598,24 +607,36 @@ Result<InstalledPluginPackage> install_apkg_package(const std::filesystem::path&
             continue;
         }
 
+    }
+
+    std::vector<std::pair<std::string, std::string>> newly_installed;
+    std::optional<InstalledPluginPackage> installed_root;
+    for (const auto& key : install_order) {
+        const auto& candidate = candidates.at(key);
+        if (registry_package(registry, candidate.package.manifest.plugin_id,
+                             candidate.package.manifest.version) != nullptr) continue;
         auto installed = install_single_apkg_package(candidate.source_path, options);
         if (installed.is_error()) {
+            auto failure = installed.status();
             for (auto it = newly_installed.rbegin(); it != newly_installed.rend(); ++it) {
-                (void)uninstall_apkg_package(it->first, it->second, options);
+                auto rollback = uninstall_apkg_package(it->first, it->second, options);
+                if (!rollback.ok()) failure = append_rollback_failure(std::move(failure), rollback.status());
             }
             cleanup();
-            return Result<InstalledPluginPackage>::Error(installed.status());
+            return Result<InstalledPluginPackage>::Error(std::move(failure));
         }
         newly_installed.emplace_back(installed.value().manifest.plugin_id,
                                      installed.value().manifest.version);
         if (candidate.is_root) installed_root = std::move(installed).value();
         auto refreshed = read_plugin_registry(store_root);
         if (refreshed.is_error()) {
+            auto failure = refreshed.status();
             for (auto it = newly_installed.rbegin(); it != newly_installed.rend(); ++it) {
-                (void)uninstall_apkg_package(it->first, it->second, options);
+                auto rollback = uninstall_apkg_package(it->first, it->second, options);
+                if (!rollback.ok()) failure = append_rollback_failure(std::move(failure), rollback.status());
             }
             cleanup();
-            return Result<InstalledPluginPackage>::Error(refreshed.status());
+            return Result<InstalledPluginPackage>::Error(std::move(failure));
         }
         registry = std::move(refreshed).value();
     }
@@ -727,22 +748,24 @@ Result<RemovedPluginPackage> uninstall_apkg_package(std::string_view plugin_id,
     }
     std::filesystem::rename(install_root, staged_removal, ec);
     if (ec) {
-        std::filesystem::remove_all(staging_parent, ec);
+        std::filesystem::remove(staging_parent, ec);
         return Result<RemovedPluginPackage>::Error(sdk_status(
             ErrorCode::kIoError, "failed to stage plugin removal", io::path_to_utf8(install_root),
             "Stop active runs using this plugin and retry."));
     }
 
-    const auto restore_install = [&] {
+    const auto restore_transaction = [&](Status failure) {
+        failure = append_rollback_failure(std::move(failure), write_text_file(registry_path, registry_text.value()));
         std::error_code rollback_ec;
         std::filesystem::rename(staged_removal, install_root, rollback_ec);
-        std::filesystem::remove_all(staging_parent, rollback_ec);
+        if (rollback_ec) failure = append_rollback_failure(std::move(failure),
+            sdk_status(ErrorCode::kIoError, rollback_ec.message(), io::path_to_utf8(staged_removal),
+                       "Restore the retained removed package before retrying."));
+        std::filesystem::remove(staging_parent, rollback_ec);
+        return failure;
     };
     auto status = write_text_file(registry_path, registry.dump());
-    if (!status.ok()) {
-        restore_install();
-        return Result<RemovedPluginPackage>::Error(std::move(status));
-    }
+    if (!status.ok()) return Result<RemovedPluginPackage>::Error(restore_transaction(std::move(status)));
 
     if (options.hot_reload != nullptr) {
         std::vector<PluginManifest> manifests;
@@ -757,20 +780,18 @@ Result<RemovedPluginPackage> uninstall_apkg_package(std::string_view plugin_id,
         }
         auto installed_generation = options.hot_reload->install_generation(std::move(manifests));
         if (installed_generation.is_error() || installed_generation.value() != generation) {
-            (void)write_text_file(registry_path, registry_text.value());
-            restore_install();
-            return Result<RemovedPluginPackage>::Error(
+            return Result<RemovedPluginPackage>::Error(restore_transaction(
                 installed_generation.is_error()
                     ? installed_generation.status()
                     : sdk_status(ErrorCode::kPluginVersionMismatch,
                                  "plugin store and hot reload generations diverged",
                                  "registry.json.generation",
-                                 "Reopen the Engine against a clean plugin store."));
+                                 "Reopen the Engine against a clean plugin store.")));
         }
     }
 
     std::filesystem::remove_all(staged_removal, ec);
-    std::filesystem::remove_all(staging_parent, ec);
+    std::filesystem::remove(staging_parent, ec);
 
     RemovedPluginPackage removed;
     removed.plugin_id = std::string(plugin_id);

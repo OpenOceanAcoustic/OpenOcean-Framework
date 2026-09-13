@@ -1,3 +1,6 @@
+#include <filesystem>
+#include <fstream>
+#include "openocean/resource/scoped_temp_dir.hpp"
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -370,4 +373,52 @@ TEST_CASE("PluginSdk: arithmetic runtime sample rejects unsafe inputs",
                                    std::string(kArithmeticResultSchemaId),
                                    std::string(kArithmeticResultTypeId)));
     }
+}
+
+TEST_CASE("SDK installation preserves another transaction's staging and temp files", "[unit][plugin][sdk][stability]") {
+    resource::ScopedTempDir temporary("openocean-sdk-isolation-");
+    const auto root = std::filesystem::path(temporary.path());
+    const auto package_root = root / "package";
+    REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(), package_root).ok());
+    const auto store = root / "store";
+    const auto sibling = store / ".staging" / "another-transaction" / "retained";
+    std::filesystem::create_directories(sibling.parent_path());
+    { std::ofstream marker(sibling); marker << "owned by another transaction"; }
+    const auto fixed_temp = store / "registry.json.tmp";
+    { std::ofstream marker(fixed_temp); marker << "must not be overwritten"; }
+    PluginInstallOptions options;
+    options.plugin_store_root = store;
+    const auto installed = install_apkg_package(package_root, options);
+    REQUIRE(installed.ok());
+    REQUIRE(std::filesystem::exists(sibling));
+    REQUIRE(std::filesystem::exists(fixed_temp));
+    std::ifstream retained(fixed_temp);
+    std::string content;
+    std::getline(retained, content);
+    REQUIRE(content == "must not be overwritten");
+    retained.close();
+    REQUIRE(uninstall_apkg_package(installed.value().manifest.plugin_id,
+                                   installed.value().manifest.version, options).ok());
+    REQUIRE(std::filesystem::exists(sibling));
+    REQUIRE(std::filesystem::exists(fixed_temp));
+}
+
+TEST_CASE("SDK installation refuses a corrupt registry without replacing it", "[unit][plugin][sdk][stability]") {
+    resource::ScopedTempDir temporary("openocean-sdk-corrupt-registry-");
+    const auto root = std::filesystem::path(temporary.path());
+    const auto package_root = root / "package";
+    REQUIRE(build_apkg_package(build_arithmetic_example_plugin_package(), package_root).ok());
+    const auto store = root / "store";
+    std::filesystem::create_directories(store);
+    { std::ofstream registry(store / "registry.json"); registry << "corrupt original registry"; }
+    PluginInstallOptions options;
+    options.plugin_store_root = store;
+    const auto installed = install_apkg_package(package_root, options);
+    REQUIRE_FALSE(installed.ok());
+    REQUIRE(installed.status().code() == ErrorCode::kCacheCorrupt);
+    REQUIRE(installed.status().field_path() == "registry.json");
+    std::ifstream registry(store / "registry.json");
+    std::string content;
+    std::getline(registry, content);
+    REQUIRE(content == "corrupt original registry");
 }
