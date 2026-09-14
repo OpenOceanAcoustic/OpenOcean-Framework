@@ -12,7 +12,8 @@ Status invalid(std::string message) {
 
 DebugBoundaryKey boundary_key(const DebugBoundary& value) {
     return {value.kind, value.asset_id, value.call_site_path, (value.node_id.empty() ? contracts::NodeId{} : contracts::NodeId(value.node_id)),
-            value.interface_asset_id, (value.method_id.empty() ? contracts::MethodId{} : contracts::MethodId(value.method_id))};
+            value.interface_asset_id, (value.method_id.empty() ? contracts::MethodId{} : contracts::MethodId(value.method_id)),
+            (value.frame_id.empty() ? contracts::FrameId{} : contracts::FrameId(value.frame_id))};
 }
 
 Status validate_breakpoints(const std::vector<DebugBreakpoint>& values, std::size_t limit) {
@@ -204,21 +205,22 @@ bool DebugController::should_pause_locked(const DebugBoundary& boundary,
     }
     if (status_.step_mode == DebugStepMode::kStepOver) {
         return boundary.kind == DebugBoundaryKind::kAfterNode &&
-               boundary.asset_id == step_origin_.asset_id &&
+               boundary.asset_id == step_origin_.asset_id && boundary.frame_id == step_origin_.frame_id &&
                boundary.call_site_path == step_origin_.call_site_path &&
                boundary.node_id == step_origin_.node_id;
     }
     if (status_.step_mode == DebugStepMode::kStepInto) {
         if (boundary.kind == DebugBoundaryKind::kCallableEnter) {
             step_into_call_site_ = boundary.call_site_path;
+            step_into_frame_ = boundary.frame_id;
             return false;
         }
         if (!step_into_call_site_.empty() && boundary.kind == DebugBoundaryKind::kBeforeNode &&
-            boundary.call_site_path == step_into_call_site_) {
+            boundary.call_site_path == step_into_call_site_ && boundary.frame_id == step_into_frame_) {
             return true;
         }
         return boundary.kind == DebugBoundaryKind::kAfterNode &&
-               boundary.asset_id == step_origin_.asset_id &&
+               boundary.asset_id == step_origin_.asset_id && boundary.frame_id == step_origin_.frame_id &&
                boundary.call_site_path == step_origin_.call_site_path &&
                boundary.node_id == step_origin_.node_id;
     }
@@ -261,6 +263,7 @@ Status DebugController::resume_locked(DebugStepMode mode) {
     suppressed_boundary_ = boundary_key(status_.boundary);
     step_origin_ = status_.boundary;
     step_into_call_site_.clear();
+    step_into_frame_.clear();
     status_.step_mode = mode;
     status_.state = DebugSessionState::kRunning;
     ++status_.command_sequence;

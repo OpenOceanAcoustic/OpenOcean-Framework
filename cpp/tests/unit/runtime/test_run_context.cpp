@@ -158,3 +158,21 @@ TEST_CASE("RunContext: resume checkpoint skips completed nodes", "[runtime][unit
     REQUIRE_FALSE(ctx.resume_checkpoint_enabled());
     REQUIRE_FALSE(ctx.should_skip_resume_completed_node("source"));
 }
+
+TEST_CASE("RunContext data ownership cannot collide through delimiters", "[runtime][structured]") {
+    RunContext context("运行|one", "structured");
+    const std::string split(1, '\x1f');
+    context.put_data("producer" + split + "left", "right", "schema", "type", {11});
+    context.put_data("producer", "left" + split + "right", "schema", "type", {22});
+    REQUIRE(context.checkpoint_data().size() == 2);
+    auto owned = context.checkpoint_node_data({"producer"});
+    REQUIRE(owned.size() == 1);
+    CHECK(owned.begin()->first.endpoint.node_id.value() == "producer");
+    context.erase_node_data({"producer"});
+    CHECK(context.get_data("producer" + split + "left", "right", "schema", "type") == RunContext::DataPayload{11});
+    REQUIRE(context.restore_node_checkpoint_data({"producer"}, owned).ok());
+    CHECK(context.get_data("producer", "left" + split + "right", "schema", "type") == RunContext::DataPayload{22});
+    const auto before = context.checkpoint_data();
+    CHECK_FALSE(context.restore_node_checkpoint_data({"other"}, owned).ok());
+    CHECK(context.checkpoint_data() == before);
+}

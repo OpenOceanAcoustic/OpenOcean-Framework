@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/debug/watch_capture.hpp"
 
 #include <algorithm>
@@ -23,7 +24,7 @@ const compiler::PlanPinContract* find_pin(const std::vector<compiler::PlanPinCon
 Result<std::string> select_json_field(const runtime::RunContext::DataPayload& bytes,
                                       const core::FieldPath& path) {
     try {
-        const auto value = nlohmann::json::parse(bytes.begin(), bytes.end());
+        const auto value = io::parse_json_or_throw(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
         auto selected = path.read(value);
         if (!selected.ok()) return Result<std::string>::Error(selected.status());
         return Result<std::string>::Ok(selected.value().dump());
@@ -36,7 +37,8 @@ Result<std::string> select_json_field(const runtime::RunContext::DataPayload& by
 }  // namespace
 
 Status capture_node_watches(const compiler::PlanNode& node, DebugBoundaryKind boundary,
-                            runtime::RunContext& context, DebugController& controller) {
+                            runtime::RunContext& context, DebugController& controller, std::string_view storage_node_id) {
+    const std::string storage = storage_node_id.empty() ? node.node_id : std::string(storage_node_id);
     const auto config = controller.config();
     std::vector<DebugWatchValue> captured;
     for (const auto& watch : config.watches) {
@@ -51,9 +53,9 @@ Status capture_node_watches(const compiler::PlanNode& node, DebugBoundaryKind bo
         const auto* pin = find_pin(input ? node.inputs : node.outputs, watch.pin_id);
         if (pin == nullptr)
             return watch_error("debug watch references an unknown pin", watch.pin_id);
-        if (!context.has_data(node.node_id, pin->pin_id, pin->schema_id, pin->type_id)) continue;
+        if (!context.has_data(storage, pin->pin_id, pin->schema_id, pin->type_id)) continue;
         const auto bytes =
-            context.get_data(node.node_id, pin->pin_id, pin->schema_id, pin->type_id);
+            context.get_data(storage, pin->pin_id, pin->schema_id, pin->type_id);
         std::string rendered(bytes.begin(), bytes.end());
         if (watch.path && !watch.path->empty()) {
             auto selected = select_json_field(bytes, *watch.path);

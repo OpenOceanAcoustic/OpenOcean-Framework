@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/simulation/checkpoint.hpp"
 
 #include <algorithm>
@@ -231,7 +232,7 @@ Status SimulationCheckpoint::validate() const {
             return error(ErrorCode::kInvalidArgument, "inline node state digest mismatch");
         if (has_artifact) {
             try {
-                if (!Json::parse(state.artifact_descriptor_json).is_object())
+                if (!io::parse_json_or_throw(state.artifact_descriptor_json).is_object())
                     throw std::runtime_error("type");
             } catch (const std::exception&) {
                 return error(ErrorCode::kParseError, "artifact descriptor JSON is malformed");
@@ -286,7 +287,7 @@ Result<SimulationCheckpoint> read_simulation_checkpoint(const std::filesystem::p
     std::ifstream input(path, std::ios::binary);
     std::string body((std::istreambuf_iterator<char>(input)), {});
     try {
-        auto document = Json::parse(body);
+        auto document = io::parse_json_or_throw(body);
         const auto source_version = document.at("version").get<std::uint32_t>();
         if (document.at("contract").get<std::string>() != kSimulationCheckpointContract ||
             source_version != kSimulationCheckpointVersion)

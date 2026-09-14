@@ -32,9 +32,11 @@ struct BindingSource {
     std::string value;
     std::string parameter_name;
     std::optional<core::FieldPath> path{};
+    std::optional<nlohmann::json> literal{};
 
     [[nodiscard]] static BindingSource upstream_field(std::string node_id, std::string field_path);
     [[nodiscard]] static BindingSource fixed_value(std::string value);
+    [[nodiscard]] static BindingSource fixed_value_object(nlohmann::json value);
     [[nodiscard]] static BindingSource graph_param(std::string name);
     [[nodiscard]] static BindingSource runtime_param(std::string name);
     [[nodiscard]] static BindingSource adapter_output(std::string field_path);
@@ -70,6 +72,7 @@ struct MappingOperation {
     MappingOperationKind kind = MappingOperationKind::kUnknown;
     std::string argument;
     std::optional<core::FieldPath> path{};
+    std::optional<nlohmann::json> argument_value{};
 
     [[nodiscard]] bool operator==(const MappingOperation& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const MappingOperation& rhs) const noexcept {
@@ -96,6 +99,8 @@ struct FieldBinding {
     [[nodiscard]] ContractValidationResult validate(const PayloadSchema& target_schema) const;
     [[nodiscard]] std::map<std::string, std::string> to_snapshot_attributes(
         std::string_view prefix) const;
+    [[nodiscard]] nlohmann::json to_json_value() const;
+    [[nodiscard]] static Result<FieldBinding> from_json_value(const nlohmann::json&) noexcept;
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static Result<FieldBinding> from_json(std::string_view json_text) noexcept;
 

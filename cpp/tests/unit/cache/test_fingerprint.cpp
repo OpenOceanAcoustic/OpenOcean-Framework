@@ -381,3 +381,16 @@ TEST_CASE("Identity strings cannot impersonate adjacent fields", "[cache][identi
     reversed.feed_environment("b", "2");
     CHECK(ordered.finalize() == reversed.finalize());
 }
+
+TEST_CASE("Plan v3 identity distinguishes typed literal field paths and ignores author metadata", "[cache][structured]") {
+    auto plan = cache_plan();
+    auto first = fingerprint_execution_plan(plan);
+    REQUIRE(first.ok());
+    auto edited = plan;
+    edited.blueprint_revision += 1;
+    edited.blueprint_authoring_digest = "editor-only";
+    REQUIRE(fingerprint_execution_plan(edited).ok());
+    CHECK(fingerprint_execution_plan(edited).value() == first.value());
+    CHECK(kFingerprintIdentityVersion == "openocean.semantic_identity.v3");
+    CHECK_THROWS(ExecutionPlan::from_json("{invalid"));
+}

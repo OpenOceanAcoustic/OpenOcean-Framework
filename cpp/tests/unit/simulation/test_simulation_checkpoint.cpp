@@ -59,7 +59,7 @@ simulation::SimulationCheckpoint checkpoint() {
     value.node_states = {
         {"node-b", "state.b", 1, digest_bytes({4, 5}), {4, 5}, {}},
         {"node-a", "state.a", 2, "digest-a", {}, R"({"uri":"artifact://state-a"})"}};
-    value.language_states = {{"root/call/counter", "bytes.v1", "bytes", digest_bytes({7}), {7}}};
+    value.language_states = {{{contracts::RunId("run"), runtime::ContextAddress::root(), contracts::StateId("counter")}, "bytes.v1", "bytes", digest_bytes({7}), {7}}};
     return value;
 }
 

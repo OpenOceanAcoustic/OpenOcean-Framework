@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/contracts/field_binding.hpp"
 
 #include <cerrno>
@@ -50,6 +51,13 @@ BindingSource BindingSource::fixed_value(std::string value) {
     return source;
 }
 
+BindingSource BindingSource::fixed_value_object(nlohmann::json value) {
+    BindingSource source;
+    source.type = BindingSourceType::kFixedValue;
+    source.literal = std::move(value);
+    return source;
+}
+
 BindingSource BindingSource::graph_param(std::string name) {
     BindingSource source;
     source.type = BindingSourceType::kGraphParam;
@@ -73,7 +81,7 @@ BindingSource BindingSource::adapter_output(std::string field_path) {
 
 bool BindingSource::operator==(const BindingSource& rhs) const noexcept {
     return type == rhs.type && node_id == rhs.node_id && field_path == rhs.field_path && path == rhs.path &&
-           value == rhs.value && parameter_name == rhs.parameter_name;
+           value == rhs.value && parameter_name == rhs.parameter_name && literal == rhs.literal;
 }
 
 std::string_view to_string(MappingOperationKind kind) noexcept {
@@ -176,7 +184,7 @@ bool mapping_operation_requires_argument(MappingOperationKind kind) noexcept {
 }
 
 bool MappingOperation::operator==(const MappingOperation& rhs) const noexcept {
-    return kind == rhs.kind && argument == rhs.argument && path == rhs.path;
+    return kind == rhs.kind && argument == rhs.argument && path == rhs.path && argument_value == rhs.argument_value;
 }
 
 namespace {
@@ -227,13 +235,13 @@ ContractValidationResult MappingExpression::validate() const {
             result.add_error("OO-CONTRACT-MAPPING-005", "mapping operation argument contains NUL",
                              field_prefix + ".argument", "Use text-safe mapping arguments only.");
         }
-        if (mapping_operation_requires_argument(op.kind) && op.argument.empty() && !op.path) {
+        if (mapping_operation_requires_argument(op.kind) && op.argument.empty() && !op.path && !op.argument_value) {
             result.add_error("OO-CONTRACT-MAPPING-003", "mapping operation requires an argument",
                              field_prefix + ".argument",
                              "Provide the required declarative mapping argument.");
         }
         if (mapping_operation_requires_finite_number(op.kind) &&
-            !is_finite_double_text(op.argument)) {
+            !(op.argument_value ? op.argument_value->is_number() && std::isfinite(op.argument_value->get<double>()) : is_finite_double_text(op.argument))) {
             result.add_error("OO-CONTRACT-MAPPING-004",
                              "numeric mapping operation argument must be a finite number",
                              field_prefix + ".argument",
@@ -312,7 +320,7 @@ std::map<std::string, std::string> FieldBinding::to_snapshot_attributes(
     return attrs;
 }
 
-std::string FieldBinding::to_json() const {
+nlohmann::json FieldBinding::to_json_value() const {
     nlohmann::json j;
     if (target_path) j["target_path"] = target_path->to_json();
     else j["target_field"] = target_field;
@@ -324,6 +332,7 @@ std::string FieldBinding::to_json() const {
         {"parameter_name", source.parameter_name},
     };
     if (source.path) { j["source"].erase("field_path"); j["source"]["path"] = source.path->to_json(); }
+    if (source.literal) { j["source"].erase("value"); j["source"]["literal"] = *source.literal; }
     j["mapping"] = nlohmann::json::array();
     for (const auto& op : mapping.operations) {
         j["mapping"].push_back({
@@ -331,13 +340,20 @@ std::string FieldBinding::to_json() const {
             {"argument", op.argument},
         });
         if (op.path) { j["mapping"].back().erase("argument"); j["mapping"].back()["path"] = op.path->to_json(); }
+        if (op.argument_value) { j["mapping"].back().erase("argument"); j["mapping"].back()["argument_value"] = *op.argument_value; }
     }
-    return j.dump();
+    return j;
 }
-
-Result<FieldBinding> FieldBinding::from_json(std::string_view json_text) noexcept try {
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
+std::string FieldBinding::to_json() const { return to_json_value().dump(); }
+Result<FieldBinding> FieldBinding::from_json(std::string_view json_text) noexcept {
+    auto parsed = io::parse_json(json_text);
+    if (!parsed.ok()) return Result<FieldBinding>::Error(parsed.status());
+    return from_json_value(parsed.value());
+}
+Result<FieldBinding> FieldBinding::from_json_value(const nlohmann::json& j) noexcept try {
+    auto valid = io::validate_json(j);
+    if (!valid.ok()) return Result<FieldBinding>::Error(valid);
+    if (!j.is_object()) {
         return Result<FieldBinding>::Error(ErrorCode::kParseError, "field binding json is invalid");
     }
     if (j.contains("source") && !j.at("source").is_object())
@@ -364,7 +380,10 @@ Result<FieldBinding> FieldBinding::from_json(std::string_view json_text) noexcep
             if (!parsed.ok()) return Result<FieldBinding>::Error(parsed.status());
             binding.source.path = std::move(parsed).value();
         }
+        if (it->contains("literal") && it->contains("value"))
+            throw std::invalid_argument("literal and legacy value cannot coexist");
         binding.source.value = it->value("value", "");
+        if (it->contains("literal")) binding.source.literal = it->at("literal");
         binding.source.parameter_name = it->value("parameter_name", "");
     }
     if (auto it = j.find("mapping"); it != j.end() && it->is_array()) {
@@ -374,6 +393,11 @@ Result<FieldBinding> FieldBinding::from_json(std::string_view json_text) noexcep
                 .kind = mapping_operation_kind_from_string(item.value("kind", "")),
                 .argument = item.value("argument", ""),
             });
+            if (item.contains("argument_value")) {
+                if (item.contains("argument") || item.contains("path"))
+                    throw std::invalid_argument("operation argument representations cannot coexist");
+                binding.mapping.operations.back().argument_value = item.at("argument_value");
+            }
             if (item.contains("path")) {
                 if (item.contains("argument")) throw std::invalid_argument("mapping path and argument cannot coexist");
                 auto parsed = core::FieldPath::from_json(item.at("path"));

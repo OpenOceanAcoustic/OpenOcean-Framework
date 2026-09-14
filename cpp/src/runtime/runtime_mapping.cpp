@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 /// @file dag_executor.cpp
 /// @brief DAGExecutor — 完整 DAG 调度 + 缓存 + 事件链 + 失败传播。
 ///
@@ -59,12 +60,6 @@ Status write_json_path(nlohmann::json& root, const core::FieldPath& path, nlohma
     return path.assign(root, std::move(value), true);
 }
 
-nlohmann::json fixed_value_to_json(const std::string& value) {
-    auto parsed = nlohmann::json::parse(value, nullptr, false);
-    if (!parsed.is_discarded()) return parsed;
-    return value;
-}
-
 std::string binding_field_path(const compiler::PlanEdge& edge,
                                const contracts::FieldBinding& binding,
                                std::string_view suffix = {}) {
@@ -82,25 +77,6 @@ Status mapping_status(ErrorCode code, std::string message, const compiler::PlanE
 
 bool contains_nul(std::string_view text) noexcept {
     return text.find('\0') != std::string_view::npos;
-}
-
-bool is_ascii_space(char ch) noexcept {
-    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' || ch == '\v';
-}
-
-std::optional<double> parse_finite_double(std::string_view text) noexcept {
-    if (text.empty()) return std::nullopt;
-    const std::string copy(text);
-    errno = 0;
-    const char* begin = copy.c_str();
-    char* end = nullptr;
-    const double value = std::strtod(begin, &end);
-    if (begin == end || errno == ERANGE || !std::isfinite(value)) return std::nullopt;
-    while (end != nullptr && *end != '\0') {
-        if (!is_ascii_space(*end)) return std::nullopt;
-        ++end;
-    }
-    return value;
 }
 
 struct MappingValue {
@@ -136,7 +112,9 @@ Status resolve_binding_source(const compiler::PlanEdge& edge,
     }
     if (binding.source.type == contracts::BindingSourceType::kFixedValue) {
         output.present = true;
-        output.value = fixed_value_to_json(binding.source.value);
+        if (!binding.source.literal) return mapping_status(ErrorCode::kInvalidArgument,
+            "Fixed binding literal was not prepared", edge, binding, ".source.literal", "Compile the binding before execution.");
+        output.value = *binding.source.literal;
         return Status::Ok();
     }
     if (binding.source.type == contracts::BindingSourceType::kUpstreamField) {
@@ -224,7 +202,7 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
                                   "M16 declarative mapping argument contains NUL", edge, binding,
                                   op_suffix + ".argument", "Use text-safe mapping arguments only.");
         }
-        if (contracts::mapping_operation_requires_argument(op.kind) && op.argument.empty() && !op.path) {
+        if (contracts::mapping_operation_requires_argument(op.kind) && op.argument.empty() && !op.path && !op.argument_value) {
             return mapping_status(ErrorCode::kInvalidArgument,
                                   "M16 declarative mapping operation requires an argument", edge,
                                   binding, op_suffix + ".argument",
@@ -237,7 +215,9 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
             case contracts::MappingOperationKind::kDefaultValue:
                 if (!current.present || current.value.is_null()) {
                     current.present = true;
-                    current.value = fixed_value_to_json(op.argument);
+                    if (!op.argument_value) return mapping_status(ErrorCode::kInvalidArgument,
+                        "Default mapping value was not prepared", edge, binding, op_suffix, "Compile the mapping before execution.");
+                    current.value = *op.argument_value;
                 }
                 break;
             case contracts::MappingOperationKind::kSelect: {
@@ -264,7 +244,8 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
                                           "Provide the upstream field before scale/offset or place "
                                           "default_value first.");
                 }
-                const auto numeric_argument = parse_finite_double(op.argument);
+                const auto numeric_argument = op.argument_value && op.argument_value->is_number() ?
+                    std::optional<double>(op.argument_value->get<double>()) : std::nullopt;
                 if (!numeric_argument.has_value()) {
                     return mapping_status(ErrorCode::kInvalidArgument,
                                           "M16 numeric mapping argument must be a finite number",
@@ -301,8 +282,10 @@ Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContex
     const auto payload =
         ctx.get_data(edge.from_node_id, edge.from_pin_id, upstream_schema, edge.from_type_id);
     const auto text = std::string(payload.begin(), payload.end());
-    const auto source_json = nlohmann::json::parse(text, nullptr, false);
-    if (source_json.is_discarded() || !source_json.is_object()) {
+    auto source = io::parse_json(text);
+    if (!source.ok()) return source.status();
+    const auto& source_json = source.value();
+    if (!source_json.is_object()) {
         return Status::Error(ErrorCode::kInvalidArgument,
                              "M13 declarative mapping requires JSON object payload", "runtime",
                              edge.to_node_id, edge.to_pin_id, "edges." + edge.edge_id + ".payload",
@@ -314,8 +297,10 @@ Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContex
         const auto existing_payload =
             ctx.get_data(edge.to_node_id, edge.to_pin_id, downstream_schema, edge.to_type_id);
         const auto existing_text = std::string(existing_payload.begin(), existing_payload.end());
-        target = nlohmann::json::parse(existing_text, nullptr, false);
-        if (target.is_discarded() || !target.is_object()) {
+        auto parsed_target = io::parse_json(existing_text);
+        if (!parsed_target.ok()) return parsed_target.status();
+        target = std::move(parsed_target).value();
+        if (!target.is_object()) {
             return Status::Error(
                 ErrorCode::kInvalidArgument,
                 "M16 declarative mapping target overlay requires JSON object payload", "runtime",

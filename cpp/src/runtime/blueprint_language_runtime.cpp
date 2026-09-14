@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/identity/semantic_value.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 
@@ -72,19 +73,17 @@ ContextAddress child_instance(const ContextAddress& parent, std::string_view com
 }
 
 std::string frame_identifier(const ContextAddress& instance, std::uint64_t invocation) {
-    hashing::HashBuilder digest;
-    digest.update("openocean.language_frame.v2");
-    digest.update(nlohmann::json(instance).dump());
-    digest.update_canonical_u64(invocation);
-    return "frame." + digest.finalize().to_hex();
+    auto digest = identity::fingerprint_value("openocean.language_frame.v2",
+        nlohmann::json{{"instance", instance}, {"invocation", invocation}});
+    if (!digest.ok()) throw std::invalid_argument(digest.status().message());
+    return "frame." + digest.value().to_hex();
 }
 
 std::string frame_node_id(std::string_view frame, std::string_view node) {
-    hashing::HashBuilder digest;
-    digest.update("openocean.frame_node.v2");
-    digest.update_canonical_u64(frame.size()); digest.update(frame);
-    digest.update_canonical_u64(node.size()); digest.update(node);
-    return "node." + digest.finalize().to_hex();
+    auto digest = identity::fingerprint_value("openocean.frame_node.v2",
+        nlohmann::json::array({std::string(frame), std::string(node)}));
+    if (!digest.ok()) throw std::invalid_argument(digest.status().message());
+    return "node." + digest.value().to_hex();
 }
 
 std::string language_program_identity(const compiler::LanguageProgram& program) {
@@ -120,11 +119,11 @@ Result<RunContext::DataPayload> extract_bound_field(const RunContext::DataPayloa
                                                     const core::FieldPath& path) {
     if (path.empty()) return Result<RunContext::DataPayload>::Ok(payload);
     try {
-        auto value = path.read(nlohmann::json::parse(payload.begin(), payload.end()));
+        auto value = path.read(io::parse_json_or_throw(std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size())));
         if (!value.ok()) return Result<RunContext::DataPayload>::Error(value.status());
         const auto encoded = value.value().dump();
         return Result<RunContext::DataPayload>::Ok({encoded.begin(), encoded.end()});
-    } catch (const nlohmann::json::exception&) {
+    } catch (const std::exception&) {
         return Result<RunContext::DataPayload>::Error(language_error(
             ErrorCode::kJsonSyntax, "composite output binding requires valid JSON payload"));
     }
@@ -170,8 +169,8 @@ Result<RunContext::DataPayload> materialize_bound_input(
         nlohmann::json field_value;
         try {
             field_value =
-                nlohmann::json::parse(std::string(value->second.begin(), value->second.end()));
-        } catch (const nlohmann::json::exception&) {
+                io::parse_json_or_throw(std::string(value->second.begin(), value->second.end()));
+        } catch (const std::exception&) {
             return Result<RunContext::DataPayload>::Error(language_error(
                 ErrorCode::kJsonSyntax, "composite public input field must contain valid JSON"));
         }
@@ -245,6 +244,7 @@ public:
         if (!controller_) return;
         debug::DebugBoundary boundary;
         boundary.kind = debug::DebugBoundaryKind::kCallableReturn;
+        boundary.frame_id = frame_id_;
         boundary.asset_id = asset_id_;
         boundary.call_site_path = call_site_path_;
         (void)controller_->on_boundary(boundary);
@@ -261,16 +261,16 @@ private:
 class DebugNodeGuard {
 public:
     DebugNodeGuard(std::shared_ptr<debug::DebugController> controller,
-                   debug::DebugBoundary boundary, compiler::PlanNode node, RunContext& context)
+                   debug::DebugBoundary boundary, compiler::PlanNode node, RunContext& context, std::string storage_node_id)
         : controller_(std::move(controller)),
           boundary_(std::move(boundary)),
           node_(std::move(node)),
-          context_(context) {}
+          context_(context), storage_node_id_(std::move(storage_node_id)) {}
     ~DebugNodeGuard() {
         if (!controller_) return;
         boundary_.kind = debug::DebugBoundaryKind::kAfterNode;
         (void)debug::capture_node_watches(node_, debug::DebugBoundaryKind::kAfterNode, context_,
-                                          *controller_);
+                                          *controller_, storage_node_id_);
         (void)controller_->on_boundary(boundary_);
     }
 
@@ -279,6 +279,7 @@ private:
     debug::DebugBoundary boundary_;
     compiler::PlanNode node_;
     RunContext& context_;
+    std::string storage_node_id_;
 };
 
 Status capture_state_watches(const compiler::CompiledCallable& callable,
@@ -358,7 +359,7 @@ Result<std::map<std::string, RunContext::DataPayload>> decode_pure_cache(
     try {
         const std::string body(entry.data.begin(), entry.data.end());
         return Result<std::map<std::string, RunContext::DataPayload>>::Ok(
-            nlohmann::json::parse(body).get<std::map<std::string, RunContext::DataPayload>>());
+            io::parse_json_or_throw(body).get<std::map<std::string, RunContext::DataPayload>>());
     } catch (const std::exception&) {
         return Result<std::map<std::string, RunContext::DataPayload>>::Error(
             ErrorCode::kCacheCorrupt, "pure callable cache payload is malformed");
@@ -462,7 +463,7 @@ LanguageSourceLocation BlueprintLanguageRuntime::failure_location() const {
 Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
     std::string_view callable_asset_id, std::string call_site_path,
     std::map<std::string, RunContext::DataPayload> inputs, RunContext& context,
-    LanguageSourceLocation* error_location) {
+    LanguageSourceLocation* error_location) try {
     std::lock_guard<std::recursive_mutex> lock(invoke_mutex_);
     struct ErrorLocationScope {
         LanguageSourceLocation* output;
@@ -588,6 +589,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
                 diagnostics::Diagnostic::from_status(status, context.run_id()));
     }
     return result;
+} catch (const std::exception& error) {
+    return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kRuntimeError, error.what()));
 }
 
 Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
@@ -824,6 +827,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         if (debug_controller) {
             debug::DebugBoundary boundary;
             boundary.kind = debug::DebugBoundaryKind::kCallableEnter;
+            boundary.frame_id = frame_id;
             boundary.asset_id = callable->asset_id;
             boundary.call_site_path = call_site_path;
             const auto status = debug_controller->on_boundary(boundary);
@@ -884,7 +888,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             std::string text;
             try {
                 text = payload.dump();
-            } catch (const nlohmann::json::exception&) {
+            } catch (const std::exception&) {
                 return Result<std::unique_ptr<Frame>>::Error(
                     language_error(ErrorCode::kJsonSyntax,
                                    "compiled callable fixed payload cannot be serialized"));
@@ -923,6 +927,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 node.node_id,
                 {
                     {"language.frame_id", frame_id},
+                    {"language.invocation", std::to_string(invocation)},
                     {"language.parent_frame_id",
                      active_frame_ids_.empty() ? std::string{} : active_frame_ids_.back()},
                     {"language.instance_path", nlohmann::json(frame->state_path).dump()},
@@ -1313,6 +1318,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             if (debug_controller) debug_controller->update_current_node(frame_id, original_node_id);
             debug::DebugBoundary node_boundary;
             node_boundary.kind = debug::DebugBoundaryKind::kBeforeNode;
+            node_boundary.frame_id = frame_id;
             node_boundary.asset_id = callable->asset_id;
             node_boundary.call_site_path = call_site_path;
             node_boundary.node_id = original_node_id;
@@ -1320,7 +1326,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             debug_node.node_id = original_node_id;
             if (debug_controller) {
                 const auto captured = debug::capture_node_watches(
-                    debug_node, debug::DebugBoundaryKind::kBeforeNode, context, *debug_controller);
+                    debug_node, debug::DebugBoundaryKind::kBeforeNode, context, *debug_controller, node.node_id);
                 if (!captured.ok()) return fail_frame(captured);
                 const auto state_captured =
                     capture_state_watches(*callable, node, context.run_id(), frame.state_path,
@@ -1330,7 +1336,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 if (!status.ok()) return fail_frame(status);
             }
             auto node_guard = std::make_unique<DebugNodeGuard>(
-                debug_controller, std::move(node_boundary), std::move(debug_node), context);
+                debug_controller, std::move(node_boundary), std::move(debug_node), context, node.node_id);
             LanguageTaskEvents task_events(context, local, node);
             try {
                 if (node.language.kind == blueprint::LanguageNodeKind::kEntry ||

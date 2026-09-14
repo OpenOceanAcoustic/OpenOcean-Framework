@@ -789,3 +789,15 @@ TEST_CASE("Preview discovery cannot promote ambiguous or deeply nested JSON",
     }
     REQUIRE_FALSE(std::filesystem::exists(directory.root / "run.snapshot.json.previews"));
 }
+
+TEST_CASE("Executor registry uses the full typed tuple including delimiter-bearing identifiers", "[runtime][structured]") {
+    using namespace openocean::runtime;
+    NodeExecutorRegistry registry;
+    auto first = ExecutorKey::qualified("a@b", "c", "n::x");
+    auto second = ExecutorKey::qualified("a", "b@c", "n::x");
+    REQUIRE(first != second);
+    REQUIRE(registry.register_executor(first, [](const auto&, auto&) {}));
+    REQUIRE(registry.register_executor(second, [](const auto&, auto&) {}));
+    CHECK(registry.size() == 2);
+    CHECK(registry.find_executor(first) != registry.find_executor(second));
+}

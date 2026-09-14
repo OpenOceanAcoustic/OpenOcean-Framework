@@ -1,17 +1,14 @@
 #include "openocean/runtime/runtime_addresses.hpp"
 #include <nlohmann/json.hpp>
 #include <stdexcept>
-#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/identity/semantic_value.hpp"
 namespace openocean::runtime {
 std::string context_component_identity(std::string_view domain, std::initializer_list<std::string_view> components) {
-    hashing::HashBuilder digest;
-    digest.update("openocean.context_component.v2");
-    digest.update_canonical_u64(domain.size()); digest.update(domain);
-    digest.update_canonical_u64(components.size());
-    for (const auto component : components) {
-        digest.update_canonical_u64(component.size()); digest.update(component);
-    }
-    return digest.finalize().to_hex();
+    nlohmann::json values = nlohmann::json::array();
+    for (const auto component : components) values.push_back(std::string(component));
+    auto digest = identity::fingerprint_value(domain, values);
+    if (!digest.ok()) throw std::invalid_argument(digest.status().message());
+    return digest.value().to_hex();
 }
 void to_json(nlohmann::json& json, const ContextAddress& address) {
     json = nlohmann::json::array();

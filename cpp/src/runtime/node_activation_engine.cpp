@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/runtime/node_activation_engine.hpp"
 
 #include <algorithm>
@@ -165,7 +166,7 @@ Status restore_hybrid_cache_entry(const compiler::PlanNode& node, const cache::C
                              "Hybrid pure-node cache envelope is invalid");
     }
     try {
-        const auto json = nlohmann::json::parse(entry.data.begin(), entry.data.end());
+        const auto json = io::parse_json_or_throw(std::string_view(reinterpret_cast<const char*>(entry.data.data()), entry.data.size()));
         if (json.value("format", "") != "openocean.hybrid_pure_node_cache" ||
             json.value("version", 0) != 1 || !json.contains("outputs") ||
             !json["outputs"].is_array()) {

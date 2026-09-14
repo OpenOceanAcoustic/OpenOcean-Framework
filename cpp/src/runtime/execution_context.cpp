@@ -144,7 +144,7 @@ void ActivationContext::put_data(std::string pin_id, std::string schema_id, std:
                                                   std::move(type_id), std::move(payload)});
 }
 
-Status ActivationContext::commit() noexcept {
+Status ActivationContext::commit() noexcept try {
     if (committed_) return Status::Ok();
     if (!address_status_.ok()) return address_status_;
     if (rolled_back_ || run_context_ == nullptr || activation_id_.empty() || node_id_.empty()) {
@@ -154,14 +154,21 @@ Status ActivationContext::commit() noexcept {
             "runtime.execution_context", node_id_, {}, {},
             "Create a new activation with non-empty activation and node identifiers.");
     }
+    std::map<DataAddress, DataPayload> batch;
     for (auto& [key, value] : staged_data_) {
         static_cast<void>(key);
-        run_context_->put_data(publish_address_, node_id_, value.pin_id, value.schema_id,
-                               value.type_id, std::move(value.payload));
+        batch.emplace(DataAddress{publish_address_,
+            {contracts::NodeId(node_id_), contracts::PinId(value.pin_id)},
+            contracts::SchemaId(value.schema_id), contracts::TypeId(value.type_id)},
+            std::move(value.payload));
     }
+    auto published = run_context_->publish_data_batch(std::move(batch));
+    if (!published.ok()) return published;
     staged_data_.clear();
     committed_ = true;
     return Status::Ok();
+} catch (const std::exception& error) {
+    return Status::Error(ErrorCode::kInvalidArgument, error.what(), "runtime.activation.commit");
 }
 
 void ActivationContext::rollback() noexcept {

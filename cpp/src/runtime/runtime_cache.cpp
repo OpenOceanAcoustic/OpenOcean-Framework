@@ -115,44 +115,9 @@ void feed_pin_contract(cache::FingerprintBuilder& builder, const std::string& pr
     builder.feed_param(prefix + ".dataset_mapping_id", pin.dataset_mapping_id);
 }
 
-void feed_runtime_field_binding(cache::FingerprintBuilder& builder, const std::string& prefix,
-                                const contracts::FieldBinding& binding) {
-    builder.feed_param(prefix + ".target_path", binding.target_path ? binding.target_path->to_json().dump() : binding.target_field);
-    builder.feed_param(prefix + ".source.type",
-                       std::string(contracts::to_string(binding.source.type)));
-    builder.feed_param(prefix + ".source.node_id", binding.source.node_id);
-    builder.feed_param(prefix + ".source.path", binding.source.path ? binding.source.path->to_json().dump() : binding.source.field_path);
-    builder.feed_param(prefix + ".source.value", binding.source.value);
-    builder.feed_param(prefix + ".source.parameter_name", binding.source.parameter_name);
-    builder.feed_param(prefix + ".mapping.count",
-                       static_cast<std::int64_t>(binding.mapping.operations.size()));
-    for (std::size_t i = 0; i < binding.mapping.operations.size(); ++i) {
-        const auto& op = binding.mapping.operations[i];
-        const auto op_prefix = prefix + ".mapping." + std::to_string(i);
-        builder.feed_param(op_prefix + ".kind", std::string(contracts::to_string(op.kind)));
-        builder.feed_param(op_prefix + ".argument", op.path ? op.path->to_json().dump() : op.argument);
-    }
-}
-
-void feed_runtime_connection_contract(cache::FingerprintBuilder& builder, const std::string& prefix,
+Status feed_runtime_connection_contract(cache::FingerprintBuilder& builder, const std::string& prefix,
                                       const compiler::PlanConnectionContract& connection) {
-    builder.feed_param(prefix + ".resolution",
-                       std::string(compiler::to_string(connection.resolution)));
-    builder.feed_param(prefix + ".upstream_schema_id", connection.upstream_schema_id);
-    builder.feed_param(prefix + ".upstream_schema_version", connection.upstream_schema_version);
-    builder.feed_param(prefix + ".downstream_schema_id", connection.downstream_schema_id);
-    builder.feed_param(prefix + ".downstream_schema_version", connection.downstream_schema_version);
-    builder.feed_param(prefix + ".adapter_id", connection.adapter_id);
-    builder.feed_param(prefix + ".adapter_version", connection.adapter_version);
-    builder.feed_param(prefix + ".adapter_lossy", connection.adapter_lossy ? "true" : "false");
-    builder.feed_param(prefix + ".adapter_requires_confirmation",
-                       connection.adapter_requires_confirmation ? "true" : "false");
-    builder.feed_param(prefix + ".field_binding_count",
-                       static_cast<std::int64_t>(connection.field_bindings.size()));
-    for (std::size_t i = 0; i < connection.field_bindings.size(); ++i) {
-        feed_runtime_field_binding(builder, prefix + ".field_bindings." + std::to_string(i),
-                                   connection.field_bindings[i]);
-    }
+    return builder.feed_json(prefix, nlohmann::json(connection));
 }
 
 Status feed_runtime_payload_cache_facts(cache::FingerprintBuilder& builder,
@@ -252,7 +217,8 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
     for (const auto& edge : plan.edges) {
         if (edge.to_node_id != node.node_id || edge.kind != blueprint::EdgeKind::kData) continue;
         if (edge.connection.resolution == compiler::PlanConnectionResolution::kUnknown) continue;
-        feed_runtime_connection_contract(builder, "connections." + edge.edge_id, edge.connection);
+        auto contract_status = feed_runtime_connection_contract(builder, "connections." + edge.edge_id, edge.connection);
+        if (!contract_status.ok()) return Result<cache::CacheKey>::Error(contract_status);
     }
 
     auto fingerprint = builder.finalize_checked();

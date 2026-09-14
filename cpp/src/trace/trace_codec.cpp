@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "trace_codec.hpp"
 
 #include <algorithm>
@@ -144,58 +145,13 @@ Result<TraceImportance> parse_importance(std::string_view text) {
     return Result<TraceImportance>::Error(corrupt("Trace event has unknown importance"));
 }
 
-// Preserve the v1 canonical JSON bytes without allocating an object tree per
-// event. The JSON library remains the escaping/UTF-8 authority for complex text.
-void append_json_string(std::string& output, std::string_view value) {
-    const bool simple = std::all_of(value.begin(), value.end(), [](unsigned char ch) {
-        return ch >= 0x20U && ch < 0x80U && ch != '"' && ch != '\\';
-    });
-    if (!simple) {
-        output += nlohmann::json(value).dump();
-        return;
-    }
-    output.push_back('"');
-    output.append(value);
-    output.push_back('"');
-}
-template <class Number>
-void append_json_number(std::string& output, Number value) {
-    std::array<char, 32> digits{};
-    const auto converted = std::to_chars(digits.data(), digits.data() + digits.size(), value);
-    if (converted.ec != std::errc{}) throw std::length_error("Trace integer encoding failed");
-    output.append(digits.data(), converted.ptr);
-}
+// The JSON library owns syntax and escaping; sorted keys preserve v1 bytes.
 void append_event_json(std::string& output, const TraceEvent& event) {
-    output += "{\"attributes\":{";
-    bool first = true;
-    for (const auto& [key, value] : event.attributes) {
-        if (!first) output.push_back(',');
-        first = false;
-        append_json_string(output, key);
-        output.push_back(':');
-        append_json_string(output, value);
-    }
-    output += "},\"channel\":";
-    append_json_string(output, to_string(event.channel));
-    output += ",\"importance\":";
-    append_json_string(output, to_string(event.importance));
-    output += ",\"monotonic_ns\":";
-    append_json_number(output, event.monotonic_ns);
-    output += ",\"name\":";
-    append_json_string(output, event.name);
-    output += ",\"node_id\":";
-    append_json_string(output, event.node_id);
-    output += ",\"parent_span_id\":";
-    append_json_string(output, event.parent_span_id);
-    output += ",\"run_id\":";
-    append_json_string(output, event.run_id);
-    output += ",\"sequence\":";
-    append_json_number(output, event.sequence);
-    output += ",\"span_id\":";
-    append_json_string(output, event.span_id);
-    output += ",\"thread_id\":";
-    append_json_number(output, event.thread_id);
-    output.push_back('}');
+    output += nlohmann::json{{"attributes", event.attributes},
+        {"channel", to_string(event.channel)}, {"importance", to_string(event.importance)},
+        {"monotonic_ns", event.monotonic_ns}, {"name", event.name}, {"node_id", event.node_id},
+        {"parent_span_id", event.parent_span_id}, {"run_id", event.run_id},
+        {"sequence", event.sequence}, {"span_id", event.span_id}, {"thread_id", event.thread_id}}.dump();
 }
 
 Result<TraceEvent> event_from_json(const nlohmann::json& json, const TraceReadLimits& limits) {
@@ -338,11 +294,9 @@ Result<TraceArtifact> decode_trace(std::string_view bytes, const std::filesystem
         }
         const auto encoded = body.substr(body_offset, length.value());
         body_offset += length.value();
-        const auto json = nlohmann::json::parse(encoded, nullptr, false);
-        if (json.is_discarded()) {
-            return Result<TraceArtifact>::Error(corrupt("Trace event JSON is invalid"));
-        }
-        auto decoded = event_from_json(json, limits);
+        const auto json = io::parse_json(encoded, {.max_bytes = static_cast<std::size_t>(limits.max_event_bytes)});
+        if (!json.ok()) return Result<TraceArtifact>::Error(json.status());
+        auto decoded = event_from_json(json.value(), limits);
         if (!decoded.ok()) return Result<TraceArtifact>::Error(decoded.status());
         if (decoded.value().sequence == 0 || decoded.value().sequence <= last_sequence) {
             return Result<TraceArtifact>::Error(corrupt("Trace sequence is not increasing"));

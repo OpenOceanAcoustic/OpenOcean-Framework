@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 
 #include <nlohmann/json.hpp>
@@ -113,8 +114,8 @@ std::string ExecutionPlan::to_json() const {
 
 ExecutionPlan ExecutionPlan::from_json(std::string_view json_text) {
     ExecutionPlan plan;
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (j.is_discarded() || !j.is_object()) return plan;
+    auto j = io::parse_json_or_throw(json_text);
+    if (!j.is_object()) throw std::invalid_argument("ExecutionPlan must be a JSON object");
     openocean::compiler::from_json(j, plan);
     return plan;
 }
@@ -162,9 +163,7 @@ void to_json(nlohmann::json& j, const PlanConnectionContract& connection) {
     if (!connection.field_bindings.empty()) {
         j["field_bindings"] = nlohmann::json::array();
         for (const auto& binding : connection.field_bindings) {
-            auto binding_json = nlohmann::json::parse(binding.to_json(), nullptr, false);
-            if (!binding_json.is_discarded())
-                j["field_bindings"].push_back(std::move(binding_json));
+            j["field_bindings"].push_back(binding.to_json_value());
         }
     }
 }
@@ -183,7 +182,7 @@ void from_json(const nlohmann::json& j, PlanConnectionContract& connection) {
     connection.field_bindings.clear();
     if (auto it = j.find("field_bindings"); it != j.end() && it->is_array()) {
         for (const auto& item : *it) {
-            auto binding = contracts::FieldBinding::from_json(item.dump());
+            auto binding = contracts::FieldBinding::from_json_value(item);
             if (!binding.ok()) throw std::invalid_argument(binding.status().message());
             auto prepared = contracts::prepare_binding_paths(binding.value());
             if (!prepared.ok()) throw std::invalid_argument(prepared.message());
@@ -445,7 +444,7 @@ void from_json(const nlohmann::json& j, CompiledPackageDependency& v) {
     v.interface_hash = j.value("interface_hash", "");
 }
 void to_json(nlohmann::json& j, const CompositeCallSite& v) {
-    j = {{"node_id", v.node_id},
+    j = {{"node_id", v.node_id}, {"asset_id", v.asset_id},
          {"plugin_id", v.plugin_id},
          {"plugin_version", v.plugin_version},
          {"package_digest", v.package_digest},
@@ -456,6 +455,7 @@ void to_json(nlohmann::json& j, const CompositeCallSite& v) {
 }
 void from_json(const nlohmann::json& j, CompositeCallSite& v) {
     v.node_id = j.value("node_id", "");
+    v.asset_id = j.value("asset_id", "");
     v.plugin_id = j.value("plugin_id", "");
     v.plugin_version = j.value("plugin_version", "");
     v.package_digest = j.value("package_digest", "");

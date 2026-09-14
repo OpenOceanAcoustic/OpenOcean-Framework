@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/identity/semantic_value.hpp"
 #include "openocean/runtime/hybrid_checkpoint.hpp"
 
@@ -257,11 +258,15 @@ Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(std::string_view json_
             return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
                 ErrorCode::kResourceExhausted, "Hybrid checkpoint is empty or oversized"));
         }
-        auto json = OrderedJson::parse(json_text);
+        auto json = io::parse_json_or_throw(json_text, {.max_bytes = kMaxCheckpointBytes});
         if (!json.is_object()) {
             return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
                 ErrorCode::kSchemaViolation, "Hybrid checkpoint root must be an object"));
         }
+        if (json.value("format", "") != kHybridCheckpointFormat ||
+            !json.contains("version") || json.at("version") != kHybridCheckpointVersion)
+            return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
+                ErrorCode::kPluginVersionMismatch, "Unsupported hybrid checkpoint format or version"));
         const auto claimed_digest = json.value("payload_digest", "");
         json.erase("payload_digest");
         if (claimed_digest.empty() || claimed_digest != digest_json(json)) {
@@ -494,7 +499,7 @@ Result<LanguageExecutionCheckpoint> parse_language_checkpoint(std::string_view t
         if (text.empty() || text.size() > kMaxCheckpointBytes)
             return Result<LanguageExecutionCheckpoint>::Error(checkpoint_error(
                 ErrorCode::kResourceExhausted, "Language checkpoint is empty or exceeds 128 MiB"));
-        auto json = OrderedJson::parse(text);
+        auto json = io::parse_json_or_throw(text, {.max_bytes = kMaxCheckpointBytes});
         if (json.at("format") != "openocean.language_execution_checkpoint" ||
             json.at("version") != kLanguageCheckpointVersion)
             return Result<LanguageExecutionCheckpoint>::Error(

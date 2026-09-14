@@ -116,7 +116,8 @@ Status BlueprintLanguageContract::validate(std::string_view type) const {
         return invalid("only function assets may declare callables", "language.callable");
     if (type == "blueprint_interface" && interface_methods.empty())
         return invalid("interface asset requires methods", "language.interface_methods");
-    std::set<std::string> states, methods, bindings;
+    std::set<std::string> states, methods;
+    std::set<std::pair<std::string, std::string>> bindings;
     for (const auto& s : state_cells)
         if (bad(s.id) || bad(s.schema_id) || bad(s.type_id) || s.max_bytes == 0 ||
             !states.insert(s.id).second)
@@ -128,7 +129,7 @@ Status BlueprintLanguageContract::validate(std::string_view type) const {
         if (!s.ok()) return s;
     }
     for (const auto& b : interface_bindings) {
-        const auto key = b.interface_asset_id + ":" + b.method_id;
+        const auto key = std::make_pair(b.interface_asset_id, b.method_id);
         if (bad(b.interface_asset_id) || bad(b.method_id) || bad(b.implementation_asset_id) ||
             !bindings.insert(key).second)
             return invalid("invalid interface binding", "language.interface_bindings");

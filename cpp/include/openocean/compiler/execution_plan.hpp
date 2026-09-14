@@ -225,6 +225,7 @@ struct CompositeCallSite {
     std::uint32_t max_call_depth = 64;
 
     [[nodiscard]] bool operator==(const CompositeCallSite&) const = default;
+    std::string asset_id{}; // owner asset; node_id remains local
 };
 
 struct CompiledInterfaceBinding {

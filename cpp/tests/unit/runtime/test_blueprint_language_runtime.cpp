@@ -17,6 +17,16 @@
 namespace {
 using namespace openocean;
 
+std::string runtime_node(const runtime::RunContext& context, std::string_view path,
+                         std::string_view source, std::uint64_t invocation = 0) {
+    for (const auto& [id, attrs] : context.all_node_provenance_attributes()) {
+        if (attrs.contains("language.call_site_path") && attrs.contains("language.source_node_id") &&
+            attrs.at("language.call_site_path") == path && attrs.at("language.source_node_id") == source &&
+            attrs.at("language.invocation") == std::to_string(invocation)) return id;
+    }
+    return {};
+}
+
 compiler::PlanPinContract pin(std::string id) {
     compiler::PlanPinContract value;
     value.pin_id = std::move(id);
@@ -92,7 +102,8 @@ TEST_CASE("language runtime publishes typed return values from an isolated frame
         language.invoke("identity", "root/call.identity", {{"value", {1, 2, 3}}}, context);
     REQUIRE(result.ok());
     CHECK(result.value().outputs.at("result") == runtime::RunContext::DataPayload{1, 2, 3});
-    CHECK(result.value().frame_id == "root/call.identity#0");
+    CHECK_FALSE(result.value().frame_id.empty());
+    CHECK(context.node_provenance_attributes(runtime_node(context, "root/call.identity", "entry")).at("language.frame_id") == result.value().frame_id);
 }
 
 TEST_CASE("composite callable maps public ports to isolated internal pins",
@@ -302,7 +313,7 @@ TEST_CASE("language state transaction rolls back when callable execution fails",
     runtime::RunContext context("language-fail", "language");
     runtime::BlueprintLanguageRuntime language(program, executors, nullptr, state);
     CHECK_FALSE(language.invoke("stateful", "root/call.stateful", {{"value", {9}}}, context).ok());
-    CHECK_FALSE(state.contains("root/call.stateful/counter"));
+    CHECK(state.snapshot().empty());
 }
 
 TEST_CASE("pure callable cache reuses identical typed inputs and invalidates changes",
@@ -373,7 +384,7 @@ TEST_CASE("state read materializes the declared default value", "[language][runt
     const auto result = language.invoke("state-default", "root/default", {}, context);
     REQUIRE(result.ok());
     CHECK(result.value().outputs.at("result") == runtime::RunContext::DataPayload{'7'});
-    CHECK_FALSE(state.contains("root/default/counter"));
+    CHECK(state.snapshot().empty());
 }
 
 TEST_CASE("state write enforces the declared cell byte budget before commit",
@@ -405,7 +416,7 @@ TEST_CASE("state write enforces the declared cell byte budget before commit",
     const auto result =
         language.invoke("state-budget", "root/budget", {{"value", {1, 2}}}, context);
     CHECK_FALSE(result.ok());
-    CHECK_FALSE(state.contains("root/budget/tiny"));
+    CHECK(state.snapshot().empty());
 }
 
 TEST_CASE("language debugger exposes isolated call frame at an internal node",
@@ -554,7 +565,8 @@ TEST_CASE("callable state is isolated by run and stable instance path",
     CHECK(state.snapshot().size() == 3);
     std::set<runtime::RunContext::DataPayload> values;
     for (const auto& [key, value] : state.snapshot()) {
-        CHECK_FALSE(key.empty());
+        CHECK_FALSE(key.run_id.empty());
+        CHECK_FALSE(key.state_id.empty());
         values.insert(value);
     }
     CHECK(values == std::set<runtime::RunContext::DataPayload>{{2}, {3}, {4}});
@@ -770,7 +782,8 @@ TEST_CASE("repeated nested callable assets have separate mutable instances",
     REQUIRE(language.invoke("parent", "root", {{"value", {2}}}, context).ok());
     REQUIRE(state.snapshot().size() == 2);
     for (const auto& [key, value] : state.snapshot()) {
-        CHECK_FALSE(key.empty());
+        CHECK_FALSE(key.run_id.empty());
+        CHECK_FALSE(key.state_id.empty());
         CHECK(value == runtime::RunContext::DataPayload{2});
     }
 }
@@ -818,7 +831,7 @@ TEST_CASE(
     CHECK(result.value().outputs.at("result") == runtime::RunContext::DataPayload{8});
     CHECK(calls == 1);
     REQUIRE(resumed_state.snapshot().size() == 1);
-    CHECK(resumed_state.snapshot().begin()->first.starts_with("7:new-run/"));
+    CHECK(resumed_state.snapshot().begin()->first.run_id.value() == "new-run");
     auto changed = program;
     changed.callables.back().nodes.front().outputs.front().type_id = "different";
     runtime::RunContext drift("drift", "language");
@@ -1037,12 +1050,12 @@ TEST_CASE("resumed failed child rolls back its state and follows a typed recover
     CHECK(state.snapshot().empty());
     for (const auto& [key, bytes] : resumed.checkpoint_data()) {
         (void)bytes;
-        CHECK(key.find("root/child/child") == std::string::npos);
+        CHECK(resumed.node_provenance_attributes(key.endpoint.node_id.value()).at("language.call_site_path") != "root/child/child");
     }
     CHECK(second.failure_location().asset_id == "leaf");
     CHECK(second.failure_location().call_site_path == "root/child/child");
     CHECK(second.failure_location().node_id == "explode");
-    CHECK(resumed.node_provenance_attributes("root/child#0::child").at("control.failure.outcome") ==
+    CHECK(resumed.node_provenance_attributes(runtime_node(resumed, "root/child", "child")).at("control.failure.outcome") ==
           "problem");
 }
 
@@ -1210,7 +1223,7 @@ TEST_CASE("concurrent frame checkpoint restores preserve other instances and liv
             entered.notify_all();
             (void)entered.wait_for(lock, std::chrono::seconds(2), [&] { return peak == 2; });
             --active;
-            if (node.node_id.find("right") != std::string::npos)
+            if (context.node_provenance_attributes(node.node_id).at("language.call_site_path") == "root/right")
                 throw std::runtime_error("right failed after restore");
         }));
     runtime::LanguageStateStore source_state;
@@ -1235,7 +1248,7 @@ TEST_CASE("concurrent frame checkpoint restores preserve other instances and liv
     REQUIRE(right_checkpoint.value().committed_state.size() == 1);
     for (const auto& [key, payload] : left_checkpoint.value().scoped_data) {
         (void)payload;
-        CHECK(key.find("right") == std::string::npos);
+        CHECK(left_context.node_provenance_attributes(key.endpoint.node_id.value()).at("language.call_site_path") != "root/right");
     }
     pause_enabled = false;
     runtime::LanguageStateStore target_state;
@@ -1267,12 +1280,12 @@ TEST_CASE("concurrent frame checkpoint restores preserve other instances and liv
           runtime::RunContext::DataPayload{77});
     CHECK(target.get_data("live_other_node", "value", "bytes.v1", "bytes") ==
           runtime::RunContext::DataPayload{88});
-    CHECK(target.has_data("root/left#1::return", "result", "bytes.v1", "bytes"));
-    CHECK_FALSE(target.has_data("root/right#1::entry", "value", "bytes.v1", "bytes"));
+    CHECK(target.has_data(runtime_node(target, "root/left", "return", 1), "result", "bytes.v1", "bytes"));
+    CHECK_FALSE(target.has_data(runtime_node(target, "root/right", "entry", 1), "value", "bytes.v1", "bytes"));
     REQUIRE(target_state.snapshot().size() == 3);
     std::multiset<runtime::RunContext::DataPayload> states;
     for (const auto& [key, value] : target_state.snapshot()) {
-        CHECK(key.starts_with("6:target/"));
+        CHECK(key.run_id.value() == "target");
         states.insert(value);
     }
     CHECK(states == std::multiset<runtime::RunContext::DataPayload>{{9}, {2}, {55}});
@@ -1383,8 +1396,8 @@ TEST_CASE("nested builtins receive frame-owned data bindings in dataflow and hyb
         const auto summary = nlohmann::json::parse(payload.begin(), payload.end());
         CHECK(summary.at("kind") == "plot_preview");
         CHECK(summary.at("item_count") == 2);
-        CHECK(context.data_input_bindings("root/child#0::inspect").empty());
-        CHECK(context.data_input_bindings("root#0::child").empty());
+        CHECK(context.data_input_bindings(runtime_node(context, "root/child", "inspect")).empty());
+        CHECK(context.data_input_bindings(runtime_node(context, "root", "child")).empty());
         CHECK(context.data_input_bindings("outside").size() == 1);
     }
 }
@@ -1410,7 +1423,7 @@ TEST_CASE("checkpoint restores builtin bindings and failing frames clean only th
     auto paused = first.invoke("parent", "root", {{"value", {'[', '1', ']'}}}, source);
     REQUIRE(paused.ok());
     REQUIRE(paused.value().paused);
-    CHECK(source.data_input_bindings("root/child#0::inspect").empty());
+    CHECK(source.data_input_bindings(runtime_node(source, "root/child", "inspect")).empty());
     runtime::RunContext target("builtin-target", "language");
     target.set_data_input_bindings("outside",
                                    {{"in", "external", "out", "bytes.v1", "bytes", "bytes"}});
@@ -1420,7 +1433,7 @@ TEST_CASE("checkpoint restores builtin bindings and failing frames clean only th
     REQUIRE(resumed.ok());
     const auto& payload = resumed.value().outputs.at("result");
     CHECK(nlohmann::json::parse(payload.begin(), payload.end()).at("item_count") == 1);
-    CHECK(target.data_input_bindings("root/child#0::inspect").empty());
+    CHECK(target.data_input_bindings(runtime_node(target, "root/child", "inspect")).empty());
     CHECK(target.data_input_bindings("outside").size() == 1);
     runtime::NodeExecutorRegistry bounded;
     nodes::BuiltinRuntimeOptions options;
@@ -1431,7 +1444,7 @@ TEST_CASE("checkpoint restores builtin bindings and failing frames clean only th
     runtime::BlueprintLanguageRuntime failing(fail_program, bounded, nullptr, state);
     auto failed = failing.invoke("parent", "failed", {{"value", {'[', '1', ']'}}}, target);
     CHECK_FALSE(failed.ok());
-    CHECK(target.data_input_bindings("failed/child#0::inspect").empty());
+    CHECK(target.data_input_bindings(runtime_node(target, "failed/child", "inspect")).empty());
     CHECK(target.data_input_bindings("outside").size() == 1);
 }
 
@@ -1476,7 +1489,7 @@ TEST_CASE("frozen nested constants keep distinct asset configuration across fram
             REQUIRE(result.ok());
             auto bytes = result.value().outputs.at("result");
             CHECK(nlohmann::json::parse(bytes).at("value") == (asset == "left" ? 11 : 22));
-            CHECK_FALSE(context.fixed_node_payload("root/" + asset + "#0::inspect").has_value());
+            CHECK_FALSE(context.fixed_node_payload(runtime_node(context, "root/" + asset, "inspect")).has_value());
         }
         CHECK(context.fixed_node_payload("outside") == runtime::RunContext::DataPayload{99});
         if (!hybrid) {
@@ -1493,14 +1506,14 @@ TEST_CASE("frozen nested constants keep distinct asset configuration across fram
             auto paused = pausing.invoke("left", "restore", {{"value", {1}}}, context);
             REQUIRE(paused.ok());
             REQUIRE(paused.value().paused);
-            CHECK_FALSE(context.fixed_node_payload("restore#0::inspect"));
+            CHECK_FALSE(context.fixed_node_payload(runtime_node(context, "restore", "inspect")));
             runtime::RunContext resumed_context("restored-constant", "language");
             auto fresh = pausing.make_invocation_runtime();
             auto resumed = fresh->resume(paused.value().checkpoint_json, resumed_context);
             CAPTURE(resumed.ok() ? std::string{} : resumed.status().message());
             REQUIRE(resumed.ok());
             CHECK(nlohmann::json::parse(resumed.value().outputs.at("result")).at("value") == 11);
-            CHECK_FALSE(resumed_context.fixed_node_payload("restore#0::inspect"));
+            CHECK_FALSE(resumed_context.fixed_node_payload(runtime_node(context, "restore", "inspect")));
         }
     }
 }
@@ -1578,9 +1591,14 @@ TEST_CASE("Runner nested hybrid frames retain one run lifecycle and explicit int
     runtime::BlueprintLanguageRuntime language(plan.language, executors, nullptr, state);
     REQUIRE(language.invoke("middle", "root/call", {}, context).ok());
     const auto provenance = context.all_node_provenance_attributes();
-    const auto& attrs = provenance.at("root/call/child/child#0::return");
+    const auto& attrs = provenance.at(runtime_node(context, "root/call/child/child", "return"));
     CHECK(attrs.at("language.asset_id") == "leaf");
     CHECK(attrs.at("language.source_node_id") == "return");
-    CHECK(attrs.at("language.parent_frame_id") == "root/call/child#0");
+    CHECK(attrs.at("language.parent_frame_id") == provenance.at(runtime_node(context, "root/call/child", "child")).at("language.frame_id"));
     CHECK(attrs.at("language.call_site_path") == "root/call/child/child");
+}
+
+TEST_CASE("Retired language and hybrid checkpoint versions fail before content restore", "[runtime][structured][checkpoint]") {
+    CHECK(runtime::parse_language_checkpoint(R"({"format":"openocean.language_execution_checkpoint","version":1})").status().code() == ErrorCode::kPluginVersionMismatch);
+    CHECK(runtime::parse_hybrid_checkpoint(R"({"format":"openocean.hybrid_execution_checkpoint","version":4})").status().code() == ErrorCode::kPluginVersionMismatch);
 }

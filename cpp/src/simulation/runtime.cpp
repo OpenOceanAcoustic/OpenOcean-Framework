@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/simulation/runtime.hpp"
 
 #include <algorithm>
@@ -121,7 +122,7 @@ Status restore_activation_cache(const compiler::PlanNode& node, const cache::Cac
                                 runtime::RunContext& context) {
     try {
         const std::string text(entry.data.begin(), entry.data.end());
-        const auto outputs = nlohmann::json::parse(text);
+        const auto outputs = io::parse_json_or_throw(text);
         if (!outputs.is_array()) throw std::runtime_error("outputs");
         for (const auto& item : outputs) {
             const auto pin_id = item.at("pin_id").get<std::string>();

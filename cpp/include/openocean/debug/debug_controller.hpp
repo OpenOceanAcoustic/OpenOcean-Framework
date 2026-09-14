@@ -93,6 +93,7 @@ struct DebugBoundary {
     std::string interface_asset_id;
     std::string method_id;
     bool cache_hit = false;
+    std::string frame_id{};
 };
 
 // Typed identity, independent of reporting delimiters in any component.
@@ -103,6 +104,7 @@ struct DebugBoundaryKey {
     contracts::NodeId node_id;
     std::string interface_asset_id;
     contracts::MethodId method_id;
+    contracts::FrameId frame_id;
     auto operator<=>(const DebugBoundaryKey&) const = default;
 };
 
@@ -191,6 +193,7 @@ private:
     std::optional<DebugBoundaryKey> suppressed_boundary_;
     DebugBoundary step_origin_;
     std::string step_into_call_site_;
+    std::string step_into_frame_;
 };
 
 }  // namespace openocean::debug

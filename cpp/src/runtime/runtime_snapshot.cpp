@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/identity/execution_identity.hpp"
 /// @file dag_executor.cpp
 /// @brief DAGExecutor — 完整 DAG 调度 + 缓存 + 事件链 + 失败传播。
@@ -162,7 +163,7 @@ Status append_runtime_payload_digests(const compiler::ExecutionPlan& plan, RunCo
             const auto payload = ctx.get_data(binding.source_node_id, binding.source_pin_id,
                                               binding.schema_id, binding.source_type_id);
             provenance::InputDigest digest;
-            digest.id = node.node_id + "." + binding.target_pin_id;
+            digest.id = context_component_identity("snapshot_input", {node.node_id, binding.target_pin_id});
             digest.node_id = node.node_id;
             digest.pin_id = binding.target_pin_id;
             digest.digest = payload_digest_hex(payload);
@@ -186,7 +187,7 @@ Status append_runtime_payload_digests(const compiler::ExecutionPlan& plan, RunCo
             const auto payload =
                 ctx.get_data(node.node_id, output.pin_id, output.schema_id, output.type_id);
             provenance::OutputDigest digest;
-            digest.id = node.node_id + "." + output.pin_id;
+            digest.id = context_component_identity("snapshot_output", {node.node_id, output.pin_id});
             digest.node_id = node.node_id;
             digest.pin_id = output.pin_id;
             digest.digest = payload_digest_hex(payload);
@@ -555,7 +556,7 @@ public:
             if (text.size() > std::size_t{16} * 1024U * 1024U) {
                 throw std::invalid_argument("nested snapshot provenance exceeds 16 MiB");
             }
-            const auto records = nlohmann::json::parse(text);
+            const auto records = io::parse_json_or_throw(text);
             if (!records.is_array() || records.size() > 65536U) {
                 throw std::invalid_argument("nested snapshot provenance must be a bounded array");
             }

@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/simulation/external_event_log.hpp"
 
 #include <fstream>
@@ -142,7 +143,7 @@ Result<ExternalEventLog> read_external_event_log(const std::filesystem::path& pa
     std::ifstream input(path, std::ios::binary);
     const std::string body((std::istreambuf_iterator<char>(input)), {});
     try {
-        const auto root = Json::parse(body);
+        const auto root = io::parse_json_or_throw(body);
         if (root.at("contract").get<std::string>() != kExternalEventLogContract ||
             root.at("version").get<std::uint32_t>() != kExternalEventLogVersion ||
             !root.at("records").is_array()) {

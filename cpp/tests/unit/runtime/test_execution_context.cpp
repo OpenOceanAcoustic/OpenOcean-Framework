@@ -88,3 +88,35 @@ TEST_CASE("ActivationContext rollback and destructor never publish staged output
 
     REQUIRE_FALSE(run.has_data(branch.value(), "node", "out", "schema", "json"));
 }
+
+TEST_CASE("Context ownership uses segment ancestry rather than textual prefixes", "[runtime][structured]") {
+    const auto root = ContextAddress::root();
+    auto combined = root.child(ContextSegmentKind::kCallFrame, "a/b");
+    auto first = root.child(ContextSegmentKind::kCallFrame, "a");
+    REQUIRE(combined.ok()); REQUIRE(first.ok());
+    auto nested = first.value().child(ContextSegmentKind::kCallFrame, "b");
+    REQUIRE(nested.ok());
+    CHECK(combined.value() != nested.value());
+    CHECK_FALSE(first.value().is_ancestor_of(combined.value()));
+    CHECK(first.value().is_ancestor_of(nested.value()));
+    CHECK_FALSE(first.value().is_ancestor_of(first.value(), false));
+}
+
+TEST_CASE("Activation staged outputs keep delimiter-bearing schemas independent", "[runtime][structured]") {
+    RunContext context("staged", "structured");
+    ActivationContext activation(context, ContextAddress::root(), "activation", "node");
+    const std::string separator(1, '\x1f');
+    activation.put_data("pin" + separator + "schema", "tail", "type", {1});
+    activation.put_data("pin", "schema" + separator + "tail", "type", {2});
+    REQUIRE(activation.commit().ok());
+    CHECK(context.checkpoint_data().size() == 2);
+}
+
+TEST_CASE("Activation rejects malformed output addresses before publishing the batch", "[runtime][structured]") {
+    RunContext context("batch", "structured");
+    ActivationContext activation(context, ContextAddress::root(), "activation", "node");
+    activation.put_data("valid", "schema", "type", {1});
+    activation.put_data("invalid", "", "type", {2});
+    CHECK_FALSE(activation.commit().ok());
+    CHECK(context.checkpoint_data().empty());
+}

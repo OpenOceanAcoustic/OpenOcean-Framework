@@ -231,6 +231,22 @@ Status RunContext::last_trace_status() const {
     return last_trace_status_;
 }
 
+Status RunContext::publish_data_batch(std::map<DataAddress, DataPayload> entries) {
+    for (const auto& [address, payload] : entries) {
+        (void)payload;
+        if (!address.valid()) return Status::Error(ErrorCode::kInvalidArgument, "Invalid activation output address");
+    }
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    // All nodes/payloads were allocated before acquiring the registry lock.
+    // Existing payload swap and map node transfer cannot allocate or call plugins.
+    for (auto& [address, payload] : entries) {
+        const auto found = data_store_.find(address);
+        if (found != data_store_.end()) found->second.swap(payload);
+    }
+    data_store_.merge(entries);
+    return Status::Ok();
+}
+
 void RunContext::put_data(const std::string& node_id, const std::string& pin_id,
                           const std::string& schema_id, const std::string& type_id,
                           DataPayload payload) {

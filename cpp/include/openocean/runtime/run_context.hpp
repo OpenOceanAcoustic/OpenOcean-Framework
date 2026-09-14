@@ -165,6 +165,8 @@ public:
         return debug_controller_;
     }
 
+    [[nodiscard]] Status publish_data_batch(std::map<DataAddress, DataPayload> entries);
+
     // -- 运行期 canonical 数据通道 --
     void put_data(const std::string& node_id, const std::string& pin_id,
                   const std::string& schema_id, const std::string& type_id, DataPayload payload);

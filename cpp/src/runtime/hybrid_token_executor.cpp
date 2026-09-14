@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
 
 #include <algorithm>
@@ -357,7 +358,7 @@ Result<bool> parse_boolean(const RunContext::DataPayload& payload) noexcept {
                    text.end());
         if (text == "1") return Result<bool>::Ok(true);
         if (text == "0") return Result<bool>::Ok(false);
-        const auto value = nlohmann::json::parse(text);
+        const auto value = io::parse_json_or_throw(text);
         if (!value.is_boolean()) {
             return Result<bool>::Error(Status::Error(
                 ErrorCode::kTypeMismatch, "Branch condition JSON value must be boolean"));
@@ -973,7 +974,7 @@ private:
             state.index = loop.index;
             state.started = now - std::chrono::milliseconds(loop.elapsed_ms);
             try {
-                state.items = nlohmann::json::parse(loop.items_json);
+                state.items = io::parse_json_or_throw(loop.items_json);
             } catch (const std::exception&) {
                 return runtime_error(nullptr, "Hybrid checkpoint loop items are invalid JSON");
             }
@@ -1154,7 +1155,7 @@ private:
                 }
                 try {
                     state.items =
-                        nlohmann::json::parse(std::string(payload->begin(), payload->end()));
+                        io::parse_json_or_throw(std::string(payload->begin(), payload->end()));
                 } catch (const std::exception&) {
                     fail(&node, runtime_error(&node, "Flow.ForEach items must be valid JSON"));
                     return;

@@ -1,3 +1,5 @@
+#include <array>
+#include "openocean/io/json.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 
 #include <algorithm>
@@ -146,10 +148,20 @@ Result<RunSnapshot> ProvenanceWriter::read_json(const std::filesystem::path& pat
             return read_error(ErrorCode::kIoError,
                               "Unable to open RunSnapshot file: " + path.string());
         }
-        const std::string payload((std::istreambuf_iterator<char>(file)),
-                                  std::istreambuf_iterator<char>());
-        auto json = nlohmann::json::parse(payload.begin(), payload.end(), nullptr, false);
-        if (json.is_discarded() || !json.is_object()) {
+        constexpr std::size_t limit = 128U * 1024U * 1024U;
+        std::string payload;
+        std::array<char, 65536> block{};
+        while (file) {
+            file.read(block.data(), static_cast<std::streamsize>(block.size()));
+            const auto count = static_cast<std::size_t>(file.gcount());
+            if (count > limit - payload.size()) return read_error(ErrorCode::kResourceExhausted, "Snapshot exceeds 128 MiB");
+            payload.append(block.data(), count);
+        }
+        if (!file.eof()) return read_error(ErrorCode::kIoError, "Snapshot read failed");
+        auto parsed = io::parse_json(payload, {.max_bytes = 128U * 1024U * 1024U});
+        if (!parsed.ok()) return Result<RunSnapshot>::Error(parsed.status());
+        auto json = std::move(parsed).value();
+        if (!json.is_object()) {
             return read_error(ErrorCode::kParseError,
                               "RunSnapshot file is not valid JSON object: " + path.string());
         }

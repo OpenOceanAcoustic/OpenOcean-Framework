@@ -1,7 +1,22 @@
+#include "openocean/io/json.hpp"
+#include <cmath>
 #include "openocean/contracts/field_binding.hpp"
 #include <charconv>
 namespace openocean::contracts {
 namespace {
+// Named old declaration adapter; new literals are already JSON values. Plain
+// unquoted old strings remain strings, but malformed containers/numbers fail.
+Result<nlohmann::json> legacy_literal(std::string_view value) {
+    auto parsed = io::parse_json(value);
+    if (parsed.ok()) return parsed;
+    auto first = value.find_first_not_of(" \t\r\n");
+    if (first != std::string_view::npos) {
+        const auto ch = value[first];
+        if (ch == '{' || ch == '[' || ch == '"' || ch == '-' || (ch >= '0' && ch <= '9'))
+            return parsed;
+    }
+    return Result<nlohmann::json>::Ok(std::string(value));
+}
 Result<core::FieldPath> resolve(std::string_view text, const PayloadSchema* schema) {
     if (schema) {
         const auto* declared = schema->field(text);
@@ -29,6 +44,11 @@ Result<core::FieldPath> resolve(std::string_view text, const PayloadSchema* sche
 }
 Status prepare_binding_paths(FieldBinding& binding, const PayloadSchema* source, const PayloadSchema* target) {
     auto candidate = binding;
+    if (candidate.source.type == BindingSourceType::kFixedValue && !candidate.source.literal) {
+        auto value = legacy_literal(candidate.source.value);
+        if (!value.ok()) return value.status();
+        candidate.source.literal = std::move(value).value();
+    }
     if (!candidate.target_path) {
         auto parsed = resolve(candidate.target_field, target);
         if (!parsed.ok()) return parsed.status();
@@ -41,6 +61,16 @@ Status prepare_binding_paths(FieldBinding& binding, const PayloadSchema* source,
         candidate.source.path = std::move(parsed).value();
     }
     for (auto& operation : candidate.mapping.operations) {
+        if (!operation.argument_value && (operation.kind == MappingOperationKind::kDefaultValue ||
+            operation.kind == MappingOperationKind::kScale || operation.kind == MappingOperationKind::kOffset)) {
+            auto value = operation.kind == MappingOperationKind::kDefaultValue ?
+                legacy_literal(operation.argument) : io::parse_json(operation.argument);
+            if (!value.ok()) return value.status();
+            operation.argument_value = std::move(value).value();
+        }
+        if ((operation.kind == MappingOperationKind::kScale || operation.kind == MappingOperationKind::kOffset) &&
+            (!operation.argument_value || !operation.argument_value->is_number() || !std::isfinite(operation.argument_value->get<double>())))
+            return Status::Error(ErrorCode::kSchemaViolation, "Numeric mapping argument must be finite");
         if (operation.kind != MappingOperationKind::kSelect || operation.path) continue;
         auto parsed = resolve(operation.argument, nullptr);
         if (!parsed.ok()) return parsed.status();
@@ -48,7 +78,8 @@ Status prepare_binding_paths(FieldBinding& binding, const PayloadSchema* source,
     }
     candidate.target_field.clear();
     candidate.source.field_path.clear();
-    for (auto& operation : candidate.mapping.operations) if (operation.path) operation.argument.clear();
+    if (candidate.source.literal) candidate.source.value.clear();
+    for (auto& operation : candidate.mapping.operations) if (operation.path || operation.argument_value) operation.argument.clear();
     binding = std::move(candidate);
     return Status::Ok();
 }
