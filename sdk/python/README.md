@@ -16,6 +16,30 @@ Use `Node("model").input(WaterColumn, "environment").output(Result, "result")`
 or `Node.from_callable` with explicit annotations. Private parameters use
 `parameters(RegisteredOptions)` and do not become data pins.
 
+For function-oriented development, declare contracts in the signature and select
+the model-private options type explicitly:
+
+```python
+def solve(environment: WaterColumn, *, options: ModelOptions) -> FieldResult:
+    ...
+
+interface = Node.from_callable("my.model", solve, parameters=ModelOptions)
+```
+
+`ModelOptions` must itself be a registered type. The signature must contain it
+exactly once; it generates a parameter schema, never a data input. Other arguments
+become named inputs, and the return annotation becomes the `result` output.
+Bound methods (`model.solve`) and annotated callable instances (`model`) use the
+same binder. No base plugin class or model instantiation by the SDK is required.
+Binding only generates interface metadata; it does not execute the callable,
+retain its mutable state, serialize the object, or bypass the managed worker.
+The worker still owns loading and invoking the implementation.
+
+Keep the node ID and signature argument names stable once published: argument
+names are port wire IDs, so renaming them is an explicit interface change.
+Use the manual typed builder for explicit semantic roles, multiple output ports,
+or compatibility aliases. The SDK does not guess roles from variable names.
+
 Generation rejects missing or undeclared dependencies and digest mismatches.
 Descriptors are pinned by SHA256 of exact UTF-8 file bytes. Generation uses only
 each package's declared closure: adding an unrelated package does not rewrite an

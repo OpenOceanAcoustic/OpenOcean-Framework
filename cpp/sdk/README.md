@@ -142,3 +142,32 @@ requires ASAN/UBSAN to detect controlled invalid operations, rejects mismatched
 compiler/frontend/string ABI/sanitizer contracts, then exercises the installed
 worker after hiding the SDK. These tests do not substitute for full sanitizer
 or coverage certification of the Framework.
+
+## Typed authoring interfaces
+
+The SDK retains textual wire IDs for serialization. Plugin code can declare
+stable, directional ports once and pass their objects to the existing builder:
+
+```cpp
+#include <openocean/plugin/sdk.hpp>
+#include <openocean/domain/marine_environment.hpp> // From the separate domain SDK.
+
+namespace ports {
+const openocean::plugin::InputPort<openocean::marine::WaterColumn>
+    environment{"environment", "environment"};
+const openocean::plugin::OutputPort<openocean::marine::WaterColumn>
+    result{"result"};
+}
+
+// Inside an authoring function:
+// auto spec = openocean::plugin::SdkNodeBuilder("my.model", "My Model")
+//     .input(ports::environment).output(ports::result).build();
+```
+
+Payload type and direction are part of the port's C++ type. Passing an output
+object to `input` is a compile-time error. Names and extensible semantic roles
+are declared at the interface boundary, rather than repeated in every caller.
+The overloads delegate to the same typed builder and preserve schema/manifest
+encoding. Existing `.input<T>(id, role)` interfaces remain supported.
+These objects describe ports; they do not hold runtime values or own resources.
+This change does not replace Engine/session/run identifiers with strong types.

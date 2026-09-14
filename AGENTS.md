@@ -202,6 +202,13 @@ field similarity or inheritance alone to infer compatibility. A derived contract
 exports a validated public view as an explicit typed output or adapter. Model
 private options are parameter schemas, not implicit data ports.
 
+Prefer typed values, directional port descriptors and domain-specific identifiers
+in new internal/developer APIs. Closed choices use enums or tagged variants;
+extensible domain roles retain registered identities instead of a framework-wide
+marine enum. Parse textual identities at boundaries and preserve their wire
+encoding. Use functions for transformations and objects for owned lifecycles;
+both authoring styles must converge on the same contracts and managed executor.
+
 Automatic data connections enumerate candidates and commit only unambiguous,
 graph-legal choices in one revision-checked edit; report ambiguities and preserve
 occupied inputs. Do not infer execution edges. Domain validators remain managed

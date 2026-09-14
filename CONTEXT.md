@@ -4,6 +4,7 @@
 
 产品 `0.0.2-alpha.1`，当前分支 `feat/domain-contracts`，领域工作基线 `33fadc9`。
 本轮新增通用契约生成、类型绑定、完整对象自动连接、独立领域包及模型接入。
+SDK 后续增加方向/数据类型端口对象与函数/对象方法参数识别，见[强类型入口记录](docs/framework/当前/后M20开发日志/2026-09-14_TYPED_INTERFACE_FOLLOWUP.md)。
 工作包状态为 **Implementing**；实现已合入开发分支，编译和静态核验记录见
 [领域集成索引](docs/framework/当前/后M20开发日志/2026-09-14_DOMAIN_INTEGRATION.md)。
 **测试、E2E、基准和压力验收按用户要求暂缓／未运行。Verified: false；Production Closed: false。**

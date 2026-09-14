@@ -369,3 +369,9 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
 - Confirmed lock, transport-bound, stale-response and cleanup defects have fixes and unrun regression cases. Public formats and generic acoustic boundaries remain compatible; Process byte transport and owner cleanup diagnostics are additive C++ APIs.
 - Evidence and unresolved SDK transaction/history/performance/platform risks: [audit index](后M20开发日志/2026-09-13_FUNCTIONAL_DECOUPLING_AUDIT.md). Current facts: [CONTEXT](../../../CONTEXT.md).
 - Changes are committed separately for extraction, stability and integration. No Verified or Production Closed claim.
+
+# 2026-09-14 - Typed SDK Authoring Follow-up
+
+- Directional C++ port objects and Python function/bound-method/callable-instance interfaces reduce repeated string metadata. Private options use an explicitly selected registered type.
+- Existing wire formats and managed execution paths remain unchanged. SDK compilation/static checks only; regressions unrun.
+- [Scope, evidence and remaining string APIs](后M20开发日志/2026-09-14_TYPED_INTERFACE_FOLLOWUP.md).
