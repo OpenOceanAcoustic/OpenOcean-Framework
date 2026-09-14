@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "openocean/contracts/identifiers.hpp"
+#include "openocean/identity/execution_identity.hpp"
 #include "openocean/identity/semantic_value.hpp"
 #include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
@@ -973,26 +974,10 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
               [](const auto& lhs, const auto& rhs) { return lhs.asset_id < rhs.asset_id; });
     std::sort(program.composite_call_sites.begin(), program.composite_call_sites.end(),
               [](const auto& lhs, const auto& rhs) { return lhs.node_id < rhs.node_id; });
-    hashing::HashBuilder program_digest;
-    program_digest.update("openocean.language.composite.v2");
-    program_digest.update(resolved.entry.package_digest);
-    for (const auto& compiled_callable : program.callables) {
-        program_digest.update(compiled_callable.asset_id);
-        program_digest.update(compiled_callable.asset_digest);
-    }
-    for (const auto& site : program.composite_call_sites) {
-        program_digest.update(site.node_id);
-        program_digest.update(site.package_digest);
-        program_digest.update(site.root_asset_id);
-        program_digest.update(site.dependency_lock_digest);
-        for (const auto& dependency : site.dependencies) {
-            program_digest.update(dependency.plugin_id);
-            program_digest.update(dependency.plugin_version);
-            program_digest.update(dependency.package_digest);
-            program_digest.update(dependency.interface_hash);
-        }
-    }
-    program.digest = program_digest.finalize().to_hex();
+    auto program_digest = identity::fingerprint_language_program(program);
+    if (!program_digest.ok())
+        return Result<compiler::LanguageProgram>::Error(program_digest.status());
+    program.digest = program_digest.value().to_hex();
     return Result<compiler::LanguageProgram>::Ok(std::move(program));
 }
 
@@ -1101,7 +1086,7 @@ Result<blueprint::Graph> load_installed_sample_graph(const fs::path& plugin_stor
     if (!raw.contains("id") && raw.contains("graph_id")) {
         raw["id"] = raw.value("graph_id", std::string{});
     }
-    return Result<blueprint::Graph>::Ok(blueprint::Graph::from_json(raw.dump()));
+    return blueprint::Graph::from_json_value(raw);
 }
 
 Result<runtime::RunContext::DataPayload> load_installed_sample_payload(

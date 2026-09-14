@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -8,6 +9,7 @@
 #include "fixture.hpp"
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/nodes/builtin_nodes.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 #ifndef OO_GIT_COMMIT
@@ -30,10 +32,16 @@ T require(Result<T> result) {
     return std::move(result).value();
 }
 void require(const Status& result) { check(result.ok(), result.message()); }
-std::string digest(std::string_view bytes) {
-    hashing::HashBuilder h;
-    h.update(bytes);
-    return h.finalize().to_hex();
+std::string digest(const Json& value) {
+    return require(identity::fingerprint_value("openocean.acceptance.semantic.v3", value)).to_hex();
+}
+template <class T>
+T decimal_argument(const std::string& text) {
+    T value{};
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    check(parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size(),
+          "argument must be a complete in-range decimal integer");
+    return value;
 }
 std::string file_digest(const fs::path& path) {
     if (fs::is_directory(path)) {
@@ -42,7 +50,7 @@ std::string file_digest(const fs::path& path) {
             if (entry.is_regular_file())
                 files[entry.path().lexically_relative(path).generic_string()] =
                     file_digest(entry.path());
-        return digest(Json(files).dump());
+        return digest(Json(files));
     }
     std::ifstream in(path, std::ios::binary);
     check(in.good(), "cannot read " + path.string());
@@ -202,7 +210,7 @@ struct Workload {
         app::GraphPatchOperation op;
         op.kind = app::GraphPatchKind::kSetNodePayloadJson;
         op.node_id = "call";
-        op.payload_json = value.dump();
+        op.payload = value;
         patch.operations.push_back(op);
         require(engine.apply_graph_patch(session(i), patch));
     }
@@ -304,8 +312,8 @@ Json record(app::OpenOceanEngine& engine, const app::EngineRunStatus& status, co
     return {{"worker_evidence", proof},
             {"run_id", status.run_id},
             {"lifecycle", std::string(app::to_string(status.lifecycle))},
-            {"semantic_digest", digest(outputs.dump())},
-            {"event_digest", digest(semantic_events.dump())},
+            {"semantic_digest", digest(outputs)},
+            {"event_digest", digest(semantic_events)},
             {"outputs", outputs},
             {"events", semantic_events},
             {"resource_final", observation(status.resources.current.observation)},
@@ -420,7 +428,7 @@ Json trace_benchmark(const fs::path& root, const std::string& mode, int repeats)
             if (value.node_id == "call")
                 outputs.push_back({value.pin_id, value.digest, value.size_bytes});
         check(!outputs.empty(), "trace benchmark missing public output");
-        auto value = digest(outputs.dump());
+        auto value = digest(outputs);
         if (expected.empty()) expected = value;
         check(value == expected, "trace workload semantic mismatch");
         if (i >= 0) samples.push_back(elapsed);
@@ -464,13 +472,13 @@ int run_acceptance(int argc, char** argv) {
             else if (arg == "--scenario")
                 scenario = value;
             else if (arg == "--repeats")
-                repeats = std::stoi(value);
+                repeats = decimal_argument<int>(value);
             else if (arg == "--artifact-bytes")
-                bytes = std::stoull(value);
+                bytes = decimal_argument<unsigned long long>(value);
             else if (arg == "--trace")
                 trace = value == "standard";
             else if (arg == "--duration-ms")
-                duration_ms = std::stoull(value);
+                duration_ms = decimal_argument<unsigned long long>(value);
             else
                 throw std::runtime_error("unknown argument: " + arg);
         }

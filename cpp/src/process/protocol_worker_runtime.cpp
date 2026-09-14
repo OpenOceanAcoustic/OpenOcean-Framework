@@ -361,7 +361,7 @@ namespace {
 
 [[nodiscard]] std::optional<wire::PayloadEnvelope> merge_stable_envelope_attributes(
     const Json& envelope_json, std::map<std::string, std::string>& attributes) {
-    auto envelope = wire::payload_envelope_from_json(envelope_json.dump());
+    auto envelope = wire::payload_envelope_from_json_object(envelope_json);
     if (envelope.is_error()) return std::nullopt;
     for (const auto& [key, value] :
          plugin_data_plane_envelope_attributes(envelope.value(), "process.worker.output")) {
@@ -395,7 +395,7 @@ namespace {
     }
 
     if (!descriptor_json.is_null()) {
-        auto descriptor = artifact::artifact_descriptor_from_json(descriptor_json.dump());
+        auto descriptor = artifact::artifact_descriptor_from_json_object(descriptor_json);
         if (descriptor.ok()) {
             output_artifact = descriptor.value();
             if (artifact::is_shared_memory_descriptor(descriptor.value())) {
@@ -794,8 +794,10 @@ Status install_protocol_worker_stateful_executor(
     }
     auto counter = std::make_shared<std::atomic<std::uint64_t>>(0);
     return registry.register_factory(
-        spec.pool_key.manifest_node_id, [spec, &pool_manager, run_id = std::move(run_id), counter,
-                                         cancellation = std::move(cancellation)]() mutable {
+        runtime::ExecutorKey::qualified(spec.pool_key.plugin_id, spec.pool_key.plugin_version,
+                                        spec.pool_key.manifest_node_id),
+        [spec, &pool_manager, run_id = std::move(run_id), counter,
+         cancellation = std::move(cancellation)]() mutable {
             const auto serial = counter->fetch_add(1, std::memory_order_relaxed) + 1;
             return std::make_unique<ProcessStatefulExecutor>(
                 spec, &pool_manager, run_id,

@@ -327,7 +327,14 @@ bool run_fault_matrix(ApkgValidationReport& report, const ApkgValidationOptions&
                     request.request_id = "certification-fault-" + fault.id;
                     request.run_id = "certification-fault-" + fault.id;
                     request.node_id = "apkg-certification";
-                    request.payload_json = fault.payload_json;
+                    auto payload = fault.resolved_payload();
+                    if (!payload.ok()) {
+                        check(report, prefix + ".payload", "fault", false,
+                              "invalid declared fault payload", payload.status());
+                        retain_first_failure(report);
+                        return false;
+                    }
+                    request.payload = std::move(payload).value();
                     request.timeout = std::chrono::milliseconds(fault.timeout_ms);
                     fault_result = lease.value().run(request);
                 }
@@ -367,7 +374,14 @@ bool run_fault_matrix(ApkgValidationReport& report, const ApkgValidationOptions&
                     request.request_id = "certification-recovery-" + fault.id;
                     request.run_id = "certification-recovery-" + fault.id;
                     request.node_id = "apkg-certification";
-                    request.payload_json = fixture.healthy_payload_json;
+                    auto payload = fixture.resolved_healthy_payload();
+                    if (!payload.ok()) {
+                        check(report, prefix + ".healthy_payload", "fault", false,
+                              "invalid declared healthy payload", payload.status());
+                        retain_first_failure(report);
+                        return false;
+                    }
+                    request.payload = std::move(payload).value();
                     // The healthy fixture performs a model computation, not a
                     // handshake. Use its resolved run budget, independently of
                     // the deliberately short injected-fault and health budgets.

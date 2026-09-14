@@ -454,7 +454,9 @@ Result<LoadedGraph> load_graph_for_cli(const CliOptions& options) noexcept try {
     if (schemas.is_error()) return Result<LoadedGraph>::Error(schemas.status());
 
     LoadedGraph loaded;
-    loaded.graph = blueprint::Graph::from_json(graph_text.value());
+    auto graph = blueprint::Graph::from_json_value(parsed_json.value());
+    if (!graph.ok()) return Result<LoadedGraph>::Error(graph.status());
+    loaded.graph = std::move(graph).value();
     loaded.compile_options = compile_options_from_schemas(std::move(schemas).value());
     return Result<LoadedGraph>::Ok(std::move(loaded));
 } catch (const std::exception& error) {

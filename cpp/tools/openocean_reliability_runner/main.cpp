@@ -115,7 +115,7 @@ openocean::process::ProcessRunRequest request(std::string id, const Json& payloa
     request.request_id = std::move(id);
     request.run_id = "reliability-run";
     request.node_id = "Reliability.Mock";
-    request.payload_json = payload.dump();
+    request.payload = payload;
     request.timeout = 2s;
     return request;
 }

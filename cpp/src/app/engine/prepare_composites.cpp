@@ -23,6 +23,8 @@
 #include "openocean/command/command_runtime.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/identity/execution_identity.hpp"
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/nodes/builtin_nodes.hpp"
 #include "openocean/process/process_pool.hpp"
 #include "openocean/process/protocol_worker_runtime.hpp"
@@ -83,9 +85,6 @@ using Json = nlohmann::ordered_json;
     const types::TypeRegistry& type_registry,
     const compiler::CompileOptions& compile_options) const {
     if (composites.empty()) return Status::Ok();
-    hashing::HashBuilder digest;
-    digest.update("openocean.language.composite.v1");
-    digest.update(plan.language.digest);
     if (plan.language.root_asset_id.empty()) {
         plan.language.root_asset_id = plan.graph_id;
     }
@@ -159,14 +158,13 @@ using Json = nlohmann::ordered_json;
         }
 
         const auto& spec = *prepared.package.package_spec.execution.composite;
-        hashing::HashBuilder lock_digest;
-        lock_digest.update("openocean.plugin_dependency_lock.v1");
+        auto lock_values = nlohmann::json::array();
         std::vector<compiler::CompiledPackageDependency> dependencies;
         for (const auto& dependency : spec.dependencies) {
-            lock_digest.update(dependency.plugin_id);
-            lock_digest.update(dependency.version);
-            lock_digest.update(dependency.package_digest);
-            lock_digest.update(dependency.interface_hash);
+            lock_values.push_back({{"plugin_id", dependency.plugin_id},
+                                   {"version", dependency.version},
+                                   {"package_digest", dependency.package_digest},
+                                   {"interface_hash", dependency.interface_hash}});
             dependencies.push_back({dependency.plugin_id, dependency.version,
                                     dependency.package_digest, dependency.interface_hash});
         }
@@ -175,20 +173,21 @@ using Json = nlohmann::ordered_json;
                             lhs.interface_hash) < std::tie(rhs.plugin_id, rhs.plugin_version,
                                                            rhs.package_digest, rhs.interface_hash);
         });
-        const auto lock_hex = lock_digest.finalize().to_hex();
-        plan.language.call_sites.push_back({prepared.node_id, spec.root_asset_id, {}, {}});
+        std::sort(lock_values.begin(), lock_values.end(), [](const auto& lhs, const auto& rhs) {
+            return std::tie(lhs.at("plugin_id"), lhs.at("version")) <
+                   std::tie(rhs.at("plugin_id"), rhs.at("version"));
+        });
+        auto lock_digest =
+            identity::fingerprint_value("openocean.compiled_dependency_lock.v3", lock_values);
+        if (!lock_digest.ok()) return lock_digest.status();
+        const auto lock_hex = lock_digest.value().to_hex();
+        plan.language.call_sites.push_back(
+            {prepared.node_id, spec.root_asset_id, {}, {}, plan.language.root_asset_id});
         plan.language.composite_call_sites.push_back(
             {prepared.node_id, prepared.package.entry.plugin_id,
              prepared.package.entry.plugin_version, prepared.package.entry.package_digest,
-             spec.root_asset_id, lock_hex, std::move(dependencies), spec.max_call_depth});
-        digest.update(prepared.node_id);
-        digest.update(prepared.package.entry.plugin_id);
-        digest.update(prepared.package.entry.plugin_version);
-        digest.update(prepared.package.entry.package_digest);
-        digest.update(spec.root_asset_id);
-        digest.update(spec.content_digest);
-        digest.update(spec.execution_digest);
-        digest.update(lock_hex);
+             spec.root_asset_id, lock_hex, std::move(dependencies), spec.max_call_depth,
+             plan.language.root_asset_id});
     }
     std::sort(plan.language.callables.begin(), plan.language.callables.end(),
               [](const auto& lhs, const auto& rhs) { return lhs.asset_id < rhs.asset_id; });
@@ -200,7 +199,9 @@ using Json = nlohmann::ordered_json;
               [](const auto& lhs, const auto& rhs) {
                   return std::tie(lhs.asset_id, lhs.node_id) < std::tie(rhs.asset_id, rhs.node_id);
               });
-    plan.language.digest = digest.finalize().to_hex();
+    auto digest = identity::fingerprint_language_program(plan.language);
+    if (!digest.ok()) return digest.status();
+    plan.language.digest = digest.value().to_hex();
     return Status::Ok();
 }
 

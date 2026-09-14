@@ -452,3 +452,15 @@ TEST_CASE("Blueprint editor groups keep unique memberships and survive removal t
     REQUIRE(graph.remove_edge(edge_id));
     CHECK(graph.validate().ok());
 }
+
+TEST_CASE("BlueprintGraph: malformed field bindings fail instead of disappearing",
+          "[unit][blueprint][structured]") {
+    auto graph = pipeline_mock_graph();
+    auto object = graph.to_json_value();
+    object["edges"][0]["field_bindings"] =
+        nlohmann::json::array({{{"target_path", nlohmann::json::array({"literal.key", 0})},
+                                {"target_field", "ambiguous.legacy"}}});
+    REQUIRE(Graph::from_json_value(object).is_error());
+    object["edges"][0]["field_bindings"] = "not-an-array";
+    REQUIRE(Graph::from_json_value(object).is_error());
+}
