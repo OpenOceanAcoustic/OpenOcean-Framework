@@ -63,7 +63,17 @@ struct EditorFieldSpec {
     EditorFieldImportance importance = EditorFieldImportance::kNormal;
     std::string widget;
     bool connectable = true;
+    std::optional<nlohmann::json> default_value_object{};
 };
+
+[[nodiscard]] inline Result<std::optional<nlohmann::json>> editor_field_default_object(
+    const EditorFieldSpec& field) {
+    contracts::FieldSchema schema;
+    schema.type = field.type;
+    schema.default_value = field.default_value;
+    schema.default_value_object = field.default_value_object;
+    return schema.resolved_default();
+}
 
 struct EditorPayloadSpec {
     std::string schema_id;

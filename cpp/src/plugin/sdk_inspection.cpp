@@ -4,6 +4,7 @@
 #include <system_error>
 #include <utility>
 
+#include "openocean/io/json.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/wire/stable_abi.hpp"
 #include "sdk_archive.hpp"
@@ -34,7 +35,7 @@ namespace sdk_detail {
 }
 }  // namespace sdk_detail
 
-Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_root) {
+Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_root) try {
     std::error_code ec;
     if (std::filesystem::is_regular_file(package_root, ec) && !ec) {
         auto extracted = extract_apkg_archive(package_root);
@@ -61,14 +62,18 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
     auto digests_text = read_text_file(package_root / "digests.json", "digests.json");
     if (digests_text.is_error()) return Result<ApkgPackage>::Error(digests_text.status());
 
-    const auto package_json = OrderedJson::parse(package_text.value(), nullptr, false);
+    auto parsed_package_json = io::parse_json(package_text.value());
+    if (!parsed_package_json.ok()) return Result<ApkgPackage>::Error(parsed_package_json.status());
+    const OrderedJson package_json = std::move(parsed_package_json).value();
     if (!package_json.is_object() ||
         package_json.value("format", "") != "openocean.apkg.directory.v1") {
         return Result<ApkgPackage>::Error(
             sdk_status(ErrorCode::kJsonSyntax, ".apkg package metadata is invalid", "package.json",
                        "Regenerate package.json with the SDK builder."));
     }
-    const auto digest_json = OrderedJson::parse(digests_text.value(), nullptr, false);
+    auto parsed_digest_json = io::parse_json(digests_text.value());
+    if (!parsed_digest_json.ok()) return Result<ApkgPackage>::Error(parsed_digest_json.status());
+    const OrderedJson digest_json = std::move(parsed_digest_json).value();
     if (!digest_json.is_object() ||
         digest_json.value("format", "") != "openocean.apkg.digests.v1" ||
         !digest_json.contains("files") || !digest_json["files"].is_object()) {
@@ -82,7 +87,9 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
     std::map<std::string, GeneratedFileKind> declared_kinds;
     if (package_json.contains("files") && package_json["files"].is_array()) {
         for (const auto& entry : package_json["files"]) {
-            if (!entry.is_object()) continue;
+            if (!entry.is_object())
+                return Result<ApkgPackage>::Error(ErrorCode::kTypeMismatch,
+                                                  "APKG file metadata entry must be an object");
             const auto path = entry.value("path", std::string{});
             const auto kind = generated_file_kind_from_string(entry.value("kind", std::string{}));
             if (path.empty() || kind == GeneratedFileKind::kUnknown ||
@@ -140,7 +147,9 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
             "digests.json.package_digest", "Rebuild the .apkg package before installing it."));
     }
 
-    auto manifest = PluginManifest::from_json(manifest_text.value());
+    auto parsed_manifest = PluginManifest::parse_json(manifest_text.value());
+    if (!parsed_manifest.ok()) return Result<ApkgPackage>::Error(parsed_manifest.status());
+    auto manifest = std::move(parsed_manifest).value();
     PluginManifestValidator validator;
     if (!validator.validate(manifest).ok()) {
         return Result<ApkgPackage>::Error(
@@ -191,7 +200,10 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
         if (interface_text.is_error()) {
             return Result<ApkgPackage>::Error(interface_text.status());
         }
-        const auto interface_json = OrderedJson::parse(interface_text.value(), nullptr, false);
+        auto parsed_interface_json = io::parse_json(interface_text.value());
+        if (!parsed_interface_json.ok())
+            return Result<ApkgPackage>::Error(parsed_interface_json.status());
+        const OrderedJson interface_json = std::move(parsed_interface_json).value();
         if (!interface_json.is_object() ||
             interface_json.value("format", "") != "openocean.stable_interface.v1" ||
             interface_json.value("stable_abi_version", "") != wire::kStableAbiVersion ||
@@ -215,6 +227,9 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
     inspected.file_digests = std::move(digests);
     inspected.package_digest = actual_package_digest;
     return Result<ApkgPackage>::Ok(std::move(inspected));
+} catch (const std::exception& error) {
+    return Result<ApkgPackage>::Error(ErrorCode::kJsonSyntax,
+                                      std::string("invalid APKG metadata: ") + error.what());
 }
 
 }  // namespace openocean::plugin

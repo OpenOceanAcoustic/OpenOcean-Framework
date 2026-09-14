@@ -56,12 +56,12 @@ contracts::ContractValidationResult validate_stub_package(const PluginStubPackag
                       base + ".entrypoint",
                       "Declare the generated class, factory, or executable token.");
         }
-        if (descriptor.body_json.empty()) {
+        if (descriptor.body_json.empty() && !descriptor.body) {
             add_error(result, "OO-SDK-STUB-008", "stub descriptor body_json is required",
                       base + ".body_json",
                       "Generate ordered JSON metadata for editor and SDK audit.");
         } else {
-            const auto parsed = io::parse_json(descriptor.body_json);
+            const auto parsed = plugin_stub_body(descriptor);
             if (!parsed.ok() || !parsed.value().is_object()) {
                 add_error(result, "OO-SDK-STUB-009",
                           "stub descriptor body_json must be a JSON object", base + ".body_json",

@@ -1,8 +1,8 @@
 #pragma once
 
 #include <compare>
-#include <nlohmann/json.hpp>
 #include <functional>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -57,22 +57,33 @@ OPENOCEAN_DECLARE_ID(PluginVersion);
 struct PackageVersionKey {
     PackageId package_id{};
     PluginVersion version{};
-    [[nodiscard]] static Result<PackageVersionKey> parse(std::string_view id, std::string_view ver) {
-        auto package=PackageId::parse(id); if(!package.ok()) return Result<PackageVersionKey>::Error(package.status());
-        auto version=PluginVersion::parse(ver); if(!version.ok()) return Result<PackageVersionKey>::Error(version.status());
-        return Result<PackageVersionKey>::Ok({std::move(package).value(),std::move(version).value()});
+    [[nodiscard]] static Result<PackageVersionKey> parse(std::string_view id,
+                                                         std::string_view ver) {
+        auto package = PackageId::parse(id);
+        if (!package.ok()) return Result<PackageVersionKey>::Error(package.status());
+        auto version = PluginVersion::parse(ver);
+        if (!version.ok()) return Result<PackageVersionKey>::Error(version.status());
+        return Result<PackageVersionKey>::Ok(
+            {std::move(package).value(), std::move(version).value()});
     }
     [[nodiscard]] static Result<PackageVersionKey> parse_legacy(std::string_view text) {
-        auto split=text.find('@');
-        if(split==text.npos || text.find('@',split+1)!=text.npos) return Result<PackageVersionKey>::Error(ErrorCode::kInvalidArgument,"ambiguous legacy package key");
-        return parse(text.substr(0,split),text.substr(split+1));
+        auto split = text.find('@');
+        if (split == text.npos || text.find('@', split + 1) != text.npos)
+            return Result<PackageVersionKey>::Error(ErrorCode::kInvalidArgument,
+                                                    "ambiguous legacy package key");
+        return parse(text.substr(0, split), text.substr(split + 1));
     }
     [[nodiscard]] Result<std::string> legacy_text() const {
-        if(package_id.empty() || version.empty() || package_id.value().find('@')!=std::string::npos || version.value().find('@')!=std::string::npos)
-            return Result<std::string>::Error(ErrorCode::kInvalidArgument,"package key cannot be represented by legacy catalog");
-        return Result<std::string>::Ok(package_id.value()+"@"+version.value());
+        if (package_id.empty() || version.empty() ||
+            package_id.value().find('@') != std::string::npos ||
+            version.value().find('@') != std::string::npos)
+            return Result<std::string>::Error(
+                ErrorCode::kInvalidArgument, "package key cannot be represented by legacy catalog");
+        return Result<std::string>::Ok(package_id.value() + "@" + version.value());
     }
-    [[nodiscard]] nlohmann::json to_json() const { return nlohmann::json::array({package_id.value(),version.value()}); }
+    [[nodiscard]] nlohmann::json to_json() const {
+        return nlohmann::json::array({package_id.value(), version.value()});
+    }
     [[nodiscard]] std::string diagnostic() const { return to_json().dump(); }
     [[nodiscard]] auto operator<=>(const PackageVersionKey&) const = default;
 };

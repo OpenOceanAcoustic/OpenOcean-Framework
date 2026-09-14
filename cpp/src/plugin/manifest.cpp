@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <unordered_set>
 
+#include "openocean/io/json.hpp"
 #include "openocean/io/yaml.hpp"
 #include "openocean/versioning/version_contract.hpp"
 
@@ -188,38 +189,41 @@ void from_json(const nlohmann::json& j, PluginManifest& manifest) {
     }
 }
 
-std::string PluginManifest::to_json() const {
-    nlohmann::json j = *this;
-    return j.dump();
-}
-
-PluginManifest PluginManifest::from_json(std::string_view json_text) {
+nlohmann::json PluginManifest::to_json_object() const { return nlohmann::json(*this); }
+std::string PluginManifest::to_json() const { return to_json_object().dump(); }
+Result<PluginManifest> PluginManifest::from_json_object(const nlohmann::json& value) try {
+    auto status = io::validate_json(value);
+    if (!status.ok()) return Result<PluginManifest>::Error(status);
+    if (!value.is_object())
+        return Result<PluginManifest>::Error(ErrorCode::kTypeMismatch,
+                                             "manifest must be an object");
     PluginManifest manifest;
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (j.is_discarded() || !j.is_object()) return manifest;
-    openocean::plugin::from_json(j, manifest);
-    return manifest;
+    openocean::plugin::from_json(value, manifest);
+    return Result<PluginManifest>::Ok(std::move(manifest));
+} catch (const std::exception& error) {
+    return Result<PluginManifest>::Error(ErrorCode::kParseError, error.what());
 }
-
+Result<PluginManifest> PluginManifest::parse_json(std::string_view text) {
+    auto value = io::parse_json(text);
+    if (!value.ok()) return Result<PluginManifest>::Error(value.status());
+    return from_json_object(value.value());
+}
+PluginManifest PluginManifest::from_json(std::string_view text) {
+    auto value = parse_json(text);
+    if (!value.ok()) throw std::invalid_argument(value.status().message());
+    return std::move(value).value();
+}
 std::string PluginManifest::to_yaml() const {
-    nlohmann::json j = *this;
-    auto yaml = io::json_to_yaml(j);
-    if (yaml.is_error()) return {};
-    return std::move(yaml).value();
+    auto value = io::json_to_yaml(to_json_object());
+    if (!value.ok()) throw std::invalid_argument(value.status().message());
+    return std::move(value).value();
 }
-
-PluginManifest PluginManifest::from_yaml(std::string_view yaml_text) noexcept {
-    PluginManifest manifest;
-    auto parsed = io::yaml_to_json(yaml_text);
-    if (parsed.is_error()) return manifest;
-    try {
-        const auto& j = parsed.value();
-        if (!j.is_object()) return manifest;
-        openocean::plugin::from_json(j, manifest);
-    } catch (...) {
-        return PluginManifest{};
-    }
-    return manifest;
+PluginManifest PluginManifest::from_yaml(std::string_view text) {
+    auto value = io::yaml_to_json(text);
+    if (!value.ok()) throw std::invalid_argument(value.status().message());
+    auto manifest = from_json_object(value.value());
+    if (!manifest.ok()) throw std::invalid_argument(manifest.status().message());
+    return std::move(manifest).value();
 }
 
 bool ManifestValidationResult::ok() const noexcept {

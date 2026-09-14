@@ -7,6 +7,7 @@
 #include <system_error>
 #include <utility>
 
+#include "openocean/contracts/identifiers.hpp"
 #include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
 #include "openocean/plugin/sdk.hpp"
@@ -17,6 +18,7 @@
 #include "sdk_package_spec.hpp"
 
 namespace openocean::plugin {
+using PackageKey = contracts::PackageVersionKey;
 using OrderedJson = nlohmann::ordered_json;
 namespace sdk_detail {}
 using namespace sdk_detail;
@@ -183,7 +185,8 @@ Result<ApkgPackage> build_composite_apkg_archive(const PluginPackageSpec& spec,
         }
 
         const auto dependency_identity = [](std::string_view plugin_id, std::string_view version) {
-            return std::string(plugin_id) + "@" + std::string(version);
+            return PackageKey{contracts::PackageId(std::string(plugin_id)),
+                              contracts::PluginVersion(std::string(version))};
         };
         const auto root_dependency_key =
             dependency_identity(spec.plugin.spec.plugin_id, spec.plugin.spec.version);
@@ -193,8 +196,8 @@ Result<ApkgPackage> build_composite_apkg_archive(const PluginPackageSpec& spec,
                        std::back_inserter(pending), [](const PluginDependencySpec& dependency) {
                            return std::pair<PluginDependencySpec, std::size_t>{dependency, 1U};
                        });
-        std::map<std::string, PluginDependencySpec> resolved;
-        std::map<std::string, std::vector<std::string>> dependency_graph;
+        std::map<PackageKey, PluginDependencySpec> resolved;
+        std::map<PackageKey, std::vector<PackageKey>> dependency_graph;
         for (const auto& dependency : composite.dependencies) {
             dependency_graph[root_dependency_key].push_back(
                 dependency_identity(dependency.plugin_id, dependency.version));
@@ -207,16 +210,16 @@ Result<ApkgPackage> build_composite_apkg_archive(const PluginPackageSpec& spec,
             const auto dependency_key =
                 dependency_identity(dependency.plugin_id, dependency.version);
             if (dependency_key == root_dependency_key) {
-                return Result<ApkgPackage>::Error(
-                    sdk_status(ErrorCode::kInvalidArgument,
-                               "composite dependency graph contains a cycle to the root package",
-                               dependency_key, "Remove recursive package dependencies."));
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kInvalidArgument,
+                    "composite dependency graph contains a cycle to the root package",
+                    dependency_key.diagnostic(), "Remove recursive package dependencies."));
             }
             if (depth > options.max_dependency_depth) {
-                return Result<ApkgPackage>::Error(
-                    sdk_status(ErrorCode::kResourceExhausted,
-                               "composite dependency depth exceeds build budget", dependency_key,
-                               "Flatten or split the dependency graph."));
+                return Result<ApkgPackage>::Error(sdk_status(
+                    ErrorCode::kResourceExhausted,
+                    "composite dependency depth exceeds build budget", dependency_key.diagnostic(),
+                    "Flatten or split the dependency graph."));
             }
             const auto resolved_it = resolved.find(dependency_key);
             if (resolved_it != resolved.end()) {
@@ -225,7 +228,7 @@ Result<ApkgPackage> build_composite_apkg_archive(const PluginPackageSpec& spec,
                     return Result<ApkgPackage>::Error(sdk_status(
                         ErrorCode::kPluginVersionMismatch,
                         "dependency graph binds one plugin version to conflicting facts",
-                        dependency_key,
+                        dependency_key.diagnostic(),
                         "Use one immutable package digest and interface hash per version."));
                 }
                 continue;
@@ -351,13 +354,13 @@ Result<ApkgPackage> build_composite_apkg_archive(const PluginPackageSpec& spec,
             });
         }
 
-        std::map<std::string, int> visit_state;
-        std::function<Status(const std::string&)> visit_dependency;
-        visit_dependency = [&](const std::string& key) -> Status {
+        std::map<PackageKey, int> visit_state;
+        std::function<Status(const PackageKey&)> visit_dependency;
+        visit_dependency = [&](const PackageKey& key) -> Status {
             const auto state = visit_state[key];
             if (state == 1) {
                 return sdk_status(ErrorCode::kInvalidArgument,
-                                  "composite dependency graph contains a cycle", key,
+                                  "composite dependency graph contains a cycle", key.diagnostic(),
                                   "Remove recursive package dependencies.");
             }
             if (state == 2) return Status::Ok();
@@ -382,7 +385,7 @@ Result<ApkgPackage> build_composite_apkg_archive(const PluginPackageSpec& spec,
                                                {}, false, spec.plugin.sdk_log);
     package.license_text = spec.plugin.license_text;
     package.certification_fault_fixture = spec.plugin.certification_fault_fixture;
-    package.package_spec_json = plugin_package_spec_to_json(spec).dump();
+    package.package_spec = plugin_package_spec_to_json(spec);
 
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto staging = std::filesystem::temp_directory_path() /

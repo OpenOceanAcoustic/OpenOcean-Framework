@@ -1,4 +1,5 @@
 #pragma once
+#include "openocean/base/result.hpp"
 /// @file manifest.hpp
 /// @brief Plugin manifest contract and validation for M02.
 
@@ -41,10 +42,13 @@ struct PluginManifest {
         return !(*this == rhs);
     }
 
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<PluginManifest> from_json_object(const nlohmann::json& value);
+    [[nodiscard]] static Result<PluginManifest> parse_json(std::string_view text);
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static PluginManifest from_json(std::string_view json_text);
     [[nodiscard]] std::string to_yaml() const;
-    [[nodiscard]] static PluginManifest from_yaml(std::string_view yaml_text) noexcept;
+    [[nodiscard]] static PluginManifest from_yaml(std::string_view yaml_text);
 };
 
 void to_json(nlohmann::json& j, const PluginManifest& manifest);

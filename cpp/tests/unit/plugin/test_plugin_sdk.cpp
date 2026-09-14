@@ -85,7 +85,7 @@ TEST_CASE("PluginSdk: generated stubs keep ordered payload metadata", "[unit][pl
     REQUIRE(python_stub->schema_id == std::string(kArithmeticRequestSchemaId));
     REQUIRE(python_stub->field_order == std::vector<std::string>{"lhs", "rhs"});
 
-    const auto body = nlohmann::ordered_json::parse(python_stub->body_json);
+    const auto body = plugin_stub_body(*python_stub).value();
     REQUIRE(body.at("target") == "python_pydantic");
     REQUIRE(body.at("class_name") == "SumRequestPayload");
     REQUIRE(body.at("fields").at(0).at("id") == "lhs");
@@ -95,7 +95,7 @@ TEST_CASE("PluginSdk: generated stubs keep ordered payload metadata", "[unit][pl
 
     const auto* command_stub = find_target(package.stubs, PluginStubTarget::kCommandExecutable);
     REQUIRE(command_stub != nullptr);
-    const auto command_body = nlohmann::ordered_json::parse(command_stub->body_json);
+    const auto command_body = plugin_stub_body(*command_stub).value();
     REQUIRE(command_stub->transport == "process");
     REQUIRE(command_body.at("arguments").at(0) == "--input");
     REQUIRE(command_body.at("staging").at("require_json_output") == true);
@@ -234,7 +234,7 @@ TEST_CASE("PluginSdk: python descriptor maps supported payload field types",
 
     const auto descriptor = build_python_pydantic_stub_descriptor(spec, payload, "TypesPayload");
     REQUIRE(descriptor.field_order.size() == payload.fields.size());
-    const auto body = nlohmann::ordered_json::parse(descriptor.body_json);
+    const auto body = plugin_stub_body(descriptor).value();
     const auto source = body.at("class_source").get<std::string>();
     REQUIRE(source.find("f0: str") != std::string::npos);
     REQUIRE(source.find("f1: float | None") != std::string::npos);
@@ -252,7 +252,7 @@ TEST_CASE("PluginSdk: python descriptor maps supported payload field types",
     empty_payload.schema_version = "1";
     const auto empty_descriptor =
         build_python_pydantic_stub_descriptor(spec, empty_payload, "EmptyPayload");
-    const auto empty_body = nlohmann::ordered_json::parse(empty_descriptor.body_json);
+    const auto empty_body = plugin_stub_body(empty_descriptor).value();
     REQUIRE(empty_body.at("class_source").get<std::string>().find("pass") != std::string::npos);
 }
 

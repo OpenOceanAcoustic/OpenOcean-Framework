@@ -13,6 +13,7 @@ from typing import Any, Mapping
 from .binding import Node
 from .descriptors import load_closure
 from .model import ContractError
+from .json_boundary import copy_json
 
 
 def editor_payload(contract: dict[str, Any], closure: list[str]) -> dict[str, Any]:
@@ -23,13 +24,14 @@ def editor_payload(contract: dict[str, Any], closure: list[str]) -> dict[str, An
                      "json" if kind in {"array", "ref"} else "artifact_ref" if kind == "artifact" else kind)
         field = {"id": spec["id"], "display_name": spec.get("display_name", spec["id"]),
                  "type": wire_type, "required": spec.get("required", True) and "default" not in spec,
-                 "default_value": json.dumps(spec["default"], separators=(",", ":")) if "default" in spec else "",
                  "display_order": index, "description": spec.get("description", ""),
                  "unit": spec.get("unit", ""), "group": spec.get("group", ""),
                  "importance": "advanced" if spec.get("advanced") else "normal",
                  "visibility": "advanced" if spec.get("advanced") else "normal",
                  "connectable": True, "enum_values": spec.get("enum", []),
                  "shape": spec.get("shape", []), "semantic_tags": [spec["role"]] if "role" in spec else []}
+        if "default" in spec:
+            field["default_value_object"] = copy_json(spec["default"])
         for bound in ("min", "max"):
             if bound in spec:
                 field[bound] = spec[bound]
@@ -96,7 +98,7 @@ def python_package_spec(*, plugin_id: str, version: str, name: str, nodes: list[
         files.append({"source_path": str(source.resolve()), "relative_path": relative,
                       "digest": "sha256:" + hashlib.sha256(source.read_bytes()).hexdigest()})
     return {"format": "openocean.plugin_package_spec.v3",
-            "required_capabilities": ["domain_contracts.v1"],
+            "required_capabilities": ["domain_contracts.v1", "structured_values.v1"],
             "plugin": {"plugin_id": plugin_id, "name": name, "version": version, "abi_version": "m14",
                        "runtime_requirements": [], "payloads": [payloads[key] for key in sorted(payloads)],
                        "nodes": exported_nodes},

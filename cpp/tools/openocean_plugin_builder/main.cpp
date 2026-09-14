@@ -148,7 +148,7 @@ int main(int argc, const char* const* argv) try {
         build_options.additional_files = std::move(runtime_files).value();
         for (auto& runtime_file : spec.execution.runtime_files) runtime_file.source_path.clear();
         spec.execution.source_executable.clear();
-        package.package_spec_json = plugin_package_spec_to_json(spec).dump();
+        package.package_spec = plugin_package_spec_to_json(spec);
 
         const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
         const auto directory = std::filesystem::temp_directory_path() /

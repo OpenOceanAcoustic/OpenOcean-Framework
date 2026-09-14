@@ -86,7 +86,7 @@ struct Workload {
         : engine(e), root(std::move(r)) {
         auto spec = acceptance::package(worker);
         check(spec.plugin.ok(), "reference plugin specification invalid");
-        spec.plugin.package_spec_json = plugin::plugin_package_spec_to_json(spec).dump();
+        spec.plugin.package_spec = plugin::plugin_package_spec_to_json(spec);
         auto package = require(plugin::build_apkg_package(spec.plugin, root / "reference.apkg"));
         require(engine.install_plugin(package.package_root));
         locks = {{"plugin_id", acceptance::plugin_id},

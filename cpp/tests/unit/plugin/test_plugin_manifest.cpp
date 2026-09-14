@@ -44,7 +44,7 @@ TEST_CASE("PluginManifest validator checks identity and unique node ids", "[unit
     auto invalid = manifest();
     invalid.nodes.push_back(invalid.nodes.front());
     REQUIRE_FALSE(validator.validate(invalid).ok());
-    REQUIRE(PluginManifest::from_yaml("plugin_id: [").plugin_id.empty());
+    REQUIRE_THROWS_AS(PluginManifest::from_yaml("plugin_id: ["), std::invalid_argument);
 }
 
 TEST_CASE("PluginManifest registry distinguishes versions", "[unit][plugin]") {

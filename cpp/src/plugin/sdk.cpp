@@ -157,12 +157,52 @@ SdkLogLevel sdk_log_level_from_string(std::string_view text) noexcept {
     return SdkLogLevel::kUnknown;
 }
 
+Result<nlohmann::ordered_json> plugin_stub_body(const PluginStubDescriptor& descriptor) {
+    if (descriptor.body && !descriptor.body_json.empty())
+        return Result<nlohmann::ordered_json>::Error(ErrorCode::kInvalidArgument,
+                                                     "stub body has both object and legacy text");
+    if (descriptor.body) {
+        auto status = io::validate_json(nlohmann::json(*descriptor.body));
+        if (!status.ok()) return Result<nlohmann::ordered_json>::Error(status);
+        if (!descriptor.body->is_object())
+            return Result<nlohmann::ordered_json>::Error(ErrorCode::kTypeMismatch,
+                                                         "stub body must be an object");
+        return Result<nlohmann::ordered_json>::Ok(*descriptor.body);
+    }
+    auto value = io::parse_json(descriptor.body_json);
+    if (!value.ok()) return Result<nlohmann::ordered_json>::Error(value.status());
+    if (!value.value().is_object())
+        return Result<nlohmann::ordered_json>::Error(ErrorCode::kTypeMismatch,
+                                                     "stub body must be an object");
+    return Result<nlohmann::ordered_json>::Ok(nlohmann::ordered_json(value.value()));
+}
+Result<std::optional<nlohmann::ordered_json>> sdk_package_spec_object(
+    const PluginSdkPackage& package) {
+    using Output = Result<std::optional<nlohmann::ordered_json>>;
+    if (package.package_spec && !package.package_spec_json.empty())
+        return Output::Error(ErrorCode::kInvalidArgument,
+                             "package spec has both object and legacy text");
+    if (package.package_spec) {
+        auto status = io::validate_json(nlohmann::json(*package.package_spec));
+        if (!status.ok()) return Output::Error(status);
+        if (!package.package_spec->is_object())
+            return Output::Error(ErrorCode::kTypeMismatch, "package spec must be an object");
+        return Output::Ok(package.package_spec);
+    }
+    if (package.package_spec_json.empty()) return Output::Ok(std::nullopt);
+    auto value = io::parse_json(package.package_spec_json);
+    if (!value.ok()) return Output::Error(value.status());
+    if (!value.value().is_object())
+        return Output::Error(ErrorCode::kTypeMismatch, "package spec must be an object");
+    return Output::Ok(nlohmann::ordered_json(value.value()));
+}
+
 bool PluginStubDescriptor::operator==(const PluginStubDescriptor& rhs) const noexcept {
     return target == rhs.target && name == rhs.name && plugin_id == rhs.plugin_id &&
            plugin_version == rhs.plugin_version && manifest_node_id == rhs.manifest_node_id &&
            schema_id == rhs.schema_id && schema_version == rhs.schema_version &&
            entrypoint == rhs.entrypoint && transport == rhs.transport && protocol == rhs.protocol &&
-           body_json == rhs.body_json && field_order == rhs.field_order &&
+           body_json == rhs.body_json && body == rhs.body && field_order == rhs.field_order &&
            requires_shared_artifacts == rhs.requires_shared_artifacts;
 }
 

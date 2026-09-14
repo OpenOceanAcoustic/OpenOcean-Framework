@@ -45,9 +45,30 @@ PayloadValueType payload_value_type_from_string(std::string_view text) noexcept 
     return PayloadValueType::kUnknown;
 }
 
-bool FieldSchema::operator==(const FieldSchema& rhs) const noexcept {
+Result<std::optional<nlohmann::json>> FieldSchema::resolved_default() const {
+    using Output = Result<std::optional<nlohmann::json>>;
+    if (default_value_object && !default_value.empty())
+        return Output::Error(ErrorCode::kInvalidArgument,
+                             "field default has both object and legacy text");
+    if (default_value_object) {
+        auto status = io::validate_json(*default_value_object);
+        if (!status.ok()) return Output::Error(status);
+        return Output::Ok(default_value_object);
+    }
+    if (default_value.empty()) return Output::Ok(std::nullopt);
+    auto parsed = io::parse_json(default_value);
+    if (parsed.ok()) return Output::Ok(std::move(parsed).value());
+    if (type == PayloadValueType::kString)
+        return Output::Ok(nlohmann::json(default_value));  // Explicit legacy raw-string spelling.
+    return Output::Error(parsed.status());
+}
+
+bool FieldSchema::operator==(const FieldSchema& rhs) const {
+    auto left_default = resolved_default();
+    auto right_default = rhs.resolved_default();
+    if (!left_default.ok() || !right_default.ok()) return false;
     return id == rhs.id && type == rhs.type && required == rhs.required &&
-           default_value == rhs.default_value && unit == rhs.unit && min == rhs.min &&
+           left_default.value() == right_default.value() && unit == rhs.unit && min == rhs.min &&
            max == rhs.max && enum_values == rhs.enum_values && shape == rhs.shape &&
            semantic_tags == rhs.semantic_tags && description == rhs.description && path == rhs.path;
 }
@@ -91,6 +112,10 @@ ContractValidationResult PayloadSchema::validate() const {
         if (!path.ok() || !paths.insert(path.value()).second)
             result.add_error("OO-CONTRACT-SCHEMA-PATH", "field path is invalid or duplicated",
                              "fields.path", "Declare unique explicit field paths.");
+        auto default_result = field_schema.resolved_default();
+        if (!default_result.ok())
+            result.add_error("OO-CONTRACT-SCHEMA-DEFAULT", default_result.status().message(),
+                             "fields.default", "Use one typed default value.");
         if (field_schema.id.empty()) {
             result.add_error("OO-CONTRACT-SCHEMA-003", "payload field requires id", "fields[].id",
                              "Give every field a stable id.");
@@ -135,7 +160,9 @@ nlohmann::json PayloadSchema::to_json_object() const {
         if (field_schema.path) f["path"] = field_schema.path->to_json();
         f["type"] = std::string(to_string(field_schema.type));
         f["required"] = field_schema.required;
-        f["default_value"] = field_schema.default_value;
+        auto default_result = field_schema.resolved_default();
+        if (!default_result.ok()) throw std::invalid_argument(default_result.status().message());
+        if (default_result.value()) f["default_value_object"] = *default_result.value();
         f["unit"] = field_schema.unit;
         if (field_schema.min) f["min"] = *field_schema.min;
         if (field_schema.max) f["max"] = *field_schema.max;
@@ -183,6 +210,12 @@ Result<PayloadSchema> PayloadSchema::from_json_object(const nlohmann::json& j) n
             field_schema.type = payload_value_type_from_string(item.value("type", ""));
             field_schema.required = item.value("required", false);
             field_schema.default_value = item.value("default_value", "");
+            if (item.contains("default_value_object"))
+                field_schema.default_value_object = item.at("default_value_object");
+            auto default_result = field_schema.resolved_default();
+            if (!default_result.ok()) return Result<PayloadSchema>::Error(default_result.status());
+            field_schema.default_value_object = std::move(default_result).value();
+            field_schema.default_value.clear();
             field_schema.unit = item.value("unit", "");
             if (auto it = item.find("min"); it != item.end() && it->is_number()) {
                 field_schema.min = it->get<double>();
@@ -210,7 +243,7 @@ Result<PayloadSchema> PayloadSchema::from_json_object(const nlohmann::json& j) n
     return Result<PayloadSchema>::Error(ErrorCode::kParseError, "invalid PayloadSchema JSON");
 }
 
-bool PayloadSchema::operator==(const PayloadSchema& rhs) const noexcept {
+bool PayloadSchema::operator==(const PayloadSchema& rhs) const {
     return schema_id == rhs.schema_id && schema_version == rhs.schema_version &&
            contract_package_closure == rhs.contract_package_closure &&
            description == rhs.description && fields == rhs.fields;

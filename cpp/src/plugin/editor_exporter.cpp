@@ -35,6 +35,12 @@ contracts::FieldSchema to_field_schema(const EditorFieldSpec& spec) {
     field.type = spec.type;
     field.required = spec.required;
     field.default_value = spec.default_value;
+    field.default_value_object = spec.default_value_object;
+    auto default_result = field.resolved_default();
+    if (default_result.ok()) {
+        field.default_value_object = std::move(default_result).value();
+        field.default_value.clear();
+    }
     field.unit = spec.unit;
     field.min = spec.min;
     field.max = spec.max;
@@ -98,7 +104,9 @@ OrderedJson field_to_editor_json(const EditorFieldSpec& field, const EditorExpor
     j["display_order"] = field.display_order;
     j["type"] = std::string(contracts::to_string(field.type));
     j["required"] = field.required;
-    j["default_value"] = field.default_value;
+    auto default_result = editor_field_default_object(field);
+    if (!default_result.ok()) throw std::invalid_argument(default_result.status().message());
+    if (default_result.value()) j["default_value_object"] = *default_result.value();
     j["unit"] = field.unit;
     if (field.min) j["min"] = *field.min;
     if (field.max) j["max"] = *field.max;

@@ -168,7 +168,9 @@ namespace sdk_detail {
     j["display_order"] = field.display_order;
     j["type"] = owned(contracts::to_string(field.type));
     j["required"] = field.required;
-    j["default_value"] = field.default_value;
+    auto default_result = editor_field_default_object(field);
+    if (!default_result.ok()) throw std::invalid_argument(default_result.status().message());
+    if (default_result.value()) j["default_value_object"] = *default_result.value();
     j["unit"] = field.unit;
     if (field.min) j["min"] = *field.min;
     if (field.max) j["max"] = *field.max;
@@ -244,17 +246,11 @@ namespace sdk_detail {
     return "None";
 }
 [[nodiscard]] bool python_default_literal(const EditorFieldSpec& field, std::string& out) {
-    if (field.default_value.empty()) return false;
-    auto parsed = io::parse_json(field.default_value);
-    if (parsed.ok()) {
-        out = python_literal_from_json(OrderedJson(parsed.value()));
-        return true;
-    }
-    if (field.type == contracts::PayloadValueType::kString) {
-        out = OrderedJson(field.default_value).dump();
-        return true;
-    }
-    return false;
+    auto parsed = editor_field_default_object(field);
+    if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
+    if (!parsed.value()) return false;
+    out = python_literal_from_json(OrderedJson(*parsed.value()));
+    return true;
 }
 [[nodiscard]] std::string pydantic_class_source(const EditorPayloadSpec& payload,
                                                 const std::string& class_name) {
@@ -328,7 +324,7 @@ PluginStubDescriptor build_cpp_sdk_stub_descriptor(const EditorPluginSpec& spec)
     descriptor.entrypoint = "openocean::plugin::PluginSdkBuilder";
     descriptor.transport = "in_process";
     descriptor.protocol = "openocean.plugin.sdk.v1";
-    descriptor.body_json = body.dump();
+    descriptor.body = std::move(body);
     return descriptor;
 }
 
@@ -364,7 +360,7 @@ PluginStubDescriptor build_python_pydantic_stub_descriptor(const EditorPluginSpe
     descriptor.entrypoint = std::move(class_name);
     descriptor.transport = "in_process";
     descriptor.protocol = "pydantic.v2";
-    descriptor.body_json = body.dump();
+    descriptor.body = std::move(body);
     descriptor.field_order = std::move(order);
     return descriptor;
 }
@@ -397,7 +393,7 @@ PluginStubDescriptor build_command_executable_stub_descriptor(const EditorPlugin
     descriptor.entrypoint = std::move(executable_token);
     descriptor.transport = "process";
     descriptor.protocol = "openocean.command_runtime.v1";
-    descriptor.body_json = body.dump();
+    descriptor.body = std::move(body);
     return descriptor;
 }
 
@@ -437,7 +433,7 @@ PluginStubDescriptor build_process_worker_stub_descriptor(const EditorPluginSpec
     descriptor.entrypoint = std::move(executable_token);
     descriptor.transport = "process_pool";
     descriptor.protocol = protocol;
-    descriptor.body_json = body.dump();
+    descriptor.body = std::move(body);
     descriptor.requires_shared_artifacts = shared_artifacts;
     return descriptor;
 }
@@ -502,36 +498,21 @@ namespace sdk_detail {
     return graph;
 }
 void set_sample_field(OrderedJson& root, std::string_view field_path, OrderedJson value) {
-    auto* current = &root;
-    std::size_t offset = 0;
-    while (offset < field_path.size()) {
-        const auto separator = field_path.find('.', offset);
-        const auto terminal = separator == std::string_view::npos;
-        const auto segment =
-            field_path.substr(offset, terminal ? field_path.size() - offset : separator - offset);
-        if (terminal) {
-            (*current)[std::string(segment)] = std::move(value);
-            return;
-        }
-        auto& child = (*current)[std::string(segment)];
-        if (!child.is_object()) child = OrderedJson::object();
-        current = &child;
-        offset = separator + 1U;
-    }
+    auto path = core::FieldPath::parse_legacy_dot(field_path);
+    if (!path.ok()) throw std::invalid_argument(path.status().message());
+    nlohmann::json object = root;
+    auto status = path.value().assign(object, nlohmann::json(value), true);
+    if (!status.ok()) throw std::invalid_argument(status.message());
+    root = std::move(object);
 }
 [[nodiscard]] OrderedJson sample_payload_for(const EditorPayloadSpec& payload) {
     OrderedJson sample = OrderedJson::object();
     for (const auto& field : stable_fields(payload)) {
         OrderedJson value;
-        if (!field.default_value.empty()) {
-            const auto parsed = io::parse_json(field.default_value);
-            if (!parsed.ok()) {
-                if (field.type != contracts::PayloadValueType::kString)
-                    throw std::invalid_argument(parsed.status().message());
-                value = field.default_value;
-            } else {
-                value = parsed.value();
-            }
+        auto default_result = editor_field_default_object(field);
+        if (!default_result.ok()) throw std::invalid_argument(default_result.status().message());
+        if (default_result.value()) {
+            value = *default_result.value();
         } else {
             switch (field.type) {
                 case contracts::PayloadValueType::kString:
@@ -658,10 +639,14 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         }
     }
 
+    auto package_spec_result = sdk_package_spec_object(package);
+    if (!package_spec_result.ok())
+        throw std::invalid_argument(package_spec_result.status().message());
+    const auto package_spec = std::move(package_spec_result).value();
     // The declared package entrypoint is independent of the source file name.
     auto runtime_destination = [&](const std::filesystem::path& executable) {
-        if (!package.package_spec_json.empty()) {
-            const auto spec = OrderedJson(io::parse_json_or_throw(package.package_spec_json));
+        if (package_spec) {
+            const auto& spec = *package_spec;
             if (spec.is_object() && spec.contains("execution") && spec["execution"].is_object()) {
                 const auto entrypoint = spec["execution"].value("entrypoint", std::string{});
                 const auto destination = io::path_from_utf8(entrypoint);
@@ -679,14 +664,16 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
     };
 
     auto packaged_stub = [&](const PluginStubDescriptor& descriptor) {
-        auto body = OrderedJson(io::parse_json_or_throw(descriptor.body_json));
+        auto parsed_body = plugin_stub_body(descriptor);
+        if (!parsed_body.ok()) throw std::invalid_argument(parsed_body.status().message());
+        auto body = std::move(parsed_body).value();
         const auto executable = io::path_from_utf8(descriptor.entrypoint);
         std::error_code ec;
         if (body.is_object() && (explicitly_supplied(executable) ||
                                  (std::filesystem::is_regular_file(executable, ec) && !ec))) {
             body["executable"] = rel_string(runtime_destination(executable));
         }
-        return body.is_object() ? body.dump() : descriptor.body_json;
+        return body.dump();
     };
 
     for (const auto& descriptor : package.stubs.descriptors) {
@@ -704,7 +691,9 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
             files.push_back(
                 GeneratedFile{GeneratedFileKind::kCppStub, relative_path, std::move(source)});
         } else if (descriptor.target == PluginStubTarget::kPythonPydantic) {
-            const auto body = OrderedJson(io::parse_json_or_throw(descriptor.body_json));
+            auto parsed_body = plugin_stub_body(descriptor);
+            if (!parsed_body.ok()) throw std::invalid_argument(parsed_body.status().message());
+            const auto body = std::move(parsed_body).value();
             std::string source;
             if (body.is_object() && body.contains("class_source") &&
                 body["class_source"].is_string()) {
@@ -746,9 +735,9 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
             GeneratedFile{GeneratedFileKind::kLicense, "LICENSE.txt", package.license_text});
     }
 
-    if (!package.package_spec_json.empty()) {
+    if (package_spec) {
         files.push_back(GeneratedFile{GeneratedFileKind::kPackageSpec, "package-spec.json",
-                                      package.package_spec_json});
+                                      package_spec->dump()});
     }
 
     if (options.include_samples && !package.spec.nodes.empty()) {

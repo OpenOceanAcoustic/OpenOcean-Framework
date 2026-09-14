@@ -41,7 +41,9 @@ struct FieldSchema {
     std::string description;
     std::optional<core::FieldPath> path{};
 
-    [[nodiscard]] bool operator==(const FieldSchema& rhs) const noexcept;
+    std::optional<nlohmann::json> default_value_object{};
+    [[nodiscard]] Result<std::optional<nlohmann::json>> resolved_default() const;
+    [[nodiscard]] bool operator==(const FieldSchema& rhs) const;
     [[nodiscard]] bool operator!=(const FieldSchema& rhs) const noexcept { return !(*this == rhs); }
 };
 
@@ -61,7 +63,7 @@ struct PayloadSchema {
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static Result<PayloadSchema> from_json(std::string_view json_text) noexcept;
 
-    [[nodiscard]] bool operator==(const PayloadSchema& rhs) const noexcept;
+    [[nodiscard]] bool operator==(const PayloadSchema& rhs) const;
     [[nodiscard]] bool operator!=(const PayloadSchema& rhs) const noexcept {
         return !(*this == rhs);
     }

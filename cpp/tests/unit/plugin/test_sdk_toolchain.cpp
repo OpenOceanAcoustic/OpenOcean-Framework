@@ -387,9 +387,11 @@ TEST_CASE("SDK Toolchain: typed payload ADL codec generates schema and envelope"
 
     const auto payload_with_defaults =
         typed_payload_from_value(value, "example.sdk.nested_simulation_input.defaults.v1", "1");
-    REQUIRE(payload_with_defaults.fields[0].default_value == R"("TL")");
-    REQUIRE(payload_with_defaults.fields[2].default_value == R"("range-dependent")");
-    REQUIRE(payload_with_defaults.fields[3].default_value == "[10.0,30.0]");
+    REQUIRE(payload_with_defaults.fields[0].default_value_object == nlohmann::json("TL"));
+    REQUIRE(payload_with_defaults.fields[2].default_value_object ==
+            nlohmann::json("range-dependent"));
+    REQUIRE(payload_with_defaults.fields[3].default_value_object ==
+            nlohmann::json::array({10.0, 30.0}));
 
     const auto payload_json = typed_payload_to_json(value);
     REQUIRE(payload_json.at("environment").at("model") == "range-dependent");
@@ -558,14 +560,15 @@ TEST_CASE("SDK Toolchain: interface_bind emits process worker shared artifact ca
     REQUIRE(process_descriptor->transport == "process_pool");
     REQUIRE(process_descriptor->requires_shared_artifacts);
 
-    const auto body = nlohmann::json::parse(process_descriptor->body_json);
+    const auto body = plugin_stub_body(*process_descriptor).value();
     REQUIRE(body.at("capabilities").at("shared_artifacts") == true);
     REQUIRE(body.at("capabilities").at("artifact_transports").at(0) == "shared_memory");
     REQUIRE(body.at("capabilities").at("shared_artifact_layouts") ==
             nlohmann::json::array({"openocean.shared.v2"}));
     const auto file_only =
         build_process_worker_stub_descriptor(package.spec, toolchain_node(), "${WORKER}", false);
-    REQUIRE(nlohmann::json::parse(file_only.body_json)
+    REQUIRE(plugin_stub_body(file_only)
+                .value()
                 .at("capabilities")
                 .at("shared_artifact_layouts")
                 .empty());

@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 
+#include "openocean/contracts/identifiers.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/wire/stable_abi.hpp"
 using namespace openocean;
@@ -80,4 +81,85 @@ TEST_CASE("Package parser rejects duplicate metadata before publishing a spec",
         plugin::plugin_package_spec_from_json("{\"format\":\"a\",\"format\":\"b\"}").is_error());
     REQUIRE(
         plugin::plugin_package_spec_from_json_object(nlohmann::ordered_json::array()).is_error());
+}
+
+TEST_CASE("SDK metadata keeps object state and rejects dual legacy representations",
+          "[sdk][structured]") {
+    plugin::PluginStubDescriptor descriptor;
+    descriptor.body = nlohmann::ordered_json{{"text", "{literal}"}};
+    REQUIRE(plugin::plugin_stub_body(descriptor).ok());
+    REQUIRE(descriptor.body_json.empty());
+    descriptor.body_json = "{}";
+    REQUIRE(plugin::plugin_stub_body(descriptor).is_error());
+    plugin::PluginSdkPackage package;
+    package.package_spec = nlohmann::ordered_json::object();
+    REQUIRE(plugin::sdk_package_spec_object(package).ok());
+    package.package_spec_json = "{}";
+    REQUIRE(plugin::sdk_package_spec_object(package).is_error());
+    contracts::FieldSchema field;
+    field.type = contracts::PayloadValueType::kString;
+    field.default_value_object = "{literal}";
+    auto value = field.resolved_default();
+    REQUIRE(value.ok());
+    REQUIRE(value.value() == nlohmann::json("{literal}"));
+    field.default_value = "legacy";
+    REQUIRE(field.resolved_default().is_error());
+    auto object_field = field;
+    object_field.default_value.clear();
+    object_field.default_value_object = "legacy";
+    field.default_value_object.reset();
+    REQUIRE(field == object_field);
+    value = field.resolved_default();
+    REQUIRE(value.ok());
+    REQUIRE(value.value() == nlohmann::json("legacy"));
+}
+TEST_CASE("Package identity separates delimiter-bearing components", "[sdk][structured]") {
+    const auto left = contracts::PackageVersionKey::parse("alpha@beta", "gamma");
+    const auto right = contracts::PackageVersionKey::parse("alpha", "beta@gamma");
+    REQUIRE(left.ok());
+    REQUIRE(right.ok());
+    REQUIRE(left.value() != right.value());
+    REQUIRE(left.value().legacy_text().is_error());
+    REQUIRE(contracts::PackageVersionKey::parse_legacy("alpha@beta@gamma").is_error());
+    const auto regular = contracts::PackageVersionKey::parse_legacy("alpha@1.2.3");
+    REQUIRE(regular.ok());
+    REQUIRE(regular.value().package_id.value() == "alpha");
+    REQUIRE(regular.value().version.value() == "1.2.3");
+    REQUIRE(
+        plugin::PluginManifest::parse_json("{\"plugin_id\":\"a\",\"plugin_id\":\"b\"}").is_error());
+}
+
+TEST_CASE("Structured metadata capabilities guard defaults and literal composite paths",
+          "[sdk][structured]") {
+    plugin::PluginPackageSpec spec;
+    spec.format = std::string(plugin::kPluginPackageSpecV3Format);
+    plugin::EditorPayloadSpec payload;
+    payload.schema_id = "example.schema";
+    payload.schema_version = "1";
+    plugin::EditorFieldSpec field;
+    field.id = "value";
+    field.type = contracts::PayloadValueType::kString;
+    field.default_value_object = "{literal}";
+    payload.fields.push_back(field);
+    spec.plugin.spec.payloads.push_back(payload);
+    auto encoded = plugin::plugin_package_spec_to_json(spec);
+    REQUIRE(encoded["plugin"]["payloads"][0]["fields"][0]["default_value_object"] == "{literal}");
+    REQUIRE(encoded["required_capabilities"] ==
+            nlohmann::ordered_json::array({"domain_contracts.v1", "structured_values.v1"}));
+    encoded["required_capabilities"] = nlohmann::ordered_json::array({"domain_contracts.v1"});
+    auto refused = plugin::plugin_package_spec_from_json_object(encoded);
+    REQUIRE(refused.is_error());
+    REQUIRE(refused.status().message().find("structured_values.v1") != std::string::npos);
+    plugin::CompositeProgramSpec composite;
+    plugin::CompositePublicPortBinding binding;
+    auto path = core::FieldPath::from_segments({core::FieldPathSegment::key("literal.dot")});
+    REQUIRE(path.ok());
+    binding.path = std::move(path).value();
+    composite.public_bindings.push_back(binding);
+    spec.execution.composite = std::move(composite);
+    encoded = plugin::plugin_package_spec_to_json(spec);
+    REQUIRE(encoded["execution"]["composite"]["public_bindings"][0]["path"] ==
+            nlohmann::json::array({"literal.dot"}));
+    spec.format = std::string(plugin::kPluginPackageSpecV2Format);
+    REQUIRE_THROWS(plugin::plugin_package_spec_to_json(spec));
 }

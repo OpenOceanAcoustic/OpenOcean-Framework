@@ -153,7 +153,7 @@ def header(package: dict[str, Any], packages: list[dict[str, Any]],
             if "enum" in field:
                 lines.append("            field.enum_values = " + literal(field["enum"]) + ";")
             if "default" in field:
-                lines.append("            field.default_value = " + cpp_string(json.dumps(field["default"], separators=(",", ":"))) + ";")
+                lines.append("            field.default_value_object = " + cpp_json_object(field["default"]) + ";")
             if field.get("advanced"):
                 lines.append("            field.importance = EditorFieldImportance::kAdvanced;")
                 lines.append('            field.visibility = "advanced";')

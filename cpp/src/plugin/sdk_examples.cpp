@@ -61,14 +61,14 @@ namespace sdk_detail {
         .build();
 }
 [[nodiscard]] EditorPayloadSpec core_chain_request_payload() {
-    auto number = [](std::string id, std::string display_name, std::string default_value,
+    auto number = [](std::string id, std::string display_name, double default_value,
                      std::size_t order) {
         EditorFieldSpec spec;
         spec.id = std::move(id);
         spec.display_name = std::move(display_name);
         spec.type = contracts::PayloadValueType::kFloat64;
         spec.required = true;
-        spec.default_value = std::move(default_value);
+        spec.default_value_object = default_value;
         spec.unit = "1";
         spec.description = "Deterministic numeric input for the CoreChain APKG gate.";
         spec.display_order = order;
@@ -84,7 +84,7 @@ namespace sdk_detail {
     mode.display_name = "Mode";
     mode.type = contracts::PayloadValueType::kString;
     mode.required = false;
-    mode.default_value = "\"sum\"";
+    mode.default_value_object = "sum";
     mode.description = "Mock worker mode. CoreChain v1 uses sum.";
     mode.display_order = 3;
     mode.group = "Runtime";
@@ -95,8 +95,8 @@ namespace sdk_detail {
 
     return SdkPayloadBuilder(owned(kCoreChainRequestSchemaId), "1")
         .description("Stable request payload for the OpenOcean CoreChain APKG gate.")
-        .field(number("lhs", "Left", "1.0", 1))
-        .field(number("rhs", "Right", "1.0", 2))
+        .field(number("lhs", "Left", 1.0, 1))
+        .field(number("rhs", "Right", 1.0, 2))
         .field(std::move(mode))
         .build();
 }
@@ -221,7 +221,7 @@ PluginSdkPackage build_core_chain_process_worker_package(std::string worker_entr
                                                      PluginNodeActivationMode::kExecAction});
     package_spec.execution.kind = PackageExecutionKind::kNativeWorker;
     package_spec.execution.entrypoint = rel_string(packaged_worker);
-    package.package_spec_json = plugin_package_spec_to_json(package_spec).dump();
+    package.package_spec = plugin_package_spec_to_json(package_spec);
     return package;
 }
 

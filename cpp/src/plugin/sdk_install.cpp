@@ -9,6 +9,7 @@
 #include <system_error>
 #include <utility>
 
+#include "openocean/contracts/identifiers.hpp"
 #include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
 #include "openocean/plugin/contract_package.hpp"
@@ -20,6 +21,7 @@
 #include "sdk_store_write_lock.hpp"
 
 namespace openocean::plugin {
+using PackageKey = contracts::PackageVersionKey;
 using OrderedJson = nlohmann::ordered_json;
 namespace sdk_detail {}
 using namespace sdk_detail;
@@ -290,9 +292,13 @@ Result<InstalledPluginPackage> install_single_apkg_package(
             if (!entry.is_object()) continue;
             const auto root = io::path_from_utf8(entry.value("install_root", std::string{}));
             auto text = read_text_file(root / "manifest.json", "registry.json.packages.manifest");
-            if (text.is_error()) continue;
-            auto manifest = PluginManifest::from_json(text.value());
-            if (!manifest.plugin_id.empty()) manifests.push_back(std::move(manifest));
+            if (text.is_error())
+                return Result<InstalledPluginPackage>::Error(rollback_transaction(text.status()));
+            auto manifest = PluginManifest::parse_json(text.value());
+            if (!manifest.ok())
+                return Result<InstalledPluginPackage>::Error(
+                    rollback_transaction(manifest.status()));
+            manifests.push_back(std::move(manifest).value());
         }
         if (!manifests.empty()) {
             auto installed_generation =
@@ -325,8 +331,9 @@ struct CompositeInstallCandidate {
     std::filesystem::path source_path;
     bool is_root = false;
 };
-[[nodiscard]] std::string package_identity(std::string_view plugin_id, std::string_view version) {
-    return std::string(plugin_id) + "@" + std::string(version);
+[[nodiscard]] PackageKey package_identity(std::string_view plugin_id, std::string_view version) {
+    return {contracts::PackageId(std::string(plugin_id)),
+            contracts::PluginVersion(std::string(version))};
 }
 [[nodiscard]] const GeneratedFile* package_file(const ApkgPackage& package, std::string_view path) {
     const auto it = std::find_if(
@@ -452,8 +459,8 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
         std::filesystem::remove_all(extraction_root, cleanup_ec);
     };
 
-    std::map<std::string, CompositeInstallCandidate> candidates;
-    std::vector<std::string> discovery_queue;
+    std::map<PackageKey, CompositeInstallCandidate> candidates;
+    std::vector<PackageKey> discovery_queue;
     CompositeInstallCandidate root_candidate;
     root_candidate.package = std::move(root_package).value();
     root_candidate.source_path = package_root;
@@ -499,7 +506,8 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
                     return Result<InstalledPluginPackage>::Error(sdk_status(
                         ErrorCode::kPluginVersionMismatch,
                         "bundled dependencies contain the same version with different digests",
-                        nested_key, "Bundle one immutable digest for each plugin id and version."));
+                        nested_key.diagnostic(),
+                        "Bundle one immutable digest for each plugin id and version."));
                 }
                 continue;
             }
@@ -518,20 +526,20 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
     }
     auto registry = std::move(registry_result).value();
 
-    std::map<std::string, int> visit_state;
-    std::vector<std::string> install_order;
-    std::set<std::string> referenced_bundles;
-    std::function<Status(const std::string&, std::size_t)> visit;
-    visit = [&](const std::string& key, std::size_t depth) -> Status {
+    std::map<PackageKey, int> visit_state;
+    std::vector<PackageKey> install_order;
+    std::set<PackageKey> referenced_bundles;
+    std::function<Status(const PackageKey&, std::size_t)> visit;
+    visit = [&](const PackageKey& key, std::size_t depth) -> Status {
         if (depth > kMaxCompositeInstallDepth) {
             return sdk_status(ErrorCode::kResourceExhausted,
-                              "composite dependency depth exceeds install budget", key,
+                              "composite dependency depth exceeds install budget", key.diagnostic(),
                               "Flatten or split the dependency graph.");
         }
         const auto state = visit_state[key];
         if (state == 1) {
             return sdk_status(ErrorCode::kInvalidArgument,
-                              "composite dependency graph contains a cycle", key,
+                              "composite dependency graph contains a cycle", key.diagnostic(),
                               "Remove recursive package dependencies.");
         }
         if (state == 2) return Status::Ok();
@@ -540,7 +548,7 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
         const auto candidate_it = candidates.find(key);
         if (candidate_it == candidates.end()) {
             return sdk_status(ErrorCode::kPluginNotFound, "dependency candidate is unavailable",
-                              key, "Install or bundle the exact dependency.");
+                              key.diagnostic(), "Install or bundle the exact dependency.");
         }
         const auto* candidate_spec_file =
             package_file(candidate_it->second.package, "package-spec.json");
@@ -565,7 +573,8 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
                                                     dependency.interface_hash)) {
                         return sdk_status(
                             ErrorCode::kPluginVersionMismatch,
-                            "bundled dependency does not match the exact lock", dependency_key,
+                            "bundled dependency does not match the exact lock",
+                            dependency_key.diagnostic(),
                             "Rebuild the bundle from the locked package and interface.");
                     }
                     auto status = visit(dependency_key, depth + 1U);
@@ -579,7 +588,8 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
                     installed->value("package_digest", "") != dependency.package_digest) {
                     return sdk_status(
                         ErrorCode::kPluginNotFound,
-                        "locked dependency is neither bundled nor installed", dependency_key,
+                        "locked dependency is neither bundled nor installed",
+                        dependency_key.diagnostic(),
                         "Install the exact dependency or rebuild with bundling enabled.");
                 }
                 bool interface_match = false;
@@ -592,7 +602,8 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
                 }
                 if (!interface_match) {
                     return sdk_status(ErrorCode::kPluginVersionMismatch,
-                                      "installed dependency interface hash drifted", dependency_key,
+                                      "installed dependency interface hash drifted",
+                                      dependency_key.diagnostic(),
                                       "Install the exact locked interface.");
                 }
             }
@@ -612,8 +623,8 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
             cleanup();
             return Result<InstalledPluginPackage>::Error(
                 sdk_status(ErrorCode::kInvalidArgument,
-                           "composite package contains an unreferenced bundled dependency", key,
-                           "Remove undeclared packages from the bundle."));
+                           "composite package contains an unreferenced bundled dependency",
+                           key.diagnostic(), "Remove undeclared packages from the bundle."));
         }
     }
 
@@ -624,10 +635,11 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
         if (existing != nullptr) {
             if (existing->value("package_digest", "") != candidate.package.package_digest) {
                 cleanup();
-                return Result<InstalledPluginPackage>::Error(sdk_status(
-                    ErrorCode::kPluginVersionMismatch,
-                    "installed package identity conflicts with immutable bundle digest", key,
-                    "Install the composite into a clean store or use a new version."));
+                return Result<InstalledPluginPackage>::Error(
+                    sdk_status(ErrorCode::kPluginVersionMismatch,
+                               "installed package identity conflicts with immutable bundle digest",
+                               key.diagnostic(),
+                               "Install the composite into a clean store or use a new version."));
             }
             if (candidate.is_root) {
                 if (options.mode == PluginInstallMode::kEnsureExisting) {
@@ -644,8 +656,8 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
                 cleanup();
                 return Result<InstalledPluginPackage>::Error(
                     sdk_status(ErrorCode::kPluginVersionMismatch,
-                               "composite root package version is already installed", key,
-                               "Build a new immutable version."));
+                               "composite root package version is already installed",
+                               key.diagnostic(), "Build a new immutable version."));
             }
             continue;
         }
@@ -691,8 +703,8 @@ Result<InstalledPluginPackage> install_apkg_package_under_write_lock(
     cleanup();
     if (!installed_root.has_value()) {
         return Result<InstalledPluginPackage>::Error(
-            sdk_status(ErrorCode::kInternal, "composite root package was not published", root_key,
-                       "Retry installation into a clean plugin store."));
+            sdk_status(ErrorCode::kInternal, "composite root package was not published",
+                       root_key.diagnostic(), "Retry installation into a clean plugin store."));
     }
     return Result<InstalledPluginPackage>::Ok(std::move(*installed_root));
 }
@@ -828,9 +840,12 @@ Result<RemovedPluginPackage> uninstall_apkg_package_under_write_lock(
             auto text = read_text_file(
                 io::path_from_utf8(entry.value("install_root", std::string{})) / "manifest.json",
                 "registry.json.packages.manifest");
-            if (text.is_error()) continue;
-            auto manifest = PluginManifest::from_json(text.value());
-            if (!manifest.plugin_id.empty()) manifests.push_back(std::move(manifest));
+            if (text.is_error())
+                return Result<RemovedPluginPackage>::Error(restore_transaction(text.status()));
+            auto manifest = PluginManifest::parse_json(text.value());
+            if (!manifest.ok())
+                return Result<RemovedPluginPackage>::Error(restore_transaction(manifest.status()));
+            manifests.push_back(std::move(manifest).value());
         }
         auto installed_generation = options.hot_reload->install_generation(std::move(manifests));
         if (installed_generation.is_error() || installed_generation.value() != generation) {

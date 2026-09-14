@@ -37,15 +37,21 @@ namespace sdk_detail {
     return key;
 }
 [[nodiscard]] OrderedJson composite_binding_json(const CompositePublicPortBinding& binding) {
-    return OrderedJson{{"public_pin_id", binding.public_pin_id},
-                       {"direction", owned(to_string(binding.direction))},
-                       {"kind", owned(to_string(binding.kind))},
-                       {"schema_id", binding.schema_id},
-                       {"type_id", binding.type_id},
-                       {"internal_asset_id", binding.internal_asset_id},
-                       {"internal_node_id", binding.internal_node_id},
-                       {"internal_pin_id", binding.internal_pin_id},
-                       {"field_path", binding.field_path}};
+    OrderedJson value{{"public_pin_id", binding.public_pin_id},
+                      {"direction", owned(to_string(binding.direction))},
+                      {"kind", owned(to_string(binding.kind))},
+                      {"schema_id", binding.schema_id},
+                      {"type_id", binding.type_id},
+                      {"internal_asset_id", binding.internal_asset_id},
+                      {"internal_node_id", binding.internal_node_id},
+                      {"internal_pin_id", binding.internal_pin_id}};
+    if (binding.path && !binding.field_path.empty())
+        throw std::invalid_argument("composite binding has both path and legacy field_path");
+    auto path = binding.path ? Result<core::FieldPath>::Ok(*binding.path)
+                             : core::FieldPath::parse_legacy_dot(binding.field_path);
+    if (!path.ok()) throw std::invalid_argument(path.status().message());
+    value["path"] = path.value().to_json();
+    return value;
 }
 [[nodiscard]] CompositePublicPortBinding composite_binding_from_json(const OrderedJson& json) {
     CompositePublicPortBinding binding;
@@ -58,6 +64,13 @@ namespace sdk_detail {
     binding.internal_node_id = json.value("internal_node_id", "");
     binding.internal_pin_id = json.value("internal_pin_id", "");
     binding.field_path = json.value("field_path", "");
+    if (json.contains("path") && !binding.field_path.empty())
+        throw std::invalid_argument("composite binding has both path and legacy field_path");
+    auto path = json.contains("path") ? core::FieldPath::from_json(json.at("path"))
+                                      : core::FieldPath::parse_legacy_dot(binding.field_path);
+    if (!path.ok()) throw std::invalid_argument(path.status().message());
+    binding.path = std::move(path).value();
+    binding.field_path.clear();
     return binding;
 }
 [[nodiscard]] OrderedJson dependency_json(const PluginDependencySpec& dependency) {
@@ -125,7 +138,6 @@ namespace sdk_detail {
                      {"display_name", field.display_name},
                      {"type", owned(contracts::to_string(field.type))},
                      {"required", field.required},
-                     {"default_value", field.default_value},
                      {"unit", field.unit},
                      {"enum_values", field.enum_values},
                      {"shape", field.shape},
@@ -138,6 +150,9 @@ namespace sdk_detail {
                      {"importance", std::string(to_string(field.importance))},
                      {"widget", field.widget},
                      {"connectable", field.connectable}};
+    auto default_result = editor_field_default_object(field);
+    if (!default_result.ok()) throw std::invalid_argument(default_result.status().message());
+    if (default_result.value()) json["default_value_object"] = *default_result.value();
     json["min"] = field.min.has_value() ? OrderedJson(*field.min) : OrderedJson(nullptr);
     json["max"] = field.max.has_value() ? OrderedJson(*field.max) : OrderedJson(nullptr);
     return json;
@@ -149,6 +164,12 @@ namespace sdk_detail {
     field.type = contracts::payload_value_type_from_string(json.value("type", ""));
     field.required = json.value("required", false);
     field.default_value = json.value("default_value", "");
+    if (json.contains("default_value_object"))
+        field.default_value_object = json.at("default_value_object");
+    auto default_result = editor_field_default_object(field);
+    if (!default_result.ok()) throw std::invalid_argument(default_result.status().message());
+    field.default_value_object = std::move(default_result).value();
+    field.default_value.clear();
     field.unit = json.value("unit", "");
     if (json.contains("min") && json["min"].is_number()) field.min = json["min"].get<double>();
     if (json.contains("max") && json["max"].is_number()) field.max = json["max"].get<double>();
@@ -437,6 +458,12 @@ contracts::ContractValidationResult validate_plugin_package_spec(const PluginPac
                     add_error(result, "package_spec.composite_binding",
                               "composite public binding is incomplete", path);
                 }
+                if (binding.path && !binding.field_path.empty())
+                    add_error(result, "package_spec.composite_binding_path",
+                              "binding has both path and legacy field_path", path);
+                if (!binding.path && !core::FieldPath::parse_legacy_dot(binding.field_path).ok())
+                    add_error(result, "package_spec.composite_binding_path",
+                              "binding field path is malformed", path);
                 if (binding.kind == CompositePortKind::kData &&
                     (binding.schema_id.empty() || binding.type_id.empty())) {
                     add_error(result, "package_spec.composite_binding_type",
@@ -599,7 +626,8 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
                                  {"input_artifact_field", spec.execution.cli.input_artifact_field},
                                  {"output_file_field", spec.execution.cli.output_file_field}}}}}};
     if (spec.format == kPluginPackageSpecV3Format)
-        json["required_capabilities"] = OrderedJson::array({"domain_contracts.v1"});
+        json["required_capabilities"] =
+            OrderedJson::array({"domain_contracts.v1", "structured_values.v1"});
     json["execution"]["runtime_files"] = OrderedJson::array();
     for (const auto& file : spec.execution.runtime_files) {
         json["execution"]["runtime_files"].push_back(
@@ -639,6 +667,26 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
         json["certification_fault_fixture"] =
             certification_fault_fixture_to_json(*spec.plugin.certification_fault_fixture);
     }
+    // Old-format serialization is an explicit compatibility boundary.
+    if (spec.format != kPluginPackageSpecV3Format) {
+        for (auto& payload : json["plugin"]["payloads"])
+            for (auto& field : payload["fields"]) {
+                if (field.contains("default_value_object")) {
+                    field["default_value"] = field["default_value_object"].dump();
+                    field.erase("default_value_object");
+                }
+            }
+        if (json["execution"].contains("composite"))
+            for (auto& binding : json["execution"]["composite"]["public_bindings"]) {
+                auto path = core::FieldPath::from_json(binding.at("path"));
+                if (!path.ok()) throw std::invalid_argument(path.status().message());
+                auto legacy = path.value().legacy_dot();
+                if (!legacy.ok())
+                    throw std::invalid_argument("composite path requires structured_values.v1");
+                binding["field_path"] = std::move(legacy).value();
+                binding.erase("path");
+            }
+    }
     return json;
 }
 
@@ -656,9 +704,25 @@ Result<PluginPackageSpec> plugin_package_spec_from_json_object(const OrderedJson
         spec.format = json.value("format", "");
         const auto capabilities = json.value("required_capabilities", std::vector<std::string>{});
         if ((spec.format == kPluginPackageSpecV3Format &&
-             capabilities != std::vector<std::string>{"domain_contracts.v1"}) ||
+             capabilities != std::vector<std::string>{"domain_contracts.v1"} &&
+             capabilities !=
+                 std::vector<std::string>{"domain_contracts.v1", "structured_values.v1"}) ||
             (spec.format != kPluginPackageSpecV3Format && !capabilities.empty()))
             throw std::invalid_argument("unsupported or missing required contract capabilities");
+        const bool structured = std::find(capabilities.begin(), capabilities.end(),
+                                          "structured_values.v1") != capabilities.end();
+        if (!structured) {
+            for (const auto& payload : json.at("plugin").at("payloads"))
+                for (const auto& field : payload.at("fields"))
+                    if (field.contains("default_value_object"))
+                        throw std::invalid_argument("default object requires structured_values.v1");
+            if (json.at("execution").contains("composite"))
+                for (const auto& binding :
+                     json.at("execution").at("composite").at("public_bindings"))
+                    if (binding.contains("path"))
+                        throw std::invalid_argument(
+                            "composite segment path requires structured_values.v1");
+        }
         spec.plugin.spec = editor_spec_from_json(json.at("plugin"));
         const auto& execution = json.at("execution");
         spec.execution.kind = package_execution_kind_from_string(execution.value("kind", ""));

@@ -193,7 +193,8 @@ struct CompositePublicPortBinding {
     std::string internal_asset_id;
     std::string internal_node_id;
     std::string internal_pin_id;
-    std::string field_path;
+    std::string field_path;  // Legacy dot-path input.
+    std::optional<core::FieldPath> path{};
 
     [[nodiscard]] bool operator==(const CompositePublicPortBinding&) const = default;
 };
@@ -331,6 +332,7 @@ struct PluginStubDescriptor {
     std::string body_json;
     std::vector<std::string> field_order;
     bool requires_shared_artifacts = false;
+    std::optional<nlohmann::ordered_json> body{};
 
     [[nodiscard]] bool operator==(const PluginStubDescriptor& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const PluginStubDescriptor& rhs) const noexcept {
@@ -573,9 +575,9 @@ public:
         spec.connectable = options.connectable;
         if (capture_defaults_) {
             if constexpr (kIsOptional<T>) {
-                if (value.has_value()) spec.default_value = default_json(*value).dump();
+                if (value.has_value()) spec.default_value_object = default_json(*value);
             } else if constexpr (!IsArtifactDescriptor<T>::value) {
-                spec.default_value = default_json(value).dump();
+                spec.default_value_object = default_json(value);
             }
         }
         spec.display_order = next_order_++;
@@ -1093,11 +1095,17 @@ struct PluginSdkPackage {
     SdkLogOptions sdk_log;
     std::optional<CertificationFaultFixture> certification_fault_fixture;
     std::string license_text;
-    std::string package_spec_json;
+    std::string package_spec_json;  // Legacy text input only; new authoring uses package_spec.
+    std::optional<nlohmann::ordered_json> package_spec{};
 
     [[nodiscard]] bool ok() const noexcept { return export_result.ok() && stubs.ok(); }
     [[nodiscard]] const PluginManifest& manifest() const noexcept { return export_result.manifest; }
 };
+
+[[nodiscard]] Result<nlohmann::ordered_json> plugin_stub_body(
+    const PluginStubDescriptor& descriptor);
+[[nodiscard]] Result<std::optional<nlohmann::ordered_json>> sdk_package_spec_object(
+    const PluginSdkPackage& package);
 
 inline constexpr std::string_view kPluginPackageSpecFormat = "openocean.plugin_package_spec.v1";
 inline constexpr std::string_view kPluginPackageSpecV2Format = "openocean.plugin_package_spec.v2";
