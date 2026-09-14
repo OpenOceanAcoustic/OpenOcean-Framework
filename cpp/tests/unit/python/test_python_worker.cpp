@@ -49,7 +49,8 @@ TEST_CASE("Python domain requests preserve private parameters and bounded grants
     REQUIRE(decoded.value().resources.has_value());
     CHECK(decoded.value().resources->threads == 1);
     CHECK(decoded.value().output_contracts.at("result").schema_id == "domain.result");
-    CHECK(nlohmann::json::parse(decoded.value().parameters_json).at("numerical_step") == 2.0);
+    REQUIRE(decoded.value().parameters.has_value());
+    CHECK(decoded.value().parameters->at("numerical_step") == 2.0);
     request.resources->memory_bytes = 0;
     CHECK_FALSE(python::python_worker_request_to_json(request).ok());
     auto invalid = nlohmann::json::parse(encoded.value());
@@ -1386,4 +1387,23 @@ TEST_CASE("PythonWorkerBridge: multiport activation isolates inputs and stages a
         CHECK_FALSE(std::filesystem::exists(result.at("cwd").get<std::string>()));
     }
     CHECK(std::filesystem::is_empty(temp.root));
+}
+
+TEST_CASE("Python worker parameter objects own their data and reject mixed DTO fields",
+          "[python][structured]") {
+    python::PythonWorkerRequest request;
+    request.request_id = "run";
+    request.node_id = "node";
+    nlohmann::json parameters = {{"literal", "{not a JSON object}"}};
+    request.parameters = parameters;
+    parameters["literal"] = "edited";
+    auto encoded = python::python_worker_request_to_json(request);
+    REQUIRE(encoded.ok());
+    auto decoded = python::python_worker_request_from_json(encoded.value());
+    REQUIRE(decoded.ok());
+    REQUIRE(decoded.value().parameters->at("literal") == "{not a JSON object}");
+    request.parameters_json = "{}";
+    REQUIRE_FALSE(python::python_worker_request_to_json(request).ok());
+    REQUIRE_FALSE(
+        python::python_worker_request_from_json(R"({"kind":"run","kind":"result"})").ok());
 }

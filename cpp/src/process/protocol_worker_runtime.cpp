@@ -14,6 +14,7 @@
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/process/plugin_data_plane.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
@@ -275,7 +276,8 @@ void emit_worker_console_diagnostics(runtime::RunContext& context, const compile
     }
 }
 
-[[nodiscard]] std::vector<runtime::ExecutorKey> manifest_ids(const ProtocolWorkerRuntimeOptions& options) {
+[[nodiscard]] std::vector<runtime::ExecutorKey> manifest_ids(
+    const ProtocolWorkerRuntimeOptions& options) {
     std::vector<runtime::ExecutorKey> ids;
     ids.reserve(options.specs_by_executor_key.size() + options.specs_by_manifest_node_id.size() +
                 1U);
@@ -568,7 +570,11 @@ ProcessRunResult ProtocolWorkerSimulationSession::command(std::string command_na
                                                           std::string payload_json) {
     ProcessRunRequest request;
     request.cancellation = cancellation_;
-    request.request_id = run_id_ + "." + node_id_ + "." + std::to_string(++sequence_);
+    auto request_identity = identity::fingerprint_value(
+        "openocean.protocol_worker_request.v2",
+        nlohmann::json{{"run_id", run_id_}, {"node_id", node_id_}, {"sequence", ++sequence_}});
+    if (!request_identity.ok()) throw std::runtime_error(request_identity.status().message());
+    request.request_id = request_identity.value().to_hex();
     request.run_id = run_id_;
     request.node_id = node_id_;
     request.command = std::move(command_name);

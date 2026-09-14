@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "openocean/diagnostics/severity.hpp"
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/io/json.hpp"
 #include "openocean/process/one_shot_process.hpp"
 #include "openocean/resource/scoped_temp_dir.hpp"
@@ -361,7 +362,11 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
         request.cancellation = context.cancellation_token();
         request.worker_budget = executor_options->worker_budget;
         request.budget_owner = executor_options->budget_owner;
-        request.request_id = context.run_id() + ":" + node.node_id;
+        auto request_identity = identity::fingerprint_value(
+            "openocean.python_activation.v2",
+            nlohmann::json{{"run_id", context.run_id()}, {"node_id", node.node_id}});
+        if (!request_identity.ok()) throw std::runtime_error(request_identity.status().message());
+        request.request_id = request_identity.value().to_hex();
         request.node_id = node.node_id;
         request.manifest_node_id = node.manifest_node_id;
         request.adapter_id = node.adapter_id;

@@ -2,6 +2,7 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
+#include "openocean/io/json.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
@@ -111,8 +112,8 @@ Status install_arithmetic_example_executor(runtime::NodeExecutorRegistry& regist
         const auto payload =
             ctx.get_data(node.node_id, input->pin_id, input->schema_id, input->type_id);
         const auto text = std::string(payload.begin(), payload.end());
-        const auto parsed = nlohmann::json::parse(text, nullptr, false);
-        if (parsed.is_discarded() || !parsed.is_object()) {
+        auto decoded = io::parse_json(text);
+        if (!decoded.ok() || !decoded.value().is_object()) {
             auto status =
                 sdk_error(ErrorCode::kJsonSyntax,
                           "arithmetic node input payload is not a JSON object", node, input->pin_id,
@@ -120,6 +121,7 @@ Status install_arithmetic_example_executor(runtime::NodeExecutorRegistry& regist
             throw std::runtime_error(status.message());
         }
 
+        const auto& parsed = decoded.value();
         const auto lhs = required_number(parsed, "lhs", node);
         const auto rhs = required_number(parsed, "rhs", node);
         OrderedJson result;

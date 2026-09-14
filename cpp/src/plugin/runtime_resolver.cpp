@@ -11,6 +11,7 @@
 #include <tuple>
 #include <utility>
 
+#include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
 
 namespace openocean::plugin {
@@ -78,7 +79,9 @@ constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
         read_file_limited(store_root / "registry.json", kMaxResolverJsonBytes, "registry.json");
     if (text.is_error()) return Result<Json>::Error(text.status());
 
-    const auto registry = Json::parse(text.value(), nullptr, false);
+    auto decoded_registry = io::parse_json(text.value(), {.max_bytes = kMaxResolverJsonBytes});
+    if (!decoded_registry.ok()) return Result<Json>::Error(decoded_registry.status());
+    Json registry = std::move(decoded_registry).value();
     if (!registry.is_object() ||
         registry.value("format", std::string{}) != "openocean.plugin_store.v1" ||
         !registry.contains("packages") || !registry["packages"].is_array()) {
@@ -126,7 +129,9 @@ constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
         if (!rel.starts_with("stubs/process/") || file.relative_path.extension() != ".json") {
             continue;
         }
-        const auto parsed = Json::parse(file.content, nullptr, false);
+        auto decoded_parsed = io::parse_json(file.content, {.max_bytes = kMaxResolverJsonBytes});
+        if (!decoded_parsed.ok()) return Result<Json>::Error(decoded_parsed.status());
+        Json parsed = std::move(decoded_parsed).value();
         if (!parsed.is_object()) continue;
         const auto node = parsed.value("node", Json::object());
         if (parsed.value("target", std::string{}) == "process_worker" &&
@@ -146,7 +151,9 @@ constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
         if (!rel.starts_with("stubs/command/") || file.relative_path.extension() != ".json") {
             continue;
         }
-        const auto parsed = Json::parse(file.content, nullptr, false);
+        auto decoded_parsed = io::parse_json(file.content, {.max_bytes = kMaxResolverJsonBytes});
+        if (!decoded_parsed.ok()) return Result<Json>::Error(decoded_parsed.status());
+        Json parsed = std::move(decoded_parsed).value();
         if (!parsed.is_object()) continue;
         const auto node = parsed.value("node", Json::object());
         if (parsed.value("target", std::string{}) == "command_executable" &&
@@ -179,19 +186,21 @@ constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
     return found == package.files.end() ? nullptr : &(*found);
 }
 
-[[nodiscard]] bool package_has_interface_hash(const ApkgPackage& package,
-                                              std::string_view expected_hash) {
+[[nodiscard]] Result<bool> package_has_interface_hash(const ApkgPackage& package,
+                                                      std::string_view expected_hash) {
     const auto* metadata_file = package_file(package, "package.json");
-    if (metadata_file == nullptr) return false;
-    const auto metadata = Json::parse(metadata_file->content, nullptr, false);
+    if (metadata_file == nullptr) return Result<bool>::Ok(false);
+    auto decoded = io::parse_json(metadata_file->content, {.max_bytes = kMaxResolverJsonBytes});
+    if (!decoded.ok()) return Result<bool>::Error(decoded.status());
+    const auto& metadata = decoded.value();
     if (!metadata.is_object() || !metadata.contains("interfaces") ||
         !metadata["interfaces"].is_array()) {
-        return false;
+        return Result<bool>::Ok(false);
     }
-    return std::any_of(
+    return Result<bool>::Ok(std::any_of(
         metadata["interfaces"].begin(), metadata["interfaces"].end(), [&](const Json& entry) {
             return entry.is_object() && entry.value("interface_hash", "") == expected_hash;
-        });
+        }));
 }
 
 [[nodiscard]] std::string digest_for_runtime_executable(const ApkgPackage& package,
@@ -240,8 +249,8 @@ struct PackageRuntimeFacts {
     std::map<std::string, std::string> snapshot_attributes;
 };
 
-[[nodiscard]] PackageRuntimeFacts package_runtime_facts(const ApkgPackage& package,
-                                                        const PluginStoreEntry& entry) {
+[[nodiscard]] Result<PackageRuntimeFacts> package_runtime_facts(const ApkgPackage& package,
+                                                                const PluginStoreEntry& entry) {
     PackageRuntimeFacts facts;
     facts.snapshot_attributes["package.digest"] =
         entry.package_digest.empty() ? package.package_digest : entry.package_digest;
@@ -249,10 +258,14 @@ struct PackageRuntimeFacts {
     const auto file_it =
         std::find_if(package.files.begin(), package.files.end(),
                      [](const auto& file) { return file.relative_path == "package.json"; });
-    if (file_it == package.files.end()) return facts;
+    if (file_it == package.files.end()) return Result<PackageRuntimeFacts>::Ok(std::move(facts));
 
-    const auto metadata = Json::parse(file_it->content, nullptr, false);
-    if (!metadata.is_object()) return facts;
+    auto decoded = io::parse_json(file_it->content, {.max_bytes = kMaxResolverJsonBytes});
+    if (!decoded.ok()) return Result<PackageRuntimeFacts>::Error(decoded.status());
+    const auto& metadata = decoded.value();
+    if (!metadata.is_object())
+        return Result<PackageRuntimeFacts>::Error(ErrorCode::kParseError,
+                                                  "package metadata must be an object");
 
     facts.snapshot_attributes["package.stable_abi_version"] =
         metadata.value("stable_abi_version", std::string{});
@@ -288,7 +301,7 @@ struct PackageRuntimeFacts {
         facts.snapshot_attributes["stable_abi.interface_hash"] =
             iface.value("interface_hash", std::string{});
     }
-    return facts;
+    return Result<PackageRuntimeFacts>::Ok(std::move(facts));
 }
 
 [[nodiscard]] Result<process::ProtocolWorkerRuntimeSpec> build_protocol_runtime_spec(
@@ -381,7 +394,9 @@ struct PackageRuntimeFacts {
     spec.input_pin_id = "input";
     spec.output_pin_id = "output";
     spec.use_pool = true;
-    spec.snapshot_attributes = package_runtime_facts(package, entry).snapshot_attributes;
+    auto facts = package_runtime_facts(package, entry);
+    if (!facts.ok()) return Result<process::ProtocolWorkerRuntimeSpec>::Error(facts.status());
+    spec.snapshot_attributes = std::move(facts).value().snapshot_attributes;
     spec.snapshot_attributes["package.install_root"] = io::path_to_utf8(entry.install_root);
 
     auto status = process::validate_protocol_worker_runtime_spec(spec);
@@ -575,7 +590,9 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
             ErrorCode::kFieldMissing, "composite package is missing its dependency lock",
             "dependencies.lock.json", "Rebuild the package with the official composite builder."));
     }
-    const auto lock = Json::parse(lock_file->content, nullptr, false);
+    auto decoded_lock = io::parse_json(lock_file->content, {.max_bytes = kMaxResolverJsonBytes});
+    if (!decoded_lock.ok()) return Result<ResolvedCompositePackage>::Error(decoded_lock.status());
+    Json lock = std::move(decoded_lock).value();
     if (!lock.is_object() || lock.value("format", "") != "openocean.plugin_dependency_lock.v1" ||
         !lock.contains("dependencies") || !lock["dependencies"].is_array() ||
         lock["dependencies"].size() != composite.dependencies.size()) {
@@ -607,9 +624,13 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
         if (dependency_package.is_error()) {
             return Result<ResolvedCompositePackage>::Error(dependency_package.status());
         }
+        auto interface_match =
+            package_has_interface_hash(dependency_package.value(), dependency.interface_hash);
+        if (!interface_match.ok())
+            return Result<ResolvedCompositePackage>::Error(interface_match.status());
         if (dependency_entry.value().package_digest != dependency.package_digest ||
             dependency_package.value().package_digest != dependency.package_digest ||
-            !package_has_interface_hash(dependency_package.value(), dependency.interface_hash)) {
+            !interface_match.value()) {
             return Result<ResolvedCompositePackage>::Error(resolver_status(
                 ErrorCode::kPluginVersionMismatch,
                 "installed dependency does not match the composite lock", dependency.plugin_id,
@@ -887,11 +908,12 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
             .internal_node_id = binding.internal_node_id,
             .internal_pin_id = binding.internal_pin_id,
             .field_path = binding.field_path,
-            .path = [&] {
-                auto parsed = core::FieldPath::parse_legacy_dot(binding.field_path);
-                if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
-                return std::move(parsed).value();
-            }(),
+            .path =
+                [&] {
+                    auto parsed = core::FieldPath::parse_legacy_dot(binding.field_path);
+                    if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
+                    return std::move(parsed).value();
+                }(),
         });
     }
     auto program = std::move(compiled.plan->language);
@@ -1057,7 +1079,9 @@ Result<blueprint::Graph> load_installed_sample_graph(const fs::path& plugin_stor
                                   kMaxResolverJsonBytes, "samples/graph.json");
     if (text.is_error()) return Result<blueprint::Graph>::Error(text.status());
 
-    auto raw = Json::parse(text.value(), nullptr, false);
+    auto decoded_raw = io::parse_json(text.value(), {.max_bytes = kMaxResolverJsonBytes});
+    if (!decoded_raw.ok()) return Result<blueprint::Graph>::Error(decoded_raw.status());
+    Json raw = std::move(decoded_raw).value();
     if (!raw.is_object()) {
         return Result<blueprint::Graph>::Error(
             resolver_status(ErrorCode::kJsonSyntax, "sample graph JSON is invalid",

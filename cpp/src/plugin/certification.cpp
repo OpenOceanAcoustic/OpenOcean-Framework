@@ -9,6 +9,7 @@
 
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/plugin/runtime_resolver.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/process/process_pool.hpp"
@@ -74,11 +75,15 @@ const GeneratedFile* file_at(const ApkgPackage& package, std::string_view path) 
     return it == package.files.end() ? nullptr : &*it;
 }
 
-Json package_metadata(const ApkgPackage& package) {
+Result<Json> package_metadata(const ApkgPackage& package) {
     const auto* file = file_at(package, "package.json");
-    if (file == nullptr) return {};
-    auto value = Json::parse(file->content, nullptr, false);
-    return value.is_discarded() ? Json{} : value;
+    if (file == nullptr)
+        return Result<Json>::Error(ErrorCode::kFieldMissing, "package.json is missing");
+    auto value = io::parse_json(file->content);
+    if (!value.ok()) return Result<Json>::Error(value.status());
+    if (!value.value().is_object())
+        return Result<Json>::Error(ErrorCode::kTypeMismatch, "package.json must be an object");
+    return Result<Json>::Ok(Json(std::move(value).value()));
 }
 
 fs::path normalized(const fs::path& path) {
@@ -105,7 +110,13 @@ bool inside(const fs::path& candidate, const fs::path& parent) {
 }
 
 bool static_checks(ApkgValidationReport& report, const ApkgPackage& package) {
-    const auto metadata = package_metadata(package);
+    auto decoded_metadata = package_metadata(package);
+    if (!decoded_metadata.ok()) {
+        check(report, "package.metadata", "static", false, "package metadata is invalid",
+              decoded_metadata.status());
+        return false;
+    }
+    const auto& metadata = decoded_metadata.value();
     const auto abi = metadata.value("stable_abi_version", std::string{});
     const auto encoding = metadata.value("payload_encoding", std::string{});
     const bool schema = has_prefix_suffix(package, "schemas/", ".json");
@@ -229,7 +240,13 @@ bool run_fault_matrix(ApkgValidationReport& report, const ApkgValidationOptions&
         return false;
     }
 
-    const auto metadata = package_metadata(package);
+    auto decoded_metadata = package_metadata(package);
+    if (!decoded_metadata.ok()) {
+        check(report, "package.metadata", "static", false, "package metadata is invalid",
+              decoded_metadata.status());
+        return false;
+    }
+    const auto& metadata = decoded_metadata.value();
     const auto certification = metadata.value("certification", Json::object());
     const bool declaration_matches =
         certification.is_object() &&
@@ -764,6 +781,6 @@ nlohmann::ordered_json apkg_validation_report_to_json(const ApkgValidationReport
     // Worker and operating-system diagnostics are untrusted byte streams. The
     // certification report must remain serializable even when they contain an
     // invalid UTF-8 sequence; nlohmann's replacement handler emits U+FFFD.
-    return Json::parse(result.dump(-1, ' ', false, Json::error_handler_t::replace));
+    return io::parse_json_or_throw(result.dump(-1, ' ', false, Json::error_handler_t::replace));
 }
 }  // namespace openocean::plugin
