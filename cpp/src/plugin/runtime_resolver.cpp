@@ -11,6 +11,8 @@
 #include <tuple>
 #include <utility>
 
+#include "openocean/contracts/identifiers.hpp"
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
 
@@ -652,7 +654,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
 
 [[nodiscard]] Result<compiler::LanguageProgram> compile_composite_program_impl(
     const ResolvedCompositePackage& resolved, const types::TypeRegistry& type_registry,
-    const compiler::CompileOptions& options, std::set<std::string> ancestry,
+    const compiler::CompileOptions& options, std::set<contracts::PackageVersionKey> ancestry,
     std::size_t dependency_depth) {
     if (resolved.package_spec.execution.kind != PackageExecutionKind::kBlueprintProgram ||
         !resolved.package_spec.execution.composite.has_value()) {
@@ -666,11 +668,13 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
             "execution.composite.dependencies",
             "Flatten or split the recursive composite dependency graph."));
     }
-    const auto package_key = resolved.entry.plugin_id + "@" + resolved.entry.plugin_version;
+    const contracts::PackageVersionKey package_key{
+        contracts::PackageId(resolved.entry.plugin_id),
+        contracts::PluginVersion(resolved.entry.plugin_version)};
     if (!ancestry.insert(package_key).second) {
         return Result<compiler::LanguageProgram>::Error(resolver_status(
             ErrorCode::kSchemaViolation,
-            "composite package dependency cycle reaches " + package_key,
+            "composite package dependency cycle reaches " + package_key.diagnostic(),
             "execution.composite.dependencies", "Remove recursive composite package references."));
     }
 
@@ -731,15 +735,22 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
             external_call_targets.insert(node.language.target_asset_id);
             derived_for_compilation = true;
 
-            hashing::HashBuilder lock_digest;
-            lock_digest.update("openocean.plugin_dependency_lock.v1");
             const auto& nested_spec = *nested_package.value().package_spec.execution.composite;
-            for (const auto& locked : nested_spec.dependencies) {
-                lock_digest.update(locked.plugin_id);
-                lock_digest.update(locked.version);
-                lock_digest.update(locked.package_digest);
-                lock_digest.update(locked.interface_hash);
-            }
+            auto locked_values = nlohmann::json::array();
+            for (const auto& locked : nested_spec.dependencies)
+                locked_values.push_back({{"plugin_id", locked.plugin_id},
+                                         {"version", locked.version},
+                                         {"package_digest", locked.package_digest},
+                                         {"interface_hash", locked.interface_hash}});
+            std::sort(locked_values.begin(), locked_values.end(),
+                      [](const auto& lhs, const auto& rhs) {
+                          return std::tie(lhs.at("plugin_id"), lhs.at("version")) <
+                                 std::tie(rhs.at("plugin_id"), rhs.at("version"));
+                      });
+            auto lock_digest =
+                identity::fingerprint_value("openocean.compiled_dependency_lock.v3", locked_values);
+            if (!lock_digest.ok())
+                return Result<compiler::LanguageProgram>::Error(lock_digest.status());
             nested_composites.push_back(NestedComposite{
                 .program = std::move(nested_program).value(),
                 .call_site =
@@ -749,7 +760,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
                         .plugin_version = dependency->plugin_version,
                         .package_digest = dependency->package_digest,
                         .root_asset_id = node.language.target_asset_id,
-                        .dependency_lock_digest = lock_digest.finalize().to_hex(),
+                        .dependency_lock_digest = lock_digest.value().to_hex(),
                         .dependencies = compiled_dependency_facts(nested_spec.dependencies),
                         .max_call_depth = nested_spec.max_call_depth,
                     },

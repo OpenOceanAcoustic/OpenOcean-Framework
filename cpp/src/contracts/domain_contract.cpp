@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "openocean/contracts/artifact_ref.hpp"
+#include "openocean/contracts/identifiers.hpp"
 #include "openocean/hashing/sha256.hpp"
 #include "openocean/io/json.hpp"
 namespace openocean::contracts {
@@ -46,9 +47,9 @@ Result<DomainContractRegistry> DomainContractRegistry::from_descriptors(
     require(!descriptors.empty() && descriptors.size() <= 256,
             "contract closure size must be 1..256");
     DomainContractRegistry out;
-    std::map<std::string, Json> packages;
-    std::map<std::string, std::string> digests;
-    std::map<std::string, std::string> owners;
+    std::map<PackageVersionKey, Json> packages;
+    std::map<PackageVersionKey, std::string> digests;
+    std::map<std::string, PackageVersionKey> owners;
     std::size_t bytes = 0;
     for (const auto& raw : descriptors) {
         bytes += raw.size();
@@ -60,9 +61,9 @@ Result<DomainContractRegistry> DomainContractRegistry::from_descriptors(
                 "unsupported contract package format");
         const auto id = nonempty(json.at("package"), "id");
         const auto ver = nonempty(json.at("package"), "version");
-        const auto key = id + "@" + ver;
+        const PackageVersionKey key{PackageId(id), PluginVersion(ver)};
         const auto digest = hashing::sha256(raw);
-        require(!packages.contains(key), "duplicate package identity: " + key);
+        require(!packages.contains(key), "duplicate package identity: " + key.diagnostic());
         require(json.at("contracts").is_array() && !json.at("contracts").empty(),
                 "contracts must be nonempty array");
         require(json.at("dependencies").is_array(), "dependencies must be an array");
@@ -120,36 +121,41 @@ Result<DomainContractRegistry> DomainContractRegistry::from_descriptors(
     std::sort(out.lock_.begin(), out.lock_.end(), [](const auto& a, const auto& b) {
         return std::tie(a.package_id, a.version) < std::tie(b.package_id, b.version);
     });
-    std::map<std::string, std::set<std::string>> reachable;
-    std::set<std::string> active;
-    std::map<std::string, std::size_t> package_height;
-    std::function<void(const std::string&, std::size_t)> visit = [&](const std::string& key,
-                                                                     std::size_t depth) {
-        require(depth <= 16, "contract dependency depth exceeds 16 at " + key);
-        require(!active.contains(key), "recursive contract package dependency at " + key);
-        if (reachable.contains(key)) {
-            require(depth + package_height.at(key) - 1 <= 16,
-                    "contract dependency depth exceeds 16 through reused package " + key);
-            return;
-        }
-        std::size_t height = 1;
-        active.insert(key);
-        std::set<std::string> closure{key}, seen;
-        for (const auto& dep : packages.at(key).at("dependencies")) {
-            const auto target = nonempty(dep, "package_id") + "@" + nonempty(dep, "version");
-            require(seen.insert(target).second, "duplicate package dependency: " + target);
-            require(packages.contains(target),
-                    "missing exact contract dependency: " + key + " -> " + target);
-            require(nonempty(dep, "digest") == digests.at(target),
-                    "contract dependency digest mismatch: " + target);
-            visit(target, depth + 1);
-            height = std::max(height, package_height.at(target) + 1);
-            closure.insert(reachable.at(target).begin(), reachable.at(target).end());
-        }
-        active.erase(key);
-        reachable[key] = std::move(closure);
-        package_height[key] = height;
-    };
+    std::map<PackageVersionKey, std::set<PackageVersionKey>> reachable;
+    std::set<PackageVersionKey> active;
+    std::map<PackageVersionKey, std::size_t> package_height;
+    std::function<void(const PackageVersionKey&, std::size_t)> visit =
+        [&](const PackageVersionKey& key, std::size_t depth) {
+            require(depth <= 16, "contract dependency depth exceeds 16 at " + key.diagnostic());
+            require(!active.contains(key),
+                    "recursive contract package dependency at " + key.diagnostic());
+            if (reachable.contains(key)) {
+                require(depth + package_height.at(key) - 1 <= 16,
+                        "contract dependency depth exceeds 16 through reused package " +
+                            key.diagnostic());
+                return;
+            }
+            std::size_t height = 1;
+            active.insert(key);
+            std::set<PackageVersionKey> closure{key}, seen;
+            for (const auto& dep : packages.at(key).at("dependencies")) {
+                const PackageVersionKey target{PackageId(nonempty(dep, "package_id")),
+                                               PluginVersion(nonempty(dep, "version"))};
+                require(seen.insert(target).second,
+                        "duplicate package dependency: " + target.diagnostic());
+                require(packages.contains(target),
+                        "missing exact contract dependency: " + key.diagnostic() + " -> " +
+                            target.diagnostic());
+                require(nonempty(dep, "digest") == digests.at(target),
+                        "contract dependency digest mismatch: " + target.diagnostic());
+                visit(target, depth + 1);
+                height = std::max(height, package_height.at(target) + 1);
+                closure.insert(reachable.at(target).begin(), reachable.at(target).end());
+            }
+            active.erase(key);
+            reachable[key] = std::move(closure);
+            package_height[key] = height;
+        };
     for (const auto& [key, json] : packages) {
         (void)json;
         visit(key, 1);
@@ -295,7 +301,7 @@ Status DomainContractRegistry::validate_value(std::string_view id, std::string_v
             if (kind != kArtifactTransportFile && kind != kArtifactTransportMemoryMap &&
                 kind != kArtifactTransportSharedMemory && kind != kArtifactTransportExternalUri)
                 return error("unknown artifact transport kind", path + ".transport.kind");
-            auto ref = ArtifactRef::from_json(v.at("artifact").dump());
+            auto ref = ArtifactRef::from_json_object(v.at("artifact"));
             if (!ref.ok() || !ref.value().validate().ok())
                 return error("invalid ArtifactRef", path + ".artifact");
         }
