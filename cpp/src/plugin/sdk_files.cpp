@@ -1,19 +1,21 @@
 #include "sdk_files.hpp"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/hashing/sha256.hpp"
 #include "openocean/io/path_encoding.hpp"
+#include "openocean/io/read_text_file.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "sdk_diagnostics.hpp"
@@ -69,14 +71,26 @@ namespace sdk_detail {
 [[nodiscard]] std::string digest_file(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) return {};
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    return digest_text(buffer.str());
+    hashing::HashBuilder builder;
+    builder.update("openocean.sdk.file.v1");
+    constexpr std::size_t limit = 2ULL * 1024ULL * 1024ULL * 1024ULL;
+    std::size_t consumed = 0;
+    std::array<char, 64U * 1024U> chunk{};
+    while (file) {
+        const auto request = std::min(chunk.size(), limit - consumed + 1);
+        file.read(chunk.data(), static_cast<std::streamsize>(request));
+        const auto count = static_cast<std::size_t>(file.gcount());
+        if (count > limit - consumed || file.bad()) return {};
+        consumed += count;
+        builder.update(std::string_view(chunk.data(), count));
+    }
+    if (!file.eof()) return {};
+    return "xxh256:" + builder.finalize().to_hex();
 }
 [[nodiscard]] std::string read_binary_file_content(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) return {};
-    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    auto content = io::read_text_file_bounded(path, 2ULL * 1024ULL * 1024ULL * 1024ULL);
+    if (!content.ok()) throw std::invalid_argument(content.status().message());
+    return std::move(content).value();
 }
 [[nodiscard]] std::string package_digest(const std::map<std::string, std::string>& file_digests) {
     hashing::HashBuilder builder;
@@ -137,7 +151,7 @@ namespace sdk_detail {
     return Status::Ok();
 }
 [[nodiscard]] Result<std::string> read_text_file(const std::filesystem::path& path,
-                                                 std::string field_path) {
+                                                 std::string field_path, std::size_t max_bytes) {
     std::error_code ec;
     if (!std::filesystem::exists(path, ec) || ec) {
         return Result<std::string>::Error(
@@ -149,15 +163,12 @@ namespace sdk_detail {
             sdk_status(ErrorCode::kInvalidArgument, "SDK package path is not a regular file",
                        std::move(field_path), "Use regular files inside the .apkg package."));
     }
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) {
-        return Result<std::string>::Error(
-            sdk_status(ErrorCode::kIoError, "failed to open SDK package file",
-                       std::move(field_path), "Check package permissions."));
-    }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    return Result<std::string>::Ok(buffer.str());
+    auto content = io::read_text_file_bounded(path, max_bytes);
+    if (!content.ok())
+        return Result<std::string>::Error(sdk_status(
+            content.status().code(), content.status().message(), std::move(field_path),
+            "Keep metadata within 16 MiB and declared runtime/archive content within its budget."));
+    return content;
 }
 }  // namespace sdk_detail
 

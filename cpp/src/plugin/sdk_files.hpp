@@ -29,6 +29,7 @@ namespace openocean::plugin::sdk_detail {
                                           const GeneratedFile& file);
 
 [[nodiscard]] Result<std::string> read_text_file(const std::filesystem::path& path,
-                                                 std::string field_path);
+                                                 std::string field_path,
+                                                 std::size_t max_bytes = 16U * 1024U * 1024U);
 
 }  // namespace openocean::plugin::sdk_detail

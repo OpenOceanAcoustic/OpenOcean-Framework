@@ -100,6 +100,8 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
             }
         }
     }
+    constexpr std::size_t content_budget = 2ULL * 1024ULL * 1024ULL * 1024ULL;
+    std::size_t content_bytes = 0;
     for (auto it = digest_json["files"].begin(); it != digest_json["files"].end(); ++it) {
         const std::filesystem::path rel = it.key();
         if (unsafe_relative_path(rel) || !it.value().is_string()) {
@@ -109,15 +111,17 @@ Result<ApkgPackage> inspect_apkg_package(const std::filesystem::path& package_ro
                            "Use relative text file paths inside package digests."));
         }
         const auto expected = it.value().get<std::string>();
-        const auto actual = digest_file(package_root / rel);
-        if (actual.empty() || actual != expected) {
+        auto file_text = read_text_file(package_root / rel, "digests.json.files." + it.key(),
+                                        content_budget - content_bytes);
+        if (file_text.is_error()) return Result<ApkgPackage>::Error(file_text.status());
+        const auto actual = digest_text(file_text.value());
+        if (actual != expected) {
             return Result<ApkgPackage>::Error(
                 sdk_status(ErrorCode::kCacheCorrupt, ".apkg file digest mismatch",
                            "digests.json.files." + it.key(),
                            "Rebuild the .apkg package before installing it."));
         }
-        auto file_text = read_text_file(package_root / rel, "digests.json.files." + it.key());
-        if (file_text.is_error()) return Result<ApkgPackage>::Error(file_text.status());
+        content_bytes += file_text.value().size();
         GeneratedFile file;
         if (rel == "package.json") {
             file.kind = GeneratedFileKind::kPackageMetadata;

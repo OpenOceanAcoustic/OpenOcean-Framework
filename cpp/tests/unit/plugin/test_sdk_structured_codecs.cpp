@@ -1,4 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <fstream>
 #include <limits>
 
 #include "openocean/contracts/identifiers.hpp"
@@ -214,4 +216,26 @@ TEST_CASE("SDK arithmetic byte boundary rejects nonfinite inputs", "[sdk][struct
     REQUIRE_THROWS_AS(
         plugin::arithmetic_example_input_payload(std::numeric_limits<double>::infinity(), 1.0),
         std::invalid_argument);
+}
+
+TEST_CASE("APKG inspection bounds metadata before parsing", "[sdk][structured]") {
+    const auto root = std::filesystem::temp_directory_path() /
+                      ("sdk-metadata-budget-" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(root);
+    struct Cleanup {
+        std::filesystem::path root;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(root, ec);
+        }
+    } cleanup{root};
+    {
+        std::ofstream stream(root / "package.json", std::ios::binary);
+        stream.seekp(16U * 1024U * 1024U);
+        stream.put(' ');
+    }
+    auto inspected = plugin::inspect_apkg_package(root);
+    REQUIRE(inspected.is_error());
+    REQUIRE(inspected.status().code() == ErrorCode::kResourceExhausted);
 }

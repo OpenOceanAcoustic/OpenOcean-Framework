@@ -76,7 +76,8 @@ Result<ApkgPackage> build_composite_apkg_archive(const PluginPackageSpec& spec,
                            field_path + ".asset_path",
                            "Package every declared .oobp.json below the authoring root."));
         }
-        auto asset_text = read_text_file(asset_path, field_path + ".asset_path");
+        auto asset_text =
+            read_text_file(asset_path, field_path + ".asset_path", 64U * 1024U * 1024U);
         if (asset_text.is_error()) {
             return Result<ApkgPackage>::Error(asset_text.status());
         }
