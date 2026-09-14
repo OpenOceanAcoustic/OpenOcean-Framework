@@ -802,3 +802,37 @@ TEST_CASE("Executor registry uses the full typed tuple including delimiter-beari
     CHECK(registry.size() == 2);
     CHECK(registry.find_executor(first) != registry.find_executor(second));
 }
+
+TEST_CASE("Executor registry rejects invalid legacy names without invoking callbacks",
+          "[runtime][structured]") {
+    NodeExecutorRegistry registry;
+    const NodeExecutor executor = [](const auto&, auto&) {};
+    const std::string invalid_name("bad\0node", 8);
+    REQUIRE_FALSE(registry.register_executor("", executor));
+    REQUIRE_FALSE(registry.register_executor(invalid_name, executor));
+    REQUIRE(registry.register_executor("valid::node", executor));
+    CHECK(registry.find_executor(std::string_view{}) == nullptr);
+    CHECK(registry.find_executor(std::string_view(invalid_name)) == nullptr);
+    CHECK(registry.find_executor("valid::node") != nullptr);
+    compiler::PlanNode invalid;
+    CHECK(registry.find_executor(invalid) == nullptr);
+    CHECK(registry.task_kind(invalid) == concurrency::TaskKind::kCpuBound);
+    invalid.manifest_node_id = "valid::node";
+    invalid.plugin_id = invalid_name;
+    invalid.plugin_version = "1.0.0";
+    CHECK(registry.find_executor(invalid) == nullptr);
+    CHECK(registry.task_kind(invalid) == concurrency::TaskKind::kCpuBound);
+    ExecutorKey partial;
+    partial.plugin_id = contracts::PluginId("plugin");
+    partial.manifest_node_id = contracts::ManifestNodeId("valid::node");
+    CHECK_FALSE(registry.register_executor(partial, executor));
+    CHECK(registry.find_executor(partial) == nullptr);
+    CHECK(registry.size() == 1);
+    ContractAdapterExecutorRegistry adapters;
+    const ContractAdapterExecutor adapter = [](const auto&, auto&) { return Status::Ok(); };
+    CHECK_FALSE(adapters.register_executor(invalid_name, adapter));
+    CHECK_FALSE(adapters.register_executor("", adapter));
+    CHECK(adapters.find_executor(invalid_name) == nullptr);
+    REQUIRE(adapters.register_executor("valid.adapter", adapter));
+    CHECK(adapters.find_executor("valid.adapter") != nullptr);
+}

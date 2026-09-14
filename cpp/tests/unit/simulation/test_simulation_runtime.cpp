@@ -673,3 +673,26 @@ TEST_CASE("Stateful factories preserve plugin and version identity for identical
     CHECK(first_calls == 1);
     CHECK(second_calls == 1);
 }
+
+TEST_CASE("Stateful factory rejects malformed lookup identities without running factories",
+          "[simulation][structured]") {
+    StatefulExecutorFactoryRegistry factories;
+    std::uint8_t finalized = 0;
+    int calls = 0;
+    REQUIRE(factories
+                .register_factory("Counter",
+                                  [&] {
+                                      ++calls;
+                                      return std::make_unique<PausingCounter>(false, &finalized);
+                                  })
+                .ok());
+    CHECK_FALSE(factories.create("").ok());
+    CHECK_FALSE(factories.create(std::string("bad\0node", 8)).ok());
+    runtime::ExecutorKey partial;
+    partial.plugin_version = contracts::PluginVersion("1.0.0");
+    partial.manifest_node_id = contracts::ManifestNodeId("Counter");
+    CHECK_FALSE(factories.create(partial).ok());
+    CHECK(calls == 0);
+    REQUIRE(factories.create("Counter").ok());
+    CHECK(calls == 1);
+}

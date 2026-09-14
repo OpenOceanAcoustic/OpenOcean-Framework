@@ -25,6 +25,9 @@ struct ExecutorKey {
                 contracts::ManifestNodeId(std::move(node))};
     }
     [[nodiscard]] bool empty() const noexcept { return manifest_node_id.empty(); }
+    [[nodiscard]] bool valid() const noexcept {
+        return !manifest_node_id.empty() && plugin_id.empty() == plugin_version.empty();
+    }
     [[nodiscard]] std::string diagnostic_text() const;
     auto operator<=>(const ExecutorKey&) const = default;
 };

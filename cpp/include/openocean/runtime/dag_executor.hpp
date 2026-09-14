@@ -64,10 +64,9 @@ public:
     [[nodiscard]] bool register_executor(
         std::string manifest_node_id, NodeExecutor executor,
         concurrency::TaskKind kind = concurrency::TaskKind::kCpuBound);
-    [[nodiscard]] concurrency::TaskKind task_kind(const compiler::PlanNode& node) const noexcept;
-    [[nodiscard]] const NodeExecutor* find_executor(
-        std::string_view manifest_node_id) const noexcept;
-    [[nodiscard]] const NodeExecutor* find_executor(const compiler::PlanNode& node) const noexcept;
+    [[nodiscard]] concurrency::TaskKind task_kind(const compiler::PlanNode& node) const;
+    [[nodiscard]] const NodeExecutor* find_executor(std::string_view manifest_node_id) const;
+    [[nodiscard]] const NodeExecutor* find_executor(const compiler::PlanNode& node) const;
     void clear() noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return executors_.size(); }
 
@@ -79,8 +78,7 @@ private:
 class ContractAdapterExecutorRegistry {
 public:
     [[nodiscard]] bool register_executor(std::string adapter_id, ContractAdapterExecutor executor);
-    [[nodiscard]] const ContractAdapterExecutor* find_executor(
-        std::string_view adapter_id) const noexcept;
+    [[nodiscard]] const ContractAdapterExecutor* find_executor(std::string_view adapter_id) const;
     void clear() noexcept;
     [[nodiscard]] std::size_t size() const noexcept { return executors_.size(); }
 

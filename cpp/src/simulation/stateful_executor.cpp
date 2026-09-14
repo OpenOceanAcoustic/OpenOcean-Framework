@@ -43,7 +43,7 @@ Status StatefulExecutorFactoryRegistry::register_factory(std::string manifest_no
 
 Status StatefulExecutorFactoryRegistry::register_factory(runtime::ExecutorKey key,
                                                          Factory factory) {
-    if (key.empty()) return invalid("stateful executor identity is empty");
+    if (!key.valid()) return invalid("stateful executor identity is incomplete");
     if (!factory) return invalid("stateful executor factory is null");
     if (factories_.contains(key)) return invalid("stateful executor factory is duplicate");
     factories_.emplace(std::move(key), std::move(factory));
@@ -52,11 +52,17 @@ Status StatefulExecutorFactoryRegistry::register_factory(runtime::ExecutorKey ke
 
 Result<std::unique_ptr<StatefulExecutor>> StatefulExecutorFactoryRegistry::create(
     const std::string& manifest_node_id) const {
+    if (invalid_text(manifest_node_id))
+        return Result<std::unique_ptr<StatefulExecutor>>::Error(
+            invalid("manifest node id is invalid"));
     return create(runtime::ExecutorKey::builtin(manifest_node_id));
 }
 
 Result<std::unique_ptr<StatefulExecutor>> StatefulExecutorFactoryRegistry::create(
     const runtime::ExecutorKey& key) const {
+    if (!key.valid())
+        return Result<std::unique_ptr<StatefulExecutor>>::Error(
+            invalid("stateful executor identity is incomplete"));
     auto found = factories_.find(key);
     if (found == factories_.end() && !key.manifest_node_id.empty())
         found = factories_.find(runtime::ExecutorKey::builtin(key.manifest_node_id.value()));
