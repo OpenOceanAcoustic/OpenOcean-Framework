@@ -110,3 +110,31 @@ def test_template_identity_is_structured_and_legacy_selection_is_explicit():
     with pytest.raises(ValueError):
         CreateNodeFromTemplateRequest(template=reference, template_id="legacy")
     assert CreateNodeFromTemplateRequest(template_id="legacy").template is None
+
+
+def test_numeric_tokens_cannot_underflow_or_exceed_portable_integer_range():
+    from openocean_service.models.structured import copy_json
+    for text in ['1e-999', '1e999', '18446744073709551616', '-9223372036854775809']:
+        with pytest.raises(ValueError):
+            parse_json(text)
+    assert parse_json('18446744073709551615') == 18446744073709551615
+    assert parse_json('0e-999') == 0.0
+    with pytest.raises(ValueError):
+        copy_json({'value': 2**64})
+    with pytest.raises(ValueError):
+        copy_json({'invalid': '\ud800'})
+
+
+def test_semantic_copy_detects_cycles_and_counts_utf8_bytes(monkeypatch):
+    from openocean_service.models import structured
+    cycle = []
+    cycle.append(cycle)
+    with pytest.raises(ValueError, match='cyclic'):
+        structured.copy_json(cycle)
+    shared = {'value': 1}
+    owned = structured.copy_json([shared, shared])
+    assert owned[0] == owned[1]
+    assert owned[0] is not owned[1]
+    monkeypatch.setattr(structured, 'MAX_JSON_BYTES', 12)
+    with pytest.raises(ValueError, match='byte budget'):
+        structured.copy_json({'value': '海洋'})

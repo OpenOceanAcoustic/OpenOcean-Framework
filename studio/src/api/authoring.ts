@@ -1,3 +1,4 @@
+import { encodeJsonRequest } from '../blueprint/jsonInput';
 import { apiFetch } from './runtime';
 import type { components } from './generated';
 import { ensureOk } from './http';
@@ -197,7 +198,7 @@ export async function createSession(sessionId: string): Promise<SessionResponse>
   const response = await apiFetch('/api/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId }),
+    body: encodeJsonRequest({ session_id: sessionId }),
   });
   await ensureOk(response, 'session create failed');
   return response.json() as Promise<SessionResponse>;
@@ -211,7 +212,7 @@ export async function loadInstalledSample(
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/load-installed-sample`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+    body: encodeJsonRequest({
       plugin_id: pluginId,
       plugin_version: pluginVersion,
       node_id: 'sample_node',
@@ -241,7 +242,7 @@ export async function applyGraphPatch(
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ operations, ...(expectedRevision === undefined ? {} : { expected_revision: expectedRevision }) }),
+    body: encodeJsonRequest({ operations, ...(expectedRevision === undefined ? {} : { expected_revision: expectedRevision }) }),
   });
   await ensureOk(response, 'graph patch failed');
   return response.json() as Promise<SessionResponse>;
@@ -260,7 +261,7 @@ export async function createSocketControl(
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/socket-control`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: encodeJsonRequest(request),
   });
   await ensureOk(response, 'socket control create failed');
   return response.json() as Promise<GraphMutationResponse>;
@@ -279,7 +280,7 @@ export async function createSocketSink(
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/socket-sink`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: encodeJsonRequest(request),
   });
   await ensureOk(response, 'socket sink create failed');
   return response.json() as Promise<GraphMutationResponse>;
@@ -316,7 +317,7 @@ export async function createNodeFromTemplate(
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ template, position_x: positionX, position_y: positionY }),
+    body: encodeJsonRequest({ template, position_x: positionX, position_y: positionY }),
   });
   await ensureOk(response, 'plugin node create failed');
   return response.json() as Promise<GraphMutationResponse>;
@@ -329,7 +330,7 @@ export async function setGraphExecutionModel(
 ): Promise<BlueprintDocumentResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/execution-model`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+    body: encodeJsonRequest({
       execution_model: executionModel,
       ...(expectedRevision === undefined ? {} : { expected_revision: expectedRevision }),
     }),
@@ -343,7 +344,7 @@ export async function createFlowNode(
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/flow-nodes`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind, position_x: positionX, position_y: positionY }),
+    body: encodeJsonRequest({ kind, position_x: positionX, position_y: positionY }),
   });
   await ensureOk(response, 'flow node create failed');
   return response.json() as Promise<GraphMutationResponse>;
@@ -355,7 +356,7 @@ export async function connectExecSockets(
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/exec-connections`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: encodeJsonRequest(request),
   });
   await ensureOk(response, 'execution socket connection failed');
   return response.json() as Promise<GraphMutationResponse>;
@@ -365,7 +366,7 @@ export async function connectBlueprintSockets(
   sessionId: string, request: { source_node_id: string; source_pin_id: string; source_path: (string | number)[]; target_node_id: string; target_pin_id: string; target_path: (string | number)[] },
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: encodeJsonRequest(request),
   });
   await ensureOk(response, 'socket connection failed');
   return response.json() as Promise<GraphMutationResponse>;
@@ -377,7 +378,7 @@ export async function connectCompatibleFields(
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections/compatible`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source_node_id: sourceNodeId, target_node_id: targetNodeId,
+    body: encodeJsonRequest({ source_node_id: sourceNodeId, target_node_id: targetNodeId,
       expected_revision: expectedRevision, selected_connections: selectedConnections }),
   });
   await ensureOk(response, 'compatible field connection failed');
@@ -400,7 +401,7 @@ export async function updateNodeFieldValue(
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes/${encodeURIComponent(nodeId)}/fields`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin_id: pinId, path: fieldPath, value }),
+    body: encodeJsonRequest({ pin_id: pinId, path: fieldPath, value }),
   });
   await ensureOk(response, 'node field update failed');
   return response.json() as Promise<GraphMutationResponse>;
@@ -410,7 +411,7 @@ export async function updatePluginReference(sessionId: string, nodeId: string,
   template: NodeTemplateReference, expectedRevision: number): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes/${encodeURIComponent(nodeId)}/plugin-reference`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ template, expected_revision: expectedRevision }),
+    body: encodeJsonRequest({ template, expected_revision: expectedRevision }),
   });
   await ensureOk(response, '插件引用更新失败，请检查版本冲突或接口变化');
   return response.json() as Promise<GraphMutationResponse>;

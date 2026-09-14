@@ -1,3 +1,4 @@
+import { encodeJsonRequest } from '../blueprint/jsonInput';
 import { apiFetch } from './runtime';
 import { ensureOk } from './http';
 
@@ -48,7 +49,7 @@ export async function startDebugRun(
 ): Promise<DebugStatusResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/debug-runs`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+    body: encodeJsonRequest({
       run_id: runId,
       workflow_name: 'OpenOcean Studio debug run',
       write_trace: true,
@@ -69,7 +70,7 @@ export async function getDebugStatus(debugSessionId: string, signal?: AbortSigna
 
 export async function setDebugBreakpoints(debugSessionId: string, breakpoints: DebugBreakpointRequest[]): Promise<DebugStatusResponse> {
   const response = await apiFetch(`/api/debug/${encodeURIComponent(debugSessionId)}/breakpoints`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ breakpoints }),
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: encodeJsonRequest({ breakpoints }),
   });
   await ensureOk(response, 'debug breakpoint update failed');
   return response.json() as Promise<DebugStatusResponse>;
@@ -77,7 +78,7 @@ export async function setDebugBreakpoints(debugSessionId: string, breakpoints: D
 
 export async function setDebugWatches(debugSessionId: string, watches: DebugWatchRequest[]): Promise<DebugStatusResponse> {
   const response = await apiFetch(`/api/debug/${encodeURIComponent(debugSessionId)}/watches`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ watches }),
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: encodeJsonRequest({ watches }),
   });
   await ensureOk(response, 'debug watch update failed');
   return response.json() as Promise<DebugStatusResponse>;

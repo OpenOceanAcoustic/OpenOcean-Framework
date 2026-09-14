@@ -1,3 +1,4 @@
+import { encodeJsonRequest } from '../blueprint/jsonInput';
 import { apiFetch } from './runtime';
 import type { BlueprintDocument, NodeTemplateResponse } from './authoring';
 import { ensureOk } from './http';
@@ -135,7 +136,7 @@ export async function getCompositeDependencyGraph(
 export async function createProject(projectRoot: string, name: string): Promise<ProjectResponse> {
   const response = await apiFetch('/api/projects', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project_root: projectRoot, name }),
+    body: encodeJsonRequest({ project_root: projectRoot, name }),
   });
   await ensureOk(response, 'project create failed');
   return response.json() as Promise<ProjectResponse>;
@@ -144,7 +145,7 @@ export async function createProject(projectRoot: string, name: string): Promise<
 export async function openProject(projectRoot: string): Promise<ProjectResponse> {
   const response = await apiFetch('/api/projects/open', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project_root: projectRoot, mode: 'read_write' }),
+    body: encodeJsonRequest({ project_root: projectRoot, mode: 'read_write' }),
   });
   await ensureOk(response, 'project open failed');
   return response.json() as Promise<ProjectResponse>;
@@ -155,7 +156,7 @@ export async function createProjectAsset(
   request: { asset_type: ProjectAssetEntry['asset_type']; display_name: string; relative_path?: string; language?: Record<string, unknown> },
 ): Promise<Record<string, unknown>> {
   const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/assets`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: encodeJsonRequest(request),
   });
   await ensureOk(response, 'project asset create failed');
   return response.json() as Promise<Record<string, unknown>>;
@@ -168,7 +169,7 @@ export async function deriveCompositePackage(
 ): Promise<{ ok: boolean; derivation: Record<string, unknown> }> {
   const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/composites/derive`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ plugin_id: pluginId, plugin_version: pluginVersion, author: 'OpenOcean Studio' }),
+    body: encodeJsonRequest({ plugin_id: pluginId, plugin_version: pluginVersion, author: 'OpenOcean Studio' }),
   });
   await ensureOk(response, 'composite package derivation failed');
   return response.json() as Promise<{ ok: boolean; derivation: Record<string, unknown> }>;
@@ -189,7 +190,7 @@ export async function buildCompositePackage(
   },
 ): Promise<{ ok: boolean; build: Record<string, unknown> }> {
   const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/composites/build`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: encodeJsonRequest(request),
   });
   await ensureOk(response, 'composite package build failed');
   return response.json() as Promise<{ ok: boolean; build: Record<string, unknown> }>;
@@ -204,7 +205,7 @@ export async function getProjectAsset(projectId: string, assetId: string): Promi
 export async function bindSessionToAsset(sessionId: string, projectId: string, assetId: string): Promise<Record<string, unknown>> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/asset-binding`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ project_id: projectId, asset_id: assetId }),
+    body: encodeJsonRequest({ project_id: projectId, asset_id: assetId }),
   });
   await ensureOk(response, 'asset session binding failed');
   return response.json() as Promise<Record<string, unknown>>;
@@ -230,7 +231,7 @@ export async function listProjectAssets(projectId: string, includeDeleted = fals
 
 export async function undoProject(projectId: string, author = 'OpenOcean Studio'): Promise<Record<string, unknown>> {
   const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/transactions/undo`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ author }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: encodeJsonRequest({ author }),
   });
   await ensureOk(response, 'project undo failed');
   return response.json() as Promise<Record<string, unknown>>;
@@ -238,7 +239,7 @@ export async function undoProject(projectId: string, author = 'OpenOcean Studio'
 
 export async function redoProject(projectId: string, author = 'OpenOcean Studio'): Promise<Record<string, unknown>> {
   const response = await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/transactions/redo`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ author }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: encodeJsonRequest({ author }),
   });
   await ensureOk(response, 'project redo failed');
   return response.json() as Promise<Record<string, unknown>>;

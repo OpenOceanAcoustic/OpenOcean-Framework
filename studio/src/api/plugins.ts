@@ -1,3 +1,4 @@
+import { encodeJsonRequest } from '../blueprint/jsonInput';
 import { apiFetch } from './runtime';
 import { ensureOk } from './http';
 
@@ -117,7 +118,7 @@ export async function installPlugin(apkgPath: string): Promise<PluginInstallResp
   const response = await apiFetch('/api/plugins/install', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ apkg_path: apkgPath }),
+    body: encodeJsonRequest({ apkg_path: apkgPath }),
   });
   await ensureOk(response, 'plugin install failed');
   return response.json() as Promise<PluginInstallResponse>;
@@ -155,7 +156,7 @@ export async function buildPluginPackage(
 ): Promise<{ ok: boolean; package_path: string; builder_stdout: string }> {
   const response = await apiFetch('/api/plugins/build', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ package_name: packageName, package_spec: packageSpec }),
+    body: encodeJsonRequest({ package_name: packageName, package_spec: packageSpec }),
   });
   await ensureOk(response, 'plugin package build failed');
   return response.json() as Promise<{ ok: boolean; package_path: string; builder_stdout: string }>;

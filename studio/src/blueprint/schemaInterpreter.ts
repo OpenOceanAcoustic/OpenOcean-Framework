@@ -1,3 +1,4 @@
+import { parseJsonInput, validateJsonValue } from './jsonInput';
 import { legacyFieldPath, readPath, assignPath, type FieldPath, type SocketHandleRegistry } from './fieldPath';
 import { parse as parseYaml } from 'yaml';
 import type { PluginInspectResponse, PluginPayloadField, PluginPayloadGroup } from '../api/client';
@@ -94,7 +95,7 @@ export function normalizeGroups(groups: PluginPayloadGroup[]): PortGroupView[] {
 function decodeLegacyDefault(field: PluginPayloadField): unknown {
   if (Object.hasOwn(field, 'default_value_object')) return structuredClone(field.default_value_object);
   if (field.default_value === undefined || field.default_value === '') return undefined;
-  try { return JSON.parse(field.default_value); }
+  try { return parseJsonInput(field.default_value); }
   catch (error) { if (field.type === 'string') return field.default_value; throw error; }
 }
 
@@ -255,14 +256,15 @@ export function parseDefaultValue(field: PortFieldView): unknown { return field.
 export function normalizeFieldInput(field: PortFieldView, rawValue: unknown): unknown {
   if (field.widget === 'checkbox' || field.type === 'bool') return Boolean(rawValue);
   if (field.widget === 'number' || field.type === 'float64' || field.type === 'int64') {
-    const parsed = Number(rawValue);
-    if (!Number.isFinite(parsed)) throw new Error('Invalid numeric input');
+    const parsed = typeof rawValue === 'string' ? parseJsonInput(rawValue) : rawValue;
+    validateJsonValue(parsed);
+    if (typeof parsed !== 'number' || !Number.isFinite(parsed)) throw new Error('Invalid numeric input');
     return parsed;
   }
   if (field.widget === 'json' || field.widget === 'array' || field.widget === 'object') {
-    if (typeof rawValue !== 'string') return rawValue;
+    if (typeof rawValue !== 'string') { validateJsonValue(rawValue); return rawValue; }
     try {
-      return JSON.parse(rawValue);
+      return parseJsonInput(rawValue);
     } catch { throw new Error('Invalid structured input'); }
   }
   return rawValue;

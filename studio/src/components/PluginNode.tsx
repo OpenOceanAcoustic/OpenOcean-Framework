@@ -1,3 +1,4 @@
+import { parseJsonInput } from '../blueprint/jsonInput';
 import { useEffect, useState } from 'react';
 import { readPath, legacyFieldPath, type FieldPath, type SocketHandleRegistry } from '../blueprint/fieldPath';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
@@ -286,12 +287,13 @@ export function ValidatedFieldInput({ field, current, disabled, commit }: {
       let value: unknown = text;
       if (field.widget === 'number' || ['float64', 'int64'].includes(field.type)) {
         if (!text.trim()) throw new Error('请输入数值');
-        const number = Number(text);
+        const number = parseJsonInput(text);
+        if (typeof number !== 'number') throw new Error('请输入数值');
         if (!Number.isFinite(number) || (field.type === 'int64' && !Number.isSafeInteger(number))) throw new Error('数值无效');
         if ((field.min != null && number < field.min) || (field.max != null && number > field.max)) throw new Error('数值超出范围');
         value = number;
       } else if (['json', 'array', 'object'].includes(field.widget) || field.type === 'json') {
-        value = JSON.parse(text);
+        value = parseJsonInput(text);
         if (field.widget === 'array' && !Array.isArray(value)) throw new Error('请输入数组');
       }
       setError(''); commit(value);

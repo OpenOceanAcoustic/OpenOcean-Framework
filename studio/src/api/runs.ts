@@ -1,3 +1,4 @@
+import { encodeJsonRequest } from '../blueprint/jsonInput';
 import { apiFetch } from './runtime';
 import { ensureOk } from './http';
 
@@ -20,7 +21,7 @@ export async function startRun(
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/runs`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+    body: encodeJsonRequest({
       run_id: runId,
       workflow_name: workflowName,
       write_report: true,
@@ -41,7 +42,7 @@ export async function pauseRun(runId: string, reason = ''): Promise<RunResponse>
   const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/pause`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason }),
+    body: encodeJsonRequest({ reason }),
   });
   await ensureOk(response, 'run pause failed');
   return response.json() as Promise<RunResponse>;
@@ -57,7 +58,7 @@ export async function resumeRun(runId: string, nextRunId?: string): Promise<RunR
   const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/resume`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ run_id: nextRunId, workflow_name: 'OpenOcean Studio resumed run', write_report: true }),
+    body: encodeJsonRequest({ run_id: nextRunId, workflow_name: 'OpenOcean Studio resumed run', write_report: true }),
   });
   await ensureOk(response, 'run resume failed');
   return response.json() as Promise<RunResponse>;

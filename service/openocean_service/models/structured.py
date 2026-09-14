@@ -1,8 +1,8 @@
 """Structured JSON ownership and explicit legacy-wire conversion boundaries."""
 from __future__ import annotations
 
-from copy import deepcopy
 import json
+import decimal
 import math
 from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -23,32 +23,82 @@ def parse_json(text: str) -> Any:
         return result
     def invalid_constant(value):
         raise ValueError('nonfinite JSON value: ' + value)
+    def integer(token):
+        value = int(token)
+        if not -(2**63) <= value <= 2**64 - 1:
+            raise ValueError('JSON integer outside signed/unsigned 64-bit range')
+        return value
+    def real(token):
+        value = float(token)
+        try:
+            underflow = value == 0 and decimal.Decimal(token) != 0
+        except decimal.InvalidOperation as error:
+            raise ValueError('JSON float outside representable range') from error
+        if not math.isfinite(value) or underflow:
+            raise ValueError('JSON float outside representable range')
+        return value
     try:
-        parsed = json.loads(text, object_pairs_hook=pairs, parse_constant=invalid_constant)
+        parsed = json.loads(text, object_pairs_hook=pairs, parse_constant=invalid_constant,
+                            parse_int=integer, parse_float=real)
     except RecursionError as error:
         raise ValueError('JSON exceeds decoder nesting budget') from error
     return copy_json(parsed)
 
 
 def copy_json(value: Any) -> Any:
-    pending = [(value, 0)]
+    """Copy an owned JSON tree, rejecting cycles, numeric loss and invalid Unicode."""
     count = 0
-    while pending:
-        item, depth = pending.pop()
+    byte_count = 0
+    ancestors: set[int] = set()
+
+    def charge(size):
+        nonlocal byte_count
+        byte_count += size
+        if byte_count > MAX_JSON_BYTES:
+            raise ValueError('structured JSON exceeds UTF-8 byte budget')
+
+    def copy(item, depth):
+        nonlocal count
         count += 1
         if depth > MAX_JSON_DEPTH or count > 1_000_000:
             raise ValueError('structured value exceeds depth/member budget')
-        if isinstance(item, dict):
-            if not all(isinstance(key, str) for key in item):
-                raise ValueError('JSON object keys must be strings')
-            pending.extend((child, depth + 1) for child in item.values())
-        elif isinstance(item, list):
-            pending.extend((child, depth + 1) for child in item)
-        elif item is not None and not isinstance(item, (str, bool, int, float)):
-            raise ValueError('value is not JSON data')
-        elif isinstance(item, float) and not math.isfinite(item):
-            raise ValueError('JSON numbers must be finite')
-    return deepcopy(value)
+        if type(item) in (dict, list):
+            if id(item) in ancestors:
+                raise ValueError('cyclic JSON object')
+            ancestors.add(id(item))
+            charge(2 + max(0, len(item) - 1))
+            try:
+                if type(item) is list:
+                    return [copy(child, depth + 1) for child in item]
+                result = {}
+                for key, child in item.items():
+                    if type(key) is not str:
+                        raise ValueError('JSON object keys must be strings')
+                    copy(key, depth + 1)
+                    charge(1)
+                    result[key] = copy(child, depth + 1)
+                return result
+            finally:
+                ancestors.remove(id(item))
+        if type(item) is str:
+            # Conservative encoded size includes quoting and control escapes.
+            charge(2 + len(item.encode('utf-8', errors='strict')) +
+                   sum(5 if ord(ch) < 32 else 1 if ch in ('"', '\\') else 0 for ch in item))
+            return item
+        if item is None or type(item) is bool:
+            charge(5 if item is False else 4)
+            return item
+        if type(item) is int:
+            if not -(2**63) <= item <= 2**64 - 1:
+                raise ValueError('JSON integer outside signed/unsigned 64-bit range')
+            charge(len(str(item)))
+            return item
+        if type(item) is float and math.isfinite(item):
+            charge(len(repr(item)))
+            return item
+        raise ValueError('unsupported or nonfinite JSON value')
+
+    return copy(value, 0)
 
 
 def object_copy(value: Any) -> dict[str, Any]:

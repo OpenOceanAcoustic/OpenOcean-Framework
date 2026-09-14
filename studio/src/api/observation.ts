@@ -1,3 +1,4 @@
+import { encodeJsonRequest } from '../blueprint/jsonInput';
 import { apiFetch } from './runtime';
 import { ensureOk } from './http';
 
@@ -89,7 +90,7 @@ export async function submitSimulationEvent(runId: string, event: Record<string,
   const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/simulation/events`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(event),
+    body: encodeJsonRequest(event),
   });
   await ensureOk(response, 'simulation event submit failed');
   return response.json() as Promise<Record<string, unknown>>;

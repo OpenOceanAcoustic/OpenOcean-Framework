@@ -14,6 +14,9 @@ describe('structured input ownership', () => {
     expect(screen.getByRole('alert')).toBeTruthy();
     rerender(<ValidatedFieldInput field={field} current={{ valid: 2 }} commit={commit} />);
     expect((input as HTMLInputElement).value).toBe('{"valid":2}');
+    fireEvent.change(input, { target: { value: '{"a":1,"a":2}' } });
+    fireEvent.blur(input);
+    expect(commit).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '{"next":3}' } });
     fireEvent.blur(input);
     expect(commit).toHaveBeenCalledWith({ next: 3 });
