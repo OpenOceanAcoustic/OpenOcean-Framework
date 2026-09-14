@@ -25,7 +25,8 @@
     "cpp/src/resource/scoped_temp_dir.cpp",
     "cpp/src/version.cpp",
     "cpp/src/cache/cache_key.cpp",
-    "cpp/src/hashing/sha256.cpp"
+    "cpp/src/hashing/sha256.cpp",
+    "cpp/src/core/field_path.cpp"
   ],
   "headers": [
     "cpp/include/openocean/base/result.hpp",
@@ -80,7 +81,8 @@
     "cpp/include/openocean/resource/scope_guard.hpp",
     "cpp/include/openocean/resource/scoped_temp_dir.hpp",
     "cpp/include/openocean/version.hpp",
-    "cpp/include/openocean/hashing/sha256.hpp"
+    "cpp/include/openocean/hashing/sha256.hpp",
+    "cpp/include/openocean/core/field_path.hpp"
   ],
   "tests": [
     "test_arena",
