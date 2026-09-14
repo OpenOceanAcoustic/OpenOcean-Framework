@@ -1,4 +1,5 @@
 #include "openocean/io/json.hpp"
+#include "openocean/io/read_text_file.hpp"
 #include "openocean/simulation/checkpoint.hpp"
 
 #include <algorithm>
@@ -284,11 +285,11 @@ Result<SimulationCheckpoint> read_simulation_checkpoint(const std::filesystem::p
     if (size > max_bytes)
         return Result<SimulationCheckpoint>::Error(ErrorCode::kResourceExhausted,
                                                    "simulation checkpoint exceeds byte limit");
-    std::ifstream input(path, std::ios::binary);
-    std::string body((std::istreambuf_iterator<char>(input)), {});
+    auto body = io::read_text_file_bounded(path, max_bytes);
+    if (!body.ok()) return Result<SimulationCheckpoint>::Error(body.status());
     try {
-        auto document = io::parse_json_or_throw(body);
-        const auto source_version = document.at("version").get<std::uint32_t>();
+        auto document = io::parse_json_or_throw(body.value(), {.max_bytes = max_bytes});
+        const auto& source_version = document.at("version");
         if (document.at("contract").get<std::string>() != kSimulationCheckpointContract ||
             source_version != kSimulationCheckpointVersion)
             return Result<SimulationCheckpoint>::Error(

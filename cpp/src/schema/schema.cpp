@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/schema/schema.hpp"
 
 #include <algorithm>
@@ -50,7 +51,7 @@ void to_json(nlohmann::json& j, const Field& field) {
     if (!field.unit.empty()) j["unit"] = field.unit;
     if (!field.description.empty()) j["description"] = field.description;
     if (field.has_default()) {
-        j["default"] = nlohmann::json::parse(field.default_value.to_json(), nullptr, false);
+        j["default"] = field.default_value.to_json_object();
     }
 }
 
@@ -62,7 +63,9 @@ void from_json(const nlohmann::json& j, Field& field) {
     field.unit = j.value("unit", "");
     field.description = j.value("description", "");
     if (auto default_it = j.find("default"); default_it != j.end()) {
-        field.default_value = core::Value::from_json(default_it->dump());
+        auto decoded = core::Value::from_json_object(*default_it);
+        if (!decoded.ok()) throw std::invalid_argument(decoded.status().message());
+        field.default_value = std::move(decoded).value();
     }
 }
 
@@ -110,8 +113,8 @@ std::string Schema::to_json() const {
 
 Schema Schema::from_json(std::string_view json_text) {
     Schema schema;
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (j.is_discarded() || !j.is_object()) return schema;
+    auto j = io::parse_json_or_throw(json_text);
+    if (!j.is_object()) throw std::invalid_argument("schema must be a JSON object");
     openocean::schema::from_json(j, schema);
     return schema;
 }

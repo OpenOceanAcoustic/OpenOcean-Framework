@@ -4,7 +4,7 @@
 #include <map>
 #include <set>
 
-#include "openocean/hashing/hash_builder.hpp"
+#include "openocean/identity/execution_identity.hpp"
 
 namespace openocean::compiler {
 namespace {
@@ -381,18 +381,12 @@ ProgramCompileResult BlueprintProgramCompiler::compile(
     if (has_errors(result)) return finalized();
     std::sort(plan.language.callables.begin(), plan.language.callables.end(),
               [](const auto& left, const auto& right) { return left.asset_id < right.asset_id; });
-    hashing::HashBuilder digest;
-    digest.update(plan.language.root_asset_id);
-    for (const auto& callable : plan.language.callables) {
-        digest.update(callable.asset_id);
-        digest.update(callable.asset_digest);
+    auto digest = identity::fingerprint_language_program(plan.language);
+    if (!digest.ok()) {
+        add_error(result, "OO-LANGUAGE-IDENTITY", digest.status().message());
+        return finalized();
     }
-    for (const auto& binding : plan.language.interface_bindings) {
-        digest.update(binding.interface_asset_id);
-        digest.update(binding.method_id);
-        digest.update(binding.implementation_asset_id);
-    }
-    plan.language.digest = digest.finalize().to_hex();
+    plan.language.digest = digest.value().to_hex();
     result.plan = std::move(plan);
     return finalized();
 }

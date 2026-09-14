@@ -106,7 +106,8 @@ Result<cache::CacheKey> build_hybrid_cache_key(const compiler::ExecutionPlan& pl
     for (const auto& edge : plan.edges) {
         if (edge.kind != blueprint::EdgeKind::kData || edge.to_node_id != node.node_id) continue;
         nlohmann::json connection = edge.connection;
-        builder.feed_param("connections." + edge.edge_id, connection.dump());
+        auto status = builder.feed_json("connections." + edge.edge_id, connection);
+        if (!status.ok()) return Result<cache::CacheKey>::Error(status);
     }
     auto fingerprint = builder.finalize_checked();
     if (!fingerprint.ok()) return Result<cache::CacheKey>::Error(fingerprint.status());

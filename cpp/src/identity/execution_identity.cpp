@@ -2,7 +2,43 @@
 #include "openocean/identity/semantic_value.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 #include <algorithm>
+#include <tuple>
 #include <nlohmann/json.hpp>
+namespace openocean {
+namespace {
+compiler::LanguageProgram normalized_language(const compiler::LanguageProgram& source) {
+    auto program = source;
+    program.digest.clear();
+    for (auto& callable : program.callables) {
+        std::sort(callable.nodes.begin(), callable.nodes.end(),
+            [](const auto& a, const auto& b) { return a.node_id < b.node_id; });
+        std::sort(callable.edges.begin(), callable.edges.end(),
+            [](const auto& a, const auto& b) { return a.edge_id < b.edge_id; });
+        for (auto& node : callable.nodes)
+            for (auto* pins : {&node.inputs, &node.outputs})
+                std::sort(pins->begin(), pins->end(),
+                    [](const auto& a, const auto& b) { return a.pin_id < b.pin_id; });
+    }
+    std::sort(program.callables.begin(), program.callables.end(),
+        [](const auto& a, const auto& b) { return a.asset_id < b.asset_id; });
+    std::sort(program.call_sites.begin(), program.call_sites.end(),
+        [](const auto& a, const auto& b) { return std::tie(a.asset_id, a.node_id) < std::tie(b.asset_id, b.node_id); });
+    std::sort(program.composite_call_sites.begin(), program.composite_call_sites.end(),
+        [](const auto& a, const auto& b) { return std::tie(a.asset_id, a.node_id) < std::tie(b.asset_id, b.node_id); });
+    std::sort(program.interface_bindings.begin(), program.interface_bindings.end(),
+        [](const auto& a, const auto& b) {
+            return std::tie(a.interface_asset_id, a.method_id, a.implementation_asset_id) <
+                   std::tie(b.interface_asset_id, b.method_id, b.implementation_asset_id);
+        });
+    return program;
+}
+}  // namespace
+namespace identity {
+Result<hashing::Digest> fingerprint_language_program(const compiler::LanguageProgram& program) {
+    return fingerprint_value("openocean.language_program.semantic_identity.v3", normalized_language(program));
+}
+}  // namespace identity
+}  // namespace openocean
 namespace openocean::cache {
 Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& plan) {
     const auto invalid = [](std::string message) {
@@ -45,6 +81,9 @@ Result<Fingerprint> fingerprint_execution_plan(const compiler::ExecutionPlan& pl
     }
     std::sort(normalized.language.callables.begin(), normalized.language.callables.end(),
         [](const auto& a, const auto& b) { return a.asset_id < b.asset_id; });
+    const auto language_digest = normalized.language.digest;
+    normalized.language = normalized_language(normalized.language);
+    normalized.language.digest = language_digest;
     nlohmann::json value = normalized;
     value.erase("blueprint_authoring_digest"); value.erase("blueprint_revision");
     auto digest = identity::fingerprint_value("openocean.execution_plan.semantic_identity.v3", value);

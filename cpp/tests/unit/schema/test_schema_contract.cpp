@@ -101,3 +101,11 @@ TEST_CASE("SchemaValidator: rejects invalid schema shape", "[unit][schema]") {
     REQUIRE_FALSE(result.ok());
     REQUIRE(result.diagnostics.size() >= 2);
 }
+
+TEST_CASE("Schema codec rejects malformed input rather than an empty schema", "[unit][schema][structured]") {
+    CHECK_THROWS(Schema::from_json("{"));
+    CHECK_THROWS(Schema::from_json("[]"));
+    SchemaValidator validator;
+    CHECK_FALSE(validator.validate_json(source_schema(), "{").ok());
+    CHECK_FALSE(validator.validate_json(source_schema(), R"({"active":true,"active":false})").ok());
+}

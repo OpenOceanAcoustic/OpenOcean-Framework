@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/schema/validator.hpp"
 
 #include <nlohmann/json.hpp>
@@ -81,13 +82,14 @@ ValidationResult SchemaValidator::validate_schema(const Schema& schema) const {
 ValidationResult SchemaValidator::validate_json(const Schema& schema,
                                                 std::string_view json_text) const {
     auto result = validate_schema(schema);
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
+    auto parsed = io::parse_json(json_text);
+    if (!parsed.ok() || !parsed.value().is_object()) {
         result.add_error("OO-SCHEMA-JSON-001", "input is not a valid JSON object", "$",
                          "Provide an object matching the schema fields.");
         return result;
     }
 
+    const auto& j = parsed.value();
     for (const auto& field : schema.fields) {
         auto it = j.find(field.name);
         if (it == j.end()) {

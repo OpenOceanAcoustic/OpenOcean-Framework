@@ -1602,3 +1602,14 @@ TEST_CASE("Retired language and hybrid checkpoint versions fail before content r
     CHECK(runtime::parse_language_checkpoint(R"({"format":"openocean.language_execution_checkpoint","version":1})").status().code() == ErrorCode::kPluginVersionMismatch);
     CHECK(runtime::parse_hybrid_checkpoint(R"({"format":"openocean.hybrid_execution_checkpoint","version":4})").status().code() == ErrorCode::kPluginVersionMismatch);
 }
+
+TEST_CASE("Language frame source rejects negative and exhausted invocation numbers", "[runtime][structured][checkpoint]") {
+    nlohmann::json source = {
+        {"asset_id", "callable"}, {"display_path", "root/call"},
+        {"instance", runtime::ContextAddress::root()}, {"invocation", -1}};
+    CHECK_THROWS(source.get<runtime::LanguageFrameSource>());
+    source["invocation"] = std::numeric_limits<std::uint64_t>::max();
+    CHECK_THROWS(source.get<runtime::LanguageFrameSource>());
+    source["invocation"] = 0;
+    CHECK(source.get<runtime::LanguageFrameSource>().invocation == 0);
+}

@@ -1,5 +1,6 @@
 #include "openocean/io/json.hpp"
 #include "openocean/identity/semantic_value.hpp"
+#include "openocean/identity/execution_identity.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/debug/watch_capture.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/hashing/sha256.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
 #include "runtime_input_binding.hpp"
 
@@ -72,6 +74,12 @@ ContextAddress child_instance(const ContextAddress& parent, std::string_view com
     return std::move(child).value();
 }
 
+std::uint64_t take_invocation(std::uint64_t& counter) {
+    if (counter == std::numeric_limits<std::uint64_t>::max())
+        throw std::overflow_error("language invocation counter exhausted");
+    return counter++;
+}
+
 std::string frame_identifier(const ContextAddress& instance, std::uint64_t invocation) {
     auto digest = identity::fingerprint_value("openocean.language_frame.v2",
         nlohmann::json{{"instance", instance}, {"invocation", invocation}});
@@ -87,7 +95,7 @@ std::string frame_node_id(std::string_view frame, std::string_view node) {
 }
 
 std::string language_program_identity(const compiler::LanguageProgram& program) {
-    auto digest = identity::fingerprint_value("openocean.language_program_identity.v2", nlohmann::json(program));
+    auto digest = identity::fingerprint_language_program(program);
     if (!digest.ok()) throw std::invalid_argument(digest.status().message());
     return digest.value().to_hex();
 }
@@ -401,13 +409,15 @@ Status LanguageStateStore::commit(const std::map<StateAddress, RunContext::DataP
 
 std::string LanguageStateStore::digest() const {
     std::lock_guard lock(mutex_);
-    hashing::HashBuilder digest;
+    auto records = nlohmann::json::array();
     for (const auto& [address, value] : values_) {
-        digest.update(nlohmann::json(address).dump());
-        digest.update_canonical_u64(value.size());
-        digest.update(value.data(), value.size());
+        const auto bytes = std::string_view(reinterpret_cast<const char*>(value.data()), value.size());
+        records.push_back({{"address", address}, {"size", value.size()},
+                           {"payload_digest", hashing::sha256(bytes)}});
     }
-    return digest.finalize().to_hex();
+    auto digest = identity::fingerprint_value("openocean.language_state.v2", records);
+    if (!digest.ok()) throw std::invalid_argument(digest.status().message());
+    return digest.value().to_hex();
 }
 
 std::map<StateAddress, RunContext::DataPayload> LanguageStateStore::snapshot() const {
@@ -518,7 +528,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
                 if (outputs.ok()) {
                     LanguageInvocationResult hit;
                     hit.frame_id = frame_identifier(invocation_instance,
-                        invocation_counters_[state_address(context.run_id(), invocation_instance, "invocation")]++);
+                        take_invocation(invocation_counters_[state_address(context.run_id(), invocation_instance, "invocation")]));
                     hit.outputs = std::move(outputs).value();
                     hit.state_digest = state_store_.digest();
                     return Result<LanguageInvocationResult>::Ok(std::move(hit));
@@ -815,7 +825,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     "callable topological order must contain every node exactly once"));
         }
         const auto invocation = restored ? restored->invocation :
-            invocation_counters_[state_address(context.run_id(), instance, "invocation")]++;
+            take_invocation(invocation_counters_[state_address(context.run_id(), instance, "invocation")]);
         const auto frame_id = frame_identifier(instance, invocation);
         auto debug_controller = context.debug_controller();
         auto frame_guard = std::make_unique<DebugFrameGuard>(

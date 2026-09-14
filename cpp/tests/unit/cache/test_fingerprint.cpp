@@ -419,3 +419,18 @@ TEST_CASE("Semantic JSON depth failure leaves fingerprint parameters untouched",
     REQUIRE_FALSE(builder.feed_json("invalid", nested).ok());
     REQUIRE(builder.finalize() == before);
 }
+
+TEST_CASE("Language program identities normalize definition storage order", "[cache][identity]") {
+    LanguageProgram first;
+    first.root_asset_id = "root";
+    CompiledCallable a; a.asset_id = "a";
+    CompiledCallable b; b.asset_id = "b";
+    first.callables = {a, b};
+    auto second = first;
+    std::reverse(second.callables.begin(), second.callables.end());
+    REQUIRE(openocean::identity::fingerprint_language_program(first).value() ==
+            openocean::identity::fingerprint_language_program(second).value());
+    second.callables.front().asset_id = "b::nested";
+    REQUIRE(openocean::identity::fingerprint_language_program(first).value() !=
+            openocean::identity::fingerprint_language_program(second).value());
+}

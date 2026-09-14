@@ -1,4 +1,5 @@
 #include "openocean/io/json.hpp"
+#include "openocean/io/read_text_file.hpp"
 #include "openocean/identity/semantic_value.hpp"
 #include "openocean/runtime/hybrid_checkpoint.hpp"
 
@@ -29,6 +30,16 @@ constexpr std::size_t kMaxStorageKeyBytes = 4096;
 Status checkpoint_error(ErrorCode code, std::string message, std::string field = {}) {
     return Status::Error(code, std::move(message),
                          field.empty() ? "runtime.hybrid_checkpoint" : std::move(field));
+}
+
+std::uint64_t invocation_number(const nlohmann::json& value) {
+    if (!value.is_number_unsigned() &&
+        !(value.is_number_integer() && value.get<std::int64_t>() >= 0))
+        throw std::invalid_argument("checkpoint invocation must be a nonnegative integer");
+    const auto result = value.get<std::uint64_t>();
+    if (result == std::numeric_limits<std::uint64_t>::max())
+        throw std::invalid_argument("checkpoint invocation counter is exhausted");
+    return result;
 }
 
 ContextSegmentKind segment_kind_from_string(std::string_view value) noexcept {
@@ -385,13 +396,9 @@ Result<HybridExecutionCheckpoint> read_hybrid_checkpoint(
                 checkpoint_error(ErrorCode::kResourceExhausted,
                                  "Hybrid checkpoint file is empty, unreadable, or oversized"));
         }
-        std::ifstream input(path, std::ios::binary);
-        if (!input) {
-            return Result<HybridExecutionCheckpoint>::Error(
-                checkpoint_error(ErrorCode::kIoError, "Unable to open hybrid checkpoint file"));
-        }
-        std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-        return parse_hybrid_checkpoint(text);
+        auto text = io::read_text_file_bounded(path, kMaxCheckpointBytes);
+        if (!text.ok()) return Result<HybridExecutionCheckpoint>::Error(text.status());
+        return parse_hybrid_checkpoint(text.value());
     } catch (const std::exception& error) {
         return Result<HybridExecutionCheckpoint>::Error(checkpoint_error(
             ErrorCode::kIoError, std::string("Unable to read hybrid checkpoint: ") + error.what()));
@@ -406,7 +413,7 @@ void from_json(const nlohmann::json& json, LanguageFrameSource& source) {
     source.asset_id = json.at("asset_id").get<std::string>();
     source.display_path = json.at("display_path").get<std::string>();
     json.at("instance").get_to(source.instance);
-    source.invocation = json.at("invocation").get<std::uint64_t>();
+    source.invocation = invocation_number(json.at("invocation"));
 }
 
 namespace {
@@ -547,7 +554,7 @@ Result<LanguageExecutionCheckpoint> parse_language_checkpoint(std::string_view t
             frame.frame_id = entry.at("frame_id").get<std::string>();
             frame.call_site_path = entry.at("call_site_path").get<std::string>();
             nlohmann::json(entry.at("instance_key")).get_to(frame.instance_key);
-            frame.invocation = entry.at("invocation").get<std::uint64_t>();
+            frame.invocation = invocation_number(entry.at("invocation"));
             frame.next_node = entry.at("next_node").get<std::uint64_t>();
             frame.finished = entry.at("finished").get<bool>();
             frame.completed_with_recovery = entry.at("completed_with_recovery").get<bool>();
@@ -588,8 +595,16 @@ Result<LanguageExecutionCheckpoint> parse_language_checkpoint(std::string_view t
             const auto status = decode_language_bytes(json.at(name), *destination, total);
             if (!status.ok()) return Result<LanguageExecutionCheckpoint>::Error(status);
         }
-        result.invocation_counters =
-            nlohmann::json(json.at("invocation_counters")).get<std::map<StateAddress, std::uint64_t>>();
+        const auto& counters = json.at("invocation_counters");
+        if (!counters.is_array()) throw std::invalid_argument("checkpoint counters must be records");
+        for (const auto& entry : counters) {
+            if (!entry.is_array() || entry.size() != 2)
+                throw std::invalid_argument("checkpoint counter record must be [address, value]");
+            auto address = nlohmann::json(entry.at(0)).get<StateAddress>();
+            if (address.state_id.value() != "invocation" ||
+                !result.invocation_counters.emplace(std::move(address), invocation_number(entry.at(1))).second)
+                throw std::invalid_argument("checkpoint invocation address is invalid or duplicate");
+        }
         if (result.invocation_counters.size() > kMaxScopedDataEntries)
             return Result<LanguageExecutionCheckpoint>::Error(
                 checkpoint_error(ErrorCode::kResourceExhausted,

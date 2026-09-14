@@ -928,7 +928,7 @@ void add_connection_error(CompileResult& result, const Edge& edge, std::string c
                                              const std::vector<contracts::FieldBinding>& bindings,
                                              CompileResult& result) {
     bool ok = true;
-    std::unordered_set<std::string> targets;
+    std::set<core::FieldPath> targets;
     for (const auto& binding : bindings) {
         if (binding.source.type != contracts::BindingSourceType::kUpstreamField &&
             binding.source.type != contracts::BindingSourceType::kFixedValue) {
@@ -954,7 +954,7 @@ void add_connection_error(CompileResult& result, const Edge& edge, std::string c
             ok = false;
             append_contract_diagnostics(result, validation, edge);
         }
-        if (!targets.insert(binding.target_path ? binding.target_path->to_json().dump() : binding.target_field).second) {
+        if (!binding.target_path || !targets.insert(*binding.target_path).second) {
             ok = false;
             add_connection_error(result, edge, "OO-COMPILER-CONTRACT-004",
                                  "field binding target is duplicated on the same edge",
@@ -1032,7 +1032,13 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
             const auto pin_key = contracts::Endpoint{contracts::NodeId(node.id), contracts::PinId(pin.id)};
             const bool whole_value_supplied = whole_pin_inputs.contains(pin_key);
             for (const auto& field : schema->fields) {
-                if (!field.required || whole_value_supplied || !field.default_value.empty())
+                auto default_value = field.resolved_default();
+                if (!default_value.ok()) {
+                    result.add_error("OO-COMPILER-CONTRACT-DEFAULT", default_value.status().message(),
+                        node.id, pin.id, "fields.default", "Declare one valid typed default value.");
+                    continue;
+                }
+                if (!field.required || whole_value_supplied || default_value.value().has_value())
                     continue;
                 if (payload != nullptr && (field.path ? field.path->read(*payload).ok() : json_path_exists(*payload, field.id))) continue;
                 if (bound_fields.contains({pin_key, (field.path ? *field.path : core::FieldPath::parse_legacy_dot(field.id).value())})) continue;
@@ -1116,10 +1122,6 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
 
         auto bindings = effective_field_bindings_for_edge(edge, option_bindings);
         if (!bindings.empty()) {
-            if (!validate_mapping_bindings(edge, *target_schema, bindings, result)) {
-                result.connections.push_back(std::move(connection_result));
-                continue;
-            }
             bool paths_valid = true;
             for (auto& binding : bindings) {
                 const auto prepared = contracts::prepare_binding_paths(binding, source_schema, target_schema);
@@ -1129,7 +1131,10 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
                     paths_valid = false;
                 }
             }
-            if (!paths_valid) continue;
+            if (!paths_valid || !validate_mapping_bindings(edge, *target_schema, bindings, result)) {
+                result.connections.push_back(std::move(connection_result));
+                continue;
+            }
             connection.resolution = PlanConnectionResolution::kDeclarativeMapping;
             connection.field_bindings = std::move(bindings);
             connection_result.resolution = PlanConnectionResolution::kDeclarativeMapping;

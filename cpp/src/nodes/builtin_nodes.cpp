@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #include "openocean/nodes/builtin_nodes.hpp"
 
 #include <algorithm>
@@ -215,13 +216,13 @@ constexpr auto kSinkPlotPreviewId = "Builtin.Sink.PlotPreview";
                                                    const compiler::PlanNode& node,
                                                    std::string pin_id, std::string code,
                                                    nlohmann::json& out) {
-    auto parsed = nlohmann::json::parse(payload_text(payload), nullptr, false);
-    if (parsed.is_discarded()) {
+    auto parsed = io::parse_json(payload_text(payload));
+    if (!parsed.ok()) {
         return BuiltinNodeResult::failure(std::move(code), "payload is not valid JSON",
                                           node.node_id, std::move(pin_id), "payload",
                                           "Write a UTF-8 JSON object payload for builtin nodes.");
     }
-    out = std::move(parsed);
+    out = std::move(parsed).value();
     return BuiltinNodeResult::success();
 }
 
@@ -985,12 +986,12 @@ public:
         status = read_input_payload(context, node, "artifact", options, payload);
         if (!status.ok) return status;
 
-        nlohmann::json parsed = nlohmann::json::parse(payload_text(payload), nullptr, false);
+        auto parsed = io::parse_json(payload_text(payload));
         nlohmann::json summary = {
             {"kind", "save_artifact"},
             {"bytes", payload.size()},
             {"input_schema", input->schema_id},
-            {"artifact_descriptor", parsed.is_object() && parsed.contains("artifact")},
+            {"artifact_descriptor", parsed.ok() && parsed.value().is_object() && parsed.value().contains("artifact")},
         };
         const auto path_it = options.save_paths.find(node.node_id);
         if (path_it != options.save_paths.end()) {
@@ -1023,17 +1024,19 @@ public:
         DataPayload payload;
         status = read_input_payload(context, node, "data", options, payload);
         if (!status.ok) return status;
-        auto parsed = nlohmann::json::parse(payload_text(payload), nullptr, false);
+        auto parsed = io::parse_json(payload_text(payload));
         nlohmann::json summary = {
             {"kind", "plot_preview"},
             {"bytes", payload.size()},
             {"input_schema", input->schema_id},
-            {"json_type", parsed.is_discarded() ? "binary" : parsed.type_name()},
+            {"json_type", parsed.ok() ? parsed.value().type_name() : "unparsed"},
         };
-        if (parsed.is_object()) {
-            summary["field_count"] = parsed.size();
-        } else if (parsed.is_array()) {
-            summary["item_count"] = parsed.size();
+        if (!parsed.ok()) {
+            summary["decode_error"] = parsed.status().message();
+        } else if (parsed.value().is_object()) {
+            summary["field_count"] = parsed.value().size();
+        } else if (parsed.value().is_array()) {
+            summary["item_count"] = parsed.value().size();
         }
         return write_output(context, node, "summary", options, payload_bytes(summary.dump()));
     }
