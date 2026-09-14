@@ -30,7 +30,8 @@
     "cpp/src/types/pin_type.cpp",
     "cpp/src/versioning/version_contract.cpp",
     "cpp/src/contracts/domain_contract.cpp",
-    "cpp/src/versioning/semantic_version.cpp"
+    "cpp/src/versioning/semantic_version.cpp",
+    "cpp/src/contracts/field_binding_paths.cpp"
   ],
   "headers": [
     "cpp/include/openocean/blueprint/document.hpp",
@@ -72,7 +73,8 @@
     "cpp/include/openocean/versioning/version_contract.hpp",
     "cpp/include/openocean/contracts/domain_contract.hpp",
     "cpp/include/openocean/contracts/identifiers.hpp",
-    "cpp/include/openocean/versioning/semantic_version.hpp"
+    "cpp/include/openocean/versioning/semantic_version.hpp",
+    "cpp/include/openocean/contracts/endpoint.hpp"
   ],
   "tests": [
     "test_blueprint_document",

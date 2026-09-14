@@ -1,6 +1,8 @@
 #pragma once
 
 #include <map>
+#include <optional>
+#include "openocean/core/field_path.hpp"
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +31,7 @@ struct BindingSource {
     std::string field_path;
     std::string value;
     std::string parameter_name;
+    std::optional<core::FieldPath> path{};
 
     [[nodiscard]] static BindingSource upstream_field(std::string node_id, std::string field_path);
     [[nodiscard]] static BindingSource fixed_value(std::string value);
@@ -66,6 +69,7 @@ enum class MappingOperationKind {
 struct MappingOperation {
     MappingOperationKind kind = MappingOperationKind::kUnknown;
     std::string argument;
+    std::optional<core::FieldPath> path{};
 
     [[nodiscard]] bool operator==(const MappingOperation& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const MappingOperation& rhs) const noexcept {
@@ -87,6 +91,7 @@ struct FieldBinding {
     std::string target_field;
     BindingSource source;
     MappingExpression mapping;
+    std::optional<core::FieldPath> target_path{};
 
     [[nodiscard]] ContractValidationResult validate(const PayloadSchema& target_schema) const;
     [[nodiscard]] std::map<std::string, std::string> to_snapshot_attributes(
@@ -100,4 +105,7 @@ struct FieldBinding {
     }
 };
 
+// Preparation boundary: resolves legacy text once; execution accepts prepared paths only.
+[[nodiscard]] Status prepare_binding_paths(FieldBinding& binding,
+    const PayloadSchema* source_schema = nullptr, const PayloadSchema* target_schema = nullptr);
 }  // namespace openocean::contracts
