@@ -14,6 +14,7 @@
 #include "openocean/compiler/execution_plan_validator.hpp"
 #include "openocean/diagnostics/severity.hpp"
 #include "openocean/identity/execution_identity.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/provenance/run_snapshot_comparator.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
@@ -260,7 +261,8 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
             if (language->second.size() > std::size_t{64} * 1024U * 1024U) {
                 throw std::runtime_error("nested checkpoint exceeds the 64 MiB transport budget");
             }
-            const auto saved = nlohmann::json::parse(language->second);
+            const auto saved = io::parse_json_or_throw(
+                language->second, {.max_bytes = std::size_t{64} * 1024U * 1024U});
             if (!saved.is_object() || saved.size() > plan.nodes.size()) {
                 throw std::runtime_error("nested checkpoint map is invalid");
             }

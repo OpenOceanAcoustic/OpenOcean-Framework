@@ -5,6 +5,7 @@
 #include <system_error>
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/io/path_encoding.hpp"
 #include "openocean/plugin/runtime_resolver.hpp"
 
@@ -149,8 +150,13 @@ Result<ResolvedPythonRuntime> resolve_python_worker_runtime(const RuntimeResolve
     python::PythonWorkerSpec worker;
     worker.python_executable = interpreter.value();
     worker.worker_script = script.value();
-    worker.environment_spec.environment_id =
-        "package:" + entry.value().plugin_id + "@" + entry.value().plugin_version;
+    auto environment_identity =
+        identity::fingerprint_value("openocean.python_package_environment.v3",
+                                    nlohmann::json{{"plugin_id", entry.value().plugin_id},
+                                                   {"version", entry.value().plugin_version}});
+    if (!environment_identity.ok())
+        return Result<ResolvedPythonRuntime>::Error(environment_identity.status());
+    worker.environment_spec.environment_id = environment_identity.value().to_hex();
     worker.environment_spec.python_executable = interpreter.value();
     worker.environment_spec.environment = options.environment;
     worker.environment_spec.environment["PYTHONNOUSERSITE"] = "1";
