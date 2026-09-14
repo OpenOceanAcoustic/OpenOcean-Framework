@@ -432,7 +432,7 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
             }
             auto invoked = language_runtime_->invoke(
                 node.language.target_asset_id,
-                plan.language.root_asset_id + "/" + context.canonical() + "/" + node.node_id,
+                context_component_identity("call_site", {plan.language.root_asset_id, context.canonical(), node.node_id}),
                 std::move(inputs), child);
             if (!invoked.ok()) {
                 transaction.rollback();

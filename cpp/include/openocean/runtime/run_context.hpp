@@ -42,6 +42,7 @@
 #include "openocean/memory/object_pool.hpp"
 #include "openocean/resource/resource_manager.hpp"
 #include "openocean/runtime/execution_event.hpp"
+#include "openocean/runtime/runtime_addresses.hpp"
 #include "openocean/runtime/run_control.hpp"
 #include "openocean/runtime/task.hpp"
 #include "openocean/trace/trace_recorder.hpp"
@@ -184,14 +185,14 @@ public:
     // Remove only payloads owned by the named nodes, across all scoped contexts.
     // Used to roll back callable-local data without replacing unrelated writes.
     void erase_node_data(const std::vector<std::string>& node_ids);
-    [[nodiscard]] std::map<std::string, DataPayload> checkpoint_data() const;
-    [[nodiscard]] std::map<std::string, DataPayload> checkpoint_node_data(
+    [[nodiscard]] std::map<DataAddress, DataPayload> checkpoint_data() const;
+    [[nodiscard]] std::map<DataAddress, DataPayload> checkpoint_node_data(
         const std::vector<std::string>& node_ids) const;
     [[nodiscard]] Status restore_node_checkpoint_data(
         const std::vector<std::string>& node_ids,
-        std::map<std::string, DataPayload> entries) noexcept;
+        std::map<DataAddress, DataPayload> entries) noexcept;
     [[nodiscard]] Status restore_checkpoint_data(
-        std::map<std::string, DataPayload> entries) noexcept;
+        std::map<DataAddress, DataPayload> entries) noexcept;
     void set_data_input_bindings(const std::string& node_id,
                                  std::vector<DataInputBinding> bindings);
     [[nodiscard]] std::vector<DataInputBinding> data_input_bindings(
@@ -306,7 +307,7 @@ private:
     std::map<std::string, std::string> language_checkpoints_;
 
     mutable std::mutex data_mutex_;
-    std::unordered_map<std::string, DataPayload> data_store_;
+    std::map<DataAddress, DataPayload> data_store_;
     std::unordered_map<std::string, std::vector<DataInputBinding>> input_bindings_;
     std::unordered_map<std::string, DataPayload> fixed_node_payloads_;
 

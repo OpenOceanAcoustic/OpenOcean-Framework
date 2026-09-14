@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include "openocean/core/field_path.hpp"
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,6 +38,7 @@ struct FieldSchema {
     std::vector<int> shape;
     std::vector<std::string> semantic_tags;
     std::string description;
+    std::optional<core::FieldPath> path{};
 
     [[nodiscard]] bool operator==(const FieldSchema& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const FieldSchema& rhs) const noexcept { return !(*this == rhs); }
@@ -50,6 +52,7 @@ struct PayloadSchema {
     std::vector<std::string> contract_package_closure{};
 
     [[nodiscard]] const FieldSchema* field(std::string_view id) const noexcept;
+    [[nodiscard]] const FieldSchema* field(const core::FieldPath& path) const;
     [[nodiscard]] ContractValidationResult validate() const;
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static Result<PayloadSchema> from_json(std::string_view json_text) noexcept;

@@ -727,7 +727,7 @@ private:
         }
         const std::string selected_pin = condition.value() ? "then" : "else";
         const auto branch_context =
-            context.child(ContextSegmentKind::kBranch, node.node_id + ":" + selected_pin);
+            context.child(ContextSegmentKind::kBranch, context_component_identity("branch", {node.node_id, selected_pin}));
         if (!branch_context.ok()) {
             fail(&node, branch_context.status());
             return;
@@ -955,16 +955,13 @@ private:
         nested_recovery_ = checkpoint.nested_recovery;
         for (auto& token : checkpoint.pending_tokens) {
             if (checkpoint.source_run_id != context_.run_id())
-                token.activation_id = context_.run_id() +
-                                      ":resume:" + std::to_string(next_activation_sequence_++) +
-                                      ":" + token.target_node_id;
+                token.activation_id = context_component_identity("activation", {context_.run_id(), std::to_string(next_activation_sequence_++), token.target_node_id});
             queue_.push(std::move(token));
         }
         pending_call_ = checkpoint.pending_call;
         if (pending_call_ && checkpoint.source_run_id != context_.run_id())
             pending_call_->activation_id =
-                context_.run_id() + ":resume:" + std::to_string(next_activation_sequence_++) + ":" +
-                pending_call_->target_node_id;
+                context_component_identity("activation", {context_.run_id(), std::to_string(next_activation_sequence_++), pending_call_->target_node_id});
         restored_language_checkpoint_ = checkpoint.language_checkpoint_json;
         if (queue_.empty() && !pending_call_) {
             return runtime_error(nullptr, "Hybrid checkpoint has no pending execution token");
@@ -1026,8 +1023,8 @@ private:
         return Status::Ok();
     }
 
-    std::string loop_key_by_id(std::string_view node_id, const ContextAddress& parent) const {
-        return parent.canonical() + "|" + std::string(node_id);
+    LoopAddress loop_key_by_id(std::string_view node_id, const ContextAddress& parent) const {
+        return {parent, contracts::NodeId(std::string(node_id))};
     }
 
     void pause_run(bool for_call = false) {
@@ -1054,9 +1051,7 @@ private:
         }
         const auto now = std::chrono::steady_clock::now();
         for (const auto& [key, state] : loop_states_) {
-            const auto separator = key.rfind('|');
-            const auto node_id =
-                separator == std::string::npos ? std::string{} : key.substr(separator + 1);
+            const auto& node_id = key.node_id.value();
             const auto elapsed =
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - state.started);
             checkpoint.loops.push_back(
@@ -1081,11 +1076,11 @@ private:
         context_.mark_paused(checkpoint_id);
     }
 
-    std::string loop_key(const compiler::PlanNode& node, const ContextAddress& parent) const {
+    LoopAddress loop_key(const compiler::PlanNode& node, const ContextAddress& parent) const {
         return loop_key_by_id(node.node_id, parent);
     }
 
-    std::map<std::string, LoopState>::iterator find_loop_state(const compiler::PlanNode& node,
+    std::map<LoopAddress, LoopState>::iterator find_loop_state(const compiler::PlanNode& node,
                                                                ContextAddress address) {
         std::optional<ContextAddress> cursor = std::move(address);
         while (cursor.has_value()) {
@@ -1197,7 +1192,7 @@ private:
     }
 
     void activate_foreach_iteration(const compiler::PlanNode& node,
-                                    std::map<std::string, LoopState>::iterator state_it) {
+                                    std::map<LoopAddress, LoopState>::iterator state_it) {
         if (state_it->second.index >= state_it->second.items.size()) {
             const auto parent = state_it->second.parent;
             loop_states_.erase(state_it);
@@ -1207,7 +1202,7 @@ private:
         }
         const auto iteration = state_it->second.parent.child(
             ContextSegmentKind::kLoopIteration,
-            node.node_id + ":" + std::to_string(state_it->second.index));
+            context_component_identity("iteration", {node.node_id, std::to_string(state_it->second.index)}));
         if (!iteration.ok()) {
             fail(&node, iteration.status());
             return;
@@ -1236,10 +1231,10 @@ private:
     }
 
     void activate_while_iteration(const compiler::PlanNode& node,
-                                  std::map<std::string, LoopState>::iterator state_it) {
+                                  std::map<LoopAddress, LoopState>::iterator state_it) {
         const auto iteration = state_it->second.parent.child(
             ContextSegmentKind::kLoopIteration,
-            node.node_id + ":" + std::to_string(state_it->second.index));
+            context_component_identity("iteration", {node.node_id, std::to_string(state_it->second.index)}));
         if (!iteration.ok()) {
             fail(&node, iteration.status());
             return;
@@ -1309,9 +1304,7 @@ private:
                     continue;
             }
             ExecutionToken token;
-            token.activation_id = context_.run_id() + ":" +
-                                  std::to_string(next_activation_sequence_++) + ":" +
-                                  successor->target_node_id;
+            token.activation_id = context_component_identity("activation", {context_.run_id(), std::to_string(next_activation_sequence_++), successor->target_node_id});
             token.context = context;
             token.source_node_id = successor->source_node_id;
             token.source_exec_pin = successor->source_pin_id;
@@ -1323,8 +1316,7 @@ private:
     }
 
     std::string next_activation_id(const compiler::PlanNode& node) {
-        return context_.run_id() + ":" + std::to_string(next_activation_sequence_++) + ":" +
-               node.node_id;
+        return context_component_identity("activation", {context_.run_id(), std::to_string(next_activation_sequence_++), node.node_id});
     }
 
     void fail(const compiler::PlanNode* node, const Status& status) {
@@ -1492,8 +1484,8 @@ private:
     std::optional<HybridCallRequest> call_request_;
     std::string restored_language_checkpoint_;
     std::priority_queue<ExecutionToken, std::vector<ExecutionToken>, TokenLater> queue_;
-    std::map<std::string, LoopState> loop_states_;
-    std::map<std::string, LoopState> activation_loop_snapshot_;
+    std::map<LoopAddress, LoopState> loop_states_;
+    std::map<LoopAddress, LoopState> activation_loop_snapshot_;
     ExecutionResult result_;
     std::uint64_t next_sequence_ = 0;
     std::uint64_t next_activation_sequence_ = 0;

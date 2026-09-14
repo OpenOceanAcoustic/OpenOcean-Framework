@@ -21,26 +21,15 @@ const compiler::PlanPinContract* find_pin(const std::vector<compiler::PlanPinCon
 }
 
 Result<std::string> select_json_field(const runtime::RunContext::DataPayload& bytes,
-                                      std::string_view path) {
+                                      const core::FieldPath& path) {
     try {
-        nlohmann::json value = nlohmann::json::parse(std::string(bytes.begin(), bytes.end()));
-        std::size_t start = 0;
-        while (start < path.size()) {
-            const auto end = path.find('.', start);
-            const auto segment = path.substr(
-                start, end == std::string_view::npos ? path.size() - start : end - start);
-            if (segment.empty() || !value.is_object() || !value.contains(std::string(segment)))
-                return Result<std::string>::Error(
-                    watch_error("debug watch field path does not resolve through JSON objects",
-                                std::string(path)));
-            value = value.at(std::string(segment));
-            if (end == std::string_view::npos) break;
-            start = end + 1;
-        }
-        return Result<std::string>::Ok(value.dump());
+        const auto value = nlohmann::json::parse(bytes.begin(), bytes.end());
+        auto selected = path.read(value);
+        if (!selected.ok()) return Result<std::string>::Error(selected.status());
+        return Result<std::string>::Ok(selected.value().dump());
     } catch (const std::exception&) {
         return Result<std::string>::Error(
-            watch_error("debug watch payload is not valid JSON", std::string(path)));
+            watch_error("debug watch payload is not valid JSON", path.to_json().dump()));
     }
 }
 
@@ -66,8 +55,8 @@ Status capture_node_watches(const compiler::PlanNode& node, DebugBoundaryKind bo
         const auto bytes =
             context.get_data(node.node_id, pin->pin_id, pin->schema_id, pin->type_id);
         std::string rendered(bytes.begin(), bytes.end());
-        if (!watch.field_path.empty()) {
-            auto selected = select_json_field(bytes, watch.field_path);
+        if (watch.path && !watch.path->empty()) {
+            auto selected = select_json_field(bytes, *watch.path);
             if (!selected.ok()) return selected.status();
             rendered = std::move(selected).value();
         }
@@ -101,8 +90,8 @@ Status capture_event_watches(std::string_view interface_asset_id, std::string_vi
             continue;
         }
         std::string rendered(payload.begin(), payload.end());
-        if (!watch.field_path.empty()) {
-            auto selected = select_json_field(payload, watch.field_path);
+        if (watch.path && !watch.path->empty()) {
+            auto selected = select_json_field(payload, *watch.path);
             if (!selected.ok()) return selected.status();
             rendered = std::move(selected).value();
         }

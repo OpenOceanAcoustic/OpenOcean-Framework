@@ -1,4 +1,5 @@
 #pragma once
+#include "openocean/runtime/runtime_addresses.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -169,7 +170,7 @@ struct PythonWorkerOptions {
     const void* budget_owner = nullptr;
     std::unordered_map<std::string, PythonWorkerSpec> specs_by_node_id;
     std::unordered_map<std::string, PythonWorkerSpec> specs_by_manifest_node_id;
-    std::unordered_map<std::string, PythonWorkerSpec> specs_by_executor_key;
+    std::unordered_map<runtime::ExecutorKey, PythonWorkerSpec> specs_by_executor_key;
     std::unordered_map<std::string, DataPayload> default_inputs_by_node_id;
     DataPayload default_input_payload = DataPayload{'{', '}'};
     std::string default_manifest_node_id = std::string(kPythonExternalNodeId);

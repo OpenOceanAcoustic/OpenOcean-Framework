@@ -1,4 +1,5 @@
 #pragma once
+#include "openocean/runtime/runtime_addresses.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +14,7 @@
 namespace openocean::simulation {
 
 inline constexpr const char* kSimulationCheckpointContract = "openocean.simulation_checkpoint";
-inline constexpr std::uint32_t kSimulationCheckpointVersion = 2;
+inline constexpr std::uint32_t kSimulationCheckpointVersion = 3;
 inline constexpr std::size_t kDefaultSimulationCheckpointMaxBytes = 16 * 1024 * 1024;
 inline constexpr std::size_t kMaxInlineNodeStateBytes = 64 * 1024;
 
@@ -29,7 +30,7 @@ struct NodeStateRecord {
 };
 
 struct LanguageStateRecord {
-    std::string address;
+    runtime::StateAddress address;
     std::string schema_id;
     std::string type_id;
     std::string digest;

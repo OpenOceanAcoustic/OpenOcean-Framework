@@ -175,7 +175,8 @@ struct CompiledCallablePortBinding {
     std::string type_id;
     std::string internal_node_id;
     std::string internal_pin_id;
-    std::string field_path;
+    std::string field_path; // legacy authoring DTO
+    core::FieldPath path{};
 
     [[nodiscard]] bool operator==(const CompiledCallablePortBinding&) const = default;
 };

@@ -48,12 +48,23 @@ bool FieldSchema::operator==(const FieldSchema& rhs) const noexcept {
     return id == rhs.id && type == rhs.type && required == rhs.required &&
            default_value == rhs.default_value && unit == rhs.unit && min == rhs.min &&
            max == rhs.max && enum_values == rhs.enum_values && shape == rhs.shape &&
-           semantic_tags == rhs.semantic_tags && description == rhs.description;
+           semantic_tags == rhs.semantic_tags && description == rhs.description && path == rhs.path;
 }
 
 const FieldSchema* PayloadSchema::field(std::string_view id) const noexcept {
     for (const auto& candidate : fields) {
         if (candidate.id == id) return &candidate;
+    }
+    return nullptr;
+}
+
+const FieldSchema* PayloadSchema::field(const core::FieldPath& path) const {
+    for (const auto& candidate : fields) {
+        if (candidate.path) { if (*candidate.path == path) return &candidate; }
+        else {
+            auto legacy = core::FieldPath::parse_legacy_dot(candidate.id);
+            if (legacy.ok() && legacy.value() == path) return &candidate;
+        }
     }
     return nullptr;
 }
@@ -71,7 +82,13 @@ ContractValidationResult PayloadSchema::validate() const {
     }
 
     std::set<std::string> seen;
+    std::set<core::FieldPath> paths;
     for (const auto& field_schema : fields) {
+        auto path = field_schema.path ? Result<core::FieldPath>::Ok(*field_schema.path) :
+            core::FieldPath::parse_legacy_dot(field_schema.id);
+        if (!path.ok() || !paths.insert(path.value()).second)
+            result.add_error("OO-CONTRACT-SCHEMA-PATH", "field path is invalid or duplicated", "fields.path",
+                             "Declare unique explicit field paths.");
         if (field_schema.id.empty()) {
             result.add_error("OO-CONTRACT-SCHEMA-003", "payload field requires id", "fields[].id",
                              "Give every field a stable id.");
@@ -111,6 +128,7 @@ std::string PayloadSchema::to_json() const {
     for (const auto& field_schema : fields) {
         nlohmann::json f;
         f["id"] = field_schema.id;
+        if (field_schema.path) f["path"] = field_schema.path->to_json();
         f["type"] = std::string(to_string(field_schema.type));
         f["required"] = field_schema.required;
         f["default_value"] = field_schema.default_value;
@@ -147,6 +165,11 @@ Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexc
             if (!item.is_object()) throw std::invalid_argument("array entry must be an object");
             FieldSchema field_schema;
             field_schema.id = item.value("id", "");
+            if (item.contains("path")) {
+                auto path = core::FieldPath::from_json(item.at("path"));
+                if (!path.ok()) return Result<PayloadSchema>::Error(path.status());
+                field_schema.path = std::move(path).value();
+            }
             field_schema.type = payload_value_type_from_string(item.value("type", ""));
             field_schema.required = item.value("required", false);
             field_schema.default_value = item.value("default_value", "");

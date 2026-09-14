@@ -19,9 +19,9 @@ bool invalid_segment_value(std::string_view value) {
            value.find('\0') != std::string_view::npos;
 }
 
-std::string staged_key(std::string_view pin_id, std::string_view schema_id,
-                       std::string_view type_id) {
-    return std::string(pin_id) + '\x1f' + std::string(schema_id) + '\x1f' + std::string(type_id);
+std::tuple<std::string, std::string, std::string> staged_key(std::string_view pin_id,
+ std::string_view schema_id, std::string_view type_id) {
+ return {std::string(pin_id), std::string(schema_id), std::string(type_id)};
 }
 
 }  // namespace

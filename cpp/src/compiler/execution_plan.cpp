@@ -184,7 +184,10 @@ void from_json(const nlohmann::json& j, PlanConnectionContract& connection) {
     if (auto it = j.find("field_bindings"); it != j.end() && it->is_array()) {
         for (const auto& item : *it) {
             auto binding = contracts::FieldBinding::from_json(item.dump());
-            if (binding.ok()) connection.field_bindings.push_back(std::move(binding).value());
+            if (!binding.ok()) throw std::invalid_argument(binding.status().message());
+            auto prepared = contracts::prepare_binding_paths(binding.value());
+            if (!prepared.ok()) throw std::invalid_argument(prepared.message());
+            connection.field_bindings.push_back(std::move(binding).value());
         }
     }
 }
@@ -372,7 +375,7 @@ void to_json(nlohmann::json& j, const CompiledCallablePortBinding& v) {
          {"type_id", v.type_id},
          {"internal_node_id", v.internal_node_id},
          {"internal_pin_id", v.internal_pin_id},
-         {"field_path", v.field_path}};
+         {"path", v.path.to_json()}};
 }
 void from_json(const nlohmann::json& j, CompiledCallablePortBinding& v) {
     v.public_pin_id = j.value("public_pin_id", "");
@@ -382,7 +385,11 @@ void from_json(const nlohmann::json& j, CompiledCallablePortBinding& v) {
     v.type_id = j.value("type_id", "");
     v.internal_node_id = j.value("internal_node_id", "");
     v.internal_pin_id = j.value("internal_pin_id", "");
-    v.field_path = j.value("field_path", "");
+    if (j.contains("path") && j.contains("field_path")) throw std::invalid_argument("Duplicate callable path representation");
+    auto parsed = j.contains("path") ? core::FieldPath::from_json(j.at("path")) :
+        core::FieldPath::parse_legacy_dot(j.value("field_path", ""));
+    if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
+    v.path = std::move(parsed).value();
 }
 void to_json(nlohmann::json& j, const CompiledCallable& v) {
     j = {{"asset_id", v.asset_id},

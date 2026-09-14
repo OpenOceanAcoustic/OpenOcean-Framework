@@ -5,6 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include "openocean/contracts/identifiers.hpp"
+#include "openocean/core/field_path.hpp"
 #include <memory>
 #include <mutex>
 #include <string>
@@ -79,6 +82,7 @@ struct DebugWatch {
     std::string state_id;
     std::string interface_asset_id;
     std::string method_id;
+    std::optional<core::FieldPath> path{};
 };
 
 struct DebugBoundary {
@@ -91,12 +95,24 @@ struct DebugBoundary {
     bool cache_hit = false;
 };
 
+// Typed identity, independent of reporting delimiters in any component.
+struct DebugBoundaryKey {
+    DebugBoundaryKind kind = DebugBoundaryKind::kBeforeNode;
+    std::string asset_id;
+    std::string call_site_path;
+    contracts::NodeId node_id;
+    std::string interface_asset_id;
+    contracts::MethodId method_id;
+    auto operator<=>(const DebugBoundaryKey&) const = default;
+};
+
 struct DebugCallFrame {
     std::string frame_id;
     std::string asset_id;
     std::string asset_digest;
     std::string call_site_path;
     std::string current_node_id;
+    std::string source_node_id{};
 };
 
 struct DebugWatchValue {
@@ -172,7 +188,7 @@ private:
     DebugSessionStatus status_;
     std::vector<DebugCallFrame> call_stack_;
     std::vector<DebugWatchValue> watch_values_;
-    std::string suppressed_boundary_;
+    std::optional<DebugBoundaryKey> suppressed_boundary_;
     DebugBoundary step_origin_;
     std::string step_into_call_site_;
 };

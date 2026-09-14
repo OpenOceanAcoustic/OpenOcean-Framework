@@ -387,9 +387,15 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
                     "checkpoint contains Blueprint language state but no state store is installed");
                 return result;
             }
-            std::map<std::string, runtime::RunContext::DataPayload> values;
+            std::map<runtime::StateAddress, runtime::RunContext::DataPayload> values;
             for (const auto& state : value.language_states) {
-                values.emplace(state.address, state.inline_bytes);
+                auto address = state.address;
+                if (address.run_id.value() != value.run_id) {
+                    result.status = simulation_error("checkpoint language state belongs to a different run");
+                    return result;
+                }
+                address.run_id = contracts::RunId(context.run_id());
+                values.emplace(std::move(address), state.inline_bytes);
             }
             result.status = language_state_store_->restore(std::move(values));
             if (!result.status.ok()) return result;
@@ -799,7 +805,7 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
             for (const auto& [address, bytes] : language_state_store_->snapshot()) {
                 checkpoint.language_states.push_back(
                     LanguageStateRecord{.address = address,
-                                        .schema_id = "openocean.language_state.v1",
+                                        .schema_id = "openocean.language_state.v2",
                                         .type_id = "bytes",
                                         .digest = payload_digest(bytes),
                                         .inline_bytes = bytes});

@@ -3,6 +3,10 @@
 namespace openocean::contracts {
 namespace {
 Result<core::FieldPath> resolve(std::string_view text, const PayloadSchema* schema) {
+    if (schema) {
+        const auto* declared = schema->field(text);
+        if (declared && declared->path) return Result<core::FieldPath>::Ok(*declared->path);
+    }
     auto parsed = core::FieldPath::parse_legacy_dot(text);
     if (!parsed.ok()) return parsed;
     auto segments = parsed.value().segments();

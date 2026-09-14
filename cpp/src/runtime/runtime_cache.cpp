@@ -117,11 +117,11 @@ void feed_pin_contract(cache::FingerprintBuilder& builder, const std::string& pr
 
 void feed_runtime_field_binding(cache::FingerprintBuilder& builder, const std::string& prefix,
                                 const contracts::FieldBinding& binding) {
-    builder.feed_param(prefix + ".target_field", binding.target_field);
+    builder.feed_param(prefix + ".target_path", binding.target_path ? binding.target_path->to_json().dump() : binding.target_field);
     builder.feed_param(prefix + ".source.type",
                        std::string(contracts::to_string(binding.source.type)));
     builder.feed_param(prefix + ".source.node_id", binding.source.node_id);
-    builder.feed_param(prefix + ".source.field_path", binding.source.field_path);
+    builder.feed_param(prefix + ".source.path", binding.source.path ? binding.source.path->to_json().dump() : binding.source.field_path);
     builder.feed_param(prefix + ".source.value", binding.source.value);
     builder.feed_param(prefix + ".source.parameter_name", binding.source.parameter_name);
     builder.feed_param(prefix + ".mapping.count",
@@ -130,7 +130,7 @@ void feed_runtime_field_binding(cache::FingerprintBuilder& builder, const std::s
         const auto& op = binding.mapping.operations[i];
         const auto op_prefix = prefix + ".mapping." + std::to_string(i);
         builder.feed_param(op_prefix + ".kind", std::string(contracts::to_string(op.kind)));
-        builder.feed_param(op_prefix + ".argument", op.argument);
+        builder.feed_param(op_prefix + ".argument", op.path ? op.path->to_json().dump() : op.argument);
     }
 }
 

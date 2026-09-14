@@ -18,13 +18,11 @@ namespace {
 
 constexpr std::size_t kMaxCheckpointDataEntries = 4096;
 constexpr std::size_t kMaxCheckpointDataBytes = std::size_t{64} * 1024U * 1024U;
-constexpr std::size_t kMaxCheckpointStorageKeyBytes = 4096;
 
-std::string data_key(const ContextAddress& context, const std::string& node_id,
-                     const std::string& pin_id, const std::string& schema_id,
-                     const std::string& type_id) {
-    return context.canonical() + '\x1f' + node_id + '\x1f' + pin_id + '\x1f' + schema_id + '\x1f' +
-           type_id;
+DataAddress data_key(const ContextAddress& context, const std::string& node_id,
+ const std::string& pin_id, const std::string& schema_id, const std::string& type_id) {
+    return {context, {contracts::NodeId(node_id), contracts::PinId(pin_id)},
+            contracts::SchemaId(schema_id), contracts::TypeId(type_id)};
 }
 
 void normalize_node_ids(std::vector<std::string>& ids) {
@@ -280,36 +278,29 @@ void RunContext::erase_node_data(const std::vector<std::string>& node_ids) {
     std::lock_guard<std::mutex> lock(data_mutex_);
     for (const auto& id : node_ids) fixed_node_payloads_.erase(id);
     std::erase_if(data_store_, [&](const auto& entry) {
-        const auto first = entry.first.find('\x1f');
-        if (first == std::string::npos) return false;
-        const auto second = entry.first.find('\x1f', first + 1);
-        return second != std::string::npos &&
-               owned.contains(entry.first.substr(first + 1, second - first - 1));
+        return owned.contains(entry.first.endpoint.node_id.value());
     });
 }
 
-std::map<std::string, RunContext::DataPayload> RunContext::checkpoint_data() const {
+std::map<DataAddress, RunContext::DataPayload> RunContext::checkpoint_data() const {
     std::lock_guard<std::mutex> lock(data_mutex_);
     return {data_store_.begin(), data_store_.end()};
 }
 
-std::map<std::string, RunContext::DataPayload> RunContext::checkpoint_node_data(
+std::map<DataAddress, RunContext::DataPayload> RunContext::checkpoint_node_data(
     const std::vector<std::string>& node_ids) const {
     const std::unordered_set<std::string> owned(node_ids.begin(), node_ids.end());
-    std::map<std::string, DataPayload> result;
+    std::map<DataAddress, DataPayload> result;
     std::lock_guard<std::mutex> lock(data_mutex_);
     for (const auto& [key, payload] : data_store_) {
-        const auto first = key.find('\x1f');
-        const auto second = key.find('\x1f', first == std::string::npos ? first : first + 1);
-        if (first != std::string::npos && second != std::string::npos &&
-            owned.contains(key.substr(first + 1, second - first - 1)))
+        if (owned.contains(key.endpoint.node_id.value()))
             result.emplace(key, payload);
     }
     return result;
 }
 
 Status RunContext::restore_node_checkpoint_data(
-    const std::vector<std::string>& node_ids, std::map<std::string, DataPayload> entries) noexcept {
+    const std::vector<std::string>& node_ids, std::map<DataAddress, DataPayload> entries) noexcept {
     const std::unordered_set<std::string> owned(node_ids.begin(), node_ids.end());
     if (entries.size() > kMaxCheckpointDataEntries)
         return Status::Error(ErrorCode::kResourceExhausted,
@@ -317,12 +308,7 @@ Status RunContext::restore_node_checkpoint_data(
                              "runtime.run_context.checkpoint_data");
     std::size_t total_bytes = 0;
     for (const auto& [key, payload] : entries) {
-        const auto first = key.find('\x1f');
-        const auto second = key.find('\x1f', first == std::string::npos ? first : first + 1);
-        if (key.empty() || key.size() > kMaxCheckpointStorageKeyBytes ||
-            std::count(key.begin(), key.end(), '\x1f') != 4 || first == std::string::npos ||
-            second == std::string::npos ||
-            !owned.contains(key.substr(first + 1, second - first - 1)))
+        if (!key.valid() || !owned.contains(key.endpoint.node_id.value()))
             return Status::Error(ErrorCode::kSchemaViolation,
                                  "Checkpoint contains data outside its owned nodes",
                                  "runtime.run_context.checkpoint_data");
@@ -335,17 +321,13 @@ Status RunContext::restore_node_checkpoint_data(
     }
     std::lock_guard<std::mutex> lock(data_mutex_);
     std::erase_if(data_store_, [&](const auto& entry) {
-        const auto first = entry.first.find('\x1f');
-        const auto second =
-            entry.first.find('\x1f', first == std::string::npos ? first : first + 1);
-        return first != std::string::npos && second != std::string::npos &&
-               owned.contains(entry.first.substr(first + 1, second - first - 1));
+        return owned.contains(entry.first.endpoint.node_id.value());
     });
     data_store_.insert(entries.begin(), entries.end());
     return Status::Ok();
 }
 
-Status RunContext::restore_checkpoint_data(std::map<std::string, DataPayload> entries) noexcept {
+Status RunContext::restore_checkpoint_data(std::map<DataAddress, DataPayload> entries) noexcept {
     if (entries.size() > kMaxCheckpointDataEntries) {
         return Status::Error(ErrorCode::kResourceExhausted,
                              "Checkpoint contains too many scoped data entries",
@@ -353,8 +335,7 @@ Status RunContext::restore_checkpoint_data(std::map<std::string, DataPayload> en
     }
     std::size_t total_bytes = 0;
     for (const auto& [key, payload] : entries) {
-        if (key.empty() || key.size() > kMaxCheckpointStorageKeyBytes ||
-            std::count(key.begin(), key.end(), '\x1f') != 4) {
+        if (!key.valid()) {
             return Status::Error(ErrorCode::kSchemaViolation,
                                  "Checkpoint contains an invalid scoped data key",
                                  "runtime.run_context.checkpoint_data");

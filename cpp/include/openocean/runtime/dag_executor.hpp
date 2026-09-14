@@ -1,4 +1,5 @@
 #pragma once
+#include "openocean/runtime/runtime_addresses.hpp"
 #include "openocean/concurrency/thread_pool_options.hpp"
 /// @file dag_executor.hpp
 /// @brief DAGExecutor — DAG 任务图执行器（Phase 4 基础设施集成）。
@@ -52,10 +53,13 @@ struct SimpleExecutionPlan {
 using NodeExecutor = std::function<void(const compiler::PlanNode&, RunContext&)>;
 using ContractAdapterExecutor = std::function<Status(const compiler::PlanEdge&, RunContext&)>;
 
-[[nodiscard]] std::string node_executor_key(const compiler::PlanNode& node);
+[[nodiscard]] ExecutorKey node_executor_key(const compiler::PlanNode& node);
 
 class NodeExecutorRegistry {
 public:
+    [[nodiscard]] bool register_executor(ExecutorKey key, NodeExecutor executor,
+        concurrency::TaskKind kind = concurrency::TaskKind::kCpuBound);
+    [[nodiscard]] const NodeExecutor* find_executor(const ExecutorKey& key) const noexcept;
     [[nodiscard]] bool register_executor(
         std::string manifest_node_id, NodeExecutor executor,
         concurrency::TaskKind kind = concurrency::TaskKind::kCpuBound);
@@ -67,8 +71,8 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return executors_.size(); }
 
 private:
-    std::unordered_map<std::string, NodeExecutor> executors_;
-    std::unordered_map<std::string, concurrency::TaskKind> task_kinds_;
+    std::unordered_map<ExecutorKey, NodeExecutor> executors_;
+    std::unordered_map<ExecutorKey, concurrency::TaskKind> task_kinds_;
 };
 
 class ContractAdapterExecutorRegistry {

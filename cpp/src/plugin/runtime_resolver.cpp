@@ -887,6 +887,11 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
             .internal_node_id = binding.internal_node_id,
             .internal_pin_id = binding.internal_pin_id,
             .field_path = binding.field_path,
+            .path = [&] {
+                auto parsed = core::FieldPath::parse_legacy_dot(binding.field_path);
+                if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
+                return std::move(parsed).value();
+            }(),
         });
     }
     auto program = std::move(compiled.plan->language);

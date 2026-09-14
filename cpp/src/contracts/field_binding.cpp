@@ -258,7 +258,8 @@ ContractValidationResult FieldBinding::validate(const PayloadSchema& target_sche
     if (target_field.empty() && !target_path) {
         result.add_error("OO-CONTRACT-BINDING-001", "field binding requires target field",
                          "target_field", "Bind a specific downstream payload field.");
-    } else if (!target_path && target_schema.field(target_field) == nullptr) {
+    } else if ((target_path && !target_path->empty() && target_schema.field(*target_path) == nullptr) ||
+               (!target_path && target_schema.field(target_field) == nullptr)) {
         result.add_error("OO-CONTRACT-BINDING-002",
                          "field binding target does not exist in target schema", "target_field",
                          "Choose a field declared by the downstream payload schema.");

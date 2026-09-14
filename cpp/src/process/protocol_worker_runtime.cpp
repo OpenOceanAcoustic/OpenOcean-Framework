@@ -275,18 +275,18 @@ void emit_worker_console_diagnostics(runtime::RunContext& context, const compile
     }
 }
 
-[[nodiscard]] std::vector<std::string> manifest_ids(const ProtocolWorkerRuntimeOptions& options) {
-    std::vector<std::string> ids;
+[[nodiscard]] std::vector<runtime::ExecutorKey> manifest_ids(const ProtocolWorkerRuntimeOptions& options) {
+    std::vector<runtime::ExecutorKey> ids;
     ids.reserve(options.specs_by_executor_key.size() + options.specs_by_manifest_node_id.size() +
                 1U);
     for (const auto& [id, _] : options.specs_by_executor_key) {
         if (!id.empty()) ids.push_back(id);
     }
     for (const auto& [id, _] : options.specs_by_manifest_node_id) {
-        if (!id.empty()) ids.push_back(id);
+        if (!id.empty()) ids.push_back(runtime::ExecutorKey::builtin(id));
     }
     if (ids.empty() && !options.default_manifest_node_id.empty()) {
-        ids.push_back(options.default_manifest_node_id);
+        ids.push_back(runtime::ExecutorKey::builtin(options.default_manifest_node_id));
     }
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());

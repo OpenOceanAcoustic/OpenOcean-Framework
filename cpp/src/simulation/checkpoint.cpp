@@ -128,7 +128,7 @@ Json semantic_json(const SimulationCheckpoint& value) {
     Json language_states = Json::array();
     std::transform(language.begin(), language.end(), std::back_inserter(language_states),
                    [](const auto& state) {
-                       return Json{{"address", state.address},
+                       return Json{{"address", nlohmann::json(state.address)},
                                    {"schema_id", state.schema_id},
                                    {"type_id", state.type_id},
                                    {"digest", state.digest},
@@ -238,9 +238,9 @@ Status SimulationCheckpoint::validate() const {
             }
         }
     }
-    std::set<std::string> language_addresses;
+    std::set<runtime::StateAddress> language_addresses;
     if (std::any_of(language_states.begin(), language_states.end(), [&](const auto& state) {
-            return bad_text(state.address) || bad_text(state.schema_id) ||
+            return (state.address.run_id.empty() || state.address.state_id.empty()) || bad_text(state.schema_id) ||
                    bad_text(state.type_id) || bad_text(state.digest) ||
                    state.inline_bytes.empty() ||
                    state.inline_bytes.size() > std::size_t{1024U} * 1024U ||
@@ -289,7 +289,7 @@ Result<SimulationCheckpoint> read_simulation_checkpoint(const std::filesystem::p
         auto document = Json::parse(body);
         const auto source_version = document.at("version").get<std::uint32_t>();
         if (document.at("contract").get<std::string>() != kSimulationCheckpointContract ||
-            (source_version != 1U && source_version != kSimulationCheckpointVersion))
+            source_version != kSimulationCheckpointVersion)
             return Result<SimulationCheckpoint>::Error(
                 ErrorCode::kPluginVersionMismatch,
                 "unknown simulation checkpoint contract version");
@@ -341,7 +341,7 @@ Result<SimulationCheckpoint> read_simulation_checkpoint(const std::filesystem::p
         if (source_version >= 2U && document.contains("language_states")) {
             for (const auto& item : document.at("language_states")) {
                 LanguageStateRecord state;
-                state.address = item.at("address").get<std::string>();
+                nlohmann::json(item.at("address")).get_to(state.address);
                 state.schema_id = item.at("schema_id").get<std::string>();
                 state.type_id = item.at("type_id").get<std::string>();
                 state.digest = item.at("digest").get<std::string>();

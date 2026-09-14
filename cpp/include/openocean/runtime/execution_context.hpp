@@ -1,7 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <compare>
+#include <algorithm>
 #include <map>
+#include <tuple>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -29,7 +33,7 @@ struct ContextSegment {
     ContextSegmentKind kind = ContextSegmentKind::kRoot;
     std::string value;
 
-    [[nodiscard]] bool operator==(const ContextSegment&) const = default;
+    [[nodiscard]] auto operator<=>(const ContextSegment&) const = default;
 };
 
 class ContextAddress {
@@ -48,7 +52,11 @@ public:
     [[nodiscard]] std::string canonical() const;
     [[nodiscard]] std::string digest() const;
 
-    [[nodiscard]] bool operator==(const ContextAddress&) const = default;
+    [[nodiscard]] auto operator<=>(const ContextAddress&) const = default;
+    [[nodiscard]] bool is_ancestor_of(const ContextAddress& other, bool inclusive = true) const noexcept {
+        return (inclusive ? segments_.size() <= other.segments_.size() : segments_.size() < other.segments_.size()) &&
+               std::equal(segments_.begin(), segments_.end(), other.segments_.begin());
+    }
 
 private:
     explicit ContextAddress(std::vector<ContextSegment> segments)
@@ -56,6 +64,9 @@ private:
 
     std::vector<ContextSegment> segments_;
 };
+
+void to_json(nlohmann::json&, const ContextAddress&);
+void from_json(const nlohmann::json&, ContextAddress&);
 
 using ActivationId = std::string;
 
@@ -110,7 +121,7 @@ private:
     Status address_status_ = Status::Ok();
     ActivationId activation_id_;
     std::string node_id_;
-    std::map<std::string, StagedData> staged_data_;
+    std::map<std::tuple<std::string, std::string, std::string>, StagedData> staged_data_;
     bool committed_ = false;
     bool rolled_back_ = false;
 };

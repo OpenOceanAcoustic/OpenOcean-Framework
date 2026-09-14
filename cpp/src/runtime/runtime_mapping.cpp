@@ -43,107 +43,20 @@ struct JsonPathReadResult {
     std::string traversed_path;
 };
 
-bool parse_array_index(std::string_view token, std::size_t& index) noexcept {
-    if (token.empty()) return false;
-    std::size_t parsed = 0;
-    for (const char ch : token) {
-        if (ch < '0' || ch > '9') return false;
-        const auto digit = static_cast<std::size_t>(ch - '0');
-        if (parsed > (std::numeric_limits<std::size_t>::max() - digit) / 10U) return false;
-        parsed = parsed * 10U + digit;
-    }
-    index = parsed;
-    return true;
-}
-
-JsonPathReadResult read_json_path(const nlohmann::json& root, const std::string& path) {
-    if (path.empty() || path.front() == '.' || path.back() == '.') {
-        return JsonPathReadResult{JsonPathReadCode::kInvalidPath, {}, {}, {}};
-    }
-    const nlohmann::json* current = &root;
-    std::stringstream stream(path);
-    std::string token;
-    std::string traversed;
-    while (std::getline(stream, token, '.')) {
-        if (token.empty()) {
-            return JsonPathReadResult{JsonPathReadCode::kInvalidPath, {}, token, traversed};
-        }
-        if (current->is_object()) {
-            const auto it = current->find(token);
-            if (it == current->end()) {
-                return JsonPathReadResult{JsonPathReadCode::kMissing, {}, token, traversed};
-            }
-            current = &(*it);
-        } else if (current->is_array()) {
-            std::size_t index = 0;
-            if (!parse_array_index(token, index)) {
-                return JsonPathReadResult{JsonPathReadCode::kTypeMismatch, {}, token, traversed};
-            }
-            if (index >= current->size()) {
-                return JsonPathReadResult{JsonPathReadCode::kMissing, {}, token, traversed};
-            }
-            current = &((*current)[index]);
-        } else {
-            return JsonPathReadResult{JsonPathReadCode::kTypeMismatch, {}, token, traversed};
-        }
-        if (!traversed.empty()) traversed += '.';
-        traversed += token;
-    }
-    return JsonPathReadResult{JsonPathReadCode::kOk, *current, {}, traversed};
+JsonPathReadResult read_json_path(const nlohmann::json& root, const core::FieldPath& path) {
+    auto read = path.read(root);
+    if (read.ok()) return {JsonPathReadCode::kOk, std::move(read).value(), {}, {}};
+    return {read.status().code() == ErrorCode::kFieldMissing ? JsonPathReadCode::kMissing :
+        JsonPathReadCode::kTypeMismatch, {}, {}, path.to_json().dump()};
 }
 
 Status mapping_status(ErrorCode code, std::string message, const compiler::PlanEdge& edge,
                       const contracts::FieldBinding& binding, std::string_view suffix,
                       std::string suggestion);
 
-Status write_json_path(nlohmann::json& root, const std::string& path, nlohmann::json value,
-                       const compiler::PlanEdge& edge, const contracts::FieldBinding& binding) {
-    if (path.empty() || path.front() == '.' || path.back() == '.') {
-        return mapping_status(ErrorCode::kInvalidArgument,
-                              "M16 declarative mapping target path is invalid", edge, binding,
-                              ".target_field", "Use a non-empty dot path without empty segments.");
-    }
-    if (!root.is_object()) {
-        return mapping_status(ErrorCode::kTypeMismatch,
-                              "M16 declarative mapping target payload is not a JSON object", edge,
-                              binding, ".target_field",
-                              "Use object payloads for field-level mapping overlays.");
-    }
-
-    nlohmann::json* current = &root;
-    std::stringstream stream(path);
-    std::string token;
-    std::vector<std::string> tokens;
-    while (std::getline(stream, token, '.')) {
-        if (token.empty()) {
-            return mapping_status(ErrorCode::kInvalidArgument,
-                                  "M16 declarative mapping target path is invalid", edge, binding,
-                                  ".target_field", "Use dot paths without empty segments.");
-        }
-        tokens.push_back(std::move(token));
-    }
-
-    for (std::size_t index = 0; index < tokens.size(); ++index) {
-        const bool leaf = index + 1U == tokens.size();
-        const auto& key = tokens[index];
-        if (leaf) {
-            (*current)[key] = std::move(value);
-            return Status::Ok();
-        }
-        auto& next = (*current)[key];
-        if (next.is_null()) {
-            next = nlohmann::json::object();
-        }
-        if (!next.is_object()) {
-            return mapping_status(
-                ErrorCode::kTypeMismatch,
-                "M16 declarative mapping target path traversed a non-object value", edge, binding,
-                ".target_field",
-                "Do not map into a child field of an existing scalar or array value.");
-        }
-        current = &next;
-    }
-    return Status::Ok();
+Status write_json_path(nlohmann::json& root, const core::FieldPath& path, nlohmann::json value,
+                       const compiler::PlanEdge&, const contracts::FieldBinding&) {
+    return path.assign(root, std::move(value), true);
 }
 
 nlohmann::json fixed_value_to_json(const std::string& value) {
@@ -215,7 +128,7 @@ Status json_path_status(const compiler::PlanEdge& edge, const contracts::FieldBi
 Status resolve_binding_source(const compiler::PlanEdge& edge,
                               const contracts::FieldBinding& binding,
                               const nlohmann::json& source_json, MappingValue& output) {
-    if (binding.target_field.empty()) {
+    if (!binding.target_path) {
         return mapping_status(ErrorCode::kInvalidArgument,
                               "M16 declarative mapping target field is empty", edge, binding,
                               ".target_field",
@@ -227,7 +140,7 @@ Status resolve_binding_source(const compiler::PlanEdge& edge,
         return Status::Ok();
     }
     if (binding.source.type == contracts::BindingSourceType::kUpstreamField) {
-        const auto read = read_json_path(source_json, binding.source.field_path);
+        const auto read = read_json_path(source_json, binding.source.path.value());
         if (read.code == JsonPathReadCode::kOk) {
             output.present = true;
             output.value = read.value;
@@ -311,7 +224,7 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
                                   "M16 declarative mapping argument contains NUL", edge, binding,
                                   op_suffix + ".argument", "Use text-safe mapping arguments only.");
         }
-        if (contracts::mapping_operation_requires_argument(op.kind) && op.argument.empty()) {
+        if (contracts::mapping_operation_requires_argument(op.kind) && op.argument.empty() && !op.path) {
             return mapping_status(ErrorCode::kInvalidArgument,
                                   "M16 declarative mapping operation requires an argument", edge,
                                   binding, op_suffix + ".argument",
@@ -329,7 +242,7 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
                 break;
             case contracts::MappingOperationKind::kSelect: {
                 if (!current.present) break;
-                const auto read = read_json_path(current.value, op.argument);
+                const auto read = read_json_path(current.value, op.path.value());
                 if (read.code == JsonPathReadCode::kOk) {
                     current.value = read.value;
                     current.present = true;
@@ -424,7 +337,7 @@ Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContex
                                   "default_value, or use an adapter.");
         }
         status =
-            write_json_path(target, binding.target_field, std::move(value.value), edge, binding);
+            write_json_path(target, binding.target_path.value(), std::move(value.value), edge, binding);
         if (!status.ok()) return status;
     }
 

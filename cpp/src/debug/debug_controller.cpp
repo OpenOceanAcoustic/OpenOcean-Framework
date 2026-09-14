@@ -10,10 +10,9 @@ Status invalid(std::string message) {
     return Status::Error(ErrorCode::kInvalidArgument, std::move(message), "debug.controller");
 }
 
-std::string boundary_key(const DebugBoundary& value) {
-    return std::to_string(static_cast<unsigned>(value.kind)) + "|" + value.asset_id + "|" +
-           value.call_site_path + "|" + value.node_id + "|" + value.interface_asset_id + "|" +
-           value.method_id;
+DebugBoundaryKey boundary_key(const DebugBoundary& value) {
+    return {value.kind, value.asset_id, value.call_site_path, (value.node_id.empty() ? contracts::NodeId{} : contracts::NodeId(value.node_id)),
+            value.interface_asset_id, (value.method_id.empty() ? contracts::MethodId{} : contracts::MethodId(value.method_id))};
 }
 
 Status validate_breakpoints(const std::vector<DebugBreakpoint>& values, std::size_t limit) {
@@ -34,13 +33,18 @@ Status validate_breakpoints(const std::vector<DebugBreakpoint>& values, std::siz
     return Status::Ok();
 }
 
-Status validate_watches(const std::vector<DebugWatch>& values, std::size_t limit) {
+Status validate_watches(std::vector<DebugWatch>& values, std::size_t limit) {
     if (values.size() > limit) return invalid("debug watch budget exceeded");
     std::set<std::string> ids;
-    for (const auto& value : values) {
+    for (auto& value : values) {
         if (value.watch_id.empty() || value.watch_id.find('\0') != std::string::npos)
             return invalid("debug watch id is empty or malformed");
         if (!ids.insert(value.watch_id).second) return invalid("duplicate debug watch id");
+        if (!value.path) {
+            auto parsed = core::FieldPath::parse_legacy_dot(value.field_path);
+            if (!parsed.ok()) return parsed.status();
+            value.path = std::move(parsed).value();
+        }
         if (value.field_path.find('\0') != std::string::npos)
             return invalid("debug watch field path is malformed");
         if (value.kind == DebugWatchKind::kEventPayload &&
@@ -194,9 +198,9 @@ Status DebugController::start() {
 bool DebugController::should_pause_locked(const DebugBoundary& boundary,
                                           std::string& breakpoint_id) {
     const auto key = boundary_key(boundary);
-    if (!suppressed_boundary_.empty()) {
+    if (suppressed_boundary_.has_value()) {
         if (suppressed_boundary_ == key) return false;
-        suppressed_boundary_.clear();
+        suppressed_boundary_.reset();
     }
     if (status_.step_mode == DebugStepMode::kStepOver) {
         return boundary.kind == DebugBoundaryKind::kAfterNode &&
@@ -330,7 +334,7 @@ void DebugController::update_current_node(std::string frame_id, std::string node
     std::lock_guard l(mutex_);
     auto f = std::find_if(call_stack_.begin(), call_stack_.end(),
                           [&](const auto& v) { return v.frame_id == frame_id; });
-    if (f != call_stack_.end()) f->current_node_id = std::move(node_id);
+    if (f != call_stack_.end()) { f->source_node_id = node_id; f->current_node_id = std::move(node_id); }
 }
 void DebugController::pop_call_frame(std::string_view frame_id) {
     std::lock_guard l(mutex_);

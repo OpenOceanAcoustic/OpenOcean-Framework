@@ -1,3 +1,4 @@
+#include "openocean/contracts/endpoint.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
 
 #include <algorithm>
@@ -128,6 +129,10 @@ void append_contract_diagnostics(CompileResult& result,
         plan_edge.connection.upstream_schema_id = source_pin.schema_id;
         plan_edge.connection.downstream_schema_id = target_pin.schema_id;
         plan_edge.connection.field_bindings = edge.field_bindings;
+    }
+    for (auto& binding : plan_edge.connection.field_bindings) {
+        auto status = contracts::prepare_binding_paths(binding);
+        if (!status.ok()) throw std::invalid_argument(status.message());
     }
     return plan_edge;
 }
@@ -433,7 +438,7 @@ CompiledControlFlow compile_control_flow(const Graph& graph, CompileResult& resu
     std::vector<std::string> entries;
     std::unordered_map<std::string, std::vector<std::string>> outgoing;
     std::unordered_map<std::string, std::size_t> indegree;
-    std::unordered_map<std::string, std::size_t> output_fanout;
+    std::map<contracts::Endpoint, std::size_t> output_fanout;
     for (const auto& node : graph.nodes) {
         indegree.emplace(node.id, 0);
         if (node.control.kind == ControlNodeKind::kEntry) entries.push_back(node.id);
@@ -483,7 +488,7 @@ CompiledControlFlow compile_control_flow(const Graph& graph, CompileResult& resu
             .target_node_id = edge.to_node_id,
             .target_pin_id = edge.to_pin_id,
         });
-        const auto fanout_key = edge.from_node_id + '\x1f' + edge.from_pin_id;
+        const auto fanout_key = contracts::Endpoint{contracts::NodeId(edge.from_node_id), contracts::PinId(edge.from_pin_id)};
         const auto fanout = ++output_fanout[fanout_key];
         const auto* source = graph.find_node(edge.from_node_id);
         if (fanout > 1 &&
@@ -949,7 +954,7 @@ void add_connection_error(CompileResult& result, const Edge& edge, std::string c
             ok = false;
             append_contract_diagnostics(result, validation, edge);
         }
-        if (!binding.target_field.empty() && !targets.insert(binding.target_field).second) {
+        if (!targets.insert(binding.target_path ? binding.target_path->to_json().dump() : binding.target_field).second) {
             ok = false;
             add_connection_error(result, edge, "OO-COMPILER-CONTRACT-004",
                                  "field binding target is duplicated on the same edge",
@@ -983,14 +988,14 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
                                       const ConnectionMap& connections,
                                       const std::map<std::string, nlohmann::json>* node_payloads,
                                       CompileResult& result, bool require_complete_inputs = true) {
-    std::unordered_set<std::string> whole_pin_inputs;
-    std::unordered_map<std::string, std::string> bound_fields;
+    std::set<contracts::Endpoint> whole_pin_inputs;
+    std::map<std::pair<contracts::Endpoint, core::FieldPath>, std::string> bound_fields;
 
     for (const auto& edge : graph.edges) {
         if (edge.kind != EdgeKind::kData) continue;
         const auto connection_it = connections.find(edge.id);
         if (connection_it == connections.end()) continue;
-        const auto pin_key = edge.to_node_id + "\n" + edge.to_pin_id;
+        const auto pin_key = contracts::Endpoint{contracts::NodeId(edge.to_node_id), contracts::PinId(edge.to_pin_id)};
         const auto& connection = connection_it->second;
         if (connection.resolution == PlanConnectionResolution::kDirectBinding ||
             connection.resolution == PlanConnectionResolution::kAdapter) {
@@ -999,7 +1004,8 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
         }
         if (connection.resolution != PlanConnectionResolution::kDeclarativeMapping) continue;
         for (const auto& binding : connection.field_bindings) {
-            const auto field_key = pin_key + "\n" + binding.target_field;
+            const auto field_key = std::make_pair(pin_key, binding.target_path.value());
+            if (binding.target_path->empty()) whole_pin_inputs.insert(pin_key);
             const auto [existing, inserted] = bound_fields.emplace(field_key, edge.id);
             if (!inserted) {
                 add_connection_error(result, edge, "OO-COMPILER-CONTRACT-004",
@@ -1023,13 +1029,13 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
             if (pin.kind != PinKind::kData) continue;
             const auto* schema = find_payload_schema(options, pin.schema_id);
             if (schema == nullptr) continue;
-            const auto pin_key = node.id + "\n" + pin.id;
+            const auto pin_key = contracts::Endpoint{contracts::NodeId(node.id), contracts::PinId(pin.id)};
             const bool whole_value_supplied = whole_pin_inputs.contains(pin_key);
             for (const auto& field : schema->fields) {
                 if (!field.required || whole_value_supplied || !field.default_value.empty())
                     continue;
-                if (payload != nullptr && json_path_exists(*payload, field.id)) continue;
-                if (bound_fields.contains(pin_key + "\n" + field.id)) continue;
+                if (payload != nullptr && (field.path ? field.path->read(*payload).ok() : json_path_exists(*payload, field.id))) continue;
+                if (bound_fields.contains({pin_key, (field.path ? *field.path : core::FieldPath::parse_legacy_dot(field.id).value())})) continue;
                 result.add_error("OO-COMPILER-CONTRACT-004",
                                  "required target payload field is not supplied", node.id, pin.id,
                                  "field_bindings." + field.id,
@@ -1114,6 +1120,16 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
                 result.connections.push_back(std::move(connection_result));
                 continue;
             }
+            bool paths_valid = true;
+            for (auto& binding : bindings) {
+                const auto prepared = contracts::prepare_binding_paths(binding, source_schema, target_schema);
+                if (!prepared.ok()) {
+                    add_connection_error(result, edge, "OO-COMPILER-MAPPING-PATH", prepared.message(),
+                        "field_bindings", "Declare a schema-resolved field path or explicit segments.");
+                    paths_valid = false;
+                }
+            }
+            if (!paths_valid) continue;
             connection.resolution = PlanConnectionResolution::kDeclarativeMapping;
             connection.field_bindings = std::move(bindings);
             connection_result.resolution = PlanConnectionResolution::kDeclarativeMapping;
@@ -1286,7 +1302,12 @@ CompileResult GraphCompiler::compile_graph(
         graph, result, graph.execution_model == blueprint::GraphExecutionModel::kHybridToken);
     if (std::any_of(result.diagnostics.begin(), result.diagnostics.end(), is_error)) return result;
 
-    result.plan = build_plan(graph, order, options, payload_connections, std::move(control_flow));
+    try {
+        result.plan = build_plan(graph, order, options, payload_connections, std::move(control_flow));
+    } catch (const std::invalid_argument& error) {
+        result.add_error("OO-COMPILER-MAPPING-PATH", error.what(), {}, {}, "field_bindings",
+                         "Use explicit segments or a valid legacy field path.");
+    }
     return result;
 }
 

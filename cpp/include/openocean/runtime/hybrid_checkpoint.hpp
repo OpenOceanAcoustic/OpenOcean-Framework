@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "openocean/base/result.hpp"
-#include "openocean/runtime/execution_context.hpp"
+#include "openocean/runtime/runtime_addresses.hpp"
 
 namespace openocean::compiler {
 struct ExecutionPlan;
@@ -17,7 +17,7 @@ struct ExecutionPlan;
 namespace openocean::runtime {
 
 inline constexpr std::string_view kHybridCheckpointFormat = "openocean.hybrid_execution_checkpoint";
-inline constexpr std::uint32_t kHybridCheckpointVersion = 4;
+inline constexpr std::uint32_t kHybridCheckpointVersion = 5;
 
 struct HybridLoopCheckpoint {
     std::string node_id;
@@ -43,21 +43,22 @@ struct HybridExecutionCheckpoint {
     std::optional<ExecutionToken> pending_call;
     std::string language_checkpoint_json;
     std::vector<HybridLoopCheckpoint> loops;
-    std::map<std::string, std::vector<std::uint8_t>> scoped_data;
+    std::map<DataAddress, std::vector<std::uint8_t>> scoped_data;
     std::vector<std::string> succeeded_nodes;
     std::vector<std::string> handled_failure_nodes;
     bool nested_recovery = false;
     std::string payload_digest;
 };
 
-inline constexpr std::uint32_t kLanguageCheckpointVersion = 1;
+inline constexpr std::uint32_t kLanguageCheckpointVersion = 2;
 
 struct LanguageFrameCheckpoint {
     std::string asset_id;
     std::string asset_digest;
     std::string frame_id;
     std::string call_site_path;
-    std::string instance_key;
+    ContextAddress instance_key = ContextAddress::root();
+    std::uint64_t invocation = 0;
     std::uint64_t next_node = 0;
     bool finished = false;
     bool completed_with_recovery = false;
@@ -66,9 +67,18 @@ struct LanguageFrameCheckpoint {
     std::map<std::string, std::vector<std::uint8_t>> outputs;
     std::string hybrid_checkpoint_json;
     std::uint64_t owned_node_begin = 0;
-    std::map<std::string, std::vector<std::uint8_t>> previous_state;
-    std::vector<std::string> absent_state;
+    std::map<StateAddress, std::vector<std::uint8_t>> previous_state;
+    std::vector<StateAddress> absent_state;
 };
+
+struct LanguageFrameSource {
+    std::string asset_id;
+    std::string display_path;
+    ContextAddress instance = ContextAddress::root();
+    std::uint64_t invocation = 0;
+};
+void to_json(nlohmann::json&, const LanguageFrameSource&);
+void from_json(const nlohmann::json&, LanguageFrameSource&);
 
 struct LanguageExecutionCheckpoint {
     std::string format = "openocean.language_execution_checkpoint";
@@ -78,11 +88,11 @@ struct LanguageExecutionCheckpoint {
     std::string program_digest;
     std::vector<LanguageFrameCheckpoint> frames;
     std::vector<std::string> owned_node_ids;
-    std::map<std::string, std::pair<std::string, std::string>> owned_frame_sources;
-    std::map<std::string, std::vector<std::uint8_t>> scoped_data;
-    std::map<std::string, std::vector<std::uint8_t>> pending_state;
-    std::map<std::string, std::vector<std::uint8_t>> committed_state;
-    std::map<std::string, std::uint64_t> invocation_counters;
+    std::map<std::string, LanguageFrameSource> owned_frame_sources;
+    std::map<DataAddress, std::vector<std::uint8_t>> scoped_data;
+    std::map<StateAddress, std::vector<std::uint8_t>> pending_state;
+    std::map<StateAddress, std::vector<std::uint8_t>> committed_state;
+    std::map<StateAddress, std::uint64_t> invocation_counters;
     std::string payload_digest;
 };
 
