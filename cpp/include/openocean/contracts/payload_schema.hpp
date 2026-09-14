@@ -44,7 +44,7 @@ struct FieldSchema {
     std::optional<nlohmann::json> default_value_object{};
     [[nodiscard]] Result<std::optional<nlohmann::json>> resolved_default() const;
     [[nodiscard]] bool operator==(const FieldSchema& rhs) const;
-    [[nodiscard]] bool operator!=(const FieldSchema& rhs) const noexcept { return !(*this == rhs); }
+    [[nodiscard]] bool operator!=(const FieldSchema& rhs) const { return !(*this == rhs); }
 };
 
 struct PayloadSchema {
@@ -64,9 +64,7 @@ struct PayloadSchema {
     [[nodiscard]] static Result<PayloadSchema> from_json(std::string_view json_text) noexcept;
 
     [[nodiscard]] bool operator==(const PayloadSchema& rhs) const;
-    [[nodiscard]] bool operator!=(const PayloadSchema& rhs) const noexcept {
-        return !(*this == rhs);
-    }
+    [[nodiscard]] bool operator!=(const PayloadSchema& rhs) const { return !(*this == rhs); }
 };
 
 }  // namespace openocean::contracts

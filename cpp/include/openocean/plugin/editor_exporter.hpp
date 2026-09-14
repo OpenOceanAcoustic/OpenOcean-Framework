@@ -118,7 +118,8 @@ struct EditorExportOptions {
 
 struct EditorPayloadExport {
     contracts::PayloadSchema schema;
-    std::string editor_json;
+    std::string editor_json;  // Legacy external text view.
+    std::optional<nlohmann::ordered_json> editor_object{};
 };
 
 struct EditorExportResult {

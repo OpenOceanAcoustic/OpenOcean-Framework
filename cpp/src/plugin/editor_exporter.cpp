@@ -453,7 +453,8 @@ EditorExportResult export_editor_plugin(const EditorPluginSpec& spec,
     for (const auto& payload : spec.payloads) {
         EditorPayloadExport exported;
         exported.schema = export_editor_payload_schema(payload, options);
-        exported.editor_json = export_editor_payload_json(payload, options);
+        exported.editor_object = payload_to_editor_json(payload, options);
+        exported.editor_json = exported.editor_object->dump();
         result.payloads.push_back(std::move(exported));
     }
     result.manifest_json = manifest_to_editor_json(result.manifest);

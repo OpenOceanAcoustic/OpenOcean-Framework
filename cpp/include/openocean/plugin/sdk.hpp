@@ -270,16 +270,20 @@ enum class CertificationFaultKind : std::uint8_t {
 struct CertificationFaultCase {
     std::string id;
     CertificationFaultKind kind = CertificationFaultKind::kUnknown;
-    std::string payload_json = "{}";
+    std::string payload_json;  // Legacy text input.
     std::uint64_t timeout_ms = 1000;
     std::size_t max_message_bytes = 1024U * 1024U;
+    std::optional<nlohmann::ordered_json> payload{};
+    [[nodiscard]] Result<nlohmann::ordered_json> resolved_payload() const;
 };
 
 struct CertificationFaultFixture {
     std::string format = std::string(kCertificationFaultFixtureFormat);
     std::uint32_t format_version = kCertificationFaultFixtureVersion;
-    std::string healthy_payload_json = R"({"lhs":20,"rhs":22})";
+    std::string healthy_payload_json;  // Legacy text input.
     std::vector<CertificationFaultCase> cases;
+    std::optional<nlohmann::ordered_json> healthy_payload{};
+    [[nodiscard]] Result<nlohmann::ordered_json> resolved_healthy_payload() const;
 };
 
 [[nodiscard]] contracts::ContractValidationResult validate_certification_fault_fixture(
@@ -288,6 +292,8 @@ struct CertificationFaultFixture {
     const CertificationFaultFixture& fixture);
 [[nodiscard]] Result<CertificationFaultFixture> certification_fault_fixture_from_json(
     std::string_view text);
+[[nodiscard]] Result<CertificationFaultFixture> certification_fault_fixture_from_json_object(
+    const nlohmann::ordered_json& value);
 
 enum class SdkLogLevel {
     kUnknown = 0,

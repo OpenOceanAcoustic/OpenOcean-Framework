@@ -163,3 +163,39 @@ TEST_CASE("Structured metadata capabilities guard defaults and literal composite
     spec.format = std::string(plugin::kPluginPackageSpecV2Format);
     REQUIRE_THROWS(plugin::plugin_package_spec_to_json(spec));
 }
+
+TEST_CASE("Stable ABI respects literal FieldPath keys and certification keeps objects",
+          "[sdk][structured]") {
+    contracts::PayloadSchema schema;
+    schema.schema_id = "literal.path";
+    schema.schema_version = "1";
+    contracts::FieldSchema field;
+    field.id = "display";
+    field.type = contracts::PayloadValueType::kString;
+    field.required = true;
+    auto path = core::FieldPath::from_segments({core::FieldPathSegment::key("literal.key")});
+    REQUIRE(path.ok());
+    field.path = path.value();
+    schema.fields.push_back(field);
+    auto encoded =
+        wire::encode_payload_object(schema, nlohmann::ordered_json{{"literal.key", "value"}});
+    REQUIRE(encoded.ok());
+    auto decoded = wire::decode_payload_object(schema, encoded.value());
+    REQUIRE(decoded.ok());
+    REQUIRE(decoded.value().at("literal.key") == "value");
+    plugin::CertificationFaultFixture fixture;
+    fixture.healthy_payload = nlohmann::ordered_json{{"literal", "{not a document}"}};
+    plugin::CertificationFaultCase fault;
+    fault.id = "crash";
+    fault.kind = plugin::CertificationFaultKind::kWorkerCrash;
+    fault.payload = nlohmann::ordered_json{{"value", 1}};
+    fixture.cases.push_back(fault);
+    auto restored = plugin::certification_fault_fixture_from_json_object(
+        plugin::certification_fault_fixture_to_json(fixture));
+    REQUIRE(restored.ok());
+    REQUIRE(restored.value().healthy_payload_json.empty());
+    REQUIRE(restored.value().cases.front().payload_json.empty());
+    REQUIRE(restored.value().healthy_payload == fixture.healthy_payload);
+    fault.payload_json = "{}";
+    REQUIRE(fault.resolved_payload().is_error());
+}

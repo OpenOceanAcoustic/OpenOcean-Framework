@@ -623,11 +623,13 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
         files.push_back(GeneratedFile{GeneratedFileKind::kInterfaceJson,
                                       interface_file_path(payload.schema),
                                       interface_metadata_json(payload.schema).dump()});
-        files.push_back(
-            GeneratedFile{GeneratedFileKind::kEditorJson,
-                          std::filesystem::path("editor") / "payloads" / (schema_name + ".json"),
-                          payload.editor_json});
-        const auto editor_json = io::parse_json_or_throw(payload.editor_json);
+        files.push_back(GeneratedFile{
+            GeneratedFileKind::kEditorJson,
+            std::filesystem::path("editor") / "payloads" / (schema_name + ".json"),
+            payload.editor_object ? payload.editor_object->dump() : payload.editor_json});
+        const auto editor_json = payload.editor_object
+                                     ? *payload.editor_object
+                                     : OrderedJson(io::parse_json_or_throw(payload.editor_json));
         if (!editor_json.is_discarded()) {
             auto editor_yaml = io::json_to_yaml(editor_json);
             if (editor_yaml.ok()) {

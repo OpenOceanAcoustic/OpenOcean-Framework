@@ -43,6 +43,35 @@ CertificationFaultKind certification_fault_kind_from_string(std::string_view tex
     return CertificationFaultKind::kUnknown;
 }
 
+namespace {
+Result<OrderedJson> resolve_fixture_payload(const std::optional<OrderedJson>& object,
+                                            std::string_view text, OrderedJson fallback) {
+    if (object && !text.empty())
+        return Result<OrderedJson>::Error(ErrorCode::kInvalidArgument,
+                                          "dual fixture payload representation");
+    if (object) {
+        auto status = io::validate_json(nlohmann::json(*object), {.max_bytes = 64U * 1024U});
+        if (!status.ok()) return Result<OrderedJson>::Error(status);
+        return Result<OrderedJson>::Ok(*object);
+    }
+    if (text.empty()) return Result<OrderedJson>::Ok(std::move(fallback));
+    auto parsed = io::parse_json(text, {.max_bytes = 64U * 1024U});
+    if (!parsed.ok()) return Result<OrderedJson>::Error(parsed.status());
+    return Result<OrderedJson>::Ok(std::move(parsed).value());
+}
+OrderedJson require_fixture_payload(Result<OrderedJson> value) {
+    if (!value.ok()) throw std::invalid_argument(value.status().message());
+    return std::move(value).value();
+}
+}  // namespace
+Result<OrderedJson> CertificationFaultCase::resolved_payload() const {
+    return resolve_fixture_payload(payload, payload_json, OrderedJson::object());
+}
+Result<OrderedJson> CertificationFaultFixture::resolved_healthy_payload() const {
+    return resolve_fixture_payload(healthy_payload, healthy_payload_json,
+                                   OrderedJson{{"lhs", 20}, {"rhs", 22}});
+}
+
 contracts::ContractValidationResult validate_certification_fault_fixture(
     const CertificationFaultFixture& fixture) {
     contracts::ContractValidationResult result;
@@ -57,10 +86,8 @@ contracts::ContractValidationResult validate_certification_fault_fixture(
                   "Use certification fault fixture version 1.");
     }
 
-    const auto healthy = io::parse_json(fixture.healthy_payload_json, {.max_bytes = 64U * 1024U});
-    if (fixture.healthy_payload_json.size() > 64ULL * 1024U ||
-        contains_nul(fixture.healthy_payload_json) || !healthy.ok() ||
-        !healthy.value().is_object()) {
+    const auto healthy = fixture.resolved_healthy_payload();
+    if (!healthy.ok() || !healthy.value().is_object()) {
         add_error(result, "OO-SDK-CERT-003",
                   "healthy recovery payload must be a bounded JSON object",
                   "certification_fault_fixture.healthy_payload",
@@ -93,9 +120,8 @@ contracts::ContractValidationResult validate_certification_fault_fixture(
             add_error(result, "OO-SDK-CERT-007", "certification fault kind is unknown",
                       base + ".kind", "Use a supported certification fault kind.");
         }
-        const auto payload = io::parse_json(fault.payload_json, {.max_bytes = 64U * 1024U});
-        if (fault.payload_json.size() > 64ULL * 1024U || contains_nul(fault.payload_json) ||
-            !payload.ok() || !payload.value().is_object()) {
+        const auto payload = fault.resolved_payload();
+        if (!payload.ok() || !payload.value().is_object()) {
             add_error(result, "OO-SDK-CERT-008",
                       "certification fault payload must be a bounded JSON object",
                       base + ".payload", "Declare a JSON object no larger than 64 KiB.");
@@ -119,13 +145,13 @@ nlohmann::ordered_json certification_fault_fixture_to_json(
     OrderedJson value;
     value["format"] = fixture.format;
     value["format_version"] = fixture.format_version;
-    value["healthy_payload"] = OrderedJson(io::parse_json_or_throw(fixture.healthy_payload_json));
+    value["healthy_payload"] = require_fixture_payload(fixture.resolved_healthy_payload());
     value["cases"] = OrderedJson::array();
     for (const auto& fault : fixture.cases) {
         value["cases"].push_back(OrderedJson{
             {"id", fault.id},
             {"kind", owned(to_string(fault.kind))},
-            {"payload", OrderedJson(io::parse_json_or_throw(fault.payload_json))},
+            {"payload", require_fixture_payload(fault.resolved_payload())},
             {"timeout_ms", fault.timeout_ms},
             {"max_message_bytes", fault.max_message_bytes},
         });
@@ -136,7 +162,13 @@ nlohmann::ordered_json certification_fault_fixture_to_json(
 Result<CertificationFaultFixture> certification_fault_fixture_from_json(std::string_view text) {
     auto parsed = io::parse_json(text);
     if (!parsed.ok()) return Result<CertificationFaultFixture>::Error(parsed.status());
-    const OrderedJson value = std::move(parsed).value();
+    return certification_fault_fixture_from_json_object(std::move(parsed).value());
+}
+
+Result<CertificationFaultFixture> certification_fault_fixture_from_json_object(
+    const OrderedJson& value) {
+    auto status = io::validate_json(nlohmann::json(value));
+    if (!status.ok()) return Result<CertificationFaultFixture>::Error(status);
     if (!value.is_object() || !value.contains("cases") || !value.at("cases").is_array()) {
         return Result<CertificationFaultFixture>::Error(sdk_status(
             ErrorCode::kJsonSyntax, "certification fault fixture is not a valid JSON object",
@@ -148,9 +180,9 @@ Result<CertificationFaultFixture> certification_fault_fixture_from_json(std::str
         fixture.format = value.value("format", std::string{});
         fixture.format_version = value.value("format_version", 0U);
         if (value.contains("healthy_payload")) {
-            fixture.healthy_payload_json = value.at("healthy_payload").dump();
+            fixture.healthy_payload = value.at("healthy_payload");
         } else {
-            fixture.healthy_payload_json.clear();
+            fixture.healthy_payload = nullptr;
         }
         for (const auto& item : value.at("cases")) {
             if (!item.is_object()) {
@@ -162,8 +194,7 @@ Result<CertificationFaultFixture> certification_fault_fixture_from_json(std::str
             CertificationFaultCase fault;
             fault.id = item.value("id", std::string{});
             fault.kind = certification_fault_kind_from_string(item.value("kind", std::string{}));
-            fault.payload_json =
-                item.contains("payload") ? item.at("payload").dump() : std::string{};
+            fault.payload = item.contains("payload") ? item.at("payload") : OrderedJson(nullptr);
             fault.timeout_ms = item.value("timeout_ms", std::uint64_t{0});
             fault.max_message_bytes = item.value("max_message_bytes", std::size_t{0});
             fixture.cases.push_back(std::move(fault));

@@ -88,13 +88,13 @@ Result<std::vector<contracts::ContractPackageLock>> install_contract_packages(
     auto catalog = read_catalog(file);
     if (!catalog.ok())
         return Result<std::vector<contracts::ContractPackageLock>>::Error(catalog.status());
-    std::map<ContractKey, std::string> contract_identities;
+    std::map<ContractKey, Json> contract_identities;
     for (const auto& [key, raw] : catalog.value()) {
         (void)key;
         const auto parsed = io::parse_json_or_throw(raw);
         for (const auto& contract : parsed.at("contracts")) {
             const auto identity = contract_key(contract);
-            const auto encoded = contract.dump();
+            const auto& encoded = contract;
             auto [entry, inserted] = contract_identities.emplace(identity, encoded);
             if (!inserted && entry->second != encoded)
                 return Result<std::vector<contracts::ContractPackageLock>>::Error(
@@ -111,8 +111,8 @@ Result<std::vector<contracts::ContractPackageLock>> install_contract_packages(
                 failure("immutable package identity conflict: " + key.diagnostic()));
         for (const auto& contract : json.at("contracts")) {
             const auto identity = contract_key(contract);
-            auto [entry, added] = contract_identities.emplace(identity, contract.dump());
-            if (!added && entry->second != contract.dump())
+            auto [entry, added] = contract_identities.emplace(identity, contract);
+            if (!added && entry->second != contract)
                 return Result<std::vector<contracts::ContractPackageLock>>::Error(
                     failure("immutable contract identity conflict: " + identity.first.value()));
         }

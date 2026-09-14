@@ -761,8 +761,8 @@ Result<PluginPackageSpec> plugin_package_spec_from_json_object(const OrderedJson
                                         spec.execution.kind == PackageExecutionKind::kNativeWorker);
         spec.plugin.license_text = json.value("license", "");
         if (json.contains("certification_fault_fixture")) {
-            auto fixture = certification_fault_fixture_from_json(
-                json.at("certification_fault_fixture").dump());
+            auto fixture = certification_fault_fixture_from_json_object(
+                json.at("certification_fault_fixture"));
             if (fixture.is_error()) {
                 return Result<PluginPackageSpec>::Error(fixture.status());
             }

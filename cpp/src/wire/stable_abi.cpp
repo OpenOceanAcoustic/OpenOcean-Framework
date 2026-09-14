@@ -384,52 +384,33 @@ std::string payload_digest_for_bytes(const std::vector<std::uint8_t>& payload) {
     return hash_bytes_with_prefix("openocean.stable_payload.v1", payload);
 }
 
-[[nodiscard]] const Json* value_at_field_path(const Json& root, std::string_view path) {
-    const Json* cursor = &root;
-    std::size_t begin = 0;
-    while (begin < path.size()) {
-        const auto end = path.find('.', begin);
-        const auto part =
-            path.substr(begin, end == std::string_view::npos ? path.size() - begin : end - begin);
-        if (part.empty() || !cursor->is_object()) return nullptr;
-        const auto it = cursor->find(std::string(part));
-        if (it == cursor->end()) return nullptr;
-        cursor = &(*it);
-        if (end == std::string_view::npos) return cursor;
-        begin = end + 1;
-    }
-    return nullptr;
+[[nodiscard]] Result<core::FieldPath> resolved_wire_path(const contracts::FieldSchema& field) {
+    if (field.path) return Result<core::FieldPath>::Ok(*field.path);
+    return core::FieldPath::parse_legacy_dot(field.id);
 }
 
-[[nodiscard]] Status set_value_at_field_path(Json& root, std::string_view path, Json value) {
-    Json* cursor = &root;
-    std::size_t begin = 0;
-    while (begin < path.size()) {
-        const auto end = path.find('.', begin);
-        const auto part =
-            path.substr(begin, end == std::string_view::npos ? path.size() - begin : end - begin);
-        if (part.empty()) {
-            return wire_error(ErrorCode::kSchemaViolation,
-                              "stable ABI field path contains an empty segment", std::string(path),
-                              "Use dot-separated non-empty field identifiers.");
+[[nodiscard]] const Json* value_at_field_path(const Json& root, const core::FieldPath& path) {
+    const Json* cursor = &root;
+    for (const auto& segment : path.segments()) {
+        if (segment.is_key()) {
+            if (!cursor->is_object()) return nullptr;
+            const auto it = cursor->find(segment.key());
+            if (it == cursor->end()) return nullptr;
+            cursor = &*it;
+        } else {
+            if (!cursor->is_array() || segment.index() >= cursor->size()) return nullptr;
+            cursor = &(*cursor)[segment.index()];
         }
-        if (end == std::string_view::npos) {
-            (*cursor)[std::string(part)] = std::move(value);
-            return Status::Ok();
-        }
-        auto& child = (*cursor)[std::string(part)];
-        if (child.is_null()) child = Json::object();
-        if (!child.is_object()) {
-            return wire_error(ErrorCode::kSchemaViolation,
-                              "stable ABI field paths have a scalar/object prefix conflict",
-                              std::string(path),
-                              "Do not declare both a scalar field and nested fields below it.");
-        }
-        cursor = &child;
-        begin = end + 1;
     }
-    return wire_error(ErrorCode::kSchemaViolation, "stable ABI field path is empty",
-                      "schema.fields", "Declare a non-empty field id.");
+    return cursor;
+}
+
+[[nodiscard]] Status set_value_at_field_path(Json& root, const core::FieldPath& path, Json value) {
+    nlohmann::json semantic = root;
+    auto status = path.assign(semantic, nlohmann::json(std::move(value)), true);
+    if (!status.ok()) return status;
+    root = std::move(semantic);
+    return Status::Ok();
 }
 
 Result<std::vector<std::uint8_t>> encode_json_payload(const contracts::PayloadSchema& schema,
@@ -480,7 +461,9 @@ Result<std::vector<std::uint8_t>> encode_payload_object(const contracts::Payload
     writer.u32(static_cast<std::uint32_t>(schema.fields.size()));
 
     for (const auto& field : schema.fields) {
-        const auto* value = value_at_field_path(root, field.id);
+        auto path = resolved_wire_path(field);
+        if (!path.ok()) return Result<std::vector<std::uint8_t>>::Error(path.status());
+        const auto* value = value_at_field_path(root, path.value());
         const bool present = value != nullptr && !value->is_null();
         if (!present && field.required) {
             return Result<std::vector<std::uint8_t>>::Error(
@@ -642,7 +625,9 @@ Result<Json> decode_payload_object(const contracts::PayloadSchema& schema,
         }
 
         const auto publish = [&](Json value) -> Status {
-            return set_value_at_field_path(out, field.id, std::move(value));
+            auto path = resolved_wire_path(field);
+            if (!path.ok()) return path.status();
+            return set_value_at_field_path(out, path.value(), std::move(value));
         };
 
         switch (field.type) {
