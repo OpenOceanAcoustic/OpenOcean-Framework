@@ -9,6 +9,7 @@
 
 #include "openocean/contracts/artifact_ref.hpp"
 #include "openocean/hashing/sha256.hpp"
+#include "openocean/io/json.hpp"
 namespace openocean::contracts {
 namespace {
 using Json = nlohmann::json;
@@ -38,23 +39,7 @@ std::string nonempty(const Json& value, const char* key) {
     return text;
 }
 }  // namespace
-Result<Json> parse_contract_json(std::string_view bytes) try {
-    if (bytes.size() > 16U * 1024U * 1024U)
-        return Result<Json>::Error(error("contract JSON exceeds 16 MiB", "payload"));
-    std::vector<std::set<std::string>> keys;
-    auto parsed = Json::parse(bytes, [&](int depth, Json::parse_event_t event, Json& value) {
-        require(depth <= 64, "contract JSON nesting exceeds 64");
-        if (event == Json::parse_event_t::object_start) keys.emplace_back();
-        if (event == Json::parse_event_t::key)
-            require(!keys.empty() && keys.back().insert(value.get<std::string>()).second,
-                    "duplicate contract JSON member");
-        if (event == Json::parse_event_t::object_end) keys.pop_back();
-        return true;
-    });
-    return Result<Json>::Ok(std::move(parsed));
-} catch (const std::exception& e) {
-    return Result<Json>::Error(error(e.what(), "payload"));
-}
+Result<Json> parse_contract_json(std::string_view bytes) { return io::parse_json(bytes); }
 
 Result<DomainContractRegistry> DomainContractRegistry::from_descriptors(
     const std::vector<std::string>& descriptors) try {

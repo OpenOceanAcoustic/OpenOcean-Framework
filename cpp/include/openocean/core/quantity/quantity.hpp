@@ -16,6 +16,7 @@
 
 #include "openocean/base/result.hpp"
 #include "openocean/core/unit/unit.hpp"
+#include "openocean/io/json.hpp"
 
 namespace openocean {
 namespace core {
@@ -66,28 +67,31 @@ public:
         oss << value_ << " " << unit_.to_string();
         return oss.str();
     }
-    [[nodiscard]] std::string to_json() const {
-        std::ostringstream oss;
-        oss << "{\"value\":" << value_ << ",\"unit\":\"" << unit_.to_string() << "\"}";
-        return oss.str();
+    [[nodiscard]] nlohmann::json to_json_object() const {
+        if (!std::isfinite(value_)) throw std::invalid_argument("Quantity must be finite");
+        return nlohmann::json{{"value", value_}, {"unit", unit_.to_json_object()}};
     }
-    [[nodiscard]] static BasicQuantity from_json(std::string_view json) noexcept {
-        auto vp = json.find("\"value\":");
-        if (vp == std::string_view::npos) return {};
-        auto up = json.find("\"unit\":\"");
-        double v = 0.0;
-        try {
-            v = std::stod(std::string(json.substr(vp + 8)));
-        } catch (...) {
-            return {};
-        }
-        std::string unit_str;
-        if (up != std::string_view::npos) {
-            auto ue = json.find("\"", up + 8);
-            if (ue != std::string_view::npos)
-                unit_str = std::string(json.substr(up + 8, ue - up - 8));
-        }
-        return BasicQuantity{v, Unit::from_string(unit_str)};
+    [[nodiscard]] std::string to_json() const { return to_json_object().dump(); }
+    [[nodiscard]] static Result<BasicQuantity> from_json_object(const nlohmann::json& json) try {
+        if (!json.is_object() || json.size() != 2 || !json.at("value").is_number())
+            throw std::invalid_argument("Quantity requires exactly value and unit");
+        const auto value = json.at("value").template get<double>();
+        if (!std::isfinite(value)) throw std::invalid_argument("Quantity must be finite");
+        auto unit = Unit::from_json_object(json.at("unit"));
+        if (!unit.ok()) return Result<BasicQuantity>::Error(unit.status());
+        return Result<BasicQuantity>::Ok(BasicQuantity{value, std::move(unit).value()});
+    } catch (const std::exception& e) {
+        return Result<BasicQuantity>::Error(ErrorCode::kParseError, e.what());
+    }
+    [[nodiscard]] static Result<BasicQuantity> parse_json(std::string_view bytes) {
+        auto json = io::parse_json(bytes);
+        if (!json.ok()) return Result<BasicQuantity>::Error(json.status());
+        return from_json_object(json.value());
+    }
+    [[nodiscard]] static BasicQuantity from_json(std::string_view bytes) {
+        auto parsed = parse_json(bytes);
+        if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
+        return std::move(parsed).value();
     }
 
     // ---- 工厂 ----

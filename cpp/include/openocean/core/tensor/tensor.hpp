@@ -23,6 +23,18 @@ namespace core {
 
 enum class TensorDType : std::uint8_t { kFloat64 = 0, kInt64 = 1 };
 
+// Metadata only: this descriptor never contains or restores sample values.
+struct TensorDescriptor {
+    std::vector<std::size_t> shape{};
+    TensorDType dtype = TensorDType::kFloat64;
+    Unit unit{};
+    std::string coordinate_frame{};
+    std::size_t element_count = 0;
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<TensorDescriptor> from_json_object(const nlohmann::json& value);
+    [[nodiscard]] static Result<TensorDescriptor> parse_json(std::string_view bytes);
+};
+
 /// @brief Tensor 行为策略（遵循 M00 Policy Struct 模式）。
 struct TensorPolicy {
     enum class MemoryLayout : std::uint8_t { kRowMajor = 0, kColumnMajor = 1 };
@@ -68,6 +80,11 @@ public:
     [[nodiscard]] bool operator!=(const Tensor& rhs) const noexcept { return !(*this == rhs); }
 
     // ---- 序列化（P0 修复：完整 round-trip） ----
+    [[nodiscard]] TensorDescriptor descriptor() const;
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<Tensor> from_json_object(const nlohmann::json& value);
+    [[nodiscard]] static Result<Tensor> parse_json(std::string_view bytes);
+    // Compatibility metadata importer. Allocates zeroed storage, never restores data.
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static Tensor from_json(std::string_view json);
 

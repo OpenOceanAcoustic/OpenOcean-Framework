@@ -1,6 +1,7 @@
 /// @file unit.cpp — Unit + UnitRegistry 实现（M01，P0 修复）。
 #include "openocean/core/unit/unit.hpp"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -116,6 +117,51 @@ Unit Unit::from_string(std::string_view str) noexcept {
     if (str == "s") return seconds();
     if (str == "kg") return kilograms();
     return dimensionless();
+}
+
+nlohmann::json Unit::to_json_object() const {
+    const auto text = to_string();
+    if ((text == "(dimensionless)" || text == "m" || text == "s" || text == "m/s" || text == "Hz" ||
+         text == "kHz" || text == "Pa" || text == "uPa" || text == "dB" || text == "deg" ||
+         text == "Np/m") &&
+        from_string(text) == *this)
+        return text;
+    return nlohmann::json{
+        {"exponents", {meter_exp(), kg_exp(), second_exp(), ampere_exp(), kelvin_exp()}},
+        {"scale", scale_factor()},
+        {"semantic", static_cast<unsigned>(semantic())}};
+}
+Result<Unit> Unit::from_json_object(const nlohmann::json& value) try {
+    if (value.is_string()) {
+        const auto text = value.get<std::string>();
+        const std::array<std::string_view, 17> names{
+            "",      "(dimensionless)", "m/s",  "Hz", "kHz", "Pa", "uPa", "dB", "deg",
+            "m/s^2", "kg/m^3",          "Np/m", "m",  "s",   "kg", "A",   "K"};
+        if (std::find(names.begin(), names.end(), text) == names.end())
+            throw std::invalid_argument("Unknown unit");
+        if (text == "A") return Result<Unit>::Ok(amperes());
+        if (text == "K") return Result<Unit>::Ok(kelvin());
+        return Result<Unit>::Ok(from_string(text));
+    }
+    if (!value.is_object() || value.size() != 3 || !value.at("exponents").is_array() ||
+        value.at("exponents").size() != 5)
+        throw std::invalid_argument("Invalid structured unit");
+    auto integer = [](const nlohmann::json& number, int low, int high) {
+        if (!number.is_number_integer() || number.is_boolean() ||
+            (number.is_number_unsigned() &&
+             number.get<std::uint64_t>() > static_cast<std::uint64_t>(high)))
+            throw std::invalid_argument("Unit exponent must be a bounded integer");
+        auto n = number.get<std::int64_t>();
+        if (n < low || n > high) throw std::invalid_argument("Unit exponent out of range");
+        return static_cast<int>(n);
+    };
+    const auto& e = value.at("exponents");
+    return Result<Unit>::Ok(custom(integer(e[0], -128, 127), integer(e[1], -128, 127),
+                                   integer(e[2], -128, 127), integer(e[3], -128, 127),
+                                   integer(e[4], -128, 127), integer(value.at("scale"), -128, 127),
+                                   static_cast<UnitSemantic>(integer(value.at("semantic"), 0, 3))));
+} catch (const std::exception& e) {
+    return Result<Unit>::Error(ErrorCode::kParseError, e.what());
 }
 
 // ---- UnitRegistry ----

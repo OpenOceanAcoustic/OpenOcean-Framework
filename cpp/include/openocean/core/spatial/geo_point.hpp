@@ -13,8 +13,11 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
+
+#include "openocean/base/result.hpp"
 
 namespace openocean {
 namespace core {
@@ -60,6 +63,9 @@ public:
 
     [[nodiscard]] std::string to_string() const;
     [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<Coordinate> from_json_object(const nlohmann::json& value);
+    [[nodiscard]] static Result<Coordinate> parse_json(std::string_view bytes);
     [[nodiscard]] static Coordinate from_json(std::string_view json);
 
 private:
@@ -91,6 +97,9 @@ public:
     [[nodiscard]] bool operator!=(const GeoPoint& rhs) const noexcept { return !(*this == rhs); }
 
     [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<GeoPoint> from_json_object(const nlohmann::json& value);
+    [[nodiscard]] static Result<GeoPoint> parse_json(std::string_view bytes);
     [[nodiscard]] static GeoPoint from_json(std::string_view json);
 
 private:

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "openocean/base/result.hpp"
+#include "openocean/core/field_path.hpp"
 #include "openocean/core/value/value.hpp"
 
 namespace openocean {
@@ -48,15 +49,25 @@ public:
     // ---- 读取（异构查找） ----
     [[nodiscard]] const Value* get(std::string_view key) const noexcept;
     [[nodiscard]] Value get_or(std::string_view key, Value default_value) const;
-    /// Nested lookup returns thread-local storage, valid until the next nested lookup
-    /// on this thread; malformed nested JSON throws std::invalid_argument.
+    /// Legacy dot-key adapter. Returned pointer belongs to this tree and remains
+    /// valid until its owning entry is erased or replaced. Strings are never decoded.
     [[nodiscard]] const Value* get_path(const std::string& dot_path) const;
+
+    [[nodiscard]] const ParameterSet* get_parameter_set(std::string_view key) const noexcept;
+    [[nodiscard]] Result<nlohmann::json> read(const FieldPath& path) const;
+    [[nodiscard]] Result<Value> get_value(const FieldPath& path) const;
+    [[nodiscard]] Status assign(const FieldPath& path, nlohmann::json value,
+                                bool create_missing = false);
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<ParameterSet> from_json_object(const nlohmann::json& value);
+    // Explicit import only for pre-tree JSON-string-encoded nested ParameterSets.
+    [[nodiscard]] static Result<ParameterSet> parse_legacy_nested_json(std::string_view bytes);
 
     // ---- 查询 ----
     [[nodiscard]] bool contains(std::string_view key) const noexcept;
     [[nodiscard]] std::vector<std::string> keys() const;
-    [[nodiscard]] std::size_t size() const noexcept { return params_.size(); }
-    [[nodiscard]] bool empty() const noexcept { return params_.empty(); }
+    [[nodiscard]] std::size_t size() const noexcept { return params_.size() + nested_.size(); }
+    [[nodiscard]] bool empty() const noexcept { return params_.empty() && nested_.empty(); }
 
     bool erase(const std::string& key) noexcept;
     void clear() noexcept;
@@ -83,6 +94,7 @@ private:
         }
     };
     std::unordered_map<std::string, Value, TransparentHash, std::equal_to<>> params_;
+    std::unordered_map<std::string, ParameterSet, TransparentHash, std::equal_to<>> nested_;
 };
 
 }  // namespace core

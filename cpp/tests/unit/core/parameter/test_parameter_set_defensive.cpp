@@ -9,7 +9,7 @@ using namespace openocean::core;
 TEST_CASE("ParameterSet: empty keys and missing lookups are defensive",
           "[core][parameter][defensive]") {
     ParameterSet ps;
-    ps.set("", Value::from_int64(1));
+    REQUIRE_THROWS_AS(ps.set("", Value::from_int64(1)), std::invalid_argument);
 
     REQUIRE(ps.empty());
     REQUIRE(ps.get_path("") == nullptr);
@@ -41,8 +41,9 @@ TEST_CASE("ParameterSet: nested parameter set supports dotted path lookup", "[co
 TEST_CASE("ParameterSet: nested insertion ignores invalid key or object",
           "[core][parameter][defensive]") {
     ParameterSet root;
-    root.set_parameter_set("", std::make_shared<ParameterSet>());
-    root.set_parameter_set("null", nullptr);
+    REQUIRE_THROWS_AS(root.set_parameter_set("", std::make_shared<ParameterSet>()),
+                      std::invalid_argument);
+    REQUIRE_THROWS_AS(root.set_parameter_set("null", nullptr), std::invalid_argument);
 
     REQUIRE(root.empty());
 }
@@ -51,8 +52,7 @@ TEST_CASE("ParameterSet rejects an entire malformed document without partial suc
           "[core][parameter][defensive]") {
     for (const std::string input :
          {"", "[]", "{\"unterminated", "{\"a\" 1}", "{\"a\":", "{\"a\":1,\"b\":[1,bad]}",
-          "{\"a\":1,\"a\":2}", "{\"\":1}", "{\"a\":18446744073709551616}", "{\"a\":{}}",
-          "{\"a\":1} trailing"}) {
+          "{\"a\":1,\"a\":2}", "{\"\":1}", "{\"a\":18446744073709551616}", "{\"a\":1} trailing"}) {
         INFO(input);
         REQUIRE(ParameterSet::parse_json(input).is_error());
         REQUIRE_THROWS_AS(ParameterSet::from_json(input), std::invalid_argument);
@@ -90,5 +90,5 @@ TEST_CASE("ParameterSet preserves escaped keys arrays and multilevel nested valu
     REQUIRE(*nested_text == "quoted\"\nvalue");
     ParameterSet malformed;
     malformed.set("child", Value::from_string("{broken}"));
-    REQUIRE_THROWS_AS(malformed.get_path("child.value"), std::invalid_argument);
+    REQUIRE(malformed.get_path("child.value") == nullptr);
 }

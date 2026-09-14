@@ -20,11 +20,13 @@
 /// @see core/value/value_policy.hpp — ValuePolicy 行为策略
 
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
 
+#include "openocean/base/result.hpp"
 #include "value_type.hpp"
 
 namespace openocean {
@@ -149,6 +151,8 @@ public:
     // -------------------------------------------------------------------------
 
     /// @brief 返回紧凑 JSON 字符串。
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<Value> from_json_object(const nlohmann::json& json);
     [[nodiscard]] std::string to_json() const;
 
     /// @brief Strict JSON conversion. Throws std::invalid_argument on invalid input.

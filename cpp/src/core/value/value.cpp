@@ -66,6 +66,35 @@ ValueType Value::type() const noexcept {
     return data_.valueless_by_exception() ? ValueType::kNull : types[data_.index()];
 }
 
+nlohmann::json Value::to_json_object() const {
+    return std::visit(
+        [](const auto& item) -> Json {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, std::vector<double>>) {
+                if (item.empty()) return empty_array("Float64Array");
+                for (auto number : item)
+                    if (!std::isfinite(number)) throw std::invalid_argument("Nonfinite Value");
+            } else if constexpr (std::is_same_v<T, std::vector<std::int64_t>>) {
+                if (item.empty()) return empty_array("Int64Array");
+            } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
+                if (item.empty()) return empty_array("StringArray");
+            } else if constexpr (std::is_same_v<T, double>) {
+                if (!std::isfinite(item)) throw std::invalid_argument("Nonfinite Value");
+            }
+            return Json(item);
+        },
+        data_);
+}
+Result<Value> Value::from_json_object(const Json& json) try {
+    io::JsonParseOptions options;
+    options.numeric_policy = io::JsonNumericPolicy::kSignedOnly;
+    auto status = io::validate_json(json, options);
+    if (!status.ok()) return Result<Value>::Error(status);
+    return Result<Value>::Ok(decode(json));
+} catch (const std::exception& e) {
+    return Result<Value>::Error(ErrorCode::kParseError, e.what());
+}
+
 std::string Value::to_json() const { return JsonValueSerializer{}.serialize(*this); }
 Value Value::from_json(std::string_view json) {
     auto result = DefaultValueFactory{}.from_json(json);

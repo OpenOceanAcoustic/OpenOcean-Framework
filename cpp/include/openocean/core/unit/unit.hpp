@@ -10,8 +10,11 @@
 /// 设计模式：Value Object（不可变值对象）
 
 #include <cstdint>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
+
+#include "openocean/base/result.hpp"
 
 namespace openocean {
 namespace core {
@@ -119,6 +122,8 @@ public:
     [[nodiscard]] double conversion_factor_to(const Unit& target) const noexcept;
 
     // ---- 序列化 ----
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<Unit> from_json_object(const nlohmann::json& value);
     [[nodiscard]] std::string to_string() const;
     [[nodiscard]] static Unit from_string(std::string_view str) noexcept;
 

@@ -26,7 +26,8 @@
     "cpp/src/version.cpp",
     "cpp/src/cache/cache_key.cpp",
     "cpp/src/hashing/sha256.cpp",
-    "cpp/src/core/field_path.cpp"
+    "cpp/src/core/field_path.cpp",
+    "cpp/src/io/json.cpp"
   ],
   "headers": [
     "cpp/include/openocean/base/result.hpp",
@@ -82,7 +83,8 @@
     "cpp/include/openocean/resource/scoped_temp_dir.hpp",
     "cpp/include/openocean/version.hpp",
     "cpp/include/openocean/hashing/sha256.hpp",
-    "cpp/include/openocean/core/field_path.hpp"
+    "cpp/include/openocean/core/field_path.hpp",
+    "cpp/include/openocean/io/json.hpp"
   ],
   "tests": [
     "test_arena",
@@ -113,7 +115,9 @@
     "test_value",
     "test_version",
     "test_yaml",
-    "test_field_path"
+    "test_field_path",
+    "test_structured_json",
+    "test_structured_core"
   ],
   "test_dependencies": {
     "test_fingerprint": [
