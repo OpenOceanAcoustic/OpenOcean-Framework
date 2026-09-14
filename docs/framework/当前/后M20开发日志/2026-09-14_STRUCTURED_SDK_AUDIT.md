@@ -46,3 +46,13 @@ SDK 回归源码使用 `-fsyntax-only -Wall -Wextra -Werror -Wmissing-field-init
 此独立 worktree 仅局部引入集成提交，语法编译时移除了一个在该局部基线不存在的 Runtime header 的未使用 include；该局部调整未提交，主树保留完整 Runtime 类型。主树还须完成自己的集成编译，不能将局部编译替代整产品证据。
 
 新增/更新回归覆盖 uint64、非有限数、重复键、默认值字面字符串、双重表示、旧默认值语义相等、结构化包 key、能力拒绝、字面路径、wire 字段顺序与预算、Artifact 对象、Python 循环对象与复制隔离、生成 C++ 字面量。回归仅编译，**全部未运行**。安装故障、并发、取消和压力行为不因本记录而关闭；历史通过数字不适用于新实现。
+
+## 候选逐项复核补充
+
+最终候选复核的可合并清单为 `/tmp/sdk-reviewed-ledger.json`（144 项）和 `/tmp/sdk-extra-ledger.json`（29 项）；每项保留源扫描身份、代码、行位置、类别、归属及理由。不是按正则命中自动豁免：发现的内部中转先修复再分类。
+
+追加实现：`90d82ed` 修复契约比较字符串化、SDK editor YAML 中转、认证 fixture payload 中转及 Stable ABI 私有点路径解析；`651e3b4` 将有不同语义的显式路径纳入接口摘要，旧等价路径保持原摘要；`e4a8099` 防止 arithmetic 示例非有限结果编码为 null；`257797f` 修复 Builder 仍读取已空置的 body_json，并改用对象接口。
+
+`8fd7581` 明确流读取预算：普通元数据 16 MiB、复合资产 64 MiB、运行文件/归档 2 GiB，目录包检查累计保留的文件内容最多 2 GiB；元数据外层少量索引缓冲单独受限。预算按实际读取字节执行，不信任预先 stat。包检查对实际保留的同一份文件字节计算摘要，避免先计算摘要、再读取另一份内容。摘要辅助函数按块处理，旧格式摘要前缀及字节含义不变。
+
+新增编译证据：`/tmp/sdk-ledger-build.log`、`/tmp/sdk-ledger-path-compile.log`、`/tmp/sdk-extra-compile.log`、`/tmp/sdk-builder-final-compile.log`、`/tmp/sdk-bounded-files-compile.log`、`/tmp/sdk-bounded-files-tests-compile.log`。Builder/Package/Storage 编译及新增回归语法编译通过；字面键路径、路径身份、fixture 对象、非有限算术输入和元数据超限用例均只编译，未执行。此记录不宣称对可变源目录提供整体原子快照，也不替代安装、并发与压力验证。
