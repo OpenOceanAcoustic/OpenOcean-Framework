@@ -19,7 +19,8 @@
     "cpp/src/python/python_declarations.cpp",
     "cpp/src/python/python_environment.cpp",
     "cpp/src/python/python_payload.cpp",
-    "cpp/src/python/python_support.cpp"
+    "cpp/src/python/python_support.cpp",
+    "cpp/src/command/command_arguments.cpp"
   ],
   "headers": [
     "cpp/include/openocean/command/command_runtime.hpp",

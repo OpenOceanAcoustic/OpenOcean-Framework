@@ -19,6 +19,7 @@
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/process/process_lifecycle.hpp"
 
 #ifdef _WIN32
@@ -92,8 +93,7 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
 
 [[nodiscard]] bool parse_json_payload(const DataPayload& payload) {
     const auto text = std::string(payload.begin(), payload.end());
-    const auto parsed = nlohmann::json::parse(text, nullptr, false);
-    return !parsed.is_discarded();
+    return io::parse_json(text).ok();
 }
 
 [[nodiscard]] std::string random_suffix() {
@@ -269,65 +269,6 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
                              "input_file", "Check staging directory permissions.");
     }
     return Status::Ok();
-}
-
-[[nodiscard]] std::string replace_all(std::string value, std::string_view token,
-                                      const std::string& replacement) {
-    std::size_t pos = 0;
-    while ((pos = value.find(token.data(), pos, token.size())) != std::string::npos) {
-        value.replace(pos, token.size(), replacement);
-        pos += replacement.size();
-    }
-    return value;
-}
-
-[[nodiscard]] Result<std::vector<std::string>> expand_arguments(
-    const std::vector<std::string>& arguments, const StagingArea& area,
-    const DataPayload& payload) {
-    const auto payload_json =
-        nlohmann::json::parse(std::string(payload.begin(), payload.end()), nullptr, false);
-    std::vector<std::string> expanded;
-    expanded.reserve(arguments.size());
-    for (auto arg : arguments) {
-        arg = replace_all(std::move(arg), "{input}", area.input_path.string());
-        arg = replace_all(std::move(arg), "{output}", area.output_path.string());
-        arg = replace_all(std::move(arg), "{staging}", area.directory.string());
-        std::size_t token = 0;
-        while ((token = arg.find("{payload.", token)) != std::string::npos) {
-            const auto end = arg.find('}', token);
-            if (end == std::string::npos) {
-                return Result<std::vector<std::string>>::Error(command_error(
-                    ErrorCode::kInvalidArgument, "unterminated payload argument token", "arguments",
-                    "Use {payload.field.path} tokens."));
-            }
-            const auto path = arg.substr(token + 9U, end - token - 9U);
-            const nlohmann::json* value = &payload_json;
-            std::size_t begin = 0;
-            while (value != nullptr && begin <= path.size()) {
-                const auto dot = path.find('.', begin);
-                const auto part = path.substr(
-                    begin, dot == std::string::npos ? path.size() - begin : dot - begin);
-                if (part.empty() || !value->is_object() || !value->contains(part))
-                    value = nullptr;
-                else
-                    value = &value->at(part);
-                if (dot == std::string::npos) break;
-                begin = dot + 1U;
-            }
-            if (value == nullptr || !(value->is_string() || value->is_number() ||
-                                      value->is_boolean() || value->is_null())) {
-                return Result<std::vector<std::string>>::Error(command_error(
-                    ErrorCode::kInvalidArgument,
-                    "payload argument token must reference a scalar field", "arguments",
-                    "Map arrays and objects through stdin or staged files."));
-            }
-            const auto replacement = value->is_string() ? value->get<std::string>() : value->dump();
-            arg.replace(token, end - token + 1U, replacement);
-            token += replacement.size();
-        }
-        expanded.push_back(std::move(arg));
-    }
-    return Result<std::vector<std::string>>::Ok(std::move(expanded));
 }
 
 [[nodiscard]] std::string status_code_for_command_status(const Status& status) {
@@ -742,11 +683,27 @@ void to_json(nlohmann::json& j, const CommandSpec& spec) {
         {"keep_staging_on_success", spec.keep_staging_on_success},
         {"allow_path_traversal", spec.allow_path_traversal},
     };
+    if (spec.argument_templates) {
+        j.erase("arguments");
+        j["argument_templates"] = *spec.argument_templates;
+        j["required_capability"] = "command.structured_arguments.v1";
+    }
 }
 
 void from_json(const nlohmann::json& j, CommandSpec& spec) {
     spec.executable = std::filesystem::path(j.value("executable", ""));
+    if (j.contains("arguments") && j.contains("argument_templates"))
+        throw std::invalid_argument("arguments and argument_templates are mutually exclusive");
     spec.arguments = j.value("arguments", std::vector<std::string>{});
+    spec.argument_templates.reset();
+    if (j.contains("argument_templates")) {
+        if (j.value("required_capability", "") != "command.structured_arguments.v1")
+            throw std::invalid_argument(
+                "structured command arguments require an explicit capability");
+        spec.argument_templates = j.at("argument_templates").get<std::vector<CommandArgument>>();
+    } else if (j.contains("required_capability")) {
+        throw std::invalid_argument("unsupported command capability");
+    }
     spec.staging_root = std::filesystem::path(j.value("staging_root", ""));
     spec.input_file = j.value("input_file", "input.json");
     spec.output_file = j.value("output_file", "output.json");
@@ -776,14 +733,14 @@ std::string command_spec_to_json(const CommandSpec& spec) {
 }
 
 Result<CommandSpec> command_spec_from_json(std::string_view json_text) {
-    const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (parsed.is_discarded()) {
+    auto decoded = io::parse_json(json_text);
+    if (!decoded.ok()) {
         return Result<CommandSpec>::Error(
             command_error(ErrorCode::kJsonSyntax, "CommandSpec JSON is malformed", "command_spec",
                           "Provide a valid JSON object for CommandSpec."));
     }
     try {
-        auto spec = parsed.get<CommandSpec>();
+        auto spec = decoded.value().get<CommandSpec>();
         auto status = validate_command_spec(spec);
         if (!status.ok()) return Result<CommandSpec>::Error(std::move(status));
         return Result<CommandSpec>::Ok(std::move(spec));
@@ -1137,11 +1094,18 @@ Result<ProcessResult> ProcessRunner::run(const ProcessRunRequest& request) const
     return Result<ProcessResult>::Ok(std::move(result));
 }
 
-CommandResult CommandRuntime::run(const CommandSpec& spec, const DataPayload& input_payload,
+CommandResult CommandRuntime::run(const CommandSpec& authored_spec,
+                                  const DataPayload& input_payload,
                                   concurrency::CancellationToken cancellation,
                                   std::shared_ptr<process::ProcessWorkerBudget> worker_budget,
                                   const void* budget_owner) const {
     CommandResult result;
+    auto prepared = prepare_command_spec(authored_spec);
+    if (!prepared.ok()) {
+        result.status = prepared.status();
+        return result;
+    }
+    const auto& spec = prepared.value();
     FileStaging staging;
 
     auto area_result = staging.prepare(spec, input_payload);
@@ -1158,7 +1122,25 @@ CommandResult CommandRuntime::run(const CommandSpec& spec, const DataPayload& in
     request.worker_budget = std::move(worker_budget);
     request.budget_owner = budget_owner;
     request.executable = spec.executable;
-    auto arguments = expand_arguments(spec.arguments, area, input_payload);
+    nlohmann::json input;
+    const bool needs_input = std::any_of(
+        spec.argument_templates->begin(), spec.argument_templates->end(), [](const auto& arg) {
+            return std::any_of(arg.parts.begin(), arg.parts.end(), [](const auto& part) {
+                return std::holds_alternative<InputReference>(part);
+            });
+        });
+    if (needs_input) {
+        const auto decoded = io::parse_json(std::string_view(
+            reinterpret_cast<const char*>(input_payload.data()), input_payload.size()));
+        if (!decoded.ok()) {
+            result.status = decoded.status();
+            const auto cleaned = staging.cleanup(area);
+            if (!cleaned.ok()) result.status = cleaned;
+            return result;
+        }
+        input = decoded.value();
+    }
+    auto arguments = expand_command_arguments(*spec.argument_templates, area, input);
     if (arguments.is_error()) {
         result.status = arguments.status();
         (void)staging.cleanup(area);
@@ -1208,7 +1190,8 @@ CommandResult CommandRuntime::run(const CommandSpec& spec, const DataPayload& in
                     ErrorCode::kResourceExhausted, "command stdout exceeds max_stdout_bytes",
                     "max_stdout_bytes", "Reduce output or raise the declared limit.");
             } else if (spec.require_json_output &&
-                       nlohmann::json::parse(result.stdout_text, nullptr, false).is_discarded()) {
+                       !io::parse_json(result.stdout_text, {.max_bytes = spec.max_output_bytes})
+                            .ok()) {
                 result.status =
                     command_error(ErrorCode::kJsonSyntax, "command stdout is not valid JSON",
                                   "stdout", "Emit one complete JSON value to stdout.");
@@ -1245,6 +1228,18 @@ Status install_command_node_executor(runtime::NodeExecutorRegistry& registry,
             "default_manifest_node_id", "Provide the manifest_node_id used by command nodes.");
     }
 
+    auto prepare_map = [](auto& entries) -> Status {
+        for (auto& [key, spec] : entries) {
+            auto prepared = prepare_command_spec(spec);
+            if (!prepared.ok()) return prepared.status();
+            spec = std::move(prepared).value();
+        }
+        return Status::Ok();
+    };
+    for (const auto& status :
+         {prepare_map(options.specs_by_node_id), prepare_map(options.specs_by_executor_key),
+          prepare_map(options.specs_by_manifest_node_id)})
+        if (!status.ok()) return status;
     auto executor_options = std::make_shared<CommandRuntimeOptions>(std::move(options));
     auto executor = [executor_options](const compiler::PlanNode& node,
                                        runtime::RunContext& context) {

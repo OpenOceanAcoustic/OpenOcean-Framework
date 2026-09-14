@@ -1131,3 +1131,35 @@ TEST_CASE("One-shot commands share admission with pooled workers",
     CHECK(budget->stats().active_workers == 0);
     CHECK(budget->stats().peak_workers == 1);
 }
+
+TEST_CASE("Command templates compile once and preserve literal payload text",
+          "[command][structured]") {
+    using namespace openocean::command;
+    auto prepared = parse_legacy_command_arguments({"--x={payload.value}", "{input}", "{{input}}"});
+    REQUIRE(prepared.ok());
+    StagingArea area;
+    area.input_path = "input.json";
+    auto result = expand_command_arguments(prepared.value(), area,
+                                           nlohmann::json{{"value", "{payload.other}"}});
+    REQUIRE(result.ok());
+    REQUIRE(result.value() ==
+            std::vector<std::string>{"--x={payload.other}", "input.json", "{input.json}"});
+    REQUIRE_FALSE(parse_legacy_command_arguments({"{payload.value"}).ok());
+}
+TEST_CASE("Structured command paths address literal dots and reject dual representations",
+          "[command][structured]") {
+    using namespace openocean::command;
+    nlohmann::json encoded =
+        nlohmann::json::array({{{"kind", "input"}, {"path", nlohmann::json::array({"a.b", 0})}}});
+    auto argument = encoded.get<CommandArgument>();
+    auto result = expand_command_arguments({argument}, {},
+                                           nlohmann::json{{"a.b", nlohmann::json::array({42})}});
+    REQUIRE(result.ok());
+    REQUIRE(result.value() == std::vector<std::string>{"42"});
+    nlohmann::json invalid = {{"executable", "model"},
+                              {"arguments", nlohmann::json::array()},
+                              {"argument_templates", nlohmann::json::array()},
+                              {"required_capability", "command.structured_arguments.v1"}};
+    REQUIRE_FALSE(command_spec_from_json(invalid.dump()).ok());
+    REQUIRE_FALSE(expand_command_arguments({argument}, {}, nlohmann::json::object()).ok());
+}

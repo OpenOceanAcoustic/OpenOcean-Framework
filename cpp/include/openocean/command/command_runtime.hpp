@@ -5,15 +5,18 @@
 #include <cstdint>
 #include <filesystem>
 #include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/core/field_path.hpp"
 #include "openocean/plugin/manifest.hpp"
 #include "openocean/process/process_pool.hpp"
 #include "openocean/runtime/dag_executor.hpp"
@@ -35,9 +38,26 @@ inline constexpr std::string_view kCommandArtifactTypeId = "command.artifact";
 inline constexpr std::string_view kCommandInputPinId = "input";
 inline constexpr std::string_view kCommandOutputPinId = "output";
 
+struct LiteralArgument {
+    std::string text;
+};
+enum class StagingReference { kInputFile, kOutputFile, kDirectory };
+struct InputReference {
+    core::FieldPath path;
+};
+using ArgumentPart = std::variant<LiteralArgument, StagingReference, InputReference>;
+struct CommandArgument {
+    std::vector<ArgumentPart> parts;
+};
+void to_json(nlohmann::json& value, const CommandArgument& argument);
+void from_json(const nlohmann::json& value, CommandArgument& argument);
+[[nodiscard]] Result<std::vector<CommandArgument>> parse_legacy_command_arguments(
+    const std::vector<std::string>& arguments);
+
 struct CommandSpec {
     std::filesystem::path executable;
-    std::vector<std::string> arguments;
+    std::vector<std::string> arguments;  // External source-compatibility adapter only.
+    std::optional<std::vector<CommandArgument>> argument_templates;
     std::filesystem::path staging_root;
     std::string input_file = "input.json";
     std::string output_file = "output.json";
@@ -140,6 +160,10 @@ struct CommandRuntimeOptions {
     bool require_cache_identity = true;
 };
 
+[[nodiscard]] Result<CommandSpec> prepare_command_spec(const CommandSpec& spec);
+[[nodiscard]] Result<std::vector<std::string>> expand_command_arguments(
+    const std::vector<CommandArgument>& arguments, const StagingArea& area,
+    const nlohmann::json& input);
 [[nodiscard]] Status validate_command_spec(const CommandSpec& spec);
 [[nodiscard]] std::string command_spec_to_json(const CommandSpec& spec);
 [[nodiscard]] Result<CommandSpec> command_spec_from_json(std::string_view json_text);
