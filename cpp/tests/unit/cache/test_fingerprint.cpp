@@ -394,3 +394,28 @@ TEST_CASE("Plan v3 identity distinguishes typed literal field paths and ignores 
     CHECK(kFingerprintIdentityVersion == "openocean.semantic_identity.v3");
     CHECK_THROWS(ExecutionPlan::from_json("{invalid"));
 }
+
+TEST_CASE("Semantic JSON fingerprints preserve unsigned integer boundaries", "[cache][identity]") {
+    const auto fingerprint = [](const nlohmann::json& value) {
+        FingerprintBuilder builder;
+        REQUIRE(builder.feed_json("boundary", value).ok());
+        return builder.finalize();
+    };
+    REQUIRE(fingerprint(std::uint64_t{0}) == fingerprint(std::int64_t{0}));
+    REQUIRE(fingerprint(std::numeric_limits<std::uint64_t>::max()) != fingerprint(std::int64_t{-1}));
+    REQUIRE(fingerprint(std::uint64_t{1} << 63U) != fingerprint(std::numeric_limits<std::int64_t>::min()));
+    REQUIRE(fingerprint(std::numeric_limits<std::int64_t>::max()) != fingerprint(std::uint64_t{1} << 63U));
+    REQUIRE(fingerprint(1) != fingerprint(1.0));
+    REQUIRE(fingerprint(nlohmann::json{{"a", 1}, {"b", 2}}) ==
+            fingerprint(nlohmann::json{{"b", 2}, {"a", 1}}));
+}
+
+TEST_CASE("Semantic JSON depth failure leaves fingerprint parameters untouched", "[cache][identity]") {
+    nlohmann::json nested = 0;
+    for (int i = 0; i != 66; ++i) nested = nlohmann::json::array({std::move(nested)});
+    FingerprintBuilder builder;
+    REQUIRE(builder.feed_json("valid", 1).ok());
+    const auto before = builder.finalize();
+    REQUIRE_FALSE(builder.feed_json("invalid", nested).ok());
+    REQUIRE(builder.finalize() == before);
+}

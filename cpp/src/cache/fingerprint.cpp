@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/hashing/semantic_encoding.hpp"
 
 #define XXH_INLINE_ALL
 #include <algorithm>
@@ -51,83 +52,6 @@ Status invalid_fingerprint_input(std::string message, std::string field_path,
                                  std::string suggestion) {
     return Status::Error(ErrorCode::kInvalidArgument, std::move(message), "cache", {}, {},
                          std::move(field_path), std::move(suggestion));
-}
-
-std::string hex_u64(std::uint64_t value) {
-    std::ostringstream out;
-    out << std::hex << std::setw(16) << std::setfill('0') << value;
-    return out.str();
-}
-
-Status append_canonical_json(const nlohmann::json& value, std::string field_path,
-                             std::string& out) {
-    if (value.is_null()) {
-        out += "n;";
-        return Status::Ok();
-    }
-    if (value.is_boolean()) {
-        out += value.get<bool>() ? "b:true;" : "b:false;";
-        return Status::Ok();
-    }
-    if (value.is_number_integer()) {
-        out += "i:" + std::to_string(value.get<std::int64_t>()) + ';';
-        return Status::Ok();
-    }
-    if (value.is_number_unsigned()) {
-        out += "u:" + std::to_string(value.get<std::uint64_t>()) + ';';
-        return Status::Ok();
-    }
-    if (value.is_number_float()) {
-        const double number = value.get<double>();
-        if (!std::isfinite(number)) {
-            return invalid_fingerprint_input(
-                "JSON float must be finite", std::move(field_path),
-                "Reject NaN and Infinity before creating cache fingerprints.");
-        }
-        double normalized = number == 0.0 ? 0.0 : number;
-        std::uint64_t bits = 0;
-        std::memcpy(&bits, &normalized, sizeof(bits));
-        out += "f:" + hex_u64(bits) + ';';
-        return Status::Ok();
-    }
-    if (value.is_string()) {
-        const auto text = value.get<std::string>();
-        out += "s:" + std::to_string(text.size()) + ':';
-        out += text;
-        out += ';';
-        return Status::Ok();
-    }
-    if (value.is_array()) {
-        out += "a:" + std::to_string(value.size()) + '[';
-        for (std::size_t i = 0; i < value.size(); ++i) {
-            auto status =
-                append_canonical_json(value[i], field_path + '[' + std::to_string(i) + ']', out);
-            if (!status.ok()) return status;
-        }
-        out += "];";
-        return Status::Ok();
-    }
-    if (value.is_object()) {
-        std::vector<std::string> keys;
-        keys.reserve(value.size());
-        for (auto it = value.begin(); it != value.end(); ++it) keys.push_back(it.key());
-        std::sort(keys.begin(), keys.end());
-
-        out += "o:" + std::to_string(keys.size()) + '{';
-        for (const auto& key : keys) {
-            out += "k:" + std::to_string(key.size()) + ':';
-            out += key;
-            out += '=';
-            auto status = append_canonical_json(
-                value.at(key), std::string(field_path).append(".").append(key), out);
-            if (!status.ok()) return status;
-        }
-        out += "};";
-        return Status::Ok();
-    }
-    return invalid_fingerprint_input("unsupported JSON value for cache fingerprint",
-                                     std::move(field_path),
-                                     "Use null, bool, string, number, array, or object values.");
 }
 
 // ---------------------------------------------------------------------------
@@ -183,10 +107,10 @@ Status FingerprintBuilder::feed_json(const std::string& domain, const nlohmann::
             "JSON fingerprint domain is empty", "json.domain",
             "Use a stable non-empty domain name for JSON payload fingerprints.");
     }
-    std::string canonical;
-    auto status = append_canonical_json(value, "json." + domain, canonical);
+    hashing::HashBuilder semantic;
+    auto status = hashing::append_semantic_value(semantic, value);
     if (!status.ok()) return status;
-    feed_param("json:" + domain, canonical);
+    params_["json:" + domain] = TypedParam{ParamKind::kDigest, semantic.finalize()};
     return Status::Ok();
 }
 
