@@ -1,12 +1,10 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
 
-#include "openocean/hashing/sha256.hpp"
+#include "openocean/io/read_text_file.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/version.hpp"
 
@@ -60,14 +58,12 @@ int main(int argc, const char* const* argv) try {
             std::cerr << "build requires --spec <package-spec.json> and --output <archive.apkg>\n";
             return 2;
         }
-        std::ifstream input(spec_path, std::ios::binary);
-        if (!input) {
-            std::cerr << "cannot read package spec: " << spec_path.string() << "\n";
+        auto contents = io::read_text_file_bounded(spec_path);
+        if (!contents.ok()) {
+            print_status(contents.status());
             return 1;
         }
-        std::ostringstream buffer;
-        buffer << input.rdbuf();
-        auto parsed = plugin_package_spec_from_json(buffer.str());
+        auto parsed = plugin_package_spec_from_json(contents.value());
         if (parsed.is_error()) {
             std::cerr << parsed.status().message() << "\n";
             return 1;
@@ -104,11 +100,12 @@ int main(int argc, const char* const* argv) try {
         if (spec.execution.kind == PackageExecutionKind::kGenericCli) {
             for (auto& descriptor : package.stubs.descriptors) {
                 if (descriptor.target != PluginStubTarget::kCommandExecutable) continue;
-                auto body = nlohmann::ordered_json::parse(descriptor.body_json, nullptr, false);
-                if (!body.is_object()) {
+                auto decoded_body = plugin_stub_body(descriptor);
+                if (!decoded_body.ok() || !decoded_body.value().is_object()) {
                     std::cerr << "generated command descriptor is invalid\n";
                     return 1;
                 }
+                auto body = std::move(decoded_body).value();
                 body["executable"] = spec.execution.entrypoint;
                 body["arguments"] = spec.execution.cli.argv_template;
                 body["timeout_ms"] = spec.execution.timeout_ms;
@@ -121,7 +118,8 @@ int main(int argc, const char* const* argv) try {
                 body["staging"]["output_file"] = spec.execution.cli.output_file_field.empty()
                                                      ? "output.json"
                                                      : spec.execution.cli.output_file_field;
-                descriptor.body_json = body.dump();
+                descriptor.body_json.clear();
+                descriptor.body = std::move(body);
             }
         }
         package.license_text = spec.plugin.license_text;
@@ -129,16 +127,13 @@ int main(int argc, const char* const* argv) try {
         ApkgBuildOptions build_options;
         if (spec.execution.kind == PackageExecutionKind::kPythonWorker &&
             spec.execution.runtime_files.empty()) {
-            std::ifstream source(spec.execution.source_executable, std::ios::binary);
-            std::ostringstream bytes;
-            bytes << source.rdbuf();
-            if (!source || !bytes) {
-                std::cerr << "cannot read Python worker source\n";
+            auto locked = lock_package_runtime_file(spec.execution.source_executable,
+                                                    spec.execution.entrypoint);
+            if (!locked.ok()) {
+                print_status(locked.status());
                 return 1;
             }
-            spec.execution.runtime_files.push_back(
-                PackageRuntimeFile{spec.execution.source_executable, spec.execution.entrypoint,
-                                   openocean::hashing::sha256(bytes.str())});
+            spec.execution.runtime_files.push_back(std::move(locked).value());
         }
         auto runtime_files = read_package_runtime_files(spec.execution);
         if (runtime_files.is_error()) {
