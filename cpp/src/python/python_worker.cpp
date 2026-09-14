@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "openocean/diagnostics/severity.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/process/one_shot_process.hpp"
 #include "openocean/resource/scoped_temp_dir.hpp"
 #include "python_codec.hpp"
@@ -89,7 +90,8 @@ void emit_worker_diagnostics(runtime::RunContext& context, const compiler::PlanN
     return std::nullopt;
 }
 
-[[nodiscard]] std::vector<runtime::ExecutorKey> python_manifest_ids(const PythonWorkerOptions& options) {
+[[nodiscard]] std::vector<runtime::ExecutorKey> python_manifest_ids(
+    const PythonWorkerOptions& options) {
     std::vector<runtime::ExecutorKey> ids;
     if (options.specs_by_executor_key.empty() && options.specs_by_manifest_node_id.empty())
         ids.push_back(runtime::ExecutorKey::builtin(options.default_manifest_node_id));
@@ -383,11 +385,11 @@ Status install_python_worker_node_executor(runtime::NodeExecutorRegistry& regist
             request.inputs.emplace(owned(kPythonInputPinId), std::move(input).value());
         }
         if (const auto parameters = context.fixed_node_payload(node.node_id)) {
-            request.parameters_json = payload_to_string(*parameters);
+            request.parameters = io::parse_json_or_throw(payload_to_string(*parameters));
         } else if (const auto found =
                        executor_options->default_inputs_by_node_id.find(node.node_id);
                    found != executor_options->default_inputs_by_node_id.end()) {
-            request.parameters_json = payload_to_string(found->second);
+            request.parameters = io::parse_json_or_throw(payload_to_string(found->second));
         }
         for (const auto& pin : node.outputs) {
             if (pin.kind != blueprint::PinKind::kData) continue;

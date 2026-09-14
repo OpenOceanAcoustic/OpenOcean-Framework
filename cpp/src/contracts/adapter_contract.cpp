@@ -3,6 +3,8 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
+#include "openocean/io/json.hpp"
+
 namespace openocean::contracts {
 
 namespace {
@@ -54,7 +56,9 @@ std::map<std::string, std::string> AdapterManifest::to_snapshot_attributes(
     return attrs;
 }
 
-std::string AdapterManifest::to_json() const {
+std::string AdapterManifest::to_json() const { return to_json_object().dump(); }
+
+nlohmann::json AdapterManifest::to_json_object() const {
     nlohmann::json j;
     j["adapter_id"] = adapter_id;
     j["version"] = version;
@@ -63,12 +67,18 @@ std::string AdapterManifest::to_json() const {
     j["lossy"] = lossy;
     j["requires_confirmation"] = requires_confirmation;
     j["physical_assumptions"] = physical_assumptions;
-    return j.dump();
+    return j;
 }
 
-Result<AdapterManifest> AdapterManifest::from_json(std::string_view json_text) noexcept try {
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
+Result<AdapterManifest> AdapterManifest::from_json(std::string_view json_text) noexcept {
+    auto decoded = io::parse_json(json_text);
+    if (!decoded.ok()) return Result<AdapterManifest>::Error(decoded.status());
+    return from_json_object(decoded.value());
+}
+Result<AdapterManifest> AdapterManifest::from_json_object(const nlohmann::json& j) noexcept try {
+    auto bounded = io::validate_json(j);
+    if (!bounded.ok()) return Result<AdapterManifest>::Error(bounded);
+    if (!j.is_object()) {
         return Result<AdapterManifest>::Error(ErrorCode::kParseError,
                                               "adapter manifest json is invalid");
     }

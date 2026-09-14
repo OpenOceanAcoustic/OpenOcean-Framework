@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "openocean/contracts/domain_contract.hpp"
+#include "openocean/io/json.hpp"
 
 namespace openocean::contracts {
 
@@ -60,8 +61,9 @@ const FieldSchema* PayloadSchema::field(std::string_view id) const noexcept {
 
 const FieldSchema* PayloadSchema::field(const core::FieldPath& path) const {
     for (const auto& candidate : fields) {
-        if (candidate.path) { if (*candidate.path == path) return &candidate; }
-        else {
+        if (candidate.path) {
+            if (*candidate.path == path) return &candidate;
+        } else {
             auto legacy = core::FieldPath::parse_legacy_dot(candidate.id);
             if (legacy.ok() && legacy.value() == path) return &candidate;
         }
@@ -84,11 +86,11 @@ ContractValidationResult PayloadSchema::validate() const {
     std::set<std::string> seen;
     std::set<core::FieldPath> paths;
     for (const auto& field_schema : fields) {
-        auto path = field_schema.path ? Result<core::FieldPath>::Ok(*field_schema.path) :
-            core::FieldPath::parse_legacy_dot(field_schema.id);
+        auto path = field_schema.path ? Result<core::FieldPath>::Ok(*field_schema.path)
+                                      : core::FieldPath::parse_legacy_dot(field_schema.id);
         if (!path.ok() || !paths.insert(path.value()).second)
-            result.add_error("OO-CONTRACT-SCHEMA-PATH", "field path is invalid or duplicated", "fields.path",
-                             "Declare unique explicit field paths.");
+            result.add_error("OO-CONTRACT-SCHEMA-PATH", "field path is invalid or duplicated",
+                             "fields.path", "Declare unique explicit field paths.");
         if (field_schema.id.empty()) {
             result.add_error("OO-CONTRACT-SCHEMA-003", "payload field requires id", "fields[].id",
                              "Give every field a stable id.");
@@ -118,7 +120,9 @@ ContractValidationResult PayloadSchema::validate() const {
     return result;
 }
 
-std::string PayloadSchema::to_json() const {
+std::string PayloadSchema::to_json() const { return to_json_object().dump(); }
+
+nlohmann::json PayloadSchema::to_json_object() const {
     nlohmann::json j;
     j["schema_id"] = schema_id;
     j["schema_version"] = schema_version;
@@ -141,12 +145,18 @@ std::string PayloadSchema::to_json() const {
         f["description"] = field_schema.description;
         j["fields"].push_back(std::move(f));
     }
-    return j.dump();
+    return j;
 }
 
-Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexcept try {
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
+Result<PayloadSchema> PayloadSchema::from_json(std::string_view json_text) noexcept {
+    auto decoded = io::parse_json(json_text);
+    if (!decoded.ok()) return Result<PayloadSchema>::Error(decoded.status());
+    return from_json_object(decoded.value());
+}
+Result<PayloadSchema> PayloadSchema::from_json_object(const nlohmann::json& j) noexcept try {
+    auto bounded = io::validate_json(j);
+    if (!bounded.ok()) return Result<PayloadSchema>::Error(bounded);
+    if (!j.is_object()) {
         return Result<PayloadSchema>::Error(ErrorCode::kParseError,
                                             "payload schema json is invalid");
     }

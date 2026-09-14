@@ -10,7 +10,8 @@ void emit_worker_diagnostics(runtime::RunContext& context, const compiler::PlanN
     const compiler::PlanNode& node, std::string_view output_pin_id) noexcept;
 [[nodiscard]] std::optional<PythonWorkerSpec> spec_for_node(const PythonWorkerOptions& options,
                                                             const compiler::PlanNode& node);
-[[nodiscard]] std::vector<std::string> python_manifest_ids(const PythonWorkerOptions& options);
+[[nodiscard]] std::vector<runtime::ExecutorKey> python_manifest_ids(
+    const PythonWorkerOptions& options);
 [[nodiscard]] std::map<std::string, std::string> python_node_provenance_attributes(
     const PythonWorkerSpec& spec, const PythonResolvedEnvironment& resolved_environment,
     std::string_view effective_cache_identity);

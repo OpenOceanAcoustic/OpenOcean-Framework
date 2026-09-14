@@ -18,6 +18,7 @@
 #include <thread>
 #include <utility>
 
+#include "openocean/io/json.hpp"
 #include "openocean/python/python_worker.hpp"
 namespace openocean::python {
 namespace detail {
@@ -39,8 +40,7 @@ namespace detail {
 
 [[nodiscard]] bool parse_json_payload(const DataPayload& payload) {
     const auto text = std::string(payload.begin(), payload.end());
-    const auto parsed = nlohmann::json::parse(text, nullptr, false);
-    return !parsed.is_discarded();
+    return io::parse_json(text).ok();
 }
 
 [[nodiscard]] bool path_has_parent_ref(const std::filesystem::path& path) {

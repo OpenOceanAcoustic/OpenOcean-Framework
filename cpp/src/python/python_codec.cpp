@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "openocean/diagnostics/severity.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/python/python_worker.hpp"
 #include "python_environment.hpp"
 #include "python_support.hpp"
@@ -73,13 +74,13 @@ constexpr std::chrono::milliseconds kMaxTimeout{24LL * 60LL * 60LL * 1000LL};
     };
     if (ref.encoding == "json") {
         const auto text = payload_to_string(ref.payload);
-        const auto parsed = nlohmann::json::parse(text, nullptr, false);
-        if (parsed.is_discarded()) {
+        auto parsed = io::parse_json(text);
+        if (!parsed.ok()) {
             return Result<nlohmann::json>::Error(python_error(
                 ErrorCode::kJsonSyntax, "PythonDataRef JSON payload is malformed",
                 owned(field_path) + ".payload", "Provide a UTF-8 JSON payload for encoding=json."));
         }
-        j["payload"] = parsed;
+        j["payload"] = std::move(parsed).value();
     } else {
         j["path"] = ref.path.string();
         j["dtype"] = ref.dtype;
@@ -267,8 +268,10 @@ std::string python_pipe_contract_to_json(const PythonPipeContract& contract) {
 }
 
 Result<PythonPipeContract> python_pipe_contract_from_json(std::string_view json_text) {
-    const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (parsed.is_discarded()) {
+    auto decoded = io::parse_json(json_text);
+    if (!decoded.ok()) return Result<PythonPipeContract>::Error(decoded.status());
+    const auto& parsed = decoded.value();
+    if (!parsed.is_object()) {
         return Result<PythonPipeContract>::Error(
             python_error(ErrorCode::kJsonSyntax, "PythonPipeContract JSON is malformed",
                          "pipe_contract", "Provide a valid JSON object for PythonPipeContract."));
@@ -451,8 +454,10 @@ std::string python_worker_spec_to_json(const PythonWorkerSpec& spec) {
 }
 
 Result<PythonWorkerSpec> python_worker_spec_from_json(std::string_view json_text) {
-    const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (parsed.is_discarded()) {
+    auto decoded = io::parse_json(json_text);
+    if (!decoded.ok()) return Result<PythonWorkerSpec>::Error(decoded.status());
+    const auto& parsed = decoded.value();
+    if (!parsed.is_object()) {
         return Result<PythonWorkerSpec>::Error(python_error(
             ErrorCode::kJsonSyntax, "PythonWorkerSpec JSON is malformed", "python_worker_spec",
             "Provide a valid JSON object for PythonWorkerSpec."));
@@ -502,7 +507,19 @@ Result<std::string> python_worker_request_to_json(const PythonWorkerRequest& req
         {"adapter_id", request.adapter_id},
         {"inputs", std::move(inputs)},
     };
-    const auto parameters = nlohmann::json::parse(request.parameters_json, nullptr, false);
+    if (request.parameters && !request.parameters_json.empty())
+        return Result<std::string>::Error(ErrorCode::kInvalidArgument,
+                                          "parameters and parameters_json are mutually exclusive");
+    nlohmann::json parameters = nlohmann::json::object();
+    if (request.parameters)
+        parameters = *request.parameters;
+    else if (!request.parameters_json.empty()) {
+        auto decoded = io::parse_json(request.parameters_json);
+        if (!decoded.ok()) return Result<std::string>::Error(decoded.status());
+        parameters = std::move(decoded).value();
+    }
+    auto parameters_status = io::validate_json(parameters);
+    if (!parameters_status.ok()) return Result<std::string>::Error(parameters_status);
     if (!parameters.is_object()) {
         return Result<std::string>::Error(
             python_error(ErrorCode::kTypeMismatch, "Worker parameters must be an object",
@@ -534,8 +551,10 @@ Result<std::string> python_worker_request_to_json(const PythonWorkerRequest& req
 }
 
 Result<PythonWorkerRequest> python_worker_request_from_json(std::string_view json_text) {
-    const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (parsed.is_discarded()) {
+    auto decoded = io::parse_json(json_text);
+    if (!decoded.ok()) return Result<PythonWorkerRequest>::Error(decoded.status());
+    const auto& parsed = decoded.value();
+    if (!parsed.is_object()) {
         return Result<PythonWorkerRequest>::Error(
             python_error(ErrorCode::kJsonSyntax, "PythonWorkerRequest JSON is malformed",
                          "python_worker_request", "Provide one NDJSON request object per line."));
@@ -569,7 +588,7 @@ Result<PythonWorkerRequest> python_worker_request_from_json(std::string_view jso
                     ErrorCode::kTypeMismatch, "Worker parameters must be an object", "parameters",
                     "Pass the immutable prepared node parameter object."));
             }
-            request.parameters_json = parsed.at("parameters").dump();
+            request.parameters = parsed.at("parameters");
         }
         if (parsed.contains("output_contracts")) {
             if (!parsed.at("output_contracts").is_object()) {
@@ -675,8 +694,10 @@ Result<std::string> python_worker_response_to_json(const PythonWorkerResponse& r
 }
 
 Result<PythonWorkerResponse> python_worker_response_from_json(std::string_view json_text) {
-    const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (parsed.is_discarded()) {
+    auto decoded = io::parse_json(json_text);
+    if (!decoded.ok()) return Result<PythonWorkerResponse>::Error(decoded.status());
+    const auto& parsed = decoded.value();
+    if (!parsed.is_object()) {
         return Result<PythonWorkerResponse>::Error(python_error(
             ErrorCode::kJsonSyntax, "PythonWorkerResponse JSON is malformed",
             "python_worker_response", "Worker must emit exactly one valid NDJSON response line."));

@@ -19,6 +19,7 @@
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/contracts/payload_schema.hpp"
 #include "openocean/diagnostics/severity.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/report/html_report.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
@@ -395,7 +396,7 @@ runtime::NodeExecutorRegistry example_executor_registry() {
                 const auto payload =
                     ctx.get_data(node.node_id, "in", "example.arithmetic.sum_request.v1",
                                  "example.arithmetic.SumRequest");
-                const auto request = nlohmann::json::parse(payload_text(payload));
+                const auto request = io::parse_json_or_throw(payload_text(payload));
                 const auto sum =
                     request.at("lhs").get<std::int64_t>() + request.at("rhs").get<std::int64_t>();
                 ctx.put_data(node.node_id, "out", "example.arithmetic.sum_result.v1",
@@ -415,7 +416,7 @@ runtime::NodeExecutorRegistry example_executor_registry() {
             "PayloadConsumer", [](const compiler::PlanNode& node, runtime::RunContext& ctx) {
                 const auto payload =
                     ctx.get_data(node.node_id, "in", "vendor.consumer.v1", "m13.consumer");
-                const auto input = nlohmann::json::parse(payload_text(payload));
+                const auto input = io::parse_json_or_throw(payload_text(payload));
                 if (input.at("selected_channel").get<double>() != 41.0 ||
                     input.at("fallback_threshold").get<double>() != 12.5 ||
                     input.at("fixed_label").get<std::string>() != "static") {
@@ -442,8 +443,8 @@ Result<LoadedGraph> load_graph_for_cli(const CliOptions& options) noexcept try {
     auto graph_text = read_text_file(options.input_path, kMaxGraphBytes);
     if (graph_text.is_error()) return Result<LoadedGraph>::Error(graph_text.status());
 
-    const auto parsed_json = nlohmann::json::parse(graph_text.value(), nullptr, false);
-    if (parsed_json.is_discarded() || !parsed_json.is_object()) {
+    auto parsed_json = io::parse_json(graph_text.value());
+    if (!parsed_json.ok() || !parsed_json.value().is_object()) {
         return Result<LoadedGraph>::Error(
             ErrorCode::kJsonSyntax,
             "graph file is not a valid JSON object: " + options.input_path.string());

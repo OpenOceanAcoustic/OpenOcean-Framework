@@ -1,13 +1,14 @@
 #pragma once
 
+#include <nlohmann/json.hpp>
 #include <optional>
-#include "openocean/core/field_path.hpp"
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "contract_validation.hpp"
 #include "openocean/base/result.hpp"
+#include "openocean/core/field_path.hpp"
 
 namespace openocean::contracts {
 
@@ -54,6 +55,9 @@ struct PayloadSchema {
     [[nodiscard]] const FieldSchema* field(std::string_view id) const noexcept;
     [[nodiscard]] const FieldSchema* field(const core::FieldPath& path) const;
     [[nodiscard]] ContractValidationResult validate() const;
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<PayloadSchema> from_json_object(
+        const nlohmann::json& value) noexcept;
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static Result<PayloadSchema> from_json(std::string_view json_text) noexcept;
 

@@ -1,11 +1,9 @@
 #pragma once
-#include "openocean/runtime/runtime_addresses.hpp"
-
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +19,7 @@
 #include "openocean/process/process_pool.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/runtime/runtime_addresses.hpp"
 #include "openocean/schema/schema.hpp"
 #include "openocean/types/type_registry.hpp"
 
@@ -124,7 +123,8 @@ struct PythonWorkerRequest {
     std::string adapter_id;
     std::unordered_map<std::string, PythonDataRef> inputs;
     std::optional<PythonResourceGrant> resources;
-    std::string parameters_json = "{}";
+    std::string parameters_json;  // Legacy text DTO, mutually exclusive with parameters.
+    std::optional<nlohmann::json> parameters;
     std::unordered_map<std::string, PythonDataRef> output_contracts;
     std::vector<std::string> artifact_roots;
 };

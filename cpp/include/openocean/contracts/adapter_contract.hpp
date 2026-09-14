@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +24,9 @@ struct AdapterManifest {
     [[nodiscard]] ContractValidationResult validate() const;
     [[nodiscard]] std::map<std::string, std::string> to_snapshot_attributes(
         std::string_view prefix) const;
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<AdapterManifest> from_json_object(
+        const nlohmann::json& value) noexcept;
     [[nodiscard]] std::string to_json() const;
     [[nodiscard]] static Result<AdapterManifest> from_json(std::string_view json_text) noexcept;
 
