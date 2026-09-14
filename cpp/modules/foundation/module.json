@@ -28,7 +28,8 @@
     "cpp/src/hashing/sha256.cpp",
     "cpp/src/core/field_path.cpp",
     "cpp/src/io/json.cpp",
-    "cpp/src/hashing/semantic_encoding.cpp"
+    "cpp/src/hashing/semantic_encoding.cpp",
+    "cpp/src/io/read_text_file.cpp"
   ],
   "headers": [
     "cpp/include/openocean/base/result.hpp",
@@ -86,7 +87,8 @@
     "cpp/include/openocean/hashing/sha256.hpp",
     "cpp/include/openocean/core/field_path.hpp",
     "cpp/include/openocean/io/json.hpp",
-    "cpp/include/openocean/hashing/semantic_encoding.hpp"
+    "cpp/include/openocean/hashing/semantic_encoding.hpp",
+    "cpp/include/openocean/io/read_text_file.hpp"
   ],
   "tests": [
     "test_arena",

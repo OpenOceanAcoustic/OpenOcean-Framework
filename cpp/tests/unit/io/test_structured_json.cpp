@@ -1,3 +1,5 @@
+#include "openocean/io/read_text_file.hpp"
+#include <fstream>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 
@@ -67,4 +69,14 @@ TEST_CASE("YAML quotes tags aliases duplicates and expansion are explicit",
     auto roundtrip = io::yaml_to_json(yaml.value());
     REQUIRE(roundtrip.ok());
     REQUIRE(roundtrip.value() == original);
+}
+
+TEST_CASE("Bounded text reader rejects the byte after its exact limit", "[foundation][io]") {
+    const auto path = std::filesystem::temp_directory_path() / "openocean-bounded-reader-regression.json";
+    { std::ofstream out(path, std::ios::binary); out << "12345"; }
+    REQUIRE_FALSE(openocean::io::read_text_file_bounded(path, 0).ok());
+    REQUIRE_FALSE(openocean::io::read_text_file_bounded(path, 4).ok());
+    REQUIRE(openocean::io::read_text_file_bounded(path, 5).value() == "12345");
+    REQUIRE(openocean::io::read_text_file_bounded(path, 6).value() == "12345");
+    std::filesystem::remove(path);
 }
