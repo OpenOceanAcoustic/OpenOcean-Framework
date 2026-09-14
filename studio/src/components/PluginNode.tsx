@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { readPath, legacyFieldPath, type FieldPath, type SocketHandleRegistry } from '../blueprint/fieldPath';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { NodeRuntimeState } from '../studio/runtimeStatus';
 import { fieldLabel, groupLabel, runtimeStateLabel } from '../i18n/zh-CN';
@@ -10,6 +12,9 @@ export interface PortFieldView {
   type: string;
   required: boolean;
   defaultValue?: string;
+  defaultData?: unknown;
+  path?: FieldPath;
+  handleId?: string;
   unit?: string;
   min?: number | null;
   max?: number | null;
@@ -40,10 +45,13 @@ export interface PortView {
   typeId?: string;
   fields: PortFieldView[];
   wholeObject?: boolean;
+  handleId?: string;
   groups?: PortGroupView[];
 }
 
 export interface PluginNodeData extends NodeDeleteAction {
+  handleRegistry?: SocketHandleRegistry;
+  assetSessionId?: string;
   label: string;
   typeLabel?: string;
   instanceAlias?: string;
@@ -121,14 +129,14 @@ function ExecSocketGroup({ direction, sockets, connectedHandles }: {
 }) {
   return <div className={`plugin-exec-group ${direction}`}>
     {sockets.map((socket) => {
-      const connected = connectedHandles.has(socket.pin_id);
+      const connected = connectedHandles.has(socket.handle_id ?? '');
       const failure = direction === 'output' && socket.outcome_class === 'failure';
       return <div className={`plugin-exec-socket${failure ? ' failure-outcome' : ''}${connected ? ' connected' : ''}`}
         key={socket.socket_id}>
       <Handle className="exec-handle"
         type={direction === 'input' ? 'target' : 'source'}
         position={direction === 'input' ? Position.Left : Position.Right}
-        id={socket.pin_id} />
+        id={socket.handle_id} />
       <span>{socket.display_name || socket.pin_id}</span>
       {failure ? <small className="failure-route-badge">
         {connected ? '失败 → 已连接' : '默认失败路由 → 图失败'}
@@ -147,7 +155,7 @@ function PortColumn({ direction, node, ports }: {
         <div className="port-row" key={port.id}>
           <div className="port-label">
             {port.wholeObject ? <Handle type={direction === "input" ? "target" : "source"}
-              position={direction === "input" ? Position.Left : Position.Right} id={port.id} /> : null}
+              position={direction === "input" ? Position.Left : Position.Right} id={port.handleId} /> : null}
             <strong>{port.label}</strong><span>{port.schemaId}</span>
           </div>
           <FieldGroups direction={direction} node={node} port={port} startOpen={index === 0} />
@@ -233,24 +241,24 @@ function FieldRows({ direction, node, port, fields }: {
   direction: 'input' | 'output'; node: PluginNodeData; port: PortView; fields: PortFieldView[];
 }) {
   return <div className="field-rows">{fields.map((field) => {
-    const connected = node.connectedHandles?.includes(`${port.id}::${field.id}`) ?? false;
+    const connected = node.connectedHandles?.includes(field.handleId ?? '') ?? false;
     return <div className={fieldRowClass(field, connected)} key={`${port.id}:${field.id}`}>
       {field.connectable ? <Handle className="field-handle"
         type={direction === 'input' ? 'target' : 'source'}
         position={direction === 'input' ? Position.Left : Position.Right}
-        id={`${port.id}::${field.id}`} /> : null}
+        id={field.handleId ?? ''} /> : null}
       <span title={field.description || field.id}>
         {fieldLabel(field.id) === field.id ? field.label : fieldLabel(field.id)}
       </span>
       <code>{field.type}{field.unit ? ` ${field.unit}` : ''}</code>
-      {direction === 'input' && !connected && !port.wholeObject ? <FieldEditor node={node} port={port} field={field} /> : null}
+      {direction === 'input' && !connected && !port.wholeObject ? <FieldEditor key={node.assetSessionId} node={node} port={port} field={field} /> : null}
       {direction === 'input' && connected ? <span className="field-upstream">由上游提供</span> : null}
     </div>;
   })}</div>;
 }
 
 function FieldEditor({ node, port, field }: { node: PluginNodeData; port: PortView; field: PortFieldView }) {
-  const current = pathValue(node.payload ?? {}, field.id) ?? defaultFieldValue(field);
+  const current = readPath(node.payload ?? {}, field.path ?? legacyFieldPath(field.id)) ?? field.defaultData ?? '';
   const commit = (value: unknown) => node.onFieldValueChange?.(node.nodeId, port.id, field, value);
   if (field.enumValues?.length) {
     return <select className="node-field-editor nodrag" aria-label={field.id}
@@ -264,32 +272,36 @@ function FieldEditor({ node, port, field }: { node: PluginNodeData; port: PortVi
     return <input className="node-field-editor nodrag" type="checkbox" checked={Boolean(current)}
       disabled={node.disabled} onChange={(event) => commit(event.target.checked)} />;
   }
-  return <input className="node-field-editor nodrag"
-    type={field.widget === 'number' || ['float64', 'int64'].includes(field.type) ? 'number' : 'text'}
-    min={field.min ?? undefined} max={field.max ?? undefined}
-    defaultValue={typeof current === 'object' ? JSON.stringify(current) : String(current ?? '')}
-    disabled={node.disabled} onBlur={(event) => {
-      const raw = event.target.value;
+  return <ValidatedFieldInput field={field} current={current} disabled={node.disabled} commit={commit} />;
+}
+export function ValidatedFieldInput({ field, current, disabled, commit }: {
+  field: PortFieldView; current: unknown; disabled?: boolean; commit: (value: unknown) => void;
+}) {
+  const display = (value: unknown) => typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
+  const [text, setText] = useState(display(current));
+  const [error, setError] = useState('');
+  useEffect(() => { setText(display(current)); setError(''); }, [current]);
+  const validate = () => {
+    try {
+      let value: unknown = text;
       if (field.widget === 'number' || ['float64', 'int64'].includes(field.type)) {
-        if (raw.trim() === '') { commit(null); return; }
-        const numeric = Number(raw);
-        if (Number.isFinite(numeric) && (field.min == null || numeric >= field.min) &&
-            (field.max == null || numeric <= field.max)) commit(numeric);
+        if (!text.trim()) throw new Error('请输入数值');
+        const number = Number(text);
+        if (!Number.isFinite(number) || (field.type === 'int64' && !Number.isSafeInteger(number))) throw new Error('数值无效');
+        if ((field.min != null && number < field.min) || (field.max != null && number > field.max)) throw new Error('数值超出范围');
+        value = number;
+      } else if (['json', 'array', 'object'].includes(field.widget) || field.type === 'json') {
+        value = JSON.parse(text);
+        if (field.widget === 'array' && !Array.isArray(value)) throw new Error('请输入数组');
       }
-      else if (field.widget === 'json' || field.widget === 'array' || field.type === 'json') {
-        try { commit(JSON.parse(raw)); } catch { /* Keep the previous valid value. */ }
-      } else commit(raw);
-    }} />;
-}
+      setError(''); commit(value);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : '输入无效'); }
+  };
+  return <div><input className="node-field-editor nodrag" aria-label={field.id}
+    aria-invalid={!!error} value={text} disabled={disabled}
+    onChange={event => { setText(event.target.value); setError(''); }} onBlur={validate} />
+    {error ? <span role="alert">{error}</span> : null}</div>;
 
-function pathValue(root: Record<string, unknown>, path: string): unknown {
-  return path.split('.').reduce<unknown>((value, part) =>
-    typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[part] : undefined, root);
-}
-
-function defaultFieldValue(field: PortFieldView): unknown {
-  if (field.defaultValue === undefined || field.defaultValue === '') return '';
-  try { return JSON.parse(field.defaultValue); } catch { return field.defaultValue; }
 }
 
 function fieldRowClass(field: PortFieldView, connected: boolean): string {

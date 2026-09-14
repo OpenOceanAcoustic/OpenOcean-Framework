@@ -33,7 +33,7 @@ api::RunnerResult GraphEditor::validate_graph(const std::string& session_id) con
     std::shared_ptr<ProjectHandle> project_handle;
     {
         std::lock_guard<std::mutex> lock(mutex);
-        const auto it = sessions.entries.find(session_id);
+        const auto it = sessions.entries.find(lookup_session_id(session_id));
         if (it == sessions.entries.end()) {
             return invalid_runner_result("session does not exist: " + session_id, "session_id");
         }

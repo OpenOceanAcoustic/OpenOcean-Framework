@@ -11,6 +11,7 @@
 
 #include "edge.hpp"
 #include "node.hpp"
+#include "openocean/base/result.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 
 namespace openocean {
@@ -98,6 +99,8 @@ public:
     [[nodiscard]] bool operator!=(const Graph& rhs) const noexcept { return !(*this == rhs); }
 
     [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] nlohmann::json to_json_value() const;
+    [[nodiscard]] static Result<Graph> from_json_value(const nlohmann::json& value);
     [[nodiscard]] static Graph from_json(std::string_view json_text);
 };
 

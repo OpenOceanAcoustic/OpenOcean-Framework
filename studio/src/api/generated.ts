@@ -1688,14 +1688,28 @@ export interface components {
         };
         /** BlueprintDocumentResponse */
         BlueprintDocumentResponse: {
-            /** Blueprint Document Json */
-            blueprint_document_json: {
+            /** Blueprint Document */
+            blueprint_document: {
                 [key: string]: unknown;
-            } | string;
-            /** Graph Json */
-            graph_json: {
+            };
+            /**
+             * Blueprint Document Json
+             * @deprecated
+             */
+            readonly blueprint_document_json: {
                 [key: string]: unknown;
-            } | string;
+            };
+            /** Graph */
+            graph: {
+                [key: string]: unknown;
+            };
+            /**
+             * Graph Json
+             * @deprecated
+             */
+            readonly graph_json: {
+                [key: string]: unknown;
+            };
             /** Graph Revision */
             graph_revision: number;
             /**
@@ -1836,6 +1850,8 @@ export interface components {
              * @default true
              */
             connectable: boolean;
+            /** Default Data */
+            default_data?: unknown;
             /**
              * Default Route
              * @description Backend-derived route used while this outcome is unconnected.
@@ -1882,6 +1898,11 @@ export interface components {
              */
             group: string;
             /**
+             * Has Default
+             * @default false
+             */
+            has_default: boolean;
+            /**
              * Importance
              * @description primary, normal, advanced, or hidden editor importance.
              * @default normal
@@ -1908,6 +1929,8 @@ export interface components {
              * @default
              */
             outcome_id: string;
+            /** Path */
+            path?: (string | number)[];
             /**
              * Pin Id
              * @description Blueprint pin id that owns this field socket.
@@ -1946,7 +1969,7 @@ export interface components {
             shape?: number[];
             /**
              * Socket Id
-             * @description Stable socket id: <pin_id>::<field_path>.
+             * @description Opaque descriptor identity; do not parse it.
              */
             socket_id: string;
             /**
@@ -2023,9 +2046,7 @@ export interface components {
              */
             project_root_asset_id: string;
             /** Public Bindings */
-            public_bindings?: {
-                [key: string]: unknown;
-            }[];
+            public_bindings?: components["schemas"]["CompositePortBinding"][];
             /**
              * Source Plugin Id
              * @default
@@ -2171,6 +2192,33 @@ export interface components {
              */
             ok: boolean;
         };
+        /** CompositePortBinding */
+        CompositePortBinding: {
+            /** Direction */
+            direction: string;
+            /** Internal Asset Id */
+            internal_asset_id: string;
+            /** Internal Node Id */
+            internal_node_id: string;
+            /** Internal Pin Id */
+            internal_pin_id: string;
+            /** Kind */
+            kind: string;
+            /** Path */
+            path?: (string | number)[];
+            /** Public Pin Id */
+            public_pin_id: string;
+            /**
+             * Schema Id
+             * @default
+             */
+            schema_id: string;
+            /**
+             * Type Id
+             * @default
+             */
+            type_id: string;
+        };
         /** CompositeValidationResponse */
         CompositeValidationResponse: {
             /**
@@ -2210,26 +2258,29 @@ export interface components {
         };
         /** ConnectSocketsRequest */
         ConnectSocketsRequest: {
-            /** Source Field */
-            source_field: string;
             /** Source Node Id */
             source_node_id: string;
+            /**
+             * Source Path
+             * @description Field path segments; empty means whole object.
+             */
+            source_path: (string | number)[];
             /** Source Pin Id */
             source_pin_id: string;
-            /** Target Field */
-            target_field: string;
             /** Target Node Id */
             target_node_id: string;
+            /**
+             * Target Path
+             * @description Field path segments; empty means whole object.
+             */
+            target_path: (string | number)[];
             /** Target Pin Id */
             target_pin_id: string;
         };
         /** ConnectionCandidate */
         ConnectionCandidate: {
-            /**
-             * Source Field
-             * @default
-             */
-            source_field: string;
+            /** Source Path */
+            source_path?: (string | number)[];
             /**
              * Source Pin Id
              * @default
@@ -2240,11 +2291,8 @@ export interface components {
              * @default
              */
             status: string;
-            /**
-             * Target Field
-             * @default
-             */
-            target_field: string;
+            /** Target Path */
+            target_path?: (string | number)[];
             /** Target Pin Id */
             target_pin_id: string;
         };
@@ -2300,6 +2348,8 @@ export interface components {
              * @description C++ product build type.
              */
             build_type: string;
+            /** Capabilities */
+            capabilities?: string[];
             /**
              * Contract Version
              * @description Stable UI control plane contract version.
@@ -2768,12 +2818,19 @@ export interface components {
              */
             created_node_id: string;
             /**
-             * Graph Json
-             * @description Updated Blueprint Graph JSON.
+             * Graph
+             * @description Updated structured Blueprint graph.
              */
-            graph_json: {
+            graph: {
                 [key: string]: unknown;
-            } | string;
+            };
+            /**
+             * Graph Json
+             * @deprecated
+             */
+            readonly graph_json: {
+                [key: string]: unknown;
+            };
             /**
              * Graph Revision
              * @description New graph revision.
@@ -2830,12 +2887,19 @@ export interface components {
         /** GraphResponse */
         GraphResponse: {
             /**
-             * Graph Json
-             * @description Blueprint Graph JSON.
+             * Graph
+             * @description Structured Blueprint graph.
              */
-            graph_json: {
+            graph: {
                 [key: string]: unknown;
-            } | string;
+            };
+            /**
+             * Graph Json
+             * @deprecated
+             */
+            readonly graph_json: {
+                [key: string]: unknown;
+            };
             /**
              * Graph Revision
              * @description Current graph revision.
@@ -3569,12 +3633,12 @@ export interface components {
         /** SetBlueprintDocumentRequest */
         SetBlueprintDocumentRequest: {
             /**
-             * Blueprint Document Json
+             * Blueprint Document
              * @description Versioned openocean.blueprint_document JSON.
              */
-            blueprint_document_json: {
+            blueprint_document: {
                 [key: string]: unknown;
-            } | string;
+            };
         };
         /** SetExecutionModelRequest */
         SetExecutionModelRequest: {
@@ -3605,12 +3669,12 @@ export interface components {
          */
         SetGraphRequest: {
             /**
-             * Graph Json
-             * @description Blueprint Graph JSON object or serialized JSON string.
+             * Graph
+             * @description Structured Blueprint graph.
              */
-            graph_json: {
+            graph: {
                 [key: string]: unknown;
-            } | string;
+            };
         };
         /** SimulationEventRequest */
         SimulationEventRequest: {
@@ -3665,15 +3729,15 @@ export interface components {
              */
             control_kind?: ("auto" | "number" | "string" | "bool" | "enum" | "json" | "array" | "file_path" | "filepath") | null;
             /**
-             * Target Field
-             * @description Target field path, e.g. sample_count.
-             */
-            target_field: string;
-            /**
              * Target Node Id
              * @description Target plugin node id.
              */
             target_node_id: string;
+            /**
+             * Target Path
+             * @description Field path segments; empty means whole object.
+             */
+            target_path: (string | number)[];
             /**
              * Target Pin Id
              * @description Target input pin id.
@@ -3708,15 +3772,15 @@ export interface components {
              */
             sink_kind: "save_json" | "save_artifact" | "plot_preview";
             /**
-             * Source Field
-             * @description Source field path, e.g. artifacts.
-             */
-            source_field: string;
-            /**
              * Source Node Id
              * @description Source plugin node id.
              */
             source_node_id: string;
+            /**
+             * Source Path
+             * @description Field path segments; empty means whole object.
+             */
+            source_path: (string | number)[];
             /**
              * Source Pin Id
              * @description Source output pin id.
@@ -3757,6 +3821,25 @@ export interface components {
              * @default
              */
             suggestion: string;
+        };
+        /** StructuredContentResponse */
+        StructuredContentResponse: {
+            /**
+             * Content
+             * @deprecated
+             */
+            readonly content: string;
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Path */
+            path: string;
         };
         /** TraceEventsResponse */
         TraceEventsResponse: {
@@ -3851,8 +3934,11 @@ export interface components {
         };
         /** UpdateNodeFieldRequest */
         UpdateNodeFieldRequest: {
-            /** Field Path */
-            field_path: string;
+            /**
+             * Path
+             * @description Field path segments; empty means whole object.
+             */
+            path: (string | number)[];
             /** Pin Id */
             pin_id: string;
             /** Value */
@@ -6040,7 +6126,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FileContentResponse"];
+                    "application/json": components["schemas"]["StructuredContentResponse"];
                 };
             };
             /** @description Validation Error */
@@ -6238,7 +6324,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FileContentResponse"];
+                    "application/json": components["schemas"]["StructuredContentResponse"];
                 };
             };
             /** @description Validation Error */

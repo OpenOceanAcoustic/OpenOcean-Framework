@@ -55,6 +55,8 @@ struct BlueprintAsset {
 
     [[nodiscard]] Status validate() const;
     [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] nlohmann::json to_json_value() const;
+    [[nodiscard]] static Result<BlueprintAsset> from_json_value(const nlohmann::json& value);
     [[nodiscard]] static Result<BlueprintAsset> from_json(std::string_view text);
 };
 

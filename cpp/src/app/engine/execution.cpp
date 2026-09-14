@@ -108,7 +108,7 @@ Result<EngineRunStatus> RunService::run_blocking(const std::string& session_id,
 Result<RunHandle> RunService::resume_run(const std::string& session_id, RunOptions options) {
     {
         std::lock_guard<std::mutex> lock(mutex);
-        const auto it = sessions.entries.find(session_id);
+        const auto it = sessions.entries.find(lookup_session_id(session_id));
         if (it == sessions.entries.end()) {
             return Result<RunHandle>::Error(
                 app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
@@ -128,7 +128,7 @@ Result<RunHandle> RunService::resume_run(const std::string& session_id, RunOptio
 
 Status RunService::request_pause(const std::string& run_id, std::string reason) {
     std::lock_guard<std::mutex> lock(mutex);
-    auto it = runs.find(run_id);
+    auto it = runs.find(lookup_run_id(run_id));
     if (it == runs.end() || !it->second->control) {
         return app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
                           "Pause only an active run created by the engine.");
@@ -141,7 +141,7 @@ Status RunService::request_pause(const std::string& run_id, std::string reason) 
 
 Status RunService::request_cancel(const std::string& run_id) {
     std::unique_lock<std::mutex> lock(mutex);
-    auto it = runs.find(run_id);
+    auto it = runs.find(lookup_run_id(run_id));
     if (it == runs.end() || !it->second->control) {
         return app_status(ErrorCode::kInvalidArgument, "run does not exist: " + run_id, "run_id",
                           "Cancel only an active run created by the engine.");
@@ -149,7 +149,7 @@ Status RunService::request_cancel(const std::string& run_id) {
     const auto record = it->second;
     auto& run = *record;
     if (run.status.lifecycle == SessionLifecycle::kPaused) {
-        const auto owner = sessions.entries.find(run.status.session_id);
+        const auto owner = sessions.entries.find(lookup_session_id(run.status.session_id));
         if (run.checkpoint_transition || owner == sessions.entries.end() ||
             owner->second.transaction_in_progress || owner->second.edit_in_progress ||
             owner->second.summary.lifecycle != SessionLifecycle::kPaused ||
@@ -163,7 +163,7 @@ Status RunService::request_cancel(const std::string& run_id) {
         resource::ScopeGuard reservation([&]() noexcept {
             if (!lock.owns_lock()) lock.lock();
             run.checkpoint_transition = false;
-            const auto session = sessions.entries.find(run.status.session_id);
+            const auto session = sessions.entries.find(lookup_session_id(run.status.session_id));
             if (session != sessions.entries.end()) session->second.transaction_in_progress = false;
         });
         const auto snapshot_path = run.status.snapshot_path;
@@ -187,7 +187,7 @@ Status RunService::request_cancel(const std::string& run_id) {
         event.run_id = run_id;
         event.message = "Paused checkpoint cancelled";
         append_event_locked(record, event);
-        const auto session = sessions.entries.find(run.status.session_id);
+        const auto session = sessions.entries.find(lookup_session_id(run.status.session_id));
         if (session != sessions.entries.end() &&
             session->second.summary.lifecycle == SessionLifecycle::kPaused &&
             session->second.summary.last_snapshot_path == run.status.snapshot_path)
@@ -314,7 +314,7 @@ Status RunService::submit_external_event(const std::string& run_id,
     std::shared_ptr<simulation::SimulationEventControl> control;
     {
         std::lock_guard<std::mutex> lock(mutex);
-        const auto it = runs.find(run_id);
+        const auto it = runs.find(lookup_run_id(run_id));
         if (it == runs.end() || !it->second->simulation_control ||
             !running(it->second->status.lifecycle)) {
             return app_status(ErrorCode::kInvalidArgument,
@@ -328,7 +328,7 @@ Status RunService::submit_external_event(const std::string& run_id,
 
 Status RunService::close_external_event_input(const std::string& run_id) {
     std::lock_guard<std::mutex> lock(mutex);
-    const auto it = runs.find(run_id);
+    const auto it = runs.find(lookup_run_id(run_id));
     if (it == runs.end() || !it->second->simulation_control) {
         return app_status(ErrorCode::kInvalidArgument,
                           "run does not have simulation input: " + run_id, "run_id",
@@ -519,7 +519,7 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
             retired_project = std::move(run->prepared_project);
         }
 
-        if (auto session_it = sessions.entries.find(session_id);
+        if (auto session_it = sessions.entries.find(lookup_session_id(session_id));
             session_it != sessions.entries.end()) {
             session_it->second.summary.lifecycle = final_status.lifecycle;
             session_it->second.summary.active_run_id.clear();
@@ -540,7 +540,7 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
         return Result<std::shared_ptr<RunRecord>>::Error(
             app_status(ErrorCode::kResourceExhausted, "plugin store maintenance is active",
                        "run.admission", "Retry after the current plugin operation completes."));
-    auto session_it = sessions.entries.find(session_id);
+    auto session_it = sessions.entries.find(lookup_session_id(session_id));
     if (session_it == sessions.entries.end()) {
         return Result<std::shared_ptr<RunRecord>>::Error(
             app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
@@ -567,7 +567,7 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
             app_status(ErrorCode::kInvalidArgument, "run id is invalid", "run_id",
                        "Use letters, digits, dot, dash or underscore."));
     }
-    if (runs.contains(options.run_id))
+    if (runs.contains(lookup_run_id(options.run_id)))
         return Result<std::shared_ptr<RunRecord>>::Error(
             app_status(ErrorCode::kInvalidArgument, "run id was already used: " + options.run_id,
                        "run_id", "Use a new run id; existing run history is immutable."));
@@ -621,7 +621,7 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
     auto next_summary = previous_summary;
     next_summary.lifecycle = SessionLifecycle::kRunning;
     next_summary.active_run_id = options.run_id;
-    runs.emplace(options.run_id, run);
+    runs.emplace(contracts::RunId(options.run_id), run);
     session_it->second.summary = std::move(next_summary);
     ++active_runs;
     ++admitted_runs;
@@ -633,7 +633,7 @@ void RunService::append_event_locked(const std::shared_ptr<RunRecord>& run,
         --admitted_runs;
         run->admission_owned = false;
         session_it->second.summary = std::move(previous_summary);
-        runs.erase(options.run_id);
+        runs.erase(lookup_run_id(options.run_id));
         throw;
     }
     return Result<std::shared_ptr<RunRecord>>::Ok(std::move(run));
@@ -715,7 +715,7 @@ EngineRunStatus RunService::fail_run(const std::shared_ptr<RunRecord>& run, std:
     run->status.execution.all_succeeded = false;
     run->status.diagnostics.push_back(
         diagnostics::Diagnostic::error("OO-APP-RUN-EXCEPTION-001", std::move(message)));
-    auto session = sessions.entries.find(run->status.session_id);
+    auto session = sessions.entries.find(lookup_session_id(run->status.session_id));
     if (session != sessions.entries.end() &&
         session->second.summary.active_run_id == run->status.run_id) {
         session->second.summary.lifecycle = SessionLifecycle::kFailed;
@@ -783,7 +783,7 @@ void RunService::emergency_fail(const std::shared_ptr<RunRecord>& run) noexcept 
     run->status.execution.all_succeeded = false;
     if (!run->emergency_diagnostics.empty())
         run->status.diagnostics.swap(run->emergency_diagnostics);
-    auto session = sessions.entries.find(run->status.session_id);
+    auto session = sessions.entries.find(lookup_session_id(run->status.session_id));
     if (session != sessions.entries.end() &&
         session->second.summary.active_run_id == run->status.run_id) {
         session->second.summary.lifecycle = SessionLifecycle::kFailed;

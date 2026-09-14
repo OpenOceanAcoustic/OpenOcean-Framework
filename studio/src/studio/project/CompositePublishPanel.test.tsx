@@ -31,7 +31,7 @@ describe('CompositePublishPanel', () => {
         internalAssetId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         internalNodeId: 'entry',
         internalPinId: 'input',
-        fieldPath: '',
+        path: [],
       }]}
       onClose={vi.fn()}
       onPublish={onPublish}
@@ -55,7 +55,7 @@ describe('CompositePublishPanel', () => {
         internal_asset_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         internal_node_id: 'entry',
         internal_pin_id: 'input',
-        field_path: '',
+        path: [],
       }],
     });
   });

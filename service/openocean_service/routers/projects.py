@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.services.request_boundary import StructuredJsonRoute
+
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
@@ -30,7 +32,7 @@ from openocean_service.models.graphs import NodeTemplatesResponse
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 
-router = APIRouter(tags=["projects"])
+router = APIRouter(route_class=StructuredJsonRoute, tags=["projects"])
 
 
 @router.post("/projects", response_model=ProjectResponse, summary="Create a durable Blueprint project")

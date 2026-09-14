@@ -145,6 +145,20 @@ Result<project::BlueprintDiff> OpenOceanEngine::diff_blueprint_assets(
     const project::AssetId& after) const {
     return impl_->projects.diff_blueprint_assets(project_id, before, after);
 }
+Status OpenOceanEngine::set_graph(const std::string& session_id, blueprint::Graph graph) {
+    return impl_->sessions.set_graph(session_id, std::move(graph));
+}
+Result<blueprint::Graph> OpenOceanEngine::export_graph(const std::string& session_id) const {
+    return impl_->sessions.export_graph(session_id);
+}
+Status OpenOceanEngine::set_blueprint_document(const std::string& session_id,
+                                               blueprint::BlueprintDocument document) {
+    return impl_->sessions.set_blueprint_document(session_id, std::move(document));
+}
+Result<blueprint::BlueprintDocument> OpenOceanEngine::export_blueprint_document(
+    const std::string& session_id) const {
+    return impl_->sessions.export_blueprint_document(session_id);
+}
 Status OpenOceanEngine::set_graph_json(const std::string& session_id, std::string_view graph_json) {
     return impl_->sessions.set_graph_json(session_id, std::move(graph_json));
 }
@@ -256,39 +270,66 @@ Result<std::vector<BlueprintNodeTemplate>> OpenOceanEngine::list_blueprint_node_
 }
 Result<GraphMutationResult> OpenOceanEngine::create_node_from_template(
     const CreateNodeFromTemplateRequest& request) {
-    return impl_->editor.create_node_from_template(request);
+    auto result = impl_->editor.create_node_from_template(request);
+    if (result.ok())
+        result.value().graph_json = result.value().graph.to_json();  // Legacy public result DTO.
+    return result;
 }
 Result<GraphMutationResult> OpenOceanEngine::create_flow_node(
     const CreateFlowNodeRequest& request) {
-    return impl_->editor.create_flow_node(request);
+    auto result = impl_->editor.create_flow_node(request);
+    if (result.ok())
+        result.value().graph_json = result.value().graph.to_json();  // Legacy public result DTO.
+    return result;
 }
 Result<GraphMutationResult> OpenOceanEngine::connect_blueprint_sockets(
     const ConnectBlueprintSocketsRequest& request) {
-    return impl_->editor.connect_blueprint_sockets(request);
+    auto result = impl_->editor.connect_blueprint_sockets(request);
+    if (result.ok())
+        result.value().graph_json = result.value().graph.to_json();  // Legacy public result DTO.
+    return result;
 }
 Result<GraphMutationResult> OpenOceanEngine::connect_exec_sockets(
     const ConnectExecSocketsRequest& request) {
-    return impl_->editor.connect_exec_sockets(request);
+    auto result = impl_->editor.connect_exec_sockets(request);
+    if (result.ok())
+        result.value().graph_json = result.value().graph.to_json();  // Legacy public result DTO.
+    return result;
 }
 Result<GraphMutationResult> OpenOceanEngine::connect_compatible_fields(
     const ConnectCompatibleFieldsRequest& request) {
-    return impl_->editor.connect_compatible_fields(request);
+    auto result = impl_->editor.connect_compatible_fields(request);
+    if (result.ok())
+        result.value().graph_json = result.value().graph.to_json();  // Legacy public result DTO.
+    return result;
 }
 Result<GraphMutationResult> OpenOceanEngine::update_node_field_value(
     const UpdateNodeFieldValueRequest& request) {
-    return impl_->editor.update_node_field_value(request);
+    auto result = impl_->editor.update_node_field_value(request);
+    if (result.ok())
+        result.value().graph_json = result.value().graph.to_json();  // Legacy public result DTO.
+    return result;
 }
 Result<GraphMutationResult> OpenOceanEngine::remove_blueprint_connection(
     const std::string& session_id, const std::string& edge_id) {
-    return impl_->editor.remove_blueprint_connection(session_id, edge_id);
+    auto result = impl_->editor.remove_blueprint_connection(session_id, edge_id);
+    if (result.ok())
+        result.value().graph_json = result.value().graph.to_json();  // Legacy public result DTO.
+    return result;
 }
 Result<GraphMutationResult> OpenOceanEngine::create_value_control_for_socket(
     const CreateValueControlRequest& request) {
-    return impl_->editor.create_value_control_for_socket(request);
+    auto result = impl_->editor.create_value_control_for_socket(request);
+    if (result.ok())
+        result.value().graph_json = result.value().graph.to_json();  // Legacy public result DTO.
+    return result;
 }
 Result<GraphMutationResult> OpenOceanEngine::create_sink_for_socket(
     const CreateSocketSinkRequest& request) {
-    return impl_->editor.create_sink_for_socket(request);
+    auto result = impl_->editor.create_sink_for_socket(request);
+    if (result.ok())
+        result.value().graph_json = result.value().graph.to_json();  // Legacy public result DTO.
+    return result;
 }
 Result<plugin::InstalledPluginPackage> OpenOceanEngine::install_plugin(
     const fs::path& apkg_root, plugin::PluginInstallMode mode) {
@@ -306,7 +347,11 @@ Result<plugin::ApkgPackage> OpenOceanEngine::inspect_plugin(const fs::path& apkg
 }
 Result<CompositePackageInspection> OpenOceanEngine::inspect_composite_package(
     const std::string& plugin_id, const std::string& plugin_version) const {
-    return impl_->plugins.inspect_composite_package(plugin_id, plugin_version);
+    auto result = impl_->plugins.inspect_composite_package(plugin_id, plugin_version);
+    if (result.ok())
+        for (const auto& [id, asset] : result.value().assets_by_id)
+            result.value().asset_documents.emplace(id, asset.to_json());
+    return result;
 }
 Result<CompositeDependencyGraph> OpenOceanEngine::resolve_package_dependency_graph(
     const std::string& plugin_id, const std::string& plugin_version) const {
@@ -330,7 +375,13 @@ Result<plugin::ResolvedPluginRuntime> OpenOceanEngine::resolve_plugin_runtime(
 }
 Result<InstalledSample> OpenOceanEngine::load_installed_sample(
     const std::string& plugin_id, const std::string& plugin_version) const {
-    return impl_->plugins.load_installed_sample(plugin_id, plugin_version);
+    auto sample = impl_->plugins.load_installed_sample(plugin_id, plugin_version);
+    if (sample.ok()) {
+        sample.value().graph_json = sample.value().document.graph.to_json();
+        sample.value().blueprint_document_json = sample.value().document.to_json();
+        sample.value().payload_json = sample.value().payload.dump();
+    }
+    return sample;
 }
 Result<RunHandle> OpenOceanEngine::start_run(const std::string& session_id, RunOptions options) {
     return impl_->execution.start_run(session_id, std::move(options));

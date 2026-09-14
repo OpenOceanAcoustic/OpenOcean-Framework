@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import field_validator, BaseModel, ConfigDict, Field
 
 
 class CreateProjectRequest(BaseModel):
@@ -106,6 +106,21 @@ class CompositeDerivationResponse(BaseModel):
     )
 
 
+from .structured import StructuredRequest, validate_path
+
+class CompositePortBinding(StructuredRequest):
+    legacy_paths = {"field_path": "path"}
+    public_pin_id: str
+    direction: str
+    kind: str
+    schema_id: str = ""
+    type_id: str = ""
+    internal_asset_id: str
+    internal_node_id: str
+    internal_pin_id: str
+    path: list[str | int] = Field(default_factory=list)
+    _path = field_validator('path', mode='before')(validate_path)
+
 class BuildCompositeRequest(BaseModel):
     source_plugin_id: str = ""
     source_plugin_version: str = ""
@@ -115,7 +130,7 @@ class BuildCompositeRequest(BaseModel):
     display_name: str = Field(min_length=1)
     output_path: str = Field(min_length=1)
     bundle_dependencies: bool = False
-    public_bindings: list[dict[str, Any]] = Field(default_factory=list)
+    public_bindings: list[CompositePortBinding] = Field(default_factory=list)
 
 
 class CompositeBuildResponse(BaseModel):

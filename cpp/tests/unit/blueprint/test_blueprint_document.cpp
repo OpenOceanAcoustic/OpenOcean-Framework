@@ -139,3 +139,20 @@ TEST_CASE("BlueprintDocument: rejects orphan payload and digest mismatch",
         REQUIRE(parsed.status().field_path() == "content_digest");
     }
 }
+
+TEST_CASE("BlueprintDocument: value codecs preserve literal payload data and ownership",
+          "[unit][blueprint][document][structured]") {
+    auto document = BlueprintDocument::from_graph(one_node_graph()).value();
+    document.node_payloads["value"] = {{"a.b", "true"},
+                                       {"items", nlohmann::json::array({"{broken", 7})}};
+    REQUIRE(document.refresh_content_digest().ok());
+    auto wire = document.to_json_value();
+    auto decoded = BlueprintDocument::from_json_value(wire);
+    REQUIRE(decoded.ok());
+    REQUIRE(decoded.value().node_payloads.at("value").at("a.b") == "true");
+    wire["node_payloads"]["value"]["a.b"] = "changed";
+    REQUIRE(decoded.value().node_payloads.at("value").at("a.b") == "true");
+    REQUIRE(BlueprintDocument::from_json_value(nlohmann::json("{}")).is_error());
+    REQUIRE(BlueprintDocument::from_json("{\"format\":\"x\",\"format\":\"y\"}").is_error());
+    REQUIRE(Graph::from_json_value(nlohmann::json::array()).is_error());
+}

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.services.request_boundary import StructuredJsonRoute
+
 from fastapi import APIRouter, Depends, Query
 
 from openocean_service.models.runs import (
@@ -21,7 +23,7 @@ from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 from openocean_service.state.memory_store import RunRecord
 
-router = APIRouter(tags=["runs"])
+router = APIRouter(route_class=StructuredJsonRoute, tags=["runs"])
 
 
 def _run_response(record: RunRecord) -> dict:

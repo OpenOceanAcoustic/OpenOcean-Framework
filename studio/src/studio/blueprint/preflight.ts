@@ -1,3 +1,4 @@
+import { readPath, legacyFieldPath } from '../../blueprint/fieldPath';
 import type { Edge, Node } from '@xyflow/react';
 
 import type { PluginNodeData, PortFieldView, PortView } from '../../components/PluginNode';
@@ -21,7 +22,7 @@ export function preflightBlueprint(nodes: Node[], edges: Edge[]): BlueprintPrefl
 
   const problems: BlueprintPreflightProblem[] = [];
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
-  const targetCounts = new Map<string, number>();
+  const targetCounts = new Map<string, Map<string, number>>();
 
   for (const edge of edges) {
     const source = nodesById.get(edge.source);
@@ -39,15 +40,16 @@ export function preflightBlueprint(nodes: Node[], edges: Edge[]): BlueprintPrefl
       problems.push({ code: 'unknown_target_socket', edgeId: edge.id, nodeId: edge.target, message: `连线 ${edge.id} 的输入端点不存在。` });
     }
     if (edge.targetHandle) {
-      const key = `${edge.target}::${String(edge.targetHandle)}`;
-      targetCounts.set(key, (targetCounts.get(key) ?? 0) + 1);
+      let sockets = targetCounts.get(edge.target);
+      if (!sockets) { sockets = new Map(); targetCounts.set(edge.target, sockets); }
+      const handle = String(edge.targetHandle);
+      sockets.set(handle, (sockets.get(handle) ?? 0) + 1);
     }
   }
 
-  for (const [target, count] of targetCounts) {
-    if (count > 1) {
-      problems.push({ code: 'duplicate_target_connection', message: `输入端点 ${target} 被重复连接。` });
-    }
+  for (const [target, sockets] of targetCounts) for (const [handle, count] of sockets) {
+    if (count > 1) problems.push({ code: 'duplicate_target_connection', nodeId: target,
+      message: `输入端点 ${handle} 被重复连接。` });
   }
 
   for (const node of nodes) {
@@ -56,10 +58,10 @@ export function preflightBlueprint(nodes: Node[], edges: Edge[]): BlueprintPrefl
       const payload = isRecord(data.payload) ? data.payload : {};
       for (const socket of data.sockets ?? []) {
         if (socket.direction !== 'input' || (socket.socket_kind ?? 'data') === 'exec') continue;
-        const handleId = socket.field_path ? `${socket.pin_id}::${socket.field_path}` : socket.pin_id;
-        const connected = targetCounts.has(`${node.id}::${handleId}`);
-        const value = valueAtPath(payload, socket.field_path);
-        if (socket.required && !connected && !hasValue(value) && !socket.default_value) {
+        const handleId = socket.handle_id ?? '';
+        const connected = targetCounts.get(node.id)?.has(handleId) ?? false;
+        const value = readPath(payload, socket.path ?? legacyFieldPath(socket.field_path));
+        if (socket.required && !connected && !hasValue(value) && !socket.has_default && !socket.default_value) {
           problems.push({
             code: 'required_input_missing', nodeId: node.id, pinId: socket.pin_id,
             fieldPath: socket.field_path,
@@ -82,8 +84,8 @@ export function preflightBlueprint(nodes: Node[], edges: Edge[]): BlueprintPrefl
     const payload = isRecord(data.payload) ? data.payload : {};
     for (const port of data.inputs) {
       for (const field of port.fields) {
-        const connected = targetCounts.has(`${node.id}::${port.id}::${field.id}`);
-        const value = valueAtPath(payload, field.id);
+        const connected = targetCounts.get(node.id)?.has(field.handleId ?? '') ?? false;
+        const value = readPath(payload, field.path ?? legacyFieldPath(field.id));
         if (field.required && !connected && !hasValue(value) && !hasSchemaDefault(field)) {
           problems.push({
             code: 'required_input_missing',
@@ -114,26 +116,21 @@ function socketIds(node: Node, direction: 'input' | 'output'): Set<string> {
   if (Array.isArray(data.sockets)) {
     return new Set(data.sockets
       .filter((socket) => socket.direction === direction)
-      .map((socket) => (socket.socket_kind ?? 'data') === 'exec' || !socket.field_path
-        ? socket.pin_id
-        : `${socket.pin_id}::${socket.field_path}`));
+      .map((socket) => socket.handle_id ?? ''));
   }
   const ports = (direction === 'input' ? data.inputs : data.outputs) as PortView[] | undefined;
   const ids = new Set<string>();
+  const builtins = node.data as { outputHandle?: string; inputHandle?: string; summaryHandle?: string };
+  if (direction === 'output' && builtins.outputHandle) ids.add(builtins.outputHandle);
+  if (direction === 'input') {
+    if (builtins.inputHandle) ids.add(builtins.inputHandle);
+    if (builtins.summaryHandle) ids.add(builtins.summaryHandle);
+  }
   for (const port of ports ?? []) {
-    ids.add(port.id);
-    for (const field of port.fields) ids.add(`${port.id}::${field.id}`);
+    if (port.handleId) ids.add(port.handleId);
+    for (const field of port.fields) if (field.handleId) ids.add(field.handleId);
   }
   return ids;
-}
-
-function valueAtPath(root: Record<string, unknown>, path: string): unknown {
-  let value: unknown = root;
-  for (const part of path.split('.').filter(Boolean)) {
-    if (!isRecord(value) || !(part in value)) return undefined;
-    value = value[part];
-  }
-  return value;
 }
 
 function hasValue(value: unknown): boolean {
@@ -141,7 +138,7 @@ function hasValue(value: unknown): boolean {
 }
 
 function hasSchemaDefault(field: PortFieldView): boolean {
-  return field.defaultValue !== undefined && field.defaultValue !== '';
+  return field.defaultData !== undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

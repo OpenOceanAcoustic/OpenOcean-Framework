@@ -63,7 +63,9 @@ using Json = nlohmann::ordered_json;
         if (node.manifest_node_id.rfind("Builtin.Sink.", 0) == 0) {
             std::filesystem::path sink_path;
             if (auto it = payloads.find(node.id); it != payloads.end()) {
-                auto payload = payload_to_json(it->second);
+                auto decoded = payload_to_json(it->second);
+                if (!decoded.ok()) return decoded.status();
+                const auto& payload = decoded.value();
                 if (payload.is_object() && payload.contains("path") &&
                     payload["path"].is_string()) {
                     sink_path = payload["path"].get<std::string>();
@@ -145,8 +147,8 @@ using Json = nlohmann::ordered_json;
             const auto patched =
                 plugin::patch_graph_node_for_python_runtime(graph, resolved.value(), node.id);
             if (!patched.ok()) return patched;
-            const auto key =
-                node.plugin_id + "@" + node.plugin_version + "::" + node.manifest_node_id;
+            const auto key = runtime::ExecutorKey::qualified(node.plugin_id, node.plugin_version,
+                                                             node.manifest_node_id);
             python_options.specs_by_executor_key.emplace(key, resolved.value().spec);
             continue;
         }
@@ -240,7 +242,7 @@ using Json = nlohmann::ordered_json;
     python::PythonWorkerOptions python_options;
     python_options.worker_budget = worker_budget;
     python_options.budget_owner = pool.budget_owner();
-    std::set<std::string> stateful_executor_keys;
+    std::set<runtime::ExecutorKey> stateful_executor_keys;
 
     for (auto& callable : plan.language.callables) {
         for (auto& node : callable.nodes) {

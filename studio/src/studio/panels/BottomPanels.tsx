@@ -1,6 +1,6 @@
 import { CircleCheck, FileClock, TerminalSquare } from 'lucide-react';
 
-import type { FileContentResponse, ProjectHistoryResponse } from '../../api/client';
+import type { FileContentResponse, StructuredContentResponse, ProjectHistoryResponse } from '../../api/client';
 import { artifactPreview, type SnapshotSummary } from '../scratch/scratchModel';
 import type { StudioProblem } from '../studioState';
 import { ScalarGridPreview } from '../results/ScalarGridPreview';
@@ -30,7 +30,7 @@ export function OutputPanel({
 }: {
   mode: 'log' | 'snapshot' | 'report';
   runId?: string;
-  snapshot: FileContentResponse | null;
+  snapshot: StructuredContentResponse | null;
   report: FileContentResponse | null;
   operationLog: string[];
   resultSummary: SnapshotSummary | null;

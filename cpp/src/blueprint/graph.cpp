@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "openocean/blueprint/serializer.hpp"
+#include "openocean/io/json.hpp"
 
 namespace openocean {
 namespace blueprint {
@@ -826,6 +827,20 @@ bool Graph::operator==(const Graph& rhs) const noexcept {
            edges == rhs.edges && subgraphs == rhs.subgraphs;
 }
 
+nlohmann::json Graph::to_json_value() const { return *this; }
+Result<Graph> Graph::from_json_value(const nlohmann::json& value) try {
+    if (!value.is_object())
+        return Result<Graph>::Error(
+            Status::Error(ErrorCode::kTypeMismatch, "graph must be an object"));
+    auto normalized = value;
+    if (!normalized.contains("id") && normalized.contains("graph_id"))
+        normalized["id"] = normalized.at("graph_id");
+    Graph graph;
+    openocean::blueprint::from_json(normalized, graph);
+    return Result<Graph>::Ok(std::move(graph));
+} catch (const std::exception& error) {
+    return Result<Graph>::Error(Status::Error(ErrorCode::kParseError, error.what()));
+}
 std::string Graph::to_json() const { return GraphSerializer::to_json(*this); }
 
 Graph Graph::from_json(std::string_view json_text) { return GraphSerializer::from_json(json_text); }
@@ -927,11 +942,11 @@ std::string GraphSerializer::to_json(const Graph& graph) {
 }
 
 Graph GraphSerializer::from_json(std::string_view json_text) {
-    Graph graph;
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
-    if (j.is_discarded() || !j.is_object()) return graph;
-    openocean::blueprint::from_json(j, graph);
-    return graph;
+    auto parsed = io::parse_json(json_text);
+    if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
+    auto graph = Graph::from_json_value(parsed.value());
+    if (!graph.ok()) throw std::invalid_argument(graph.status().message());
+    return std::move(graph).value();
 }
 
 }  // namespace blueprint

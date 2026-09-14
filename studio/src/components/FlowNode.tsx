@@ -1,3 +1,5 @@
+import { ValidatedFieldInput } from './PluginNode';
+import { readPath, legacyFieldPath } from '../blueprint/fieldPath';
 import { useEffect, useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { BlueprintSocketDescriptor } from '../api/client';
@@ -49,9 +51,7 @@ function FlowSocketColumn({ direction, sockets, node }: {
   return <div className={`flow-socket-column ${direction}`}>
     {sockets.map((socket) => {
       const isExec = (socket.socket_kind ?? 'data') === 'exec';
-      const handleId = isExec || !socket.field_path
-        ? socket.pin_id
-        : `${socket.pin_id}::${socket.field_path}`;
+      const handleId = socket.handle_id ?? '' ;
       const connected = node.connectedHandles?.includes(handleId) ?? false;
       return <div className={`flow-socket-row ${isExec ? 'exec' : 'data'}`} key={socket.socket_id}>
         <Handle
@@ -77,16 +77,10 @@ function FlowFieldEditor({ node, socket }: {
   socket: BlueprintSocketDescriptor;
 }) {
   const field = socketField(socket);
-  const current = valueAtPath(node.payload ?? {}, field.id) ?? defaultValue(field);
+  const current = readPath(node.payload ?? {}, field.path ?? legacyFieldPath(field.id)) ?? field.defaultData;
   const commit = (value: unknown) =>
     node.onFieldValueChange?.(node.nodeId, socket.pin_id, field, value);
   const label = socket.display_name || socket.field_path || socket.pin_id;
-  const numeric = field.widget === 'number' || field.type === 'float64' || field.type === 'int64';
-  const serializedCurrent = typeof current === 'object'
-    ? JSON.stringify(current)
-    : String(current ?? '');
-  const [draft, setDraft] = useState(serializedCurrent);
-  useEffect(() => setDraft(serializedCurrent), [serializedCurrent]);
   if (field.enumValues?.length) {
     return <select className="node-field-editor nodrag" aria-label={label}
       value={String(current ?? '')} disabled={node.disabled}
@@ -100,23 +94,14 @@ function FlowFieldEditor({ node, socket }: {
       checked={Boolean(current)} disabled={node.disabled}
       onChange={(event) => commit(event.target.checked)} />;
   }
-  return <input className="node-field-editor nodrag" aria-label={label}
-    type={numeric ? 'number' : 'text'}
-    value={draft}
-    disabled={node.disabled}
-    onChange={(event) => setDraft(event.target.value)}
-    onBlur={(event) => {
-      const raw = event.target.value;
-      if (numeric) commit(Number(raw));
-      else if (field.widget === 'json' || field.widget === 'array' || field.type === 'json') {
-        try { commit(JSON.parse(raw)); } catch { /* Keep the last valid value. */ }
-      } else commit(raw);
-    }} />;
+  return <ValidatedFieldInput field={field} current={current} disabled={node.disabled} commit={commit} />;
 }
 
 function socketField(socket: BlueprintSocketDescriptor): PortFieldView {
   return {
     id: socket.field_path,
+    path: socket.path ?? legacyFieldPath(socket.field_path),
+    defaultData: socket.has_default ? socket.default_data : undefined,
     label: socket.display_name || socket.field_path,
     type: socket.value_type || socket.type_id,
     required: socket.required,
@@ -130,16 +115,4 @@ function socketField(socket: BlueprintSocketDescriptor): PortFieldView {
     enumValues: socket.enum_values,
     description: socket.description || undefined,
   };
-}
-
-function valueAtPath(root: Record<string, unknown>, path: string): unknown {
-  return path.split('.').filter(Boolean).reduce<unknown>((value, part) =>
-    typeof value === 'object' && value !== null
-      ? (value as Record<string, unknown>)[part]
-      : undefined, root);
-}
-
-function defaultValue(field: PortFieldView): unknown {
-  if (field.defaultValue === undefined || field.defaultValue === '') return '';
-  try { return JSON.parse(field.defaultValue); } catch { return field.defaultValue; }
 }

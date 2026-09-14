@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.services.request_boundary import StructuredJsonRoute
+
 from pathlib import Path
 import shutil
 
@@ -22,7 +24,7 @@ from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 from openocean_service.services.path_guard import PathGuardError
 
-router = APIRouter(prefix="/plugins", tags=["plugins"])
+router = APIRouter(route_class=StructuredJsonRoute, prefix="/plugins", tags=["plugins"])
 
 
 def _safe_upload_relative_path(filename: str) -> Path:

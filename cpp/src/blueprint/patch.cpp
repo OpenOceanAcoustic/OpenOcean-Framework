@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <nlohmann/json.hpp>
 
+#include "openocean/contracts/domain_contract.hpp"
+
 namespace openocean::blueprint {
 namespace {
 
@@ -71,13 +73,17 @@ Result<GraphPatchResult> apply_patch(const BlueprintDocument& document, const Gr
                         ErrorCode::kPluginNotFound, "node does not exist: " + op.node_id,
                         "patch.operations.node_id", "Set payload only on an existing node."));
                 }
-                auto payload = nlohmann::json::parse(op.payload_json, nullptr, false);
-                if (payload.is_discarded()) {
+                if (op.payload && !op.payload_json.empty())
+                    return Result<GraphPatchResult>::Error(Status::Error(
+                        ErrorCode::kInvalidArgument, "dual payload representations are forbidden"));
+                auto decoded = op.payload ? Result<nlohmann::json>::Ok(*op.payload)
+                                          : contracts::parse_contract_json(op.payload_json);
+                if (!decoded.ok()) {
                     return Result<GraphPatchResult>::Error(patch_error(
                         ErrorCode::kJsonSyntax, "node payload is not valid JSON",
                         "patch.operations.payload_json", "Send one valid UTF-8 JSON value."));
                 }
-                candidate.node_payloads[op.node_id] = std::move(payload);
+                candidate.node_payloads[op.node_id] = std::move(decoded).value();
                 break;
             }
             case GraphPatchKind::kSetEdgeFieldBindings: {

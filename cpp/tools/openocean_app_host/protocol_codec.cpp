@@ -1,6 +1,37 @@
 #include "host_internal.hpp"
+#include "openocean/contracts/domain_contract.hpp"
 
 namespace openocean::app_host {
+Result<Json> structured_field(const Json& object, std::string_view key,
+                              std::string_view legacy_key) {
+    if (object.contains(key) && object.contains(legacy_key))
+        return Result<Json>::Error(host_status(
+            ErrorCode::kInvalidArgument, "dual structured and legacy representations are forbidden",
+            std::string(key), "Send only one representation."));
+    if (object.contains(key)) return Result<Json>::Ok(object.at(key));
+    if (!object.contains(legacy_key))
+        return Result<Json>::Error(host_status(ErrorCode::kFieldMissing,
+                                               "structured field is missing", std::string(key),
+                                               "Provide the field."));
+    const auto& legacy = object.at(legacy_key);
+    if (!legacy.is_string()) return Result<Json>::Ok(legacy);
+    auto value = contracts::parse_contract_json(legacy.get_ref<const std::string&>());
+    if (!value.ok()) return Result<Json>::Error(value.status());
+    return Result<Json>::Ok(value.value());
+}
+Result<core::FieldPath> field_path_value(const Json& object, std::string_view key,
+                                         std::string_view legacy_key) {
+    if (object.contains(key) && object.contains(legacy_key))
+        return Result<core::FieldPath>::Error(host_status(
+            ErrorCode::kInvalidArgument, "dual field path representations are forbidden",
+            std::string(key), "Send segment arrays only."));
+    if (object.contains(key)) return core::FieldPath::from_json(object.at(key));
+    if (object.contains(legacy_key) && !object.at(legacy_key).is_string())
+        return Result<core::FieldPath>::Error(
+            host_status(ErrorCode::kTypeMismatch, "legacy field path must be a string",
+                        std::string(legacy_key), "Use path segments."));
+    return core::FieldPath::parse_legacy_dot(object.value(std::string(legacy_key), std::string{}));
+}
 
 [[nodiscard]] openocean::Status host_status(openocean::ErrorCode code, std::string message,
                                             std::string field_path, std::string suggestion) {
@@ -62,13 +93,6 @@ namespace openocean::app_host {
                            "Choose a writable output directory.");
     }
     return openocean::Status::Ok();
-}
-
-[[nodiscard]] std::string json_text_value(const Json& object, std::string_view key) {
-    if (!object.contains(key)) return {};
-    const auto& value = object.at(key);
-    if (value.is_string()) return value.get<std::string>();
-    return value.dump();
 }
 
 [[nodiscard]] Json session_json(const openocean::app::SessionSummary& session) {

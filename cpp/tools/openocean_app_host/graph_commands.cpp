@@ -3,9 +3,10 @@
 namespace openocean::app_host {
 
 std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
-                                   const fs::path& workspace_root, const Json& command) {
+                                   const fs::path& workspace_root, const Json& command,
+                                   CommandKind command_kind) {
     const auto name = command.value("command", std::string{});
-    if (name == "apply_blueprint_transaction") {
+    if (command_kind == CommandKind::kApplyBlueprintTransaction) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
@@ -19,7 +20,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "bind_session_to_asset") {
+    if (command_kind == CommandKind::kBindSessionToAsset) {
         const auto session_id = command.value("session_id", std::string{});
         const auto project_id = command.value("project_id", std::string{});
         auto asset_id =
@@ -34,7 +35,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
                            : std::optional<Json>(command_failure(name, status));
     }
 
-    if (name == "load_installed_sample") {
+    if (command_kind == CommandKind::kLoadInstalledSample) {
         const auto session_id = command.value("session_id", std::string{});
         const auto plugin_id = command.value("plugin_id", std::string{});
         const auto plugin_version = command.value("plugin_version", std::string{});
@@ -46,29 +47,18 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
 
         auto sample = engine.load_installed_sample(plugin_id, plugin_version);
         if (sample.is_error()) return command_failure(name, sample.status());
-        auto current = engine.export_blueprint_document_json(session_id);
+        auto current = engine.export_blueprint_document(session_id);
         if (current.is_error()) return command_failure(name, current.status());
-        const auto current_json = Json::parse(current.value(), nullptr, false);
-        if (!current_json.is_object() || !current_json.contains("revision") ||
-            !current_json["revision"].is_number_unsigned()) {
-            return command_failure(
-                name,
-                host_status(openocean::ErrorCode::kCacheCorrupt,
-                            "session Blueprint revision is invalid", "session.blueprint.revision",
-                            "Recreate the session before loading a sample."));
-        }
-        auto document = openocean::blueprint::BlueprintDocument::from_json(
-            sample.value().blueprint_document_json);
-        if (document.is_error()) return command_failure(name, document.status());
+        auto document = Result<blueprint::BlueprintDocument>::Ok(sample.value().document);
         if (node_id != document.value().node_payloads.begin()->first) {
             auto payload = std::move(document.value().node_payloads.begin()->second);
             document.value().node_payloads.clear();
             document.value().node_payloads[node_id] = std::move(payload);
         }
-        document.value().revision = current_json["revision"].get<std::uint64_t>() + 1U;
+        document.value().revision = current.value().revision + 1U;
         auto status = document.value().refresh_content_digest();
         if (!status.ok()) return command_failure(name, status);
-        status = engine.set_blueprint_document_json(session_id, document.value().to_json());
+        status = engine.set_blueprint_document(session_id, std::move(document).value());
         if (!status.ok()) return command_failure(name, status);
 
         auto out = command_success(name);
@@ -76,85 +66,77 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         out["plugin_version"] = plugin_version;
         out["session_id"] = session_id;
         out["node_id"] = node_id;
-        out["payload_bytes"] = sample.value().payload_json.size();
+        out["payload_bytes"] = sample.value().payload.dump().size();
         return out;
     }
 
-    if (name == "set_graph_json") {
+    if (command_kind == CommandKind::kSetGraphJson) {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty())
-            return command_failure(name, command_field_missing(name, "session_id"));
-        auto graph_json = json_text_value(command, "graph_json");
-        if (graph_json.empty()) {
-            const auto graph_path = resolve_path(workspace_root, command, "graph_path");
-            if (graph_path.empty())
-                return command_failure(name, command_field_missing(name, "graph_json"));
-            auto text = read_text_limited(graph_path, "commands[].graph_path");
-            if (text.is_error()) return command_failure(name, text.status());
-            graph_json = std::move(text).value();
+        auto object = structured_field(command, "graph", "graph_json");
+        if (!object.ok() && !command.contains("graph") && !command.contains("graph_json")) {
+            const auto path = resolve_path(workspace_root, command, "graph_path");
+            auto text = read_text_limited(path, "graph_path");
+            if (!text.ok()) return command_failure(name, text.status());
+            object = structured_field(Json{{"graph_json", text.value()}}, "graph", "graph_json");
         }
-        auto status = engine.set_graph_json(session_id, graph_json);
-        if (!status.ok()) return command_failure(name, status);
-        return command_success(name);
+        if (!object.ok()) return command_failure(name, object.status());
+        auto request = blueprint::Graph::from_json_value(object.value());
+        if (!request.ok()) return command_failure(name, request.status());
+        auto status = engine.set_graph(session_id, std::move(request).value());
+        return status.ok() ? command_success(name) : command_failure(name, status);
     }
 
-    if (name == "export_graph_json") {
+    if (command_kind == CommandKind::kExportGraphJson) {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty())
-            return command_failure(name, command_field_missing(name, "session_id"));
-        auto exported = engine.export_graph_json(session_id);
-        if (exported.is_error()) return command_failure(name, exported.status());
+        auto exported = engine.export_graph(session_id);
+        if (!exported.ok()) return command_failure(name, exported.status());
         auto out = command_success(name);
         out["session_id"] = session_id;
-        out["graph_json"] = exported.value();
-        const auto graph_path = resolve_path(workspace_root, command, "graph_path");
-        if (!graph_path.empty()) {
-            auto status = write_text(graph_path, exported.value());
+        out["graph"] = exported.value().to_json_value();
+        out["graph_json"] = exported.value().to_json();  // Legacy response DTO only.
+        const auto path = resolve_path(workspace_root, command, "graph_path");
+        if (!path.empty()) {
+            const auto status = write_text(path, exported.value().to_json());
             if (!status.ok()) return command_failure(name, status);
-            out["graph_path"] = graph_path.string();
         }
         return out;
     }
 
-    if (name == "set_blueprint_document_json") {
+    if (command_kind == CommandKind::kSetBlueprintDocumentJson) {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty())
-            return command_failure(name, command_field_missing(name, "session_id"));
-        auto document_json = json_text_value(command, "blueprint_document_json");
-        if (document_json.empty()) {
-            const auto document_path = resolve_path(workspace_root, command, "document_path");
-            if (document_path.empty()) {
-                return command_failure(name,
-                                       command_field_missing(name, "blueprint_document_json"));
-            }
-            auto text = read_text_limited(document_path, "commands[].document_path");
-            if (text.is_error()) return command_failure(name, text.status());
-            document_json = std::move(text).value();
+        auto object = structured_field(command, "blueprint_document", "blueprint_document_json");
+        if (!object.ok() && !command.contains("blueprint_document") &&
+            !command.contains("blueprint_document_json")) {
+            const auto path = resolve_path(workspace_root, command, "document_path");
+            auto text = read_text_limited(path, "document_path");
+            if (!text.ok()) return command_failure(name, text.status());
+            object = structured_field(Json{{"blueprint_document_json", text.value()}},
+                                      "blueprint_document", "blueprint_document_json");
         }
-        auto status = engine.set_blueprint_document_json(session_id, document_json);
-        if (!status.ok()) return command_failure(name, status);
-        return command_success(name);
+        if (!object.ok()) return command_failure(name, object.status());
+        auto request = blueprint::BlueprintDocument::from_json_value(object.value());
+        if (!request.ok()) return command_failure(name, request.status());
+        auto status = engine.set_blueprint_document(session_id, std::move(request).value());
+        return status.ok() ? command_success(name) : command_failure(name, status);
     }
 
-    if (name == "export_blueprint_document_json") {
+    if (command_kind == CommandKind::kExportBlueprintDocumentJson) {
         const auto session_id = command.value("session_id", std::string{});
-        if (session_id.empty())
-            return command_failure(name, command_field_missing(name, "session_id"));
-        auto exported = engine.export_blueprint_document_json(session_id);
-        if (exported.is_error()) return command_failure(name, exported.status());
+        auto exported = engine.export_blueprint_document(session_id);
+        if (!exported.ok()) return command_failure(name, exported.status());
         auto out = command_success(name);
         out["session_id"] = session_id;
-        out["blueprint_document_json"] = exported.value();
-        const auto document_path = resolve_path(workspace_root, command, "document_path");
-        if (!document_path.empty()) {
-            auto status = write_text(document_path, exported.value());
+        out["blueprint_document"] = exported.value().to_json_value();
+        out["blueprint_document_json"] = exported.value().to_json();  // Legacy response DTO only.
+        const auto path = resolve_path(workspace_root, command, "document_path");
+        if (!path.empty()) {
+            const auto status = write_text(path, exported.value().to_json());
             if (!status.ok()) return command_failure(name, status);
-            out["document_path"] = document_path.string();
         }
         return out;
     }
 
-    if (name == "apply_graph_patch") {
+    if (command_kind == CommandKind::kApplyGraphPatch) {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty())
             return command_failure(name, command_field_missing(name, "session_id"));
@@ -167,7 +149,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "list_blueprint_node_templates") {
+    if (command_kind == CommandKind::kListBlueprintNodeTemplates) {
         const auto project_id = command.value("project_id", std::string{});
         auto templates = project_id.empty() ? engine.list_blueprint_node_templates()
                                             : engine.list_blueprint_node_templates(project_id);
@@ -181,17 +163,19 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "create_value_control_for_socket") {
+    if (command_kind == CommandKind::kCreateValueControlForSocket) {
         openocean::app::CreateValueControlRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.target_node_id = command.value("target_node_id", std::string{});
         request.target_pin_id = command.value("target_pin_id", std::string{});
-        request.target_field = command.value("target_field", std::string{});
+        auto target_path = field_path_value(command, "target_path", "target_field");
+        if (!target_path.ok()) return command_failure(name, target_path.status());
+        request.target_path = std::move(target_path).value();
         const auto control_kind = openocean::app::socket_value_kind_from_string(
             command.value("control_kind", std::string{"auto"}));
         if (!control_kind.ok()) return command_failure(name, control_kind.status());
         request.control_kind = control_kind.value();
-        if (command.contains("value")) request.value_json = json_text_value(command, "value");
+        if (command.contains("value")) request.value = command.at("value");
         auto mutation = engine.create_value_control_for_socket(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
         auto out = command_success(name);
@@ -199,12 +183,14 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "create_sink_for_socket") {
+    if (command_kind == CommandKind::kCreateSinkForSocket) {
         openocean::app::CreateSocketSinkRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.source_node_id = command.value("source_node_id", std::string{});
         request.source_pin_id = command.value("source_pin_id", std::string{});
-        request.source_field = command.value("source_field", std::string{});
+        auto source_path = field_path_value(command, "source_path", "source_field");
+        if (!source_path.ok()) return command_failure(name, source_path.status());
+        request.source_path = std::move(source_path).value();
         const auto sink_kind = openocean::app::socket_sink_kind_from_string(
             command.value("sink_kind", std::string{"save_json"}));
         if (!sink_kind.ok()) return command_failure(name, sink_kind.status());
@@ -223,7 +209,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "validate_graph") {
+    if (command_kind == CommandKind::kValidateGraph) {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty())
             return command_failure(name, command_field_missing(name, "session_id"));
@@ -234,7 +220,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "set_graph_execution_model") {
+    if (command_kind == CommandKind::kSetGraphExecutionModel) {
         const auto session_id = command.value("session_id", std::string{});
         const auto model_text = command.value("execution_model", std::string{});
         if (session_id.empty())
@@ -254,12 +240,15 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
             expected_revision);
         if (!status.ok()) return command_failure(name, status);
         auto out = command_success(name);
-        auto document = engine.export_blueprint_document_json(session_id);
-        if (document.ok()) out["blueprint_document_json"] = document.value();
+        auto document = engine.export_blueprint_document(session_id);
+        if (document.ok()) {
+            out["blueprint_document"] = document.value().to_json_value();
+            out["blueprint_document_json"] = document.value().to_json();
+        }
         return out;
     }
 
-    if (name == "recommend_adapters") {
+    if (command_kind == CommandKind::kRecommendAdapters) {
         auto recommendations =
             engine.recommend_adapters(command.value("source_schema_id", std::string{}),
                                       command.value("target_schema_id", std::string{}));
@@ -275,13 +264,14 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "create_node_from_template" || name == "update_node_plugin_reference") {
+    if (command_kind == CommandKind::kCreateNodeFromTemplate ||
+        command_kind == CommandKind::kUpdateNodePluginReference) {
         openocean::app::CreateNodeFromTemplateRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.template_id = command.value("template_id", std::string{});
         request.position_x = command.value("position_x", 0.0);
         request.position_y = command.value("position_y", 0.0);
-        if (name == "update_node_plugin_reference") {
+        if (command_kind == CommandKind::kUpdateNodePluginReference) {
             request.replace_node_id = command.value("node_id", std::string{});
             if (command.contains("expected_revision"))
                 request.expected_revision = command.at("expected_revision").get<std::uint64_t>();
@@ -297,7 +287,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "create_flow_node") {
+    if (command_kind == CommandKind::kCreateFlowNode) {
         openocean::app::CreateFlowNodeRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.kind = openocean::blueprint::control_node_kind_from_string(
@@ -311,15 +301,19 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "connect_blueprint_sockets") {
+    if (command_kind == CommandKind::kConnectBlueprintSockets) {
         openocean::app::ConnectBlueprintSocketsRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.source_node_id = command.value("source_node_id", std::string{});
         request.source_pin_id = command.value("source_pin_id", std::string{});
-        request.source_field = command.value("source_field", std::string{});
+        auto source_path = field_path_value(command, "source_path", "source_field");
+        if (!source_path.ok()) return command_failure(name, source_path.status());
+        request.source_path = std::move(source_path).value();
         request.target_node_id = command.value("target_node_id", std::string{});
         request.target_pin_id = command.value("target_pin_id", std::string{});
-        request.target_field = command.value("target_field", std::string{});
+        auto target_path = field_path_value(command, "target_path", "target_field");
+        if (!target_path.ok()) return command_failure(name, target_path.status());
+        request.target_path = std::move(target_path).value();
         auto mutation = engine.connect_blueprint_sockets(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
         auto out = command_success(name);
@@ -327,7 +321,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "connect_exec_sockets") {
+    if (command_kind == CommandKind::kConnectExecSockets) {
         openocean::app::ConnectExecSocketsRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.source_node_id = command.value("source_node_id", std::string{});
@@ -341,7 +335,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "connect_compatible_fields") {
+    if (command_kind == CommandKind::kConnectCompatibleFields) {
         openocean::app::ConnectCompatibleFieldsRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.source_node_id = command.value("source_node_id", std::string{});
@@ -349,11 +343,16 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         if (command.contains("expected_revision") && !command.at("expected_revision").is_null())
             request.expected_revision = command.at("expected_revision").get<std::uint64_t>();
         for (const auto& choice : command.value("selected_connections", Json::array())) {
-            request.selected_connections.push_back({choice.at("source_pin_id").get<std::string>(),
-                                                    choice.value("source_field", std::string{}),
-                                                    choice.at("target_pin_id").get<std::string>(),
-                                                    choice.value("target_field", std::string{}),
-                                                    ""});
+            auto source = field_path_value(choice, "source_path", "source_field");
+            auto target = field_path_value(choice, "target_path", "target_field");
+            if (!source.ok()) return command_failure(name, source.status());
+            if (!target.ok()) return command_failure(name, target.status());
+            app::ConnectionCandidate candidate;
+            candidate.source_pin_id = choice.at("source_pin_id").get<std::string>();
+            candidate.target_pin_id = choice.at("target_pin_id").get<std::string>();
+            candidate.source_path = source.value();
+            candidate.target_path = target.value();
+            request.selected_connections.push_back(std::move(candidate));
         }
         auto mutation = engine.connect_compatible_fields(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
@@ -362,13 +361,15 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "update_node_field_value") {
+    if (command_kind == CommandKind::kUpdateNodeFieldValue) {
         openocean::app::UpdateNodeFieldValueRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.node_id = command.value("node_id", std::string{});
         request.pin_id = command.value("pin_id", std::string{});
-        request.field_path = command.value("field_path", std::string{});
-        if (command.contains("value")) request.value_json = command.at("value").dump();
+        auto path = field_path_value(command, "path", "field_path");
+        if (!path.ok()) return command_failure(name, path.status());
+        request.path = std::move(path).value();
+        if (command.contains("value")) request.value = command.at("value");
         auto mutation = engine.update_node_field_value(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
         auto out = command_success(name);
@@ -376,7 +377,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "remove_blueprint_connection") {
+    if (command_kind == CommandKind::kRemoveBlueprintConnection) {
         const auto session_id = command.value("session_id", std::string{});
         const auto edge_id = command.value("edge_id", std::string{});
         auto mutation = engine.remove_blueprint_connection(session_id, edge_id);

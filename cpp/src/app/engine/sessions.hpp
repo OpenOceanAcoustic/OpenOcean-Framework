@@ -1,7 +1,13 @@
 #pragma once
+#include "openocean/contracts/identifiers.hpp"
 #include "session_types.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
+// Compatibility lookup boundary: malformed wire IDs cannot name a registered resource.
+inline contracts::SessionId lookup_session_id(const std::string& wire) {
+    auto parsed = contracts::SessionId::parse(wire);
+    return parsed.ok() ? parsed.value() : contracts::SessionId{};
+}
 using Json = nlohmann::ordered_json;
 class RunPreparation;
 class ProjectService;
@@ -26,7 +32,7 @@ public:
 private:
     SessionEdit(SessionService& owner, const SessionState& session);
     SessionService* owner;
-    std::string session_id;
+    contracts::SessionId session_id;
     std::uint64_t incarnation;
     std::uint64_t initial_revision;
     std::string initial_digest;
@@ -39,6 +45,12 @@ public:
     Result<SessionSummary> create_session(std::string session_id, blueprint::Graph initial_graph);
     Status close_session(const std::string& session_id);
     std::vector<SessionSummary> list_sessions() const;
+    Status set_graph(const std::string& session_id, blueprint::Graph graph);
+    Result<blueprint::Graph> export_graph(const std::string& session_id) const;
+    Status set_blueprint_document(const std::string& session_id,
+                                  blueprint::BlueprintDocument document);
+    Result<blueprint::BlueprintDocument> export_blueprint_document(
+        const std::string& session_id) const;
     Status set_graph_json(const std::string& session_id, std::string_view graph_json);
     Result<std::string> export_graph_json(const std::string& session_id) const;
     Status set_blueprint_document_json(const std::string& session_id,
@@ -53,7 +65,7 @@ public:
 private:
     std::mutex& mutex;
     RunPreparation& preparation;
-    std::unordered_map<std::string, SessionState> entries;
+    std::unordered_map<contracts::SessionId, SessionState> entries;
     std::uint64_t next_incarnation = 1;
     [[nodiscard]] Status commit_edit(SessionEdit& edit, blueprint::BlueprintDocument candidate);
     void release_edit(const SessionEdit& edit) noexcept;

@@ -9,6 +9,7 @@
 #include "editor.hpp"
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/blueprint/document.hpp"
+#include "openocean/contracts/domain_contract.hpp"
 #include "sessions.hpp"
 
 namespace openocean::app::engine {
@@ -16,67 +17,44 @@ namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
 Result<GraphMutationResult> GraphEditor::update_node_field_value(
     const UpdateNodeFieldValueRequest& request) {
-    if (request.field_path.empty() || request.field_path.find('\0') != std::string::npos) {
-        return Result<GraphMutationResult>::Error(app_status(
-            ErrorCode::kInvalidArgument, "field_path must be a non-empty safe dotted path",
-            "field_path", "Use a field path declared by the plugin schema."));
-    }
+    auto path = request_field_path(request.path, request.field_path);
+    if (!path.ok()) return Result<GraphMutationResult>::Error(path.status());
+
     auto templates = list_blueprint_node_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
     auto edit = sessions.begin_edit(request.session_id);
     if (edit.is_error()) return Result<GraphMutationResult>::Error(edit.status());
     auto document = Result<blueprint::BlueprintDocument>::Ok(edit.value().document);
     const auto* node = document.value().graph.find_node(request.node_id);
-    if (node == nullptr || find_socket(templates.value(), *node, request.pin_id, request.field_path,
+    if (node == nullptr || find_socket(templates.value(), *node, request.pin_id, path.value(),
                                        SocketDirection::kInput) == nullptr) {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kInvalidArgument, "input field is not declared by the node template",
             "field_path", "Use an editable input socket from the template catalog."));
     }
-    Json value = Json::parse(request.value_json, nullptr, false);
-    if (value.is_discarded()) {
+    if (request.value && !request.value_json.empty())
         return Result<GraphMutationResult>::Error(
-            app_status(ErrorCode::kJsonSyntax, "field value is not valid JSON", "value",
-                       "Send the editor value as valid JSON."));
-    }
+            Status::Error(ErrorCode::kInvalidArgument, "dual value representations are forbidden"));
+    auto decoded = request.value ? Result<nlohmann::json>::Ok(*request.value)
+                                 : contracts::parse_contract_json(request.value_json);
+    if (!decoded.ok()) return Result<GraphMutationResult>::Error(decoded.status());
+    Json value = decoded.value();
     Json payload = Json::object();
     const auto existing = document.value().node_payloads.find(request.node_id);
     if (existing != document.value().node_payloads.end()) payload = existing->second;
-    Json* cursor = &payload;
-    std::size_t begin = 0;
-    while (true) {
-        const auto end = request.field_path.find('.', begin);
-        const auto part = request.field_path.substr(begin, end - begin);
-        if (part.empty()) {
-            return Result<GraphMutationResult>::Error(
-                app_status(ErrorCode::kInvalidArgument, "field_path contains an empty segment",
-                           "field_path", "Use dot-separated object field names."));
-        }
-        if (end == std::string::npos) {
-            (*cursor)[part] = std::move(value);
-            break;
-        }
-        auto& next = (*cursor)[part];
-        if (next.is_null()) next = Json::object();
-        if (!next.is_object()) {
-            return Result<GraphMutationResult>::Error(app_status(
-                ErrorCode::kTypeMismatch, "field_path traverses a non-object value", "field_path",
-                "Replace the parent value with an object or use a valid leaf path."));
-        }
-        cursor = &next;
-        begin = end + 1;
-    }
+    auto assigned = write_json_path(payload, path.value(), value);
+    if (!assigned.ok()) return Result<GraphMutationResult>::Error(assigned);
     GraphPatch patch;
     patch.expected_revision = document.value().revision;
     GraphPatchOperation operation;
     operation.kind = GraphPatchKind::kSetNodePayloadJson;
     operation.node_id = request.node_id;
-    operation.payload_json = payload.dump();
+    operation.payload = payload;
     patch.operations.push_back(std::move(operation));
     auto status = apply_graph_patch(edit.value(), patch);
     if (!status.ok()) return Result<GraphMutationResult>::Error(status);
     GraphMutationResult result;
-    result.graph_json = edit.value().document.graph.to_json();
+    result.graph = edit.value().document.graph;
     result.session = edit.value().summary;
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
@@ -100,7 +78,7 @@ Result<GraphMutationResult> GraphEditor::remove_blueprint_connection(const std::
     auto status = apply_graph_patch(edit.value(), patch);
     if (!status.ok()) return Result<GraphMutationResult>::Error(status);
     GraphMutationResult result;
-    result.graph_json = edit.value().document.graph.to_json();
+    result.graph = edit.value().document.graph;
     result.session = edit.value().summary;
     return Result<GraphMutationResult>::Ok(std::move(result));
 }

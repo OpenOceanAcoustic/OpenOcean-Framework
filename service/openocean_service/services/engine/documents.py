@@ -2,18 +2,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-
-
-def _json_text(value: dict | str) -> str:
-    if isinstance(value, str):
-        json.loads(value)
-        return value
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-
-def _json_value(text: str) -> dict | str:
-    parsed = json.loads(text)
-    return parsed if isinstance(parsed, dict) else text
+from openocean_service.models.structured import parse_json, object_copy
 
 
 def _read_json_file(path: Path, label: str, max_bytes: int = 512 * 1024) -> dict[str, Any]:
@@ -21,7 +10,7 @@ def _read_json_file(path: Path, label: str, max_bytes: int = 512 * 1024) -> dict
         raise FileNotFoundError(f"{label} not found: {path}")
     if path.stat().st_size > max_bytes:
         raise ValueError(f"{label} is too large")
-    parsed = json.loads(path.read_text(encoding="utf-8"))
+    parsed = parse_json(path.read_text(encoding="utf-8"))
     if not isinstance(parsed, dict):
         raise ValueError(f"{label} must be a JSON object")
     return parsed

@@ -25,6 +25,95 @@ using Json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
 inline constexpr std::uintmax_t kMaxScenarioBytes = 32ULL * 1024ULL * 1024ULL;
 
+enum class CommandKind {
+    kApplyBlueprintTransaction,
+    kApplyGraphPatch,
+    kAutosaveBlueprintAsset,
+    kBindSessionToAsset,
+    kBuildCompositePackage,
+    kBuildReport,
+    kCloseDebugSession,
+    kCloseExternalEventInput,
+    kCloseProject,
+    kCloseSession,
+    kConnectBlueprintSockets,
+    kConnectCompatibleFields,
+    kConnectExecSockets,
+    kCreateBlueprintAsset,
+    kCreateFlowNode,
+    kCreateNodeFromTemplate,
+    kCreateProject,
+    kCreateSession,
+    kCreateSinkForSocket,
+    kCreateValueControlForSocket,
+    kDebugCallStack,
+    kDebugContinue,
+    kDebugStatus,
+    kDebugStepEvent,
+    kDebugStepInto,
+    kDebugStepOver,
+    kDebugWatchValues,
+    kDeleteBlueprintAsset,
+    kDeriveCompositeToProject,
+    kDiffBlueprintAssets,
+    kDiscardProjectRecoveryCandidate,
+    kEmptyProjectTrash,
+    kEventsSince,
+    kExportBlueprintDocumentJson,
+    kExportGraphJson,
+    kGetBlueprintAsset,
+    kInspectCompositePackage,
+    kInspectFunctionSignature,
+    kInstallPlugin,
+    kLanguageProgramStatus,
+    kListBlueprintAssets,
+    kListBlueprintNodeTemplates,
+    kListControlCommands,
+    kListInterfaceBindings,
+    kListSessions,
+    kLoadInstalledSample,
+    kOpenProject,
+    kProbe,
+    kProjectHistory,
+    kProjectRecoveryCandidates,
+    kProjectStatus,
+    kRecommendAdapters,
+    kRecoverBlueprintAsset,
+    kRedoProjectTransaction,
+    kRemoveBlueprintConnection,
+    kRenameBlueprintAsset,
+    kRequestCancel,
+    kRequestPause,
+    kResolvePackageDependencyGraph,
+    kResourceStatus,
+    kRestoreBlueprintAsset,
+    kResumeRun,
+    kRunBlocking,
+    kRunBlueprintAsset,
+    kRunStatus,
+    kSaveProjectCheckpoint,
+    kSetBlueprintDocumentJson,
+    kSetDebugBreakpoints,
+    kSetDebugWatches,
+    kSetGraphExecutionModel,
+    kSetGraphJson,
+    kSimulationStatus,
+    kStartDebugRun,
+    kStartRun,
+    kSubmitExternalEvent,
+    kTraceEvents,
+    kTraceSummary,
+    kUndoProjectTransaction,
+    kUninstallPlugin,
+    kUpdateBlueprintLanguageContract,
+    kUpdateNodeFieldValue,
+    kUpdateNodePluginReference,
+    kValidateBlueprintAsset,
+    kValidateCompositePackage,
+    kValidateGraph,
+};
+[[nodiscard]] Result<CommandKind> parse_command_kind(std::string_view text);
+
 struct ProbeOptions {
     fs::path workspace_root;
     fs::path plugin_store_root;
@@ -62,7 +151,11 @@ void print_usage(std::ostream& out);
                                                                std::string field_path);
 [[nodiscard]] openocean::Status ensure_output_parent(const fs::path& path);
 [[nodiscard]] openocean::Status write_text(const fs::path& path, const std::string& text);
-[[nodiscard]] std::string json_text_value(const Json& object, std::string_view key);
+// Wire-only compatibility decoding. Internal handlers receive values and path objects.
+[[nodiscard]] openocean::Result<Json> structured_field(const Json& object, std::string_view key,
+                                                       std::string_view legacy_key);
+[[nodiscard]] openocean::Result<openocean::core::FieldPath> field_path_value(
+    const Json& object, std::string_view key, std::string_view legacy_key);
 [[nodiscard]] openocean::app::RunOptions run_options_from_command(const fs::path& workspace_root,
                                                                   const Json& command);
 [[nodiscard]] Json trace_summary_json(const openocean::trace::TraceSummary& summary);
@@ -117,11 +210,15 @@ parse_blueprint_transaction(const Json& command);
 int run_scenario(const ScenarioOptions& options);
 int run_interactive(const InteractiveOptions& options);
 std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
-                                     const fs::path& workspace_root, const Json& command);
+                                     const fs::path& workspace_root, const Json& command,
+                                     CommandKind kind);
 std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
-                                     const fs::path& workspace_root, const Json& command);
+                                     const fs::path& workspace_root, const Json& command,
+                                     CommandKind kind);
 std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
-                                   const fs::path& workspace_root, const Json& command);
+                                   const fs::path& workspace_root, const Json& command,
+                                   CommandKind kind);
 std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
-                                 const fs::path& workspace_root, const Json& command);
+                                 const fs::path& workspace_root, const Json& command,
+                                 CommandKind kind);
 }  // namespace openocean::app_host

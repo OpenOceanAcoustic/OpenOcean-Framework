@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from openocean_service.services.request_boundary import StructuredJsonRoute
+
 from fastapi import APIRouter, Depends, Query
 
 from openocean_service.models.graphs import AdapterRecommendationsResponse, NodeTemplatesResponse
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 
-router = APIRouter(prefix="/blueprint", tags=["blueprint"])
+router = APIRouter(route_class=StructuredJsonRoute, prefix="/blueprint", tags=["blueprint"])
 
 
 @router.get(

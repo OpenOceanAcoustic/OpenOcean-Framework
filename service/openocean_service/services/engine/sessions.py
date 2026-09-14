@@ -5,7 +5,7 @@ import json
 from openocean_service.adapters.app_host import AppHostError
 from openocean_service.state.memory_store import SessionRecord
 
-from .documents import _json_text, _json_value
+from openocean_service.models.structured import object_copy
 from .transactions import session_transaction as _session_transaction
 
 
@@ -30,7 +30,7 @@ class SessionsService:
             }
         )
         self.host_documents._refresh_document_from_host(record)
-        document = json.loads(record.blueprint_document_json)
+        document = object_copy(record.blueprint_document)
         record.project_id = project_id
         project_summary = project.get("project", {})
         record.project_root_locator = str(project_summary.get("root", ""))
@@ -77,16 +77,16 @@ class SessionsService:
 
 
     @_session_transaction
-    def set_graph(self, session_id: str, graph_json: dict | str) -> SessionRecord:
+    def set_graph(self, session_id: str, graph: dict) -> SessionRecord:
         record = self.store.get_session(session_id)
         self.host_documents._reject_graph_edit_if_active(record)
-        text = _json_text(graph_json)
+        graph = object_copy(graph)
         self.host_documents._ensure_host_session(record)
         self.host_documents._host_command(
             {
                 "command": "set_graph_json",
                 "session_id": self.host_documents._host_session_id(session_id),
-                "graph_json": text,
+                "graph": graph,
             }
         )
         self.host_documents._refresh_document_from_host(record)
@@ -104,7 +104,7 @@ class SessionsService:
             "ok": True,
             "session_id": record.session_id,
             "graph_revision": record.graph_revision,
-            "graph_json": _json_value(record.graph_json),
+            "graph": object_copy(record.graph),
         }
 
 
@@ -112,17 +112,17 @@ class SessionsService:
     def set_blueprint_document(
         self,
         session_id: str,
-        blueprint_document_json: dict | str,
+        blueprint_document: dict,
     ) -> dict:
         record = self.store.get_session(session_id)
         self.host_documents._reject_graph_edit_if_active(record)
-        text = _json_text(blueprint_document_json)
+        blueprint_document = object_copy(blueprint_document)
         self.host_documents._ensure_host_session(record)
         self.host_documents._host_command(
             {
                 "command": "set_blueprint_document_json",
                 "session_id": self.host_documents._host_session_id(session_id),
-                "blueprint_document_json": text,
+                "blueprint_document": blueprint_document,
             }
         )
         self.host_documents._refresh_document_from_host(record)
@@ -138,8 +138,8 @@ class SessionsService:
             "ok": True,
             "session_id": record.session_id,
             "graph_revision": record.graph_revision,
-            "blueprint_document_json": _json_value(record.blueprint_document_json),
-            "graph_json": _json_value(record.graph_json),
+            "blueprint_document": object_copy(record.blueprint_document),
+            "graph": object_copy(record.graph),
         }
 
 

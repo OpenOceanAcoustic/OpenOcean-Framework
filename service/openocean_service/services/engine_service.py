@@ -111,8 +111,8 @@ class EngineService:
     def delete_session(self, session_id: str) -> None:
         return self.sessions.delete_session(session_id)
 
-    def set_graph(self, session_id: str, graph_json: dict | str) -> SessionRecord:
-        return self.sessions.set_graph(session_id, graph_json)
+    def set_graph(self, session_id: str, graph: dict) -> SessionRecord:
+        return self.sessions.set_graph(session_id, graph)
 
     def get_graph(self, session_id: str) -> dict:
         return self.sessions.get_graph(session_id)
@@ -120,9 +120,9 @@ class EngineService:
     def set_blueprint_document(
         self,
         session_id: str,
-        blueprint_document_json: dict | str,
+        blueprint_document: dict,
     ) -> dict:
-        return self.sessions.set_blueprint_document(session_id, blueprint_document_json)
+        return self.sessions.set_blueprint_document(session_id, blueprint_document)
 
     def get_blueprint_document(self, session_id: str) -> dict:
         return self.sessions.get_blueprint_document(session_id)
@@ -140,22 +140,22 @@ class EngineService:
         session_id: str,
         target_node_id: str,
         target_pin_id: str,
-        target_field: str,
+        target_path: list[str | int],
         control_kind: str | None,
         value: Any | None,
     ) -> dict:
-        return self.graph_editing.create_socket_control(session_id, target_node_id, target_pin_id, target_field, control_kind, value)
+        return self.graph_editing.create_socket_control(session_id, target_node_id, target_pin_id, target_path, control_kind, value)
 
     def create_socket_sink(
         self,
         session_id: str,
         source_node_id: str,
         source_pin_id: str,
-        source_field: str,
+        source_path: list[str | int],
         sink_kind: str,
         path: str | None,
     ) -> dict:
-        return self.graph_editing.create_socket_sink(session_id, source_node_id, source_pin_id, source_field, sink_kind, path)
+        return self.graph_editing.create_socket_sink(session_id, source_node_id, source_pin_id, source_path, sink_kind, path)
 
     def create_node_from_template(
         self, session_id: str, template_id: str, position_x: float, position_y: float
@@ -193,9 +193,9 @@ class EngineService:
             session_id, source_node_id, target_node_id, expected_revision, selected_connections)
 
     def update_node_field_value(
-        self, session_id: str, node_id: str, pin_id: str, field_path: str, value: Any
+        self, session_id: str, node_id: str, pin_id: str, path: list[str | int], value: Any
     ) -> dict:
-        return self.graph_editing.update_node_field_value(session_id, node_id, pin_id, field_path, value)
+        return self.graph_editing.update_node_field_value(session_id, node_id, pin_id, path, value)
 
     def remove_blueprint_connection(self, session_id: str, edge_id: str) -> dict:
         return self.graph_editing.remove_blueprint_connection(session_id, edge_id)
@@ -266,10 +266,10 @@ class EngineService:
     def resume_run(self, run_id: str, new_run_id: str | None, workflow_name: str, write_report: bool) -> RunRecord:
         return self.runs.resume_run(run_id, new_run_id, workflow_name, write_report)
 
-    def read_preview(self, run_id: str, output_id: str) -> tuple[Path, str]:
+    def read_preview(self, run_id: str, output_id: str) -> tuple[Path, dict]:
         return self.observation.read_preview(run_id, output_id)
 
-    def read_snapshot(self, run_id: str) -> tuple[Path, str]:
+    def read_snapshot(self, run_id: str) -> tuple[Path, dict]:
         return self.observation.read_snapshot(run_id)
 
     def read_report(self, run_id: str) -> tuple[Path, str]:

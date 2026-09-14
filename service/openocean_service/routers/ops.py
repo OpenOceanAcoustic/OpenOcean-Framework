@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.services.request_boundary import StructuredJsonRoute
+
 from fastapi import APIRouter, Depends
 
 from openocean_service.models.ops import (
@@ -18,7 +20,7 @@ from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 from openocean_service.services.ops_service import OpsService
 
-router = APIRouter(prefix="/ops", tags=["ops"])
+router = APIRouter(route_class=StructuredJsonRoute, prefix="/ops", tags=["ops"])
 
 
 def ops_service(service: EngineService = Depends(engine_service)) -> OpsService:

@@ -15,6 +15,7 @@
 #include "openocean/app/openocean_engine.hpp"
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/blueprint/document.hpp"
+#include "openocean/contracts/domain_contract.hpp"
 #include "openocean/plugin/certification.hpp"
 #include "openocean/plugin/runtime_resolver.hpp"
 #include "openocean/plugin/sdk.hpp"
@@ -176,20 +177,21 @@ Result<InstalledSample> PluginService::load_installed_sample(
     InstalledSample sample;
     sample.plugin_id = plugin_id;
     sample.plugin_version = plugin_version;
-    sample.graph_json = graph.value().to_json();
-    sample.payload_json = std::string(payload.value().begin(), payload.value().end());
+
     auto document = blueprint::BlueprintDocument::from_graph(graph.value());
     if (document.is_error()) return Result<InstalledSample>::Error(document.status());
-    auto payload_json = Json::parse(sample.payload_json, nullptr, false);
-    if (payload_json.is_discarded()) {
+    auto decoded = contracts::parse_contract_json(std::string_view(
+        reinterpret_cast<const char*>(payload.value().data()), payload.value().size()));
+    if (!decoded.ok()) {
         return Result<InstalledSample>::Error(
             app_status(ErrorCode::kJsonSyntax, "installed sample payload is not valid JSON",
                        "sample.payload_json", "Rebuild the package with a valid sample payload."));
     }
-    document.value().node_payloads[sample.sample_node_id] = payload_json;
+    sample.payload = decoded.value();
+    document.value().node_payloads[sample.sample_node_id] = sample.payload;
     auto digest_status = document.value().refresh_content_digest();
     if (!digest_status.ok()) return Result<InstalledSample>::Error(std::move(digest_status));
-    sample.blueprint_document_json = document.value().to_json();
+    sample.document = std::move(document).value();
     return Result<InstalledSample>::Ok(std::move(sample));
 }
 }  // namespace openocean::app::engine

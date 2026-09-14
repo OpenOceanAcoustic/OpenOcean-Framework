@@ -1,3 +1,4 @@
+import { SocketHandleRegistry } from '../blueprint/fieldPath';
 import { useCompositePackages } from './scratch/useCompositePackages';
 import { RequestScope } from "./scratch/requestScope";
 import { useDebugger } from './scratch/useDebugger';
@@ -106,7 +107,7 @@ export function ScratchStudio() {
         sinkNode: SinkNode,
     }), []);
     const run = runQuery.data;
-    const resultSummary = useMemo(() => parseSnapshotSummary(snapshot?.content), [snapshot]);
+    const resultSummary = useMemo(() => parseSnapshotSummary(snapshot?.data), [snapshot]);
     const selectedNodeId = studioState.selectedNodeId;
     const selectedNode = nodes.find((node) => node.id === selectedNodeId);
     const { debugSessionId, debugStatusQuery, debugActionMutation, addBreakpoint, removeBreakpoint, addWatch, removeWatch, setDebugSessionId } = useDebugger({ selectedNodeId, selectedNode, activeAssetId: studioState.activeAssetId, breakpoints: studioState.breakpoints, watches: studioState.watches, dispatch, appendLog, appendError });
@@ -167,14 +168,14 @@ export function ScratchStudio() {
                 return;
             const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
             setPluginMetadata(nextMetadata);
-            const converted = graphToReactFlow(graphResponse.graph_json, { pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+            const converted = graphToReactFlow(graphResponse.graph, { sessionId, pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
             setNodes(converted.nodes);
             setEdges(converted.edges);
-            setExecutionModel(graphResponse.graph_json.execution_model ?? 'dataflow');
+            setExecutionModel(graphResponse.graph.execution_model ?? 'dataflow');
             recordGraphRevision(graphResponse.graph_revision);
             selectNode(converted.nodes[0]?.id ?? '');
-            setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json, graphResponse.blueprint_document_json.node_payloads));
-            appendLog(`loaded sample graph ${graphResponse.graph_json.id}`);
+            setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, inspected.sample_payload_json, graphResponse.blueprint_document.node_payloads));
+            appendLog(`loaded sample graph ${graphResponse.graph.id}`);
         },
         onError: appendError,
     });
@@ -206,7 +207,7 @@ export function ScratchStudio() {
             const conversionTemplates = currentTemplates.some((item) => item.node_template_id === template.node_template_id)
                 ? currentTemplates
                 : [...currentTemplates, template];
-            const converted = graphToReactFlow(mutation.graph_json, {
+            const converted = graphToReactFlow(mutation.graph, { sessionId,
                 pluginMetadata: nextMetadata,
                 nodeTemplates: conversionTemplates,
             });
@@ -235,7 +236,7 @@ export function ScratchStudio() {
                 return;
             const nextMetadata = { ...pluginMetadata, [pluginKey(inspected.plugin_id, inspected.plugin_version)]: inspected };
             setPluginMetadata(nextMetadata);
-            const converted = graphToReactFlow(mutation.graph_json, {
+            const converted = graphToReactFlow(mutation.graph, { sessionId,
                 pluginMetadata: nextMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates,
                 payloadDrafts: nodePayloadDrafts,
             });
@@ -315,7 +316,7 @@ export function ScratchStudio() {
             await createSession(assetSession);
             await bindSessionToAsset(assetSession, project.project_id, asset.asset_id);
             const document = await getBlueprintDocument(assetSession);
-            const metadata = await loadGraphPluginMetadata(document.graph_json, pluginMetadata);
+            const metadata = await loadGraphPluginMetadata(document.graph, pluginMetadata);
             if (!isCurrent())
                 return;
             setPluginMetadata((known) => ({ ...known, ...metadata }));
@@ -360,11 +361,11 @@ export function ScratchStudio() {
         const document = await getBlueprintDocument(sessionId);
         if (!isCurrent())
             return;
-        const converted = graphToReactFlow(document.graph_json, { pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
+        const converted = graphToReactFlow(document.graph, { sessionId, pluginMetadata, nodeTemplates: nodeTemplatesQuery.data?.templates });
         setNodes(converted.nodes);
         setEdges(converted.edges);
         recordGraphRevision(document.graph_revision);
-        setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, {}, document.blueprint_document_json.node_payloads));
+        setNodePayloadDrafts(payloadDraftsForNodes(converted.nodes, {}, document.blueprint_document.node_payloads));
     }
     function runAll() {
         const isCurrentNavigation = navigationRequests.next();
@@ -398,7 +399,7 @@ export function ScratchStudio() {
                     return;
                 const converted = activateDocument(freshSession, graphResponse, nextMetadata);
                 selectNode(converted.nodes[0]?.id ?? '');
-                appendLog(`loaded sample graph ${graphResponse.graph_json.id}`);
+                appendLog(`loaded sample graph ${graphResponse.graph.id}`);
                 const validated = await validateGraph(freshSession);
                 appendLog(`validate ${validated.ok ? 'ok' : 'failed'}`);
                 if (validated.ok)
@@ -412,7 +413,7 @@ export function ScratchStudio() {
     return (<StudioShell commandBar={<Toolbar onValidate={() => validateMutation.mutate()} onRun={() => runMutation.mutate()} onDebug={() => debugRunMutation.mutate()} onDebugContinue={() => debugActionMutation.mutate('continue')} onStepInto={() => debugActionMutation.mutate('step-into')} onStepOver={() => debugActionMutation.mutate('step-over')} onStepEvent={() => debugActionMutation.mutate('step-event')} onPause={() => pauseMutation.mutate()} onCancel={() => cancelMutation.mutate()} onResume={() => resumeMutation.mutate()} onUndo={() => undoMutation.mutate()} onRedo={() => redoMutation.mutate()} validateDisabled={Boolean(compositeView) || !sessionId || validateMutation.isPending} runDisabled={Boolean(compositeView) || !sessionId || runMutation.isPending} debugDisabled={!sessionId || debugRunMutation.isPending || graphEditDisabled} debugControlDisabled={debugState !== 'paused' || debugActionMutation.isPending} pauseDisabled={run?.lifecycle !== 'running' || pauseMutation.isPending} cancelDisabled={!run || !['running', 'paused'].includes(run.lifecycle) || cancelMutation.isPending} resumeDisabled={run?.lifecycle !== 'paused' || resumeMutation.isPending} undoDisabled={!project || graphEditDisabled || undoMutation.isPending} redoDisabled={!project || graphEditDisabled || redoMutation.isPending} workspaceLabel={project?.name ?? '临时工作区'}/>} projectExplorer={<ProjectExplorer projectRoot={projectRoot} project={project} assets={projectAssetsQuery.data?.assets ?? []} busy={isBusy || projectAssetsQuery.isLoading} onProjectRootChange={setProjectRoot} onCreateProject={(name) => createProjectMutation.mutate(name)} onOpenProject={() => openProjectMutation.mutate()} onCreateAsset={(name, type) => createAssetMutation.mutate({ name, type })} onOpenAsset={(asset) => void openProjectAsset(asset)} onPublishAsset={(asset) => {
                 setCompositeView(null);
                 setCompositePublishAsset(asset);
-            }}/>} nodeLibrary={<ScratchNodeLibrary apkgPath={apkgPath} sessionId={sessionId} plugins={pluginsQuery.data?.packages ?? []} templates={nodeTemplatesQuery.data?.templates.filter((item) => item.category !== 'compatibility') ?? []} selectedPluginKey={`${selectedPluginId}@${selectedPluginVersion}`} busy={isBusy || Boolean(compositeView)} graphEditDisabled={graphEditDisabled} executionModel={executionModel} onApkgPathChange={setApkgPath} onSessionIdChange={setSessionId} onPluginSelect={(pluginId, pluginVersion) => { setSelectedPluginId(pluginId); setSelectedPluginVersion(pluginVersion); }} onUpload={(files) => uploadMutation.mutate(files)} onInstall={() => installMutation.mutate()} onCreateSession={() => sessionMutation.mutate()} onLoadSample={() => loadSampleMutation.mutate()} onReload={() => void reloadCurrentDocument()} onTemplateAdd={(templateId) => createTemplateNodeMutation.mutate({ templateId, x: 160, y: 140 })} onValidate={() => validateMutation.mutate()} onRunAll={runAll} onExecutionModelChange={(value) => void changeExecutionModel(value)}/>} editor={<div className="studio-canvas-stack">
+            }}/>} nodeLibrary={<ScratchNodeLibrary apkgPath={apkgPath} sessionId={sessionId} plugins={pluginsQuery.data?.packages ?? []} templates={nodeTemplatesQuery.data?.templates.filter((item) => item.category !== 'compatibility') ?? []} selectedPluginKey={pluginKey(selectedPluginId, selectedPluginVersion)} busy={isBusy || Boolean(compositeView)} graphEditDisabled={graphEditDisabled} executionModel={executionModel} onApkgPathChange={setApkgPath} onSessionIdChange={setSessionId} onPluginSelect={(pluginId, pluginVersion) => { setSelectedPluginId(pluginId); setSelectedPluginVersion(pluginVersion); }} onUpload={(files) => uploadMutation.mutate(files)} onInstall={() => installMutation.mutate()} onCreateSession={() => sessionMutation.mutate()} onLoadSample={() => loadSampleMutation.mutate()} onReload={() => void reloadCurrentDocument()} onTemplateAdd={(templateId) => createTemplateNodeMutation.mutate({ templateId, x: 160, y: 140 })} onValidate={() => validateMutation.mutate()} onRunAll={runAll} onExecutionModelChange={(value) => void changeExecutionModel(value)}/>} editor={<div className="studio-canvas-stack">
           {compositeView ? <CompositeExplorer key={`${compositeView.inspection.plugin_id}@${compositeView.inspection.plugin_version}`} initial={compositeView} nodeTypes={nodeTypes} nodeTemplates={nodeTemplatesQuery.data?.templates ?? []} pluginMetadata={pluginMetadata} projectAvailable={Boolean(project)} busy={isBusy} location={compositeLocation} onClose={() => setCompositeView(null)} onDerive={(inspection) => deriveCompositeMutation.mutate(inspection)} onBuild={(inspection, draft) => buildCompositeMutation.mutate({ inspection, draft })}/> : <BlueprintCanvas nodes={flowNodes} readOnly={graphEditDisabled} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onNodeSelect={selectNode} onNodeDragStop={(node) => void persistNodePosition(node)} onConnect={(connection) => void connectFields(connection)} onEdgesDelete={(deletedEdges) => void deleteConnections(deletedEdges)} edgeDeletionDisabled={graphEditDisabled} onTemplateDrop={(templateId, position) => createTemplateNodeMutation.mutate({ templateId, ...position })}/>}
           {compositePublishAsset ? <CompositePublishPanel asset={compositePublishAsset} publicPortCandidates={compositePublicPortCandidates(nodes, compositePublishAsset.asset_id)} busy={isBusy} onClose={() => setCompositePublishAsset(null)} onPublish={(draft) => publishCompositeMutation.mutate(draft)}/> : null}
         </div>} inspector={<>
@@ -420,6 +421,7 @@ export function ScratchStudio() {
         <ScratchInspectorPanel contract={contractQuery.data} contractLoading={contractQuery.isLoading} contractError={Boolean(contractQuery.error)} selectedNode={selectedNode} payload={selectedPayloadDraft} connectedHandles={selectedConnectedHandles} graphEditDisabled={graphEditDisabled} compatibleSources={compatibleSources} activeRunId={activeRunId} run={run} resultSummary={resultSummary} onPayloadChange={updateSelectedNodePayload} onPayloadApply={() => void applySelectedNodePayload()} connectionChoices={connectionChoices} onConnectCompatible={(sourceNodeId, choice) => void connectAllCompatibleFields(sourceNodeId, choice)} onInstanceAliasChange={(nodeId, alias) => void updateNodeInstanceAlias(nodeId, alias)} onLoadSnapshot={() => snapshotMutation.mutate()} onLoadReport={() => reportMutation.mutate()}/>
         </>} breakpoints={<BreakpointsPanel breakpoints={studioState.breakpoints} selectedNodeId={selectedNodeId} editable={!debugSessionId || debugState === 'paused'} onAdd={addBreakpoint} onRemove={removeBreakpoint}/>} watch={<WatchPanel watches={studioState.watches} selectedNodeId={selectedNodeId} editable={!debugSessionId || debugState === 'paused'} onAdd={addWatch} onRemove={removeWatch}/>} callStack={<CallStackPanel frames={studioState.callStack} onOpen={(frame) => void navigateToLocation(frameSourceLocation(frame))}/>} problems={<ProblemsPanel problems={problems} onNavigate={(problem) => void navigateToLocation({ assetId: problem.assetId ?? '', nodeId: problem.nodeId, callSite: problem.callSite })}/>} output={<OutputPanel runId={activeRunId} mode={previewMode} snapshot={snapshot} report={report} operationLog={operationLog} resultSummary={resultSummary} onModeChange={setPreviewMode}/>} history={<HistoryPanel transactions={projectHistoryQuery.data?.transactions ?? []}/>} trace={<TracePanel events={traceEvents} availability={contractQuery.error || traceQuery.error ? 'degraded' : traceQuery.isLoading ? 'loading' : traceEvents.length > 0 ? 'ready' : 'empty'}/>} simulation={<SimulationPanel status={simulationStatus} availability={!activeRunId ? 'empty' : simulationQuery.isLoading ? 'loading' : simulationQuery.error ? 'degraded' : 'ready'}/>}/>);
 }
+const compositeCandidateHandles = new SocketHandleRegistry();
 export function compositePublicPortCandidates(nodes: Node[], assetId: string): CompositePublicPortCandidate[] {
     const candidates: Array<Omit<CompositePublicPortCandidate, 'publicPinId'>> = [];
     for (const node of nodes) {
@@ -435,7 +437,7 @@ export function compositePublicPortCandidates(nodes: Node[], assetId: string): C
             if (!port.id || !port.schemaId || !port.typeId)
                 continue;
             candidates.push({
-                id: `${direction}:${node.id}:${port.id}`,
+                id: compositeCandidateHandles.register(assetId, [direction, node.id, port.id]),
                 label: `${direction === 'input' ? '输入' : '输出'} / ${port.label}`,
                 direction,
                 kind: 'data',
@@ -444,7 +446,7 @@ export function compositePublicPortCandidates(nodes: Node[], assetId: string): C
                 internalAssetId: assetId,
                 internalNodeId: node.id,
                 internalPinId: port.id,
-                fieldPath: '',
+                path: [],
             });
         }
     }

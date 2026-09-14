@@ -12,8 +12,8 @@ describe('authoring transaction ownership', () => {
         const conflict = new Error('revision conflicts');
         vi.mocked(applyGraphPatch).mockRejectedValue(conflict);
         vi.mocked(getBlueprintDocument).mockResolvedValue({
-            ok: true, session_id: 'session', graph_revision: 8, graph_json: { id: 'graph' },
-            blueprint_document_json: { format: 'openocean.blueprint_document', format_version: 1, revision: 8,
+            ok: true, session_id: 'session', graph_revision: 8, graph: { id: 'graph' },
+            blueprint_document: { format: 'openocean.blueprint_document', format_version: 1, revision: 8,
                 content_digest: 'digest', graph: { id: 'graph' }, node_payloads: {}, parameters: {} },
         });
         const { result } = renderHook(() => useGraphEditing({ pluginMetadata: {}, graphEditDisabled: false,
@@ -36,8 +36,8 @@ it('keeps ambiguity choices scoped to the asset session and rejects retired resp
     await act(async () => { pending = result.current.connectAllCompatibleFields('source'); });
     await act(async () => { result.current.setSessionId('new-asset-session'); });
     await act(async () => {
-        complete({ ok: true, session_id: 'retired', graph_revision: 99, graph_json: { id: 'retired' },
-            connection_candidates: [{ source_pin_id: 'water', source_field: '', target_pin_id: 'env', target_field: '', status: 'ambiguous' }] });
+        complete({ ok: true, session_id: 'retired', graph_revision: 99, graph: { id: 'retired' },
+            connection_candidates: [{ source_pin_id: 'water', source_path: [], target_pin_id: 'env', target_path: [], status: 'ambiguous' }] });
         await pending;
     });
     expect(result.current.connectionChoices).toBeNull();

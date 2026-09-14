@@ -36,6 +36,10 @@ struct BlueprintDocument {
     [[nodiscard]] Result<std::string> node_configuration_digest(std::string_view node_id) const;
     [[nodiscard]] Status refresh_content_digest();
     [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] nlohmann::json to_json_value() const;
+    [[nodiscard]] static Result<BlueprintDocument> from_json_value(
+        const nlohmann::json& value,
+        std::size_t max_document_bytes = kDefaultMaxBlueprintDocumentBytes);
 
     [[nodiscard]] static Result<BlueprintDocument> from_graph(Graph graph);
     [[nodiscard]] static Result<BlueprintDocument> from_json(

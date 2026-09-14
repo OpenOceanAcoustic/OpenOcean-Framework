@@ -6,10 +6,13 @@
 #include "openocean/resource/failure_artifact_materializer.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
+using FieldPath = core::FieldPath;
+Result<FieldPath> request_field_path(const std::optional<FieldPath>& path, std::string_view legacy);
+FieldPath literal_field_path(std::string key);
 using Json = nlohmann::ordered_json;
 [[nodiscard]] const BlueprintSocketDescriptor* find_socket(
     const std::vector<BlueprintNodeTemplate>& templates, const blueprint::Node& node,
-    std::string_view pin_id, std::string_view field_path, SocketDirection direction);
+    std::string_view pin_id, const FieldPath& field_path, SocketDirection direction);
 [[nodiscard]] std::string unique_node_id(const blueprint::Graph& graph, std::string base);
 [[nodiscard]] std::string unique_edge_id(const blueprint::Graph& graph, std::string base);
 [[nodiscard]] blueprint::Pin graph_pin(std::string id, blueprint::PinDirection direction,
@@ -22,16 +25,15 @@ using Json = nlohmann::ordered_json;
                                              double y);
 [[nodiscard]] blueprint::Edge make_field_binding_edge(
     std::string edge_id, std::string source_node_id, std::string source_pin_id,
-    std::string target_node_id, std::string target_pin_id, std::string source_field,
-    std::string target_field);
-[[nodiscard]] Json parse_json_or_string(std::string_view text);
+    std::string target_node_id, std::string target_pin_id, FieldPath source_field,
+    FieldPath target_field);
 [[nodiscard]] SocketValueKind infer_value_kind(const BlueprintSocketDescriptor& socket);
 [[nodiscard]] bool value_kind_compatible(SocketValueKind kind,
                                          const BlueprintSocketDescriptor& socket);
 [[nodiscard]] std::string manifest_node_for_value_kind(SocketValueKind kind);
 [[nodiscard]] Json default_value_for_kind(SocketValueKind kind,
                                           const BlueprintSocketDescriptor& socket,
-                                          std::string_view override_json);
+                                          const std::optional<nlohmann::json>& override_value);
 [[nodiscard]] Status validate_control_value(SocketValueKind kind, const Json& value,
                                             const BlueprintSocketDescriptor& socket);
 [[nodiscard]] bool artifact_like(const BlueprintSocketDescriptor& socket);
@@ -44,13 +46,13 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] bool target_field_already_bound(const blueprint::Graph& graph,
                                               std::string_view target_node_id,
                                               std::string_view target_pin_id,
-                                              std::string_view target_field);
+                                              const FieldPath& target_field);
 [[nodiscard]] bool whole_value_pin_connected(const blueprint::Graph& graph,
                                              std::string_view target_node_id,
                                              std::string_view target_pin_id,
-                                             std::string_view target_field);
-[[nodiscard]] bool read_json_path_exists(const Json& object, std::string_view path);
-[[nodiscard]] Status write_json_path(Json& object, std::string_view path, Json value);
+                                             const FieldPath& target_field);
+[[nodiscard]] bool read_json_path_exists(const Json& object, const FieldPath& path);
+[[nodiscard]] Status write_json_path(Json& object, const FieldPath& path, Json value);
 bool socket_contracts_compatible(const BlueprintSocketDescriptor& source,
                                  const BlueprintSocketDescriptor& target);
 }  // namespace openocean::app::engine

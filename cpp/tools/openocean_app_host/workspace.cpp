@@ -1,4 +1,5 @@
 #include "host_internal.hpp"
+#include "openocean/io/read_text_file.hpp"
 
 namespace openocean::app_host {
 
@@ -29,21 +30,7 @@ namespace openocean::app_host {
             openocean::ErrorCode::kFileNotFound, "file does not exist: " + path.string(),
             std::move(field_path), "Pass an existing regular file."));
     }
-    const auto size = fs::file_size(path, ec);
-    if (ec || size > kMaxScenarioBytes) {
-        return openocean::Result<std::string>::Error(host_status(
-            openocean::ErrorCode::kResourceExhausted, "file is too large: " + path.string(),
-            std::move(field_path), "Keep host JSON files within the supported size limit."));
-    }
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) {
-        return openocean::Result<std::string>::Error(
-            host_status(openocean::ErrorCode::kIoError, "failed to open file: " + path.string(),
-                        std::move(field_path), "Check file permissions."));
-    }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    return openocean::Result<std::string>::Ok(buffer.str());
+    return io::read_text_file_bounded(path, kMaxScenarioBytes);
 }
 
 [[nodiscard]] openocean::Status write_text(const fs::path& path, const std::string& text) {

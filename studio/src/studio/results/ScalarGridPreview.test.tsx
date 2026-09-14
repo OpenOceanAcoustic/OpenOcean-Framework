@@ -13,17 +13,17 @@ afterEach(() => vi.restoreAllMocks());
 describe('snapshot preview request ownership', () => {
   it('aborts and rejects late responses after switching runs', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-    let finish!: (response: { ok: boolean; path: string; content: string }) => void;
-    const pending = new Promise<{ ok: boolean; path: string; content: string }>(resolve => { finish = resolve; });
+    let finish!: (response: { ok: boolean; path: string; data: Record<string, unknown> }) => void;
+    const pending = new Promise<{ ok: boolean; path: string; data: Record<string, unknown> }>(resolve => { finish = resolve; });
     vi.mocked(getOutputPreview).mockImplementation((run) => run === 'old' ? pending :
-      Promise.resolve({ ok: true, path: '', content: content('Current run grid') }));
+      Promise.resolve({ ok: true, path: '', data: JSON.parse(content('Current run grid')) }));
     const { rerender } = render(<ScalarGridPreview runId="old" outputs={outputs} />);
     await waitFor(() => expect(getOutputPreview).toHaveBeenCalled());
     const oldSignal = vi.mocked(getOutputPreview).mock.calls[0][2];
     rerender(<ScalarGridPreview runId="new" outputs={outputs} />);
     await screen.findByText('Current run grid');
     expect(oldSignal?.aborted).toBe(true);
-    await act(async () => { finish({ ok: true, path: '', content: content('Stale grid') }); await pending; });
+    await act(async () => { finish({ ok: true, path: '', data: JSON.parse(content('Stale grid')) }); await pending; });
     expect(screen.queryByText('Stale grid')).toBeNull();
     expect(screen.getByText('Current run grid')).toBeTruthy();
   });

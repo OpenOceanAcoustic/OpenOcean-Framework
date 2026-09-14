@@ -100,7 +100,7 @@ fields:
 
 const fields = fieldsForSchema(metadata, 'openocean.test.request.v1');
 assert.equal(fields.length, 3);
-assert.equal(fields[0].id, 'bellhop_payload.freq');
+assert.equal(fields[0].id, ['bellhop_payload', 'freq']);
 assert.equal(fields[0].importance, 'critical');
 assert.equal(fields[0].widget, 'number');
 assert.equal(fields[1].id, 'bellhop_payload.RunType');
@@ -130,13 +130,10 @@ assert.equal(normalizeFieldInput(fields[0], '75.5'), 75.5);
 assert.deepEqual(normalizeFieldInput({ ...fields[0], widget: 'json', type: 'json' }, '{"ok":true}'), { ok: true });
 
 const payload: Record<string, unknown> = {};
-setPathValue(payload, 'bellhop_payload.freq', 100);
-assert.equal(getPathValue(payload, 'bellhop_payload.freq'), 100);
-assert.deepEqual(parseFieldHandle('input::bellhop_payload.freq'), {
-  pin: 'input',
-  field: 'bellhop_payload.freq',
-});
-assert.deepEqual(parseFieldHandle('input'), { pin: 'input', field: '' });
+setPathValue(payload, ['bellhop_payload', 'freq'], 100);
+assert.equal(getPathValue(payload, ['bellhop_payload', 'freq']), 100);
+assert.equal(parseFieldHandle('input::bellhop_payload.freq'), null);
+assert.equal(parseFieldHandle('input'), null);
 assert.equal(parseFieldHandle(''), null);
 assert.equal(parseFieldHandle('::field'), null);
 assert.equal(sanitizeId('bellhop_payload.freq'), 'bellhop_payload_freq');

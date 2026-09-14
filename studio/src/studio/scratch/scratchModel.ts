@@ -1,6 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
 
-import type { FileContentResponse, OpenOceanGraphNode, PluginInspectResponse, RunResponse } from '../../api/client';
+import type { FileContentResponse, StructuredContentResponse, OpenOceanGraphNode, PluginInspectResponse, RunResponse } from '../../api/client';
 import { sanitizeId } from '../../blueprint/schemaInterpreter';
 import type { PluginNodeData, PortFieldView } from '../../components/PluginNode';
 import type { SinkNodeData } from '../../components/SinkNode';
@@ -67,10 +67,10 @@ export function pluginNodeFromInspect(inspected: PluginInspectResponse): OpenOce
   };
 }
 
-export function parseSnapshotSummary(content?: string): SnapshotSummary | null {
-  if (!content) return null;
+export function parseSnapshotSummary(data?: Record<string, unknown>): SnapshotSummary | null {
+  if (!data) return null;
   try {
-    const snapshot = JSON.parse(content) as {
+    const snapshot = data as {
       metadata?: { graph_id?: string; outcome?: string };
       outputs?: Array<{ id?: string; schema_id?: string; size_bytes?: number; digest?: string; artifact_uri?: string; content_type?: string }>;
     };
@@ -162,11 +162,11 @@ export function handlesFromEdges(edges: Edge[]): Map<string, Set<string>> {
 
 export function artifactPreview(
   mode: 'log' | 'snapshot' | 'report',
-  snapshot: FileContentResponse | null,
+  snapshot: StructuredContentResponse | null,
   report: FileContentResponse | null,
   operationLog: string[],
 ) {
-  if (mode === 'snapshot') return snapshot?.content.slice(0, 4000) ?? 'Snapshot is not loaded yet.';
+  if (mode === 'snapshot') return (snapshot ? JSON.stringify(snapshot.data, null, 2).slice(0, 4000) : undefined) ?? 'Snapshot is not loaded yet.';
   if (mode === 'report') return report?.content.slice(0, 4000) ?? 'Report is not loaded yet.';
   return operationLog.join('\n') || '运行已安装插件蓝图后可在此查看输出事实。';
 }

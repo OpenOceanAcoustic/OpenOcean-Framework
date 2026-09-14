@@ -130,3 +130,24 @@ TEST_CASE(
     CHECK(draft.value().document.graph.nodes.front().inputs.front().direction ==
           blueprint::PinDirection::kInput);
 }
+
+TEST_CASE("Blueprint patch preserves typed values and rejects dual representation atomically",
+          "[unit][blueprint][patch][structured]") {
+    const auto original = fixture();
+    blueprint::GraphPatchOperation operation;
+    operation.kind = blueprint::GraphPatchKind::kSetNodePayloadJson;
+    operation.node_id = "node";
+    operation.payload =
+        nlohmann::json{{"literal.dot", "true"}, {"items", nlohmann::json::array({1, 2})}};
+    auto accepted =
+        blueprint::apply_patch(original, {.expected_revision = 0, .operations = {operation}});
+    REQUIRE(accepted.ok());
+    REQUIRE(accepted.value().document.node_payloads.at("node").at("literal.dot") == "true");
+    (*operation.payload)["literal.dot"] = "changed";
+    REQUIRE(accepted.value().document.node_payloads.at("node").at("literal.dot") == "true");
+    operation.payload_json = "{}";
+    REQUIRE(blueprint::apply_patch(original, {.expected_revision = 0, .operations = {operation}})
+                .is_error());
+    REQUIRE(original.node_payloads.empty());
+    REQUIRE(original.revision == 0);
+}

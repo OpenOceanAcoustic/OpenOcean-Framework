@@ -10,7 +10,7 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] bool contains_nul(std::string_view text) noexcept;
 [[nodiscard]] bool unsafe_relative_path(const fs::path& path);
 [[nodiscard]] std::string sanitize_id(std::string_view text);
-[[nodiscard]] std::string socket_id(std::string_view pin_id, std::string_view field_path);
+[[nodiscard]] std::string socket_id(std::string_view pin_id, const core::FieldPath& path);
 [[nodiscard]] std::string node_template_id(std::string_view plugin_id,
                                            std::string_view plugin_version,
                                            std::string_view manifest_node_id);

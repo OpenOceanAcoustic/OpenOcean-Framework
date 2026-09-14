@@ -13,7 +13,7 @@
 namespace openocean::app::engine {
 Result<EngineRunStatus> RunService::read_status(const std::string& run_id) const {
     std::lock_guard lock(mutex);
-    auto found = runs.find(run_id);
+    auto found = runs.find(lookup_run_id(run_id));
     if (found == runs.end())
         return Result<EngineRunStatus>::Error(app_status(ErrorCode::kInvalidArgument,
                                                          "run does not exist: " + run_id, "run_id",
@@ -23,7 +23,7 @@ Result<EngineRunStatus> RunService::read_status(const std::string& run_id) const
 Result<EngineEvents> RunService::read_events(const std::string& run_id,
                                              std::uint64_t sequence) const {
     std::lock_guard lock(mutex);
-    auto found = runs.find(run_id);
+    auto found = runs.find(lookup_run_id(run_id));
     if (found == runs.end())
         return Result<EngineEvents>::Error(app_status(ErrorCode::kInvalidArgument,
                                                       "run does not exist: " + run_id, "run_id",

@@ -10,6 +10,11 @@ export interface EventsResponse {
   events: Array<Record<string, unknown>>;
 }
 
+export interface StructuredContentResponse {
+  ok: boolean;
+  path: string;
+  data: Record<string, unknown>;
+}
 export interface FileContentResponse {
   ok: boolean;
   path: string;
@@ -62,10 +67,10 @@ export async function getEvents(
   return response.json() as Promise<EventsResponse>;
 }
 
-export async function getSnapshot(runId: string): Promise<FileContentResponse> {
+export async function getSnapshot(runId: string): Promise<StructuredContentResponse> {
   const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/snapshot`);
   await ensureOk(response, 'snapshot read failed');
-  return response.json() as Promise<FileContentResponse>;
+  return response.json() as Promise<StructuredContentResponse>;
 }
 
 export async function getReport(runId: string): Promise<FileContentResponse> {
@@ -114,9 +119,9 @@ export async function getTraceEvents(
   return response.json() as Promise<TraceEventPage>;
 }
 
-export async function getOutputPreview(runId: string, outputId: string, signal?: AbortSignal): Promise<FileContentResponse> {
+export async function getOutputPreview(runId: string, outputId: string, signal?: AbortSignal): Promise<StructuredContentResponse> {
   const params = new URLSearchParams({ output_id: outputId });
   const response = await apiFetch(`/api/runs/${encodeURIComponent(runId)}/preview?${params}`, { signal });
   await ensureOk(response, 'preview read failed');
-  return response.json() as Promise<FileContentResponse>;
+  return response.json() as Promise<StructuredContentResponse>;
 }

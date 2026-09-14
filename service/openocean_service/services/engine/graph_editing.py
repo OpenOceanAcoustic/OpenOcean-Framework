@@ -47,7 +47,7 @@ class GraphEditingService:
         session_id: str,
         target_node_id: str,
         target_pin_id: str,
-        target_field: str,
+        target_path: list[str | int],
         control_kind: str | None,
         value: Any | None,
     ) -> dict:
@@ -60,7 +60,7 @@ class GraphEditingService:
             "session_id": self.host_documents._host_session_id(session_id),
             "target_node_id": target_node_id,
             "target_pin_id": target_pin_id,
-            "target_field": target_field,
+            "target_path": target_path,
         }
         if control_kind:
             payload["control_kind"] = control_kind
@@ -76,7 +76,7 @@ class GraphEditingService:
         session_id: str,
         source_node_id: str,
         source_pin_id: str,
-        source_field: str,
+        source_path: list[str | int],
         sink_kind: str,
         path: str | None,
     ) -> dict:
@@ -89,7 +89,7 @@ class GraphEditingService:
             "session_id": self.host_documents._host_session_id(session_id),
             "source_node_id": source_node_id,
             "source_pin_id": source_pin_id,
-            "source_field": source_field,
+            "source_path": source_path,
             "sink_kind": sink_kind,
         }
         if path:
@@ -226,7 +226,7 @@ class GraphEditingService:
 
     @_session_transaction
     def update_node_field_value(
-        self, session_id: str, node_id: str, pin_id: str, field_path: str, value: Any
+        self, session_id: str, node_id: str, pin_id: str, path: list[str | int], value: Any
     ) -> dict:
         record = self.store.get_session(session_id)
         self.host_documents._reject_graph_edit_if_active(record)
@@ -237,7 +237,7 @@ class GraphEditingService:
             "session_id": self.host_documents._host_session_id(session_id),
             "node_id": node_id,
             "pin_id": pin_id,
-            "field_path": field_path,
+            "path": path,
             "value": value,
         })
         return self.host_documents._save_graph_mutation(record, command)

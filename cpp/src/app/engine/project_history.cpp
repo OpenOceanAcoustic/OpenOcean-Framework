@@ -54,7 +54,7 @@ Status ProjectService::bind_session_to_asset(const std::string& session_id,
         document = std::move(asset).value().document;
     }
     std::lock_guard<std::mutex> lock(mutex);
-    auto session = sessions.entries.find(session_id);
+    auto session = sessions.entries.find(lookup_session_id(session_id));
     if (session == sessions.entries.end())
         return app_status(ErrorCode::kInvalidArgument, "session does not exist", "session_id",
                           "Create a session before binding a project asset.");

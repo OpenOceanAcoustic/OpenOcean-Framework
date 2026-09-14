@@ -3,14 +3,15 @@
 namespace openocean::app_host {
 
 std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
-                                     const fs::path& workspace_root, const Json& command) {
+                                     const fs::path& workspace_root, const Json& command,
+                                     CommandKind kind) {
     const auto name = command.value("command", std::string{});
-    if (name == "create_project" || name == "open_project") {
+    if (kind == CommandKind::kCreateProject || kind == CommandKind::kOpenProject) {
         const auto project_root = resolve_path(workspace_root, command, "project_root");
         if (project_root.empty())
             return command_failure(name, command_field_missing(name, "project_root"));
         openocean::Result<openocean::app::ProjectSummary> result = [&] {
-            if (name == "create_project") {
+            if (kind == CommandKind::kCreateProject) {
                 const auto project_name = command.value("name", std::string{});
                 if (project_name.empty())
                     return openocean::Result<openocean::app::ProjectSummary>::Error(
@@ -28,7 +29,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "close_project") {
+    if (kind == CommandKind::kCloseProject) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
@@ -37,7 +38,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
                            : std::optional<Json>(command_failure(name, status));
     }
 
-    if (name == "project_status") {
+    if (kind == CommandKind::kProjectStatus) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
@@ -48,13 +49,14 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "inspect_composite_package" || name == "resolve_package_dependency_graph") {
+    if (kind == CommandKind::kInspectCompositePackage ||
+        kind == CommandKind::kResolvePackageDependencyGraph) {
         const auto plugin_id = command.value("plugin_id", std::string{});
         const auto plugin_version = command.value("plugin_version", std::string{});
         if (plugin_id.empty()) {
             return command_failure(name, command_field_missing(name, "plugin_id"));
         }
-        if (name == "inspect_composite_package") {
+        if (kind == CommandKind::kInspectCompositePackage) {
             auto inspection = engine.inspect_composite_package(plugin_id, plugin_version);
             if (inspection.is_error()) return command_failure(name, inspection.status());
             auto out = command_success(name);
@@ -68,7 +70,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "derive_composite_to_project") {
+    if (kind == CommandKind::kDeriveCompositeToProject) {
         openocean::app::DeriveCompositeRequest request;
         request.project_id = command.value("project_id", std::string{});
         request.plugin_id = command.value("plugin_id", std::string{});
@@ -98,7 +100,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "build_composite_package") {
+    if (kind == CommandKind::kBuildCompositePackage) {
         openocean::app::BuildCompositeRequest request;
         request.project_id = command.value("project_id", std::string{});
         request.source_plugin_id = command.value("source_plugin_id", std::string{});
@@ -141,7 +143,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "validate_composite_package") {
+    if (kind == CommandKind::kValidateCompositePackage) {
         const auto package_path = resolve_path(workspace_root, command, "package_path");
         if (package_path.empty()) {
             return command_failure(name, command_field_missing(name, "package_path"));
@@ -158,7 +160,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "list_blueprint_assets") {
+    if (kind == CommandKind::kListBlueprintAssets) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
@@ -171,7 +173,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "get_blueprint_asset") {
+    if (kind == CommandKind::kGetBlueprintAsset) {
         const auto project_id = command.value("project_id", std::string{});
         auto asset_id =
             openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
@@ -181,19 +183,21 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         auto asset = engine.get_blueprint_asset(project_id, asset_id.value());
         if (!asset.ok()) return command_failure(name, asset.status());
         auto out = command_success(name);
-        out["asset"] = Json::parse(asset.value().to_json());
+        out["asset"] = asset.value().to_json_value();
         return out;
     }
 
-    if (name == "create_blueprint_asset") {
+    if (kind == CommandKind::kCreateBlueprintAsset) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
         openocean::project::BlueprintAsset asset;
         if (command.contains("asset")) {
-            auto parsed = openocean::project::BlueprintAsset::from_json(
-                command.at("asset").is_string() ? command.at("asset").get<std::string>()
-                                                : command.at("asset").dump());
+            auto parsed =
+                command.at("asset").is_string()
+                    ? openocean::project::BlueprintAsset::from_json(
+                          command.at("asset").get<std::string>())
+                    : openocean::project::BlueprintAsset::from_json_value(command.at("asset"));
             if (!parsed.ok()) return command_failure(name, parsed.status());
             asset = std::move(parsed).value();
         } else {
@@ -238,8 +242,9 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "rename_blueprint_asset" || name == "delete_blueprint_asset" ||
-        name == "restore_blueprint_asset" || name == "update_blueprint_language_contract") {
+    if (kind == CommandKind::kRenameBlueprintAsset || kind == CommandKind::kDeleteBlueprintAsset ||
+        kind == CommandKind::kRestoreBlueprintAsset ||
+        kind == CommandKind::kUpdateBlueprintLanguageContract) {
         const auto project_id = command.value("project_id", std::string{});
         auto asset_id =
             openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
@@ -252,16 +257,16 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
             expected_revision = command.at("expected_revision").get<std::uint64_t>();
         }
         openocean::Result<openocean::project::TransactionResult> result = [&] {
-            if (name == "rename_blueprint_asset") {
+            if (kind == CommandKind::kRenameBlueprintAsset) {
                 return engine.rename_blueprint_asset(
                     project_id, asset_id.value(), command.value("display_name", std::string{}),
                     command.value("relative_path", std::string{}), author, expected_revision);
             }
-            if (name == "delete_blueprint_asset") {
+            if (kind == CommandKind::kDeleteBlueprintAsset) {
                 return engine.delete_blueprint_asset(project_id, asset_id.value(), author,
                                                      expected_revision);
             }
-            if (name == "restore_blueprint_asset") {
+            if (kind == CommandKind::kRestoreBlueprintAsset) {
                 return engine.restore_blueprint_asset(project_id, asset_id.value(), author);
             }
             if (!command.contains("language") || !command.at("language").is_object()) {
@@ -285,12 +290,13 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "undo_project_transaction" || name == "redo_project_transaction") {
+    if (kind == CommandKind::kUndoProjectTransaction ||
+        kind == CommandKind::kRedoProjectTransaction) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
         const auto author = command.value("author", std::string{"app_host"});
-        auto result = name == "undo_project_transaction"
+        auto result = kind == CommandKind::kUndoProjectTransaction
                           ? engine.undo_project_transaction(project_id, author)
                           : engine.redo_project_transaction(project_id, author);
         if (result.is_error()) return command_failure(name, result.status());
@@ -299,7 +305,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "project_history") {
+    if (kind == CommandKind::kProjectHistory) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
@@ -312,7 +318,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "save_project_checkpoint") {
+    if (kind == CommandKind::kSaveProjectCheckpoint) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
@@ -321,7 +327,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
                            : std::optional<Json>(command_failure(name, status));
     }
 
-    if (name == "autosave_blueprint_asset") {
+    if (kind == CommandKind::kAutosaveBlueprintAsset) {
         const auto project_id = command.value("project_id", std::string{});
         auto asset_id =
             openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
@@ -338,7 +344,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "project_recovery_candidates") {
+    if (kind == CommandKind::kProjectRecoveryCandidates) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
@@ -355,14 +361,15 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "recover_blueprint_asset" || name == "discard_project_recovery_candidate") {
+    if (kind == CommandKind::kRecoverBlueprintAsset ||
+        kind == CommandKind::kDiscardProjectRecoveryCandidate) {
         const auto project_id = command.value("project_id", std::string{});
         auto candidate_id =
             openocean::project::AssetId::parse(command.value("candidate_id", std::string{}));
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
         if (candidate_id.is_error()) return command_failure(name, candidate_id.status());
-        if (name == "discard_project_recovery_candidate") {
+        if (kind == CommandKind::kDiscardProjectRecoveryCandidate) {
             auto status =
                 engine.discard_project_recovery_candidate(project_id, candidate_id.value());
             return status.ok() ? std::optional<Json>(command_success(name))
@@ -376,7 +383,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "empty_project_trash") {
+    if (kind == CommandKind::kEmptyProjectTrash) {
         const auto project_id = command.value("project_id", std::string{});
         if (project_id.empty())
             return command_failure(name, command_field_missing(name, "project_id"));
@@ -387,7 +394,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "diff_blueprint_assets") {
+    if (kind == CommandKind::kDiffBlueprintAssets) {
         const auto project_id = command.value("project_id", std::string{});
         auto before =
             openocean::project::AssetId::parse(command.value("before_asset_id", std::string{}));
@@ -412,8 +419,9 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "validate_blueprint_asset" || name == "run_blueprint_asset" ||
-        name == "inspect_function_signature" || name == "list_interface_bindings") {
+    if (kind == CommandKind::kValidateBlueprintAsset || kind == CommandKind::kRunBlueprintAsset ||
+        kind == CommandKind::kInspectFunctionSignature ||
+        kind == CommandKind::kListInterfaceBindings) {
         const auto project_id = command.value("project_id", std::string{});
         auto asset_id =
             openocean::project::AssetId::parse(command.value("asset_id", std::string{}));
@@ -421,26 +429,26 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
             return command_failure(name, command_field_missing(name, "project_id"));
         if (!asset_id.ok()) return command_failure(name, asset_id.status());
         auto out = command_success(name);
-        if (name == "validate_blueprint_asset") {
+        if (kind == CommandKind::kValidateBlueprintAsset) {
             auto result = engine.validate_blueprint_asset(project_id, asset_id.value());
             out["result"] = runner_result_json(result);
             out["validation_ok"] = result.ok();
-        } else if (name == "run_blueprint_asset") {
+        } else if (kind == CommandKind::kRunBlueprintAsset) {
             auto result = engine.run_blueprint_asset(
                 project_id, asset_id.value(), run_options_from_command(workspace_root, command));
             if (!result.ok()) return command_failure(name, result.status());
             out["result"] = run_status_json(result.value());
             out["run_ok"] = result.value().ok();
-        } else if (name == "inspect_function_signature") {
+        } else if (kind == CommandKind::kInspectFunctionSignature) {
             auto signature = engine.inspect_function_signature(project_id, asset_id.value());
             if (!signature.ok()) return command_failure(name, signature.status());
             nlohmann::json serialized = signature.value();
-            out["signature"] = Json::parse(serialized.dump());
+            out["signature"] = Json(serialized);
         } else {
             auto bindings = engine.list_interface_bindings(project_id, asset_id.value());
             if (!bindings.ok()) return command_failure(name, bindings.status());
             nlohmann::json serialized = bindings.value();
-            out["bindings"] = Json::parse(serialized.dump());
+            out["bindings"] = Json(serialized);
         }
         return out;
     }

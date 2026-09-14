@@ -3,6 +3,8 @@
 #include <set>
 #include <utility>
 
+#include "openocean/io/json.hpp"
+
 namespace openocean::project {
 
 namespace {
@@ -158,7 +160,8 @@ Status BlueprintAsset::validate() const {
     return Status::Ok();
 }
 
-std::string BlueprintAsset::to_json() const {
+std::string BlueprintAsset::to_json() const { return to_json_value().dump(); }
+nlohmann::json BlueprintAsset::to_json_value() const {
     Json dependencies_json = Json::array();
     for (const auto& dependency : dependencies)
         dependencies_json.push_back(reference_json(dependency));
@@ -167,14 +170,18 @@ std::string BlueprintAsset::to_json() const {
                 {"asset_id", asset_id.value()},
                 {"asset_type", asset_type},
                 {"display_name", display_name},
-                {"document", Json::parse(document.to_json())},
+                {"document", document.to_json_value()},
                 {"language", language},
-                {"dependencies", std::move(dependencies_json)}}
-        .dump();
+                {"dependencies", std::move(dependencies_json)}};
 }
 
 Result<BlueprintAsset> BlueprintAsset::from_json(std::string_view text) {
-    auto value = Json::parse(text, nullptr, false);
+    auto value = io::parse_json(
+        text, io::JsonParseOptions{.max_bytes = blueprint::kDefaultMaxBlueprintDocumentBytes});
+    if (!value.ok()) return Result<BlueprintAsset>::Error(value.status());
+    return from_json_value(value.value());
+}
+Result<BlueprintAsset> BlueprintAsset::from_json_value(const nlohmann::json& value) {
     if (!value.is_object())
         return Result<BlueprintAsset>::Error(
             model_error(ErrorCode::kJsonSyntax, "Blueprint asset is not valid JSON", "asset"));
@@ -200,7 +207,7 @@ Result<BlueprintAsset> BlueprintAsset::from_json(std::string_view text) {
             return Result<BlueprintAsset>::Error(model_error(
                 ErrorCode::kFieldMissing, "Blueprint asset document is required", "document"));
         asset.source_document_digest = value["document"].value("content_digest", "");
-        auto document = blueprint::BlueprintDocument::from_json(value["document"].dump());
+        auto document = blueprint::BlueprintDocument::from_json_value(value["document"]);
         if (document.is_error()) return Result<BlueprintAsset>::Error(document.status());
         asset.document = std::move(document).value();
         if (value.contains("language")) {

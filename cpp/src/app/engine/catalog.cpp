@@ -7,6 +7,7 @@
 
 #include "diagnostics.hpp"
 #include "openocean/contracts/payload_schema.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/plugin/sdk.hpp"
 
 namespace openocean::app::engine {
@@ -27,7 +28,9 @@ using Json = nlohmann::ordered_json;
 
 [[nodiscard]] Result<contracts::PayloadSchema> payload_schema_from_file(
     const plugin::GeneratedFile& file) {
-    auto raw = Json::parse(file.content, nullptr, false);
+    auto decoded = io::parse_json(file.content);
+    if (!decoded.ok()) return Result<contracts::PayloadSchema>::Error(decoded.status());
+    auto raw = decoded.value();
     if (!raw.is_object()) {
         return Result<contracts::PayloadSchema>::Error(
             app_status(ErrorCode::kJsonSyntax, "installed package schema file is invalid JSON",
@@ -37,7 +40,7 @@ using Json = nlohmann::ordered_json;
         canonical != raw.end() && canonical->is_object()) {
         raw = *canonical;
     }
-    auto schema = contracts::PayloadSchema::from_json(raw.dump());
+    auto schema = contracts::PayloadSchema::from_json_object(raw);
     if (schema.is_error()) {
         return Result<contracts::PayloadSchema>::Error(app_status(
             ErrorCode::kSchemaViolation, schema.status().message(),

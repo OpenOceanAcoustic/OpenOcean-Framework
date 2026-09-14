@@ -3,6 +3,7 @@ import type { NodeRuntimeState } from '../studio/runtimeStatus';
 import { NodeDeleteButton, type NodeDeleteAction } from './NodeDeleteButton';
 
 export interface ValueControlNodeData extends NodeDeleteAction {
+  outputHandle?: string;
   label: string;
   nodeId: string;
   manifestNodeId: string;
@@ -27,7 +28,7 @@ export function ValueControlNode({ data, selected }: NodeProps) {
         className="field-handle value-output"
         type="source"
         position={Position.Right}
-        id="value::value"
+        id={node.outputHandle}
       />
     </div>
   );

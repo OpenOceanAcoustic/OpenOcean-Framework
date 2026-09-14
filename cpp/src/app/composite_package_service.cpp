@@ -10,6 +10,8 @@
 #include <system_error>
 #include <utility>
 
+#include "openocean/contracts/identifiers.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean::app::detail {
@@ -177,7 +179,9 @@ private:
             service_status(ErrorCode::kFieldMissing, "installed dependency has no package metadata",
                            "package.json", "Rebuild the dependency with the Official Builder."));
     }
-    const auto metadata = nlohmann::json::parse(file->content, nullptr, false);
+    auto decoded = io::parse_json(file->content);
+    if (!decoded.ok()) return Result<std::string>::Error(decoded.status());
+    const auto& metadata = decoded.value();
     if (!metadata.is_object() || !metadata.contains("interfaces") ||
         !metadata["interfaces"].is_array() || metadata["interfaces"].empty() ||
         !metadata["interfaces"].front().is_object()) {
@@ -230,26 +234,32 @@ Result<CompositePackageInspection> CompositePackageService::inspect(
             spec.content_digest, spec.execution_digest});
     }
     for (const auto& asset : resolved.value().assets) {
-        inspection.asset_documents.emplace(asset.asset_id.value(), asset.to_json());
+        inspection.assets_by_id.emplace(asset.asset_id.value(), asset);
     }
-    inspection.asset_documents.try_emplace(resolved.value().root_asset.asset_id.value(),
-                                           resolved.value().root_asset.to_json());
+    inspection.assets_by_id.try_emplace(resolved.value().root_asset.asset_id.value(),
+                                        resolved.value().root_asset);
     inspection.public_bindings = spec.public_bindings;
     inspection.dependencies = spec.dependencies;
     return Result<CompositePackageInspection>::Ok(std::move(inspection));
 }
 
 Result<CompositeDependencyGraph> CompositePackageService::dependency_graph(
-    const std::string& plugin_id, const std::string& plugin_version) const {
+    const std::string& plugin_id, const std::string& plugin_version) const try {
     auto root =
         plugin::resolve_composite_package(resolve_options(config_, plugin_id, plugin_version));
     if (root.is_error()) return Result<CompositeDependencyGraph>::Error(root.status());
     const auto identity = [](std::string_view id, std::string_view version) {
-        return std::string(id) + "@" + std::string(version);
+        auto parsed = contracts::PackageVersionKey::parse(id, version);
+        if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
+        return parsed.value();
     };
     CompositeDependencyGraph graph;
-    graph.root = identity(root.value().entry.plugin_id, root.value().entry.plugin_version);
-    std::map<std::string, CompositeDependencyNode> nodes;
+    const auto root_key = identity(root.value().entry.plugin_id, root.value().entry.plugin_version);
+    auto root_wire = root_key.legacy_text();
+    if (!root_wire.ok()) return Result<CompositeDependencyGraph>::Error(root_wire.status());
+    graph.root = root_wire.value();
+    std::map<contracts::PackageVersionKey, CompositeDependencyNode> nodes;
+    std::map<contracts::PackageVersionKey, std::vector<contracts::PackageVersionKey>> adjacency;
     std::vector<plugin::PluginDependencySpec> pending;
     const auto append_node = [&](const plugin::PluginStoreEntry& entry, std::string interface_hash,
                                  bool composite,
@@ -261,7 +271,11 @@ Result<CompositeDependencyGraph> CompositePackageService::dependency_graph(
         node.interface_hash = std::move(interface_hash);
         node.composite = composite;
         for (const auto& dependency : dependencies) {
-            node.dependencies.push_back(identity(dependency.plugin_id, dependency.version));
+            auto child = identity(dependency.plugin_id, dependency.version);
+            auto wire = child.legacy_text();
+            if (!wire.ok()) throw std::invalid_argument(wire.status().message());
+            node.dependencies.push_back(wire.value());
+            adjacency[identity(entry.plugin_id, entry.plugin_version)].push_back(std::move(child));
         }
         nodes.emplace(identity(entry.plugin_id, entry.plugin_version), std::move(node));
     };
@@ -287,7 +301,8 @@ Result<CompositeDependencyGraph> CompositePackageService::dependency_graph(
                  existing->second.interface_hash != dependency.interface_hash)) {
                 return Result<CompositeDependencyGraph>::Error(service_status(
                     ErrorCode::kPluginVersionMismatch,
-                    "the same dependency identity resolves to conflicting locked facts", key,
+                    "the same dependency identity resolves to conflicting locked facts",
+                    key.diagnostic(),
                     "Use one exact package digest and interface hash per version."));
             }
             continue;
@@ -296,10 +311,10 @@ Result<CompositeDependencyGraph> CompositePackageService::dependency_graph(
                                                    dependency.version);
         if (entry.is_error()) return Result<CompositeDependencyGraph>::Error(entry.status());
         if (entry.value().package_digest != dependency.package_digest) {
-            return Result<CompositeDependencyGraph>::Error(
-                service_status(ErrorCode::kPluginVersionMismatch,
-                               "installed dependency digest does not match the recursive lock", key,
-                               "Install the exact immutable dependency package."));
+            return Result<CompositeDependencyGraph>::Error(service_status(
+                ErrorCode::kPluginVersionMismatch,
+                "installed dependency digest does not match the recursive lock", key.diagnostic(),
+                "Install the exact immutable dependency package."));
         }
         auto child_options = resolve_options(config_, dependency.plugin_id, dependency.version);
         auto kind = plugin::resolve_package_execution_kind(child_options);
@@ -321,17 +336,17 @@ Result<CompositeDependencyGraph> CompositePackageService::dependency_graph(
         append_node(entry.value(), dependency.interface_hash, is_composite, children);
     }
 
-    std::map<std::string, std::uint8_t> visit_state;
-    std::function<Status(const std::string&, std::uint32_t)> visit;
-    visit = [&](const std::string& key, std::uint32_t depth) -> Status {
+    std::map<contracts::PackageVersionKey, std::uint8_t> visit_state;
+    std::function<Status(const contracts::PackageVersionKey&, std::uint32_t)> visit;
+    visit = [&](const contracts::PackageVersionKey& key, std::uint32_t depth) -> Status {
         if (depth > 16U) {
             return service_status(ErrorCode::kResourceExhausted,
-                                  "composite dependency depth exceeds 16", key,
+                                  "composite dependency depth exceeds 16", key.diagnostic(),
                                   "Reduce nested composite package depth.");
         }
         if (visit_state[key] == 1U) {
             return service_status(ErrorCode::kInvalidArgument,
-                                  "composite dependency graph contains a cycle", key,
+                                  "composite dependency graph contains a cycle", key.diagnostic(),
                                   "Remove recursive package dependencies.");
         }
         if (visit_state[key] == 2U) return Status::Ok();
@@ -339,17 +354,17 @@ Result<CompositeDependencyGraph> CompositePackageService::dependency_graph(
         const auto found = nodes.find(key);
         if (found == nodes.end()) {
             return service_status(ErrorCode::kMissingDependency,
-                                  "dependency graph references an unresolved package", key,
-                                  "Install and lock the exact dependency.");
+                                  "dependency graph references an unresolved package",
+                                  key.diagnostic(), "Install and lock the exact dependency.");
         }
-        for (const auto& child : found->second.dependencies) {
+        for (const auto& child : adjacency[key]) {
             auto status = visit(child, depth + 1U);
             if (!status.ok()) return status;
         }
         visit_state[key] = 2U;
         return Status::Ok();
     };
-    auto cycle_status = visit(graph.root, 0U);
+    auto cycle_status = visit(root_key, 0U);
     if (!cycle_status.ok()) {
         return Result<CompositeDependencyGraph>::Error(std::move(cycle_status));
     }
@@ -359,6 +374,8 @@ Result<CompositeDependencyGraph> CompositePackageService::dependency_graph(
         graph.nodes.push_back(std::move(node));
     }
     return Result<CompositeDependencyGraph>::Ok(std::move(graph));
+} catch (const std::exception& error) {
+    return Result<CompositeDependencyGraph>::Error(ErrorCode::kInvalidArgument, error.what());
 }
 
 Result<CompositeDerivationResult> CompositePackageService::derive(
@@ -500,7 +517,7 @@ Result<CompositeBuildResult> CompositePackageService::build(project::ProjectWork
             packaged_assets.push_back(std::move(asset).value());
         }
 
-        std::map<std::string, plugin::PluginDependencySpec> dependency_locks;
+        std::map<contracts::PackageVersionKey, plugin::PluginDependencySpec> dependency_locks;
         std::map<std::string, plugin::EditorPayloadSpec> payloads_by_schema;
         for (const auto& asset : packaged_assets) {
             for (const auto& node : asset.document.graph.nodes) {
@@ -511,7 +528,11 @@ Result<CompositeBuildResult> CompositePackageService::build(project::ProjectWork
                         "project Blueprint plugin node is not pinned to a version", node.id,
                         "Select one exact installed plugin version before publishing."));
                 }
-                const auto identity = node.plugin_id + "@" + node.plugin_version;
+                auto parsed_identity =
+                    contracts::PackageVersionKey::parse(node.plugin_id, node.plugin_version);
+                if (!parsed_identity.ok())
+                    return Result<CompositeBuildResult>::Error(parsed_identity.status());
+                const auto identity = parsed_identity.value();
                 if (dependency_locks.contains(identity)) continue;
                 auto entry = plugin::find_installed_plugin(config_.plugin_store_root,
                                                            node.plugin_id, node.plugin_version);

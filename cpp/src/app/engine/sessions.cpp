@@ -43,7 +43,7 @@ SessionEdit::~SessionEdit() {
 Result<SessionEdit> SessionService::begin_edit(const std::string& session_id,
                                                bool allow_project_binding) {
     std::lock_guard lock(mutex);
-    auto it = entries.find(session_id);
+    auto it = entries.find(lookup_session_id(session_id));
     if (it == entries.end())
         return Result<SessionEdit>::Error(
             app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
@@ -127,7 +127,7 @@ Result<SessionSummary> SessionService::create_session(std::string session_id,
                        "Use letters, digits, dot, dash or underscore."));
     {
         std::lock_guard lock(mutex);
-        if (entries.contains(session_id))
+        if (entries.contains(lookup_session_id(session_id)))
             return Result<SessionSummary>::Error(
                 app_status(ErrorCode::kInvalidArgument, "session already exists: " + session_id,
                            "session_id", "Use a unique session id."));
@@ -148,7 +148,7 @@ Result<SessionSummary> SessionService::create_session(std::string session_id,
     session.summary.lifecycle = SessionLifecycle::kIdle;
     auto summary = session.summary;
     std::lock_guard lock(mutex);
-    if (entries.contains(session_id))
+    if (entries.contains(lookup_session_id(session_id)))
         return Result<SessionSummary>::Error(app_status(ErrorCode::kInvalidArgument,
                                                         "session already exists: " + session_id,
                                                         "session_id", "Use a unique session id."));
@@ -157,12 +157,12 @@ Result<SessionSummary> SessionService::create_session(std::string session_id,
             app_status(ErrorCode::kResourceExhausted, "session incarnation budget exhausted",
                        "session_id", "Restart the Engine before creating another session."));
     session.incarnation = next_incarnation++;
-    entries.emplace(std::move(session_id), std::move(session));
+    entries.emplace(contracts::SessionId(std::move(session_id)), std::move(session));
     return Result<SessionSummary>::Ok(std::move(summary));
 }
 Status SessionService::close_session(const std::string& session_id) {
     std::lock_guard lock(mutex);
-    auto it = entries.find(session_id);
+    auto it = entries.find(lookup_session_id(session_id));
     if (it == entries.end())
         return app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
                           "session_id", "Close only existing sessions.");
@@ -186,10 +186,13 @@ std::vector<SessionSummary> SessionService::list_sessions() const {
 Status SessionService::set_graph_json(const std::string& session_id, std::string_view graph_json) {
     auto graph = parse_graph_json(graph_json);
     if (graph.is_error()) return graph.status();
+    return set_graph(session_id, std::move(graph).value());
+}
+Status SessionService::set_graph(const std::string& session_id, blueprint::Graph graph) {
     auto edit = begin_edit(session_id, false);
     if (edit.is_error()) return edit.status();
     auto candidate = edit.value().document;
-    candidate.graph = std::move(graph).value();
+    candidate.graph = std::move(graph);
     candidate.node_payloads.clear();
     candidate.parameters.clear();
     auto status = candidate.validate();
@@ -203,41 +206,58 @@ Status SessionService::set_graph_json(const std::string& session_id, std::string
     return commit_edit(edit.value(), std::move(candidate));
 }
 Result<std::string> SessionService::export_graph_json(const std::string& session_id) const {
+    auto graph = export_graph(session_id);
+    if (!graph.ok()) return Result<std::string>::Error(graph.status());
+    return Result<std::string>::Ok(graph.value().to_json());
+}
+Result<blueprint::Graph> SessionService::export_graph(const std::string& session_id) const {
     blueprint::Graph graph;
     {
         std::lock_guard lock(mutex);
-        const auto it = entries.find(session_id);
+        const auto it = entries.find(lookup_session_id(session_id));
         if (it == entries.end())
-            return Result<std::string>::Error(
+            return Result<blueprint::Graph>::Error(
                 app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
                            "session_id", "Create a session before exporting its graph."));
         graph = it->second.document.graph;
     }
-    return Result<std::string>::Ok(graph.to_json());
+    return Result<blueprint::Graph>::Ok(std::move(graph));
 }
 Status SessionService::set_blueprint_document_json(const std::string& session_id,
                                                    std::string_view document_json) {
     auto document = blueprint::BlueprintDocument::from_json(document_json);
     if (document.is_error()) return document.status();
+    return set_blueprint_document(session_id, std::move(document).value());
+}
+Status SessionService::set_blueprint_document(const std::string& session_id,
+                                              blueprint::BlueprintDocument document) {
+    auto valid = document.validate();
+    if (!valid.ok()) return valid;
     auto edit = begin_edit(session_id, false);
     if (edit.is_error()) return edit.status();
-    auto valid = preparation.validate_edit(document.value().graph);
+    valid = preparation.validate_edit(document.graph);
     if (!valid.ok()) return valid;
-    return commit_edit(edit.value(), std::move(document).value());
+    return commit_edit(edit.value(), std::move(document));
 }
 Result<std::string> SessionService::export_blueprint_document_json(
+    const std::string& session_id) const {
+    auto document = export_blueprint_document(session_id);
+    if (!document.ok()) return Result<std::string>::Error(document.status());
+    return Result<std::string>::Ok(document.value().to_json());
+}
+Result<blueprint::BlueprintDocument> SessionService::export_blueprint_document(
     const std::string& session_id) const {
     blueprint::BlueprintDocument document;
     {
         std::lock_guard lock(mutex);
-        const auto it = entries.find(session_id);
+        const auto it = entries.find(lookup_session_id(session_id));
         if (it == entries.end())
-            return Result<std::string>::Error(
+            return Result<blueprint::BlueprintDocument>::Error(
                 app_status(ErrorCode::kInvalidArgument, "session does not exist: " + session_id,
                            "session_id", "Create a session before exporting its document."));
         document = it->second.document;
     }
-    return Result<std::string>::Ok(document.to_json());
+    return Result<blueprint::BlueprintDocument>::Ok(std::move(document));
 }
 SessionSummary SessionService::make_summary(const SessionState& session) const {
     return session.summary;

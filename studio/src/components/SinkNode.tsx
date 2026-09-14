@@ -4,6 +4,8 @@ import type { NodeRuntimeState } from '../studio/runtimeStatus';
 import { NodeDeleteButton, type NodeDeleteAction } from './NodeDeleteButton';
 
 export interface SinkNodeData extends NodeDeleteAction {
+  inputHandle?: string;
+  summaryHandle?: string;
   label: string;
   nodeId: string;
   manifestNodeId: string;
@@ -22,7 +24,7 @@ export function SinkNode({ data, selected }: NodeProps) {
         className="field-handle sink-input"
         type="target"
         position={Position.Left}
-        id={`${node.inputPinId}::value`}
+        id={node.inputHandle}
       />
       <div className="mini-node-header">
         <Icon size={14} aria-hidden="true" />
@@ -37,7 +39,7 @@ export function SinkNode({ data, selected }: NodeProps) {
         className="field-handle sink-output"
         type="source"
         position={Position.Right}
-        id="summary::summary"
+        id={node.summaryHandle}
       />
     </div>
   );

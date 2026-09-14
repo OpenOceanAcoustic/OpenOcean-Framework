@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.services.request_boundary import StructuredJsonRoute
+
 from fastapi import APIRouter, Depends
 
 from openocean_service.models.sessions import (
@@ -11,7 +13,7 @@ from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 from openocean_service.state.memory_store import SessionRecord
 
-router = APIRouter(prefix="/sessions", tags=["sessions"])
+router = APIRouter(route_class=StructuredJsonRoute, prefix="/sessions", tags=["sessions"])
 
 
 def _session_response(record: SessionRecord) -> dict:

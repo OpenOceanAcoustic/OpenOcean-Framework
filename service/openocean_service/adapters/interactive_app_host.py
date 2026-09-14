@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.models.structured import parse_json, object_copy
+
 import json
 import logging
 import os
@@ -212,8 +214,8 @@ class InteractiveAppHostAdapter:
                 },
             )
         try:
-            contract = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
+            contract = object_copy(parse_json(result.stdout))
+        except ValueError as exc:
             raise AppHostError(
                 "openocean_app_host contract is not JSON",
                 status={
@@ -231,8 +233,8 @@ class InteractiveAppHostAdapter:
 
     def _parse_response(self, line: str, request_id: str, command: str) -> dict:
         try:
-            response = json.loads(line)
-        except json.JSONDecodeError as exc:
+            response = object_copy(parse_json(line))
+        except ValueError as exc:
             self._kill_locked()
             raise AppHostError(
                 "interactive app_host stdout is not JSON",

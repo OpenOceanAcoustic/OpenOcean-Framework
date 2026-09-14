@@ -101,7 +101,8 @@ Result<std::vector<BlueprintNodeTemplate>> GraphEditor::list_blueprint_node_temp
                 socket.node_template_id = node.node_template_id;
                 socket.pin_id = parameter.id;
                 socket.field_path = "value";
-                socket.socket_id = socket_id(socket.pin_id, socket.field_path);
+                socket.path = core::FieldPath::parse_legacy_dot("value").value();
+                socket.socket_id = socket_id(socket.pin_id, socket.path);
                 socket.direction =
                     parameter.direction == blueprint::FunctionParameterDirection::kInput
                         ? SocketDirection::kInput
@@ -116,6 +117,7 @@ Result<std::vector<BlueprintNodeTemplate>> GraphEditor::list_blueprint_node_temp
                 socket.importance = parameter.required ? "primary" : "normal";
                 socket.display_name = parameter.id;
                 if (parameter.default_value.has_value()) {
+                    socket.default_data = *parameter.default_value;
                     socket.default_value = parameter.default_value->dump();
                 }
                 node.sockets.push_back(std::move(socket));

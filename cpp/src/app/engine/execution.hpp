@@ -1,12 +1,17 @@
 #pragma once
 #include "catalog.hpp"
 #include "openocean/compiler/blueprint_program_compiler.hpp"
+#include "openocean/contracts/identifiers.hpp"
 #include "project_types.hpp"
 #include "run_resources.hpp"
 #include "run_types.hpp"
 #include "session_types.hpp"
 namespace openocean::app::engine {
 namespace fs = std::filesystem;
+inline contracts::RunId lookup_run_id(const std::string& wire) {
+    auto parsed = contracts::RunId::parse(wire);
+    return parsed.ok() ? parsed.value() : contracts::RunId{};
+}
 using Json = nlohmann::ordered_json;
 class RunPreparation;
 class SessionService;
@@ -74,7 +79,7 @@ private:
     ProjectService& projects;
     RunPreparation& preparation;
     RunResources& resources;
-    std::unordered_map<std::string, std::shared_ptr<RunRecord>> runs;
+    std::unordered_map<contracts::RunId, std::shared_ptr<RunRecord>> runs;
     std::vector<std::shared_ptr<artifact::SharedArtifactStore>> resolver_artifact_stores;
     std::size_t active_runs = 0;
     std::size_t admitted_runs = 0;

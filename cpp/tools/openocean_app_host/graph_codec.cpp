@@ -71,7 +71,9 @@ namespace openocean::app_host {
         } else if (kind == "set_node_payload_json") {
             op.kind = openocean::app::GraphPatchKind::kSetNodePayloadJson;
             op.node_id = item.value("node_id", std::string{});
-            op.payload_json = json_text_value(item, "payload_json");
+            auto payload = structured_field(item, "payload", "payload_json");
+            if (!payload.ok()) return Result<app::GraphPatch>::Error(payload.status());
+            op.payload = payload.value();
         } else if (kind == "set_node_metadata") {
             op.kind = openocean::app::GraphPatchKind::kSetNodeMetadata;
             op.node_id = item.value("node_id", std::string{});
@@ -89,7 +91,7 @@ namespace openocean::app_host {
             if (item.contains("field_bindings") && item.at("field_bindings").is_array()) {
                 for (const auto& binding_json : item.at("field_bindings")) {
                     auto binding =
-                        openocean::contracts::FieldBinding::from_json(binding_json.dump());
+                        openocean::contracts::FieldBinding::from_json_value(binding_json);
                     if (binding.is_error()) {
                         return openocean::Result<openocean::app::GraphPatch>::Error(
                             binding.status());
@@ -118,6 +120,9 @@ namespace openocean::app_host {
         {"node_template_id", socket.node_template_id},
         {"pin_id", socket.pin_id},
         {"field_path", socket.field_path},
+        {"path", socket.path.to_json()},
+        {"has_default", socket.default_data.has_value()},
+        {"default_data", socket.default_data ? Json(*socket.default_data) : Json()},
         {"direction", std::string(openocean::app::to_string(socket.direction))},
         {"schema_id", socket.schema_id},
         {"type_id", socket.type_id},
@@ -154,6 +159,7 @@ namespace openocean::app_host {
     const auto build = openocean::product_build_facts();
     return Json{
         {"format", "openocean.app_host.control_contract"},
+        {"capabilities", Json::array({"structured_documents.v1", "field_path_segments.v1"})},
         {"format_version", 1},
         {"contract_version", std::string(openocean::app::kApplicationControlContractVersion)},
         {"framework_version", build.product_version},
@@ -216,11 +222,14 @@ namespace openocean::app_host {
 [[nodiscard]] Json graph_mutation_json(const openocean::app::GraphMutationResult& result) {
     Json candidates = Json::array();
     for (const auto& candidate : result.connection_candidates) {
-        candidates.push_back({{"source_pin_id", candidate.source_pin_id},
-                              {"source_field", candidate.source_field},
-                              {"target_pin_id", candidate.target_pin_id},
-                              {"target_field", candidate.target_field},
-                              {"status", candidate.status}});
+        candidates.push_back(
+            {{"source_pin_id", candidate.source_pin_id},
+             {"source_path",
+              candidate.source_path ? candidate.source_path->to_json() : nlohmann::json::array()},
+             {"target_pin_id", candidate.target_pin_id},
+             {"target_path",
+              candidate.target_path ? candidate.target_path->to_json() : nlohmann::json::array()},
+             {"status", candidate.status}});
     }
     return Json{
         {"connection_candidates", std::move(candidates)},
@@ -229,7 +238,8 @@ namespace openocean::app_host {
         {"updated_node_id", result.updated_node_id},
         {"created_edge_id", result.created_edge_id},
         {"affected_binding_count", result.affected_binding_count},
-        {"graph_json", result.graph_json},
+        {"graph", result.graph.to_json_value()},
+        {"graph_json", result.graph.to_json()},
     };
 }
 

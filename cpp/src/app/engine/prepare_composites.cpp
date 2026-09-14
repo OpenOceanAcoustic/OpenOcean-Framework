@@ -119,12 +119,14 @@ using Json = nlohmann::ordered_json;
                 if (node.language.kind != blueprint::LanguageNodeKind::kCall &&
                     node.language.kind != blueprint::LanguageNodeKind::kInterfaceCall)
                     continue;
-                const compiler::PlanCallSite site{
-                    callable.asset_id + "::" + node.node_id, node.language.target_asset_id,
-                    node.language.interface_asset_id, node.language.method_id};
-                const auto existing =
-                    std::find_if(plan.language.call_sites.begin(), plan.language.call_sites.end(),
-                                 [&](const auto& value) { return value.node_id == site.node_id; });
+                const compiler::PlanCallSite site{node.node_id, node.language.target_asset_id,
+                                                  node.language.interface_asset_id,
+                                                  node.language.method_id, callable.asset_id};
+                const auto existing = std::find_if(
+                    plan.language.call_sites.begin(), plan.language.call_sites.end(),
+                    [&](const auto& value) {
+                        return value.asset_id == site.asset_id && value.node_id == site.node_id;
+                    });
                 if (existing != plan.language.call_sites.end() && *existing != site)
                     return app_status(ErrorCode::kPluginVersionMismatch,
                                       "scoped callable site has conflicting targets",
@@ -135,10 +137,11 @@ using Json = nlohmann::ordered_json;
             }
         }
         for (const auto& site : composite_program.value().composite_call_sites) {
-            const auto existing =
-                std::find_if(plan.language.composite_call_sites.begin(),
-                             plan.language.composite_call_sites.end(),
-                             [&](const auto& value) { return value.node_id == site.node_id; });
+            const auto existing = std::find_if(
+                plan.language.composite_call_sites.begin(),
+                plan.language.composite_call_sites.end(), [&](const auto& value) {
+                    return value.asset_id == site.asset_id && value.node_id == site.node_id;
+                });
             if (existing != plan.language.composite_call_sites.end() && *existing != site)
                 return app_status(ErrorCode::kPluginVersionMismatch,
                                   "scoped composite site has conflicting dependency identities",
@@ -190,9 +193,13 @@ using Json = nlohmann::ordered_json;
     std::sort(plan.language.callables.begin(), plan.language.callables.end(),
               [](const auto& lhs, const auto& rhs) { return lhs.asset_id < rhs.asset_id; });
     std::sort(plan.language.call_sites.begin(), plan.language.call_sites.end(),
-              [](const auto& lhs, const auto& rhs) { return lhs.node_id < rhs.node_id; });
+              [](const auto& lhs, const auto& rhs) {
+                  return std::tie(lhs.asset_id, lhs.node_id) < std::tie(rhs.asset_id, rhs.node_id);
+              });
     std::sort(plan.language.composite_call_sites.begin(), plan.language.composite_call_sites.end(),
-              [](const auto& lhs, const auto& rhs) { return lhs.node_id < rhs.node_id; });
+              [](const auto& lhs, const auto& rhs) {
+                  return std::tie(lhs.asset_id, lhs.node_id) < std::tie(rhs.asset_id, rhs.node_id);
+              });
     plan.language.digest = digest.finalize().to_hex();
     return Status::Ok();
 }

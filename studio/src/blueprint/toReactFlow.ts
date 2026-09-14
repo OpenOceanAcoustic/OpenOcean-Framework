@@ -1,3 +1,4 @@
+import { fieldPath, legacyFieldPath, SocketHandleRegistry } from './fieldPath';
 import type { Edge, Node } from '@xyflow/react';
 import type {
   BlueprintNodeTemplate,
@@ -17,6 +18,7 @@ export interface GraphToReactFlowOptions {
   pluginMetadata?: Record<string, PluginInspectResponse>;
   payloadDrafts?: Record<string, Record<string, unknown>>;
   nodeTemplates?: BlueprintNodeTemplate[];
+  sessionId?: string;
 }
 
 export function graphToReactFlow(
@@ -24,6 +26,9 @@ export function graphToReactFlow(
   options: GraphToReactFlowOptions = {},
 ): { nodes: Node[]; edges: Edge[] } {
   const graphNodes = graph.nodes ?? [];
+  const handles = new SocketHandleRegistry();
+  const templates = options.nodeTemplates?.map(template => ({ ...template,
+    sockets: template.sockets.map(socket => ({ ...socket, path: socket.path ? [...socket.path] : undefined })) }));
   const nodes: Node[] = graphNodes.map((node, index) => {
     const payload = options.payloadDrafts?.[node.id] ?? {};
     const base = {
@@ -33,7 +38,7 @@ export function graphToReactFlow(
         y: Number(node.metadata?.position_y ?? 100 + Math.floor(index / 3) * 260),
       },
     };
-    const template = templateForNode(node, options.nodeTemplates);
+    const template = templateForNode(node, templates);
     if (template?.category === 'flow') {
       return {
         ...base,
@@ -68,13 +73,31 @@ export function graphToReactFlow(
         ...pluginNodeData(
           node,
           options.pluginMetadata,
-          options.nodeTemplates,
+          templates,
           graph.execution_model === 'hybrid_token',
         ),
         authoringMetadata: node.metadata ?? {},
       } as unknown as Record<string, unknown>,
     };
   });
+
+  for (const node of nodes) {
+    const data = node.data as unknown as PluginNodeData & { sockets?: BlueprintSocketDescriptor[]; inputPinId?: string; outputHandle?: string; inputHandle?: string; summaryHandle?: string; assetSessionId?: string };
+    data.handleRegistry = handles;
+    data.assetSessionId = options.sessionId;
+    for (const port of [...(data.inputs ?? []), ...(data.outputs ?? []), ...(data.parameters ?? [])]) {
+      port.handleId = handles.register(port.id, []);
+      for (const field of port.fields) {
+        field.path = field.path ?? legacyFieldPath(field.id);
+        field.handleId = handles.register(port.id, field.path);
+      }
+    }
+    for (const socket of [...(data.execInputs ?? []), ...(data.execOutputs ?? []), ...(data.sockets ?? [])])
+      socket.handle_id = handles.register(socket.pin_id, socket.socket_kind === 'exec' ? [] : socket.path ?? legacyFieldPath(socket.field_path));
+    data.outputHandle = handles.register('value', ['value']);
+    data.inputHandle = handles.register(data.inputPinId ?? 'data', ['value']);
+    data.summaryHandle = handles.register('summary', ['summary']);
+  }
 
   const edges: Edge[] = [];
   (graph.edges ?? []).forEach((edge, index) => {
@@ -93,8 +116,8 @@ export function graphToReactFlow(
         id: backendEdgeId,
         source,
         target,
-        sourceHandle: sourcePin || undefined,
-        targetHandle: targetPin || undefined,
+        sourceHandle: sourcePin ? handles.register(sourcePin, []) : undefined,
+        targetHandle: targetPin ? handles.register(targetPin, []) : undefined,
         label: sourcePin && targetPin ? `${sourcePin} -> ${targetPin}` : undefined,
         className: edgeKind === 'exec' ? 'exec-edge' : undefined,
         animated: edgeKind !== 'exec',
@@ -103,14 +126,16 @@ export function graphToReactFlow(
       return;
     }
     bindings.forEach((fieldBinding, bindingIndex) => {
-      const sourceField = fieldBinding.source?.field_path;
-      const targetField = fieldBinding.target_field;
+      const sourcePath = fieldBinding.source?.path ?? legacyFieldPath(fieldBinding.source?.field_path ?? '');
+      const sourceField = sourcePath.map(String).join(' / ');
+      const targetPath = fieldBinding.target_path ?? legacyFieldPath(fieldBinding.target_field ?? '');
+      const targetField = targetPath.map(String).join(' / ');
       edges.push({
-        id: bindings.length === 1 ? backendEdgeId : `${backendEdgeId}::binding::${bindingIndex}`,
+        id: `edge-view-${index}-${bindingIndex}`,
         source,
         target,
-        sourceHandle: sourcePin && sourceField ? `${sourcePin}::${sourceField}` : sourcePin || undefined,
-        targetHandle: targetPin && targetField ? `${targetPin}::${targetField}` : targetPin || undefined,
+        sourceHandle: sourcePin ? handles.register(sourcePin, sourcePath) : undefined,
+        targetHandle: targetPin ? handles.register(targetPin, targetPath) : undefined,
         label: sourceField && targetField
           ? `${sourceField} -> ${targetField}`
           : sourcePin && targetPin ? `${sourcePin} -> ${targetPin}` : undefined,
@@ -128,8 +153,10 @@ export function graphToReactFlow(
 
 interface FieldBindingLike {
   target_field?: string;
+  target_path?: (string | number)[];
   source?: {
     field_path?: string;
+    path?: (string | number)[];
   };
 }
 

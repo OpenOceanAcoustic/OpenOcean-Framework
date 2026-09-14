@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "openocean/cache/fingerprint.hpp"
+#include "openocean/io/json.hpp"
 
 namespace openocean::blueprint {
 
@@ -196,7 +197,8 @@ Status BlueprintDocument::refresh_content_digest() {
     return Status::Ok();
 }
 
-std::string BlueprintDocument::to_json() const { return serialized_json(*this).dump(); }
+nlohmann::json BlueprintDocument::to_json_value() const { return serialized_json(*this); }
+std::string BlueprintDocument::to_json() const { return to_json_value().dump(); }
 
 Result<BlueprintDocument> BlueprintDocument::from_graph(Graph graph) {
     BlueprintDocument document;
@@ -215,7 +217,12 @@ Result<BlueprintDocument> BlueprintDocument::from_json(std::string_view json_tex
             ErrorCode::kResourceExhausted, "Blueprint document exceeds the byte budget", "document",
             "Keep control payloads small and move bulk data into artifacts."));
     }
-    auto parsed = Json::parse(json_text, nullptr, false);
+    auto parsed = io::parse_json(json_text, io::JsonParseOptions{.max_bytes = max_document_bytes});
+    if (!parsed.ok()) return Result<BlueprintDocument>::Error(parsed.status());
+    return from_json_value(parsed.value(), max_document_bytes);
+}
+Result<BlueprintDocument> BlueprintDocument::from_json_value(const nlohmann::json& parsed,
+                                                             std::size_t max_document_bytes) try {
     if (!parsed.is_object()) {
         return Result<BlueprintDocument>::Error(document_error(
             ErrorCode::kJsonSyntax, "Blueprint document must be a JSON object", "document",
@@ -223,7 +230,9 @@ Result<BlueprintDocument> BlueprintDocument::from_json(std::string_view json_tex
     }
 
     if (!parsed.contains("format")) {
-        return from_graph(Graph::from_json(parsed.dump()));
+        auto graph = Graph::from_json_value(parsed);
+        if (!graph.ok()) return Result<BlueprintDocument>::Error(graph.status());
+        return from_graph(std::move(graph).value());
     }
 
     BlueprintDocument document;
@@ -264,7 +273,9 @@ Result<BlueprintDocument> BlueprintDocument::from_json(std::string_view json_tex
             document_error(ErrorCode::kFieldMissing, "Blueprint document graph is required",
                            "graph", "Embed one valid Blueprint Graph object."));
     }
-    document.graph = Graph::from_json(parsed["graph"].dump());
+    auto graph = Graph::from_json_value(parsed["graph"]);
+    if (!graph.ok()) return Result<BlueprintDocument>::Error(graph.status());
+    document.graph = std::move(graph).value();
     if (document.format_version == kBlueprintDocumentFormatVersion) {
         if (!parsed.contains("simulation") || !parsed["simulation"].is_object()) {
             return Result<BlueprintDocument>::Error(document_error(
@@ -327,6 +338,9 @@ Result<BlueprintDocument> BlueprintDocument::from_json(std::string_view json_tex
             "content_digest", "Re-export the document or reject the modified file."));
     }
     return Result<BlueprintDocument>::Ok(std::move(document));
+} catch (const std::exception& error) {
+    return Result<BlueprintDocument>::Error(document_error(
+        ErrorCode::kParseError, error.what(), "document", "Correct the invalid document member."));
 }
 
 }  // namespace openocean::blueprint

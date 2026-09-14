@@ -14,8 +14,7 @@ export function ScalarGridPreview({ runId, outputs }: { runId: string; outputs: 
     const controller = new AbortController();
     let current = true;
     void getOutputPreview(runId, output.id, controller.signal).then(response => {
-      if (response.content.length > 8 * 1024 * 1024) throw new Error('展示文件超出 8 MiB 限制');
-      const grid = parseScalarGrid(JSON.parse(response.content));
+      const grid = parseScalarGrid(response.data);
       if (current) setLoaded({ key: requestKey, grid });
     }).catch(error => { if (current) setLoaded({ key: requestKey, error: error instanceof Error ? error.message : String(error) }); });
     return () => { current = false; controller.abort(); };

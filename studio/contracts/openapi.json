@@ -260,29 +260,29 @@
       },
       "BlueprintDocumentResponse": {
         "properties": {
+          "blueprint_document": {
+            "additionalProperties": true,
+            "title": "Blueprint Document",
+            "type": "object"
+          },
           "blueprint_document_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Blueprint Document Json"
+            "additionalProperties": true,
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Blueprint Document Json",
+            "type": "object"
+          },
+          "graph": {
+            "additionalProperties": true,
+            "title": "Graph",
+            "type": "object"
           },
           "graph_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Graph Json"
+            "additionalProperties": true,
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Graph Json",
+            "type": "object"
           },
           "graph_revision": {
             "title": "Graph Revision",
@@ -301,6 +301,8 @@
         "required": [
           "session_id",
           "graph_revision",
+          "blueprint_document",
+          "graph",
           "blueprint_document_json",
           "graph_json"
         ],
@@ -451,6 +453,9 @@
             "title": "Connectable",
             "type": "boolean"
           },
+          "default_data": {
+            "title": "Default Data"
+          },
           "default_route": {
             "default": "",
             "description": "Backend-derived route used while this outcome is unconnected.",
@@ -499,6 +504,11 @@
             "title": "Group",
             "type": "string"
           },
+          "has_default": {
+            "default": false,
+            "title": "Has Default",
+            "type": "boolean"
+          },
           "importance": {
             "default": "normal",
             "description": "primary, normal, advanced, or hidden editor importance.",
@@ -544,6 +554,20 @@
             "title": "Outcome Id",
             "type": "string"
           },
+          "path": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Path",
+            "type": "array"
+          },
           "pin_id": {
             "description": "Blueprint pin id that owns this field socket.",
             "title": "Pin Id",
@@ -587,7 +611,7 @@
             "type": "array"
           },
           "socket_id": {
-            "description": "Stable socket id: <pin_id>::<field_path>.",
+            "description": "Opaque descriptor identity; do not parse it.",
             "title": "Socket Id",
             "type": "string"
           },
@@ -706,8 +730,7 @@
           },
           "public_bindings": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/CompositePortBinding"
             },
             "title": "Public Bindings",
             "type": "array"
@@ -961,6 +984,69 @@
         "title": "CompositeInspectionResponse",
         "type": "object"
       },
+      "CompositePortBinding": {
+        "additionalProperties": false,
+        "properties": {
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "internal_asset_id": {
+            "title": "Internal Asset Id",
+            "type": "string"
+          },
+          "internal_node_id": {
+            "title": "Internal Node Id",
+            "type": "string"
+          },
+          "internal_pin_id": {
+            "title": "Internal Pin Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "public_pin_id": {
+            "title": "Public Pin Id",
+            "type": "string"
+          },
+          "schema_id": {
+            "default": "",
+            "title": "Schema Id",
+            "type": "string"
+          },
+          "type_id": {
+            "default": "",
+            "title": "Type Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "public_pin_id",
+          "direction",
+          "kind",
+          "internal_asset_id",
+          "internal_node_id",
+          "internal_pin_id"
+        ],
+        "title": "CompositePortBinding",
+        "type": "object"
+      },
       "CompositeValidationResponse": {
         "properties": {
           "ok": {
@@ -1047,26 +1133,49 @@
         "type": "object"
       },
       "ConnectSocketsRequest": {
+        "additionalProperties": false,
         "properties": {
-          "source_field": {
-            "title": "Source Field",
-            "type": "string"
-          },
           "source_node_id": {
             "title": "Source Node Id",
             "type": "string"
+          },
+          "source_path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Source Path",
+            "type": "array"
           },
           "source_pin_id": {
             "title": "Source Pin Id",
             "type": "string"
           },
-          "target_field": {
-            "title": "Target Field",
-            "type": "string"
-          },
           "target_node_id": {
             "title": "Target Node Id",
             "type": "string"
+          },
+          "target_path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Target Path",
+            "type": "array"
           },
           "target_pin_id": {
             "title": "Target Pin Id",
@@ -1076,20 +1185,30 @@
         "required": [
           "source_node_id",
           "source_pin_id",
-          "source_field",
+          "source_path",
           "target_node_id",
           "target_pin_id",
-          "target_field"
+          "target_path"
         ],
         "title": "ConnectSocketsRequest",
         "type": "object"
       },
       "ConnectionCandidate": {
+        "additionalProperties": false,
         "properties": {
-          "source_field": {
-            "default": "",
-            "title": "Source Field",
-            "type": "string"
+          "source_path": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Source Path",
+            "type": "array"
           },
           "source_pin_id": {
             "default": "",
@@ -1101,10 +1220,19 @@
             "title": "Status",
             "type": "string"
           },
-          "target_field": {
-            "default": "",
-            "title": "Target Field",
-            "type": "string"
+          "target_path": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Target Path",
+            "type": "array"
           },
           "target_pin_id": {
             "title": "Target Pin Id",
@@ -1177,6 +1305,13 @@
             "description": "C++ product build type.",
             "title": "Build Type",
             "type": "string"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
           },
           "contract_version": {
             "description": "Stable UI control plane contract version.",
@@ -1868,18 +2003,18 @@
             "title": "Created Node Id",
             "type": "string"
           },
+          "graph": {
+            "additionalProperties": true,
+            "description": "Updated structured Blueprint graph.",
+            "title": "Graph",
+            "type": "object"
+          },
           "graph_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Updated Blueprint Graph JSON.",
-            "title": "Graph Json"
+            "additionalProperties": true,
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Graph Json",
+            "type": "object"
           },
           "graph_revision": {
             "description": "New graph revision.",
@@ -1909,6 +2044,7 @@
           "graph_revision",
           "created_node_id",
           "created_edge_id",
+          "graph",
           "graph_json"
         ],
         "title": "GraphMutationResponse",
@@ -1957,18 +2093,18 @@
       },
       "GraphResponse": {
         "properties": {
+          "graph": {
+            "additionalProperties": true,
+            "description": "Structured Blueprint graph.",
+            "title": "Graph",
+            "type": "object"
+          },
           "graph_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Blueprint Graph JSON.",
-            "title": "Graph Json"
+            "additionalProperties": true,
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Graph Json",
+            "type": "object"
           },
           "graph_revision": {
             "description": "Current graph revision.",
@@ -1990,6 +2126,7 @@
         "required": [
           "session_id",
           "graph_revision",
+          "graph",
           "graph_json"
         ],
         "title": "GraphResponse",
@@ -3151,23 +3288,17 @@
         "type": "object"
       },
       "SetBlueprintDocumentRequest": {
+        "additionalProperties": false,
         "properties": {
-          "blueprint_document_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
+          "blueprint_document": {
+            "additionalProperties": true,
             "description": "Versioned openocean.blueprint_document JSON.",
-            "title": "Blueprint Document Json"
+            "title": "Blueprint Document",
+            "type": "object"
           }
         },
         "required": [
-          "blueprint_document_json"
+          "blueprint_document"
         ],
         "title": "SetBlueprintDocumentRequest",
         "type": "object"
@@ -3199,6 +3330,7 @@
         "type": "object"
       },
       "SetGraphRequest": {
+        "additionalProperties": false,
         "example": {
           "graph_json": {
             "edges": [],
@@ -3214,22 +3346,15 @@
           }
         },
         "properties": {
-          "graph_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Blueprint Graph JSON object or serialized JSON string.",
-            "title": "Graph Json"
+          "graph": {
+            "additionalProperties": true,
+            "description": "Structured Blueprint graph.",
+            "title": "Graph",
+            "type": "object"
           }
         },
         "required": [
-          "graph_json"
+          "graph"
         ],
         "title": "SetGraphRequest",
         "type": "object"
@@ -3316,6 +3441,7 @@
         "type": "object"
       },
       "SocketControlRequest": {
+        "additionalProperties": false,
         "example": {
           "control_kind": "number",
           "target_field": "sample_count",
@@ -3347,15 +3473,25 @@
             "description": "Optional control kind; backend infers when omitted.",
             "title": "Control Kind"
           },
-          "target_field": {
-            "description": "Target field path, e.g. sample_count.",
-            "title": "Target Field",
-            "type": "string"
-          },
           "target_node_id": {
             "description": "Target plugin node id.",
             "title": "Target Node Id",
             "type": "string"
+          },
+          "target_path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Target Path",
+            "type": "array"
           },
           "target_pin_id": {
             "description": "Target input pin id.",
@@ -3376,12 +3512,13 @@
         "required": [
           "target_node_id",
           "target_pin_id",
-          "target_field"
+          "target_path"
         ],
         "title": "SocketControlRequest",
         "type": "object"
       },
       "SocketSinkRequest": {
+        "additionalProperties": false,
         "example": {
           "path": "D:/OpenOcean/exports/oob-output.shd",
           "sink_kind": "save_artifact",
@@ -3412,15 +3549,25 @@
             "title": "Sink Kind",
             "type": "string"
           },
-          "source_field": {
-            "description": "Source field path, e.g. artifacts.",
-            "title": "Source Field",
-            "type": "string"
-          },
           "source_node_id": {
             "description": "Source plugin node id.",
             "title": "Source Node Id",
             "type": "string"
+          },
+          "source_path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Source Path",
+            "type": "array"
           },
           "source_pin_id": {
             "description": "Source output pin id.",
@@ -3431,7 +3578,7 @@
         "required": [
           "source_node_id",
           "source_pin_id",
-          "source_field",
+          "source_path",
           "sink_kind"
         ],
         "title": "SocketSinkRequest",
@@ -3471,6 +3618,37 @@
           }
         },
         "title": "StatusPayload",
+        "type": "object"
+      },
+      "StructuredContentResponse": {
+        "properties": {
+          "content": {
+            "deprecated": true,
+            "readOnly": true,
+            "title": "Content",
+            "type": "string"
+          },
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "data",
+          "content"
+        ],
+        "title": "StructuredContentResponse",
         "type": "object"
       },
       "TraceEventsResponse": {
@@ -3651,10 +3829,22 @@
         "type": "object"
       },
       "UpdateNodeFieldRequest": {
+        "additionalProperties": false,
         "properties": {
-          "field_path": {
-            "title": "Field Path",
-            "type": "string"
+          "path": {
+            "description": "Field path segments; empty means whole object.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Path",
+            "type": "array"
           },
           "pin_id": {
             "title": "Pin Id",
@@ -3666,7 +3856,7 @@
         },
         "required": [
           "pin_id",
-          "field_path",
+          "path",
           "value"
         ],
         "title": "UpdateNodeFieldRequest",
@@ -6800,7 +6990,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FileContentResponse"
+                  "$ref": "#/components/schemas/StructuredContentResponse"
                 }
               }
             },
@@ -7076,7 +7266,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FileContentResponse"
+                  "$ref": "#/components/schemas/StructuredContentResponse"
                 }
               }
             },

@@ -39,7 +39,7 @@ namespace openocean::app::engine {
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
 [[nodiscard]] Result<std::vector<BlueprintNodeTemplate>> RunPreparation::list_templates_locked()
-    const {
+    const try {
     auto out = builtin_node_templates();
     auto plugins = plugin::list_installed_plugins(config.plugin_store_root);
     if (plugins.is_error()) {
@@ -55,6 +55,9 @@ using Json = nlohmann::ordered_json;
         append_plugin_templates(package.value(), out);
     }
     return Result<std::vector<BlueprintNodeTemplate>>::Ok(std::move(out));
+} catch (const std::exception& error) {
+    return Result<std::vector<BlueprintNodeTemplate>>::Error(ErrorCode::kSchemaViolation,
+                                                             error.what());
 }
 
 [[nodiscard]] Result<ProductCompileCatalog> RunPreparation::build_compile_catalog() const {
@@ -175,7 +178,15 @@ using Json = nlohmann::ordered_json;
         auto payload_it = payloads.find(node.id);
         Json payload_json = Json::object();
         if (payload_it != payloads.end()) {
-            payload_json = payload_to_json(payload_it->second);
+            auto decoded = payload_to_json(payload_it->second);
+            if (!decoded.ok()) {
+                auto diagnostic = diagnostics::Diagnostic::error("OO-APP-PAYLOAD-001",
+                                                                 decoded.status().message());
+                diagnostic.node_id = node.id;
+                diagnostics.push_back(std::move(diagnostic));
+                continue;
+            }
+            payload_json = decoded.value();
         }
         for (const auto& templ : templates.value()) {
             if (!template_matches_node(templ, node)) continue;
@@ -193,10 +204,8 @@ using Json = nlohmann::ordered_json;
                                                  edge.to_node_id == node.id &&
                                                  edge.to_pin_id == socket.pin_id;
                                       })
-                        : target_field_already_bound(graph, node.id, socket.pin_id,
-                                                     socket.field_path) ||
-                              whole_value_pin_connected(graph, node.id, socket.pin_id,
-                                                        socket.field_path);
+                        : target_field_already_bound(graph, node.id, socket.pin_id, socket.path) ||
+                              whole_value_pin_connected(graph, node.id, socket.pin_id, socket.path);
                 if (socket.socket_kind == "exec") {
                     if (!connected) {
                         auto diagnostic = diagnostics::Diagnostic::error(
@@ -210,7 +219,7 @@ using Json = nlohmann::ordered_json;
                     }
                     continue;
                 }
-                const bool has_payload = read_json_path_exists(payload_json, socket.field_path);
+                const bool has_payload = read_json_path_exists(payload_json, socket.path);
                 if (!connected && !has_payload && socket.default_value.empty()) {
                     auto diagnostic = diagnostics::Diagnostic::error(
                         "OO-APP-SOCKET-002",

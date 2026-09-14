@@ -14,7 +14,7 @@ export interface GraphResponse {
   ok: boolean;
   session_id: string;
   graph_revision: number;
-  graph_json: OpenOceanGraph;
+  graph: OpenOceanGraph;
 }
 
 export interface BlueprintDocument {
@@ -28,7 +28,7 @@ export interface BlueprintDocument {
 }
 
 export interface BlueprintDocumentResponse extends GraphResponse {
-  blueprint_document_json: BlueprintDocument;
+  blueprint_document: BlueprintDocument;
 }
 
 export interface OpenOceanGraph {
@@ -125,10 +125,14 @@ export interface BlueprintNodeTemplate {
 }
 
 export interface BlueprintSocketDescriptor {
+  path?: (string | number)[];
+  default_data?: unknown;
+  has_default?: boolean;
+  handle_id?: string;
   socket_id: string;
+  field_path: string;
   node_template_id: string;
   pin_id: string;
-  field_path: string;
   direction: 'input' | 'output';
   socket_kind?: 'data' | 'exec' | 'parameter' | string;
   schema_version?: string;
@@ -171,7 +175,7 @@ export interface AdapterRecommendation {
 }
 
 export interface ConnectionCandidate {
-  source_pin_id: string; source_field: string; target_pin_id: string; target_field: string;
+  source_pin_id: string; source_path: (string | number)[]; target_pin_id: string; target_path: (string | number)[];
   status: string;
 }
 
@@ -184,7 +188,7 @@ export interface GraphMutationResponse {
   updated_node_id?: string;
   affected_binding_count?: number;
   connection_candidates?: ConnectionCandidate[];
-  graph_json: OpenOceanGraph;
+  graph: OpenOceanGraph;
 }
 
 export async function createSession(sessionId: string): Promise<SessionResponse> {
@@ -246,7 +250,7 @@ export async function createSocketControl(
   request: {
     target_node_id: string;
     target_pin_id: string;
-    target_field: string;
+    target_path: (string | number)[];
     control_kind?: string;
     value?: unknown;
   },
@@ -265,7 +269,7 @@ export async function createSocketSink(
   request: {
     source_node_id: string;
     source_pin_id: string;
-    source_field: string;
+    source_path: (string | number)[];
     sink_kind: 'save_json' | 'save_artifact' | 'plot_preview';
     path?: string;
   },
@@ -353,7 +357,7 @@ export async function connectExecSockets(
 }
 
 export async function connectBlueprintSockets(
-  sessionId: string, request: Record<string, string>,
+  sessionId: string, request: { source_node_id: string; source_pin_id: string; source_path: (string | number)[]; target_node_id: string; target_pin_id: string; target_path: (string | number)[] },
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/connections`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
@@ -387,11 +391,11 @@ export async function removeBlueprintConnection(
 }
 
 export async function updateNodeFieldValue(
-  sessionId: string, nodeId: string, pinId: string, fieldPath: string, value: unknown,
+  sessionId: string, nodeId: string, pinId: string, fieldPath: readonly (string | number)[], value: unknown,
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes/${encodeURIComponent(nodeId)}/fields`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin_id: pinId, field_path: fieldPath, value }),
+    body: JSON.stringify({ pin_id: pinId, path: fieldPath, value }),
   });
   await ensureOk(response, 'node field update failed');
   return response.json() as Promise<GraphMutationResponse>;

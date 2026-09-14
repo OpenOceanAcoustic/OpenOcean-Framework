@@ -1057,3 +1057,49 @@ TEST_CASE("openocean_app_host scenario reports structured failures",
     stdout_json = nlohmann::json::parse(read_text(temp.path / "bad_out.stdout"));
     REQUIRE_FALSE(stdout_json.at("ok").get<bool>());
 }
+
+TEST_CASE("AppHost structured capabilities and dual fields fail before mutation",
+          "[unit][app][host][structured]") {
+    TempRoot temp;
+    const auto workspace = temp.path / "workspace";
+    const auto input_path = temp.path / "input.ndjson";
+    const auto stdout_path = temp.path / "stdout.ndjson";
+    const auto stderr_path = temp.path / "stderr.txt";
+    std::ostringstream input;
+    input << nlohmann::json{{"id", "1"},
+                            {"command", "create_session"},
+                            {"session_id", "structured.session"},
+                            {"required_capabilities",
+                             nlohmann::json::array({"unknown.capability"})}}
+                 .dump()
+          << '\n';
+    input << nlohmann::json{{"id", "2"},
+                            {"command", "create_session"},
+                            {"session_id", "structured.session"}}
+                 .dump()
+          << '\n';
+    input << nlohmann::json{{"id", "3"},
+                            {"command", "set_graph_json"},
+                            {"session_id", "structured.session"},
+                            {"graph", nlohmann::json::object()},
+                            {"graph_json", "{}"}}
+                 .dump()
+          << '\n';
+    input << nlohmann::json{{"id", "4"},
+                            {"command", "export_graph_json"},
+                            {"session_id", "structured.session"}}
+                 .dump()
+          << '\n';
+    input << R"({"id":"duplicate","command":"probe","command":"create_session"})" << '\n';
+    input << nlohmann::json{{"id", "6"}, {"command", "shutdown"}}.dump() << '\n';
+    write_text(input_path, input.str());
+    REQUIRE(invoke_app_host_with_stdin({"interactive", "--workspace", workspace.string()},
+                                       input_path, stdout_path, stderr_path) == 0);
+    const auto responses = parse_ndjson_file(stdout_path);
+    REQUIRE(responses.size() == 6);
+    REQUIRE_FALSE(responses[0].at("ok").get<bool>());
+    REQUIRE(responses[1].at("ok").get<bool>());
+    REQUIRE_FALSE(responses[2].at("ok").get<bool>());
+    REQUIRE(responses[3].at("result").at("graph").at("id") == "structured.session.graph");
+    REQUIRE_FALSE(responses[4].at("ok").get<bool>());
+}

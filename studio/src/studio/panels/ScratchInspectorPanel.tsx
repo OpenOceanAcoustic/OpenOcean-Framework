@@ -86,10 +86,10 @@ export function ScratchInspectorPanel({
         />
         {connectionChoices?.candidates.length ? <div className="connection-choices">
           <strong>连接分析：选择来源或插入适配器</strong>
-          {connectionChoices.candidates.map(choice => <button type="button"
-            key={`${choice.source_pin_id}:${choice.source_field}:${choice.target_pin_id}:${choice.target_field}`}
+          {connectionChoices.candidates.map((choice, index) => <button type="button"
+            key={index}
             disabled={graphEditDisabled || choice.status !== "ambiguous"} onClick={() => onConnectCompatible(connectionChoices.sourceNodeId, choice)}>
-            {choice.source_pin_id}{choice.source_field ? `.${choice.source_field}` : ""} → {choice.target_pin_id}{choice.target_field ? `.${choice.target_field}` : ""}
+            {choice.source_pin_id}{choice.source_path.length ? ` / ${choice.source_path.map(String).join(" / ")}` : ""} → {choice.target_pin_id}{choice.target_path.length ? ` / ${choice.target_path.map(String).join(" / ")}` : ""}
             {choice.status === "adapter_required" ? "（需要显式适配器）" : choice.status === "incompatible" ? "（没有兼容输出）" : ""}
           </button>)}
         </div> : null}

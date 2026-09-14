@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from openocean_service.adapters.app_host import AppHostError
+from openocean_service.models.structured import object_copy, parse_json
 
 
 
@@ -92,12 +93,13 @@ class ObservationService:
         return {"ok": True, "run_id": run_id, **data}
 
 
-    def read_snapshot(self, run_id: str) -> tuple[Path, str]:
+    def read_snapshot(self, run_id: str) -> tuple[Path, dict]:
         run = self.store.get_run(run_id)
-        return self._read_run_file(run.snapshot_path, "snapshot")
+        path, text = self._read_run_file(run.snapshot_path, "snapshot")
+        return path, object_copy(parse_json(text))
 
 
-    def read_preview(self, run_id: str, output_id: str) -> tuple[Path, str]:
+    def read_preview(self, run_id: str, output_id: str) -> tuple[Path, dict]:
         run = self.store.get_run(run_id)
         if not run.snapshot_path:
             raise FileNotFoundError("run has no published snapshot")
@@ -107,7 +109,7 @@ class ObservationService:
             snapshot_bytes = stream.read(16 * 1024 * 1024 + 1)
         if len(snapshot_bytes) > 16 * 1024 * 1024:
             raise ValueError("snapshot exceeds preview discovery byte limit")
-        snapshot = json.loads(snapshot_bytes)
+        snapshot = parse_json(snapshot_bytes.decode("utf-8"))
         if not isinstance(snapshot, dict) or not isinstance(snapshot.get("metadata"), dict):
             raise ValueError("snapshot metadata is invalid")
         if snapshot["metadata"].get("run_id") != run_id:
@@ -134,10 +136,10 @@ class ObservationService:
             raise ValueError("preview byte count does not match the snapshot")
         if hashlib.sha256(raw).hexdigest() != matched.group(1):
             raise ValueError("preview digest does not match the snapshot")
-        payload = json.loads(raw)
+        payload = parse_json(raw.decode("utf-8"))
         if not isinstance(payload, dict) or payload.get("format") != "openocean.scalar-grid.v1":
             raise ValueError("preview format is invalid")
-        return path, raw.decode("utf-8")
+        return path, object_copy(payload)
 
 
     def read_report(self, run_id: str) -> tuple[Path, str]:
@@ -152,6 +154,10 @@ class ObservationService:
         path.relative_to(self.config.workspace_root)
         if not path.is_file():
             raise FileNotFoundError(f"{label} file not found: {path}")
-        return path, path.read_text(encoding="utf-8", errors="replace")
+        with path.open("rb") as stream:
+            data = stream.read(16 * 1024 * 1024 + 1)
+        if len(data) > 16 * 1024 * 1024:
+            raise ValueError(f"{label} exceeds the file byte budget")
+        return path, data.decode("utf-8")
 
 

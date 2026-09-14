@@ -1,4 +1,5 @@
 #include "host_internal.hpp"
+#include "openocean/io/json.hpp"
 
 namespace openocean::app_host {
 
@@ -9,7 +10,9 @@ int run_scenario(const ScenarioOptions& options) {
         return 2;
     }
 
-    auto scenario = Json::parse(text.value(), nullptr, false);
+    auto decoded =
+        io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = kMaxScenarioBytes});
+    Json scenario = decoded.ok() ? Json(decoded.value()) : Json();
     if (!scenario.is_object() || !scenario.contains("commands") ||
         !scenario.at("commands").is_array()) {
         auto status = host_status(openocean::ErrorCode::kJsonSyntax,

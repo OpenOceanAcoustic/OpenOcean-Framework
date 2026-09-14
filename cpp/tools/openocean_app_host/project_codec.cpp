@@ -61,15 +61,18 @@ namespace openocean::app_host {
 
 [[nodiscard]] Json composite_binding_json(
     const openocean::plugin::CompositePublicPortBinding& binding) {
-    return Json{{"public_pin_id", binding.public_pin_id},
-                {"direction", std::string(openocean::plugin::to_string(binding.direction))},
-                {"kind", std::string(openocean::plugin::to_string(binding.kind))},
-                {"schema_id", binding.schema_id},
-                {"type_id", binding.type_id},
-                {"internal_asset_id", binding.internal_asset_id},
-                {"internal_node_id", binding.internal_node_id},
-                {"internal_pin_id", binding.internal_pin_id},
-                {"field_path", binding.field_path}};
+    return Json{
+        {"public_pin_id", binding.public_pin_id},
+        {"direction", std::string(openocean::plugin::to_string(binding.direction))},
+        {"kind", std::string(openocean::plugin::to_string(binding.kind))},
+        {"schema_id", binding.schema_id},
+        {"type_id", binding.type_id},
+        {"internal_asset_id", binding.internal_asset_id},
+        {"internal_node_id", binding.internal_node_id},
+        {"internal_pin_id", binding.internal_pin_id},
+        {"path", binding.path
+                     ? binding.path->to_json()
+                     : core::FieldPath::parse_legacy_dot(binding.field_path).value().to_json()}};
 }
 
 [[nodiscard]] Json dependency_json(const openocean::plugin::PluginDependencySpec& dependency) {
@@ -82,8 +85,8 @@ namespace openocean::app_host {
 [[nodiscard]] Json composite_inspection_json(
     const openocean::app::CompositePackageInspection& inspection) {
     Json documents = Json::object();
-    for (const auto& [id, document] : inspection.asset_documents) {
-        documents[id] = Json::parse(document);
+    for (const auto& [id, document] : inspection.assets_by_id) {
+        documents[id] = document.to_json_value();
     }
     Json assets = Json::array();
     for (const auto& asset : inspection.assets) assets.push_back(composite_asset_json(asset));
@@ -149,7 +152,9 @@ parse_composite_bindings(const Json& command) {
         binding.internal_asset_id = value.value("internal_asset_id", std::string{});
         binding.internal_node_id = value.value("internal_node_id", std::string{});
         binding.internal_pin_id = value.value("internal_pin_id", std::string{});
-        binding.field_path = value.value("field_path", std::string{});
+        auto path = field_path_value(value, "path", "field_path");
+        if (!path.ok()) return openocean::Result<decltype(bindings)>::Error(path.status());
+        binding.path = path.value();
         bindings.push_back(std::move(binding));
     }
     return openocean::Result<decltype(bindings)>::Ok(std::move(bindings));
@@ -210,9 +215,10 @@ parse_blueprint_transaction(const Json& command) {
             if (!item.contains("asset"))
                 return openocean::Result<openocean::project::BlueprintTransaction>::Error(
                     command_field_missing(kind, "asset"));
-            auto asset = openocean::project::BlueprintAsset::from_json(
-                item["asset"].is_string() ? item["asset"].get<std::string>()
-                                          : item["asset"].dump());
+            auto asset = item["asset"].is_string()
+                             ? openocean::project::BlueprintAsset::from_json(
+                                   item["asset"].get<std::string>())
+                             : openocean::project::BlueprintAsset::from_json_value(item["asset"]);
             if (asset.is_error())
                 return openocean::Result<openocean::project::BlueprintTransaction>::Error(
                     asset.status());

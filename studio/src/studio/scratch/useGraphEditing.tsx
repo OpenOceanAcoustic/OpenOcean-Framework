@@ -1,3 +1,4 @@
+import { legacyFieldPath, type SocketHandleRegistry } from '../../blueprint/fieldPath';
 import { RequestScope } from "./requestScope";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type Connection, type Edge, type Node, useEdgesState, useNodesState } from '@xyflow/react';
@@ -60,14 +61,14 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             updateNodePayloadDrafts(value);
     };
     function activateDocument(nextSession: string, document: BlueprintDocumentResponse, metadata: Record<string, PluginInspectResponse> = pluginMetadata) {
-        const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
-        const converted = graphToReactFlow(document.graph_json, { pluginMetadata: metadata, nodeTemplates, payloadDrafts: payloads });
+        const payloads = document.blueprint_document.node_payloads as Record<string, Record<string, unknown>>;
+        const converted = graphToReactFlow(document.graph, { sessionId: nextSession, pluginMetadata: metadata, nodeTemplates, payloadDrafts: payloads });
         setSessionId(nextSession);
         updateNodes(converted.nodes);
         updateEdges(converted.edges);
         updateNodePayloadDrafts(payloads);
         updateGraphRevision(document.graph_revision);
-        updateExecutionModel(document.graph_json.execution_model ?? 'dataflow');
+        updateExecutionModel(document.graph.execution_model ?? 'dataflow');
         // The next render initializes that session's independent revision/queue.
         if (nextSession === sessionId)
             graphRevisionRef.current = document.graph_revision;
@@ -82,8 +83,8 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             return appendLog('execution model update blocked: active run');
         try {
             const document = await authoringQueueRef.current.run(() => setGraphExecutionModel(sessionId, value, graphRevisionRef.current));
-            const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
-            const converted = graphToReactFlow(document.graph_json, {
+            const payloads = document.blueprint_document.node_payloads as Record<string, Record<string, unknown>>;
+            const converted = graphToReactFlow(document.graph, { sessionId,
                 pluginMetadata,
                 payloadDrafts: payloads,
                 nodeTemplates: nodeTemplates,
@@ -120,7 +121,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             return;
         setNodePayloadDrafts((current) => {
             const base = structuredClone(current[selectedNodeId] ?? {});
-            setPathValue(base, field.id, normalizeFieldInput(field, rawValue));
+            setPathValue(base, field.path ?? legacyFieldPath(field.id), normalizeFieldInput(field, rawValue));
             return { ...current, [selectedNodeId]: base };
         });
     }
@@ -128,7 +129,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
         if (!selectedNodeId)
             return;
         try {
-            await applyRevisionedPatch([{ kind: 'set_node_payload_json', node_id: selectedNodeId, payload_json: JSON.stringify(nodePayloadDrafts[selectedNodeId] ?? {}) }]);
+            await applyRevisionedPatch([{ kind: 'set_node_payload_json', node_id: selectedNodeId, payload: nodePayloadDrafts[selectedNodeId] ?? {} }]);
             appendLog(`node payload updated ${selectedNodeId}`);
         }
         catch (error) {
@@ -175,11 +176,11 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             try {
                 const result = await connectExecSockets(sessionId, {
                     source_node_id: connection.source,
-                    source_pin_id: connection.sourceHandle,
+                    source_pin_id: parseFieldHandle(connection.sourceHandle, sourceNode?.data.handleRegistry as SocketHandleRegistry)?.pin ?? '',
                     target_node_id: connection.target,
-                    target_pin_id: connection.targetHandle,
+                    target_pin_id: parseFieldHandle(connection.targetHandle, targetNode?.data.handleRegistry as SocketHandleRegistry)?.pin ?? '',
                 });
-                const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplates });
+                const converted = graphToReactFlow(result.graph, { sessionId, pluginMetadata, nodeTemplates: nodeTemplates });
                 setNodes(converted.nodes);
                 setEdges(converted.edges);
                 recordGraphRevision(result.graph_revision);
@@ -191,24 +192,24 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             }
             return;
         }
-        const sourceHandle = parseFieldHandle(connection.sourceHandle);
-        const targetHandle = parseFieldHandle(connection.targetHandle);
+        const sourceHandle = parseFieldHandle(connection.sourceHandle, nodes.find(n => n.id === connection.source)?.data.handleRegistry as SocketHandleRegistry | undefined);
+        const targetHandle = parseFieldHandle(connection.targetHandle, nodes.find(n => n.id === connection.target)?.data.handleRegistry as SocketHandleRegistry | undefined);
         if (!connection.source || !connection.target || !sourceHandle || !targetHandle)
             return appendLog('field connection ignored: missing endpoint');
         try {
             const result = await connectBlueprintSockets(sessionId, {
                 source_node_id: connection.source,
                 source_pin_id: sourceHandle.pin,
-                source_field: sourceHandle.field,
+                source_path: [...sourceHandle.path],
                 target_node_id: connection.target,
                 target_pin_id: targetHandle.pin,
-                target_field: targetHandle.field,
+                target_path: [...targetHandle.path],
             });
-            const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplates });
+            const converted = graphToReactFlow(result.graph, { sessionId, pluginMetadata, nodeTemplates: nodeTemplates });
             setNodes(converted.nodes);
             setEdges(converted.edges);
             recordGraphRevision(result.graph_revision);
-            appendLog(`field linked ${sourceHandle.field} -> ${targetHandle.field}`);
+            appendLog(`field linked ${sourceHandle.path.map(String).join(' / ')} -> ${targetHandle.path.map(String).join(' / ')}`);
         }
         catch (error) {
             appendError(error);
@@ -244,7 +245,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             if (!isCurrent()) return;
             setConnectionChoices({ sourceNodeId, targetNodeId: selectedNodeId, revision: result.graph_revision,
                 candidates: (result.connection_candidates ?? []).filter(c => c.status === "ambiguous" || c.status === "adapter_required" || c.status === "incompatible") });
-            const converted = graphToReactFlow(result.graph_json, { pluginMetadata, nodeTemplates: nodeTemplates });
+            const converted = graphToReactFlow(result.graph, { sessionId, pluginMetadata, nodeTemplates: nodeTemplates });
             setNodes(converted.nodes);
             setEdges(converted.edges);
             recordGraphRevision(result.graph_revision);
@@ -268,7 +269,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             }
             if (!mutation)
                 return;
-            const converted = graphToReactFlow(mutation.graph_json, {
+            const converted = graphToReactFlow(mutation.graph, { sessionId,
                 pluginMetadata,
                 payloadDrafts: nodePayloadDrafts,
                 nodeTemplates: nodeTemplates,
@@ -286,8 +287,8 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
     async function reloadCurrentDocument() {
         try {
             const document = await getBlueprintDocument(sessionId);
-            const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
-            const converted = graphToReactFlow(document.graph_json, {
+            const payloads = document.blueprint_document.node_payloads as Record<string, Record<string, unknown>>;
+            const converted = graphToReactFlow(document.graph, { sessionId,
                 pluginMetadata,
                 payloadDrafts: payloads,
                 nodeTemplates: nodeTemplates,
@@ -295,7 +296,7 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             setNodes(converted.nodes);
             setEdges(converted.edges);
             setNodePayloadDrafts(payloads);
-            setExecutionModel(document.graph_json.execution_model ?? 'dataflow');
+            setExecutionModel(document.graph.execution_model ?? 'dataflow');
             recordGraphRevision(document.graph_revision);
         }
         catch (error) {
@@ -307,11 +308,11 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             return appendLog('field edit blocked: active run');
         setNodePayloadDrafts((current) => {
             const payload = structuredClone(current[nodeId] ?? {});
-            setPathValue(payload, field.id, value);
+            setPathValue(payload, field.path ?? legacyFieldPath(field.id), value);
             return { ...current, [nodeId]: payload };
         });
         try {
-            const mutation = await updateNodeFieldValue(sessionId, nodeId, pinId, field.id, value);
+            const mutation = await updateNodeFieldValue(sessionId, nodeId, pinId, field.path ?? legacyFieldPath(field.id), value);
             recordGraphRevision(mutation.graph_revision);
             appendLog(`field updated ${nodeId}.${field.id}`);
         }
@@ -329,8 +330,8 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
         try {
             await applyRevisionedPatch([{ kind: 'remove_node', node_id: nodeId }]);
             const document = await getBlueprintDocument(sessionId);
-            const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
-            const converted = graphToReactFlow(document.graph_json, { pluginMetadata, payloadDrafts: payloads, nodeTemplates: nodeTemplates });
+            const payloads = document.blueprint_document.node_payloads as Record<string, Record<string, unknown>>;
+            const converted = graphToReactFlow(document.graph, { sessionId, pluginMetadata, payloadDrafts: payloads, nodeTemplates: nodeTemplates });
             setNodes(converted.nodes);
             setEdges(converted.edges);
             setNodePayloadDrafts(payloads);
@@ -365,8 +366,8 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
                     metadata: { ...current, ui: currentUi },
                 }]);
             const document = await getBlueprintDocument(sessionId);
-            const payloads = document.blueprint_document_json.node_payloads as Record<string, Record<string, unknown>>;
-            const converted = graphToReactFlow(document.graph_json, {
+            const payloads = document.blueprint_document.node_payloads as Record<string, Record<string, unknown>>;
+            const converted = graphToReactFlow(document.graph, { sessionId,
                 pluginMetadata,
                 payloadDrafts: payloads,
                 nodeTemplates: nodeTemplates,
@@ -387,12 +388,12 @@ export function useGraphEditing({ pluginMetadata, graphEditDisabled, appendLog, 
             return false;
         const data = node.data as unknown as Partial<FlowNodeData & PluginNodeData>;
         if (Array.isArray(data.sockets)) {
-            return data.sockets.some((socket) => socket.pin_id === handleId &&
+            return data.sockets.some((socket) => socket.handle_id === handleId &&
                 socket.direction === direction &&
                 socket.socket_kind === 'exec');
         }
         const sockets = direction === 'input' ? data.execInputs : data.execOutputs;
-        return sockets?.some((socket) => socket.pin_id === handleId) ?? false;
+        return sockets?.some((socket) => socket.handle_id === handleId) ?? false;
     }
     return { connectionChoices: connectionChoices?.targetNodeId === selectedNodeId ? connectionChoices : null, activateDocument, nodes, setNodes, onNodesChange, edges, setEdges, onEdgesChange, sessionId, setSessionId, graphRevision, setGraphRevision, executionModel, setExecutionModel, graphRevisionRef, authoringQueueRef, nodePayloadDrafts, setNodePayloadDrafts, recordGraphRevision, changeExecutionModel, applyRevisionedPatch, updateSelectedNodePayload, applySelectedNodePayload, persistNodePosition, connectFields, connectAllCompatibleFields, deleteConnections, reloadCurrentDocument, updateInlineField, deleteNode, updateNodeInstanceAlias };
 }

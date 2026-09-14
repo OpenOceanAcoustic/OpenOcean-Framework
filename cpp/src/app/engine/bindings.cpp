@@ -17,19 +17,31 @@
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/blueprint/node.hpp"
 #include "openocean/blueprint/pin.hpp"
+#include "openocean/contracts/domain_contract.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "templates.hpp"
 
 namespace openocean::app::engine {
+Result<FieldPath> request_field_path(const std::optional<FieldPath>& path,
+                                     std::string_view legacy) {
+    if (path && !legacy.empty())
+        return Result<FieldPath>::Error(Status::Error(
+            ErrorCode::kInvalidArgument, "dual field path representations are forbidden"));
+    return path ? Result<FieldPath>::Ok(*path) : FieldPath::parse_legacy_dot(legacy);
+}
+FieldPath literal_field_path(std::string key) {
+    return FieldPath::from_segments({core::FieldPathSegment::key(std::move(key))}).value();
+}
+
 namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
 [[nodiscard]] const BlueprintSocketDescriptor* find_socket(
     const std::vector<BlueprintNodeTemplate>& templates, const blueprint::Node& node,
-    std::string_view pin_id, std::string_view field_path, SocketDirection direction) {
+    std::string_view pin_id, const FieldPath& field_path, SocketDirection direction) {
     for (const auto& templ : templates) {
         if (!template_matches_node(templ, node)) continue;
         for (const auto& socket : templ.sockets) {
-            if (socket.pin_id == pin_id && socket.field_path == field_path &&
+            if (socket.pin_id == pin_id && socket.path == field_path &&
                 socket.direction == direction) {
                 return &socket;
             }
@@ -116,8 +128,8 @@ using Json = nlohmann::ordered_json;
 
 [[nodiscard]] blueprint::Edge make_field_binding_edge(
     std::string edge_id, std::string source_node_id, std::string source_pin_id,
-    std::string target_node_id, std::string target_pin_id, std::string source_field,
-    std::string target_field) {
+    std::string target_node_id, std::string target_pin_id, FieldPath source_field,
+    FieldPath target_field) {
     blueprint::Edge edge;
     edge.id = std::move(edge_id);
     edge.from_node_id = std::move(source_node_id);
@@ -128,18 +140,11 @@ using Json = nlohmann::ordered_json;
     // A complete contract connection uses the existing direct-binding Runtime path.
     if (source_field.empty() && target_field.empty()) return edge;
     contracts::FieldBinding binding;
-    binding.target_field = std::move(target_field);
-    binding.source =
-        contracts::BindingSource::upstream_field(edge.from_node_id, std::move(source_field));
+    binding.target_path = std::move(target_field);
+    binding.source = contracts::BindingSource::upstream_field(edge.from_node_id, "");
+    binding.source.path = std::move(source_field);
     edge.field_bindings.push_back(std::move(binding));
     return edge;
-}
-
-[[nodiscard]] Json parse_json_or_string(std::string_view text) {
-    if (text.empty()) return nullptr;
-    auto parsed = Json::parse(text, nullptr, false);
-    if (!parsed.is_discarded()) return parsed;
-    return std::string(text);
 }
 
 [[nodiscard]] SocketValueKind infer_value_kind(const BlueprintSocketDescriptor& socket) {
@@ -200,9 +205,9 @@ using Json = nlohmann::ordered_json;
 
 [[nodiscard]] Json default_value_for_kind(SocketValueKind kind,
                                           const BlueprintSocketDescriptor& socket,
-                                          std::string_view override_json) {
-    if (!override_json.empty()) return parse_json_or_string(override_json);
-    if (!socket.default_value.empty()) return parse_json_or_string(socket.default_value);
+                                          const std::optional<nlohmann::json>& override_value) {
+    if (override_value) return *override_value;
+    if (socket.default_data) return *socket.default_data;
     switch (kind) {
         case SocketValueKind::kNumber:
             return 0.0;
@@ -316,13 +321,18 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] bool target_field_already_bound(const blueprint::Graph& graph,
                                               std::string_view target_node_id,
                                               std::string_view target_pin_id,
-                                              std::string_view target_field) {
+                                              const FieldPath& target_field) {
     for (const auto& edge : graph.edges) {
         if (edge.to_node_id != target_node_id || edge.to_pin_id != target_pin_id) continue;
         if (edge.kind != blueprint::EdgeKind::kData) continue;
         if (target_field.empty() || edge.field_bindings.empty()) return true;
         for (const auto& binding : edge.field_bindings) {
-            if (binding.target_field.empty() || binding.target_field == target_field) return true;
+            if ((binding.target_path ? binding.target_path->empty()
+                                     : binding.target_field.empty()) ||
+                (binding.target_path
+                     ? *binding.target_path
+                     : FieldPath::parse_legacy_dot(binding.target_field).value()) == target_field)
+                return true;
         }
     }
     return false;
@@ -331,70 +341,31 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] bool whole_value_pin_connected(const blueprint::Graph& graph,
                                              std::string_view target_node_id,
                                              std::string_view target_pin_id,
-                                             std::string_view target_field) {
-    if (target_field != "value") return false;
+                                             const FieldPath& target_field) {
+    if (target_field != literal_field_path("value")) return false;
     return std::any_of(graph.edges.begin(), graph.edges.end(), [&](const blueprint::Edge& edge) {
         return edge.to_node_id == target_node_id && edge.to_pin_id == target_pin_id &&
                edge.field_bindings.empty();
     });
 }
 
-[[nodiscard]] bool read_json_path_exists(const Json& object, std::string_view path) {
-    if (!object.is_object() || path.empty()) return false;
-    const Json* cursor = &object;
-    std::size_t start = 0;
-    while (start <= path.size()) {
-        const auto end = path.find('.', start);
-        const auto part = std::string(
-            path.substr(start, end == std::string_view::npos ? path.size() - start : end - start));
-        if (part.empty() || !cursor->is_object()) return false;
-        const auto it = cursor->find(part);
-        if (it == cursor->end()) return false;
-        if (end == std::string_view::npos) return true;
-        cursor = &(*it);
-        start = end + 1U;
-    }
-    return false;
+[[nodiscard]] bool read_json_path_exists(const Json& object, const FieldPath& path) {
+    return path.read(object).ok();
+}
+[[nodiscard]] Status write_json_path(Json& object, const FieldPath& path, Json value) {
+    nlohmann::json candidate = object;
+    auto status = path.assign(candidate, std::move(value), true);
+    if (status.ok()) object = std::move(candidate);
+    return status;
 }
 
-[[nodiscard]] Status write_json_path(Json& object, std::string_view path, Json value) {
-    if (!object.is_object() || path.empty()) {
-        return app_status(ErrorCode::kInvalidArgument,
-                          "field path requires an object and a non-empty path", "field_path",
-                          "Use a dot-separated plugin field path.");
-    }
-    Json* cursor = &object;
-    std::size_t start = 0;
-    while (start <= path.size()) {
-        const auto end = path.find('.', start);
-        const auto part = std::string(
-            path.substr(start, end == std::string_view::npos ? path.size() - start : end - start));
-        if (part.empty()) {
-            return app_status(ErrorCode::kInvalidArgument, "field path contains an empty segment",
-                              "field_path", "Use non-empty dot-separated field names.");
-        }
-        if (end == std::string_view::npos) {
-            (*cursor)[part] = std::move(value);
-            return Status::Ok();
-        }
-        auto& next = (*cursor)[part];
-        if (next.is_null()) next = Json::object();
-        if (!next.is_object()) {
-            return app_status(ErrorCode::kTypeMismatch, "field path traverses a non-object value",
-                              "field_path", "Use a valid leaf path from the plugin schema.");
-        }
-        cursor = &next;
-        start = end + 1U;
-    }
-    return Status::Ok();
-}
-[[nodiscard]] bool socket_contracts_compatible(const BlueprintSocketDescriptor& source,
-                                               const BlueprintSocketDescriptor& target) {
+bool socket_contracts_compatible(const BlueprintSocketDescriptor& source,
+                                 const BlueprintSocketDescriptor& target) {
     if (source.socket_kind != "data" || target.socket_kind != "data") return false;
-    if (source.field_path.empty() || target.field_path.empty()) {
-        return source.field_path.empty() && target.field_path.empty() &&
-               !source.schema_id.empty() && source.schema_id == target.schema_id &&
-               !source.schema_version.empty() && source.schema_version == target.schema_version &&
+    if (source.path.empty() || target.path.empty()) {
+        return source.path.empty() && target.path.empty() && !source.schema_id.empty() &&
+               source.schema_id == target.schema_id && !source.schema_version.empty() &&
+               source.schema_version == target.schema_version &&
                (target.role.empty() || source.role == target.role);
     }
     const bool type_compatible =

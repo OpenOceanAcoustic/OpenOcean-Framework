@@ -26,12 +26,16 @@ export interface PluginInstallResponse {
 }
 
 export interface PluginPayloadField {
+  path?: (string | number)[];
+  has_default?: boolean;
+  default_data?: unknown;
   id: string;
   display_name?: string;
   display_order?: number;
   type?: string;
   required?: boolean;
   default_value?: string;
+  default_value_object?: unknown;
   unit?: string;
   description?: string;
   enum_values?: string[];

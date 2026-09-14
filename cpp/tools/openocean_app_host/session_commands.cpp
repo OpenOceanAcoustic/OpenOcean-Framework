@@ -3,11 +3,13 @@
 namespace openocean::app_host {
 
 std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
-                                     const fs::path& workspace_root, const Json& command) {
+                                     const fs::path& workspace_root, const Json& command,
+                                     CommandKind kind) {
     const auto name = command.value("command", std::string{});
-    if (name == "probe") {
+    if (kind == CommandKind::kProbe) {
         auto out = command_success(name);
         out["host"] = "openocean_app_host";
+        out["capabilities"] = Json::array({"structured_documents.v1", "field_path_segments.v1"});
         out["version"] = openocean::library_version().to_string();
         out["workspace_root"] = workspace_root.string();
         auto plugins = engine.list_plugins();
@@ -30,7 +32,7 @@ std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "list_control_commands") {
+    if (kind == CommandKind::kListControlCommands) {
         auto out = command_success(name);
         out["contract_version"] = std::string(openocean::app::kApplicationControlContractVersion);
         out["commands"] = Json::array();
@@ -41,7 +43,7 @@ std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "create_session") {
+    if (kind == CommandKind::kCreateSession) {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty())
             return command_failure(name, command_field_missing(name, "session_id"));
@@ -52,7 +54,7 @@ std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "list_sessions") {
+    if (kind == CommandKind::kListSessions) {
         auto out = command_success(name);
         out["sessions"] = Json::array();
         for (const auto& session : engine.list_sessions()) {
@@ -61,7 +63,7 @@ std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "install_plugin") {
+    if (kind == CommandKind::kInstallPlugin) {
         const auto apkg = resolve_path(workspace_root, command, "apkg");
         if (apkg.empty()) return command_failure(name, command_field_missing(name, "apkg"));
         const auto mode_text = command.value("mode", std::string{"reject"});
@@ -86,7 +88,7 @@ std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "uninstall_plugin") {
+    if (kind == CommandKind::kUninstallPlugin) {
         const auto plugin_id = command.value("plugin_id", std::string{});
         const auto plugin_version = command.value("plugin_version", std::string{});
         if (plugin_id.empty()) {
@@ -105,7 +107,7 @@ std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "close_session") {
+    if (kind == CommandKind::kCloseSession) {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty())
             return command_failure(name, command_field_missing(name, "session_id"));

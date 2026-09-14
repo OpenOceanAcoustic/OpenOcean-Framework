@@ -1,24 +1,39 @@
 from __future__ import annotations
 
-import json
+from threading import Lock
 
 from openocean_service.adapters.app_host import AppHostError
 from openocean_service.state.memory_store import SessionRecord
 
-from .documents import _json_value
+from openocean_service.models.structured import object_copy
 
 
 class HostDocumentsService:
     def __init__(self, *, adapter, store):
         self.adapter = adapter
         self.store = store
+        self._capability_lock = Lock()
+        self._capabilities_checked = False
 
-    def _host_command(self, payload: dict) -> dict:
+    def _raw_command(self, payload: dict) -> dict:
         command = getattr(self.adapter, "command", None)
         if command is not None:
-            return command(payload)
-        result = self.adapter.scenario([payload], name=payload.get("command", "command")).result
-        return result["commands"][0]
+            return object_copy(command(object_copy(payload)))
+        result = self.adapter.scenario([object_copy(payload)], name=payload.get("command", "command")).result
+        return object_copy(result["commands"][0])
+
+    def _host_command(self, payload: dict) -> dict:
+        # Negotiate using a read-only command before any new-format mutation.
+        with self._capability_lock:
+            if not self._capabilities_checked:
+                probe = self._raw_command({"command": "probe"})
+                required = {"structured_documents.v1", "field_path_segments.v1"}
+                if not required.issubset(set(probe.get("capabilities", []))):
+                    raise ValueError("AppHost does not support structured document/path capabilities")
+                self._capabilities_checked = True
+        command = object_copy(payload)
+        command["required_capabilities"] = ["structured_documents.v1", "field_path_segments.v1"]
+        return self._raw_command(command)
 
 
     @staticmethod
@@ -62,16 +77,13 @@ class HostDocumentsService:
             )
             self._refresh_document_from_host(record)
             return
-        try:
-            document = json.loads(record.blueprint_document_json)
-        except json.JSONDecodeError:
-            document = {}
+        document = object_copy(record.blueprint_document)
         if isinstance(document, dict) and document.get("format") == "openocean.blueprint_document":
             self._host_command(
                 {
                     "command": "set_blueprint_document_json",
                     "session_id": self._host_session_id(record.session_id),
-                    "blueprint_document_json": record.blueprint_document_json,
+                    "blueprint_document": object_copy(record.blueprint_document),
                 }
             )
             return
@@ -90,7 +102,7 @@ class HostDocumentsService:
             {
                 "command": "set_graph_json",
                 "session_id": self._host_session_id(record.session_id),
-                "graph_json": record.graph_json,
+                "graph": object_copy(record.graph),
             }
         )
 
@@ -102,17 +114,14 @@ class HostDocumentsService:
                 "session_id": self._host_session_id(record.session_id),
             }
         )
-        text = exported.get("blueprint_document_json", "")
-        if not isinstance(text, str) or not text:
-            raise ValueError("app_host did not return Blueprint document JSON")
-        document = json.loads(text)
-        if not isinstance(document, dict) or document.get("format") != "openocean.blueprint_document":
+        document = object_copy(exported.get("blueprint_document"))
+        if document.get("format") != "openocean.blueprint_document":
             raise ValueError("app_host returned an invalid Blueprint document")
         graph = document.get("graph")
         if not isinstance(graph, dict):
             raise ValueError("Blueprint document graph must be an object")
-        record.blueprint_document_json = text
-        record.graph_json = json.dumps(graph, ensure_ascii=False, separators=(",", ":"))
+        record.blueprint_document = object_copy(document)
+        record.graph = object_copy(graph)
         record.graph_revision = int(document.get("revision", 0))
 
 
@@ -141,7 +150,7 @@ class HostDocumentsService:
             "updated_node_id": str(mutation.get("updated_node_id", "")),
             "affected_binding_count": int(mutation.get("affected_binding_count", 0)),
             "connection_candidates": mutation.get("connection_candidates", []),
-            "graph_json": _json_value(record.graph_json),
+            "graph": object_copy(record.graph),
         }
 
 

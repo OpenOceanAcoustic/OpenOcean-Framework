@@ -51,7 +51,7 @@ export interface CompositePublicPortBinding {
   internal_asset_id: string;
   internal_node_id: string;
   internal_pin_id: string;
-  field_path: string;
+  path: (string | number)[];
 }
 
 export interface ProjectResponse {

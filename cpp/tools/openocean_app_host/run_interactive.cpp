@@ -1,4 +1,5 @@
 #include "host_internal.hpp"
+#include "openocean/io/json.hpp"
 
 namespace openocean::app_host {
 
@@ -33,7 +34,8 @@ int run_interactive(const InteractiveOptions& options) {
             return 2;
         }
 
-        auto request = Json::parse(line, nullptr, false);
+        auto decoded = io::parse_json(line, io::JsonParseOptions{.max_bytes = kMaxScenarioBytes});
+        Json request = decoded.ok() ? Json(decoded.value()) : Json();
         if (!request.is_object()) {
             response = interactive_failure("", "",
                                            host_status(openocean::ErrorCode::kJsonSyntax,

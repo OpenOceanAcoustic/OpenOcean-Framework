@@ -11,6 +11,8 @@
 #include <utility>
 
 #include "openocean/cache/fingerprint.hpp"
+#include "openocean/io/json.hpp"
+#include "openocean/io/read_text_file.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean::project {
@@ -60,10 +62,9 @@ struct DurableRecord {
 }
 
 [[nodiscard]] Json state_json(const AssetState& state) {
-    return Json{
-        {"asset", state.asset.has_value() ? Json::parse(state.asset->to_json()) : Json(nullptr)},
-        {"relative_path", state.relative_path},
-        {"deleted", state.deleted}};
+    return Json{{"asset", state.asset.has_value() ? state.asset->to_json_value() : Json(nullptr)},
+                {"relative_path", state.relative_path},
+                {"deleted", state.deleted}};
 }
 
 [[nodiscard]] Json states_json(const std::vector<std::pair<AssetId, AssetState>>& states) {
@@ -140,7 +141,7 @@ struct DurableRecord {
     state.relative_path = json["relative_path"].get<std::string>();
     state.deleted = json["deleted"].get<bool>();
     if (!json["asset"].is_null()) {
-        auto asset = BlueprintAsset::from_json(json["asset"].dump());
+        auto asset = BlueprintAsset::from_json_value(json["asset"]);
         if (asset.is_error()) return Result<AssetState>::Error(asset.status());
         state.asset = std::move(asset).value();
     }
@@ -171,8 +172,7 @@ struct DurableRecord {
     return Result<std::vector<std::pair<AssetId, AssetState>>>::Ok(std::move(out));
 }
 
-[[nodiscard]] Result<DurableRecord> parse_record(std::string_view text) {
-    auto json = Json::parse(text, nullptr, false);
+[[nodiscard]] Result<DurableRecord> parse_record(const Json& json) {
     if (!json.is_object() || json.value("format", "") != "openocean.blueprint_transaction" ||
         json.value("format_version", 0U) != 1U || json.value("state", "") != "committed") {
         return Result<DurableRecord>::Error(workspace_error(
@@ -230,14 +230,14 @@ struct DurableRecord {
 
 [[nodiscard]] Result<std::pair<RecoveryCandidate, BlueprintAsset>> parse_recovery_file(
     const fs::path& path) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input.is_open())
-        return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(
-            workspace_error(ErrorCode::kFileNotFound, "recovery candidate cannot be opened",
-                            "recovery.path", "Refresh the recovery candidate list."));
-    std::ostringstream text;
-    text << input.rdbuf();
-    auto json = Json::parse(text.str(), nullptr, false);
+    auto text = io::read_text_file_bounded(path, 64U * 1024U * 1024U);
+    if (!text.ok())
+        return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(text.status());
+    auto decoded =
+        io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 64U * 1024U * 1024U});
+    if (!decoded.ok())
+        return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(decoded.status());
+    const Json json = decoded.value();
     if (!json.is_object() || json.value("format", "") != "openocean.blueprint_autosave" ||
         json.value("format_version", 0U) != 1U || !json.contains("asset")) {
         return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(
@@ -252,7 +252,7 @@ struct DurableRecord {
         auto asset_id = AssetId::parse(json.at("asset_id").get<std::string>());
         if (asset_id.is_error())
             return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(asset_id.status());
-        auto asset = BlueprintAsset::from_json(json.at("asset").dump());
+        auto asset = BlueprintAsset::from_json_value(json.at("asset"));
         if (asset.is_error())
             return Result<std::pair<RecoveryCandidate, BlueprintAsset>>::Error(asset.status());
         if (asset.value().asset_id != asset_id.value()) {
@@ -404,11 +404,12 @@ Result<ProjectWorkspace> ProjectWorkspace::open(ProjectStore store) {
             "Repair filesystem permissions before opening the project."));
     std::sort(journal_paths.begin(), journal_paths.end());
     for (const auto& path : journal_paths) {
-        std::ifstream input(path, std::ios::binary);
-        std::ostringstream text;
-        text << input.rdbuf();
-        input.close();
-        const auto envelope = Json::parse(text.str(), nullptr, false);
+        auto text = io::read_text_file_bounded(path, 64U * 1024U * 1024U);
+        if (!text.ok()) return Result<ProjectWorkspace>::Error(text.status());
+        auto decoded =
+            io::parse_json(text.value(), io::JsonParseOptions{.max_bytes = 64U * 1024U * 1024U});
+        if (!decoded.ok()) return Result<ProjectWorkspace>::Error(decoded.status());
+        const Json envelope = decoded.value();
         if (envelope.is_object() && envelope.value("state", "") == "prepared") {
             if (impl->store.mode() != ProjectOpenMode::kReadWrite) {
                 return Result<ProjectWorkspace>::Error(workspace_error(
@@ -428,7 +429,7 @@ Result<ProjectWorkspace> ProjectWorkspace::open(ProjectStore store) {
             }
             continue;
         }
-        auto record = parse_record(text.str());
+        auto record = parse_record(envelope);
         if (record.is_error()) return Result<ProjectWorkspace>::Error(record.status());
         if (record.value().summary.sequence != impl->sequence + 1U ||
             record.value().summary.previous_hash != impl->last_hash) {
@@ -445,9 +446,11 @@ Result<ProjectWorkspace> ProjectWorkspace::open(ProjectStore store) {
 
     const auto purged_path = impl->store.root() / ".openocean/trash/purged.json";
     if (fs::exists(purged_path, ec)) {
-        std::ifstream input(purged_path, std::ios::binary);
-        const auto value =
-            Json::parse(std::string(std::istreambuf_iterator<char>(input), {}), nullptr, false);
+        auto text = io::read_text_file_bounded(purged_path);
+        if (!text.ok()) return Result<ProjectWorkspace>::Error(text.status());
+        auto decoded = io::parse_json(text.value());
+        if (!decoded.ok()) return Result<ProjectWorkspace>::Error(decoded.status());
+        const Json value = decoded.value();
         if (!value.is_object() || value.value("format", "") != "openocean.purged_assets" ||
             value.value("format_version", 0U) != 1U || !value.contains("asset_ids") ||
             !value["asset_ids"].is_array()) {
@@ -792,7 +795,7 @@ Result<RecoveryCandidate> ProjectWorkspace::autosave(const AssetId& asset_id) {
                                           {"asset_id", candidate.asset_id.value()},
                                           {"sequence", candidate.sequence},
                                           {"transaction_hash", candidate.transaction_hash},
-                                          {"asset", Json::parse(stored->value().to_json())}}
+                                          {"asset", stored->value().to_json_value()}}
                                          .dump());
     if (!status.ok()) return Result<RecoveryCandidate>::Error(std::move(status));
     return Result<RecoveryCandidate>::Ok(std::move(candidate));

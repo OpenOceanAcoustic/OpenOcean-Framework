@@ -79,7 +79,7 @@ export function SocketInspector({
           <summary>{group}</summary>
           <div className="socket-field-list">
             {groupFields.map(({ direction, port, field }) => {
-              const connected = connectedHandles.has(`${port.id}::${field.id}`);
+              const connected = connectedHandles.has(field.handleId ?? '');
               return (
                 <div className="socket-field-row" key={`${direction}:${port.id}:${field.id}`}>
                   <div><strong>{field.label}</strong><span>{direction === 'input' ? '输入' : '输出'} / {port.id}</span></div>

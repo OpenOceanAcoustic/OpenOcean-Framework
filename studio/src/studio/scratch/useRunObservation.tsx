@@ -1,7 +1,7 @@
 import { RequestScope } from "./requestScope";
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { cancelRun, getEvents, getReport, getRun, getSimulationStatus, getSnapshot, getTraceEvents, pauseRun, resumeRun, type EventsResponse, type FileContentResponse, type RunResponse } from '../../api/client';
+import { cancelRun, getEvents, getReport, getRun, getSimulationStatus, getSnapshot, getTraceEvents, pauseRun, resumeRun, type EventsResponse, type FileContentResponse, type StructuredContentResponse, type RunResponse } from '../../api/client';
 import { runConsoleMessages, shortPath } from '../scratch/scratchModel';
 import type { Dispatch } from 'react';
 import type { StudioAction } from '../studioState';
@@ -23,7 +23,7 @@ export function useRunObservation({ appendLog, dispatch, appendError }: Dependen
     }
     const [eventSequence, setEventSequence] = useState(0);
     const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
-    const [snapshot, setSnapshot] = useState<FileContentResponse | null>(null);
+    const [snapshot, setSnapshot] = useState<StructuredContentResponse | null>(null);
     const [report, setReport] = useState<FileContentResponse | null>(null);
     const [previewMode, setPreviewMode] = useState<'log' | 'snapshot' | 'report'>('log');
     const [autoLoadedRunId, setAutoLoadedRunId] = useState('');

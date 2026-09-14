@@ -1,5 +1,4 @@
 #pragma once
-
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -18,6 +17,7 @@
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/blueprint/patch.hpp"
 #include "openocean/concurrency/thread_pool.hpp"
+#include "openocean/core/field_path.hpp"
 #include "openocean/plugin/certification.hpp"
 #include "openocean/plugin/runtime_resolver.hpp"
 #include "openocean/plugin/sdk.hpp"
@@ -126,6 +126,8 @@ struct BlueprintSocketDescriptor {
     std::string outcome_class;
     bool terminal_allowed = false;
     std::string default_route;
+    core::FieldPath path{};
+    std::optional<nlohmann::json> default_data{};
 };
 
 struct BlueprintNodeTemplate {
@@ -174,6 +176,8 @@ struct CreateValueControlRequest {
     std::string target_field;
     SocketValueKind control_kind = SocketValueKind::kAuto;
     std::string value_json;
+    std::optional<core::FieldPath> target_path{};
+    std::optional<nlohmann::json> value{};
 };
 
 struct CreateSocketSinkRequest {
@@ -183,6 +187,7 @@ struct CreateSocketSinkRequest {
     std::string source_field;
     SocketSinkKind sink_kind = SocketSinkKind::kSaveJson;
     std::filesystem::path path;
+    std::optional<core::FieldPath> source_path{};
 };
 
 struct SessionSummary {
@@ -200,6 +205,8 @@ struct ConnectionCandidate {
     std::string target_pin_id;
     std::string target_field;
     std::string status;  // connected, ambiguous, occupied, or incompatible
+    std::optional<core::FieldPath> source_path{};
+    std::optional<core::FieldPath> target_path{};
 };
 
 struct GraphMutationResult {
@@ -210,6 +217,7 @@ struct GraphMutationResult {
     std::size_t affected_binding_count = 0;
     std::vector<ConnectionCandidate> connection_candidates;
     std::string graph_json;
+    blueprint::Graph graph{};
 };
 
 struct RunOptions {
@@ -290,6 +298,8 @@ struct ConnectBlueprintSocketsRequest {
     std::string target_node_id;
     std::string target_pin_id;
     std::string target_field;
+    std::optional<core::FieldPath> source_path{};
+    std::optional<core::FieldPath> target_path{};
 };
 
 struct ConnectExecSocketsRequest {
@@ -321,6 +331,8 @@ struct UpdateNodeFieldValueRequest {
     std::string pin_id;
     std::string field_path;
     std::string value_json;
+    std::optional<core::FieldPath> path{};
+    std::optional<nlohmann::json> value{};
 };
 
 struct ProjectSummary {
@@ -346,6 +358,8 @@ struct InstalledSample {
     std::string payload_json;
     std::string blueprint_document_json;
     std::string sample_node_id = "sample_node";
+    blueprint::BlueprintDocument document{};
+    nlohmann::json payload = nlohmann::json::object();
 };
 
 struct LanguageProgramStatus {
@@ -365,7 +379,8 @@ struct CompositePackageInspection {
     std::string root_execution_digest;
     std::uint32_t max_call_depth = 64;
     std::vector<plugin::CompositeAssetSpec> assets;
-    std::map<std::string, std::string> asset_documents;  // Immutable BlueprintAsset JSON by id.
+    std::map<std::string, std::string> asset_documents;  // Legacy public JSON DTO only.
+    std::map<std::string, project::BlueprintAsset> assets_by_id{};
     std::vector<plugin::CompositePublicPortBinding> public_bindings;
     std::vector<plugin::PluginDependencySpec> dependencies;
 };
@@ -488,6 +503,12 @@ public:
         const std::string& project_id, const project::AssetId& before,
         const project::AssetId& after) const;
 
+    Status set_graph(const std::string& session_id, blueprint::Graph graph);
+    Result<blueprint::Graph> export_graph(const std::string& session_id) const;
+    Status set_blueprint_document(const std::string& session_id,
+                                  blueprint::BlueprintDocument document);
+    Result<blueprint::BlueprintDocument> export_blueprint_document(
+        const std::string& session_id) const;
     [[nodiscard]] Status set_graph_json(const std::string& session_id, std::string_view graph_json);
     [[nodiscard]] Result<std::string> export_graph_json(const std::string& session_id) const;
     [[nodiscard]] Status set_blueprint_document_json(const std::string& session_id,

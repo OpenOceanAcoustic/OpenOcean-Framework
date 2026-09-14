@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.services.request_boundary import StructuredJsonRoute
+
 from fastapi import APIRouter, Depends
 
 from openocean_service.models.contract import (
@@ -11,7 +13,7 @@ from openocean_service.config import ServiceConfig
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 
-router = APIRouter(tags=["contract"])
+router = APIRouter(route_class=StructuredJsonRoute, tags=["contract"])
 
 
 def _contract_payload(app_control: dict, config: ServiceConfig) -> ContractResponse:

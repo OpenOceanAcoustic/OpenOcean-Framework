@@ -43,7 +43,7 @@ export function useDebugger({ selectedNodeId, selectedNode, activeAssetId, break
                         id: String(frame.frame_id ?? index),
                         assetId: String(frame.asset_id ?? ''),
                         callableName: String(frame.asset_id ?? 'Blueprint callable'),
-                        nodeId: String(frame.current_node_id ?? ''),
+                        nodeId: String(frame.source_node_id ?? frame.current_node_id ?? ''),
                         callSite: String(frame.call_site_path ?? ''),
                     };
                 }) });

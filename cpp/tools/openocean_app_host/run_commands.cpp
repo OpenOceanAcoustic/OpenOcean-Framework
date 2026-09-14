@@ -3,9 +3,10 @@
 namespace openocean::app_host {
 
 std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
-                                 const fs::path& workspace_root, const Json& command) {
+                                 const fs::path& workspace_root, const Json& command,
+                                 CommandKind kind) {
     const auto name = command.value("command", std::string{});
-    if (name == "run_blocking") {
+    if (kind == CommandKind::kRunBlocking) {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty())
             return command_failure(name, command_field_missing(name, "session_id"));
@@ -18,7 +19,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "start_run") {
+    if (kind == CommandKind::kStartRun) {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty())
             return command_failure(name, command_field_missing(name, "session_id"));
@@ -30,7 +31,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "resume_run") {
+    if (kind == CommandKind::kResumeRun) {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty())
             return command_failure(name, command_field_missing(name, "session_id"));
@@ -42,7 +43,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "request_pause") {
+    if (kind == CommandKind::kRequestPause) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         auto status = engine.request_pause(run_id, command.value("reason", std::string{}));
@@ -52,7 +53,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "request_cancel") {
+    if (kind == CommandKind::kRequestCancel) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         auto status = engine.request_cancel(run_id);
@@ -62,7 +63,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "start_debug_run") {
+    if (kind == CommandKind::kStartDebugRun) {
         const auto session_id = command.value("session_id", std::string{});
         if (session_id.empty())
             return command_failure(name, command_field_missing(name, "session_id"));
@@ -76,31 +77,32 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "debug_status" || name == "set_debug_breakpoints" || name == "set_debug_watches" ||
-        name == "debug_continue" || name == "debug_step_into" || name == "debug_step_over" ||
-        name == "debug_step_event" || name == "debug_call_stack" || name == "debug_watch_values" ||
-        name == "close_debug_session") {
+    if (kind == CommandKind::kDebugStatus || kind == CommandKind::kSetDebugBreakpoints ||
+        kind == CommandKind::kSetDebugWatches || kind == CommandKind::kDebugContinue ||
+        kind == CommandKind::kDebugStepInto || kind == CommandKind::kDebugStepOver ||
+        kind == CommandKind::kDebugStepEvent || kind == CommandKind::kDebugCallStack ||
+        kind == CommandKind::kDebugWatchValues || kind == CommandKind::kCloseDebugSession) {
         const auto id = command.value("debug_session_id", std::string{});
         if (id.empty())
             return command_failure(name, command_field_missing(name, "debug_session_id"));
         auto out = command_success(name);
-        if (name == "debug_status") {
+        if (kind == CommandKind::kDebugStatus) {
             auto value = engine.debug_status(id);
             if (!value.ok()) return command_failure(name, value.status());
             out["debug"] = debug_status_json(value.value());
-        } else if (name == "set_debug_breakpoints") {
+        } else if (kind == CommandKind::kSetDebugBreakpoints) {
             std::vector<openocean::debug::DebugBreakpoint> values;
             for (const auto& value : command.value("breakpoints", Json::array()))
                 values.push_back(parse_debug_breakpoint(value));
             auto status = engine.set_debug_breakpoints(id, std::move(values));
             if (!status.ok()) return command_failure(name, status);
-        } else if (name == "set_debug_watches") {
+        } else if (kind == CommandKind::kSetDebugWatches) {
             std::vector<openocean::debug::DebugWatch> values;
             for (const auto& value : command.value("watches", Json::array()))
                 values.push_back(parse_debug_watch(value));
             auto status = engine.set_debug_watches(id, std::move(values));
             if (!status.ok()) return command_failure(name, status);
-        } else if (name == "debug_call_stack") {
+        } else if (kind == CommandKind::kDebugCallStack) {
             auto stack = engine.debug_call_stack(id);
             if (!stack.ok()) return command_failure(name, stack.status());
             out["frames"] = Json::array();
@@ -109,8 +111,9 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
                                              {"asset_id", frame.asset_id},
                                              {"asset_digest", frame.asset_digest},
                                              {"call_site_path", frame.call_site_path},
-                                             {"current_node_id", frame.current_node_id}});
-        } else if (name == "debug_watch_values") {
+                                             {"current_node_id", frame.current_node_id},
+                                             {"source_node_id", frame.source_node_id}});
+        } else if (kind == CommandKind::kDebugWatchValues) {
             auto values = engine.debug_watch_values(id);
             if (!values.ok()) return command_failure(name, values.status());
             out["values"] = Json::array();
@@ -126,13 +129,13 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
                                              {"attributes", value.attributes}});
         } else {
             openocean::Status status = openocean::Status::Ok();
-            if (name == "debug_continue")
+            if (kind == CommandKind::kDebugContinue)
                 status = engine.debug_continue(id);
-            else if (name == "debug_step_into")
+            else if (kind == CommandKind::kDebugStepInto)
                 status = engine.debug_step_into(id);
-            else if (name == "debug_step_over")
+            else if (kind == CommandKind::kDebugStepOver)
                 status = engine.debug_step_over(id);
-            else if (name == "debug_step_event")
+            else if (kind == CommandKind::kDebugStepEvent)
                 status = engine.debug_step_event(id);
             else
                 status = engine.close_debug_session(id);
@@ -142,7 +145,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "language_program_status") {
+    if (kind == CommandKind::kLanguageProgramStatus) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         auto status = engine.language_program_status(run_id);
@@ -156,7 +159,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "submit_external_event") {
+    if (kind == CommandKind::kSubmitExternalEvent) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         openocean::simulation::SimulationEvent event;
@@ -177,7 +180,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "close_external_event_input") {
+    if (kind == CommandKind::kCloseExternalEventInput) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         auto status = engine.close_external_event_input(run_id);
@@ -187,7 +190,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "simulation_status") {
+    if (kind == CommandKind::kSimulationStatus) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         auto status = engine.simulation_status(run_id);
@@ -201,7 +204,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "build_report") {
+    if (kind == CommandKind::kBuildReport) {
         const auto snapshot = resolve_path(workspace_root, command, "snapshot");
         const auto report = resolve_path(workspace_root, command, "report");
         auto status = engine.build_report(snapshot, report);
@@ -212,7 +215,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "events_since") {
+    if (kind == CommandKind::kEventsSince) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         const auto sequence = command.value("sequence", std::uint64_t{0});
@@ -229,10 +232,10 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "trace_summary" || name == "trace_events") {
+    if (kind == CommandKind::kTraceSummary || kind == CommandKind::kTraceEvents) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
-        if (name == "trace_summary") {
+        if (kind == CommandKind::kTraceSummary) {
             auto summary = engine.trace_summary(run_id);
             if (!summary.ok()) return command_failure(name, summary.status());
             auto out = command_success(name);
@@ -283,7 +286,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "run_status") {
+    if (kind == CommandKind::kRunStatus) {
         const auto run_id = command.value("run_id", std::string{});
         if (run_id.empty()) return command_failure(name, command_field_missing(name, "run_id"));
         auto status = engine.run_status(run_id);
@@ -294,7 +297,7 @@ std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
         return out;
     }
 
-    if (name == "resource_status") {
+    if (kind == CommandKind::kResourceStatus) {
         auto out = command_success(name);
         const auto status = engine.resource_status();
         const auto resources = resource_status_json(status);

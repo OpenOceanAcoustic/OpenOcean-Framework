@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.services.request_boundary import StructuredJsonRoute
+
 from fastapi import APIRouter, Depends
 
 from openocean_service.models.graphs import (
@@ -27,8 +29,8 @@ from openocean_service.routers.sessions import _session_response
 from openocean_service.services.dependencies import engine_service
 from openocean_service.services.engine_service import EngineService
 
-router = APIRouter(prefix="/sessions/{session_id}/graph", tags=["graphs"])
-document_router = APIRouter(prefix="/sessions/{session_id}/blueprint", tags=["blueprints"])
+router = APIRouter(route_class=StructuredJsonRoute, prefix="/sessions/{session_id}/graph", tags=["graphs"])
+document_router = APIRouter(route_class=StructuredJsonRoute, prefix="/sessions/{session_id}/blueprint", tags=["blueprints"])
 
 
 @document_router.put("", response_model=BlueprintDocumentResponse, summary="Replace canonical Blueprint document")
@@ -37,7 +39,7 @@ def set_blueprint_document(
     request: SetBlueprintDocumentRequest,
     service: EngineService = Depends(engine_service),
 ) -> dict:
-    return service.set_blueprint_document(session_id, request.blueprint_document_json)
+    return service.set_blueprint_document(session_id, request.blueprint_document)
 
 
 @document_router.get("", response_model=BlueprintDocumentResponse, summary="Export canonical Blueprint document")
@@ -54,7 +56,7 @@ def set_graph(
     request: SetGraphRequest,
     service: EngineService = Depends(engine_service),
 ) -> dict:
-    return _session_response(service.set_graph(session_id, request.graph_json))
+    return _session_response(service.set_graph(session_id, request.graph))
 
 
 @router.get("", response_model=GraphResponse, summary="Export session graph JSON")
@@ -83,7 +85,7 @@ def create_socket_control(
         session_id,
         request.target_node_id,
         request.target_pin_id,
-        request.target_field,
+        request.target_path,
         request.control_kind,
         request.value,
     )
@@ -99,7 +101,7 @@ def create_socket_sink(
         session_id,
         request.source_node_id,
         request.source_pin_id,
-        request.source_field,
+        request.source_path,
         request.sink_kind,
         request.path,
     )
@@ -176,7 +178,7 @@ def update_node_field(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.update_node_field_value(
-        session_id, node_id, request.pin_id, request.field_path, request.value
+        session_id, node_id, request.pin_id, request.path, request.value
     )
 
 

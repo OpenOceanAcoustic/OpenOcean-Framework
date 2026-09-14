@@ -15,6 +15,7 @@
 #include "openocean/blueprint/graph.hpp"
 #include "openocean/blueprint/node.hpp"
 #include "openocean/blueprint/pin.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/plugin/sdk.hpp"
 
 namespace openocean::app::engine {
@@ -50,16 +51,15 @@ using Json = nlohmann::ordered_json;
     return out.empty() ? "socket" : out;
 }
 
-[[nodiscard]] std::string socket_id(std::string_view pin_id, std::string_view field_path) {
-    return std::string(pin_id) + "::" + std::string(field_path);
+[[nodiscard]] std::string socket_id(std::string_view pin_id, const core::FieldPath& path) {
+    return Json::array({pin_id, path.to_json()}).dump();
 }
 
 [[nodiscard]] std::string node_template_id(std::string_view plugin_id,
                                            std::string_view plugin_version,
                                            std::string_view manifest_node_id) {
     if (plugin_id.empty()) return std::string(manifest_node_id);
-    return std::string(plugin_id) + "@" + std::string(plugin_version) +
-           "::" + std::string(manifest_node_id);
+    return Json::array({plugin_id, plugin_version, manifest_node_id}).dump();
 }
 
 [[nodiscard]] std::string pin_id_for_schema(std::string_view prefix, std::size_t index,
@@ -85,7 +85,8 @@ void add_builtin_socket(BlueprintNodeTemplate& node, std::string pin_id, std::st
     BlueprintSocketDescriptor socket;
     socket.pin_id = std::move(pin_id);
     socket.field_path = std::move(field_path);
-    socket.socket_id = socket_id(socket.pin_id, socket.field_path);
+    socket.path = core::FieldPath::parse_legacy_dot(socket.field_path).value();
+    socket.socket_id = socket_id(socket.pin_id, socket.path);
     socket.node_template_id = node.node_template_id;
     socket.direction = direction;
     socket.schema_id = std::move(schema_id);
@@ -105,10 +106,11 @@ void add_exec_socket(BlueprintNodeTemplate& node, std::string pin_id, SocketDire
                      std::string display_name, blueprint::ExecOutcomeClass outcome_class,
                      bool terminal_allowed) {
     BlueprintSocketDescriptor socket;
-    socket.socket_id = socket_id(pin_id, "exec");
+    socket.socket_id = socket_id(pin_id, core::FieldPath{});
     socket.node_template_id = node.node_template_id;
     socket.pin_id = std::move(pin_id);
     socket.field_path = "exec";
+    socket.path = core::FieldPath::root();
     socket.direction = direction;
     socket.type_id = "exec";
     socket.value_type = "exec";
@@ -308,7 +310,11 @@ void add_exec_socket(BlueprintNodeTemplate& node, std::string pin_id, SocketDire
     out.node_template_id = node.node_template_id;
     out.pin_id = std::move(pin_id);
     out.field_path = field.value("id", std::string{});
-    out.socket_id = socket_id(out.pin_id, out.field_path);
+    auto parsed_path = field.contains("path") ? core::FieldPath::from_json(field.at("path"))
+                                              : core::FieldPath::parse_legacy_dot(out.field_path);
+    if (!parsed_path.ok()) throw std::invalid_argument(parsed_path.status().message());
+    out.path = parsed_path.value();
+    out.socket_id = socket_id(out.pin_id, out.path);
     out.direction = direction;
     out.schema_id = std::move(schema_id);
     out.type_id = std::move(type_id);
@@ -322,6 +328,19 @@ void add_exec_socket(BlueprintNodeTemplate& node, std::string pin_id, SocketDire
     out.semantic_tags = string_array(field.value("semantic_tags", Json::array()));
     out.required = field.value("required", false);
     out.default_value = field.value("default_value", std::string{});
+    if (field.contains("default_value_object"))
+        out.default_data = field.at("default_value_object");
+    else if (field.contains("default"))
+        out.default_data = field.at("default");
+    else if (!out.default_value.empty()) {
+        auto decoded = io::parse_json(out.default_value);
+        if (decoded.ok())
+            out.default_data = decoded.value();
+        else if (out.value_type == "string")
+            out.default_data = out.default_value;
+        else
+            throw std::invalid_argument(decoded.status().message());
+    }
     out.enum_values = string_array(field.value("enum_values", Json::array()));
     out.display_name = field.value("display_name", out.field_path);
     out.description = field.value("description", std::string{});
@@ -348,7 +367,9 @@ void add_exec_socket(BlueprintNodeTemplate& node, std::string pin_id, SocketDire
     const plugin::ApkgPackage& package) {
     std::unordered_map<std::string, std::vector<Json>> fields_by_schema;
     for (const auto& file : package.files) {
-        const auto json = Json::parse(file.content, nullptr, false);
+        const auto parsed = io::parse_json(file.content);
+        if (!parsed.ok()) continue;  // Package also contains non-JSON runtime files.
+        const Json json = parsed.value();
         if (!json.is_object()) continue;
         const auto schema_id = json.value("schema_id", std::string{});
         if (schema_id.empty()) continue;
@@ -419,7 +440,7 @@ void append_plugin_templates(const plugin::ApkgPackage& package,
                                     bool whole) {
                 if (whole) {
                     BlueprintSocketDescriptor socket;
-                    socket.socket_id = socket_id(pin_id, "");
+                    socket.socket_id = socket_id(pin_id, core::FieldPath{});
                     socket.node_template_id = node.node_template_id;
                     socket.pin_id = pin_id;
                     socket.direction = direction;

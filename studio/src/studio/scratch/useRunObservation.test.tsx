@@ -16,12 +16,12 @@ describe('run observation ownership', () => {
         let completeSnapshot!: (value: {
             ok: boolean;
             path: string;
-            content: string;
+            data: Record<string, unknown>;
         }) => void;
         const pendingSnapshot = new Promise<{
             ok: boolean;
             path: string;
-            content: string;
+            data: Record<string, unknown>;
         }>((resolve) => { completeSnapshot = resolve; });
         vi.mocked(getSnapshot).mockReturnValue(pendingSnapshot);
         vi.mocked(getReport).mockResolvedValue({ ok: true, path: 'old-report', content: 'old' });
@@ -38,7 +38,7 @@ describe('run observation ownership', () => {
         await waitFor(() => expect(getSnapshot).toHaveBeenCalledWith('old'));
         act(() => result.current.setActiveRunId('new'));
         await act(async () => {
-            completeSnapshot({ ok: true, path: 'old-snapshot', content: 'old' });
+            completeSnapshot({ ok: true, path: 'old-snapshot', data: { old: true } });
             await pendingSnapshot;
         });
         expect(result.current.snapshot).toBeNull();

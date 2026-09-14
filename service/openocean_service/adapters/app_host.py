@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.models.structured import parse_json, object_copy
+
 import json
 import logging
 import time
@@ -98,7 +100,9 @@ class AppHostAdapter:
                 "openocean_app_host did not write scenario result",
                 status=status,
             )
-        result = json.loads(output_path.read_text(encoding="utf-8"))
+        with output_path.open("rb") as stream:
+            data = stream.read(16 * 1024 * 1024 + 1)
+        result = object_copy(parse_json(data.decode("utf-8")))
         if not result.get("ok", False):
             failed = result.get("failed_index")
             command_result = {}
@@ -164,8 +168,8 @@ class AppHostAdapter:
                 returncode=completed.returncode,
             )
         try:
-            parsed = json.loads(completed.stdout)
-        except json.JSONDecodeError as exc:
+            parsed = object_copy(parse_json(completed.stdout))
+        except ValueError as exc:
             raise AppHostError(
                 "openocean_app_host stdout is not JSON",
                 status={

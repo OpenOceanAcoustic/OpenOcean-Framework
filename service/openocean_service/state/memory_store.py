@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import os
+import tempfile
+from copy import deepcopy
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 from time import time
 from uuid import uuid4
 
 from openocean_service.config import ServiceConfig
+from openocean_service.models.structured import object_copy, legacy_object, parse_json
 
 
 def _safe_id(value: str, *, field: str) -> str:
@@ -24,8 +28,8 @@ def _safe_id(value: str, *, field: str) -> str:
 @dataclass
 class SessionRecord:
     session_id: str
-    graph_json: str = "{}"
-    blueprint_document_json: str = "{}"
+    graph: dict = field(default_factory=dict)
+    blueprint_document: dict = field(default_factory=dict)
     graph_revision: int = 0
     lifecycle: str = "idle"
     active_run_id: str = ""
@@ -43,8 +47,9 @@ class SessionRecord:
     def to_json(self) -> dict:
         return {
             "session_id": self.session_id,
-            "graph_json": self.graph_json,
-            "blueprint_document_json": self.blueprint_document_json,
+            "state_version": 2,
+            "graph": object_copy(self.graph),
+            "blueprint_document": object_copy(self.blueprint_document),
             "graph_revision": self.graph_revision,
             "lifecycle": self.lifecycle,
             "active_run_id": self.active_run_id,
@@ -62,10 +67,17 @@ class SessionRecord:
 
     @classmethod
     def from_json(cls, data: dict) -> "SessionRecord":
+        version = data.get("state_version", 1)
+        if version not in (1, 2):
+            raise ValueError("unsupported saved session state version")
+        if version == 2 and ("graph_json" in data or "blueprint_document_json" in data):
+            raise ValueError("v2 state cannot contain legacy document fields")
+        if version == 1 and ("graph" in data or "blueprint_document" in data):
+            raise ValueError("legacy state cannot contain dual document representations")
         return cls(
             session_id=data["session_id"],
-            graph_json=data.get("graph_json", "{}"),
-            blueprint_document_json=data.get("blueprint_document_json", "{}"),
+            graph=object_copy(data.get("graph", {})) if version == 2 else legacy_object(data.get("graph_json", "{}")),
+            blueprint_document=object_copy(data.get("blueprint_document", {})) if version == 2 else legacy_object(data.get("blueprint_document_json", "{}")),
             graph_revision=int(data.get("graph_revision", 0)),
             lifecycle=data.get("lifecycle", "idle"),
             active_run_id=data.get("active_run_id", ""),
@@ -99,8 +111,8 @@ class RunRecord:
             "run_id": self.run_id,
             "session_id": self.session_id,
             "lifecycle": self.lifecycle,
-            "result": self.result,
-            "status": self.status,
+            "result": deepcopy(self.result),
+            "status": deepcopy(self.status),
             "snapshot_path": self.snapshot_path,
             "report_path": self.report_path,
             "created_unix": self.created_unix,
@@ -113,8 +125,8 @@ class RunRecord:
             run_id=data["run_id"],
             session_id=data["session_id"],
             lifecycle=data.get("lifecycle", "queued"),
-            result=data.get("result"),
-            status=data.get("status"),
+            result=deepcopy(data.get("result")),
+            status=deepcopy(data.get("status")),
             snapshot_path=data.get("snapshot_path", ""),
             report_path=data.get("report_path", ""),
             created_unix=float(data.get("created_unix", 0.0)),
@@ -143,7 +155,7 @@ class FileBackedStateStore:
     def list_sessions(self) -> list[SessionRecord]:
         with self._lock:
             return [
-                SessionRecord.from_json(self._read_json(path))
+                self._read_session(path)
                 for path in sorted(self.config.sessions_root.glob("*.json"))
             ]
 
@@ -153,7 +165,7 @@ class FileBackedStateStore:
             path = self._session_path(session_id)
             if not path.exists():
                 raise KeyError("session not found")
-            return SessionRecord.from_json(self._read_json(path))
+            return self._read_session(path)
 
     def save_session(self, record: SessionRecord) -> SessionRecord:
         record.session_id = _safe_id(record.session_id, field="session_id")
@@ -236,13 +248,33 @@ class FileBackedStateStore:
     def _run_path(self, run_id: str) -> Path:
         return self.config.runs_root / f"{run_id}.json"
 
+    def _read_session(self, path: Path) -> SessionRecord:
+        data = self._read_json(path)
+        record = SessionRecord.from_json(data)
+        if data.get("state_version", 1) == 1:
+            # Decode completely before atomic promotion. A failed migration leaves v1 intact.
+            self._write_json(path, record.to_json())
+        return record
+
     @staticmethod
     def _read_json(path: Path) -> dict:
-        return json.loads(path.read_text(encoding="utf-8"))
+        with path.open("rb") as stream:
+            raw = stream.read(16 * 1024 * 1024 + 1)
+        return object_copy(parse_json(raw.decode("utf-8")))
 
     @staticmethod
     def _write_json(path: Path, data: dict) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_suffix(path.suffix + ".tmp")
-        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp.replace(path)
+        snapshot = object_copy(data)
+        encoded = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, indent=2)
+        if len(encoded.encode("utf-8")) > 16 * 1024 * 1024:
+            raise ValueError("saved state exceeds byte budget")
+        descriptor, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(name, path)
+        finally:
+            Path(name).unlink(missing_ok=True)

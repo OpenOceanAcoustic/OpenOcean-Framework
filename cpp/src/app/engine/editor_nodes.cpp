@@ -34,9 +34,13 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
     }
     auto templates = list_blueprint_node_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
-    const auto templ_it = std::find_if(
-        templates.value().begin(), templates.value().end(),
-        [&](const auto& item) { return item.node_template_id == request.template_id; });
+    const auto templ_it =
+        std::find_if(templates.value().begin(), templates.value().end(), [&](const auto& item) {
+            return item.node_template_id == request.template_id ||
+                   (!item.plugin_id.empty() &&
+                    item.plugin_id + "@" + item.plugin_version + "::" + item.manifest_node_id ==
+                        request.template_id);
+        });
     if (templ_it == templates.value().end() || templ_it->category == "compatibility") {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kPluginNotFound, "node template is not available for product authoring",
@@ -112,9 +116,9 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
             }
             pins.push_back(std::move(pin));
         }
-        if (socket.direction == SocketDirection::kInput && !socket.default_value.empty()) {
-            auto default_status = write_json_path(default_payload, socket.field_path,
-                                                  parse_json_or_string(socket.default_value));
+        if (socket.direction == SocketDirection::kInput && socket.default_data.has_value()) {
+            auto default_status =
+                write_json_path(default_payload, socket.path, socket.default_data.value());
             if (!default_status.ok()) {
                 return Result<GraphMutationResult>::Error(std::move(default_status));
             }
@@ -159,7 +163,7 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
         GraphPatchOperation payload_operation;
         payload_operation.kind = GraphPatchKind::kSetNodePayloadJson;
         payload_operation.node_id = node.id;
-        payload_operation.payload_json = default_payload.dump();
+        payload_operation.payload = default_payload;
         patch.operations.push_back(std::move(payload_operation));
     }
     const auto status = apply_graph_patch(session_edit, patch);
@@ -170,7 +174,7 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
     else
         result.created_node_id = node.id;
     result.affected_binding_count = affected_bindings;
-    result.graph_json = session_edit.document.graph.to_json();
+    result.graph = session_edit.document.graph;
     result.session = session_edit.summary;
     return Result<GraphMutationResult>::Ok(std::move(result));
 }
