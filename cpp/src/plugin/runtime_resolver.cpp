@@ -15,6 +15,7 @@
 #include "openocean/identity/semantic_value.hpp"
 #include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
+#include "openocean/io/read_text_file.hpp"
 
 namespace openocean::plugin {
 namespace {
@@ -65,15 +66,12 @@ constexpr std::uintmax_t kMaxResolverJsonBytes = 32ULL * 1024ULL * 1024ULL;
             std::move(field_path), "Keep resolver JSON artifacts under the supported size limit."));
     }
 
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) {
+    auto read = io::read_text_file_bounded(path, static_cast<std::size_t>(max_bytes));
+    if (!read.ok())
         return Result<std::string>::Error(
-            resolver_status(ErrorCode::kIoError, "failed to open file: " + io::path_to_utf8(path),
-                            std::move(field_path), "Check file permissions."));
-    }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    return Result<std::string>::Ok(buffer.str());
+            resolver_status(read.status().code(), read.status().message(), std::move(field_path),
+                            "Use a bounded readable JSON file."));
+    return read;
 }
 
 [[nodiscard]] Result<Json> read_registry_json(const fs::path& store_root) {
