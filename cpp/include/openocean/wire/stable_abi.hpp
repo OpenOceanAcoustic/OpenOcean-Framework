@@ -92,9 +92,25 @@ struct PayloadEnvelope {
 
 [[nodiscard]] std::string stable_abi_status_location();
 [[nodiscard]] Status validate_payload_envelope(const PayloadEnvelope& envelope);
+[[nodiscard]] nlohmann::ordered_json canonical_payload_schema_object(
+    const contracts::PayloadSchema& schema);
 [[nodiscard]] std::string canonical_payload_schema_json(const contracts::PayloadSchema& schema);
 [[nodiscard]] std::string interface_hash_for_schema(const contracts::PayloadSchema& schema);
 [[nodiscard]] std::string payload_digest_for_bytes(const std::vector<std::uint8_t>& payload);
+
+[[nodiscard]] Result<std::vector<std::uint8_t>> encode_payload_object(
+    const contracts::PayloadSchema& schema, const nlohmann::ordered_json& value,
+    const BinaryCodecLimits& limits = {});
+[[nodiscard]] Result<nlohmann::ordered_json> decode_payload_object(
+    const contracts::PayloadSchema& schema, const std::vector<std::uint8_t>& bytes,
+    const BinaryCodecLimits& limits = {});
+[[nodiscard]] Result<PayloadEnvelope> make_inline_payload_envelope_object(
+    const contracts::PayloadSchema& schema, std::string message_name,
+    const nlohmann::ordered_json& value, const BinaryCodecLimits& limits = {});
+[[nodiscard]] nlohmann::ordered_json payload_envelope_to_json_object(
+    const PayloadEnvelope& envelope);
+[[nodiscard]] Result<PayloadEnvelope> payload_envelope_from_json_object(
+    const nlohmann::ordered_json& value);
 
 [[nodiscard]] Result<std::vector<std::uint8_t>> encode_json_payload(
     const contracts::PayloadSchema& schema, std::string_view json_text,

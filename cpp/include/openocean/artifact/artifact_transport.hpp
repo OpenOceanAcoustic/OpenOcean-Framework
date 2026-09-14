@@ -77,6 +77,10 @@ struct ResolvedArtifactDescriptor {
 [[nodiscard]] bool is_artifact_descriptor_payload(
     const std::vector<std::uint8_t>& payload) noexcept;
 
+[[nodiscard]] nlohmann::json artifact_descriptor_to_json_object(
+    const ArtifactDescriptor& descriptor);
+[[nodiscard]] Result<ArtifactDescriptor> artifact_descriptor_from_json_object(
+    const nlohmann::json& value);
 [[nodiscard]] std::string artifact_descriptor_to_json(const ArtifactDescriptor& descriptor);
 // Malformed authoring/wire fields return structured errors; allocation failures
 // may propagate to the owning execution boundary rather than calling terminate.

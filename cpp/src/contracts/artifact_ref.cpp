@@ -3,6 +3,8 @@
 #include <nlohmann/json.hpp>
 #include <sstream>
 
+#include "openocean/io/json.hpp"
+
 namespace openocean::contracts {
 
 namespace {
@@ -72,7 +74,8 @@ ContractValidationResult ArtifactRef::validate() const {
     return result;
 }
 
-std::string ArtifactRef::to_json() const {
+std::string ArtifactRef::to_json() const { return to_json_object().dump(); }
+nlohmann::json ArtifactRef::to_json_object() const {
     nlohmann::json j;
     j["artifact_id"] = artifact_id;
     j["schema_id"] = schema_id;
@@ -84,16 +87,24 @@ std::string ArtifactRef::to_json() const {
     j["producer_node_id"] = producer_node_id;
     j["producer_plugin_id"] = producer_plugin_id;
     j["producer_plugin_version"] = producer_plugin_version;
-    return j.dump();
+    return j;
 }
 
-Result<ArtifactRef> ArtifactRef::from_json(std::string_view json_text) try {
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+Result<ArtifactRef> ArtifactRef::from_json(std::string_view text) {
+    auto value = io::parse_json(text);
+    if (!value.ok()) return Result<ArtifactRef>::Error(value.status());
+    return from_json_object(value.value());
+}
+Result<ArtifactRef> ArtifactRef::from_json_object(const nlohmann::json& j) try {
+    auto status = io::validate_json(j);
+    if (!status.ok()) return Result<ArtifactRef>::Error(status);
     if (j.is_discarded() || !j.is_object()) {
         return Result<ArtifactRef>::Error(ErrorCode::kParseError,
                                           "artifact reference json is invalid");
     }
-    if (const auto size = j.find("size_bytes"); size != j.end() && !size->is_number_unsigned()) {
+    if (const auto size = j.find("size_bytes");
+        size != j.end() && (!size->is_number_integer() ||
+                            (!size->is_number_unsigned() && size->get<std::int64_t>() < 0))) {
         return Result<ArtifactRef>::Error(Status::Error(
             ErrorCode::kTypeMismatch, "artifact size_bytes must be an unsigned integer",
             "contracts.artifact_ref", {}, {}, "size_bytes",
@@ -174,26 +185,33 @@ std::map<std::string, std::string> AuditReport::to_snapshot_attributes(
     return attrs;
 }
 
-std::string AuditReport::to_json() const {
+std::string AuditReport::to_json() const { return to_json_object().dump(); }
+nlohmann::json AuditReport::to_json_object() const {
     nlohmann::json j;
-    j["artifact"] = nlohmann::json::parse(artifact.to_json(), nullptr, false);
+    j["artifact"] = artifact.to_json_object();
     j["trace_status"] = std::string(to_string(trace_status));
     j["semantic_status"] = std::string(to_string(semantic_status));
     j["diagnostics"] = nlohmann::json::array();
     for (const auto& diagnostic : diagnostics) {
         j["diagnostics"].push_back(diagnostic_to_json(diagnostic));
     }
-    return j.dump();
+    return j;
 }
 
-Result<AuditReport> AuditReport::from_json(std::string_view json_text) try {
-    auto j = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+Result<AuditReport> AuditReport::from_json(std::string_view text) {
+    auto value = io::parse_json(text);
+    if (!value.ok()) return Result<AuditReport>::Error(value.status());
+    return from_json_object(value.value());
+}
+Result<AuditReport> AuditReport::from_json_object(const nlohmann::json& j) try {
+    auto status = io::validate_json(j);
+    if (!status.ok()) return Result<AuditReport>::Error(status);
     if (j.is_discarded() || !j.is_object()) {
         return Result<AuditReport>::Error(ErrorCode::kParseError, "audit report json is invalid");
     }
     AuditReport report;
     if (auto it = j.find("artifact"); it != j.end()) {
-        auto artifact_result = ArtifactRef::from_json(it->dump());
+        auto artifact_result = ArtifactRef::from_json_object(*it);
         if (artifact_result.is_error()) return Result<AuditReport>::Error(artifact_result.status());
         report.artifact = std::move(artifact_result).value();
     }

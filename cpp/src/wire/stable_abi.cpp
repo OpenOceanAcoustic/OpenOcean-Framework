@@ -12,6 +12,7 @@
 
 #include "openocean/contracts/domain_contract.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/json.hpp"
 
 namespace openocean::wire {
 
@@ -58,25 +59,11 @@ using Json = nlohmann::ordered_json;
     return j;
 }
 
-[[nodiscard]] Result<Json> parse_contract_wire_json(std::string_view json_text) {
-    auto parsed = contracts::parse_contract_json(json_text);
+[[nodiscard]] Result<Json> parse_wire_json(std::string_view text,
+                                           std::size_t max_bytes = 16U * 1024U * 1024U) {
+    auto parsed = io::parse_json(text, {.max_bytes = max_bytes});
     if (!parsed.ok()) return Result<Json>::Error(parsed.status());
     return Result<Json>::Ok(Json(parsed.value()));
-}
-
-[[nodiscard]] Result<Json> parse_json_value(std::string_view json_text) {
-    auto parsed = Json::parse(json_text, nullptr, false);
-    if (parsed.is_discarded()) {
-        return Result<Json>::Error(wire_error(ErrorCode::kJsonSyntax,
-                                              "stable ABI payload JSON is invalid", "payload",
-                                              "Pass a JSON object matching the payload schema."));
-    }
-    if (!parsed.is_object()) {
-        return Result<Json>::Error(wire_error(ErrorCode::kTypeMismatch,
-                                              "stable ABI payload JSON must be an object",
-                                              "payload", "Encode object-shaped payloads only."));
-    }
-    return Result<Json>::Ok(std::move(parsed));
 }
 
 [[nodiscard]] Status write_string_checked(BinaryWriter& writer, std::string_view value,
@@ -371,7 +358,7 @@ Status validate_payload_envelope(const PayloadEnvelope& envelope) {
                       "transport", "Use inline_base64 or shared_artifact.");
 }
 
-std::string canonical_payload_schema_json(const contracts::PayloadSchema& schema) {
+nlohmann::ordered_json canonical_payload_schema_object(const contracts::PayloadSchema& schema) {
     Json root;
     root["format"] = "openocean.payload_schema.canonical.v1";
     root["schema_id"] = schema.schema_id;
@@ -382,7 +369,11 @@ std::string canonical_payload_schema_json(const contracts::PayloadSchema& schema
     for (const auto& field : schema.fields) {
         root["fields"].push_back(field_to_canonical_json(field));
     }
-    return root.dump();
+    return root;
+}
+
+std::string canonical_payload_schema_json(const contracts::PayloadSchema& schema) {
+    return canonical_payload_schema_object(schema).dump();
 }
 
 std::string interface_hash_for_schema(const contracts::PayloadSchema& schema) {
@@ -442,8 +433,16 @@ std::string payload_digest_for_bytes(const std::vector<std::uint8_t>& payload) {
 }
 
 Result<std::vector<std::uint8_t>> encode_json_payload(const contracts::PayloadSchema& schema,
-                                                      std::string_view json_text,
+                                                      std::string_view text,
                                                       const BinaryCodecLimits& limits) {
+    auto parsed = parse_wire_json(text, limits.max_json_bytes);
+    if (!parsed.ok()) return Result<std::vector<std::uint8_t>>::Error(parsed.status());
+    return encode_payload_object(schema, parsed.value(), limits);
+}
+
+Result<std::vector<std::uint8_t>> encode_payload_object(const contracts::PayloadSchema& schema,
+                                                        const Json& root,
+                                                        const BinaryCodecLimits& limits) {
     auto schema_validation = schema.validate();
     if (!schema_validation.ok()) {
         return Result<std::vector<std::uint8_t>>::Error(
@@ -453,16 +452,19 @@ Result<std::vector<std::uint8_t>> encode_json_payload(const contracts::PayloadSc
                            : schema_validation.diagnostics.front().field_path,
                        "Fix the payload schema before encoding."));
     }
-    auto parsed = schema.contract_package_closure.empty() ? parse_json_value(json_text)
-                                                          : parse_contract_wire_json(json_text);
-    if (parsed.is_error()) return Result<std::vector<std::uint8_t>>::Error(parsed.status());
+    auto object_status =
+        io::validate_json(nlohmann::json(root), {.max_bytes = limits.max_json_bytes});
+    if (!object_status.ok()) return Result<std::vector<std::uint8_t>>::Error(object_status);
+    if (!root.is_object())
+        return Result<std::vector<std::uint8_t>>::Error(ErrorCode::kTypeMismatch,
+                                                        "payload must be an object");
 
     if (!schema.contract_package_closure.empty()) {
         auto registry =
             contracts::DomainContractRegistry::from_descriptors(schema.contract_package_closure);
         if (!registry.ok()) return Result<std::vector<std::uint8_t>>::Error(registry.status());
-        auto status = registry.value().validate_value(schema.schema_id, schema.schema_version,
-                                                      parsed.value());
+        auto status =
+            registry.value().validate_value(schema.schema_id, schema.schema_version, root);
         if (!status.ok()) return Result<std::vector<std::uint8_t>>::Error(status);
     }
     BinaryWriter writer;
@@ -477,7 +479,6 @@ Result<std::vector<std::uint8_t>> encode_json_payload(const contracts::PayloadSc
         return Result<std::vector<std::uint8_t>>::Error(std::move(header_status));
     writer.u32(static_cast<std::uint32_t>(schema.fields.size()));
 
-    const auto& root = parsed.value();
     for (const auto& field : schema.fields) {
         const auto* value = value_at_field_path(root, field.id);
         const bool present = value != nullptr && !value->is_null();
@@ -575,7 +576,7 @@ Result<std::vector<std::uint8_t>> encode_json_payload(const contracts::PayloadSc
                                    "stable ABI artifact_ref must be an ArtifactDescriptor object",
                                    field.id, "Pass an artifact descriptor JSON object."));
                 }
-                const auto descriptor = artifact::artifact_descriptor_from_json(value->dump());
+                const auto descriptor = artifact::artifact_descriptor_from_json_object(*value);
                 if (descriptor.is_error()) {
                     return Result<std::vector<std::uint8_t>>::Error(descriptor.status());
                 }
@@ -590,26 +591,40 @@ Result<std::vector<std::uint8_t>> encode_json_payload(const contracts::PayloadSc
                     field.id, "Use a supported payload type."));
         }
     }
+    if (writer.bytes().size() > limits.max_bytes)
+        return Result<std::vector<std::uint8_t>>::Error(ErrorCode::kResourceExhausted,
+                                                        "Stable payload byte budget exceeded");
     return Result<std::vector<std::uint8_t>>::Ok(writer.take());
 }
 
 Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
-                                        const std::vector<std::uint8_t>& payload,
+                                        const std::vector<std::uint8_t>& bytes,
                                         const BinaryCodecLimits& limits) {
+    auto decoded = decode_payload_object(schema, bytes, limits);
+    if (!decoded.ok()) return Result<std::string>::Error(decoded.status());
+    return Result<std::string>::Ok(decoded.value().dump());
+}
+
+Result<Json> decode_payload_object(const contracts::PayloadSchema& schema,
+                                   const std::vector<std::uint8_t>& payload,
+                                   const BinaryCodecLimits& limits) {
+    if (payload.size() > limits.max_bytes)
+        return Result<Json>::Error(ErrorCode::kResourceExhausted,
+                                   "Stable payload byte budget exceeded");
     BinaryReader reader(payload);
     auto encoding = reader.string_value(limits.max_string_bytes);
-    if (encoding.is_error()) return Result<std::string>::Error(encoding.status());
+    if (encoding.is_error()) return Result<Json>::Error(encoding.status());
     auto schema_id = reader.string_value(limits.max_string_bytes);
-    if (schema_id.is_error()) return Result<std::string>::Error(schema_id.status());
+    if (schema_id.is_error()) return Result<Json>::Error(schema_id.status());
     auto schema_version = reader.string_value(limits.max_string_bytes);
-    if (schema_version.is_error()) return Result<std::string>::Error(schema_version.status());
+    if (schema_version.is_error()) return Result<Json>::Error(schema_version.status());
     auto field_count = reader.u32();
-    if (field_count.is_error()) return Result<std::string>::Error(field_count.status());
+    if (field_count.is_error()) return Result<Json>::Error(field_count.status());
 
     if (encoding.value() != kStablePayloadEncoding || schema_id.value() != schema.schema_id ||
         schema_version.value() != schema.schema_version ||
         field_count.value() != schema.fields.size()) {
-        return Result<std::string>::Error(wire_error(
+        return Result<Json>::Error(wire_error(
             ErrorCode::kPluginVersionMismatch, "stable ABI payload header does not match schema",
             "payload.header", "Decode with the exact schema used for encoding."));
     }
@@ -617,8 +632,14 @@ Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
     Json out = Json::object();
     for (const auto& field : schema.fields) {
         auto present = reader.bool_value();
-        if (present.is_error()) return Result<std::string>::Error(present.status());
-        if (!present.value()) continue;
+        if (present.is_error()) return Result<Json>::Error(present.status());
+        if (!present.value()) {
+            if (field.required)
+                return Result<Json>::Error(
+                    wire_error(ErrorCode::kFieldMissing, "stable ABI required field is absent",
+                               field.id, "Reject incomplete binary payloads."));
+            continue;
+        }
 
         const auto publish = [&](Json value) -> Status {
             return set_value_at_field_path(out, field.id, std::move(value));
@@ -627,97 +648,103 @@ Result<std::string> decode_json_payload(const contracts::PayloadSchema& schema,
         switch (field.type) {
             case contracts::PayloadValueType::kString: {
                 auto value = reader.string_value(limits.max_string_bytes);
-                if (value.is_error()) return Result<std::string>::Error(value.status());
+                if (value.is_error()) return Result<Json>::Error(value.status());
                 auto status = publish(value.value());
-                if (!status.ok()) return Result<std::string>::Error(std::move(status));
+                if (!status.ok()) return Result<Json>::Error(std::move(status));
                 break;
             }
             case contracts::PayloadValueType::kFloat64: {
                 auto value = reader.f64();
-                if (value.is_error()) return Result<std::string>::Error(value.status());
+                if (value.is_error()) return Result<Json>::Error(value.status());
                 auto status = publish(value.value());
-                if (!status.ok()) return Result<std::string>::Error(std::move(status));
+                if (!status.ok()) return Result<Json>::Error(std::move(status));
                 break;
             }
             case contracts::PayloadValueType::kInt64: {
                 auto value = reader.i64();
-                if (value.is_error()) return Result<std::string>::Error(value.status());
+                if (value.is_error()) return Result<Json>::Error(value.status());
                 auto status = publish(value.value());
-                if (!status.ok()) return Result<std::string>::Error(std::move(status));
+                if (!status.ok()) return Result<Json>::Error(std::move(status));
                 break;
             }
             case contracts::PayloadValueType::kBool: {
                 auto value = reader.bool_value();
-                if (value.is_error()) return Result<std::string>::Error(value.status());
+                if (value.is_error()) return Result<Json>::Error(value.status());
                 auto status = publish(value.value());
-                if (!status.ok()) return Result<std::string>::Error(std::move(status));
+                if (!status.ok()) return Result<Json>::Error(std::move(status));
                 break;
             }
             case contracts::PayloadValueType::kJson: {
                 auto text = reader.string_value(limits.max_json_bytes);
-                if (text.is_error()) return Result<std::string>::Error(text.status());
-                auto checked = schema.contract_package_closure.empty()
-                                   ? Result<Json>::Ok(Json::parse(text.value(), nullptr, false))
-                                   : parse_contract_wire_json(text.value());
-                if (!checked.ok()) return Result<std::string>::Error(checked.status());
+                if (text.is_error()) return Result<Json>::Error(text.status());
+                auto checked = parse_wire_json(text.value(), limits.max_json_bytes);
+                if (!checked.ok()) return Result<Json>::Error(checked.status());
                 auto value = std::move(checked).value();
                 if (value.is_discarded()) {
-                    return Result<std::string>::Error(
+                    return Result<Json>::Error(
                         wire_error(ErrorCode::kJsonSyntax, "stable ABI json field is invalid",
                                    field.id, "Reject corrupted JSON field bytes."));
                 }
                 auto status = publish(std::move(value));
-                if (!status.ok()) return Result<std::string>::Error(std::move(status));
+                if (!status.ok()) return Result<Json>::Error(std::move(status));
                 break;
             }
             case contracts::PayloadValueType::kArrayFloat64:
             case contracts::PayloadValueType::kTensorFloat64: {
                 auto value = read_f64_array(reader, limits.max_array_elements, field.id);
-                if (value.is_error()) return Result<std::string>::Error(value.status());
+                if (value.is_error()) return Result<Json>::Error(value.status());
                 auto status = publish(std::move(value).value());
-                if (!status.ok()) return Result<std::string>::Error(std::move(status));
+                if (!status.ok()) return Result<Json>::Error(std::move(status));
                 break;
             }
             case contracts::PayloadValueType::kArtifactRef: {
                 auto text = reader.string_value(limits.max_json_bytes);
-                if (text.is_error()) return Result<std::string>::Error(text.status());
-                auto checked = schema.contract_package_closure.empty()
-                                   ? Result<Json>::Ok(Json::parse(text.value(), nullptr, false))
-                                   : parse_contract_wire_json(text.value());
-                if (!checked.ok()) return Result<std::string>::Error(checked.status());
+                if (text.is_error()) return Result<Json>::Error(text.status());
+                auto checked = parse_wire_json(text.value(), limits.max_json_bytes);
+                if (!checked.ok()) return Result<Json>::Error(checked.status());
                 auto value = std::move(checked).value();
                 if (value.is_discarded()) {
-                    return Result<std::string>::Error(wire_error(
+                    return Result<Json>::Error(wire_error(
                         ErrorCode::kJsonSyntax, "stable ABI artifact_ref field is invalid",
                         field.id, "Reject corrupted ArtifactDescriptor bytes."));
                 }
                 auto status = publish(std::move(value));
-                if (!status.ok()) return Result<std::string>::Error(std::move(status));
+                if (!status.ok()) return Result<Json>::Error(std::move(status));
                 break;
             }
             case contracts::PayloadValueType::kUnknown:
-                return Result<std::string>::Error(wire_error(
+                return Result<Json>::Error(wire_error(
                     ErrorCode::kSchemaViolation, "stable ABI cannot decode unknown payload type",
                     field.id, "Use a supported payload type."));
         }
     }
     auto done = reader.require_done();
-    if (!done.ok()) return Result<std::string>::Error(std::move(done));
+    if (!done.ok()) return Result<Json>::Error(std::move(done));
     if (!schema.contract_package_closure.empty()) {
         auto registry =
             contracts::DomainContractRegistry::from_descriptors(schema.contract_package_closure);
-        if (!registry.ok()) return Result<std::string>::Error(registry.status());
+        if (!registry.ok()) return Result<Json>::Error(registry.status());
         auto status = registry.value().validate_value(schema.schema_id, schema.schema_version, out);
-        if (!status.ok()) return Result<std::string>::Error(status);
+        if (!status.ok()) return Result<Json>::Error(status);
     }
-    return Result<std::string>::Ok(out.dump());
+    return Result<Json>::Ok(std::move(out));
 }
 
 Result<PayloadEnvelope> make_inline_payload_envelope(const contracts::PayloadSchema& schema,
                                                      std::string message_name,
-                                                     std::string_view json_text,
+                                                     std::string_view text,
                                                      const BinaryCodecLimits& limits) {
-    auto encoded = encode_json_payload(schema, json_text, limits);
+    auto parsed = parse_wire_json(text, limits.max_json_bytes);
+    if (!parsed.ok()) return Result<PayloadEnvelope>::Error(parsed.status());
+    return make_inline_payload_envelope_object(schema, std::move(message_name), parsed.value(),
+                                               limits);
+}
+
+Result<PayloadEnvelope> make_inline_payload_envelope_object(const contracts::PayloadSchema& schema,
+                                                            std::string message_name,
+                                                            const Json& value,
+                                                            const BinaryCodecLimits& limits) {
+    auto encoded = encode_payload_object(schema, value, limits);
     if (encoded.is_error()) return Result<PayloadEnvelope>::Error(encoded.status());
     PayloadEnvelope envelope;
     envelope.schema_id = schema.schema_id;
@@ -732,6 +759,9 @@ Result<PayloadEnvelope> make_inline_payload_envelope(const contracts::PayloadSch
 }
 
 std::string payload_envelope_to_json(const PayloadEnvelope& envelope) {
+    return payload_envelope_to_json_object(envelope).dump();
+}
+Json payload_envelope_to_json_object(const PayloadEnvelope& envelope) {
     Json j;
     j["kind"] = std::string(kPayloadEnvelopeKind);
     j["envelope_version"] = envelope.envelope_version;
@@ -746,14 +776,20 @@ std::string payload_envelope_to_json(const PayloadEnvelope& envelope) {
     if (envelope.uses_inline_payload()) {
         j["inline_base64"] = base64_encode(envelope.inline_payload);
     } else if (envelope.uses_shared_artifact()) {
-        j["shared_artifact"] = Json::parse(
-            artifact::artifact_descriptor_to_json(envelope.shared_artifact), nullptr, false);
+        j["shared_artifact"] =
+            artifact::artifact_descriptor_to_json_object(envelope.shared_artifact);
     }
-    return j.dump();
+    return j;
 }
 
-Result<PayloadEnvelope> payload_envelope_from_json(std::string_view json_text) {
-    auto parsed = Json::parse(json_text, nullptr, false);
+Result<PayloadEnvelope> payload_envelope_from_json(std::string_view text) {
+    auto parsed = parse_wire_json(text);
+    if (!parsed.ok()) return Result<PayloadEnvelope>::Error(parsed.status());
+    return payload_envelope_from_json_object(parsed.value());
+}
+Result<PayloadEnvelope> payload_envelope_from_json_object(const Json& parsed) try {
+    auto status = io::validate_json(nlohmann::json(parsed));
+    if (!status.ok()) return Result<PayloadEnvelope>::Error(status);
     if (parsed.is_discarded() || !parsed.is_object() ||
         parsed.value("kind", "") != kPayloadEnvelopeKind) {
         return Result<PayloadEnvelope>::Error(
@@ -781,13 +817,15 @@ Result<PayloadEnvelope> payload_envelope_from_json(std::string_view json_text) {
                 ErrorCode::kFieldMissing, "stable ABI shared payload envelope lacks descriptor",
                 "shared_artifact", "Attach an ArtifactDescriptor object."));
         }
-        auto descriptor = artifact::artifact_descriptor_from_json(descriptor_json->dump());
+        auto descriptor = artifact::artifact_descriptor_from_json_object(*descriptor_json);
         if (descriptor.is_error()) return Result<PayloadEnvelope>::Error(descriptor.status());
         envelope.shared_artifact = std::move(descriptor).value();
     }
     auto validation = validate_payload_envelope(envelope);
     if (!validation.ok()) return Result<PayloadEnvelope>::Error(std::move(validation));
     return Result<PayloadEnvelope>::Ok(std::move(envelope));
+} catch (const std::exception& e) {
+    return Result<PayloadEnvelope>::Error(ErrorCode::kParseError, e.what());
 }
 
 std::string base64_encode(const std::vector<std::uint8_t>& bytes) {

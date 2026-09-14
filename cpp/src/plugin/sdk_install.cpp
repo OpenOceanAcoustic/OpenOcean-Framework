@@ -9,6 +9,7 @@
 #include <system_error>
 #include <utility>
 
+#include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
 #include "openocean/plugin/contract_package.hpp"
 #include "openocean/plugin/sdk.hpp"
@@ -134,8 +135,16 @@ Result<InstalledPluginPackage> install_single_apkg_package(
         package.files.begin(), package.files.end(),
         [](const GeneratedFile& file) { return rel_string(file.relative_path) == "package.json"; });
     if (metadata_file != package.files.end()) {
-        package_metadata = OrderedJson::parse(metadata_file->content, nullptr, false);
-        if (!package_metadata.is_object()) package_metadata = OrderedJson::object();
+        auto parsed_metadata = io::parse_json(metadata_file->content);
+        if (!parsed_metadata.ok() || !parsed_metadata.value().is_object()) {
+            std::filesystem::remove_all(staging_root, ec);
+            return Result<InstalledPluginPackage>::Error(
+                parsed_metadata.ok()
+                    ? sdk_status(ErrorCode::kParseError, "package metadata must be an object",
+                                 "package.json", "Repair package metadata.")
+                    : parsed_metadata.status());
+        }
+        package_metadata = std::move(parsed_metadata).value();
     }
 
     OrderedJson retained_packages = OrderedJson::array();
@@ -329,7 +338,9 @@ struct CompositeInstallCandidate {
                                               std::string_view interface_hash) {
     const auto* file = package_file(package, "package.json");
     if (file == nullptr) return false;
-    const auto metadata = OrderedJson::parse(file->content, nullptr, false);
+    auto parsed_metadata = io::parse_json(file->content);
+    if (!parsed_metadata.ok()) return false;
+    const OrderedJson metadata = std::move(parsed_metadata).value();
     if (!metadata.is_object() || !metadata.contains("interfaces") ||
         !metadata["interfaces"].is_array()) {
         return false;
@@ -359,7 +370,9 @@ struct CompositeInstallCandidate {
     }
     auto text = read_text_file(registry_path, "registry.json");
     if (text.is_error()) return Result<OrderedJson>::Error(text.status());
-    auto registry = OrderedJson::parse(text.value(), nullptr, false);
+    auto parsed_registry = io::parse_json(text.value());
+    if (!parsed_registry.ok()) return Result<OrderedJson>::Error(parsed_registry.status());
+    OrderedJson registry = std::move(parsed_registry).value();
     if (!registry.is_object() || registry.value("format", "") != "openocean.plugin_store.v1" ||
         !registry.contains("packages") || !registry["packages"].is_array()) {
         return Result<OrderedJson>::Error(
@@ -714,7 +727,9 @@ Result<RemovedPluginPackage> uninstall_apkg_package_under_write_lock(
     if (registry_text.is_error()) {
         return Result<RemovedPluginPackage>::Error(registry_text.status());
     }
-    auto registry = OrderedJson::parse(registry_text.value(), nullptr, false);
+    auto parsed_registry = io::parse_json(registry_text.value());
+    if (!parsed_registry.ok()) return Result<RemovedPluginPackage>::Error(parsed_registry.status());
+    OrderedJson registry = std::move(parsed_registry).value();
     if (!registry.is_object() ||
         registry.value("format", std::string{}) != "openocean.plugin_store.v1" ||
         !registry.contains("packages") || !registry["packages"].is_array()) {

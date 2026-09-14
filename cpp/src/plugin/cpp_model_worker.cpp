@@ -11,6 +11,7 @@
 
 #include "openocean/artifact/shared_artifact_store.hpp"
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/process/process_pool.hpp"
 
@@ -52,7 +53,6 @@ struct WorkerInvocationState {
     char value = 0;
     while (input.get(value)) {
         if (value == '\n') return Result<std::string>::Ok(std::move(line));
-        if (value == '\r') continue;
         if (line.size() >= kMaxControlLineBytes) {
             return Result<std::string>::Error(
                 ErrorCode::kResourceExhausted,
@@ -67,12 +67,12 @@ struct WorkerInvocationState {
 [[nodiscard]] Result<Json> read_control_object(std::istream& input) {
     auto line = read_bounded_line(input);
     if (line.is_error()) return Result<Json>::Error(line.status());
-    auto parsed = Json::parse(line.value(), nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_object()) {
+    auto parsed = io::parse_json(line.value());
+    if (!parsed.ok() || !parsed.value().is_object()) {
         return Result<Json>::Error(ErrorCode::kJsonSyntax,
                                    "process worker control response is invalid JSON");
     }
-    return Result<Json>::Ok(std::move(parsed));
+    return Result<Json>::Ok(Json(std::move(parsed).value()));
 }
 
 void write_control_object(std::ostream& output, const Json& value) {
@@ -111,35 +111,35 @@ void write_error(std::ostream& output, const Json& request, const Status& status
     return nullptr;
 }
 
-[[nodiscard]] Result<std::string> stable_input_json(const Json& payload,
-                                                    const contracts::PayloadSchema& schema) {
+[[nodiscard]] Result<Json> stable_input_object(const Json& payload,
+                                               const contracts::PayloadSchema& schema) {
     if (const auto envelope_it = payload.find("envelope");
         envelope_it != payload.end() && envelope_it->is_object()) {
-        auto envelope = wire::payload_envelope_from_json(envelope_it->dump());
-        if (envelope.is_error()) return Result<std::string>::Error(envelope.status());
+        auto envelope = wire::payload_envelope_from_json_object(*envelope_it);
+        if (envelope.is_error()) return Result<Json>::Error(envelope.status());
         if (envelope.value().schema_id != schema.schema_id ||
             envelope.value().schema_version != schema.schema_version ||
             envelope.value().interface_hash != wire::interface_hash_for_schema(schema)) {
-            return Result<std::string>::Error(
+            return Result<Json>::Error(
                 Status::Error(ErrorCode::kPluginVersionMismatch,
                               "input PayloadEnvelope does not match the plugin request interface",
                               "plugin.sdk.cpp_model_worker", {}, {}, "payload.envelope",
                               "Recompile the graph against the installed plugin interface hash."));
         }
         if (!envelope.value().uses_inline_payload()) {
-            return Result<std::string>::Error(Status::Error(
+            return Result<Json>::Error(Status::Error(
                 ErrorCode::kNotImplemented,
                 "whole-payload shared artifact envelopes are not supported by the C++ model host "
                 "v1",
                 "plugin.sdk.cpp_model_worker", {}, {}, "payload.envelope.transport",
                 "Use inline Stable ABI metadata with ArtifactRef fields for large data."));
         }
-        return wire::decode_json_payload(schema, envelope.value().inline_payload);
+        return wire::decode_payload_object(schema, envelope.value().inline_payload);
     }
 
-    auto envelope = wire::make_inline_payload_envelope(schema, schema.schema_id, payload.dump());
-    if (envelope.is_error()) return Result<std::string>::Error(envelope.status());
-    return wire::decode_json_payload(schema, envelope.value().inline_payload);
+    auto envelope = wire::make_inline_payload_envelope_object(schema, schema.schema_id, payload);
+    if (envelope.is_error()) return Result<Json>::Error(envelope.status());
+    return wire::decode_payload_object(schema, envelope.value().inline_payload);
 }
 
 class ScopedModelOutputCapture {
@@ -272,7 +272,7 @@ Result<artifact::ArtifactDescriptor> WorkerInvocationContext::publish_artifact(
     const auto descriptor_json = commit_response.value()
                                      .value("payload", Json::object())
                                      .value("descriptor", Json::object());
-    return artifact::artifact_descriptor_from_json(descriptor_json.dump());
+    return artifact::artifact_descriptor_from_json_object(descriptor_json);
 }
 
 Result<std::vector<std::uint8_t>> WorkerInvocationContext::read_artifact(
@@ -342,11 +342,11 @@ int run_cpp_model_worker(const PluginPackageSpec& package_spec, std::string_view
     const auto* output_schema = find_schema(package_spec, output_schema_id);
     if (input_schema == nullptr || output_schema == nullptr) return 2;
 
-    std::string request_line;
-    while (std::getline(std::cin, request_line)) {
-        if (request_line.size() > kMaxControlLineBytes) return 3;
-        auto request = Json::parse(request_line, nullptr, false);
-        if (request.is_discarded() || !request.is_object()) {
+    while (true) {
+        auto line = read_bounded_line(std::cin);
+        if (!line.ok()) return std::cin.eof() ? 0 : 3;
+        auto parsed_request = io::parse_json(line.value());
+        if (!parsed_request.ok() || !parsed_request.value().is_object()) {
             Json malformed{{"protocol", std::string(process::kProcessWorkerProtocolV3)},
                            {"kind", "parse"},
                            {"request_id", ""},
@@ -356,6 +356,7 @@ int run_cpp_model_worker(const PluginPackageSpec& package_spec, std::string_view
             write_control_object(std::cout, malformed);
             continue;
         }
+        Json request = std::move(parsed_request).value();
         if (request.value("protocol", std::string{}) != process::kProcessWorkerProtocolV3) {
             write_error(std::cout, request,
                         Status::Error(ErrorCode::kPluginVersionMismatch,
@@ -386,12 +387,12 @@ int run_cpp_model_worker(const PluginPackageSpec& package_spec, std::string_view
                                       "C++ model worker payload must be an object"));
             continue;
         }
-        auto stable_json = stable_input_json(payload, *input_schema);
+        auto stable_json = stable_input_object(payload, *input_schema);
         if (stable_json.is_error()) {
             write_error(std::cout, request, stable_json.status());
             continue;
         }
-        auto typed_json = Json::parse(stable_json.value(), nullptr, false);
+        auto typed_json = std::move(stable_json).value();
         if (!typed_json.is_object()) {
             write_error(std::cout, request,
                         Status::Error(ErrorCode::kParseError,
@@ -448,15 +449,14 @@ int run_cpp_model_worker(const PluginPackageSpec& package_spec, std::string_view
             continue;
         }
 
-        auto envelope = wire::make_inline_payload_envelope(*output_schema, output_schema->schema_id,
-                                                           result.value().dump());
+        auto envelope = wire::make_inline_payload_envelope_object(
+            *output_schema, output_schema->schema_id, result.value());
         if (envelope.is_error()) {
             write_error(std::cout, request, envelope.status());
             continue;
         }
         auto response_payload = std::move(result).value();
-        response_payload["envelope"] =
-            Json::parse(wire::payload_envelope_to_json(envelope.value()), nullptr, false);
+        response_payload["envelope"] = wire::payload_envelope_to_json_object(envelope.value());
         if (!response_payload.contains("diagnostics") ||
             !response_payload["diagnostics"].is_array()) {
             response_payload["diagnostics"] = Json::array();

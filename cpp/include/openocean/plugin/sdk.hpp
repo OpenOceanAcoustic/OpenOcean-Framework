@@ -1,3 +1,4 @@
+#include "openocean/io/json.hpp"
 #pragma once
 
 #include "editor_exporter.hpp"
@@ -600,7 +601,10 @@ private:
         } else if constexpr (std::is_same_v<U, bool>) {
             return value;
         } else if constexpr (std::is_integral_v<U> && !std::is_same_v<U, bool>) {
-            return static_cast<std::int64_t>(value);
+            if constexpr (std::is_unsigned_v<U>)
+                return static_cast<std::uint64_t>(value);
+            else
+                return static_cast<std::int64_t>(value);
         } else if constexpr (std::is_floating_point_v<U>) {
             return static_cast<double>(value);
         } else if constexpr (kIsVector<U>) {
@@ -661,7 +665,10 @@ private:
         } else if constexpr (std::is_same_v<U, bool>) {
             return value;
         } else if constexpr (std::is_integral_v<U> && !std::is_same_v<U, bool>) {
-            return static_cast<std::int64_t>(value);
+            if constexpr (std::is_unsigned_v<U>)
+                return static_cast<std::uint64_t>(value);
+            else
+                return static_cast<std::int64_t>(value);
         } else if constexpr (std::is_floating_point_v<U>) {
             return static_cast<double>(value);
         } else if constexpr (kIsVector<U>) {
@@ -672,8 +679,7 @@ private:
         } else if constexpr (IsJsonLike<U>::value) {
             return value;
         } else if constexpr (IsArtifactDescriptor<U>::value) {
-            return nlohmann::ordered_json::parse(artifact::artifact_descriptor_to_json(value),
-                                                 nullptr, false);
+            return nlohmann::ordered_json(artifact::artifact_descriptor_to_json_object(value));
         } else {
             return object_to_json(value);
         }
@@ -787,6 +793,12 @@ private:
                                      "typed payload number must be finite", path);
                 return;
             }
+            if (decoded > static_cast<double>(std::numeric_limits<U>::max()) ||
+                decoded < -static_cast<double>(std::numeric_limits<U>::max())) {
+                status_ = read_error(ErrorCode::kInvalidArgument,
+                                     "typed floating point value is out of range", path);
+                return;
+            }
             value = static_cast<U>(decoded);
         } else if constexpr (kIsVector<U>) {
             if (!json.is_array()) return set_type_error(path, "array");
@@ -803,7 +815,7 @@ private:
         } else if constexpr (IsJsonLike<U>::value) {
             value = json;
         } else if constexpr (IsArtifactDescriptor<U>::value) {
-            auto decoded = artifact::artifact_descriptor_from_json(json.dump());
+            auto decoded = artifact::artifact_descriptor_from_json_object(json);
             if (decoded.is_error()) {
                 status_ = decoded.status();
                 return;
@@ -861,6 +873,8 @@ template <class T>
     detail::SdkJsonArchive archive;
     archive.field("payload", value);
     auto root = archive.json();
+    auto checked = io::validate_json(nlohmann::json(root));
+    if (!checked.ok()) throw std::invalid_argument(checked.message());
     if constexpr (requires { ContractTraits<T>::schema(); }) {
         const auto schema = ContractTraits<T>::schema();
         if (!schema.contract_package_closure.empty()) {
@@ -877,37 +891,33 @@ template <class T>
 }
 
 template <class T>
-[[nodiscard]] Result<T> typed_payload_from_json(std::string_view json_text) {
-    nlohmann::ordered_json json;
+[[nodiscard]] Result<T> typed_payload_from_json_object(const nlohmann::ordered_json& json) {
+    auto checked = io::validate_json(nlohmann::json(json));
+    if (!checked.ok()) return Result<T>::Error(checked);
+    if (!json.is_object())
+        return Result<T>::Error(ErrorCode::kTypeMismatch, "typed payload must be an object");
     if constexpr (requires { ContractTraits<T>::schema(); }) {
         const auto schema = ContractTraits<T>::schema();
         if (!schema.contract_package_closure.empty()) {
-            auto parsed = contracts::parse_contract_json(json_text);
-            if (!parsed.ok()) return Result<T>::Error(parsed.status());
             auto registry = contracts::DomainContractRegistry::from_descriptors(
                 schema.contract_package_closure);
             if (!registry.ok()) return Result<T>::Error(registry.status());
-            auto status = registry.value().validate_value(schema.schema_id, schema.schema_version,
-                                                          parsed.value());
+            auto status =
+                registry.value().validate_value(schema.schema_id, schema.schema_version, json);
             if (!status.ok()) return Result<T>::Error(status);
-            json = std::move(parsed).value();
-        } else {
-            json = nlohmann::ordered_json::parse(json_text, nullptr, false);
         }
-    } else {
-        json = nlohmann::ordered_json::parse(json_text, nullptr, false);
-    }
-    if (json.is_discarded() || !json.is_object()) {
-        return Result<T>::Error(
-            Status::Error(ErrorCode::kJsonSyntax, "typed payload JSON must be a valid object",
-                          "plugin.sdk.typed_payload", {}, {}, "payload",
-                          "Pass a JSON object matching the generated plugin schema."));
     }
     T value{};
     detail::SdkJsonReadArchive archive(json);
     openocean_codec(archive, value);
     if (!archive.status().ok()) return Result<T>::Error(archive.status());
     return Result<T>::Ok(std::move(value));
+}
+template <class T>
+[[nodiscard]] Result<T> typed_payload_from_json(std::string_view text) {
+    auto parsed = io::parse_json(text);
+    if (!parsed.ok()) return Result<T>::Error(parsed.status());
+    return typed_payload_from_json_object<T>(nlohmann::ordered_json(parsed.value()));
 }
 
 template <class T>
@@ -926,8 +936,8 @@ template <class T>
     detail::SdkJsonArchive archive;
     auto copy = value;
     openocean_codec(archive, copy);
-    return wire::make_inline_payload_envelope(schema, std::move(message_name), archive.dump(),
-                                              limits);
+    return wire::make_inline_payload_envelope_object(schema, std::move(message_name),
+                                                     archive.json(), limits);
 }
 
 [[nodiscard]] EditorPayloadSpec opaque_json_payload(std::string schema_id,
@@ -1180,7 +1190,7 @@ public:
                 return Result<nlohmann::ordered_json>::Error(
                     ErrorCode::kInvalidArgument, "C++ model plugin executor is not configured");
             }
-            auto request = typed_payload_from_json<Request>(json.dump());
+            auto request = typed_payload_from_json_object<Request>(json);
             if (request.is_error()) {
                 return Result<nlohmann::ordered_json>::Error(request.status());
             }
@@ -1212,6 +1222,8 @@ template <class Request, class Response>
 [[nodiscard]] contracts::ContractValidationResult validate_plugin_package_spec(
     const PluginPackageSpec& spec);
 [[nodiscard]] nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec);
+[[nodiscard]] Result<PluginPackageSpec> plugin_package_spec_from_json_object(
+    const nlohmann::ordered_json& value);
 [[nodiscard]] Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text);
 
 [[nodiscard]] contracts::ContractValidationResult validate_stub_package(

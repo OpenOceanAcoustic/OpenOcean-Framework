@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
 namespace openocean::plugin {
@@ -193,14 +194,15 @@ void read_stub_facts(SdkAuthoringArtifact& artifact, const OrderedJson& json,
         file.kind == GeneratedFileKind::kInterfaceJson ||
         file.kind == GeneratedFileKind::kCommandStub ||
         file.kind == GeneratedFileKind::kProcessWorkerStub) {
-        const auto json = OrderedJson::parse(file.content, nullptr, false);
-        if (json.is_discarded()) {
+        const auto parsed = io::parse_json(file.content);
+        if (!parsed.ok()) {
             add_error(validation, "OO-SDK-AUTHORING-009",
                       "generated JSON artifact cannot be parsed",
                       "artifacts[" + std::to_string(index) + "].content",
                       "Regenerate the SDK package artifact.");
             return artifact;
         }
+        const OrderedJson json = parsed.value();
         if (file.kind == GeneratedFileKind::kSchemaJson) {
             read_schema_facts(artifact, json);
         } else if (file.kind == GeneratedFileKind::kInterfaceJson) {

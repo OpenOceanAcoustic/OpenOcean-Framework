@@ -7,6 +7,7 @@
 #include <system_error>
 #include <utility>
 
+#include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "openocean/project/models.hpp"
@@ -171,7 +172,9 @@ Result<ApkgPackage> build_composite_apkg_archive(const PluginPackageSpec& spec,
         if (registry_text.is_error()) {
             return Result<ApkgPackage>::Error(registry_text.status());
         }
-        const auto registry = OrderedJson::parse(registry_text.value(), nullptr, false);
+        auto parsed_registry = io::parse_json(registry_text.value());
+        if (!parsed_registry.ok()) return Result<ApkgPackage>::Error(parsed_registry.status());
+        const OrderedJson registry = std::move(parsed_registry).value();
         if (!registry.is_object() || !registry.contains("packages") ||
             !registry["packages"].is_array()) {
             return Result<ApkgPackage>::Error(

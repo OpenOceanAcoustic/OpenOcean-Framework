@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "sdk_diagnostics.hpp"
@@ -225,7 +226,7 @@ namespace sdk_detail {
         manifest.input_modes = node.input_modes;
         manifest.streaming_modes = node.streaming_modes;
         nlohmann::json node_json = manifest;
-        json["nodes"].push_back(OrderedJson::parse(node_json.dump()));
+        json["nodes"].push_back(OrderedJson(node_json));
     }
     return json;
 }
@@ -642,8 +643,14 @@ nlohmann::ordered_json plugin_package_spec_to_json(const PluginPackageSpec& spec
 }
 
 Result<PluginPackageSpec> plugin_package_spec_from_json(std::string_view text) {
+    auto parsed = io::parse_json(text);
+    if (!parsed.ok()) return Result<PluginPackageSpec>::Error(parsed.status());
+    return plugin_package_spec_from_json_object(OrderedJson(parsed.value()));
+}
+Result<PluginPackageSpec> plugin_package_spec_from_json_object(const OrderedJson& json) {
     try {
-        const auto json = OrderedJson::parse(text);
+        auto status = io::validate_json(nlohmann::json(json));
+        if (!status.ok()) return Result<PluginPackageSpec>::Error(status);
         if (!json.is_object()) throw std::runtime_error("package spec root is not an object");
         PluginPackageSpec spec;
         spec.format = json.value("format", "");

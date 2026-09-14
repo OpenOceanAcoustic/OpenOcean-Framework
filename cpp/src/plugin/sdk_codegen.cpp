@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/io/path_encoding.hpp"
 #include "openocean/io/yaml.hpp"
 #include "openocean/plugin/sdk.hpp"
@@ -78,8 +79,7 @@ namespace sdk_detail {
     metadata["schema_id"] = schema.schema_id;
     metadata["schema_version"] = schema.schema_version;
     metadata["interface_hash"] = wire::interface_hash_for_schema(schema);
-    auto canonical =
-        OrderedJson::parse(wire::canonical_payload_schema_json(schema), nullptr, false);
+    auto canonical = OrderedJson(wire::canonical_payload_schema_object(schema));
     metadata["canonical_schema"] =
         canonical.is_discarded() ? OrderedJson::object() : std::move(canonical);
     return metadata;
@@ -245,9 +245,9 @@ namespace sdk_detail {
 }
 [[nodiscard]] bool python_default_literal(const EditorFieldSpec& field, std::string& out) {
     if (field.default_value.empty()) return false;
-    auto parsed = OrderedJson::parse(field.default_value, nullptr, false);
-    if (!parsed.is_discarded()) {
-        out = python_literal_from_json(parsed);
+    auto parsed = io::parse_json(field.default_value);
+    if (parsed.ok()) {
+        out = python_literal_from_json(OrderedJson(parsed.value()));
         return true;
     }
     if (field.type == contracts::PayloadValueType::kString) {
@@ -524,11 +524,13 @@ void set_sample_field(OrderedJson& root, std::string_view field_path, OrderedJso
     for (const auto& field : stable_fields(payload)) {
         OrderedJson value;
         if (!field.default_value.empty()) {
-            const auto parsed = OrderedJson::parse(field.default_value, nullptr, false);
-            if (parsed.is_discarded()) {
+            const auto parsed = io::parse_json(field.default_value);
+            if (!parsed.ok()) {
+                if (field.type != contracts::PayloadValueType::kString)
+                    throw std::invalid_argument(parsed.status().message());
                 value = field.default_value;
             } else {
-                value = parsed;
+                value = parsed.value();
             }
         } else {
             switch (field.type) {
@@ -644,7 +646,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
             GeneratedFile{GeneratedFileKind::kEditorJson,
                           std::filesystem::path("editor") / "payloads" / (schema_name + ".json"),
                           payload.editor_json});
-        const auto editor_json = nlohmann::json::parse(payload.editor_json, nullptr, false);
+        const auto editor_json = io::parse_json_or_throw(payload.editor_json);
         if (!editor_json.is_discarded()) {
             auto editor_yaml = io::json_to_yaml(editor_json);
             if (editor_yaml.ok()) {
@@ -659,7 +661,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
     // The declared package entrypoint is independent of the source file name.
     auto runtime_destination = [&](const std::filesystem::path& executable) {
         if (!package.package_spec_json.empty()) {
-            const auto spec = OrderedJson::parse(package.package_spec_json, nullptr, false);
+            const auto spec = OrderedJson(io::parse_json_or_throw(package.package_spec_json));
             if (spec.is_object() && spec.contains("execution") && spec["execution"].is_object()) {
                 const auto entrypoint = spec["execution"].value("entrypoint", std::string{});
                 const auto destination = io::path_from_utf8(entrypoint);
@@ -677,7 +679,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
     };
 
     auto packaged_stub = [&](const PluginStubDescriptor& descriptor) {
-        auto body = OrderedJson::parse(descriptor.body_json, nullptr, false);
+        auto body = OrderedJson(io::parse_json_or_throw(descriptor.body_json));
         const auto executable = io::path_from_utf8(descriptor.entrypoint);
         std::error_code ec;
         if (body.is_object() && (explicitly_supplied(executable) ||
@@ -702,7 +704,7 @@ std::vector<GeneratedFile> generate_sdk_files(const PluginSdkPackage& package,
             files.push_back(
                 GeneratedFile{GeneratedFileKind::kCppStub, relative_path, std::move(source)});
         } else if (descriptor.target == PluginStubTarget::kPythonPydantic) {
-            const auto body = OrderedJson::parse(descriptor.body_json, nullptr, false);
+            const auto body = OrderedJson(io::parse_json_or_throw(descriptor.body_json));
             std::string source;
             if (body.is_object() && body.contains("class_source") &&
                 body["class_source"].is_string()) {

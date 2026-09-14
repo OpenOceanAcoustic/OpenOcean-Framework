@@ -12,6 +12,8 @@ import math
 from pathlib import Path
 from typing import Any, ClassVar
 
+from .json_boundary import copy_json, parse_json
+
 
 class ContractError(ValueError):
     def __init__(self, path: str, message: str, code: str = "OO-CONTRACT-VALUE"):
@@ -44,10 +46,10 @@ class Artifact:
         if type(size) is not int or not 0 <= size <= 2**64 - 1:
             raise ContractError("artifact.size_bytes", "expected an unsigned 64-bit size")
         # Deep-copy the validated JSON; callers cannot mutate their input into us.
-        return cls(descriptor=json.loads(json.dumps(value, allow_nan=False)))
+        return cls(descriptor=copy_json(value))
 
     def to_dict(self) -> dict[str, Any]:
-        return json.loads(json.dumps(self.descriptor, allow_nan=False))
+        return copy_json(self.descriptor)
 
     def verify_file(self, path: Path) -> None:
         """Verify a file provided by the host; never resolve an arbitrary URI."""
@@ -99,19 +101,11 @@ class ContractModel:
 
     @classmethod
     def from_json(cls, value: str) -> ContractModel:
-        def reject_constant(token: str) -> None:
-            raise ContractError(cls.__contract__["id"], f"non-finite JSON value {token}")
-        def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            result: dict[str, Any] = {}
-            for key, item in pairs:
-                if key in result:
-                    raise ContractError(key, "duplicate JSON field")
-                result[key] = item
-            return result
         try:
-            return cls.from_dict(json.loads(value, parse_constant=reject_constant,
-                                            object_pairs_hook=unique_object))
-        except json.JSONDecodeError as exc:
+            return cls.from_dict(parse_json(value))
+        except (ValueError, UnicodeError) as exc:
+            if isinstance(exc, ContractError):
+                raise
             raise ContractError(cls.__contract__["id"], str(exc)) from exc
 
     @classmethod

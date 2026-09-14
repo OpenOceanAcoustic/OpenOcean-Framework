@@ -55,7 +55,14 @@ Result<ApkgPackage> build_apkg_package(const PluginSdkPackage& package,
         }
     }
 
-    auto files = generate_sdk_files(package, options);
+    std::vector<GeneratedFile> files;
+    try {
+        files = generate_sdk_files(package, options);
+    } catch (const std::exception& error) {
+        return Result<ApkgPackage>::Error(
+            sdk_status(ErrorCode::kParseError, error.what(), "sdk.generated_files",
+                       "Repair invalid SDK metadata before building."));
+    }
     OrderedJson metadata;
     metadata["format"] = "openocean.apkg.directory.v1";
     metadata["package_name"] = options.package_name.empty()

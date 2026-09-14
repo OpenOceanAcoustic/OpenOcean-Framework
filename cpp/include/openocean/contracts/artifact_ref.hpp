@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,8 @@ struct ArtifactRef {
 
     [[nodiscard]] ContractValidationResult validate() const;
     [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<ArtifactRef> from_json_object(const nlohmann::json& value);
     [[nodiscard]] static Result<ArtifactRef> from_json(std::string_view json_text);
 
     [[nodiscard]] bool operator==(const ArtifactRef& rhs) const noexcept;
@@ -59,6 +62,8 @@ struct AuditReport {
     [[nodiscard]] std::map<std::string, std::string> to_snapshot_attributes(
         std::string_view prefix) const;
     [[nodiscard]] std::string to_json() const;
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] static Result<AuditReport> from_json_object(const nlohmann::json& value);
     [[nodiscard]] static Result<AuditReport> from_json(std::string_view json_text);
 
     [[nodiscard]] bool operator==(const AuditReport& rhs) const noexcept;

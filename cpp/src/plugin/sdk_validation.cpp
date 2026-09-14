@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 #include <set>
 
+#include "openocean/io/json.hpp"
 #include "openocean/plugin/sdk.hpp"
 #include "sdk_diagnostics.hpp"
 #include "sdk_files.hpp"
@@ -60,8 +61,8 @@ contracts::ContractValidationResult validate_stub_package(const PluginStubPackag
                       base + ".body_json",
                       "Generate ordered JSON metadata for editor and SDK audit.");
         } else {
-            const auto parsed = OrderedJson::parse(descriptor.body_json, nullptr, false);
-            if (parsed.is_discarded() || !parsed.is_object()) {
+            const auto parsed = io::parse_json(descriptor.body_json);
+            if (!parsed.ok() || !parsed.value().is_object()) {
                 add_error(result, "OO-SDK-STUB-009",
                           "stub descriptor body_json must be a JSON object", base + ".body_json",
                           "Serialize stub metadata as a JSON object.");

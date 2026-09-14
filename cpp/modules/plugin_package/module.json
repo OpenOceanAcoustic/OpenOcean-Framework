@@ -46,7 +46,8 @@
     "test_sdk_package_boundary",
     "test_sdk_toolchain",
     "test_sdk_store_write_lock",
-    "test_domain_contract"
+    "test_domain_contract",
+    "test_sdk_structured_codecs"
   ],
   "test_dependencies": {
     "test_sdk_toolchain": [

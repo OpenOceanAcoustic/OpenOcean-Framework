@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .model import ContractError
+from .json_boundary import parse_json
 
 PRIMITIVES = {"string", "bool", "int64", "float64", "artifact"}
 CPP_WORDS = set("alignas alignof and and_eq asm atomic_cancel atomic_commit atomic_noexcept auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public reflexpr register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch synchronized template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq import module".split())
@@ -40,17 +41,16 @@ def load_closure(paths: list[Path]) -> tuple[list[dict[str, Any]], dict[str, dic
     contracts: dict[str, dict[str, Any]] = {}
     names: set[tuple[str, str]] = set()
     for path in paths:
-        raw = path.read_bytes()
+        with path.open("rb") as stream:
+            raw = stream.read(16 * 1024 * 1024 + 1)
         if len(raw) > 16 * 1024 * 1024:
             raise ContractError(str(path), "descriptor exceeds 16 MiB")
-        def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            result: dict[str, Any] = {}
-            for key, value in pairs:
-                if key in result:
-                    raise ContractError(str(path), f"duplicate field {key}")
-                result[key] = value
-            return result
-        descriptor = json.loads(raw, object_pairs_hook=unique)
+        try:
+            descriptor = parse_json(raw)
+        except (ValueError, UnicodeError) as exc:
+            raise ContractError(str(path), str(exc)) from exc
+        if not isinstance(descriptor, dict):
+            raise ContractError(str(path), "expected descriptor object")
         if descriptor.get("format") != "openocean.contract-package.v1":
             raise ContractError(str(path), "unsupported descriptor format")
         identity = descriptor["package"]

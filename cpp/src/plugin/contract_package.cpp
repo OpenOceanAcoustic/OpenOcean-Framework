@@ -10,6 +10,7 @@
 
 #include "contract_version.hpp"
 #include "openocean/hashing/sha256.hpp"
+#include "openocean/io/json.hpp"
 #include "sdk_files.hpp"
 #include "sdk_store_write_lock.hpp"
 namespace openocean::plugin {
@@ -40,16 +41,10 @@ Result<std::map<std::string, std::string>> read_catalog(const std::filesystem::p
     if (!stream)
         return Result<std::map<std::string, std::string>>::Error(
             failure("incomplete contract catalog read"));
-    std::vector<std::set<std::string>> keys;
-    auto json = Json::parse(text, [&](int depth, Json::parse_event_t event, Json& value) {
-        if (depth > 8) throw std::invalid_argument("contract catalog nesting is invalid");
-        if (event == Json::parse_event_t::object_start) keys.emplace_back();
-        if (event == Json::parse_event_t::key &&
-            (keys.empty() || !keys.back().insert(value.get<std::string>()).second))
-            throw std::invalid_argument("duplicate contract catalog member");
-        if (event == Json::parse_event_t::object_end) keys.pop_back();
-        return true;
-    });
+    io::JsonParseOptions parse_options;
+    parse_options.max_bytes = 64U * 1024U * 1024U;
+    parse_options.max_depth = 8;
+    const auto json = io::parse_json_or_throw(text, parse_options);
     if (json.at("format") != "openocean.contract-catalog.v1")
         return Result<std::map<std::string, std::string>>::Error(
             failure("unsupported contract catalog"));
@@ -87,7 +82,7 @@ Result<std::vector<contracts::ContractPackageLock>> install_contract_packages(
     std::map<std::string, std::string> contract_identities;
     for (const auto& [key, raw] : catalog.value()) {
         (void)key;
-        const auto parsed = Json::parse(raw);
+        const auto parsed = io::parse_json_or_throw(raw);
         for (const auto& contract : parsed.at("contracts")) {
             const auto identity =
                 contract.at("id").get<std::string>() + "@" +
@@ -101,7 +96,7 @@ Result<std::vector<contracts::ContractPackageLock>> install_contract_packages(
         }
     }
     for (const auto& raw : descriptors) {
-        const auto json = Json::parse(raw);
+        const auto json = io::parse_json_or_throw(raw);
         const auto key = json.at("package").at("id").get<std::string>() + "@" +
                          json.at("package").at("version").get<std::string>();
         auto [it, inserted] = catalog.value().emplace(key, raw);

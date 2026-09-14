@@ -5,6 +5,8 @@
 #include <system_error>
 #include <utility>
 
+#include "openocean/io/json.hpp"
+
 namespace openocean::artifact {
 
 namespace {
@@ -202,7 +204,9 @@ bool ArtifactDescriptor::operator==(const ArtifactDescriptor& rhs) const noexcep
 }
 
 bool is_artifact_descriptor_json(std::string_view json_text) noexcept try {
-    const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+    auto value = io::parse_json(json_text);
+    if (!value.ok()) return false;
+    const auto& parsed = value.value();
     if (parsed.is_discarded() || !parsed.is_object()) return false;
     const auto it = parsed.find("kind");
     return it != parsed.end() && it->is_string() &&
@@ -218,18 +222,27 @@ bool is_artifact_descriptor_payload(const std::vector<std::uint8_t>& payload) no
 }
 
 std::string artifact_descriptor_to_json(const ArtifactDescriptor& descriptor) {
+    return artifact_descriptor_to_json_object(descriptor).dump();
+}
+nlohmann::json artifact_descriptor_to_json_object(const ArtifactDescriptor& descriptor) {
     nlohmann::json j{
         {"kind", std::string(kArtifactDescriptorKind)},
         {"descriptor_version", descriptor.descriptor_version},
-        {"artifact", nlohmann::json::parse(descriptor.artifact.to_json(), nullptr, false)},
+        {"artifact", descriptor.artifact.to_json_object()},
         {"transport", transport_to_json(descriptor.transport)},
     };
     if (!descriptor.attributes.empty()) j["attributes"] = descriptor.attributes;
-    return j.dump();
+    return j;
 }
 
-Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_text) try {
-    const auto parsed = nlohmann::json::parse(json_text.begin(), json_text.end(), nullptr, false);
+Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view text) {
+    auto value = io::parse_json(text);
+    if (!value.ok()) return Result<ArtifactDescriptor>::Error(value.status());
+    return artifact_descriptor_from_json_object(value.value());
+}
+Result<ArtifactDescriptor> artifact_descriptor_from_json_object(const nlohmann::json& parsed) try {
+    auto object_status = io::validate_json(parsed);
+    if (!object_status.ok()) return Result<ArtifactDescriptor>::Error(object_status);
     if (parsed.is_discarded() || !parsed.is_object()) {
         return Result<ArtifactDescriptor>::Error(artifact_error(
             ErrorCode::kJsonSyntax, "artifact descriptor JSON is malformed", "artifact_descriptor",
@@ -242,7 +255,9 @@ Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_t
     }
 
     const auto version = parsed.find("descriptor_version");
-    if (version != parsed.end() && !version->is_number_unsigned()) {
+    if (version != parsed.end() &&
+        (!version->is_number_integer() ||
+         (!version->is_number_unsigned() && version->get<std::int64_t>() < 0))) {
         return Result<ArtifactDescriptor>::Error(artifact_error(
             ErrorCode::kTypeMismatch, "artifact descriptor_version must be an unsigned integer",
             "descriptor_version", "Use the exact supported integer descriptor version."));
@@ -268,7 +283,7 @@ Result<ArtifactDescriptor> artifact_descriptor_from_json(std::string_view json_t
             ErrorCode::kFieldMissing, "artifact descriptor is missing artifact object", "artifact",
             "Embed the framework ArtifactRef under artifact."));
     }
-    auto artifact_result = contracts::ArtifactRef::from_json(artifact_it->dump());
+    auto artifact_result = contracts::ArtifactRef::from_json_object(*artifact_it);
     if (artifact_result.is_error())
         return Result<ArtifactDescriptor>::Error(artifact_result.status());
     descriptor.artifact = std::move(artifact_result).value();
