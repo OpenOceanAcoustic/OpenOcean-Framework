@@ -42,3 +42,14 @@ class StructuredInventoryTests(unittest.TestCase):
                 'classification': 'replaced', 'owner': 'fixture', 'reason': 'removed', 'evidence': 'diff'}]}))
             result = subprocess.run([sys.executable, str(GATE), '--root', str(root), '--ledger', str(ledger)], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
+
+    def test_module_scripts_and_native_ffi_boundaries_are_inventoried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            (root / 'entry.mjs').write_text('const value = JSON.parse(text);\n')
+            (root / 'bridge.cpp').write_text('const auto dumps = json.attr("dumps");\n')
+            report = root / 'scan.json'
+            subprocess.run([sys.executable, str(GATE), '--root', str(root), '--scan', '--report', str(report)], check=True)
+            candidates = json.loads(report.read_text())['candidates']
+            self.assertEqual({item['kind'] for item in candidates}, {'json_decode', 'ffi_json_codec'})

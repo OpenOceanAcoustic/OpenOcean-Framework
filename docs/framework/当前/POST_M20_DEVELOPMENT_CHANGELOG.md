@@ -375,3 +375,7 @@ SDK 与 ProcessPool 是基础设施收口，不是 M21。Pause/Resume 也应作�
 - Directional C++ port objects and Python function/bound-method/callable-instance interfaces reduce repeated string metadata. Private options use an explicitly selected registered type.
 - Existing wire formats and managed execution paths remain unchanged. SDK compilation/static checks only; regressions unrun.
 - [Scope, evidence and remaining string APIs](后M20开发日志/2026-09-14_TYPED_INTERFACE_FOLLOWUP.md).
+
+## 2026-09-14：全局结构化接口审计
+
+全仓对象 codec、路径/身份/请求类型化及兼容 DTO 已合入开发分支。新增候选审计账本与静态门禁；领域桥接同批升级。见[结构化集成证据](后M20开发日志/2026-09-14_STRUCTURED_INTEGRATION.md)。本轮只做编译、类型、静态及包构建；所有运行测试暂缓，不标记 Verified 或 Production Closed。

@@ -2,14 +2,15 @@
 
 ## 当前结论与边界
 
-产品 `0.0.2-alpha.1`，当前分支 `feat/domain-contracts`，领域工作基线 `33fadc9`。
-本轮新增通用契约生成、类型绑定、完整对象自动连接、独立领域包及模型接入。
-SDK 后续增加方向/数据类型端口对象与函数/对象方法参数识别，见[强类型入口记录](docs/framework/当前/后M20开发日志/2026-09-14_TYPED_INTERFACE_FOLLOWUP.md)。
-工作包状态为 **Implementing**；实现已合入开发分支，编译和静态核验记录见
-[领域集成索引](docs/framework/当前/后M20开发日志/2026-09-14_DOMAIN_INTEGRATION.md)。
-**测试、E2E、基准和压力验收按用户要求暂缓／未运行。Verified: false；Production Closed: false。**
-前一轮大文件解耦事实与证据完整保存在
-[领域改造前快照](docs/framework/当前/后M20开发日志/2026-09-14_PRE_DOMAIN_CONTEXT.md)，历史运行数字不能认证本轮代码。
+产品 `0.0.2-alpha.1`，当前分支 `feat/structured-interfaces`，本轮基线 `9ee152c`。
+本轮完成全局字符串接口审计与结构化改造，范围包括 Framework 和兄弟 Domain-Marine。
+**结论仅限实现、编译与静态审计；工作包 Implementing；Verified=false，Production Closed=false。**
+测试、E2E、基准及压力验收按用户要求暂缓／未运行。完整证据见
+[结构化集成索引](docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_INTEGRATION.md)、
+[兼容迁移说明](docs/framework/当前/后M20开发日志/2026-09-14_STRUCTURED_COMPATIBILITY.md)和
+[逐项审计账本](audit/structured-interfaces.json)。
+上一轮领域实现和历史证据保存在
+[改造前快照](docs/framework/当前/后M20开发日志/2026-09-14_PRE_STRUCTURED_CONTEXT.md)，不能认证当前代码。
 
 OpenOcean 保持通用 Blueprint-style simulation framework。公共领域类型归独立
 `OpenOcean-Framework-Domain-Marine`，Field-Core 通过 worker 内显式桥接消费它们。
@@ -44,9 +45,9 @@ CMake 与 `scripts/quality_gates/check_modules.py` 拒绝未知依赖、归属�
 | 契约 | 当前实现 | 本轮验证状态 |
 | --- | --- | --- |
 | REST / AppHost / ABI | v1，保留 package_execution_kind | C++/Service/Studio 编译与类型检查；真实跨进程契约回归未运行 |
-| Package | 保留旧 v2；新 spec v3 必需能力 domain_contracts.v1，python_worker kind；非执行契约 catalog | 精确描述闭包及类型/格式检查；跨 catalog 与插件安装的崩溃原子性不作保证 |
+| Package | 保留旧 v2；新 spec v3 按语义声明 domain_contracts.v1 / structured_values.v1，python_worker kind；非执行契约 catalog | 精确描述闭包及类型/格式检查；跨 catalog 与插件安装的崩溃原子性不作保证 |
 | Worker | 普通 v3、simulation v4 | Linux 编译；故障和 Windows 回归未运行 |
-| Identity / checkpoint | semantic_identity.v2；Hybrid v4、Language v1 | 格式保持；嵌套/取消/恢复回归未运行 |
+| Identity / checkpoint | semantic_identity.v3；Hybrid v5、Language v2、Simulation v3 | 旧 checkpoint 拒绝恢复；旧 Snapshot 只读；回归未运行 |
 | Shared Artifact | shared.v2，Linux shm_open/mmap、Windows mapping | 清理所有权修复；物理预算和平台运行验证未执行 |
 | 运行资源 | 上限 4 runs、8 workers、512 MiB；完成后释放运行资源并保留历史 | 编译与静态审计；真实重叠、取消隔离与资源归零待运行 |
 | Domain SDK | contract-package.v1；ContractTraits、DomainContractRegistry、SemVer requirement resolver；Python openocean_sdk | 版本范围只在准备时解析为精确锁；新包不改旧锁 |
@@ -54,6 +55,22 @@ CMake 与 `scripts/quality_gates/check_modules.py` 拒绝未知依赖、归属�
 
 Process 隔离承诺故障隔离及受管资源回收，不承诺抵御主动逃逸的恶意代码。
 失败清理保持归属；Engine 发现无法完成资源清理时拒绝新运行，不能伪装成功。
+
+## 结构化工作包与状态所有权
+
+| 工作包 | 实现 / 接口 | 后续验证 |
+|---|---|---|
+| Foundation / Contracts | 有界 JSON/YAML、对象 codec、嵌套 ParameterSet、FieldPath、Identifier、SemVer | 转义/重复键/数字预算、生命周期与跨语言用例 |
+| Identity / Runtime / Compiler | typed keys、准备路径、显式资产/节点来源、v3 身份、新 checkpoint | 分隔符/Unicode、嵌套状态、恢复/取消与数值模型对照 |
+| Process / Plugin Execution | worker 对象请求、结构化工厂与缓存键、Command variant 参数 | 真实进程故障、资源和并发隔离 |
+| SDK / Package / Marine | 对象声明和包描述、有限读入、显式模型 Request/Options/ResourceGrant | 三包安装与模型闭环、跨语言语义一致性 |
+| AppHost / Service / Studio | typed request、对象文档及版本适配、字段路径、handle/选择映射、校验编辑状态 | REST/浏览器、过期响应与并行编辑 |
+| 集成 | 模块、SDK 导出、审计清单/门禁、编译/类型/格式记录 | 恢复运行测试后再讨论 Verified |
+
+计算转换使用类型化函数，生命周期对象独占状态；JSON 文本只保留在协议/文件/旧 DTO 边界。
+SDK Python 的 `semantic_digest` 使用统一语义字节文法和显式 SHA-256；不是 native XXH64 四通道缓存摘要。
+普通字符串不会被当成嵌套 JSON；旧接口的静默零值/默认坐标不再兼容。
+C++ 需重编译；领域 worker 和 native 同步打包；不更改公共领域描述或独立模型源码。
 
 ## 领域增量与依赖链
 
@@ -110,3 +127,13 @@ Process 隔离承诺故障隔离及受管资源回收，不承诺抵御主动逃
 本轮仅编译模型与 CPython 扩展、构建包，未执行求解器。首批桥接为二维单源单频子集；
 Python NumericField 只物化授权 float64_le 文件 Artifact，结果有界内联。
 三维/时间公共类型不意味着这两个模型接受全部表示。大结果 Artifact 发布、共享内存物化及跨平台产品认证仍需扩展/验证。
+
+
+## 本轮核验锚点
+
+最后产品行为提交 `6620ebc`，Domain-Marine 行为提交 `8fe2a41`；此后的集成提交仅补充账本、静态门禁及文档。
+2026-09-14 核验：Framework 549 个、Domain 22 个非测试源码文件，651 条当前候选全部登记；
+212 个本轮改动 C++ 文件格式合格，12 个模块无边界违规。源码扫描不代表语义形式证明。
+Linux AppHost/Builder/Installer/SDK、Studio 类型和生产构建、Python 语法、OpenAPI 锁定检查通过。
+仓外 SDK 和 Marine 原生模块编译、三个 APKG 构建完成；没有执行回归、模型计算或浏览器流程。
+可追溯产物：`build/structured-evidence/index.json` 和兄弟领域仓 `build/structured-*.log`。

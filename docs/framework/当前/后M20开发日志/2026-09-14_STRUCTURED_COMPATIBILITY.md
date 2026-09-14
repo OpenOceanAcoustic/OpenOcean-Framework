@@ -26,3 +26,9 @@ SemVer 由一套解析器提供，数字预发布标识按数值位数/字典序
 大数组继续经 Artifact；这里没有增加任意 URI 自动读取、自动物理转换或第二条执行路径。JSON 默认 16 MiB/64 层，有既定更严入口时保留原限额；较大 checkpoint/协议入口显式声明有限预算。YAML 引号和字符串标签得到保留，别名环和展开超限拒绝。
 
 所有新增回归在本轮仅编译/语法检查，测试、E2E 和压力执行暂缓。历史通过数字不能认证当前代码。
+
+前端 JSON 数字编辑明确限定 JavaScript 安全表示范围，禁止静默截断 int64/uint64。JSON 文本编辑使用标准 JSON 语法及现有 YAML 库的原文节点检查，拒绝重复键和非零数值下溢；负零按 Identity 的零规范化保留等价语义。Service 标准解析器保持 signed/unsigned 64-bit 范围并拒绝非有限、下溢和重复键。
+
+AppHost 的 command 名称在入口解析成 CommandKind，标量请求由 CommandRequest 的类型槽、FieldPath 和 TemplateReference 承载，只有领域 payload/graph/asset 仍是已校验对象。旧 template_id 经唯一匹配兼容适配；新调用传 `{plugin_id, plugin_version, manifest_node_id, target_asset_id}`，不拆显示名称。
+
+Domain 新计算输入/结果来源用 SDK `semantic_digest` 的版本化语义编码和 `sha256:` 标签；模型输入/声场数值域分别为 `openocean.marine.model_input.v3`、`openocean.marine.field_content.v3`。它不等同 native XXH64 四通道缓存摘要，也不替代历史原始文件/包 SHA。

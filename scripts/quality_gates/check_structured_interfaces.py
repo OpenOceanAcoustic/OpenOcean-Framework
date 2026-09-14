@@ -15,8 +15,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SUFFIXES = {'.cpp', '.hpp', '.h', '.py', '.ts', '.tsx', '.js'}
+SUFFIXES = {'.cpp', '.cc', '.cxx', '.hpp', '.h', '.hxx', '.py', '.ts', '.tsx', '.js', '.mjs', '.cjs'}
 PATTERNS = {
+    'ffi_json_codec': re.compile(r'\.attr\(\s*[\'\"](?:dumps|loads|parse_json)[\'\"]\s*\)'),
     'json_decode': re.compile(r'(?:\b(?:Json|OrderedJson|json|ordered_json)::parse\s*\(|\bjson\.loads?\s*\(|\bJSON\.parse\s*\(|\b(?:parse_json|parse_json_or_throw)\s*\()'),
     'json_encode': re.compile(r'(?:\.dump\s*\(|\bjson\.dumps?\s*\(|\bJSON\.stringify\s*\()'),
     'yaml_decode': re.compile(r'(?:\bYAML::(?:Load|LoadFile|Parser)|\byaml\.(?:safe_load|load)|\bparseDocument\s*\()'),
