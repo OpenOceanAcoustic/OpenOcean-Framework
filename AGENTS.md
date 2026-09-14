@@ -516,3 +516,30 @@ remain separately reviewable. File size identifies concentration, not correctnes
 Distinguish code inspection, compilation, test execution and production evidence.
 When execution is deferred by the user, keep authored regressions and record them
 as unrun; never promote a package to Verified using historical results or compilation.
+
+## Structured Values And Identity Boundaries
+
+Internal computations pass contract types or validated JSON objects. Lifecycle
+operations use objects with explicit ownership; transformations use typed functions
+returning Result/Status. JSON text belongs at protocol/file/legacy DTO boundaries,
+not between internal stages. Never accept a mixed object-or-encoded-string value.
+Reject simultaneous legacy and structured representations. Keep dynamic extension
+objects separate from public domain contracts.
+
+Use the Foundation bounded JSON parser and library-backed YAML conversion. Preserve
+quoted strings, reject duplicate keys, invalid numbers, unsupported tags, cycles and
+resource overruns; never synthesize success with defaults. Tensor metadata codecs
+must not claim to recover numerical contents. Parameter queries own their values
+or have an explicit lifetime, never a thread-local temporary.
+
+Use typed identifiers, endpoints and field segments for internal lookup, ownership
+and dependency graphs. An object key and an array index are different path segments.
+Parse legacy dotted paths and command templates only at compatibility/preparation
+boundaries. Log/display spellings and delimiter concatenations are not runtime
+identities. Persisted semantic identities use Identity's versioned canonical codec;
+raw external package digests retain their specified format.
+
+Maintain audit/structured-interfaces.json when a parser, serialization or composite
+key candidate changes. Each active candidate requires an owner, classification,
+reason and evidence; exceptions are explicit reviewed boundaries, not a generic
+utils escape hatch. The static inventory is not a runtime correctness proof.

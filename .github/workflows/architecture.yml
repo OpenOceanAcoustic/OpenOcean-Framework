@@ -2,9 +2,9 @@ name: Architecture boundary
 on:
   push:
     branches: [main]
-    paths: ['cpp/**', 'scripts/quality_gates/**', '.github/workflows/architecture.yml']
+    paths: ['cpp/**', 'sdk/**', 'service/**', 'studio/**', 'distribution/**', 'audit/**', 'scripts/quality_gates/**', '.github/workflows/architecture.yml']
   pull_request:
-    paths: ['cpp/**', 'scripts/quality_gates/**', '.github/workflows/architecture.yml']
+    paths: ['cpp/**', 'sdk/**', 'service/**', 'studio/**', 'distribution/**', 'audit/**', 'scripts/quality_gates/**', '.github/workflows/architecture.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,5 +18,7 @@ jobs:
           python-version: '3.12'
       - name: Complete module ownership and dependency rules
         run: python scripts/quality_gates/run_boundary_check.py --cpp-dir cpp
+      - name: Reviewed structured interface inventory
+        run: python scripts/quality_gates/check_structured_interfaces.py
       - name: Negative architecture gate regressions
         run: python -m unittest discover -s scripts/quality_gates/tests -v
