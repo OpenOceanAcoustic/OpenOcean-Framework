@@ -57,7 +57,6 @@ void from_json(const nlohmann::json& value, CommandArgument& argument);
 struct CommandSpec {
     std::filesystem::path executable;
     std::vector<std::string> arguments;  // External source-compatibility adapter only.
-    std::optional<std::vector<CommandArgument>> argument_templates;
     std::filesystem::path staging_root;
     std::string input_file = "input.json";
     std::string output_file = "output.json";
@@ -78,6 +77,7 @@ struct CommandSpec {
     bool keep_staging_on_failure = false;
     bool keep_staging_on_success = false;
     bool allow_path_traversal = false;
+    std::optional<std::vector<CommandArgument>> argument_templates;
 };
 
 struct ProcessRunRequest {

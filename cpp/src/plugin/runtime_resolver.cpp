@@ -755,7 +755,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
                 .program = std::move(nested_program).value(),
                 .call_site =
                     compiler::CompositeCallSite{
-                        .node_id = asset.asset_id.value() + "::" + node.id,
+                        .node_id = node.id,
                         .plugin_id = dependency->plugin_id,
                         .plugin_version = dependency->plugin_version,
                         .package_digest = dependency->package_digest,
@@ -763,6 +763,7 @@ Result<ResolvedCompositePackage> resolve_composite_package(const RuntimeResolveO
                         .dependency_lock_digest = lock_digest.value().to_hex(),
                         .dependencies = compiled_dependency_facts(nested_spec.dependencies),
                         .max_call_depth = nested_spec.max_call_depth,
+                        .asset_id = asset.asset_id.value(),
                     },
             });
         }
@@ -1116,7 +1117,9 @@ Result<runtime::RunContext::DataPayload> load_installed_sample_payload(
                                   kMaxResolverJsonBytes, "samples/input.json");
     if (text.is_error()) return Result<runtime::RunContext::DataPayload>::Error(text.status());
 
-    const auto parsed = Json::parse(text.value(), nullptr, false);
+    auto decoded = io::parse_json(text.value(), {.max_bytes = kMaxResolverJsonBytes});
+    if (!decoded.ok()) return Result<runtime::RunContext::DataPayload>::Error(decoded.status());
+    const auto& parsed = decoded.value();
     if (!parsed.is_object()) {
         return Result<runtime::RunContext::DataPayload>::Error(
             resolver_status(ErrorCode::kJsonSyntax, "sample input JSON is invalid",

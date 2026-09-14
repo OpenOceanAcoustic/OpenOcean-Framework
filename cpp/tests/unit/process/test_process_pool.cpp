@@ -1075,3 +1075,26 @@ TEST_CASE("Process worker identities cannot collide through separators", "[proce
     ++right.generation;
     REQUIRE(a.value() != right.semantic_digest().value());
 }
+
+TEST_CASE("Process requests own structured payloads and reject ambiguous legacy DTOs",
+          "[process][structured]") {
+    require_worker_available();
+    TempRoot root;
+    ProcessPoolManager pool;
+    auto lease = pool.acquire(make_key(), make_spec(root.path));
+    REQUIRE(lease.ok());
+    auto request = run_request("structured", {{"lhs", 2}, {"rhs", 3}});
+    request.payload_json.clear();
+    nlohmann::json authored = {{"lhs", 2}, {"rhs", 3}};
+    request.payload = authored;
+    authored["lhs"] = 90;
+    auto result = lease.value().run(request);
+    REQUIRE(result.ok());
+    REQUIRE(result.payload.has_value());
+    REQUIRE(result.payload_json.empty());
+    request.request_id = "ambiguous";
+    request.payload_json = "{}";
+    auto rejected = lease.value().run(request);
+    REQUIRE_FALSE(rejected.ok());
+    REQUIRE(rejected.status.code() == ErrorCode::kInvalidArgument);
+}

@@ -1,6 +1,4 @@
 #pragma once
-#include "openocean/runtime/runtime_addresses.hpp"
-
 #include <filesystem>
 #include <map>
 #include <string>
@@ -13,6 +11,7 @@
 #include "openocean/process/process_pool.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
+#include "openocean/runtime/runtime_addresses.hpp"
 #include "openocean/simulation/stateful_executor.hpp"
 
 namespace openocean::process {
@@ -63,6 +62,13 @@ public:
         const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool, std::string run_id,
         std::string node_id, std::string init_payload_json = "{}",
         concurrency::CancellationToken cancellation = {});
+    [[nodiscard]] static Result<ProtocolWorkerSimulationSession> open_value(
+        const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool, std::string run_id,
+        std::string node_id, const nlohmann::json& initial_payload,
+        concurrency::CancellationToken cancellation = {});
+    [[nodiscard]] ProcessRunResult activate_value(const nlohmann::json& payload);
+    [[nodiscard]] ProcessRunResult restore_value(const nlohmann::json& payload);
+    [[nodiscard]] ProcessRunResult checkpoint_value();
     void set_cancellation_token(concurrency::CancellationToken cancellation) {
         cancellation_ = std::move(cancellation);
     }
@@ -73,7 +79,8 @@ public:
     [[nodiscard]] bool valid() const noexcept { return lease_.valid() && !finalized_; }
 
 private:
-    [[nodiscard]] ProcessRunResult command(std::string command, std::string payload_json);
+    enum class Operation { kInitialize, kActivate, kCheckpoint, kRestore, kFinalize };
+    [[nodiscard]] ProcessRunResult command(Operation operation, const nlohmann::json& payload);
 
     WorkerLease lease_;
     concurrency::CancellationToken cancellation_;

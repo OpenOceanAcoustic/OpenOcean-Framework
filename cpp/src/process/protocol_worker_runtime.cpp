@@ -15,6 +15,7 @@
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/identity/semantic_value.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/process/plugin_data_plane.hpp"
 #include "openocean/wire/stable_abi.hpp"
 
@@ -34,10 +35,6 @@ using Json = nlohmann::json;
                          std::move(field_path), std::move(suggestion));
 }
 
-[[nodiscard]] ProtocolWorkerPayload string_to_payload(std::string_view text) {
-    return ProtocolWorkerPayload(text.begin(), text.end());
-}
-
 [[nodiscard]] std::string payload_to_string(const ProtocolWorkerPayload& payload) {
     return std::string(payload.begin(), payload.end());
 }
@@ -51,16 +48,9 @@ using Json = nlohmann::json;
     return Status::Ok();
 }
 
-[[nodiscard]] Result<std::string> normalize_payload_json(const ProtocolWorkerPayload& payload) {
-    if (payload.empty()) return Result<std::string>::Ok(Json::object().dump());
-    auto text = payload_to_string(payload);
-    auto parsed = Json::parse(text, nullptr, false);
-    if (parsed.is_discarded()) {
-        return Result<std::string>::Error(protocol_error(
-            ErrorCode::kJsonSyntax, "protocol worker input payload is not valid JSON", "payload",
-            "Send a UTF-8 JSON value or use an artifact descriptor payload."));
-    }
-    return Result<std::string>::Ok(std::move(text));
+[[nodiscard]] Result<nlohmann::json> decode_payload(const ProtocolWorkerPayload& payload) {
+    if (payload.empty()) return Result<nlohmann::json>::Ok(nlohmann::json::object());
+    return io::parse_json(payload_to_string(payload));
 }
 
 [[nodiscard]] std::optional<ProtocolWorkerRuntimeSpec> spec_for_node(
@@ -112,9 +102,10 @@ void merge_json_overlay(Json& base, const Json& overlay) {
 
 [[nodiscard]] std::optional<Json> parse_object_payload(const ProtocolWorkerPayload& payload) {
     const auto text = std::string(payload.begin(), payload.end());
-    auto parsed = Json::parse(text, nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_object()) return std::nullopt;
-    return parsed;
+    auto parsed = io::parse_json(text);
+    if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
+    if (!parsed.value().is_object()) return std::nullopt;
+    return Json(std::move(parsed).value());
 }
 
 [[nodiscard]] ProtocolWorkerPayload overlay_payloads(const ProtocolWorkerPayload& base_payload,
@@ -383,8 +374,10 @@ namespace {
     const ProtocolWorkerRuntimeSpec& spec, const ProtocolWorkerPayload& output_payload) {
     std::map<std::string, std::string> attributes;
     const auto text = payload_to_string(output_payload);
-    const auto parsed = Json::parse(text, nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_object()) return attributes;
+    auto decoded = io::parse_json(text);
+    if (!decoded.ok()) throw std::invalid_argument(decoded.status().message());
+    Json parsed = std::move(decoded).value();
+    if (!parsed.is_object()) return attributes;
 
     std::optional<wire::PayloadEnvelope> output_envelope;
     if (parsed.value("kind", "") == wire::kPayloadEnvelopeKind) {
@@ -482,7 +475,7 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
         return result;
     }
 
-    auto normalized = normalize_payload_json(input_payload);
+    auto normalized = decode_payload(input_payload);
     if (normalized.is_error()) {
         result.status = normalized.status();
         return result;
@@ -493,7 +486,7 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
     request.request_id = std::move(request_id);
     request.run_id = std::move(run_id);
     request.node_id = std::move(node_id);
-    request.payload_json = std::move(normalized).value();
+    request.payload = std::move(normalized).value();
     request.timeout = spec.worker.run_timeout;
 
     auto execute_with_pool = [&](ProcessPoolManager& pool) -> ProtocolWorkerRuntimeResult {
@@ -510,7 +503,12 @@ ProtocolWorkerRuntimeResult ProtocolWorkerRuntime::run(
         out.process = std::move(process_result);
         out.status = out.process.status;
         if (!out.status.ok()) return out;
-        out.output_payload = string_to_payload(out.process.payload_json);
+        if (!out.process.payload) {
+            out.status =
+                Status::Error(ErrorCode::kInternal, "worker omitted structured response payload");
+            return out;
+        }
+        out.output_payload = json_payload(*out.process.payload);
         return out;
     };
 
@@ -544,6 +542,17 @@ Result<ProtocolWorkerSimulationSession> ProtocolWorkerSimulationSession::open(
     const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool, std::string run_id,
     std::string node_id, std::string init_payload_json,
     concurrency::CancellationToken cancellation) {
+    auto payload = io::parse_json(init_payload_json);
+    if (!payload.ok()) return Result<ProtocolWorkerSimulationSession>::Error(payload.status());
+    return open_value(spec, pool, std::move(run_id), std::move(node_id), payload.value(),
+                      std::move(cancellation));
+}
+Result<ProtocolWorkerSimulationSession> ProtocolWorkerSimulationSession::open_value(
+    const ProtocolWorkerRuntimeSpec& spec, ProcessPoolManager& pool, std::string run_id,
+    std::string node_id, const nlohmann::json& initial_payload,
+    concurrency::CancellationToken cancellation) {
+    auto bounded = io::validate_json(initial_payload, {.max_bytes = spec.worker.max_message_bytes});
+    if (!bounded.ok()) return Result<ProtocolWorkerSimulationSession>::Error(bounded);
     if (spec.worker.protocol_version != kProcessWorkerProtocolV4 ||
         spec.pool_key.protocol_version != kProcessWorkerProtocolV4 || run_id.empty() ||
         node_id.empty() || contains_nul(run_id) || contains_nul(node_id)) {
@@ -558,7 +567,7 @@ Result<ProtocolWorkerSimulationSession> ProtocolWorkerSimulationSession::open(
     session.lease_ = std::move(lease.value());
     session.run_id_ = std::move(run_id);
     session.node_id_ = std::move(node_id);
-    auto initialized = session.command("sim_init", std::move(init_payload_json));
+    auto initialized = session.command(Operation::kInitialize, initial_payload);
     if (!initialized.ok()) {
         session.lease_.invalidate();
         return Result<ProtocolWorkerSimulationSession>::Error(initialized.status);
@@ -566,8 +575,8 @@ Result<ProtocolWorkerSimulationSession> ProtocolWorkerSimulationSession::open(
     return Result<ProtocolWorkerSimulationSession>::Ok(std::move(session));
 }
 
-ProcessRunResult ProtocolWorkerSimulationSession::command(std::string command_name,
-                                                          std::string payload_json) {
+ProcessRunResult ProtocolWorkerSimulationSession::command(Operation operation,
+                                                          const nlohmann::json& payload) {
     ProcessRunRequest request;
     request.cancellation = cancellation_;
     auto request_identity = identity::fingerprint_value(
@@ -577,23 +586,64 @@ ProcessRunResult ProtocolWorkerSimulationSession::command(std::string command_na
     request.request_id = request_identity.value().to_hex();
     request.run_id = run_id_;
     request.node_id = node_id_;
-    request.command = std::move(command_name);
-    request.payload_json = std::move(payload_json);
+    switch (operation) {
+        case Operation::kInitialize:
+            request.command = "sim_init";
+            break;
+        case Operation::kActivate:
+            request.command = "sim_activate";
+            break;
+        case Operation::kCheckpoint:
+            request.command = "sim_checkpoint";
+            break;
+        case Operation::kRestore:
+            request.command = "sim_restore";
+            break;
+        case Operation::kFinalize:
+            request.command = "sim_finalize";
+            break;
+    }
+    request.payload = payload;
     auto result = lease_.run(request);
     if (!result.ok()) lease_.invalidate();
     return result;
 }
 
+namespace {
+ProcessRunResult legacy_process_result(ProcessRunResult result) {
+    if (result.payload) result.payload_json = result.payload->dump();
+    return result;
+}
+}  // namespace
 ProcessRunResult ProtocolWorkerSimulationSession::activate(std::string payload_json) {
-    return command("sim_activate", std::move(payload_json));
+    auto payload = io::parse_json(payload_json);
+    if (!payload.ok()) {
+        ProcessRunResult result;
+        result.status = payload.status();
+        return result;
+    }
+    return legacy_process_result(activate_value(payload.value()));
 }
-
+ProcessRunResult ProtocolWorkerSimulationSession::activate_value(const nlohmann::json& payload) {
+    return command(Operation::kActivate, payload);
+}
 ProcessRunResult ProtocolWorkerSimulationSession::checkpoint() {
-    return command("sim_checkpoint", "{}");
+    return legacy_process_result(checkpoint_value());
 }
-
-ProcessRunResult ProtocolWorkerSimulationSession::restore(std::string checkpoint_payload_json) {
-    return command("sim_restore", std::move(checkpoint_payload_json));
+ProcessRunResult ProtocolWorkerSimulationSession::checkpoint_value() {
+    return command(Operation::kCheckpoint, nlohmann::json::object());
+}
+ProcessRunResult ProtocolWorkerSimulationSession::restore(std::string payload_json) {
+    auto payload = io::parse_json(payload_json);
+    if (!payload.ok()) {
+        ProcessRunResult result;
+        result.status = payload.status();
+        return result;
+    }
+    return legacy_process_result(restore_value(payload.value()));
+}
+ProcessRunResult ProtocolWorkerSimulationSession::restore_value(const nlohmann::json& payload) {
+    return command(Operation::kRestore, payload);
 }
 
 ProcessRunResult ProtocolWorkerSimulationSession::finalize() {
@@ -604,7 +654,7 @@ ProcessRunResult ProtocolWorkerSimulationSession::finalize() {
                                        "Finalize a session only once.");
         return result;
     }
-    auto result = command("sim_finalize", "{}");
+    auto result = command(Operation::kFinalize, nlohmann::json::object());
     finalized_ = true;
     return result;
 }
@@ -632,9 +682,17 @@ public:
             return Result<simulation::ActivationResult>::Error(Status::Error(
                 ErrorCode::kInternal, "successful initialization produced no worker session"));
         const std::string payload(event.payload.begin(), event.payload.end());
-        auto response = session_->activate(payload.empty() ? "{}" : payload);
+        auto decoded = io::parse_json(payload.empty() ? "{}" : payload);
+        if (!decoded.ok()) return Result<simulation::ActivationResult>::Error(decoded.status());
+        auto response = session_->activate_value(decoded.value());
         if (!response.ok()) return Result<simulation::ActivationResult>::Error(response.status);
-        update_digest(response.payload_json);
+        if (!response.payload)
+            return Result<simulation::ActivationResult>::Error(ErrorCode::kInternal,
+                                                               "worker output is missing");
+        auto digest =
+            identity::fingerprint_value("openocean.simulation_worker_output.v3", *response.payload);
+        if (!digest.ok()) return Result<simulation::ActivationResult>::Error(digest.status());
+        state_digest_ = digest.value();
         simulation::ActivationResult result;
         result.output_digest = state_digest_.to_hex();
         result.state_digest = state_digest_;
@@ -647,10 +705,13 @@ public:
         if (!session_.has_value())
             return Result<simulation::StateCheckpointPayload>::Error(
                 ErrorCode::kInvalidArgument, "stateful process session is not initialized");
-        auto response = session_->checkpoint();
+        auto response = session_->checkpoint_value();
         if (!response.ok())
             return Result<simulation::StateCheckpointPayload>::Error(response.status);
-        const auto checkpoint_json = Json::parse(response.payload_json, nullptr, false);
+        if (!response.payload)
+            return Result<simulation::StateCheckpointPayload>::Error(
+                ErrorCode::kInternal, "worker checkpoint is missing");
+        const auto& checkpoint_json = *response.payload;
         if (!checkpoint_json.is_object() || !checkpoint_json.contains("schema_id") ||
             !checkpoint_json.contains("schema_version") || !checkpoint_json.contains("state") ||
             !checkpoint_json.contains("digest") || !checkpoint_json.at("state").is_string() ||
@@ -664,7 +725,8 @@ public:
             return Result<simulation::StateCheckpointPayload>::Error(
                 ErrorCode::kPluginError, "v4 worker checkpoint digest mismatch");
         }
-        std::vector<std::uint8_t> bytes(response.payload_json.begin(), response.payload_json.end());
+        const auto encoded = checkpoint_json.dump();
+        std::vector<std::uint8_t> bytes(encoded.begin(), encoded.end());
         hashing::HashBuilder builder;
         builder.update(bytes.data(), bytes.size());
         return Result<simulation::StateCheckpointPayload>::Ok(
@@ -680,7 +742,9 @@ public:
             return Status::Error(ErrorCode::kInternal,
                                  "successful initialization produced no worker session");
         const std::string encoded(payload.bytes.begin(), payload.bytes.end());
-        auto response = session_->restore(encoded);
+        auto decoded = io::parse_json(encoded);
+        if (!decoded.ok()) return decoded.status();
+        auto response = session_->restore_value(decoded.value());
         if (!response.ok()) return response.status;
         state_digest_ = payload.digest;
         return Status::Ok();
@@ -698,17 +762,11 @@ private:
         if (session_.has_value()) return Status::Ok();
         if (pool_ == nullptr)
             return Status::Error(ErrorCode::kInvalidArgument, "stateful process pool is missing");
-        auto opened = ProtocolWorkerSimulationSession::open(spec_, *pool_, run_id_, instance_id_,
-                                                            "{}", cancellation_);
+        auto opened = ProtocolWorkerSimulationSession::open_value(
+            spec_, *pool_, run_id_, instance_id_, nlohmann::json::object(), cancellation_);
         if (!opened.ok()) return opened.status();
         session_ = std::move(opened.value());
         return Status::Ok();
-    }
-
-    void update_digest(std::string_view value) {
-        hashing::HashBuilder builder;
-        builder.update(value);
-        state_digest_ = builder.finalize();
     }
 
     ProtocolWorkerRuntimeSpec spec_;

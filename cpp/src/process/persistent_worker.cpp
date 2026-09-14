@@ -14,6 +14,7 @@
 #include <thread>
 #include <utility>
 
+#include "openocean/io/json.hpp"
 #include "openocean/process/process_lifecycle.hpp"
 #include "openocean/process/process_pool.hpp"
 
@@ -346,12 +347,28 @@ public:
                               "request_id", "Use a non-empty request id without NUL bytes.");
             return result;
         }
-        const auto payload = Json::parse(request.payload_json, nullptr, false);
-        if (payload.is_discarded()) {
-            result.status =
-                process_error(ErrorCode::kJsonSyntax, "process worker payload is not valid JSON",
-                              "payload_json", "Send a UTF-8 JSON payload string.");
+        if (request.payload && !request.payload_json.empty()) {
+            result.status = Status::Error(ErrorCode::kInvalidArgument,
+                                          "payload and payload_json are mutually exclusive");
             return result;
+        }
+        Json payload = Json::object();
+        if (request.payload) {
+            auto status =
+                io::validate_json(*request.payload, {.max_bytes = spec_.max_message_bytes});
+            if (!status.ok()) {
+                result.status = status;
+                return result;
+            }
+            payload = *request.payload;
+        } else if (!request.payload_json.empty()) {
+            auto decoded =
+                io::parse_json(request.payload_json, {.max_bytes = spec_.max_message_bytes});
+            if (!decoded.ok()) {
+                result.status = decoded.status();
+                return result;
+            }
+            payload = std::move(decoded).value();
         }
         const auto timeout = request.timeout > std::chrono::milliseconds::zero()
                                  ? request.timeout
@@ -399,7 +416,8 @@ public:
         }
         ++request_count_;
         result.request_index = request_count_;
-        result.payload_json = response.payload_json;
+        result.payload = response.payload;
+        if (!request.payload) result.payload_json = response.payload.dump();
         result.status = Status::Ok();
         last_used_ = std::filesystem::file_time_type::clock::now();
         return result;
@@ -483,7 +501,7 @@ public:
 private:
     struct TransactionResult {
         Status status = Status::Ok();
-        std::string payload_json;
+        Json payload = Json::object();
         [[nodiscard]] bool ok() const noexcept { return status.ok(); }
     };
 
@@ -552,8 +570,8 @@ private:
         }
         pending_artifact_leases_.insert(allocated.value().lease_id);
 
-        Json descriptor = Json::parse(
-            artifact::artifact_descriptor_to_json(allocated.value().descriptor), nullptr, false);
+        Json descriptor =
+            artifact::artifact_descriptor_to_json_object(allocated.value().descriptor);
         Json payload_out{
             {"lease_id", allocated.value().lease_id},
             {"shared_name", allocated.value().shared_name},
@@ -595,8 +613,8 @@ private:
         auto descriptor = spec_.shared_artifacts->descriptor_for_lease(commit.lease_id);
         Json payload_out;
         if (descriptor.ok()) {
-            payload_out["descriptor"] = Json::parse(
-                artifact::artifact_descriptor_to_json(descriptor.value()), nullptr, false);
+            payload_out["descriptor"] =
+                artifact::artifact_descriptor_to_json_object(descriptor.value());
         }
         return send_control_response("artifact_commit_response", request_id, true, payload_out);
     }
@@ -655,14 +673,15 @@ private:
                 kill();
                 return result;
             }
-            const auto response = Json::parse(line.value(), nullptr, false);
-            if (response.is_discarded() || !response.is_object()) {
+            auto decoded = io::parse_json(line.value(), {.max_bytes = spec_.max_message_bytes});
+            if (!decoded.ok() || !decoded.value().is_object()) {
                 result.status = process_error(ErrorCode::kJsonSyntax,
                                               "process worker response is not valid JSON", "stdout",
                                               "Emit one NDJSON object per request.");
                 kill();
                 return result;
             }
+            Json response = std::move(decoded).value();
             if (response.value("protocol", "") != spec_.protocol_version) {
                 result.status = process_error(ErrorCode::kPluginVersionMismatch,
                                               "process worker protocol mismatch", "protocol",
@@ -719,8 +738,7 @@ private:
                 kill();
                 return result;
             }
-            result.payload_json =
-                response.contains("payload") ? response["payload"].dump() : Json::object().dump();
+            result.payload = response.contains("payload") ? response["payload"] : Json::object();
             return result;
         }
     } catch (const Json::exception&) {

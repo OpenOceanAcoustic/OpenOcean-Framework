@@ -7,7 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -93,20 +93,22 @@ struct ProcessRunRequest {
     std::string run_id;
     std::string node_id;
     std::string command = "run";
-    std::string payload_json = "{}";
+    std::string payload_json;  // Explicit legacy DTO; exclusive with payload.
     std::chrono::milliseconds timeout{0};
+    std::optional<nlohmann::json> payload;
 };
 
 struct ProcessRunResult {
     Status status = Status::Ok();
     std::string request_id;
-    std::string payload_json;
+    std::string payload_json;  // Legacy request callers receive an encoded response.
     std::string stderr_text;
     std::string worker_id;
     std::uint64_t process_id = 0;
     std::size_t request_index = 0;
     bool reused_worker = false;
     bool worker_destroyed = false;
+    std::optional<nlohmann::json> payload;
 
     [[nodiscard]] bool ok() const noexcept { return status.ok(); }
 };
