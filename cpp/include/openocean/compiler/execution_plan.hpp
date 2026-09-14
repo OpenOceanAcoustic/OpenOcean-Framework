@@ -202,6 +202,7 @@ struct PlanCallSite {
     std::string target_asset_id;
     std::string interface_asset_id;
     std::string method_id;
+    std::string asset_id{};
     [[nodiscard]] bool operator==(const PlanCallSite&) const = default;
 };
 

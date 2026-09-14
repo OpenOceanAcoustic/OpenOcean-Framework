@@ -420,12 +420,13 @@ void from_json(const nlohmann::json& j, CompiledCallable& v) {
     v.max_call_depth = j.value("max_call_depth", 64U);
 }
 void to_json(nlohmann::json& j, const PlanCallSite& v) {
-    j = {{"node_id", v.node_id},
+    j = {{"asset_id", v.asset_id}, {"node_id", v.node_id},
          {"target_asset_id", v.target_asset_id},
          {"interface_asset_id", v.interface_asset_id},
          {"method_id", v.method_id}};
 }
 void from_json(const nlohmann::json& j, PlanCallSite& v) {
+    v.asset_id = j.value("asset_id", "");
     v.node_id = j.value("node_id", "");
     v.target_asset_id = j.value("target_asset_id", "");
     v.interface_asset_id = j.value("interface_asset_id", "");
