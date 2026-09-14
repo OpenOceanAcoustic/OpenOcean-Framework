@@ -401,7 +401,7 @@ void append_diagnostics(std::vector<diagnostics::Diagnostic>& target,
             checkpoint.completed_nodes.push_back(node.node_id);
         }
     }
-    if (!nested_records.empty()) checkpoint.nested_snapshot_records_json = nested_records.dump();
+    if (!nested_records.empty()) checkpoint.nested_snapshot_records = std::move(nested_records);
 
     for (const auto& node : plan.nodes) {
         const auto completed = std::find(checkpoint.completed_nodes.begin(),

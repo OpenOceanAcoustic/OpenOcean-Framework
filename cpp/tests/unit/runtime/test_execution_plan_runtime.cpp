@@ -2547,14 +2547,18 @@ TEST_CASE("DAG rejects malformed frozen resume observations before activating no
     }
     ResumeCheckpoint checkpoint;
     SECTION("malformed JSON") { checkpoint.nested_snapshot_records_json = "{"; }
-    SECTION("wrong container") { checkpoint.nested_snapshot_records_json = "{}"; }
+    SECTION("wrong container") { checkpoint.nested_snapshot_records = nlohmann::json::object(); }
+    SECTION("conflicting representation") {
+        checkpoint.nested_snapshot_records = nlohmann::json::array();
+        checkpoint.nested_snapshot_records_json = "[]";
+    }
     SECTION("missing source") {
         checkpoint.nested_snapshot_records_json = R"([{"node_id":"unowned","attributes":{}}])";
     }
     SECTION("record count budget") {
         auto records = nlohmann::json::array();
         for (std::size_t index = 0; index < 65537; ++index) records.push_back(nullptr);
-        checkpoint.nested_snapshot_records_json = records.dump();
+        checkpoint.nested_snapshot_records = std::move(records);
     }
     RunContext context("malformed-observation", "defensive");
     context.set_run_snapshot_path(temp.path / "run.json");

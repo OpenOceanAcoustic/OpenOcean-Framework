@@ -91,6 +91,8 @@ struct ResumeCheckpoint {
     std::string hybrid_checkpoint_digest;
     std::map<std::string, std::string> language_checkpoints{};
     // Frozen, validated observation records; never used to schedule or skip work.
+    std::optional<nlohmann::json> nested_snapshot_records{};
+    // Legacy external checkpoint DTO only; mutually exclusive with the object value.
     std::string nested_snapshot_records_json{};
 };
 

@@ -551,12 +551,16 @@ public:
         if (!enabled_) return;
 
         if (const auto checkpoint = ctx_.resume_checkpoint();
-            checkpoint && !checkpoint->nested_snapshot_records_json.empty()) {
-            const auto& text = checkpoint->nested_snapshot_records_json;
-            if (text.size() > std::size_t{16} * 1024U * 1024U) {
-                throw std::invalid_argument("nested snapshot provenance exceeds 16 MiB");
-            }
-            const auto records = io::parse_json_or_throw(text);
+            checkpoint && (checkpoint->nested_snapshot_records.has_value() ||
+                           !checkpoint->nested_snapshot_records_json.empty())) {
+            if (checkpoint->nested_snapshot_records && !checkpoint->nested_snapshot_records_json.empty())
+                throw std::invalid_argument("nested snapshot provenance has conflicting representations");
+            auto legacy_records = checkpoint->nested_snapshot_records
+                ? nlohmann::json{} : io::parse_json_or_throw(checkpoint->nested_snapshot_records_json);
+            const auto& records = checkpoint->nested_snapshot_records
+                ? *checkpoint->nested_snapshot_records : legacy_records;
+            const auto valid_records = io::validate_json(records);
+            if (!valid_records.ok()) throw std::invalid_argument(valid_records.message());
             if (!records.is_array() || records.size() > 65536U) {
                 throw std::invalid_argument("nested snapshot provenance must be a bounded array");
             }
