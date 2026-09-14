@@ -417,16 +417,17 @@ void emit_command_diagnostic(runtime::RunContext& context, const compiler::PlanN
     return std::nullopt;
 }
 
-[[nodiscard]] std::vector<std::string> command_manifest_ids(const CommandRuntimeOptions& options) {
-    std::vector<std::string> ids;
+[[nodiscard]] std::vector<runtime::ExecutorKey> command_manifest_ids(
+    const CommandRuntimeOptions& options) {
+    std::vector<runtime::ExecutorKey> ids;
     if (options.specs_by_executor_key.empty() && options.specs_by_manifest_node_id.empty()) {
-        ids.push_back(options.default_manifest_node_id);
+        ids.push_back(runtime::ExecutorKey::builtin(options.default_manifest_node_id));
     }
     for (const auto& [executor_key, _] : options.specs_by_executor_key) {
         ids.push_back(executor_key);
     }
     for (const auto& [manifest_id, _] : options.specs_by_manifest_node_id) {
-        ids.push_back(manifest_id);
+        ids.push_back(runtime::ExecutorKey::builtin(manifest_id));
     }
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());

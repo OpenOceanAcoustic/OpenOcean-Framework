@@ -152,7 +152,7 @@ struct CommandRuntimeOptions {
     std::shared_ptr<process::ProcessWorkerBudget> worker_budget;
     const void* budget_owner = nullptr;
     std::unordered_map<std::string, CommandSpec> specs_by_node_id;
-    std::unordered_map<std::string, CommandSpec> specs_by_executor_key;
+    std::unordered_map<runtime::ExecutorKey, CommandSpec> specs_by_executor_key;
     std::unordered_map<std::string, CommandSpec> specs_by_manifest_node_id;
     std::unordered_map<std::string, DataPayload> default_inputs_by_node_id;
     DataPayload default_input_payload = DataPayload{'{', '}'};
