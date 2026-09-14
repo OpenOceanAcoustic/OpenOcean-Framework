@@ -4,35 +4,15 @@
 #include <charconv>
 #include <limits>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+
+#include "openocean/versioning/semantic_version.hpp"
 
 namespace openocean {
 namespace versioning {
 
 namespace {
-
-[[nodiscard]] bool is_digit(char ch) noexcept { return ch >= '0' && ch <= '9'; }
-
-[[nodiscard]] Result<std::uint64_t> parse_uint(std::string_view text,
-                                               std::string_view field) noexcept {
-    if (text.empty()) {
-        return Result<std::uint64_t>::Error(Status::Error(
-            ErrorCode::kInvalidArgument, "semantic version numeric component is empty",
-            "versioning", {}, {}, std::string(field),
-            "Use MAJOR.MINOR.PATCH with non-empty numeric components."));
-    }
-    std::uint64_t value = 0;
-    const auto* first = text.data();
-    const auto* last = text.data() + text.size();
-    const auto parsed = std::from_chars(first, last, value);
-    if (parsed.ec != std::errc{} || parsed.ptr != last) {
-        return Result<std::uint64_t>::Error(Status::Error(
-            ErrorCode::kInvalidArgument, "semantic version numeric component is invalid",
-            "versioning", {}, {}, std::string(field),
-            "Use only decimal digits in MAJOR, MINOR, and PATCH."));
-    }
-    return Result<std::uint64_t>::Ok(value);
-}
 
 void mark_migration_required(CompatibilityResult& result) noexcept {
     if (result.status == CompatibilityStatus::kCompatible) {
@@ -46,80 +26,48 @@ std::string SemanticVersion::to_string() const {
     std::ostringstream out;
     out << major << '.' << minor << '.' << patch;
     if (!suffix.empty()) out << '-' << suffix;
+    if (!build_metadata.empty()) out << '+' << build_metadata;
     return out.str();
 }
 
 bool SemanticVersion::operator==(const SemanticVersion& rhs) const noexcept {
-    return major == rhs.major && minor == rhs.minor && patch == rhs.patch && suffix == rhs.suffix;
+    return major == rhs.major && minor == rhs.minor && patch == rhs.patch && suffix == rhs.suffix &&
+           build_metadata == rhs.build_metadata;
 }
 
-bool SemanticVersion::operator<(const SemanticVersion& rhs) const noexcept {
-    if (major != rhs.major) return major < rhs.major;
-    if (minor != rhs.minor) return minor < rhs.minor;
-    if (patch != rhs.patch) return patch < rhs.patch;
-    return suffix < rhs.suffix;
+bool SemanticVersion::operator<(const SemanticVersion& rhs) const {
+    const auto left = parse_semantic_version_value(to_string());
+    const auto right = parse_semantic_version_value(rhs.to_string());
+    if (!left.ok()) throw std::invalid_argument(left.status().message());
+    if (!right.ok()) throw std::invalid_argument(right.status().message());
+    return compare_semantic_version_values(left.value(), right.value()) < 0;
 }
 
 Result<SemanticVersion> parse_semantic_version(std::string_view text) noexcept {
-    if (text.empty()) {
+    auto parsed = parse_semantic_version_value(text);
+    if (!parsed.ok())
         return Result<SemanticVersion>::Error(
-            Status::Error(ErrorCode::kInvalidArgument, "semantic version is empty", "versioning",
-                          {}, {}, "version", "Use MAJOR.MINOR.PATCH, for example 1.2.3."));
+            Status::Error(parsed.status().code(), parsed.status().message(), "versioning", {}, {},
+                          "version", parsed.status().suggestion()));
+    SemanticVersion result;
+    result.major = parsed.value().major;
+    result.minor = parsed.value().minor;
+    result.patch = parsed.value().patch;
+    for (const auto& identifier : parsed.value().prerelease) {
+        if (!result.suffix.empty()) result.suffix += '.';
+        result.suffix += identifier;
     }
-    if (text.find('\0') != std::string_view::npos) {
-        return Result<SemanticVersion>::Error(
-            Status::Error(ErrorCode::kInvalidArgument, "semantic version contains NUL",
-                          "versioning", {}, {}, "version", "Use text-safe version strings."));
-    }
-
-    const auto suffix_pos = text.find('-');
-    const auto core = text.substr(0, suffix_pos);
-    const auto suffix =
-        suffix_pos == std::string_view::npos ? std::string_view{} : text.substr(suffix_pos + 1);
-    if (core.empty() || suffix_pos == text.size() - 1) {
-        return Result<SemanticVersion>::Error(Status::Error(
-            ErrorCode::kInvalidArgument, "semantic version has an invalid suffix", "versioning", {},
-            {}, "version", "Use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-suffix."));
-    }
-
-    std::vector<std::string_view> parts;
-    std::size_t start = 0;
-    while (start <= core.size()) {
-        const auto dot = core.find('.', start);
-        parts.push_back(core.substr(start, dot == std::string_view::npos ? dot : dot - start));
-        if (dot == std::string_view::npos) break;
-        start = dot + 1;
-    }
-    if (parts.size() != 3 || std::any_of(parts.begin(), parts.end(), [](std::string_view part) {
-            return part.empty() || !std::all_of(part.begin(), part.end(), is_digit);
-        })) {
-        return Result<SemanticVersion>::Error(Status::Error(
-            ErrorCode::kInvalidArgument, "semantic version must be MAJOR.MINOR.PATCH", "versioning",
-            {}, {}, "version", "Provide exactly three decimal numeric components."));
-    }
-
-    auto major = parse_uint(parts[0], "version.major");
-    if (major.is_error()) return Result<SemanticVersion>::Error(major.status());
-    auto minor = parse_uint(parts[1], "version.minor");
-    if (minor.is_error()) return Result<SemanticVersion>::Error(minor.status());
-    auto patch = parse_uint(parts[2], "version.patch");
-    if (patch.is_error()) return Result<SemanticVersion>::Error(patch.status());
-
-    SemanticVersion version;
-    version.major = major.value();
-    version.minor = minor.value();
-    version.patch = patch.value();
-    version.suffix = std::string(suffix);
-    return Result<SemanticVersion>::Ok(std::move(version));
+    const auto plus = text.find('+');
+    if (plus != text.npos) result.build_metadata = text.substr(plus + 1);
+    return Result<SemanticVersion>::Ok(std::move(result));
 }
 
 Result<int> compare_semantic_versions(std::string_view lhs, std::string_view rhs) noexcept {
-    auto left = parse_semantic_version(lhs);
-    if (left.is_error()) return Result<int>::Error(left.status());
-    auto right = parse_semantic_version(rhs);
-    if (right.is_error()) return Result<int>::Error(right.status());
-    if (left.value() == right.value()) return Result<int>::Ok(0);
-    return Result<int>::Ok(left.value() < right.value() ? -1 : 1);
+    auto left = parse_semantic_version_value(lhs);
+    if (!left.ok()) return Result<int>::Error(left.status());
+    auto right = parse_semantic_version_value(rhs);
+    if (!right.ok()) return Result<int>::Error(right.status());
+    return Result<int>::Ok(compare_semantic_version_values(left.value(), right.value()));
 }
 
 std::string_view to_string(CompatibilityStatus status) noexcept {

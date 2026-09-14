@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "openocean/versioning/semantic_version.hpp"
 #include "openocean/versioning/version_contract.hpp"
 #include "openocean/versioning/version_lock.hpp"
 
@@ -196,4 +197,17 @@ TEST_CASE("M19 VersionLock: handles empty locks, sets, misses, and semantic sche
     cache::FingerprintBuilder no_plugin_builder;
     feed_version_lock(no_plugin_builder, "node", no_plugin);
     REQUIRE(no_plugin_builder.finalize_checked().ok());
+}
+
+TEST_CASE("Shared SemVer grammar preserves precedence and exact identity",
+          "[structured][versioning]") {
+    REQUIRE(compare_semantic_versions("1.0.0-alpha.2", "1.0.0-alpha.10").value() < 0);
+    REQUIRE(compare_semantic_versions("1.0.0-alpha.10", "1.0.0").value() < 0);
+    REQUIRE(compare_semantic_versions("1.0.0+one", "1.0.0+two").value() == 0);
+    REQUIRE(parse_semantic_version("1.0.0+one").value().to_string() == "1.0.0+one");
+    REQUIRE_FALSE(parse_semantic_version("1.0.0-alpha.01").ok());
+    auto requirement = parse_version_requirement(">=1.0.0 <2.0.0");
+    REQUIRE(requirement.ok());
+    REQUIRE(requirement.value().matches(parse_semantic_version_value("1.5.0").value()));
+    REQUIRE_FALSE(requirement.value().matches(parse_semantic_version_value("2.0.0").value()));
 }

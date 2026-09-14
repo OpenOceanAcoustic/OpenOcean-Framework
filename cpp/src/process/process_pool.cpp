@@ -110,7 +110,9 @@ Result<WorkerLease> ProcessPoolManager::acquire(
     if (!policy_status.ok()) return Result<WorkerLease>::Error(std::move(policy_status));
 
     const auto deadline = std::chrono::steady_clock::now() + state->policy.lease_timeout;
-    const auto key_text = key.to_string();
+    const auto key_digest = key.semantic_digest();
+    if (!key_digest.ok()) return Result<WorkerLease>::Error(key_digest.status());
+    const auto key_text = key_digest.value().to_hex();
     std::uint64_t worker_number = 0;
 
     {

@@ -15,15 +15,26 @@
 #include <tuple>
 #include <utility>
 
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/process/process_pool.hpp"
 #include "pool_validation.hpp"
 namespace openocean::process {
 using namespace detail;
-std::string ProcessPoolKey::to_string() const {
-    return plugin_id + "|" + plugin_version + "|" + abi_version + "|" + manifest_node_id + "|" +
-           cache_identity + "|" + executable_digest + "|" + protocol_version + "|" +
-           environment_fingerprint + "|" + std::to_string(generation);
+nlohmann::json ProcessPoolKey::to_json_object() const {
+    return {{"plugin_id", plugin_id},
+            {"plugin_version", plugin_version},
+            {"abi_version", abi_version},
+            {"manifest_node_id", manifest_node_id},
+            {"cache_identity", cache_identity},
+            {"executable_digest", executable_digest},
+            {"protocol_version", protocol_version},
+            {"environment_fingerprint", environment_fingerprint},
+            {"generation", generation}};
 }
+Result<hashing::Digest> ProcessPoolKey::semantic_digest() const {
+    return identity::fingerprint_value("openocean.process_pool_key.v2", to_json_object());
+}
+std::string ProcessPoolKey::to_string() const { return to_json_object().dump(); }
 
 bool ProcessPoolKey::operator==(const ProcessPoolKey& rhs) const noexcept {
     return plugin_id == rhs.plugin_id && plugin_version == rhs.plugin_version &&
@@ -103,7 +114,12 @@ Status validate_process_pool_key(const ProcessPoolKey& key) {
                              "Include plugin, ABI, node, cache, executable, protocol, environment, "
                              "and generation facts.");
     }
-    if (contains_nul(key.to_string())) {
+    const std::array<const std::string*, 8> fields{
+        &key.plugin_id,        &key.plugin_version,         &key.abi_version,
+        &key.manifest_node_id, &key.cache_identity,         &key.executable_digest,
+        &key.protocol_version, &key.environment_fingerprint};
+    if (std::any_of(fields.begin(), fields.end(),
+                    [](const auto* value) { return contains_nul(*value); })) {
         return process_error(ErrorCode::kInvalidArgument, "process pool key contains a NUL byte",
                              "pool_key", "Remove embedded NUL bytes from pool identity fields.");
     }

@@ -18,13 +18,14 @@ struct SemanticVersion {
     std::uint64_t minor = 0;
     std::uint64_t patch = 0;
     std::string suffix;
+    std::string build_metadata{};
 
     [[nodiscard]] std::string to_string() const;
     [[nodiscard]] bool operator==(const SemanticVersion& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const SemanticVersion& rhs) const noexcept {
         return !(*this == rhs);
     }
-    [[nodiscard]] bool operator<(const SemanticVersion& rhs) const noexcept;
+    [[nodiscard]] bool operator<(const SemanticVersion& rhs) const;
 };
 
 [[nodiscard]] Result<SemanticVersion> parse_semantic_version(std::string_view text) noexcept;

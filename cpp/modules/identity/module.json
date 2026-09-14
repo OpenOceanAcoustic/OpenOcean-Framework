@@ -6,12 +6,16 @@
   ],
   "sources": [
     "cpp/src/identity/execution_identity.cpp",
-    "cpp/src/versioning/version_lock.cpp"
+    "cpp/src/versioning/version_lock.cpp",
+    "cpp/src/identity/semantic_value.cpp"
   ],
   "headers": [
     "cpp/include/openocean/versioning/version_lock.hpp",
-    "cpp/include/openocean/identity/execution_identity.hpp"
+    "cpp/include/openocean/identity/execution_identity.hpp",
+    "cpp/include/openocean/identity/semantic_value.hpp"
   ],
-  "tests": [],
+  "tests": [
+    "test_semantic_value"
+  ],
   "test_dependencies": {}
 }

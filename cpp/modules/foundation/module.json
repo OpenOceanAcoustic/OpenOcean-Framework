@@ -112,7 +112,8 @@
     "test_unit_defensive",
     "test_value",
     "test_version",
-    "test_yaml"
+    "test_yaml",
+    "test_field_path"
   ],
   "test_dependencies": {
     "test_fingerprint": [

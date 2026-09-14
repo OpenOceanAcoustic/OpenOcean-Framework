@@ -29,7 +29,8 @@
     "cpp/src/simulation/contracts.cpp",
     "cpp/src/types/pin_type.cpp",
     "cpp/src/versioning/version_contract.cpp",
-    "cpp/src/contracts/domain_contract.cpp"
+    "cpp/src/contracts/domain_contract.cpp",
+    "cpp/src/versioning/semantic_version.cpp"
   ],
   "headers": [
     "cpp/include/openocean/blueprint/document.hpp",
@@ -70,7 +71,8 @@
     "cpp/include/openocean/types/type_relation.hpp",
     "cpp/include/openocean/versioning/version_contract.hpp",
     "cpp/include/openocean/contracts/domain_contract.hpp",
-    "cpp/include/openocean/contracts/identifiers.hpp"
+    "cpp/include/openocean/contracts/identifiers.hpp",
+    "cpp/include/openocean/versioning/semantic_version.hpp"
   ],
   "tests": [
     "test_blueprint_document",
@@ -90,7 +92,8 @@
     "test_schema_contract",
     "test_simulation_contracts",
     "test_task",
-    "test_version_contract"
+    "test_version_contract",
+    "test_identifiers"
   ],
   "test_dependencies": {
     "test_version_contract": [

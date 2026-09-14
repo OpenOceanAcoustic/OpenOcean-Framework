@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "openocean/base/result.hpp"
 #include "openocean/base/status.hpp"
 #include "openocean/concurrency/cancellation_token.hpp"
+#include "openocean/hashing/digest.hpp"
 
 namespace openocean::process {
 
@@ -52,6 +54,8 @@ struct ProcessPoolKey {
     std::string environment_fingerprint;
     std::uint64_t generation = 0;
 
+    [[nodiscard]] nlohmann::json to_json_object() const;
+    [[nodiscard]] Result<hashing::Digest> semantic_digest() const;
     [[nodiscard]] std::string to_string() const;
     [[nodiscard]] bool operator==(const ProcessPoolKey& rhs) const noexcept;
     [[nodiscard]] bool operator!=(const ProcessPoolKey& rhs) const noexcept {

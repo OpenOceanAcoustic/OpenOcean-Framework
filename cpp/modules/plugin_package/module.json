@@ -23,8 +23,7 @@
     "cpp/src/plugin/sdk_package_spec.cpp",
     "cpp/src/plugin/sdk_validation.cpp",
     "cpp/src/plugin/sdk_store_write_lock.cpp",
-    "cpp/src/plugin/contract_package.cpp",
-    "cpp/src/plugin/contract_version.cpp"
+    "cpp/src/plugin/contract_package.cpp"
   ],
   "headers": [
     "cpp/include/openocean/plugin/hot_reload.hpp",

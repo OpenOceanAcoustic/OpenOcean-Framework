@@ -1056,3 +1056,22 @@ TEST_CASE("Persistent worker arguments preserve spaces quotes and Windows path s
     const auto payload = nlohmann::json::parse(response.payload_json);
     CHECK(payload.at("arguments").get<std::vector<std::string>>() == spec.arguments);
 }
+
+TEST_CASE("Process worker identities cannot collide through separators", "[process][structured]") {
+    openocean::process::ProcessPoolKey left;
+    left.plugin_id = "ocean";
+    left.plugin_version = "1.0.0";
+    left.cache_identity = "a|b";
+    left.executable_digest = "c";
+    auto right = left;
+    right.cache_identity = "a";
+    right.executable_digest = "b|c";
+    auto a = left.semantic_digest();
+    auto b = right.semantic_digest();
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    REQUIRE(a.value() != b.value());
+    right = left;
+    ++right.generation;
+    REQUIRE(a.value() != right.semantic_digest().value());
+}

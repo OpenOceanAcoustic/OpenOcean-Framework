@@ -1,4 +1,4 @@
-#include "contract_version.hpp"
+#include "openocean/versioning/semantic_version.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -7,11 +7,11 @@
 #include <stdexcept>
 #include <tuple>
 
-namespace openocean::plugin::sdk_detail {
+namespace openocean::versioning {
 namespace {
 Status failure(std::string message) {
-    return Status::Error(ErrorCode::kInvalidArgument, std::move(message),
-                         "plugin.contract_package.resolve", {}, {}, "version_constraint",
+    return Status::Error(ErrorCode::kInvalidArgument, std::move(message), "versioning.requirement",
+                         {}, {}, "version_constraint",
                          "Use full SemVer exact, ^, ~, or whitespace-separated comparators.");
 }
 void require(bool condition, std::string message) {
@@ -61,9 +61,9 @@ std::string_view trim(std::string_view value) {
     return value;
 }
 }  // namespace
-Result<ContractSemVer> parse_contract_semver(std::string_view version) try {
+Result<SemanticVersionValue> parse_semantic_version_value(std::string_view version) try {
     require(!version.empty() && version.size() <= 256, "invalid SemVer length");
-    ContractSemVer result;
+    SemanticVersionValue result;
     result.identity = version;
     const auto plus = version.find('+');
     if (plus != std::string_view::npos) {
@@ -84,12 +84,13 @@ Result<ContractSemVer> parse_contract_semver(std::string_view version) try {
     result.major = component(version.substr(0, first));
     result.minor = component(version.substr(first + 1, second - first - 1));
     result.patch = component(version.substr(second + 1));
-    return Result<ContractSemVer>::Ok(std::move(result));
+    return Result<SemanticVersionValue>::Ok(std::move(result));
 } catch (const std::exception& e) {
-    return Result<ContractSemVer>::Error(failure(e.what()));
+    return Result<SemanticVersionValue>::Error(failure(e.what()));
 }
 
-int compare_contract_semver(const ContractSemVer& lhs, const ContractSemVer& rhs) {
+int compare_semantic_version_values(const SemanticVersionValue& lhs,
+                                    const SemanticVersionValue& rhs) {
     const auto left = std::tie(lhs.major, lhs.minor, lhs.patch);
     const auto right = std::tie(rhs.major, rhs.minor, rhs.patch);
     if (left != right) return left < right ? -1 : 1;
@@ -108,7 +109,7 @@ int compare_contract_semver(const ContractSemVer& lhs, const ContractSemVer& rhs
     return lhs.prerelease.size() < rhs.prerelease.size() ? -1 : 1;
 }
 
-bool ContractVersionConstraint::matches(const ContractSemVer& candidate) const {
+bool VersionRequirement::matches(const SemanticVersionValue& candidate) const {
     if (!exact_identity.empty() && candidate.identity != exact_identity) return false;
     if (!candidate.prerelease.empty() &&
         std::none_of(prerelease_admissions.begin(), prerelease_admissions.end(),
@@ -118,24 +119,26 @@ bool ContractVersionConstraint::matches(const ContractSemVer& candidate) const {
                      }))
         return false;
     for (const auto& comparator : comparators) {
-        const auto comparison = compare_contract_semver(candidate, comparator.version);
+        const auto comparison = compare_semantic_version_values(candidate, comparator.version);
         const auto& operation = comparator.operation;
-        if ((operation == "=" && comparison != 0) || (operation == ">=" && comparison < 0) ||
-            (operation == ">" && comparison <= 0) || (operation == "<=" && comparison > 0) ||
-            (operation == "<" && comparison >= 0))
+        if ((operation == VersionComparison::kEqual && comparison != 0) ||
+            (operation == VersionComparison::kGreaterEqual && comparison < 0) ||
+            (operation == VersionComparison::kGreater && comparison <= 0) ||
+            (operation == VersionComparison::kLessEqual && comparison > 0) ||
+            (operation == VersionComparison::kLess && comparison >= 0))
             return false;
     }
     return true;
 }
 
-Result<ContractVersionConstraint> parse_contract_version_constraint(std::string_view text) try {
+Result<VersionRequirement> parse_version_requirement(std::string_view text) try {
     text = trim(text);
     require(!text.empty() && text.size() <= 2048, "empty or oversized version constraint");
-    ContractVersionConstraint result;
+    VersionRequirement result;
     const bool caret = text.front() == '^', tilde = text.front() == '~';
     if (caret || tilde) {
-        const auto base = parse_contract_semver(trim(text.substr(1)));
-        if (!base.ok()) return Result<ContractVersionConstraint>::Error(base.status());
+        const auto base = parse_semantic_version_value(trim(text.substr(1)));
+        if (!base.ok()) return Result<VersionRequirement>::Error(base.status());
         auto upper = base.value();
         upper.prerelease.clear();
         if (tilde) {
@@ -150,9 +153,10 @@ Result<ContractVersionConstraint> parse_contract_version_constraint(std::string_
             upper.patch = 0;
         } else
             increment(upper.patch);
-        result.comparators = {{">=", base.value()}, {"<", upper}};
+        result.comparators = {{VersionComparison::kGreaterEqual, base.value()},
+                              {VersionComparison::kLess, upper}};
         if (!base.value().prerelease.empty()) result.prerelease_admissions.push_back(base.value());
-        return Result<ContractVersionConstraint>::Ok(std::move(result));
+        return Result<VersionRequirement>::Ok(std::move(result));
     }
     std::istringstream stream{std::string(text)};
     std::string token;
@@ -171,8 +175,8 @@ Result<ContractVersionConstraint> parse_contract_version_constraint(std::string_
         auto version_text = token.substr(offset);
         if (version_text.empty())
             require(static_cast<bool>(stream >> version_text), "missing comparator version");
-        auto parsed = parse_contract_semver(version_text);
-        if (!parsed.ok()) return Result<ContractVersionConstraint>::Error(parsed.status());
+        auto parsed = parse_semantic_version_value(version_text);
+        if (!parsed.ok()) return Result<VersionRequirement>::Error(parsed.status());
         if (operation == "=") {
             require(
                 result.exact_identity.empty() || result.exact_identity == parsed.value().identity,
@@ -181,11 +185,16 @@ Result<ContractVersionConstraint> parse_contract_version_constraint(std::string_
         }
         if (!parsed.value().prerelease.empty())
             result.prerelease_admissions.push_back(parsed.value());
-        result.comparators.push_back({operation, std::move(parsed).value()});
+        const auto kind = operation == "="    ? VersionComparison::kEqual
+                          : operation == ">=" ? VersionComparison::kGreaterEqual
+                          : operation == ">"  ? VersionComparison::kGreater
+                          : operation == "<=" ? VersionComparison::kLessEqual
+                                              : VersionComparison::kLess;
+        result.comparators.push_back({kind, std::move(parsed).value()});
     }
     require(!result.comparators.empty(), "empty comparator conjunction");
-    return Result<ContractVersionConstraint>::Ok(std::move(result));
+    return Result<VersionRequirement>::Ok(std::move(result));
 } catch (const std::exception& e) {
-    return Result<ContractVersionConstraint>::Error(failure(e.what()));
+    return Result<VersionRequirement>::Error(failure(e.what()));
 }
-}  // namespace openocean::plugin::sdk_detail
+}  // namespace openocean::versioning

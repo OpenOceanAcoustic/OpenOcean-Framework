@@ -3,7 +3,8 @@
   "dependencies": [
     "foundation",
     "contracts",
-    "storage"
+    "storage",
+    "identity"
   ],
   "sources": [
     "cpp/src/process/plugin_data_plane.cpp",

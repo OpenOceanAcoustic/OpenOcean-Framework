@@ -332,7 +332,9 @@ Status validate_protocol_worker_runtime_spec(const ProtocolWorkerRuntimeSpec& sp
 }
 
 std::string protocol_worker_effective_cache_identity(const ProcessPoolKey& key) {
-    return std::string("process-worker:") + key.to_string();
+    const auto digest = key.semantic_digest();
+    if (!digest.ok()) throw std::invalid_argument(digest.status().message());
+    return std::string("process-worker.v2:") + digest.value().to_hex();
 }
 
 std::map<std::string, std::string> protocol_worker_snapshot_attributes(
