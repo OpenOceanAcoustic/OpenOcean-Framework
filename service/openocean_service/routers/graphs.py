@@ -145,7 +145,8 @@ def create_node_from_template(
     service: EngineService = Depends(engine_service),
 ) -> dict:
     return service.create_node_from_template(
-        session_id, request.template_id, request.position_x, request.position_y
+        session_id, request.template_id or "", request.position_x, request.position_y,
+        request.template.model_dump() if request.template is not None else None
     )
 
 
@@ -220,4 +221,5 @@ def validate_graph(session_id: str, service: EngineService = Depends(engine_serv
             summary="Explicitly update one parent call site to an installed plugin template")
 def update_plugin_reference(session_id: str, node_id: str, request: UpdatePluginReferenceRequest,
                             service: EngineService = Depends(engine_service)) -> dict:
-    return service.update_plugin_reference(session_id, node_id, request.template_id, request.expected_revision)
+    return service.update_plugin_reference(session_id, node_id, request.template_id or "", request.expected_revision,
+        request.template.model_dump() if request.template is not None else None)

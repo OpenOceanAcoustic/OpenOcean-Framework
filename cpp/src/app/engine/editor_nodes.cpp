@@ -27,20 +27,36 @@ Result<GraphMutationResult> GraphEditor::create_node_from_template(
 }
 Result<GraphMutationResult> GraphEditor::create_node_from_template(
     const CreateNodeFromTemplateRequest& request, SessionEdit& session_edit) {
-    if (request.session_id.empty() || request.template_id.empty()) {
+    if (request.session_id.empty() ||
+        (request.template_id.empty() && !request.template_reference)) {
         return Result<GraphMutationResult>::Error(
             app_status(ErrorCode::kFieldMissing, "session_id and template_id are required",
                        "template_id", "Choose an installed node template for an active session."));
     }
     auto templates = list_blueprint_node_templates();
     if (templates.is_error()) return Result<GraphMutationResult>::Error(templates.status());
-    const auto templ_it =
-        std::find_if(templates.value().begin(), templates.value().end(), [&](const auto& item) {
-            return item.node_template_id == request.template_id ||
-                   (!item.plugin_id.empty() &&
-                    item.plugin_id + "@" + item.plugin_version + "::" + item.manifest_node_id ==
-                        request.template_id);
-        });
+    if (request.template_reference && !request.template_id.empty())
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "dual template representations are forbidden",
+                       "template", "Send one template reference."));
+    const auto matches = [&](const auto& item) {
+        if (request.template_reference) {
+            const auto& ref = *request.template_reference;
+            return item.plugin_id == ref.plugin_id && item.plugin_version == ref.plugin_version &&
+                   item.manifest_node_id == ref.manifest_node_id &&
+                   item.target_asset_id == ref.target_asset_id;
+        }
+        // Explicit legacy DTO adapter: only a unique catalog match may be selected.
+        return item.node_template_id == request.template_id ||
+               (!item.plugin_id.empty() &&
+                item.plugin_id + "@" + item.plugin_version + "::" + item.manifest_node_id ==
+                    request.template_id);
+    };
+    if (std::count_if(templates.value().begin(), templates.value().end(), matches) > 1)
+        return Result<GraphMutationResult>::Error(
+            app_status(ErrorCode::kInvalidArgument, "template reference is ambiguous", "template",
+                       "Use the explicit plugin/version/node reference."));
+    const auto templ_it = std::find_if(templates.value().begin(), templates.value().end(), matches);
     if (templ_it == templates.value().end() || templ_it->category == "compatibility") {
         return Result<GraphMutationResult>::Error(app_status(
             ErrorCode::kPluginNotFound, "node template is not available for product authoring",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from openocean_service.models.structured import object_copy
+
 from typing import Any
 
 from openocean_service.state.memory_store import SessionRecord
@@ -100,7 +102,7 @@ class GraphEditingService:
 
     @_session_transaction
     def create_node_from_template(
-        self, session_id: str, template_id: str, position_x: float, position_y: float
+        self, session_id: str, template_id: str, position_x: float, position_y: float, template_reference: dict | None = None
     ) -> dict:
         record = self.store.get_session(session_id)
         self.host_documents._reject_graph_edit_if_active(record)
@@ -109,7 +111,7 @@ class GraphEditingService:
         command = self.host_documents._host_command({
             "command": "create_node_from_template",
             "session_id": self.host_documents._host_session_id(session_id),
-            "template_id": template_id,
+            **({"template": object_copy(template_reference)} if template_reference is not None else {"template_id": template_id}),
             "position_x": position_x,
             "position_y": position_y,
         })
@@ -118,14 +120,14 @@ class GraphEditingService:
 
     @_session_transaction
     def update_plugin_reference(self, session_id: str, node_id: str,
-                                template_id: str, expected_revision: int) -> dict:
+                                template_id: str, expected_revision: int, template_reference: dict | None = None) -> dict:
         record = self.store.get_session(session_id)
         self.host_documents._reject_graph_edit_if_active(record)
         self.host_documents._ensure_host_session(record)
         self.host_documents._sync_graph_or_sample_to_host(record)
         command = self.host_documents._host_command({
             "command": "update_node_plugin_reference", "session_id": self.host_documents._host_session_id(session_id),
-            "node_id": node_id, "template_id": template_id, "expected_revision": expected_revision,
+            "node_id": node_id, **({"template": object_copy(template_reference)} if template_reference is not None else {"template_id": template_id}), "expected_revision": expected_revision,
         })
         return self.host_documents._save_graph_mutation(record, command)
 

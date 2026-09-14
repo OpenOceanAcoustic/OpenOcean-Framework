@@ -3,7 +3,7 @@
 namespace openocean::app_host {
 
 std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
-                                 const fs::path& workspace_root, const Json& command,
+                                 const fs::path& workspace_root, const CommandRequest& command,
                                  CommandKind kind) {
     const auto name = command.value("command", std::string{});
     if (kind == CommandKind::kRunBlocking) {

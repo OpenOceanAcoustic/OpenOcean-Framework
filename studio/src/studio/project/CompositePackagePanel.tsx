@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Boxes, GitFork, Hammer, X } from 'lucide-react';
 
+import { pluginKey } from '../../blueprint/schemaInterpreter';
 import type { CompositeDependencyGraph, CompositePackageInspection } from '../../api/client';
 
 export interface CompositeBuildDraft {
@@ -11,6 +12,12 @@ export interface CompositeBuildDraft {
   bundleDependencies: boolean;
 }
 
+// Legacy dependency graph DTO only. New runtime identities remain component pairs.
+export function legacyPackageReference(value: string): { id: string; version: string } | null {
+  const at = value.indexOf('@');
+  if (at <= 0 || at === value.length - 1 || value.indexOf('@', at + 1) !== -1) return null;
+  return { id: value.slice(0, at), version: value.slice(at + 1) };
+}
 export function CompositePackagePanel({
   inspection,
   dependencyGraph,
@@ -37,6 +44,7 @@ export function CompositePackagePanel({
   onOpenDependency?: (pluginId: string, version: string) => void;
 }) {
   const defaultId = `${inspection.plugin_id}.derived`;
+  const dependencyRoot = dependencyGraph ? legacyPackageReference(dependencyGraph.root) : null;
   const [pluginId, setPluginId] = useState(defaultId);
   const [pluginVersion, setPluginVersion] = useState('1.1.0');
   const [displayName, setDisplayName] = useState(`${inspection.plugin_id} 工作副本`);
@@ -84,14 +92,15 @@ export function CompositePackagePanel({
     </section>
     <section>
       <h3>精确依赖锁</h3>
-      {dependencyGraph.nodes.length === 0 ? <p className="studio-inline-empty">无外部依赖</p> :
-        <ul className="composite-dependency-list">{dependencyGraph.nodes.map((node) => <li key={`${node.plugin_id}@${node.plugin_version}`}>
-          {node.composite && node.plugin_id + '@' + node.plugin_version !== dependencyGraph.root && onOpenDependency
+      {dependencyGraph.nodes.length === 0 ? <p className="studio-inline-empty">无外部依赖</p> : <>
+        {!dependencyRoot ? <p role="alert">依赖根身份格式有歧义，无法导航；请更新包目录。</p> : null}
+        <ul className="composite-dependency-list">{dependencyGraph.nodes.map((node) => <li key={pluginKey(node.plugin_id, node.plugin_version)}>
+          {node.composite && dependencyRoot && (dependencyRoot.id !== node.plugin_id || dependencyRoot.version !== node.plugin_version) && onOpenDependency
             ? <button type="button" disabled={busy}
               onClick={() => onOpenDependency(node.plugin_id, node.plugin_version)}>{node.plugin_id}@{node.plugin_version}</button>
             : <strong>{node.plugin_id}@{node.plugin_version}</strong>}
           {node.dependencies.map((dependency) => <span key={dependency}>{dependency}</span>)}
-        </li>)}</ul>}
+        </li>)}</ul></>}
     </section>
     <button className="composite-primary-action" type="button" disabled={!projectAvailable || busy} onClick={onDerive}>
       <GitFork size={15} />派生到当前项目

@@ -100,3 +100,13 @@ def test_http_boundary_rejects_duplicate_members_before_route_execution():
         assert calls == []
         response = client.post("/value", json={"a": "{broken"})
         assert response.json() == {"a": "{broken"}
+
+
+def test_template_identity_is_structured_and_legacy_selection_is_explicit():
+    from openocean_service.models.graphs import CreateNodeFromTemplateRequest
+    reference = {"plugin_id": "provider@literal", "plugin_version": "1.0.0", "manifest_node_id": "node::literal"}
+    request = CreateNodeFromTemplateRequest(template=reference)
+    assert request.template.plugin_id == "provider@literal"
+    with pytest.raises(ValueError):
+        CreateNodeFromTemplateRequest(template=reference, template_id="legacy")
+    assert CreateNodeFromTemplateRequest(template_id="legacy").template is None

@@ -8,9 +8,11 @@ from openocean_service.models.structured import parse_json, object_copy
 def _read_json_file(path: Path, label: str, max_bytes: int = 512 * 1024) -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError(f"{label} not found: {path}")
-    if path.stat().st_size > max_bytes:
+    with path.open("rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
         raise ValueError(f"{label} is too large")
-    parsed = parse_json(path.read_text(encoding="utf-8"))
+    parsed = parse_json(raw.decode("utf-8"))
     if not isinstance(parsed, dict):
         raise ValueError(f"{label} must be a JSON object")
     return parsed
@@ -19,9 +21,11 @@ def _read_json_file(path: Path, label: str, max_bytes: int = 512 * 1024) -> dict
 def _read_text_file(path: Path, label: str, max_bytes: int = 512 * 1024) -> str:
     if not path.is_file():
         raise FileNotFoundError(f"{label} not found: {path}")
-    if path.stat().st_size > max_bytes:
+    with path.open("rb") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
         raise ValueError(f"{label} is too large")
-    return path.read_text(encoding="utf-8")
+    return raw.decode("utf-8")
 
 
 def _resolve_package_relative(install_root: Path, relative_path: str, label: str) -> Path:

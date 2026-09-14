@@ -128,12 +128,16 @@ Result<CommandKind> parse_command_kind(std::string_view text) {
                                 "required_capabilities", "Upgrade the AppHost consumer."));
         }
     }
-    if (auto result = session_commands(engine, workspace_root, command, kind.value()))
+    auto decoded = CommandRequest::decode(command, kind.value());
+    if (!decoded.ok()) return command_failure(name, decoded.status());
+    if (auto result = session_commands(engine, workspace_root, decoded.value(), kind.value()))
         return result;
-    if (auto result = project_commands(engine, workspace_root, command, kind.value()))
+    if (auto result = project_commands(engine, workspace_root, decoded.value(), kind.value()))
         return result;
-    if (auto result = graph_commands(engine, workspace_root, command, kind.value())) return result;
-    if (auto result = run_commands(engine, workspace_root, command, kind.value())) return result;
+    if (auto result = graph_commands(engine, workspace_root, decoded.value(), kind.value()))
+        return result;
+    if (auto result = run_commands(engine, workspace_root, decoded.value(), kind.value()))
+        return result;
     return command_failure(
         name,
         host_status(openocean::ErrorCode::kInvalidArgument, "unknown scenario command: " + name,

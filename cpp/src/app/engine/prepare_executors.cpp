@@ -103,7 +103,7 @@ using Json = nlohmann::ordered_json;
     python_options.budget_owner = pool.budget_owner();
 
     std::set<std::pair<std::string, std::string>> resolved_plugins;
-    std::set<std::string> stateful_manifests;
+    std::set<runtime::ExecutorKey> stateful_manifests;
     for (const auto& node : graph.nodes) {
         if (node.plugin_id.empty()) continue;
         if (node.plugin_id == "openocean.builtin" || node.plugin_id == "openocean.flow" ||
@@ -193,7 +193,10 @@ using Json = nlohmann::ordered_json;
             resolved.value().spec.pool_key.manifest_node_id, resolved.value().spec);
         runtime_options.specs_by_node_id.emplace(node.id, resolved.value().spec);
         if (resolved.value().spec.worker.protocol_version == process::kProcessWorkerProtocolV4 &&
-            stateful_manifests.insert(resolved.value().spec.pool_key.manifest_node_id).second) {
+            stateful_manifests
+                .insert(runtime::ExecutorKey::qualified(node.plugin_id, node.plugin_version,
+                                                        node.manifest_node_id))
+                .second) {
             auto stateful_status = process::install_protocol_worker_stateful_executor(
                 stateful_executors, resolved.value().spec, pool, run_id, run_cancellation);
             if (!stateful_status.ok()) return stateful_status;

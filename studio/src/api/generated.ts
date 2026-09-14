@@ -2502,8 +2502,9 @@ export interface components {
              * @default 0
              */
             position_y: number;
+            template?: components["schemas"]["NodeTemplateReference"] | null;
             /** Template Id */
-            template_id: string;
+            template_id?: string | null;
         };
         /**
          * CreateProjectRequest
@@ -2984,6 +2985,20 @@ export interface components {
              * @default
              */
             plugin_version: string;
+        };
+        /** NodeTemplateReference */
+        NodeTemplateReference: {
+            /** Manifest Node Id */
+            manifest_node_id: string;
+            /** Plugin Id */
+            plugin_id: string;
+            /** Plugin Version */
+            plugin_version: string;
+            /**
+             * Target Asset Id
+             * @default
+             */
+            target_asset_id: string;
         };
         /** NodeTemplatesResponse */
         NodeTemplatesResponse: {
@@ -3948,8 +3963,9 @@ export interface components {
         UpdatePluginReferenceRequest: {
             /** Expected Revision */
             expected_revision: number;
+            template?: components["schemas"]["NodeTemplateReference"] | null;
             /** Template Id */
-            template_id: string;
+            template_id?: string | null;
         };
         /** ValidateCompositeRequest */
         ValidateCompositeRequest: {

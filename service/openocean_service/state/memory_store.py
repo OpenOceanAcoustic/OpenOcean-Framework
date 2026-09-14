@@ -68,7 +68,7 @@ class SessionRecord:
     @classmethod
     def from_json(cls, data: dict) -> "SessionRecord":
         version = data.get("state_version", 1)
-        if version not in (1, 2):
+        if type(version) is not int or version not in (1, 2):
             raise ValueError("unsupported saved session state version")
         if version == 2 and ("graph_json" in data or "blueprint_document_json" in data):
             raise ValueError("v2 state cannot contain legacy document fields")

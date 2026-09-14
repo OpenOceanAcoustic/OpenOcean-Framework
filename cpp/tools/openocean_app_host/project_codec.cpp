@@ -125,7 +125,7 @@ namespace openocean::app_host {
 }
 
 [[nodiscard]] openocean::Result<std::vector<openocean::plugin::CompositePublicPortBinding>>
-parse_composite_bindings(const Json& command) {
+parse_composite_bindings(const CommandRequest& command) {
     std::vector<openocean::plugin::CompositePublicPortBinding> bindings;
     if (!command.contains("public_bindings")) {
         return openocean::Result<decltype(bindings)>::Ok(std::move(bindings));
@@ -161,7 +161,7 @@ parse_composite_bindings(const Json& command) {
 }
 
 [[nodiscard]] openocean::Result<openocean::project::BlueprintTransaction>
-parse_blueprint_transaction(const Json& command) {
+parse_blueprint_transaction(const CommandRequest& command) {
     if (!command.contains("transaction") || !command["transaction"].is_object()) {
         return openocean::Result<openocean::project::BlueprintTransaction>::Error(
             command_field_missing("apply_blueprint_transaction", "transaction"));
@@ -225,7 +225,11 @@ parse_blueprint_transaction(const Json& command) {
             asset_command.asset = std::move(asset).value();
         } else if (kind == "apply_graph_patch") {
             asset_command.kind = openocean::project::AssetCommandKind::kApplyGraphPatch;
-            auto patch = parse_graph_patch(item);
+            auto decoded_patch = CommandRequest::decode(item, CommandKind::kApplyGraphPatch);
+            if (!decoded_patch.ok())
+                return openocean::Result<openocean::project::BlueprintTransaction>::Error(
+                    decoded_patch.status());
+            auto patch = parse_graph_patch(decoded_patch.value());
             if (patch.is_error())
                 return openocean::Result<openocean::project::BlueprintTransaction>::Error(
                     patch.status());

@@ -158,13 +158,13 @@ class EngineService:
         return self.graph_editing.create_socket_sink(session_id, source_node_id, source_pin_id, source_path, sink_kind, path)
 
     def create_node_from_template(
-        self, session_id: str, template_id: str, position_x: float, position_y: float
+        self, session_id: str, template_id: str, position_x: float, position_y: float, template_reference: dict | None = None
     ) -> dict:
-        return self.graph_editing.create_node_from_template(session_id, template_id, position_x, position_y)
+        return self.graph_editing.create_node_from_template(session_id, template_id, position_x, position_y, template_reference)
 
     def update_plugin_reference(self, session_id: str, node_id: str,
-                                template_id: str, expected_revision: int) -> dict:
-        return self.graph_editing.update_plugin_reference(session_id, node_id, template_id, expected_revision)
+                                template_id: str, expected_revision: int, template_reference: dict | None = None) -> dict:
+        return self.graph_editing.update_plugin_reference(session_id, node_id, template_id, expected_revision, template_reference)
 
     def set_graph_execution_model(
         self,

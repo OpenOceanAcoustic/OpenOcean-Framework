@@ -18,7 +18,8 @@ namespace openocean::app_host {
     };
 }
 
-[[nodiscard]] openocean::Result<openocean::app::GraphPatch> parse_graph_patch(const Json& command) {
+[[nodiscard]] openocean::Result<openocean::app::GraphPatch> parse_graph_patch(
+    const CommandRequest& command) {
     if (!command.contains("operations") || !command.at("operations").is_array()) {
         return openocean::Result<openocean::app::GraphPatch>::Error(host_status(
             openocean::ErrorCode::kFieldMissing, "apply_graph_patch requires operations array",
@@ -26,16 +27,9 @@ namespace openocean::app_host {
     }
 
     openocean::app::GraphPatch patch;
-    if (auto revision = command.find("expected_revision"); revision != command.end()) {
-        if (!revision->is_number_unsigned()) {
-            return openocean::Result<openocean::app::GraphPatch>::Error(
-                host_status(openocean::ErrorCode::kTypeMismatch,
-                            "graph patch expected_revision must be an unsigned integer",
-                            "commands[].expected_revision",
-                            "Use the revision returned by the last Blueprint document export."));
-        }
-        patch.expected_revision = revision->get<std::uint64_t>();
-    }
+    if (command.contains("expected_revision"))
+        patch.expected_revision = command.value("expected_revision", std::uint64_t{0});
+
     for (const auto& item : command.at("operations")) {
         if (!item.is_object()) {
             return openocean::Result<openocean::app::GraphPatch>::Error(host_status(

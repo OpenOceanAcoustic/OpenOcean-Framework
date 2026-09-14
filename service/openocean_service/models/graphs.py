@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 from .structured import StructuredRequest, validate_path
 
 
@@ -263,14 +263,27 @@ class GraphMutationResponse(BaseModel):
         return self.graph
 
 
-class CreateNodeFromTemplateRequest(BaseModel):
-    template_id: str
+class NodeTemplateReference(BaseModel):
+    plugin_id: str = Field(min_length=1)
+    plugin_version: str = Field(min_length=1)
+    manifest_node_id: str = Field(min_length=1)
+    target_asset_id: str = ""
+
+class TemplateSelection(BaseModel):
+    template: NodeTemplateReference | None = None
+    template_id: str | None = None  # Compatibility DTO only; never split.
+    @model_validator(mode="after")
+    def single_representation(self):
+        if (self.template is None) == (self.template_id is None):
+            raise ValueError("provide exactly one template representation")
+        return self
+
+class CreateNodeFromTemplateRequest(TemplateSelection):
     position_x: float = 0.0
     position_y: float = 0.0
 
 
-class UpdatePluginReferenceRequest(BaseModel):
-    template_id: str
+class UpdatePluginReferenceRequest(TemplateSelection):
     expected_revision: int = Field(ge=0)
 
 

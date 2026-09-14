@@ -115,6 +115,8 @@ export interface BlueprintNodeTemplate {
   node_role: 'algorithm' | 'adapter' | 'source' | 'sink' | 'visualization' | string;
   activation_mode?: 'exec_action' | 'pure_data' | string;
   flow_node_kind?: string;
+  target_asset_id?: string;
+  interface_method_id?: string;
   adapter_source_schema_id: string;
   adapter_target_schema_id: string;
   adapter_lossless: boolean;
@@ -306,12 +308,15 @@ export async function recommendAdapters(
   return response.json() as Promise<{ ok: boolean; recommendation_count: number; recommendations: AdapterRecommendation[] }>;
 }
 
+export interface NodeTemplateReference {
+  plugin_id: string; plugin_version: string; manifest_node_id: string; target_asset_id?: string;
+}
 export async function createNodeFromTemplate(
-  sessionId: string, templateId: string, positionX: number, positionY: number,
+  sessionId: string, template: NodeTemplateReference, positionX: number, positionY: number,
 ): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ template_id: templateId, position_x: positionX, position_y: positionY }),
+    body: JSON.stringify({ template, position_x: positionX, position_y: positionY }),
   });
   await ensureOk(response, 'plugin node create failed');
   return response.json() as Promise<GraphMutationResponse>;
@@ -402,10 +407,10 @@ export async function updateNodeFieldValue(
 }
 
 export async function updatePluginReference(sessionId: string, nodeId: string,
-  templateId: string, expectedRevision: number): Promise<GraphMutationResponse> {
+  template: NodeTemplateReference, expectedRevision: number): Promise<GraphMutationResponse> {
   const response = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/graph/nodes/${encodeURIComponent(nodeId)}/plugin-reference`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ template_id: templateId, expected_revision: expectedRevision }),
+    body: JSON.stringify({ template, expected_revision: expectedRevision }),
   });
   await ensureOk(response, '插件引用更新失败，请检查版本冲突或接口变化');
   return response.json() as Promise<GraphMutationResponse>;

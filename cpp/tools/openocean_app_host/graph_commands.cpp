@@ -3,7 +3,7 @@
 namespace openocean::app_host {
 
 std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
-                                   const fs::path& workspace_root, const Json& command,
+                                   const fs::path& workspace_root, const CommandRequest& command,
                                    CommandKind command_kind) {
     const auto name = command.value("command", std::string{});
     if (command_kind == CommandKind::kApplyBlueprintTransaction) {
@@ -195,13 +195,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
             command.value("sink_kind", std::string{"save_json"}));
         if (!sink_kind.ok()) return command_failure(name, sink_kind.status());
         request.sink_kind = sink_kind.value();
-        if (command.contains("path") && !command.at("path").is_string())
-            return command_failure(
-                name, host_status(openocean::ErrorCode::kTypeMismatch, "sink path must be a string",
-                                  "path", "Provide a relative output path."));
-        if (command.contains("path") && command.at("path").is_string()) {
-            request.path = command.at("path").get<std::string>();
-        }
+        if (command.contains("path")) request.path = command.value("path", std::string{});
         auto mutation = engine.create_sink_for_socket(request);
         if (mutation.is_error()) return command_failure(name, mutation.status());
         auto out = command_success(name);
@@ -233,7 +227,7 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         }
         std::optional<std::uint64_t> expected_revision;
         if (command.contains("expected_revision")) {
-            expected_revision = command.at("expected_revision").get<std::uint64_t>();
+            expected_revision = command.value("expected_revision", std::uint64_t{0});
         }
         const auto status = engine.set_graph_execution_model(
             session_id, openocean::blueprint::graph_execution_model_from_string(model_text),
@@ -269,12 +263,13 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         openocean::app::CreateNodeFromTemplateRequest request;
         request.session_id = command.value("session_id", std::string{});
         request.template_id = command.value("template_id", std::string{});
+        request.template_reference = command.template_reference();
         request.position_x = command.value("position_x", 0.0);
         request.position_y = command.value("position_y", 0.0);
         if (command_kind == CommandKind::kUpdateNodePluginReference) {
             request.replace_node_id = command.value("node_id", std::string{});
             if (command.contains("expected_revision"))
-                request.expected_revision = command.at("expected_revision").get<std::uint64_t>();
+                request.expected_revision = command.value("expected_revision", std::uint64_t{0});
             if (request.replace_node_id.empty())
                 return command_failure(
                     name, host_status(openocean::ErrorCode::kFieldMissing, "node_id is required",
@@ -340,8 +335,8 @@ std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
         request.session_id = command.value("session_id", std::string{});
         request.source_node_id = command.value("source_node_id", std::string{});
         request.target_node_id = command.value("target_node_id", std::string{});
-        if (command.contains("expected_revision") && !command.at("expected_revision").is_null())
-            request.expected_revision = command.at("expected_revision").get<std::uint64_t>();
+        if (command.contains("expected_revision"))
+            request.expected_revision = command.value("expected_revision", std::uint64_t{0});
         for (const auto& choice : command.value("selected_connections", Json::array())) {
             auto source = field_path_value(choice, "source_path", "source_field");
             auto target = field_path_value(choice, "target_path", "target_field");

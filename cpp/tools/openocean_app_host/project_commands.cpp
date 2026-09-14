@@ -3,7 +3,7 @@
 namespace openocean::app_host {
 
 std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
-                                     const fs::path& workspace_root, const Json& command,
+                                     const fs::path& workspace_root, const CommandRequest& command,
                                      CommandKind kind) {
     const auto name = command.value("command", std::string{});
     if (kind == CommandKind::kCreateProject || kind == CommandKind::kOpenProject) {
@@ -229,7 +229,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
             "relative_path", "Assets/Blueprints/" + asset.asset_id.value() + ".oobp.json"));
         std::optional<std::uint64_t> expected_sequence;
         if (command.contains("expected_sequence")) {
-            expected_sequence = command.at("expected_sequence").get<std::uint64_t>();
+            expected_sequence = command.value("expected_sequence", std::uint64_t{0});
         }
         const auto asset_id_text = asset.asset_id.value();
         auto result = engine.create_blueprint_asset(
@@ -254,7 +254,7 @@ std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
         const auto author = command.value("author", std::string{"app_host"});
         std::optional<std::uint64_t> expected_revision;
         if (command.contains("expected_revision")) {
-            expected_revision = command.at("expected_revision").get<std::uint64_t>();
+            expected_revision = command.value("expected_revision", std::uint64_t{0});
         }
         openocean::Result<openocean::project::TransactionResult> result = [&] {
             if (kind == CommandKind::kRenameBlueprintAsset) {

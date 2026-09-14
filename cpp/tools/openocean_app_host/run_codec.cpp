@@ -125,7 +125,7 @@ namespace openocean::app_host {
 }
 
 [[nodiscard]] openocean::app::RunOptions run_options_from_command(const fs::path& workspace_root,
-                                                                  const Json& command) {
+                                                                  const CommandRequest& command) {
     openocean::app::RunOptions options;
     options.run_id = command.value("run_id", std::string{});
     options.workflow_name = command.value("workflow_name", std::string{});
@@ -240,7 +240,8 @@ namespace openocean::app_host {
     return out;
 }
 
-[[nodiscard]] openocean::debug::DebugSessionConfig parse_debug_config(const Json& command) {
+[[nodiscard]] openocean::debug::DebugSessionConfig parse_debug_config(
+    const CommandRequest& command) {
     openocean::debug::DebugSessionConfig config;
     config.debug_session_id = command.value("debug_session_id", std::string{});
     config.pause_timeout = std::chrono::milliseconds(command.value("pause_timeout_ms", 1800000LL));

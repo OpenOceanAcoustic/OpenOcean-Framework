@@ -3,13 +3,18 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "openocean/app/control_contract.hpp"
@@ -114,6 +119,67 @@ enum class CommandKind {
 };
 [[nodiscard]] Result<CommandKind> parse_command_kind(std::string_view text);
 
+// Closed AppHost request envelope. JSON is retained only for declared structured
+// documents, graph operations and plugin-owned payload values. Scalar fields and
+// paths are decoded once before domain handlers receive this object.
+class CommandRequest {
+public:
+    using Scalar = std::variant<std::string, bool, std::uint64_t, std::int64_t, double>;
+    CommandKind kind;
+    [[nodiscard]] static Result<CommandRequest> decode(const Json& wire, CommandKind kind);
+    [[nodiscard]] bool contains(std::string_view key) const {
+        const std::string name(key);
+        return scalars.contains(name) || structured.contains(name) || paths.contains(name) ||
+               (name == "template" && selected_template.has_value());
+    }
+    [[nodiscard]] const Json& at(std::string_view key) const {
+        return structured.at(std::string(key));
+    }
+    [[nodiscard]] const Json& operator[](std::string_view key) const { return at(key); }
+    template <class T>
+    [[nodiscard]] T value(std::string_view key, T fallback) const {
+        const std::string name(key);
+        if constexpr (std::is_same_v<T, Json>) {
+            const auto found = structured.find(name);
+            return found == structured.end() ? std::move(fallback) : found->second;
+        } else {
+            const auto found = scalars.find(name);
+            if (found == scalars.end()) return fallback;
+            if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
+                if (const auto* number = std::get_if<std::uint64_t>(&found->second)) {
+                    if (*number > static_cast<std::uint64_t>(std::numeric_limits<T>::max()))
+                        throw std::out_of_range("integer request field exceeds its declared range");
+                    return static_cast<T>(*number);
+                }
+                const auto number = std::get<std::int64_t>(found->second);
+                if constexpr (std::is_unsigned_v<T>) {
+                    if (number < 0 ||
+                        static_cast<std::uint64_t>(number) > std::numeric_limits<T>::max())
+                        throw std::out_of_range(
+                            "unsigned request field exceeds its declared range");
+                } else if (number < std::numeric_limits<T>::min() ||
+                           number > std::numeric_limits<T>::max())
+                    throw std::out_of_range("integer request field exceeds its declared range");
+                return static_cast<T>(number);
+            } else
+                return std::get<T>(found->second);
+        }
+    }
+    [[nodiscard]] const std::optional<app::NodeTemplateReference>& template_reference() const {
+        return selected_template;
+    }
+    [[nodiscard]] core::FieldPath path(std::string_view key) const {
+        const auto found = paths.find(std::string(key));
+        return found == paths.end() ? core::FieldPath{} : found->second;
+    }
+
+private:
+    std::optional<app::NodeTemplateReference> selected_template;
+    std::map<std::string, Scalar> scalars;
+    std::map<std::string, Json> structured;
+    std::map<std::string, core::FieldPath> paths;
+};
+
 struct ProbeOptions {
     fs::path workspace_root;
     fs::path plugin_store_root;
@@ -156,16 +222,25 @@ void print_usage(std::ostream& out);
                                                        std::string_view legacy_key);
 [[nodiscard]] openocean::Result<openocean::core::FieldPath> field_path_value(
     const Json& object, std::string_view key, std::string_view legacy_key);
+[[nodiscard]] Result<Json> structured_field(const CommandRequest& object, std::string_view key,
+                                            std::string_view legacy_key);
+[[nodiscard]] Result<core::FieldPath> field_path_value(const CommandRequest& object,
+                                                       std::string_view key,
+                                                       std::string_view legacy_key);
+[[nodiscard]] fs::path resolve_path(const fs::path& workspace_root, const CommandRequest& object,
+                                    std::string_view key);
 [[nodiscard]] openocean::app::RunOptions run_options_from_command(const fs::path& workspace_root,
-                                                                  const Json& command);
+                                                                  const CommandRequest& command);
 [[nodiscard]] Json trace_summary_json(const openocean::trace::TraceSummary& summary);
 [[nodiscard]] Json trace_event_json(const openocean::trace::TraceEvent& event);
 [[nodiscard]] std::optional<openocean::trace::TraceChannel> trace_channel(std::string_view value);
 [[nodiscard]] openocean::debug::DebugBreakpoint parse_debug_breakpoint(const Json& value);
 [[nodiscard]] openocean::debug::DebugWatch parse_debug_watch(const Json& value);
-[[nodiscard]] openocean::debug::DebugSessionConfig parse_debug_config(const Json& command);
+[[nodiscard]] openocean::debug::DebugSessionConfig parse_debug_config(
+    const CommandRequest& command);
 [[nodiscard]] Json debug_status_json(const openocean::debug::DebugSessionStatus& value);
-[[nodiscard]] openocean::Result<openocean::app::GraphPatch> parse_graph_patch(const Json& command);
+[[nodiscard]] openocean::Result<openocean::app::GraphPatch> parse_graph_patch(
+    const CommandRequest& command);
 bool parse_probe_args(int argc, const char* const* argv, ProbeOptions& options, std::string& error);
 bool parse_scenario_args(int argc, const char* const* argv, ScenarioOptions& options,
                          std::string& error);
@@ -201,24 +276,24 @@ int probe(const ProbeOptions& options);
     const openocean::app::CompositePackageInspection& inspection);
 [[nodiscard]] Json dependency_graph_json(const openocean::app::CompositeDependencyGraph& graph);
 [[nodiscard]] openocean::Result<std::vector<openocean::plugin::CompositePublicPortBinding>>
-parse_composite_bindings(const Json& command);
+parse_composite_bindings(const CommandRequest& command);
 [[nodiscard]] openocean::Result<openocean::project::BlueprintTransaction>
-parse_blueprint_transaction(const Json& command);
+parse_blueprint_transaction(const CommandRequest& command);
 [[nodiscard]] std::optional<Json> execute_command(openocean::app::OpenOceanEngine& engine,
                                                   const fs::path& workspace_root,
                                                   const Json& command);
 int run_scenario(const ScenarioOptions& options);
 int run_interactive(const InteractiveOptions& options);
 std::optional<Json> session_commands(openocean::app::OpenOceanEngine& engine,
-                                     const fs::path& workspace_root, const Json& command,
+                                     const fs::path& workspace_root, const CommandRequest& command,
                                      CommandKind kind);
 std::optional<Json> project_commands(openocean::app::OpenOceanEngine& engine,
-                                     const fs::path& workspace_root, const Json& command,
+                                     const fs::path& workspace_root, const CommandRequest& command,
                                      CommandKind kind);
 std::optional<Json> graph_commands(openocean::app::OpenOceanEngine& engine,
-                                   const fs::path& workspace_root, const Json& command,
+                                   const fs::path& workspace_root, const CommandRequest& command,
                                    CommandKind kind);
 std::optional<Json> run_commands(openocean::app::OpenOceanEngine& engine,
-                                 const fs::path& workspace_root, const Json& command,
+                                 const fs::path& workspace_root, const CommandRequest& command,
                                  CommandKind kind);
 }  // namespace openocean::app_host

@@ -1562,14 +1562,28 @@
             "title": "Position Y",
             "type": "number"
           },
+          "template": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeTemplateReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "template_id": {
-            "title": "Template Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
           }
         },
-        "required": [
-          "template_id"
-        ],
         "title": "CreateNodeFromTemplateRequest",
         "type": "object"
       },
@@ -2231,6 +2245,37 @@
           "plugin_id"
         ],
         "title": "LoadInstalledSampleRequest",
+        "type": "object"
+      },
+      "NodeTemplateReference": {
+        "properties": {
+          "manifest_node_id": {
+            "minLength": 1,
+            "title": "Manifest Node Id",
+            "type": "string"
+          },
+          "plugin_id": {
+            "minLength": 1,
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "plugin_version": {
+            "minLength": 1,
+            "title": "Plugin Version",
+            "type": "string"
+          },
+          "target_asset_id": {
+            "default": "",
+            "title": "Target Asset Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "plugin_version",
+          "manifest_node_id"
+        ],
+        "title": "NodeTemplateReference",
         "type": "object"
       },
       "NodeTemplatesResponse": {
@@ -3869,13 +3914,29 @@
             "title": "Expected Revision",
             "type": "integer"
           },
+          "template": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeTemplateReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "template_id": {
-            "title": "Template Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
           }
         },
         "required": [
-          "template_id",
           "expected_revision"
         ],
         "title": "UpdatePluginReferenceRequest",

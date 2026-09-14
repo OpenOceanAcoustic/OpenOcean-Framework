@@ -8,6 +8,8 @@
 #include <set>
 #include <utility>
 
+#include "openocean/io/json.hpp"
+
 namespace openocean::project {
 
 namespace {
@@ -226,7 +228,9 @@ std::string AssetRegistry::to_json() const {
 }
 
 Result<AssetRegistry> AssetRegistry::from_json(std::string_view text) {
-    auto value = Json::parse(text, nullptr, false);
+    auto parsed = io::parse_json(text);
+    if (!parsed.ok()) return Result<AssetRegistry>::Error(parsed.status());
+    const Json value = parsed.value();
     if (!value.is_object())
         return Result<AssetRegistry>::Error(
             registry_error(ErrorCode::kJsonSyntax, "Asset registry is not valid JSON", "registry"));

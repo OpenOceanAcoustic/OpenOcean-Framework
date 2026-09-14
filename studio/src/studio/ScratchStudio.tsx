@@ -193,7 +193,7 @@ export function ScratchStudio() {
                 return { mutation, inspected: null, template };
             }
             const inspected = await inspectPlugin(template.plugin_id, template.plugin_version);
-            const mutation = await createNodeFromTemplate(sessionId, templateId, x, y);
+            const mutation = await createNodeFromTemplate(sessionId, { plugin_id: template.plugin_id, plugin_version: template.plugin_version, manifest_node_id: template.manifest_node_id, target_asset_id: template.target_asset_id }, x, y);
             return { mutation, inspected, template };
         }),
         onSuccess: ({ mutation, inspected, template }) => {
@@ -228,7 +228,7 @@ export function ScratchStudio() {
             if (!template)
                 throw new Error('目标插件模板已不可用，请刷新插件列表');
             const inspected = await inspectPlugin(template.plugin_id, template.plugin_version);
-            const mutation = await updatePluginReference(sessionId, selectedNodeId, templateId, graphRevisionRef.current);
+            const mutation = await updatePluginReference(sessionId, selectedNodeId, { plugin_id: template.plugin_id, plugin_version: template.plugin_version, manifest_node_id: template.manifest_node_id, target_asset_id: template.target_asset_id }, graphRevisionRef.current);
             return { mutation, inspected };
         }),
         onSuccess: ({ mutation, inspected }) => {

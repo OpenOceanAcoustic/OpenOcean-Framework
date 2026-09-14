@@ -281,6 +281,12 @@ struct EngineRunStatus {
     }
 };
 
+struct NodeTemplateReference {
+    std::string plugin_id;
+    std::string plugin_version;
+    std::string manifest_node_id;
+    std::string target_asset_id{};
+};
 struct CreateNodeFromTemplateRequest {
     std::string session_id;
     std::string template_id;
@@ -288,6 +294,7 @@ struct CreateNodeFromTemplateRequest {
     double position_y = 0.0;
     std::string replace_node_id{};
     std::optional<std::uint64_t> expected_revision{};
+    std::optional<NodeTemplateReference> template_reference{};
 };
 
 struct ConnectBlueprintSocketsRequest {

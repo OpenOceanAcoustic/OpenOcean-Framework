@@ -97,7 +97,9 @@ std::string BlueprintProjectManifest::to_json() const {
 }
 
 Result<BlueprintProjectManifest> BlueprintProjectManifest::from_json(std::string_view text) {
-    auto value = Json::parse(text, nullptr, false);
+    auto parsed = io::parse_json(text);
+    if (!parsed.ok()) return Result<BlueprintProjectManifest>::Error(parsed.status());
+    const Json value = parsed.value();
     if (!value.is_object())
         return Result<BlueprintProjectManifest>::Error(
             model_error(ErrorCode::kJsonSyntax, "Project manifest is not valid JSON", "manifest"));
