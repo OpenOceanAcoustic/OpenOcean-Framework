@@ -11,6 +11,7 @@
 #include "openocean/base/result.hpp"
 #include "openocean/hashing/digest.hpp"
 #include "openocean/simulation/scheduler.hpp"
+#include "openocean/runtime/runtime_addresses.hpp"
 
 namespace openocean::runtime {
 class RunContext;
@@ -51,11 +52,14 @@ public:
     using Factory = std::function<std::unique_ptr<StatefulExecutor>()>;
 
     [[nodiscard]] Status register_factory(std::string manifest_node_id, Factory factory);
+    [[nodiscard]] Status register_factory(runtime::ExecutorKey key, Factory factory);
+    [[nodiscard]] Result<std::unique_ptr<StatefulExecutor>> create(
+        const runtime::ExecutorKey& key) const;
     [[nodiscard]] Result<std::unique_ptr<StatefulExecutor>> create(
         const std::string& manifest_node_id) const;
 
 private:
-    std::unordered_map<std::string, Factory> factories_;
+    std::unordered_map<runtime::ExecutorKey, Factory> factories_;
 };
 
 }  // namespace openocean::simulation

@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/identity/semantic_value.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean::simulation {
@@ -156,10 +157,9 @@ Json semantic_json(const SimulationCheckpoint& value) {
 }
 
 std::string digest_json(const Json& semantic) {
-    const auto bytes = semantic.dump();
-    hashing::HashBuilder builder;
-    builder.update(bytes);
-    return builder.finalize().to_hex();
+    auto digest = identity::fingerprint_value("openocean.simulation_checkpoint.v3", semantic);
+    if (!digest.ok()) throw std::invalid_argument(digest.status().message());
+    return digest.value().to_hex();
 }
 
 Result<SimulationEvent> parse_event(const Json& item, std::size_t max_payload_bytes) {

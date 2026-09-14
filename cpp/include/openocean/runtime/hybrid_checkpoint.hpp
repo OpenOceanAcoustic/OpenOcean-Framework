@@ -22,7 +22,7 @@ inline constexpr std::uint32_t kHybridCheckpointVersion = 5;
 struct HybridLoopCheckpoint {
     std::string node_id;
     ContextAddress parent = ContextAddress::root();
-    std::string items_json = "[]";
+    nlohmann::json items = nlohmann::json::array();
     std::uint64_t index = 0;
     std::uint64_t elapsed_ms = 0;
 };

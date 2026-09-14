@@ -56,3 +56,10 @@ FieldBinding 旧文本入口委托有界 JSON 解析和对象 codec；typed/lega
 - 编译可证明接口一致性，不能证明恢复、竞争、取消、缓存等价或性能正确。所有新增/修改回归仍为未运行；跨平台、浏览器和生产稳定性门禁继续暂缓。
 - 根 CONTEXT、全局 AGENTS、最终共享 SDK / Product 组装以及插件解析器的调用身份 producer 由集成负责人统一收口；本证据不替代这些集成工作。
 - 源码提交：`5bbbbbb`、`9c65471`、`805edc6`、`90eeb57`、`9b944f6`、`b9632ef`，以及包含本文的后续提交。共享前置提交按工作包来源集成，不重复宣称为本包成果。
+
+
+## 候选清单复审补充
+
+逐条审阅 structured-interface 扫描候选后，修复了两处不能登记为例外的问题：Hybrid loop checkpoint 的 items 改为 JSON 对象值，暂停/恢复不再 dump/parse；Simulation v3 checkpoint 采用共享 Identity 语义编码。另确认 stateful factory 仍按 manifest 名选择，已改成 ExecutorKey 三字段索引，Simulation 使用完整 plan node 身份查询；旧单 manifest 注册只保留为明确的兼容 fallback。Protocol worker producer 和 Application 的去重集合由集成负责人配套改为 typed key。双插件同名 stateful manifest 的回归已编写并仅编译。
+
+`compile-stateful-identity.log` 记录 Runtime 与 Simulation/Language 回归目标编译；没有运行测试。候选清单将单个不透明 ID 的局部索引、文件/Payload 字节边界、展示属性和冻结标准格式分别说明，不将它们笼统宣称为“已全部类型化”。

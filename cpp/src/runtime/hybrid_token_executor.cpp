@@ -973,11 +973,9 @@ private:
             state.parent = std::move(loop.parent);
             state.index = loop.index;
             state.started = now - std::chrono::milliseconds(loop.elapsed_ms);
-            try {
-                state.items = io::parse_json_or_throw(loop.items_json);
-            } catch (const std::exception&) {
-                return runtime_error(nullptr, "Hybrid checkpoint loop items are invalid JSON");
-            }
+            if (!loop.items.is_array())
+                return runtime_error(nullptr, "Hybrid checkpoint loop items must be an array");
+            state.items = std::move(loop.items);
             if (!loop_states_.emplace(loop_key_by_id(loop.node_id, state.parent), std::move(state))
                      .second) {
                 return runtime_error(nullptr, "Hybrid checkpoint contains duplicate loop state");
@@ -1056,7 +1054,7 @@ private:
             const auto elapsed =
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - state.started);
             checkpoint.loops.push_back(
-                {node_id, state.parent, state.items.dump(), state.index,
+                {node_id, state.parent, state.items, state.index,
                  static_cast<std::uint64_t>(std::max<std::int64_t>(0, elapsed.count()))});
         }
         checkpoint.pending_call = pending_call_;

@@ -471,7 +471,7 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
                     "checkpoint state does not match a restorable inline stateful node");
                 return result;
             }
-            auto created = stateful_executors_->create(node->manifest_node_id);
+            auto created = stateful_executors_->create(runtime::node_executor_key(*node));
             if (!created.ok()) {
                 result.status = created.status();
                 return result;
@@ -559,7 +559,7 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
                             Status::Error(ErrorCode::kCapabilityMissing,
                                           "stateful node has no StatefulExecutor registry"));
                     }
-                    auto created = stateful_executors_->create(node->manifest_node_id);
+                    auto created = stateful_executors_->create(runtime::node_executor_key(*node));
                     if (!created.ok()) return fail_activation(created.status());
                     executor = std::move(created.value());
                 }

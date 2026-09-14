@@ -154,7 +154,7 @@ OrderedJson payload_json(const HybridExecutionCheckpoint& checkpoint) {
     for (const auto& loop : checkpoint.loops) {
         json["loops"].push_back({{"node_id", loop.node_id},
                                  {"parent", context_json(loop.parent)},
-                                 {"items_json", loop.items_json},
+                                 {"items", loop.items},
                                  {"index", loop.index},
                                  {"elapsed_ms", loop.elapsed_ms}});
     }
@@ -208,7 +208,7 @@ Status validate_checkpoint(const HybridExecutionCheckpoint& checkpoint) {
             return checkpoint_error(
                 ErrorCode::kResourceExhausted,
                 "Hybrid checkpoint loop elapsed time exceeds the supported clock range");
-        if (loop.node_id.empty() ||
+        if (loop.node_id.empty() || !loop.items.is_array() ||
             !loop_keys.insert({loop.parent, contracts::NodeId(loop.node_id)}).second) {
             return checkpoint_error(
                 ErrorCode::kSchemaViolation,
@@ -335,7 +335,7 @@ Result<HybridExecutionCheckpoint> parse_hybrid_checkpoint(std::string_view json_
             auto parent = context_from_json(item.at("parent"));
             if (!parent.ok()) return Result<HybridExecutionCheckpoint>::Error(parent.status());
             checkpoint.loops.push_back({item.value("node_id", ""), std::move(parent).value(),
-                                        item.value("items_json", "[]"),
+                                        nlohmann::json(item.at("items")),
                                         item.value("index", std::uint64_t{0}),
                                         item.value("elapsed_ms", std::uint64_t{0})});
         }

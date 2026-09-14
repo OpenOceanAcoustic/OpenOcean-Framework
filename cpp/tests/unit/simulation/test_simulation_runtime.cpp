@@ -644,3 +644,25 @@ TEST_CASE("simulation event invokes a statically bound Blueprint event handler",
     REQUIRE(result.status.ok());
     CHECK(result.simulation.processed_events == 1);
 }
+
+TEST_CASE("Stateful factories preserve plugin and version identity for identical manifests", "[simulation][structured]") {
+    StatefulExecutorFactoryRegistry factories;
+    std::uint8_t finalized = 0;
+    int first_calls = 0, second_calls = 0;
+    const auto first = runtime::ExecutorKey::qualified("plugin.one", "1.0.0", "Counter");
+    const auto second = runtime::ExecutorKey::qualified("plugin.two", "2.0.0", "Counter");
+    REQUIRE(factories.register_factory(first, [&] {
+        ++first_calls;
+        return std::make_unique<PausingCounter>(false, &finalized);
+    }).ok());
+    REQUIRE(factories.register_factory(second, [&] {
+        ++second_calls;
+        return std::make_unique<PausingCounter>(false, &finalized);
+    }).ok());
+    REQUIRE(factories.create(first).ok());
+    CHECK(first_calls == 1);
+    CHECK(second_calls == 0);
+    REQUIRE(factories.create(second).ok());
+    CHECK(first_calls == 1);
+    CHECK(second_calls == 1);
+}

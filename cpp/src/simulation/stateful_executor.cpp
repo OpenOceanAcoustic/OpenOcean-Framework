@@ -37,16 +37,27 @@ Status StateCheckpointPayload::validate(std::size_t max_bytes) const {
 Status StatefulExecutorFactoryRegistry::register_factory(std::string manifest_node_id,
                                                          Factory factory) {
     if (invalid_text(manifest_node_id)) return invalid("manifest node id is invalid");
+    return register_factory(runtime::ExecutorKey::builtin(std::move(manifest_node_id)), std::move(factory));
+}
+
+Status StatefulExecutorFactoryRegistry::register_factory(runtime::ExecutorKey key, Factory factory) {
+    if (key.empty()) return invalid("stateful executor identity is empty");
     if (!factory) return invalid("stateful executor factory is null");
-    if (factories_.contains(manifest_node_id))
-        return invalid("stateful executor factory is duplicate");
-    factories_.emplace(std::move(manifest_node_id), std::move(factory));
+    if (factories_.contains(key)) return invalid("stateful executor factory is duplicate");
+    factories_.emplace(std::move(key), std::move(factory));
     return Status::Ok();
 }
 
 Result<std::unique_ptr<StatefulExecutor>> StatefulExecutorFactoryRegistry::create(
     const std::string& manifest_node_id) const {
-    const auto found = factories_.find(manifest_node_id);
+    return create(runtime::ExecutorKey::builtin(manifest_node_id));
+}
+
+Result<std::unique_ptr<StatefulExecutor>> StatefulExecutorFactoryRegistry::create(
+    const runtime::ExecutorKey& key) const {
+    auto found = factories_.find(key);
+    if (found == factories_.end() && !key.manifest_node_id.empty())
+        found = factories_.find(runtime::ExecutorKey::builtin(key.manifest_node_id.value()));
     if (found == factories_.end())
         return Result<std::unique_ptr<StatefulExecutor>>::Error(
             ErrorCode::kPluginNotFound, "stateful executor factory is not registered");
