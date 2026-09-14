@@ -48,6 +48,10 @@ using Json = nlohmann::ordered_json;
 [[nodiscard]] Json field_to_canonical_json(const contracts::FieldSchema& field) {
     Json j;
     j["id"] = field.id;
+    if (field.path) {
+        auto legacy = core::FieldPath::parse_legacy_dot(field.id);
+        if (!legacy.ok() || legacy.value() != *field.path) j["path"] = field.path->to_json();
+    }
     j["type"] = std::string(contracts::to_string(field.type));
     j["required"] = field.required;
     if (!field.unit.empty()) j["unit"] = field.unit;

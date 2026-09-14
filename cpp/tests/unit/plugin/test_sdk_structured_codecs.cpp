@@ -177,6 +177,16 @@ TEST_CASE("Stable ABI respects literal FieldPath keys and certification keeps ob
     REQUIRE(path.ok());
     field.path = path.value();
     schema.fields.push_back(field);
+    auto legacy_schema = schema;
+    legacy_schema.fields.front().path.reset();
+    REQUIRE(wire::interface_hash_for_schema(schema) !=
+            wire::interface_hash_for_schema(legacy_schema));
+    auto equivalent = core::FieldPath::parse_legacy_dot(field.id);
+    REQUIRE(equivalent.ok());
+    auto normalized = legacy_schema;
+    normalized.fields.front().path = equivalent.value();
+    REQUIRE(wire::interface_hash_for_schema(normalized) ==
+            wire::interface_hash_for_schema(legacy_schema));
     auto encoded =
         wire::encode_payload_object(schema, nlohmann::ordered_json{{"literal.key", "value"}});
     REQUIRE(encoded.ok());
