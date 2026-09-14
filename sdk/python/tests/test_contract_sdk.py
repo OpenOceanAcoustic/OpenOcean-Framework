@@ -25,7 +25,57 @@ class Reading(ContractModel):
     label: str | None = None
 
 
+@dataclasses.dataclass(kw_only=True)
+class Options(ContractModel):
+    __contract__: ClassVar[dict] = {
+        "id": "example.options", "version": "1.0.0", "name": "Options",
+        "namespace": "example", "fields": [{"id": "scale", "type": "float64", "default": 1}],
+    }
+    __package__: ClassVar[dict] = Reading.__package__
+    scale: float = 1
+
+
 class ContractSdkTests(unittest.TestCase):
+    def test_function_and_object_interfaces_preserve_options_and_wire_identity(self):
+        def solve(source: Reading, *, options: Options) -> Reading:
+            raise AssertionError("interface binding must not execute a model")
+
+        class Model:
+            def solve(self, source: Reading, *, options: Options) -> Reading:
+                raise AssertionError("interface binding must not execute a model")
+
+            def __call__(self, source: Reading, *, options: Options) -> Reading:
+                raise AssertionError("interface binding must not execute a model")
+
+        expected = Node("solve").input(Reading, "source").parameters(Options).output(Reading, "result")
+        for function in (solve, Model().solve, Model()):
+            with self.subTest(function=function):
+                interface = Node.from_callable("solve", function, parameters=Options)
+                self.assertEqual(interface.descriptor(), expected.descriptor())
+                self.assertEqual(interface.dependency_lock(), expected.dependency_lock())
+                self.assertEqual(interface.contracts(), expected.contracts())
+
+    def test_private_options_selection_is_exact_and_unambiguous(self):
+        def absent(source: Reading) -> Reading:
+            return source
+
+        def duplicate(first: Options, second: Options) -> Reading:
+            raise AssertionError("must not execute")
+
+        for function in (absent, duplicate):
+            with self.subTest(function=function), self.assertRaises(ContractError):
+                Node.from_callable("invalid", function, parameters=Options)
+        with self.assertRaises(ContractError):
+            Node.from_callable("invalid", absent, parameters=str)
+        with self.assertRaises(ContractError):
+            Node.from_callable("invalid", Reading)
+
+    def test_unresolved_annotation_has_binding_diagnostic(self):
+        def unresolved(source: "MissingPublicContract") -> Reading:
+            raise AssertionError("must not execute")
+        with self.assertRaisesRegex(ContractError, "node.signature"):
+            Node.from_callable("invalid", unresolved)
+
     def test_public_type_automatically_binds_interface(self):
         def transform(source: Reading) -> Reading:
             return source

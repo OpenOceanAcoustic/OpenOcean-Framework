@@ -7,6 +7,7 @@
 #include "openocean/compiler/execution_plan.hpp"
 #include "openocean/contracts/contract_validation.hpp"
 #include "openocean/contracts/domain_contract.hpp"
+#include "openocean/plugin/typed_port.hpp"
 namespace openocean::runtime {
 class NodeExecutorRegistry;
 }
@@ -961,6 +962,15 @@ public:
     SdkNodeBuilder& output_schema(std::string schema_id);
     SdkNodeBuilder& input_mode(InputMode mode);
     SdkNodeBuilder& streaming_mode(StreamingMode mode);
+
+    template <class T>
+    SdkNodeBuilder& input(const InputPort<T>& port) {
+        return input<T>(port.id(), port.role());
+    }
+    template <class T>
+    SdkNodeBuilder& output(const OutputPort<T>& port) {
+        return output<T>(port.id(), port.role());
+    }
 
     template <class T>
     SdkNodeBuilder& input(std::string id, std::string role = {}) {

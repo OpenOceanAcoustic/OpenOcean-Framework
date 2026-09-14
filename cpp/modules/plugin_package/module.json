@@ -29,6 +29,7 @@
   "headers": [
     "cpp/include/openocean/plugin/hot_reload.hpp",
     "cpp/include/openocean/plugin/sdk.hpp",
+    "cpp/include/openocean/plugin/typed_port.hpp",
     "cpp/include/openocean/plugin/sdk_authoring.hpp",
     "cpp/src/plugin/sdk_archive.hpp",
     "cpp/src/plugin/sdk_codegen.hpp",

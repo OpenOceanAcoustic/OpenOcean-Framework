@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 
 #include "openocean/artifact/artifact_transport.hpp"
 #include "openocean/contracts/domain_contract.hpp"
@@ -44,6 +45,45 @@ struct ContractTraits<Point> {
     }
 };
 }  // namespace openocean::plugin
+namespace {
+template <class Port>
+concept AcceptedInput =
+    requires(plugin::SdkNodeBuilder& builder, const Port& port) { builder.input(port); };
+template <class Port>
+concept AcceptedOutput =
+    requires(plugin::SdkNodeBuilder& builder, const Port& port) { builder.output(port); };
+static_assert(AcceptedInput<plugin::InputPort<Point>>);
+static_assert(!AcceptedInput<plugin::OutputPort<Point>>);
+static_assert(AcceptedOutput<plugin::OutputPort<Point>>);
+static_assert(!AcceptedOutput<plugin::InputPort<Point>>);
+static_assert(!std::is_convertible_v<plugin::InputPort<Points>, plugin::InputPort<Point>>);
+static_assert(!std::is_convertible_v<const char*, plugin::InputPort<Point>>);
+}  // namespace
+
+TEST_CASE("Typed port objects preserve legacy wire identity", "[domain][sdk]") {
+    const plugin::InputPort<Point> source("first", "source");
+    const plugin::OutputPort<Point> result("result");
+    const auto typed =
+        plugin::SdkNodeBuilder("point", "Point").input(source).output(result).build();
+    const auto legacy = plugin::SdkNodeBuilder("point", "Point")
+                            .input<Point>("first", "source")
+                            .output<Point>("result")
+                            .build();
+    const auto export_node = [](const plugin::EditorNodeSpec& node) {
+        return plugin::export_editor_plugin(
+            plugin::PluginSdkBuilder("test", "Test", "1").node(node).build());
+    };
+    const auto typed_export = export_node(typed);
+    const auto legacy_export = export_node(legacy);
+    REQUIRE(typed_export.ok());
+    REQUIRE(legacy_export.ok());
+    REQUIRE(typed_export.manifest_json == legacy_export.manifest_json);
+    REQUIRE(typed.contract_payloads.size() == legacy.contract_payloads.size());
+    REQUIRE(source.id() == "first");
+    REQUIRE(source.role() == "source");
+    REQUIRE_THROWS_AS(plugin::InputPort<Point>(""), std::invalid_argument);
+}
+
 TEST_CASE("Domain digest uses standard exact-byte SHA256", "[domain][sdk]") {
     REQUIRE(hashing::sha256("") ==
             "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");

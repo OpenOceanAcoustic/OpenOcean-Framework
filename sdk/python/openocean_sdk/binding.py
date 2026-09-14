@@ -56,17 +56,41 @@ class Node:
         return self
 
     @classmethod
-    def from_callable(cls, node_id: str, function: Callable[..., ContractModel]) -> Node:
-        """Bind a function's explicitly annotated contract inputs and one result."""
-        signature = inspect.signature(function)
-        hints = get_type_hints(function)
+    def from_callable(cls, node_id: str, function: Callable[..., ContractModel], *,
+                      parameters: type[ContractModel] | None = None) -> Node:
+        """Declare an interface from a function, bound method or callable object.
+
+        An explicitly selected options type becomes private parameters. All other
+        arguments are contract inputs. This inspects metadata only: it neither
+        invokes nor registers an executor for the callable.
+        """
+        if not callable(function) or inspect.isclass(function):
+            raise ContractError("node.callable", "use a function, bound method or callable instance")
+        if parameters is not None:
+            cls._registered(parameters)
+        try:
+            signature = inspect.signature(function)
+            annotated = (function if inspect.isfunction(function) or inspect.ismethod(function)
+                         else function.__call__)
+            hints = get_type_hints(annotated)
+        except (TypeError, ValueError, NameError) as error:
+            raise ContractError("node.signature", "callable needs resolvable public contract annotations") from error
         result = cls(node_id)
+        parameter_count = 0
         for name, parameter in signature.parameters.items():
             if parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD):
                 raise ContractError(name, "variadic inputs have no stable port contract")
             if name not in hints:
                 raise ContractError(name, "input type annotation is required")
-            result.input(hints[name], name)
+            if parameters is not None and hints[name] is parameters:
+                parameter_count += 1
+                if parameter_count > 1:
+                    raise ContractError(name, "private options type must occur exactly once")
+                result.parameters(parameters)
+            else:
+                result.input(hints[name], name)
+        if parameters is not None and parameter_count != 1:
+            raise ContractError("node.parameters", "selected private options type is absent from the signature")
         if "return" not in hints:
             raise ContractError("return", "output type annotation is required")
         return result.output(hints["return"], "result")
