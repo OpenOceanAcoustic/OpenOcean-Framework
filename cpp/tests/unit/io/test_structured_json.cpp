@@ -1,9 +1,9 @@
-#include "openocean/io/read_text_file.hpp"
-#include <fstream>
 #include <catch2/catch_test_macros.hpp>
+#include <fstream>
 #include <limits>
 
 #include "openocean/io/json.hpp"
+#include "openocean/io/read_text_file.hpp"
 #include "openocean/io/yaml.hpp"
 using namespace openocean;
 TEST_CASE("Structured JSON enforces budgets and preserves numeric policy",
@@ -72,8 +72,12 @@ TEST_CASE("YAML quotes tags aliases duplicates and expansion are explicit",
 }
 
 TEST_CASE("Bounded text reader rejects the byte after its exact limit", "[foundation][io]") {
-    const auto path = std::filesystem::temp_directory_path() / "openocean-bounded-reader-regression.json";
-    { std::ofstream out(path, std::ios::binary); out << "12345"; }
+    const auto path =
+        std::filesystem::temp_directory_path() / "openocean-bounded-reader-regression.json";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << "12345";
+    }
     REQUIRE_FALSE(openocean::io::read_text_file_bounded(path, 0).ok());
     REQUIRE_FALSE(openocean::io::read_text_file_bounded(path, 4).ok());
     REQUIRE(openocean::io::read_text_file_bounded(path, 5).value() == "12345");

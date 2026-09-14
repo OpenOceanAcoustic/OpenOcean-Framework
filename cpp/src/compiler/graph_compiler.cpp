@@ -1,4 +1,3 @@
-#include "openocean/contracts/endpoint.hpp"
 #include "openocean/compiler/graph_compiler.hpp"
 
 #include <algorithm>
@@ -11,6 +10,7 @@
 #include <utility>
 
 #include "control_data_validation.hpp"
+#include "openocean/contracts/endpoint.hpp"
 
 namespace openocean {
 namespace compiler {
@@ -488,7 +488,8 @@ CompiledControlFlow compile_control_flow(const Graph& graph, CompileResult& resu
             .target_node_id = edge.to_node_id,
             .target_pin_id = edge.to_pin_id,
         });
-        const auto fanout_key = contracts::Endpoint{contracts::NodeId(edge.from_node_id), contracts::PinId(edge.from_pin_id)};
+        const auto fanout_key = contracts::Endpoint{contracts::NodeId(edge.from_node_id),
+                                                    contracts::PinId(edge.from_pin_id)};
         const auto fanout = ++output_fanout[fanout_key];
         const auto* source = graph.find_node(edge.from_node_id);
         if (fanout > 1 &&
@@ -995,7 +996,8 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
         if (edge.kind != EdgeKind::kData) continue;
         const auto connection_it = connections.find(edge.id);
         if (connection_it == connections.end()) continue;
-        const auto pin_key = contracts::Endpoint{contracts::NodeId(edge.to_node_id), contracts::PinId(edge.to_pin_id)};
+        const auto pin_key = contracts::Endpoint{contracts::NodeId(edge.to_node_id),
+                                                 contracts::PinId(edge.to_pin_id)};
         const auto& connection = connection_it->second;
         if (connection.resolution == PlanConnectionResolution::kDirectBinding ||
             connection.resolution == PlanConnectionResolution::kAdapter) {
@@ -1029,19 +1031,27 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
             if (pin.kind != PinKind::kData) continue;
             const auto* schema = find_payload_schema(options, pin.schema_id);
             if (schema == nullptr) continue;
-            const auto pin_key = contracts::Endpoint{contracts::NodeId(node.id), contracts::PinId(pin.id)};
+            const auto pin_key =
+                contracts::Endpoint{contracts::NodeId(node.id), contracts::PinId(pin.id)};
             const bool whole_value_supplied = whole_pin_inputs.contains(pin_key);
             for (const auto& field : schema->fields) {
                 auto default_value = field.resolved_default();
                 if (!default_value.ok()) {
-                    result.add_error("OO-COMPILER-CONTRACT-DEFAULT", default_value.status().message(),
-                        node.id, pin.id, "fields.default", "Declare one valid typed default value.");
+                    result.add_error("OO-COMPILER-CONTRACT-DEFAULT",
+                                     default_value.status().message(), node.id, pin.id,
+                                     "fields.default", "Declare one valid typed default value.");
                     continue;
                 }
                 if (!field.required || whole_value_supplied || default_value.value().has_value())
                     continue;
-                if (payload != nullptr && (field.path ? field.path->read(*payload).ok() : json_path_exists(*payload, field.id))) continue;
-                if (bound_fields.contains({pin_key, (field.path ? *field.path : core::FieldPath::parse_legacy_dot(field.id).value())})) continue;
+                if (payload != nullptr && (field.path ? field.path->read(*payload).ok()
+                                                      : json_path_exists(*payload, field.id)))
+                    continue;
+                if (bound_fields.contains(
+                        {pin_key,
+                         (field.path ? *field.path
+                                     : core::FieldPath::parse_legacy_dot(field.id).value())}))
+                    continue;
                 result.add_error("OO-COMPILER-CONTRACT-004",
                                  "required target payload field is not supplied", node.id, pin.id,
                                  "field_bindings." + field.id,
@@ -1124,14 +1134,18 @@ void validate_required_payload_fields(const Graph& graph, const CompileOptions& 
         if (!bindings.empty()) {
             bool paths_valid = true;
             for (auto& binding : bindings) {
-                const auto prepared = contracts::prepare_binding_paths(binding, source_schema, target_schema);
+                const auto prepared =
+                    contracts::prepare_binding_paths(binding, source_schema, target_schema);
                 if (!prepared.ok()) {
-                    add_connection_error(result, edge, "OO-COMPILER-MAPPING-PATH", prepared.message(),
-                        "field_bindings", "Declare a schema-resolved field path or explicit segments.");
+                    add_connection_error(
+                        result, edge, "OO-COMPILER-MAPPING-PATH", prepared.message(),
+                        "field_bindings",
+                        "Declare a schema-resolved field path or explicit segments.");
                     paths_valid = false;
                 }
             }
-            if (!paths_valid || !validate_mapping_bindings(edge, *target_schema, bindings, result)) {
+            if (!paths_valid ||
+                !validate_mapping_bindings(edge, *target_schema, bindings, result)) {
                 result.connections.push_back(std::move(connection_result));
                 continue;
             }
@@ -1308,7 +1322,8 @@ CompileResult GraphCompiler::compile_graph(
     if (std::any_of(result.diagnostics.begin(), result.diagnostics.end(), is_error)) return result;
 
     try {
-        result.plan = build_plan(graph, order, options, payload_connections, std::move(control_flow));
+        result.plan =
+            build_plan(graph, order, options, payload_connections, std::move(control_flow));
     } catch (const std::invalid_argument& error) {
         result.add_error("OO-COMPILER-MAPPING-PATH", error.what(), {}, {}, "field_bindings",
                          "Use explicit segments or a valid legacy field path.");

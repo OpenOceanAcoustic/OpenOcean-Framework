@@ -1,6 +1,4 @@
 #pragma once
-#include "openocean/runtime/runtime_addresses.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -9,6 +7,7 @@
 #include <vector>
 
 #include "openocean/base/result.hpp"
+#include "openocean/runtime/runtime_addresses.hpp"
 #include "openocean/simulation/scheduler.hpp"
 
 namespace openocean::simulation {

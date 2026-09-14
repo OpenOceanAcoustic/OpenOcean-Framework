@@ -42,8 +42,8 @@
 #include "openocean/memory/object_pool.hpp"
 #include "openocean/resource/resource_manager.hpp"
 #include "openocean/runtime/execution_event.hpp"
-#include "openocean/runtime/runtime_addresses.hpp"
 #include "openocean/runtime/run_control.hpp"
+#include "openocean/runtime/runtime_addresses.hpp"
 #include "openocean/runtime/task.hpp"
 #include "openocean/trace/trace_recorder.hpp"
 

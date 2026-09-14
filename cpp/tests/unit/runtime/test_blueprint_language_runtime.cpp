@@ -20,9 +20,12 @@ using namespace openocean;
 std::string runtime_node(const runtime::RunContext& context, std::string_view path,
                          std::string_view source, std::uint64_t invocation = 0) {
     for (const auto& [id, attrs] : context.all_node_provenance_attributes()) {
-        if (attrs.contains("language.call_site_path") && attrs.contains("language.source_node_id") &&
-            attrs.at("language.call_site_path") == path && attrs.at("language.source_node_id") == source &&
-            attrs.at("language.invocation") == std::to_string(invocation)) return id;
+        if (attrs.contains("language.call_site_path") &&
+            attrs.contains("language.source_node_id") &&
+            attrs.at("language.call_site_path") == path &&
+            attrs.at("language.source_node_id") == source &&
+            attrs.at("language.invocation") == std::to_string(invocation))
+            return id;
     }
     return {};
 }
@@ -103,7 +106,8 @@ TEST_CASE("language runtime publishes typed return values from an isolated frame
     REQUIRE(result.ok());
     CHECK(result.value().outputs.at("result") == runtime::RunContext::DataPayload{1, 2, 3});
     CHECK_FALSE(result.value().frame_id.empty());
-    CHECK(context.node_provenance_attributes(runtime_node(context, "root/call.identity", "entry")).at("language.frame_id") == result.value().frame_id);
+    CHECK(context.node_provenance_attributes(runtime_node(context, "root/call.identity", "entry"))
+              .at("language.frame_id") == result.value().frame_id);
 }
 
 TEST_CASE("composite callable maps public ports to isolated internal pins",
@@ -1050,13 +1054,14 @@ TEST_CASE("resumed failed child rolls back its state and follows a typed recover
     CHECK(state.snapshot().empty());
     for (const auto& [key, bytes] : resumed.checkpoint_data()) {
         (void)bytes;
-        CHECK(resumed.node_provenance_attributes(key.endpoint.node_id.value()).at("language.call_site_path") != "root/child/child");
+        CHECK(resumed.node_provenance_attributes(key.endpoint.node_id.value())
+                  .at("language.call_site_path") != "root/child/child");
     }
     CHECK(second.failure_location().asset_id == "leaf");
     CHECK(second.failure_location().call_site_path == "root/child/child");
     CHECK(second.failure_location().node_id == "explode");
-    CHECK(resumed.node_provenance_attributes(runtime_node(resumed, "root/child", "child")).at("control.failure.outcome") ==
-          "problem");
+    CHECK(resumed.node_provenance_attributes(runtime_node(resumed, "root/child", "child"))
+              .at("control.failure.outcome") == "problem");
 }
 
 TEST_CASE("a resumed unhandled failure publishes neither outputs nor staged state",
@@ -1223,7 +1228,8 @@ TEST_CASE("concurrent frame checkpoint restores preserve other instances and liv
             entered.notify_all();
             (void)entered.wait_for(lock, std::chrono::seconds(2), [&] { return peak == 2; });
             --active;
-            if (context.node_provenance_attributes(node.node_id).at("language.call_site_path") == "root/right")
+            if (context.node_provenance_attributes(node.node_id).at("language.call_site_path") ==
+                "root/right")
                 throw std::runtime_error("right failed after restore");
         }));
     runtime::LanguageStateStore source_state;
@@ -1248,7 +1254,8 @@ TEST_CASE("concurrent frame checkpoint restores preserve other instances and liv
     REQUIRE(right_checkpoint.value().committed_state.size() == 1);
     for (const auto& [key, payload] : left_checkpoint.value().scoped_data) {
         (void)payload;
-        CHECK(left_context.node_provenance_attributes(key.endpoint.node_id.value()).at("language.call_site_path") != "root/right");
+        CHECK(left_context.node_provenance_attributes(key.endpoint.node_id.value())
+                  .at("language.call_site_path") != "root/right");
     }
     pause_enabled = false;
     runtime::LanguageStateStore target_state;
@@ -1280,8 +1287,10 @@ TEST_CASE("concurrent frame checkpoint restores preserve other instances and liv
           runtime::RunContext::DataPayload{77});
     CHECK(target.get_data("live_other_node", "value", "bytes.v1", "bytes") ==
           runtime::RunContext::DataPayload{88});
-    CHECK(target.has_data(runtime_node(target, "root/left", "return", 1), "result", "bytes.v1", "bytes"));
-    CHECK_FALSE(target.has_data(runtime_node(target, "root/right", "entry", 1), "value", "bytes.v1", "bytes"));
+    CHECK(target.has_data(runtime_node(target, "root/left", "return", 1), "result", "bytes.v1",
+                          "bytes"));
+    CHECK_FALSE(target.has_data(runtime_node(target, "root/right", "entry", 1), "value", "bytes.v1",
+                                "bytes"));
     REQUIRE(target_state.snapshot().size() == 3);
     std::multiset<runtime::RunContext::DataPayload> states;
     for (const auto& [key, value] : target_state.snapshot()) {
@@ -1489,7 +1498,9 @@ TEST_CASE("frozen nested constants keep distinct asset configuration across fram
             REQUIRE(result.ok());
             auto bytes = result.value().outputs.at("result");
             CHECK(nlohmann::json::parse(bytes).at("value") == (asset == "left" ? 11 : 22));
-            CHECK_FALSE(context.fixed_node_payload(runtime_node(context, "root/" + asset, "inspect")).has_value());
+            CHECK_FALSE(
+                context.fixed_node_payload(runtime_node(context, "root/" + asset, "inspect"))
+                    .has_value());
         }
         CHECK(context.fixed_node_payload("outside") == runtime::RunContext::DataPayload{99});
         if (!hybrid) {
@@ -1513,7 +1524,8 @@ TEST_CASE("frozen nested constants keep distinct asset configuration across fram
             CAPTURE(resumed.ok() ? std::string{} : resumed.status().message());
             REQUIRE(resumed.ok());
             CHECK(nlohmann::json::parse(resumed.value().outputs.at("result")).at("value") == 11);
-            CHECK_FALSE(resumed_context.fixed_node_payload(runtime_node(context, "restore", "inspect")));
+            CHECK_FALSE(
+                resumed_context.fixed_node_payload(runtime_node(context, "restore", "inspect")));
         }
     }
 }
@@ -1594,19 +1606,29 @@ TEST_CASE("Runner nested hybrid frames retain one run lifecycle and explicit int
     const auto& attrs = provenance.at(runtime_node(context, "root/call/child/child", "return"));
     CHECK(attrs.at("language.asset_id") == "leaf");
     CHECK(attrs.at("language.source_node_id") == "return");
-    CHECK(attrs.at("language.parent_frame_id") == provenance.at(runtime_node(context, "root/call/child", "child")).at("language.frame_id"));
+    CHECK(attrs.at("language.parent_frame_id") ==
+          provenance.at(runtime_node(context, "root/call/child", "child")).at("language.frame_id"));
     CHECK(attrs.at("language.call_site_path") == "root/call/child/child");
 }
 
-TEST_CASE("Retired language and hybrid checkpoint versions fail before content restore", "[runtime][structured][checkpoint]") {
-    CHECK(runtime::parse_language_checkpoint(R"({"format":"openocean.language_execution_checkpoint","version":1})").status().code() == ErrorCode::kPluginVersionMismatch);
-    CHECK(runtime::parse_hybrid_checkpoint(R"({"format":"openocean.hybrid_execution_checkpoint","version":4})").status().code() == ErrorCode::kPluginVersionMismatch);
+TEST_CASE("Retired language and hybrid checkpoint versions fail before content restore",
+          "[runtime][structured][checkpoint]") {
+    CHECK(runtime::parse_language_checkpoint(
+              R"({"format":"openocean.language_execution_checkpoint","version":1})")
+              .status()
+              .code() == ErrorCode::kPluginVersionMismatch);
+    CHECK(runtime::parse_hybrid_checkpoint(
+              R"({"format":"openocean.hybrid_execution_checkpoint","version":4})")
+              .status()
+              .code() == ErrorCode::kPluginVersionMismatch);
 }
 
-TEST_CASE("Language frame source rejects negative and exhausted invocation numbers", "[runtime][structured][checkpoint]") {
-    nlohmann::json source = {
-        {"asset_id", "callable"}, {"display_path", "root/call"},
-        {"instance", runtime::ContextAddress::root()}, {"invocation", -1}};
+TEST_CASE("Language frame source rejects negative and exhausted invocation numbers",
+          "[runtime][structured][checkpoint]") {
+    nlohmann::json source = {{"asset_id", "callable"},
+                             {"display_path", "root/call"},
+                             {"instance", runtime::ContextAddress::root()},
+                             {"invocation", -1}};
     CHECK_THROWS(source.get<runtime::LanguageFrameSource>());
     source["invocation"] = std::numeric_limits<std::uint64_t>::max();
     CHECK_THROWS(source.get<runtime::LanguageFrameSource>());

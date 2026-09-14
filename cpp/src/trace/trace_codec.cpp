@@ -1,4 +1,3 @@
-#include "openocean/io/json.hpp"
 #include "trace_codec.hpp"
 
 #include <algorithm>
@@ -10,6 +9,7 @@
 #include <utility>
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 #include "openocean/trace/trace_recorder.hpp"
 namespace openocean::trace::detail {
@@ -148,10 +148,17 @@ Result<TraceImportance> parse_importance(std::string_view text) {
 // The JSON library owns syntax and escaping; sorted keys preserve v1 bytes.
 void append_event_json(std::string& output, const TraceEvent& event) {
     output += nlohmann::json{{"attributes", event.attributes},
-        {"channel", to_string(event.channel)}, {"importance", to_string(event.importance)},
-        {"monotonic_ns", event.monotonic_ns}, {"name", event.name}, {"node_id", event.node_id},
-        {"parent_span_id", event.parent_span_id}, {"run_id", event.run_id},
-        {"sequence", event.sequence}, {"span_id", event.span_id}, {"thread_id", event.thread_id}}.dump();
+                             {"channel", to_string(event.channel)},
+                             {"importance", to_string(event.importance)},
+                             {"monotonic_ns", event.monotonic_ns},
+                             {"name", event.name},
+                             {"node_id", event.node_id},
+                             {"parent_span_id", event.parent_span_id},
+                             {"run_id", event.run_id},
+                             {"sequence", event.sequence},
+                             {"span_id", event.span_id},
+                             {"thread_id", event.thread_id}}
+                  .dump();
 }
 
 Result<TraceEvent> event_from_json(const nlohmann::json& json, const TraceReadLimits& limits) {
@@ -294,7 +301,8 @@ Result<TraceArtifact> decode_trace(std::string_view bytes, const std::filesystem
         }
         const auto encoded = body.substr(body_offset, length.value());
         body_offset += length.value();
-        const auto json = io::parse_json(encoded, {.max_bytes = static_cast<std::size_t>(limits.max_event_bytes)});
+        const auto json = io::parse_json(
+            encoded, {.max_bytes = static_cast<std::size_t>(limits.max_event_bytes)});
         if (!json.ok()) return Result<TraceArtifact>::Error(json.status());
         auto decoded = event_from_json(json.value(), limits);
         if (!decoded.ok()) return Result<TraceArtifact>::Error(decoded.status());

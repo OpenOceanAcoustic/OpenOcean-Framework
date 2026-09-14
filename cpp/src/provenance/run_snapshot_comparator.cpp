@@ -1,12 +1,13 @@
 #include "openocean/provenance/run_snapshot_comparator.hpp"
 
 #include <algorithm>
-#include "openocean/identity/semantic_value.hpp"
 #include <map>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+
+#include "openocean/identity/semantic_value.hpp"
 
 namespace openocean {
 namespace provenance {
@@ -149,8 +150,8 @@ bool matches_nested_snapshot_source(const compiler::ExecutionPlan& plan,
     const auto asset_digest = attr("language.asset_digest");
     const auto source_node_id = attr("language.source_node_id");
     const auto frame_id = attr("language.frame_id");
-    const auto node_identity = identity::fingerprint_value("openocean.frame_node.v2",
-        nlohmann::json::array({frame_id, source_node_id}));
+    const auto node_identity = identity::fingerprint_value(
+        "openocean.frame_node.v2", nlohmann::json::array({frame_id, source_node_id}));
     if (frame_id.empty() || source_node_id.empty() || attr("language.call_site_path").empty() ||
         !node_identity.ok() || record.node_id != "node." + node_identity.value().to_hex())
         return false;

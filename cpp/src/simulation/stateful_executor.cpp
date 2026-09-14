@@ -37,10 +37,12 @@ Status StateCheckpointPayload::validate(std::size_t max_bytes) const {
 Status StatefulExecutorFactoryRegistry::register_factory(std::string manifest_node_id,
                                                          Factory factory) {
     if (invalid_text(manifest_node_id)) return invalid("manifest node id is invalid");
-    return register_factory(runtime::ExecutorKey::builtin(std::move(manifest_node_id)), std::move(factory));
+    return register_factory(runtime::ExecutorKey::builtin(std::move(manifest_node_id)),
+                            std::move(factory));
 }
 
-Status StatefulExecutorFactoryRegistry::register_factory(runtime::ExecutorKey key, Factory factory) {
+Status StatefulExecutorFactoryRegistry::register_factory(runtime::ExecutorKey key,
+                                                         Factory factory) {
     if (key.empty()) return invalid("stateful executor identity is empty");
     if (!factory) return invalid("stateful executor factory is null");
     if (factories_.contains(key)) return invalid("stateful executor factory is duplicate");

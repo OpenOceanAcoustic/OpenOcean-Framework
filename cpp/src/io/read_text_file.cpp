@@ -5,10 +5,10 @@
 
 namespace openocean::io {
 Result<std::string> read_text_file_bounded(const std::filesystem::path& path,
-                                          std::size_t max_bytes) try {
+                                           std::size_t max_bytes) try {
     if (max_bytes == 0)
         return Result<std::string>::Error(ErrorCode::kInvalidArgument,
-                                           "file byte budget must be positive");
+                                          "file byte budget must be positive");
     std::ifstream input(path, std::ios::binary);
     if (!input)
         return Result<std::string>::Error(ErrorCode::kIoError, "unable to open bounded text file");
@@ -29,7 +29,7 @@ Result<std::string> read_text_file_bounded(const std::filesystem::path& path,
     input.get(probe);
     if (input)
         return Result<std::string>::Error(ErrorCode::kResourceExhausted,
-                                           "text file exceeds its byte budget");
+                                          "text file exceeds its byte budget");
     if (input.bad() || !input.eof())
         return Result<std::string>::Error(ErrorCode::kIoError, "bounded text file probe failed");
     return Result<std::string>::Ok(std::move(result));

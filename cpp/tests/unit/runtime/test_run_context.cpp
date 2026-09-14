@@ -169,9 +169,11 @@ TEST_CASE("RunContext data ownership cannot collide through delimiters", "[runti
     REQUIRE(owned.size() == 1);
     CHECK(owned.begin()->first.endpoint.node_id.value() == "producer");
     context.erase_node_data({"producer"});
-    CHECK(context.get_data("producer" + split + "left", "right", "schema", "type") == RunContext::DataPayload{11});
+    CHECK(context.get_data("producer" + split + "left", "right", "schema", "type") ==
+          RunContext::DataPayload{11});
     REQUIRE(context.restore_node_checkpoint_data({"producer"}, owned).ok());
-    CHECK(context.get_data("producer", "left" + split + "right", "schema", "type") == RunContext::DataPayload{22});
+    CHECK(context.get_data("producer", "left" + split + "right", "schema", "type") ==
+          RunContext::DataPayload{22});
     const auto before = context.checkpoint_data();
     CHECK_FALSE(context.restore_node_checkpoint_data({"other"}, owned).ok());
     CHECK(context.checkpoint_data() == before);

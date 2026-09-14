@@ -6,4 +6,4 @@ struct Endpoint {
     PinId pin_id;
     auto operator<=>(const Endpoint&) const = default;
 };
-}
+}  // namespace openocean::contracts

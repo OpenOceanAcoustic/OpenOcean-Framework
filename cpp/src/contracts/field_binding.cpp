@@ -1,4 +1,3 @@
-#include "openocean/io/json.hpp"
 #include "openocean/contracts/field_binding.hpp"
 
 #include <cerrno>
@@ -6,6 +5,8 @@
 #include <cstdlib>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
+
+#include "openocean/io/json.hpp"
 
 namespace openocean::contracts {
 
@@ -80,8 +81,9 @@ BindingSource BindingSource::adapter_output(std::string field_path) {
 }
 
 bool BindingSource::operator==(const BindingSource& rhs) const noexcept {
-    return type == rhs.type && node_id == rhs.node_id && field_path == rhs.field_path && path == rhs.path &&
-           value == rhs.value && parameter_name == rhs.parameter_name && literal == rhs.literal;
+    return type == rhs.type && node_id == rhs.node_id && field_path == rhs.field_path &&
+           path == rhs.path && value == rhs.value && parameter_name == rhs.parameter_name &&
+           literal == rhs.literal;
 }
 
 std::string_view to_string(MappingOperationKind kind) noexcept {
@@ -184,7 +186,8 @@ bool mapping_operation_requires_argument(MappingOperationKind kind) noexcept {
 }
 
 bool MappingOperation::operator==(const MappingOperation& rhs) const noexcept {
-    return kind == rhs.kind && argument == rhs.argument && path == rhs.path && argument_value == rhs.argument_value;
+    return kind == rhs.kind && argument == rhs.argument && path == rhs.path &&
+           argument_value == rhs.argument_value;
 }
 
 namespace {
@@ -235,13 +238,16 @@ ContractValidationResult MappingExpression::validate() const {
             result.add_error("OO-CONTRACT-MAPPING-005", "mapping operation argument contains NUL",
                              field_prefix + ".argument", "Use text-safe mapping arguments only.");
         }
-        if (mapping_operation_requires_argument(op.kind) && op.argument.empty() && !op.path && !op.argument_value) {
+        if (mapping_operation_requires_argument(op.kind) && op.argument.empty() && !op.path &&
+            !op.argument_value) {
             result.add_error("OO-CONTRACT-MAPPING-003", "mapping operation requires an argument",
                              field_prefix + ".argument",
                              "Provide the required declarative mapping argument.");
         }
         if (mapping_operation_requires_finite_number(op.kind) &&
-            !(op.argument_value ? op.argument_value->is_number() && std::isfinite(op.argument_value->get<double>()) : is_finite_double_text(op.argument))) {
+            !(op.argument_value ? op.argument_value->is_number() &&
+                                      std::isfinite(op.argument_value->get<double>())
+                                : is_finite_double_text(op.argument))) {
             result.add_error("OO-CONTRACT-MAPPING-004",
                              "numeric mapping operation argument must be a finite number",
                              field_prefix + ".argument",
@@ -266,7 +272,8 @@ ContractValidationResult FieldBinding::validate(const PayloadSchema& target_sche
     if (target_field.empty() && !target_path) {
         result.add_error("OO-CONTRACT-BINDING-001", "field binding requires target field",
                          "target_field", "Bind a specific downstream payload field.");
-    } else if ((target_path && !target_path->empty() && target_schema.field(*target_path) == nullptr) ||
+    } else if ((target_path && !target_path->empty() &&
+                target_schema.field(*target_path) == nullptr) ||
                (!target_path && target_schema.field(target_field) == nullptr)) {
         result.add_error("OO-CONTRACT-BINDING-002",
                          "field binding target does not exist in target schema", "target_field",
@@ -289,7 +296,8 @@ ContractValidationResult FieldBinding::validate(const PayloadSchema& target_sche
         result.add_error("OO-CONTRACT-BINDING-005", "parameter binding requires parameter name",
                          "source.parameter_name", "Declare the graph or runtime parameter name.");
     }
-    if (source.type == BindingSourceType::kAdapterOutput && source.field_path.empty() && !source.path) {
+    if (source.type == BindingSourceType::kAdapterOutput && source.field_path.empty() &&
+        !source.path) {
         result.add_error("OO-CONTRACT-BINDING-006", "adapter output binding requires field_path",
                          "source.field_path",
                          "Reference a field from the selected adapter output.");
@@ -322,8 +330,10 @@ std::map<std::string, std::string> FieldBinding::to_snapshot_attributes(
 
 nlohmann::json FieldBinding::to_json_value() const {
     nlohmann::json j;
-    if (target_path) j["target_path"] = target_path->to_json();
-    else j["target_field"] = target_field;
+    if (target_path)
+        j["target_path"] = target_path->to_json();
+    else
+        j["target_field"] = target_field;
     j["source"] = {
         {"type", std::string(to_string(source.type))},
         {"node_id", source.node_id},
@@ -331,16 +341,28 @@ nlohmann::json FieldBinding::to_json_value() const {
         {"value", source.value},
         {"parameter_name", source.parameter_name},
     };
-    if (source.path) { j["source"].erase("field_path"); j["source"]["path"] = source.path->to_json(); }
-    if (source.literal) { j["source"].erase("value"); j["source"]["literal"] = *source.literal; }
+    if (source.path) {
+        j["source"].erase("field_path");
+        j["source"]["path"] = source.path->to_json();
+    }
+    if (source.literal) {
+        j["source"].erase("value");
+        j["source"]["literal"] = *source.literal;
+    }
     j["mapping"] = nlohmann::json::array();
     for (const auto& op : mapping.operations) {
         j["mapping"].push_back({
             {"kind", std::string(to_string(op.kind))},
             {"argument", op.argument},
         });
-        if (op.path) { j["mapping"].back().erase("argument"); j["mapping"].back()["path"] = op.path->to_json(); }
-        if (op.argument_value) { j["mapping"].back().erase("argument"); j["mapping"].back()["argument_value"] = *op.argument_value; }
+        if (op.path) {
+            j["mapping"].back().erase("argument");
+            j["mapping"].back()["path"] = op.path->to_json();
+        }
+        if (op.argument_value) {
+            j["mapping"].back().erase("argument");
+            j["mapping"].back()["argument_value"] = *op.argument_value;
+        }
     }
     return j;
 }
@@ -395,11 +417,13 @@ Result<FieldBinding> FieldBinding::from_json_value(const nlohmann::json& j) noex
             });
             if (item.contains("argument_value")) {
                 if (item.contains("argument") || item.contains("path"))
-                    throw std::invalid_argument("operation argument representations cannot coexist");
+                    throw std::invalid_argument(
+                        "operation argument representations cannot coexist");
                 binding.mapping.operations.back().argument_value = item.at("argument_value");
             }
             if (item.contains("path")) {
-                if (item.contains("argument")) throw std::invalid_argument("mapping path and argument cannot coexist");
+                if (item.contains("argument"))
+                    throw std::invalid_argument("mapping path and argument cannot coexist");
                 auto parsed = core::FieldPath::from_json(item.at("path"));
                 if (!parsed.ok()) return Result<FieldBinding>::Error(parsed.status());
                 binding.mapping.operations.back().path = std::move(parsed).value();
@@ -414,7 +438,8 @@ Result<FieldBinding> FieldBinding::from_json_value(const nlohmann::json& j) noex
 }
 
 bool FieldBinding::operator==(const FieldBinding& rhs) const noexcept {
-    return target_field == rhs.target_field && source == rhs.source && mapping == rhs.mapping && target_path == rhs.target_path;
+    return target_field == rhs.target_field && source == rhs.source && mapping == rhs.mapping &&
+           target_path == rhs.target_path;
 }
 
 }  // namespace openocean::contracts

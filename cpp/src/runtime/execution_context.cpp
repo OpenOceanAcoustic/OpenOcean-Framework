@@ -20,8 +20,9 @@ bool invalid_segment_value(std::string_view value) {
 }
 
 std::tuple<std::string, std::string, std::string> staged_key(std::string_view pin_id,
- std::string_view schema_id, std::string_view type_id) {
- return {std::string(pin_id), std::string(schema_id), std::string(type_id)};
+                                                             std::string_view schema_id,
+                                                             std::string_view type_id) {
+    return {std::string(pin_id), std::string(schema_id), std::string(type_id)};
 }
 
 }  // namespace
@@ -158,9 +159,10 @@ Status ActivationContext::commit() noexcept try {
     for (auto& [key, value] : staged_data_) {
         static_cast<void>(key);
         batch.emplace(DataAddress{publish_address_,
-            {contracts::NodeId(node_id_), contracts::PinId(value.pin_id)},
-            contracts::SchemaId(value.schema_id), contracts::TypeId(value.type_id)},
-            std::move(value.payload));
+                                  {contracts::NodeId(node_id_), contracts::PinId(value.pin_id)},
+                                  contracts::SchemaId(value.schema_id),
+                                  contracts::TypeId(value.type_id)},
+                      std::move(value.payload));
     }
     auto published = run_context_->publish_data_batch(std::move(batch));
     if (!published.ok()) return published;

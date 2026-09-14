@@ -20,9 +20,12 @@ constexpr std::size_t kMaxCheckpointDataEntries = 4096;
 constexpr std::size_t kMaxCheckpointDataBytes = std::size_t{64} * 1024U * 1024U;
 
 DataAddress data_key(const ContextAddress& context, const std::string& node_id,
- const std::string& pin_id, const std::string& schema_id, const std::string& type_id) {
-    return {context, {contracts::NodeId(node_id), contracts::PinId(pin_id)},
-            contracts::SchemaId(schema_id), contracts::TypeId(type_id)};
+                     const std::string& pin_id, const std::string& schema_id,
+                     const std::string& type_id) {
+    return {context,
+            {contracts::NodeId(node_id), contracts::PinId(pin_id)},
+            contracts::SchemaId(schema_id),
+            contracts::TypeId(type_id)};
 }
 
 void normalize_node_ids(std::vector<std::string>& ids) {
@@ -234,7 +237,8 @@ Status RunContext::last_trace_status() const {
 Status RunContext::publish_data_batch(std::map<DataAddress, DataPayload> entries) {
     for (const auto& [address, payload] : entries) {
         (void)payload;
-        if (!address.valid()) return Status::Error(ErrorCode::kInvalidArgument, "Invalid activation output address");
+        if (!address.valid())
+            return Status::Error(ErrorCode::kInvalidArgument, "Invalid activation output address");
     }
     std::lock_guard<std::mutex> lock(data_mutex_);
     // All nodes/payloads were allocated before acquiring the registry lock.
@@ -309,8 +313,7 @@ std::map<DataAddress, RunContext::DataPayload> RunContext::checkpoint_node_data(
     std::map<DataAddress, DataPayload> result;
     std::lock_guard<std::mutex> lock(data_mutex_);
     for (const auto& [key, payload] : data_store_) {
-        if (owned.contains(key.endpoint.node_id.value()))
-            result.emplace(key, payload);
+        if (owned.contains(key.endpoint.node_id.value())) result.emplace(key, payload);
     }
     return result;
 }

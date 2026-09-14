@@ -1,4 +1,3 @@
-#include "openocean/io/json.hpp"
 #include "openocean/runtime/node_activation_engine.hpp"
 
 #include <algorithm>
@@ -14,6 +13,7 @@
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/debug/watch_capture.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
@@ -167,7 +167,8 @@ Status restore_hybrid_cache_entry(const compiler::PlanNode& node, const cache::C
                              "Hybrid pure-node cache envelope is invalid");
     }
     try {
-        const auto json = io::parse_json_or_throw(std::string_view(reinterpret_cast<const char*>(entry.data.data()), entry.data.size()));
+        const auto json = io::parse_json_or_throw(
+            std::string_view(reinterpret_cast<const char*>(entry.data.data()), entry.data.size()));
         if (json.value("format", "") != "openocean.hybrid_pure_node_cache" ||
             json.value("version", 0) != 1 || !json.contains("outputs") ||
             !json["outputs"].is_array()) {
@@ -434,7 +435,8 @@ Status NodeActivationEngine::execute(const compiler::ExecutionPlan& plan,
             }
             auto invoked = language_runtime_->invoke(
                 node.language.target_asset_id,
-                context_component_identity("call_site", {plan.language.root_asset_id, context.canonical(), node.node_id}),
+                context_component_identity(
+                    "call_site", {plan.language.root_asset_id, context.canonical(), node.node_id}),
                 std::move(inputs), child);
             if (!invoked.ok()) {
                 transaction.rollback();

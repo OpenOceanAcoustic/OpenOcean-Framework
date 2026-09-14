@@ -1,6 +1,3 @@
-#include "openocean/io/json.hpp"
-#include "openocean/identity/semantic_value.hpp"
-#include "openocean/identity/execution_identity.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
 
 #include <algorithm>
@@ -14,6 +11,9 @@
 #include "openocean/debug/watch_capture.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/hashing/sha256.hpp"
+#include "openocean/identity/execution_identity.hpp"
+#include "openocean/identity/semantic_value.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
 #include "runtime_input_binding.hpp"
 
@@ -57,8 +57,9 @@ struct LanguageTaskEvents {
 };
 
 StateAddress state_address(std::string_view run_id, const ContextAddress& instance,
-                          std::string_view state_id) {
-    return {contracts::RunId(std::string(run_id)), instance, contracts::StateId(std::string(state_id))};
+                           std::string_view state_id) {
+    return {contracts::RunId(std::string(run_id)), instance,
+            contracts::StateId(std::string(state_id))};
 }
 
 bool address_belongs_to_instance(const StateAddress& address, std::string_view run_id,
@@ -81,15 +82,16 @@ std::uint64_t take_invocation(std::uint64_t& counter) {
 }
 
 std::string frame_identifier(const ContextAddress& instance, std::uint64_t invocation) {
-    auto digest = identity::fingerprint_value("openocean.language_frame.v2",
+    auto digest = identity::fingerprint_value(
+        "openocean.language_frame.v2",
         nlohmann::json{{"instance", instance}, {"invocation", invocation}});
     if (!digest.ok()) throw std::invalid_argument(digest.status().message());
     return "frame." + digest.value().to_hex();
 }
 
 std::string frame_node_id(std::string_view frame, std::string_view node) {
-    auto digest = identity::fingerprint_value("openocean.frame_node.v2",
-        nlohmann::json::array({std::string(frame), std::string(node)}));
+    auto digest = identity::fingerprint_value(
+        "openocean.frame_node.v2", nlohmann::json::array({std::string(frame), std::string(node)}));
     if (!digest.ok()) throw std::invalid_argument(digest.status().message());
     return "node." + digest.value().to_hex();
 }
@@ -127,7 +129,8 @@ Result<RunContext::DataPayload> extract_bound_field(const RunContext::DataPayloa
                                                     const core::FieldPath& path) {
     if (path.empty()) return Result<RunContext::DataPayload>::Ok(payload);
     try {
-        auto value = path.read(io::parse_json_or_throw(std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size())));
+        auto value = path.read(io::parse_json_or_throw(
+            std::string_view(reinterpret_cast<const char*>(payload.data()), payload.size())));
         if (!value.ok()) return Result<RunContext::DataPayload>::Error(value.status());
         const auto encoded = value.value().dump();
         return Result<RunContext::DataPayload>::Ok({encoded.begin(), encoded.end()});
@@ -172,8 +175,9 @@ Result<RunContext::DataPayload> materialize_bound_input(
             return Result<RunContext::DataPayload>::Error(language_error(
                 ErrorCode::kFieldMissing, "composite public input field was not provided"));
         }
-        if (binding->path.empty()) return Result<RunContext::DataPayload>::Error(
-            language_error(ErrorCode::kInvalidArgument, "multiple composite bindings require field paths"));
+        if (binding->path.empty())
+            return Result<RunContext::DataPayload>::Error(language_error(
+                ErrorCode::kInvalidArgument, "multiple composite bindings require field paths"));
         nlohmann::json field_value;
         try {
             field_value =
@@ -221,10 +225,12 @@ Result<RunContext::DataPayload> find_scoped_payload(const RunContext& context,
     }
 
     std::optional<RunContext::DataPayload> value;
-    const Endpoint endpoint{contracts::NodeId(std::string(node_id)), contracts::PinId(std::string(pin_id))};
+    const Endpoint endpoint{contracts::NodeId(std::string(node_id)),
+                            contracts::PinId(std::string(pin_id))};
     for (const auto& [key, payload] : context.checkpoint_data()) {
         if (key.endpoint != endpoint || key.schema_id.value() != pin->schema_id ||
-            key.type_id.value() != pin->type_id) continue;
+            key.type_id.value() != pin->type_id)
+            continue;
         if (value.has_value()) {
             return Result<RunContext::DataPayload>::Error(
                 language_error(ErrorCode::kSchemaViolation,
@@ -269,11 +275,13 @@ private:
 class DebugNodeGuard {
 public:
     DebugNodeGuard(std::shared_ptr<debug::DebugController> controller,
-                   debug::DebugBoundary boundary, compiler::PlanNode node, RunContext& context, std::string storage_node_id)
+                   debug::DebugBoundary boundary, compiler::PlanNode node, RunContext& context,
+                   std::string storage_node_id)
         : controller_(std::move(controller)),
           boundary_(std::move(boundary)),
           node_(std::move(node)),
-          context_(context), storage_node_id_(std::move(storage_node_id)) {}
+          context_(context),
+          storage_node_id_(std::move(storage_node_id)) {}
     ~DebugNodeGuard() {
         if (!controller_) return;
         boundary_.kind = debug::DebugBoundaryKind::kAfterNode;
@@ -411,8 +419,10 @@ std::string LanguageStateStore::digest() const {
     std::lock_guard lock(mutex_);
     auto records = nlohmann::json::array();
     for (const auto& [address, value] : values_) {
-        const auto bytes = std::string_view(reinterpret_cast<const char*>(value.data()), value.size());
-        records.push_back({{"address", address}, {"size", value.size()},
+        const auto bytes =
+            std::string_view(reinterpret_cast<const char*>(value.data()), value.size());
+        records.push_back({{"address", address},
+                           {"size", value.size()},
                            {"payload_digest", hashing::sha256(bytes)}});
     }
     auto digest = identity::fingerprint_value("openocean.language_state.v2", records);
@@ -501,8 +511,9 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
         active_instance_keys_.empty() ? ContextAddress::root() : active_instance_keys_.back(),
         call_site_path);
     const auto instance_mutex = outermost && !resume_checkpoint_
-        ? state_store_.mutex_for_instance(state_address(context.run_id(), invocation_instance, "instance"))
-        : nullptr;
+                                    ? state_store_.mutex_for_instance(state_address(
+                                          context.run_id(), invocation_instance, "instance"))
+                                    : nullptr;
     std::unique_lock<std::mutex> instance_lock;
     if (instance_mutex) instance_lock = std::unique_lock<std::mutex>(*instance_mutex);
     if (context.cancellation_token().is_cancelled())
@@ -527,8 +538,10 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
                 auto outputs = decode_pure_cache(cached.value());
                 if (outputs.ok()) {
                     LanguageInvocationResult hit;
-                    hit.frame_id = frame_identifier(invocation_instance,
-                        take_invocation(invocation_counters_[state_address(context.run_id(), invocation_instance, "invocation")]));
+                    hit.frame_id = frame_identifier(
+                        invocation_instance,
+                        take_invocation(invocation_counters_[state_address(
+                            context.run_id(), invocation_instance, "invocation")]));
                     hit.outputs = std::move(outputs).value();
                     hit.state_digest = state_store_.digest();
                     return Result<LanguageInvocationResult>::Ok(std::move(hit));
@@ -600,7 +613,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke(
     }
     return result;
 } catch (const std::exception& error) {
-    return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kRuntimeError, error.what()));
+    return Result<LanguageInvocationResult>::Error(
+        language_error(ErrorCode::kRuntimeError, error.what()));
 }
 
 Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
@@ -622,16 +636,18 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
             ErrorCode::kPluginVersionMismatch,
             "checkpoint callable program identity differs from the frozen runtime program"));
     const auto declared_state = [&](const StateAddress& address) {
-        return std::any_of(checkpoint.owned_frame_sources.begin(), checkpoint.owned_frame_sources.end(),
-            [&](const auto& entry) {
-                if (entry.second.instance != address.instance) return false;
-                const auto* owner = find_callable(program_, entry.second.asset_id);
-                return owner && find_state_cell(*owner, address.state_id.value());
-            });
+        return std::any_of(checkpoint.owned_frame_sources.begin(),
+                           checkpoint.owned_frame_sources.end(), [&](const auto& entry) {
+                               if (entry.second.instance != address.instance) return false;
+                               const auto* owner = find_callable(program_, entry.second.asset_id);
+                               return owner && find_state_cell(*owner, address.state_id.value());
+                           });
     };
     for (const auto* values : {&checkpoint.pending_state, &checkpoint.committed_state})
-        if (std::any_of(values->begin(), values->end(), [&](const auto& entry) { return !declared_state(entry.first); }))
-            return Result<LanguageInvocationResult>::Error(language_error(ErrorCode::kSchemaViolation,
+        if (std::any_of(values->begin(), values->end(),
+                        [&](const auto& entry) { return !declared_state(entry.first); }))
+            return Result<LanguageInvocationResult>::Error(language_error(
+                ErrorCode::kSchemaViolation,
                 "checkpoint state does not belong to a declared callable state cell"));
     const auto root_instance = checkpoint.frames.front().instance_key;
     auto owned_state = [&](const auto& values) {
@@ -681,8 +697,9 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
         if (!status.ok()) return Result<LanguageInvocationResult>::Error(status);
         for (auto& key : frame.absent_state) {
             if (key.run_id.value() != checkpoint.source_run_id)
-                return Result<LanguageInvocationResult>::Error(language_error(
-                    ErrorCode::kSchemaViolation, "checkpoint rollback state belongs to a different run"));
+                return Result<LanguageInvocationResult>::Error(
+                    language_error(ErrorCode::kSchemaViolation,
+                                   "checkpoint rollback state belongs to a different run"));
             key.run_id = contracts::RunId(context.run_id());
         }
     }
@@ -695,7 +712,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
     std::set<std::string> verified_nodes;
     for (const auto& [frame_id, source] : checkpoint.owned_frame_sources) {
         const auto* callable = find_callable(program_, source.asset_id);
-        if (callable == nullptr || frame_id != frame_identifier(source.instance, source.invocation) ||
+        if (callable == nullptr ||
+            frame_id != frame_identifier(source.instance, source.invocation) ||
             !root_source_instance.is_ancestor_of(source.instance))
             return Result<LanguageInvocationResult>::Error(language_error(
                 ErrorCode::kCacheCorrupt,
@@ -709,8 +727,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::resume(
             language_error(ErrorCode::kCacheCorrupt,
                            "checkpoint owned node ledger does not match its frozen frame sources"));
     const auto owned_nodes = checkpoint.owned_node_ids;
-    const auto instance_mutex = state_store_.mutex_for_instance(state_address(
-        context.run_id(), checkpoint.frames.front().instance_key, "instance"));
+    const auto instance_mutex = state_store_.mutex_for_instance(
+        state_address(context.run_id(), checkpoint.frames.front().instance_key, "instance"));
     std::unique_lock<std::mutex> instance_lock(*instance_mutex);
     resume_checkpoint_ = std::move(checkpoint);
     const auto prior_data = context.checkpoint_node_data(owned_nodes);
@@ -769,11 +787,10 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             }
         }
     };
-    const auto make_frame = [&](std::string_view callable_asset_id, std::string call_site_path,
-                                std::map<std::string, RunContext::DataPayload> inputs,
-                                const ContextAddress& instance,
-                                const LanguageFrameCheckpoint* restored =
-                                    nullptr) -> Result<std::unique_ptr<Frame>> {
+    const auto make_frame =
+        [&](std::string_view callable_asset_id, std::string call_site_path,
+            std::map<std::string, RunContext::DataPayload> inputs, const ContextAddress& instance,
+            const LanguageFrameCheckpoint* restored = nullptr) -> Result<std::unique_ptr<Frame>> {
         current_location_ = {std::string(callable_asset_id), call_site_path, {}, {}};
         diagnostic_call_path_ = "calls/" + call_site_path;
         diagnostic_node_.clear();
@@ -824,8 +841,9 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     ErrorCode::kCacheCorrupt,
                     "callable topological order must contain every node exactly once"));
         }
-        const auto invocation = restored ? restored->invocation :
-            take_invocation(invocation_counters_[state_address(context.run_id(), instance, "invocation")]);
+        const auto invocation = restored ? restored->invocation
+                                         : take_invocation(invocation_counters_[state_address(
+                                               context.run_id(), instance, "invocation")]);
         const auto frame_id = frame_identifier(instance, invocation);
         auto debug_controller = context.debug_controller();
         auto frame_guard = std::make_unique<DebugFrameGuard>(
@@ -871,7 +889,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         }
         for (auto& id : local.topological_order) id = frame_node_id(frame_id, id);
         if (!local.control_flow.entry_node_id.empty()) {
-            local.control_flow.entry_node_id = frame_node_id(frame_id, local.control_flow.entry_node_id);
+            local.control_flow.entry_node_id =
+                frame_node_id(frame_id, local.control_flow.entry_node_id);
         }
         for (auto& successor : local.control_flow.successors) {
             successor.source_node_id = frame_node_id(frame_id, successor.source_node_id);
@@ -879,7 +898,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         }
         for (auto& route : local.control_flow.outcome_routes) {
             route.source_node_id = frame_node_id(frame_id, route.source_node_id);
-            if (!route.target_node_id.empty()) route.target_node_id = frame_node_id(frame_id, route.target_node_id);
+            if (!route.target_node_id.empty())
+                route.target_node_id = frame_node_id(frame_id, route.target_node_id);
         }
         for (auto& loop : local.control_flow.loops) {
             loop.node_id = frame_node_id(frame_id, loop.node_id);
@@ -949,8 +969,7 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         }
         if (restored != nullptr) {
             if (restored->asset_digest != callable->asset_digest ||
-                restored->instance_key != frame->state_path ||
-                restored->frame_id != frame_id ||
+                restored->instance_key != frame->state_path || restored->frame_id != frame_id ||
                 restored->next_node > frame->local.topological_order.size())
                 return Result<std::unique_ptr<Frame>>::Error(language_error(
                     ErrorCode::kCacheCorrupt,
@@ -1001,7 +1020,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
         active_instance_paths_.push_back(frame->path);
         active_instance_keys_.push_back(frame->state_path);
         active_frame_ids_.push_back(frame->frame_id);
-        transaction_frame_sources_[frame->frame_id] = {callable->asset_id, frame->path, frame->state_path, invocation};
+        transaction_frame_sources_[frame->frame_id] = {callable->asset_id, frame->path,
+                                                       frame->state_path, invocation};
         frame->active_assets = &active_asset_ids_;
         frame->instance_paths = &active_instance_paths_;
         frame->frame_ids = &active_frame_ids_;
@@ -1017,11 +1037,13 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 (frames.back()->waiting_call == nullptr ||
                  frames.back()->waiting_call->language.target_asset_id != saved.asset_id ||
                  saved.instance_key != child_instance(frames.back()->state_path,
-                    frames.back()->source_nodes.at(frames.back()->waiting_call->node_id))))
+                                                      frames.back()->source_nodes.at(
+                                                          frames.back()->waiting_call->node_id))))
                 return Result<LanguageInvocationResult>::Error(
                     language_error(ErrorCode::kCacheCorrupt,
                                    "checkpoint child does not match its parent call target"));
-            auto restored = make_frame(saved.asset_id, saved.call_site_path, saved.inputs, saved.instance_key, &saved);
+            auto restored = make_frame(saved.asset_id, saved.call_site_path, saved.inputs,
+                                       saved.instance_key, &saved);
             if (!restored.ok()) return Result<LanguageInvocationResult>::Error(restored.status());
             frames.push_back(std::move(restored).value());
         }
@@ -1057,7 +1079,9 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
     } else {
         auto initial =
             make_frame(initial_callable_id, initial_path, std::move(initial_inputs),
-                child_instance(active_instance_keys_.empty() ? ContextAddress::root() : active_instance_keys_.back(), initial_path));
+                       child_instance(active_instance_keys_.empty() ? ContextAddress::root()
+                                                                    : active_instance_keys_.back(),
+                                      initial_path));
         if (!initial.ok()) return Result<LanguageInvocationResult>::Error(initial.status());
         frames.push_back(std::move(initial).value());
     }
@@ -1102,13 +1126,13 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             }
             checkpoint.frames.push_back(
                 {active->callable->asset_id, active->callable->asset_digest, active->frame_id,
-                 active->path, active->state_path, active->invocation, active->next_node, active->finished,
-                 active->output.completed_with_recovery,
+                 active->path, active->state_path, active->invocation, active->next_node,
+                 active->finished, active->output.completed_with_recovery,
                  active->waiting_call == nullptr ? std::string{} : active->waiting_call->node_id,
                  active->inputs, active->output.outputs, std::move(hybrid_json),
                  active->owned_node_begin, active->previous_state,
                  std::vector<StateAddress>(active->absent_state.begin(),
-                                          active->absent_state.end())});
+                                           active->absent_state.end())});
         }
         auto serialized = serialize_language_checkpoint(checkpoint);
         if (!serialized.ok()) return Result<LanguageInvocationResult>::Error(serialized.status());
@@ -1221,8 +1245,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     if (value.is_error()) {
                         return fail_frame(value.status());
                     }
-                    context.put_data(frame_node_id(frame_id, target.first), target.second, pin->schema_id,
-                                     pin->type_id, std::move(value).value());
+                    context.put_data(frame_node_id(frame_id, target.first), target.second,
+                                     pin->schema_id, pin->type_id, std::move(value).value());
                 }
 
                 HybridTokenExecutor executor(&executors_, adapters_, this);
@@ -1298,9 +1322,9 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                         binding.kind != blueprint::PinKind::kData) {
                         continue;
                     }
-                    auto value = find_scoped_payload(context, local,
-                                                     frame_node_id(frame_id, binding.internal_node_id),
-                                                     binding.internal_pin_id);
+                    auto value = find_scoped_payload(
+                        context, local, frame_node_id(frame_id, binding.internal_node_id),
+                        binding.internal_pin_id);
                     if (value.is_error()) {
                         return fail_frame(value.status());
                     }
@@ -1335,8 +1359,9 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
             auto debug_node = node;
             debug_node.node_id = original_node_id;
             if (debug_controller) {
-                const auto captured = debug::capture_node_watches(
-                    debug_node, debug::DebugBoundaryKind::kBeforeNode, context, *debug_controller, node.node_id);
+                const auto captured =
+                    debug::capture_node_watches(debug_node, debug::DebugBoundaryKind::kBeforeNode,
+                                                context, *debug_controller, node.node_id);
                 if (!captured.ok()) return fail_frame(captured);
                 const auto state_captured =
                     capture_state_watches(*callable, node, context.run_id(), frame.state_path,
@@ -1345,8 +1370,9 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                 const auto status = debug_controller->on_boundary(node_boundary);
                 if (!status.ok()) return fail_frame(status);
             }
-            auto node_guard = std::make_unique<DebugNodeGuard>(
-                debug_controller, std::move(node_boundary), std::move(debug_node), context, node.node_id);
+            auto node_guard =
+                std::make_unique<DebugNodeGuard>(debug_controller, std::move(node_boundary),
+                                                 std::move(debug_node), context, node.node_id);
             LanguageTaskEvents task_events(context, local, node);
             try {
                 if (node.language.kind == blueprint::LanguageNodeKind::kEntry ||
@@ -1472,7 +1498,8 @@ Result<LanguageInvocationResult> BlueprintLanguageRuntime::invoke_frame(
                     child_path += '/';
                     child_path += original_node_id;
                     auto child = make_frame(node.language.target_asset_id, std::move(child_path),
-                                            std::move(child_inputs), child_instance(frame.state_path, original_node_id));
+                                            std::move(child_inputs),
+                                            child_instance(frame.state_path, original_node_id));
                     if (!child.ok()) return fail_frame(child.status());
                     frame.waiting_call = &node;
                     task_events.deferred = true;

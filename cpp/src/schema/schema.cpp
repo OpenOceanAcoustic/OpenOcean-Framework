@@ -1,8 +1,9 @@
-#include "openocean/io/json.hpp"
 #include "openocean/schema/schema.hpp"
 
 #include <algorithm>
 #include <nlohmann/json.hpp>
+
+#include "openocean/io/json.hpp"
 
 namespace openocean {
 namespace schema {

@@ -1,6 +1,6 @@
 #pragma once
-#include "openocean/runtime/runtime_addresses.hpp"
 #include "openocean/concurrency/thread_pool_options.hpp"
+#include "openocean/runtime/runtime_addresses.hpp"
 /// @file dag_executor.hpp
 /// @brief DAGExecutor — DAG 任务图执行器（Phase 4 基础设施集成）。
 ///
@@ -57,7 +57,8 @@ using ContractAdapterExecutor = std::function<Status(const compiler::PlanEdge&, 
 
 class NodeExecutorRegistry {
 public:
-    [[nodiscard]] bool register_executor(ExecutorKey key, NodeExecutor executor,
+    [[nodiscard]] bool register_executor(
+        ExecutorKey key, NodeExecutor executor,
         concurrency::TaskKind kind = concurrency::TaskKind::kCpuBound);
     [[nodiscard]] const NodeExecutor* find_executor(const ExecutorKey& key) const noexcept;
     [[nodiscard]] bool register_executor(

@@ -1,8 +1,7 @@
-#include <array>
-#include "openocean/io/json.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <fstream>
 #include <iterator>
@@ -11,6 +10,7 @@
 #include <system_error>
 #include <utility>
 
+#include "openocean/io/json.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean {
@@ -154,7 +154,8 @@ Result<RunSnapshot> ProvenanceWriter::read_json(const std::filesystem::path& pat
         while (file) {
             file.read(block.data(), static_cast<std::streamsize>(block.size()));
             const auto count = static_cast<std::size_t>(file.gcount());
-            if (count > limit - payload.size()) return read_error(ErrorCode::kResourceExhausted, "Snapshot exceeds 128 MiB");
+            if (count > limit - payload.size())
+                return read_error(ErrorCode::kResourceExhausted, "Snapshot exceeds 128 MiB");
             payload.append(block.data(), count);
         }
         if (!file.eof()) return read_error(ErrorCode::kIoError, "Snapshot read failed");

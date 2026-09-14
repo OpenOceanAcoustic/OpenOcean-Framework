@@ -175,7 +175,7 @@ struct CompiledCallablePortBinding {
     std::string type_id;
     std::string internal_node_id;
     std::string internal_pin_id;
-    std::string field_path; // legacy authoring DTO
+    std::string field_path;  // legacy authoring DTO
     core::FieldPath path{};
 
     [[nodiscard]] bool operator==(const CompiledCallablePortBinding&) const = default;
@@ -226,7 +226,7 @@ struct CompositeCallSite {
     std::uint32_t max_call_depth = 64;
 
     [[nodiscard]] bool operator==(const CompositeCallSite&) const = default;
-    std::string asset_id{}; // owner asset; node_id remains local
+    std::string asset_id{};  // owner asset; node_id remains local
 };
 
 struct CompiledInterfaceBinding {

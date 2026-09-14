@@ -539,11 +539,14 @@ TEST_CASE("Contract JSON parsers reject malformed field types without terminatin
         REQUIRE(PayloadSchema::from_json(text).is_error());
 }
 
-TEST_CASE("Prepared binding paths preserve literal dotted keys and numeric array indices", "[contracts][structured]") {
+TEST_CASE("Prepared binding paths preserve literal dotted keys and numeric array indices",
+          "[contracts][structured]") {
     PayloadSchema schema;
-    schema.schema_id = "test.schema"; schema.schema_version = "1.0.0";
+    schema.schema_id = "test.schema";
+    schema.schema_version = "1.0.0";
     FieldSchema field;
-    field.id = "legacy-dotted"; field.type = PayloadValueType::kFloat64;
+    field.id = "legacy-dotted";
+    field.type = PayloadValueType::kFloat64;
     field.path = core::FieldPath::from_json(nlohmann::json::array({"a.b", 0})).value();
     schema.fields.push_back(field);
     FieldBinding binding;
@@ -554,14 +557,18 @@ TEST_CASE("Prepared binding paths preserve literal dotted keys and numeric array
     REQUIRE(binding.source.literal.has_value());
     CHECK(binding.source.literal->is_string());
     auto roundtrip = FieldBinding::from_json_value(binding.to_json_value());
-    REQUIRE(roundtrip.ok()); CHECK(roundtrip.value() == binding);
+    REQUIRE(roundtrip.ok());
+    CHECK(roundtrip.value() == binding);
     auto schema_roundtrip = PayloadSchema::from_json_object(schema.to_json_object());
-    REQUIRE(schema_roundtrip.ok()); CHECK(schema_roundtrip.value() == schema);
-    auto duplicate = binding.to_json_value(); duplicate["target_field"] = "a.b.0";
+    REQUIRE(schema_roundtrip.ok());
+    CHECK(schema_roundtrip.value() == schema);
+    auto duplicate = binding.to_json_value();
+    duplicate["target_field"] = "a.b.0";
     CHECK_FALSE(FieldBinding::from_json_value(duplicate).ok());
 }
 
-TEST_CASE("Compiler preparation validates legacy numeric and malformed literal arguments", "[contracts][structured]") {
+TEST_CASE("Compiler preparation validates legacy numeric and malformed literal arguments",
+          "[contracts][structured]") {
     FieldBinding binding;
     binding.target_field = "out";
     binding.source = BindingSource::fixed_value("{broken");

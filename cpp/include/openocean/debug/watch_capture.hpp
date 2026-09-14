@@ -8,7 +8,8 @@ namespace openocean::debug {
 
 [[nodiscard]] Status capture_node_watches(const compiler::PlanNode& node,
                                           DebugBoundaryKind boundary, runtime::RunContext& context,
-                                          DebugController& controller, std::string_view storage_node_id = {});
+                                          DebugController& controller,
+                                          std::string_view storage_node_id = {});
 
 [[nodiscard]] Status capture_event_watches(std::string_view interface_asset_id,
                                            std::string_view method_id,

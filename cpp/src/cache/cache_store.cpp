@@ -299,7 +299,8 @@ FileCacheStore::FileCacheStore(std::string root_dir, CachePolicy policy)
 std::string FileCacheStore::key_to_path(const CacheKey& key) const {
     std::string safe = sanitize_component(key.node_name);
     std::string hex = key.fingerprint.to_hex();
-    return root_dir_ + "/semantic_identity_v3/" + safe + "/" + hex.substr(0, 2) + "/" + hex + ".cache";
+    return root_dir_ + "/semantic_identity_v3/" + safe + "/" + hex.substr(0, 2) + "/" + hex +
+           ".cache";
 }
 
 // ---------------------------------------------------------------------------

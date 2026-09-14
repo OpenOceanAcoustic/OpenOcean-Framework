@@ -1,4 +1,3 @@
-#include "openocean/io/json.hpp"
 #include "openocean/simulation/external_event_log.hpp"
 
 #include <fstream>
@@ -8,6 +7,7 @@
 #include <set>
 
 #include "openocean/hashing/hash_builder.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean::simulation {

@@ -1,9 +1,12 @@
 #include "openocean/runtime/runtime_addresses.hpp"
+
 #include <nlohmann/json.hpp>
 #include <stdexcept>
+
 #include "openocean/identity/semantic_value.hpp"
 namespace openocean::runtime {
-std::string context_component_identity(std::string_view domain, std::initializer_list<std::string_view> components) {
+std::string context_component_identity(std::string_view domain,
+                                       std::initializer_list<std::string_view> components) {
     nlohmann::json values = nlohmann::json::array();
     for (const auto component : components) values.push_back(std::string(component));
     auto digest = identity::fingerprint_value(domain, values);
@@ -21,9 +24,10 @@ void from_json(const nlohmann::json& json, ContextAddress& address) {
     std::vector<ContextSegment> segments;
     for (const auto& item : json) {
         auto kind = static_cast<ContextSegmentKind>(255);
-        for (auto candidate : {ContextSegmentKind::kRoot, ContextSegmentKind::kEvent,
-             ContextSegmentKind::kCallFrame, ContextSegmentKind::kBranch,
-             ContextSegmentKind::kLoopIteration, ContextSegmentKind::kNodeActivation})
+        for (auto candidate :
+             {ContextSegmentKind::kRoot, ContextSegmentKind::kEvent, ContextSegmentKind::kCallFrame,
+              ContextSegmentKind::kBranch, ContextSegmentKind::kLoopIteration,
+              ContextSegmentKind::kNodeActivation})
             if (item.at("kind") == to_string(candidate)) kind = candidate;
         if (kind == static_cast<ContextSegmentKind>(255))
             throw std::invalid_argument("Unknown context segment kind");
@@ -35,12 +39,15 @@ void from_json(const nlohmann::json& json, ContextAddress& address) {
 }
 std::string ExecutorKey::diagnostic_text() const {
     return nlohmann::json{{"plugin_id", plugin_id.value()},
-        {"plugin_version", plugin_version.value()},
-        {"manifest_node_id", manifest_node_id.value()}}.dump();
+                          {"plugin_version", plugin_version.value()},
+                          {"manifest_node_id", manifest_node_id.value()}}
+        .dump();
 }
 void to_json(nlohmann::json& json, const DataAddress& address) {
-    json = {{"context", address.context}, {"node_id", address.endpoint.node_id.value()},
-            {"pin_id", address.endpoint.pin_id.value()}, {"schema_id", address.schema_id.value()},
+    json = {{"context", address.context},
+            {"node_id", address.endpoint.node_id.value()},
+            {"pin_id", address.endpoint.pin_id.value()},
+            {"schema_id", address.schema_id.value()},
             {"type_id", address.type_id.value()}};
 }
 void from_json(const nlohmann::json& json, DataAddress& address) {
@@ -52,7 +59,8 @@ void from_json(const nlohmann::json& json, DataAddress& address) {
     if (!address.valid()) throw std::invalid_argument("Incomplete data address");
 }
 void to_json(nlohmann::json& json, const StateAddress& address) {
-    json = {{"run_id", address.run_id.value()}, {"instance", address.instance},
+    json = {{"run_id", address.run_id.value()},
+            {"instance", address.instance},
             {"state_id", address.state_id.value()}};
 }
 void from_json(const nlohmann::json& json, StateAddress& address) {
@@ -62,4 +70,4 @@ void from_json(const nlohmann::json& json, StateAddress& address) {
     if (address.run_id.empty() || address.state_id.empty())
         throw std::invalid_argument("Incomplete state address");
 }
-}
+}  // namespace openocean::runtime

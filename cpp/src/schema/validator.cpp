@@ -1,8 +1,9 @@
-#include "openocean/io/json.hpp"
 #include "openocean/schema/validator.hpp"
 
 #include <nlohmann/json.hpp>
 #include <unordered_set>
+
+#include "openocean/io/json.hpp"
 
 namespace openocean {
 namespace schema {

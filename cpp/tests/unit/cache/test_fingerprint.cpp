@@ -382,7 +382,8 @@ TEST_CASE("Identity strings cannot impersonate adjacent fields", "[cache][identi
     CHECK(ordered.finalize() == reversed.finalize());
 }
 
-TEST_CASE("Plan v3 identity distinguishes typed literal field paths and ignores author metadata", "[cache][structured]") {
+TEST_CASE("Plan v3 identity distinguishes typed literal field paths and ignores author metadata",
+          "[cache][structured]") {
     auto plan = cache_plan();
     auto first = fingerprint_execution_plan(plan);
     REQUIRE(first.ok());
@@ -402,15 +403,19 @@ TEST_CASE("Semantic JSON fingerprints preserve unsigned integer boundaries", "[c
         return builder.finalize();
     };
     REQUIRE(fingerprint(std::uint64_t{0}) == fingerprint(std::int64_t{0}));
-    REQUIRE(fingerprint(std::numeric_limits<std::uint64_t>::max()) != fingerprint(std::int64_t{-1}));
-    REQUIRE(fingerprint(std::uint64_t{1} << 63U) != fingerprint(std::numeric_limits<std::int64_t>::min()));
-    REQUIRE(fingerprint(std::numeric_limits<std::int64_t>::max()) != fingerprint(std::uint64_t{1} << 63U));
+    REQUIRE(fingerprint(std::numeric_limits<std::uint64_t>::max()) !=
+            fingerprint(std::int64_t{-1}));
+    REQUIRE(fingerprint(std::uint64_t{1} << 63U) !=
+            fingerprint(std::numeric_limits<std::int64_t>::min()));
+    REQUIRE(fingerprint(std::numeric_limits<std::int64_t>::max()) !=
+            fingerprint(std::uint64_t{1} << 63U));
     REQUIRE(fingerprint(1) != fingerprint(1.0));
     REQUIRE(fingerprint(nlohmann::json{{"a", 1}, {"b", 2}}) ==
             fingerprint(nlohmann::json{{"b", 2}, {"a", 1}}));
 }
 
-TEST_CASE("Semantic JSON depth failure leaves fingerprint parameters untouched", "[cache][identity]") {
+TEST_CASE("Semantic JSON depth failure leaves fingerprint parameters untouched",
+          "[cache][identity]") {
     nlohmann::json nested = 0;
     for (int i = 0; i != 66; ++i) nested = nlohmann::json::array({std::move(nested)});
     FingerprintBuilder builder;
@@ -423,8 +428,10 @@ TEST_CASE("Semantic JSON depth failure leaves fingerprint parameters untouched",
 TEST_CASE("Language program identities normalize definition storage order", "[cache][identity]") {
     LanguageProgram first;
     first.root_asset_id = "root";
-    CompiledCallable a; a.asset_id = "a";
-    CompiledCallable b; b.asset_id = "b";
+    CompiledCallable a;
+    a.asset_id = "a";
+    CompiledCallable b;
+    b.asset_id = "b";
     first.callables = {a, b};
     auto second = first;
     std::reverse(second.callables.begin(), second.callables.end());

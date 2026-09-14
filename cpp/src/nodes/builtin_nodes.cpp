@@ -1,4 +1,3 @@
-#include "openocean/io/json.hpp"
 #include "openocean/nodes/builtin_nodes.hpp"
 
 #include <algorithm>
@@ -10,6 +9,8 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
+
+#include "openocean/io/json.hpp"
 
 namespace openocean::nodes {
 
@@ -991,7 +992,8 @@ public:
             {"kind", "save_artifact"},
             {"bytes", payload.size()},
             {"input_schema", input->schema_id},
-            {"artifact_descriptor", parsed.ok() && parsed.value().is_object() && parsed.value().contains("artifact")},
+            {"artifact_descriptor",
+             parsed.ok() && parsed.value().is_object() && parsed.value().contains("artifact")},
         };
         const auto path_it = options.save_paths.find(node.node_id);
         if (path_it != options.save_paths.end()) {

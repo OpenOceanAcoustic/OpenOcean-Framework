@@ -1,8 +1,9 @@
-#include "openocean/io/json.hpp"
 #include "openocean/compiler/execution_plan.hpp"
 
 #include <nlohmann/json.hpp>
 #include <utility>
+
+#include "openocean/io/json.hpp"
 
 namespace openocean {
 namespace compiler {
@@ -384,9 +385,10 @@ void from_json(const nlohmann::json& j, CompiledCallablePortBinding& v) {
     v.type_id = j.value("type_id", "");
     v.internal_node_id = j.value("internal_node_id", "");
     v.internal_pin_id = j.value("internal_pin_id", "");
-    if (j.contains("path") && j.contains("field_path")) throw std::invalid_argument("Duplicate callable path representation");
-    auto parsed = j.contains("path") ? core::FieldPath::from_json(j.at("path")) :
-        core::FieldPath::parse_legacy_dot(j.value("field_path", ""));
+    if (j.contains("path") && j.contains("field_path"))
+        throw std::invalid_argument("Duplicate callable path representation");
+    auto parsed = j.contains("path") ? core::FieldPath::from_json(j.at("path"))
+                                     : core::FieldPath::parse_legacy_dot(j.value("field_path", ""));
     if (!parsed.ok()) throw std::invalid_argument(parsed.status().message());
     v.path = std::move(parsed).value();
 }
@@ -420,7 +422,8 @@ void from_json(const nlohmann::json& j, CompiledCallable& v) {
     v.max_call_depth = j.value("max_call_depth", 64U);
 }
 void to_json(nlohmann::json& j, const PlanCallSite& v) {
-    j = {{"asset_id", v.asset_id}, {"node_id", v.node_id},
+    j = {{"asset_id", v.asset_id},
+         {"node_id", v.node_id},
          {"target_asset_id", v.target_asset_id},
          {"interface_asset_id", v.interface_asset_id},
          {"method_id", v.method_id}};
@@ -445,7 +448,8 @@ void from_json(const nlohmann::json& j, CompiledPackageDependency& v) {
     v.interface_hash = j.value("interface_hash", "");
 }
 void to_json(nlohmann::json& j, const CompositeCallSite& v) {
-    j = {{"node_id", v.node_id}, {"asset_id", v.asset_id},
+    j = {{"node_id", v.node_id},
+         {"asset_id", v.asset_id},
          {"plugin_id", v.plugin_id},
          {"plugin_version", v.plugin_version},
          {"package_digest", v.package_digest},

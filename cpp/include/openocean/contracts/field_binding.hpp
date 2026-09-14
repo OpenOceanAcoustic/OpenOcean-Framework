@@ -2,13 +2,13 @@
 
 #include <map>
 #include <optional>
-#include "openocean/core/field_path.hpp"
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "contract_validation.hpp"
 #include "openocean/base/result.hpp"
+#include "openocean/core/field_path.hpp"
 #include "payload_schema.hpp"
 
 namespace openocean::contracts {
@@ -112,5 +112,6 @@ struct FieldBinding {
 
 // Preparation boundary: resolves legacy text once; execution accepts prepared paths only.
 [[nodiscard]] Status prepare_binding_paths(FieldBinding& binding,
-    const PayloadSchema* source_schema = nullptr, const PayloadSchema* target_schema = nullptr);
+                                           const PayloadSchema* source_schema = nullptr,
+                                           const PayloadSchema* target_schema = nullptr);
 }  // namespace openocean::contracts

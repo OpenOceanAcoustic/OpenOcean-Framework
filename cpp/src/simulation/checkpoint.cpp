@@ -1,5 +1,3 @@
-#include "openocean/io/json.hpp"
-#include "openocean/io/read_text_file.hpp"
 #include "openocean/simulation/checkpoint.hpp"
 
 #include <algorithm>
@@ -13,6 +11,8 @@
 
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/identity/semantic_value.hpp"
+#include "openocean/io/json.hpp"
+#include "openocean/io/read_text_file.hpp"
 #include "openocean/resource/atomic_file_writer.hpp"
 
 namespace openocean::simulation {
@@ -242,8 +242,8 @@ Status SimulationCheckpoint::validate() const {
     }
     std::set<runtime::StateAddress> language_addresses;
     if (std::any_of(language_states.begin(), language_states.end(), [&](const auto& state) {
-            return (state.address.run_id.empty() || state.address.state_id.empty()) || bad_text(state.schema_id) ||
-                   bad_text(state.type_id) || bad_text(state.digest) ||
+            return (state.address.run_id.empty() || state.address.state_id.empty()) ||
+                   bad_text(state.schema_id) || bad_text(state.type_id) || bad_text(state.digest) ||
                    state.inline_bytes.empty() ||
                    state.inline_bytes.size() > std::size_t{1024U} * 1024U ||
                    digest_bytes(state.inline_bytes) != state.digest ||

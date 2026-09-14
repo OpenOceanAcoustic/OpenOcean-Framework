@@ -1,4 +1,3 @@
-#include "openocean/io/json.hpp"
 #include "openocean/runtime/hybrid_token_executor.hpp"
 
 #include <algorithm>
@@ -22,6 +21,7 @@
 #include "openocean/cache/fingerprint.hpp"
 #include "openocean/diagnostics/diagnostic.hpp"
 #include "openocean/identity/execution_identity.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/provenance/run_snapshot.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
@@ -728,7 +728,8 @@ private:
         }
         const std::string selected_pin = condition.value() ? "then" : "else";
         const auto branch_context =
-            context.child(ContextSegmentKind::kBranch, context_component_identity("branch", {node.node_id, selected_pin}));
+            context.child(ContextSegmentKind::kBranch,
+                          context_component_identity("branch", {node.node_id, selected_pin}));
         if (!branch_context.ok()) {
             fail(&node, branch_context.status());
             return;
@@ -956,13 +957,16 @@ private:
         nested_recovery_ = checkpoint.nested_recovery;
         for (auto& token : checkpoint.pending_tokens) {
             if (checkpoint.source_run_id != context_.run_id())
-                token.activation_id = context_component_identity("activation", {context_.run_id(), std::to_string(next_activation_sequence_++), token.target_node_id});
+                token.activation_id = context_component_identity(
+                    "activation", {context_.run_id(), std::to_string(next_activation_sequence_++),
+                                   token.target_node_id});
             queue_.push(std::move(token));
         }
         pending_call_ = checkpoint.pending_call;
         if (pending_call_ && checkpoint.source_run_id != context_.run_id())
-            pending_call_->activation_id =
-                context_component_identity("activation", {context_.run_id(), std::to_string(next_activation_sequence_++), pending_call_->target_node_id});
+            pending_call_->activation_id = context_component_identity(
+                "activation", {context_.run_id(), std::to_string(next_activation_sequence_++),
+                               pending_call_->target_node_id});
         restored_language_checkpoint_ = checkpoint.language_checkpoint_json;
         if (queue_.empty() && !pending_call_) {
             return runtime_error(nullptr, "Hybrid checkpoint has no pending execution token");
@@ -1201,7 +1205,8 @@ private:
         }
         const auto iteration = state_it->second.parent.child(
             ContextSegmentKind::kLoopIteration,
-            context_component_identity("iteration", {node.node_id, std::to_string(state_it->second.index)}));
+            context_component_identity("iteration",
+                                       {node.node_id, std::to_string(state_it->second.index)}));
         if (!iteration.ok()) {
             fail(&node, iteration.status());
             return;
@@ -1233,7 +1238,8 @@ private:
                                   std::map<LoopAddress, LoopState>::iterator state_it) {
         const auto iteration = state_it->second.parent.child(
             ContextSegmentKind::kLoopIteration,
-            context_component_identity("iteration", {node.node_id, std::to_string(state_it->second.index)}));
+            context_component_identity("iteration",
+                                       {node.node_id, std::to_string(state_it->second.index)}));
         if (!iteration.ok()) {
             fail(&node, iteration.status());
             return;
@@ -1303,7 +1309,9 @@ private:
                     continue;
             }
             ExecutionToken token;
-            token.activation_id = context_component_identity("activation", {context_.run_id(), std::to_string(next_activation_sequence_++), successor->target_node_id});
+            token.activation_id = context_component_identity(
+                "activation", {context_.run_id(), std::to_string(next_activation_sequence_++),
+                               successor->target_node_id});
             token.context = context;
             token.source_node_id = successor->source_node_id;
             token.source_exec_pin = successor->source_pin_id;
@@ -1315,7 +1323,9 @@ private:
     }
 
     std::string next_activation_id(const compiler::PlanNode& node) {
-        return context_component_identity("activation", {context_.run_id(), std::to_string(next_activation_sequence_++), node.node_id});
+        return context_component_identity(
+            "activation",
+            {context_.run_id(), std::to_string(next_activation_sequence_++), node.node_id});
     }
 
     void fail(const compiler::PlanNode* node, const Status& status) {

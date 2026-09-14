@@ -1,14 +1,14 @@
-#include <set>
-#include "openocean/contracts/endpoint.hpp"
 #include "openocean/compiler/execution_plan_validator.hpp"
 
 #include <algorithm>
 #include <deque>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "control_data_validation.hpp"
+#include "openocean/contracts/endpoint.hpp"
 #include "openocean/contracts/field_binding.hpp"
 #include "openocean/contracts/payload_schema.hpp"
 
@@ -215,14 +215,16 @@ void validate_hybrid_contracts(const ExecutionPlan& plan,
                            successor.target_node_id, successor.target_pin_id, base,
                            "Connect only Framework exec sockets in the control plane."));
         }
-        const auto target_key = contracts::Endpoint{contracts::NodeId(successor.target_node_id), contracts::PinId(successor.target_pin_id)};
+        const auto target_key = contracts::Endpoint{contracts::NodeId(successor.target_node_id),
+                                                    contracts::PinId(successor.target_pin_id)};
         if (!target_inputs.insert(target_key).second) {
             diagnostics.push_back(plan_error(
                 "OO-PLAN-VALIDATION-087", "hybrid exec input has multiple incoming successors",
                 successor.target_node_id, successor.target_pin_id, base,
                 "Use Flow.Phi for data and one explicit control predecessor per exec input."));
         }
-        const auto source_key = contracts::Endpoint{contracts::NodeId(successor.source_node_id), contracts::PinId(successor.source_pin_id)};
+        const auto source_key = contracts::Endpoint{contracts::NodeId(successor.source_node_id),
+                                                    contracts::PinId(successor.source_pin_id)};
         const auto fanout = ++source_fanout[source_key];
         if (fanout > 1U && source->second->control.kind != blueprint::ControlNodeKind::kSequence) {
             diagnostics.push_back(
@@ -241,7 +243,8 @@ void validate_hybrid_contracts(const ExecutionPlan& plan,
             const auto& route = plan.control_flow.outcome_routes[index];
             const auto base = "control_flow.outcome_routes[" + std::to_string(index) + "]";
             const auto source = nodes.find(route.source_node_id);
-            const auto route_key = contracts::Endpoint{contracts::NodeId(route.source_node_id), contracts::PinId(route.source_pin_id)};
+            const auto route_key = contracts::Endpoint{contracts::NodeId(route.source_node_id),
+                                                       contracts::PinId(route.source_pin_id)};
             if (source == nodes.end() || route.source_pin_id.empty() ||
                 !routed_outputs.insert(route_key).second) {
                 diagnostics.push_back(plan_error(
@@ -299,7 +302,9 @@ void validate_hybrid_contracts(const ExecutionPlan& plan,
         for (const auto& [node_id, node] : nodes) {
             for (const auto& pin : node->outputs) {
                 if (pin.kind != blueprint::PinKind::kExec || pin.exec.empty()) continue;
-                if (routed_outputs.find(contracts::Endpoint{contracts::NodeId(node_id), contracts::PinId(pin.pin_id)}) == routed_outputs.end()) {
+                if (routed_outputs.find(contracts::Endpoint{contracts::NodeId(node_id),
+                                                            contracts::PinId(pin.pin_id)}) ==
+                    routed_outputs.end()) {
                     diagnostics.push_back(
                         plan_error("OO-PLAN-VALIDATION-100",
                                    "semantic exec outcome is missing its compiled route", node_id,

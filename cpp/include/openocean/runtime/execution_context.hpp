@@ -1,14 +1,14 @@
 #pragma once
 
-#include <cstdint>
-#include <compare>
 #include <algorithm>
+#include <compare>
+#include <cstdint>
 #include <map>
-#include <tuple>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "openocean/base/result.hpp"
@@ -53,8 +53,10 @@ public:
     [[nodiscard]] std::string digest() const;
 
     [[nodiscard]] auto operator<=>(const ContextAddress&) const = default;
-    [[nodiscard]] bool is_ancestor_of(const ContextAddress& other, bool inclusive = true) const noexcept {
-        return (inclusive ? segments_.size() <= other.segments_.size() : segments_.size() < other.segments_.size()) &&
+    [[nodiscard]] bool is_ancestor_of(const ContextAddress& other,
+                                      bool inclusive = true) const noexcept {
+        return (inclusive ? segments_.size() <= other.segments_.size()
+                          : segments_.size() < other.segments_.size()) &&
                std::equal(segments_.begin(), segments_.end(), other.segments_.begin());
     }
 

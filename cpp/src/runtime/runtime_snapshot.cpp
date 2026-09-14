@@ -1,5 +1,5 @@
-#include "openocean/io/json.hpp"
 #include "openocean/identity/execution_identity.hpp"
+#include "openocean/io/json.hpp"
 /// @file dag_executor.cpp
 /// @brief DAGExecutor — 完整 DAG 调度 + 缓存 + 事件链 + 失败传播。
 ///
@@ -163,7 +163,8 @@ Status append_runtime_payload_digests(const compiler::ExecutionPlan& plan, RunCo
             const auto payload = ctx.get_data(binding.source_node_id, binding.source_pin_id,
                                               binding.schema_id, binding.source_type_id);
             provenance::InputDigest digest;
-            digest.id = context_component_identity("snapshot_input", {node.node_id, binding.target_pin_id});
+            digest.id =
+                context_component_identity("snapshot_input", {node.node_id, binding.target_pin_id});
             digest.node_id = node.node_id;
             digest.pin_id = binding.target_pin_id;
             digest.digest = payload_digest_hex(payload);
@@ -187,7 +188,8 @@ Status append_runtime_payload_digests(const compiler::ExecutionPlan& plan, RunCo
             const auto payload =
                 ctx.get_data(node.node_id, output.pin_id, output.schema_id, output.type_id);
             provenance::OutputDigest digest;
-            digest.id = context_component_identity("snapshot_output", {node.node_id, output.pin_id});
+            digest.id =
+                context_component_identity("snapshot_output", {node.node_id, output.pin_id});
             digest.node_id = node.node_id;
             digest.pin_id = output.pin_id;
             digest.digest = payload_digest_hex(payload);
@@ -553,12 +555,17 @@ public:
         if (const auto checkpoint = ctx_.resume_checkpoint();
             checkpoint && (checkpoint->nested_snapshot_records.has_value() ||
                            !checkpoint->nested_snapshot_records_json.empty())) {
-            if (checkpoint->nested_snapshot_records && !checkpoint->nested_snapshot_records_json.empty())
-                throw std::invalid_argument("nested snapshot provenance has conflicting representations");
-            auto legacy_records = checkpoint->nested_snapshot_records
-                ? nlohmann::json{} : io::parse_json_or_throw(checkpoint->nested_snapshot_records_json);
+            if (checkpoint->nested_snapshot_records &&
+                !checkpoint->nested_snapshot_records_json.empty())
+                throw std::invalid_argument(
+                    "nested snapshot provenance has conflicting representations");
+            auto legacy_records =
+                checkpoint->nested_snapshot_records
+                    ? nlohmann::json{}
+                    : io::parse_json_or_throw(checkpoint->nested_snapshot_records_json);
             const auto& records = checkpoint->nested_snapshot_records
-                ? *checkpoint->nested_snapshot_records : legacy_records;
+                                      ? *checkpoint->nested_snapshot_records
+                                      : legacy_records;
             const auto valid_records = io::validate_json(records);
             if (!valid_records.ok()) throw std::invalid_argument(valid_records.message());
             if (!records.is_array() || records.size() > 65536U) {

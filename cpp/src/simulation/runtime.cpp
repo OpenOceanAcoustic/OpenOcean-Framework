@@ -1,4 +1,3 @@
-#include "openocean/io/json.hpp"
 #include "openocean/simulation/runtime.hpp"
 
 #include <algorithm>
@@ -12,6 +11,7 @@
 #include "openocean/debug/watch_capture.hpp"
 #include "openocean/hashing/hash_builder.hpp"
 #include "openocean/identity/execution_identity.hpp"
+#include "openocean/io/json.hpp"
 #include "openocean/provenance/provenance_writer.hpp"
 #include "openocean/provenance/run_snapshot.hpp"
 #include "openocean/runtime/blueprint_language_runtime.hpp"
@@ -392,7 +392,8 @@ SimulationExecutionResult SimulationRuntime::execute(const compiler::ExecutionPl
             for (const auto& state : value.language_states) {
                 auto address = state.address;
                 if (address.run_id.value() != value.run_id) {
-                    result.status = simulation_error("checkpoint language state belongs to a different run");
+                    result.status =
+                        simulation_error("checkpoint language state belongs to a different run");
                     return result;
                 }
                 address.run_id = contracts::RunId(context.run_id());

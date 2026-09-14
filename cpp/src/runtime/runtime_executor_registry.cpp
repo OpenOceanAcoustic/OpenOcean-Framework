@@ -44,13 +44,16 @@ const NodeExecutor* NodeExecutorRegistry::find_executor(const ExecutorKey& key) 
 const NodeExecutor* NodeExecutorRegistry::find_executor(std::string_view node) const noexcept {
     return find_executor(ExecutorKey::builtin(std::string(node)));
 }
-const NodeExecutor* NodeExecutorRegistry::find_executor(const compiler::PlanNode& node) const noexcept {
+const NodeExecutor* NodeExecutorRegistry::find_executor(
+    const compiler::PlanNode& node) const noexcept {
     if (const auto* executor = find_executor(node_executor_key(node))) return executor;
     return find_executor(node.manifest_node_id);
 }
-concurrency::TaskKind NodeExecutorRegistry::task_kind(const compiler::PlanNode& node) const noexcept {
+concurrency::TaskKind NodeExecutorRegistry::task_kind(
+    const compiler::PlanNode& node) const noexcept {
     auto found = task_kinds_.find(node_executor_key(node));
-    if (found == task_kinds_.end()) found = task_kinds_.find(ExecutorKey::builtin(node.manifest_node_id));
+    if (found == task_kinds_.end())
+        found = task_kinds_.find(ExecutorKey::builtin(node.manifest_node_id));
     return found == task_kinds_.end() ? concurrency::TaskKind::kCpuBound : found->second;
 }
 

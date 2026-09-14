@@ -9,8 +9,6 @@
 ///   4. 失败传播：上游失败 → 递归取消下游。
 ///   5. 取消分支：pending 任务也计入 result.cancelled。
 
-#include "runtime_mapping.hpp"
-
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
@@ -25,6 +23,7 @@
 #include "openocean/runtime/dag_executor.hpp"
 #include "openocean/runtime/run_context.hpp"
 #include "runtime_input_binding.hpp"
+#include "runtime_mapping.hpp"
 
 namespace openocean::runtime {
 namespace detail {}
@@ -47,8 +46,11 @@ struct JsonPathReadResult {
 JsonPathReadResult read_json_path(const nlohmann::json& root, const core::FieldPath& path) {
     auto read = path.read(root);
     if (read.ok()) return {JsonPathReadCode::kOk, std::move(read).value(), {}, {}};
-    return {read.status().code() == ErrorCode::kFieldMissing ? JsonPathReadCode::kMissing :
-        JsonPathReadCode::kTypeMismatch, {}, {}, path.to_json().dump()};
+    return {read.status().code() == ErrorCode::kFieldMissing ? JsonPathReadCode::kMissing
+                                                             : JsonPathReadCode::kTypeMismatch,
+            {},
+            {},
+            path.to_json().dump()};
 }
 
 Status mapping_status(ErrorCode code, std::string message, const compiler::PlanEdge& edge,
@@ -112,8 +114,10 @@ Status resolve_binding_source(const compiler::PlanEdge& edge,
     }
     if (binding.source.type == contracts::BindingSourceType::kFixedValue) {
         output.present = true;
-        if (!binding.source.literal) return mapping_status(ErrorCode::kInvalidArgument,
-            "Fixed binding literal was not prepared", edge, binding, ".source.literal", "Compile the binding before execution.");
+        if (!binding.source.literal)
+            return mapping_status(ErrorCode::kInvalidArgument,
+                                  "Fixed binding literal was not prepared", edge, binding,
+                                  ".source.literal", "Compile the binding before execution.");
         output.value = *binding.source.literal;
         return Status::Ok();
     }
@@ -202,7 +206,8 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
                                   "M16 declarative mapping argument contains NUL", edge, binding,
                                   op_suffix + ".argument", "Use text-safe mapping arguments only.");
         }
-        if (contracts::mapping_operation_requires_argument(op.kind) && op.argument.empty() && !op.path && !op.argument_value) {
+        if (contracts::mapping_operation_requires_argument(op.kind) && op.argument.empty() &&
+            !op.path && !op.argument_value) {
             return mapping_status(ErrorCode::kInvalidArgument,
                                   "M16 declarative mapping operation requires an argument", edge,
                                   binding, op_suffix + ".argument",
@@ -215,8 +220,10 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
             case contracts::MappingOperationKind::kDefaultValue:
                 if (!current.present || current.value.is_null()) {
                     current.present = true;
-                    if (!op.argument_value) return mapping_status(ErrorCode::kInvalidArgument,
-                        "Default mapping value was not prepared", edge, binding, op_suffix, "Compile the mapping before execution.");
+                    if (!op.argument_value)
+                        return mapping_status(
+                            ErrorCode::kInvalidArgument, "Default mapping value was not prepared",
+                            edge, binding, op_suffix, "Compile the mapping before execution.");
                     current.value = *op.argument_value;
                 }
                 break;
@@ -244,8 +251,10 @@ Status apply_mapping_operations(const compiler::PlanEdge& edge,
                                           "Provide the upstream field before scale/offset or place "
                                           "default_value first.");
                 }
-                const auto numeric_argument = op.argument_value && op.argument_value->is_number() ?
-                    std::optional<double>(op.argument_value->get<double>()) : std::nullopt;
+                const auto numeric_argument =
+                    op.argument_value && op.argument_value->is_number()
+                        ? std::optional<double>(op.argument_value->get<double>())
+                        : std::nullopt;
                 if (!numeric_argument.has_value()) {
                     return mapping_status(ErrorCode::kInvalidArgument,
                                           "M16 numeric mapping argument must be a finite number",
@@ -321,8 +330,8 @@ Status materialize_declarative_mapping(const compiler::PlanEdge& edge, RunContex
                                   "Connect a payload that exposes the declared upstream field, add "
                                   "default_value, or use an adapter.");
         }
-        status =
-            write_json_path(target, binding.target_path.value(), std::move(value.value), edge, binding);
+        status = write_json_path(target, binding.target_path.value(), std::move(value.value), edge,
+                                 binding);
         if (!status.ok()) return status;
     }
 

@@ -115,8 +115,9 @@ void feed_pin_contract(cache::FingerprintBuilder& builder, const std::string& pr
     builder.feed_param(prefix + ".dataset_mapping_id", pin.dataset_mapping_id);
 }
 
-Status feed_runtime_connection_contract(cache::FingerprintBuilder& builder, const std::string& prefix,
-                                      const compiler::PlanConnectionContract& connection) {
+Status feed_runtime_connection_contract(cache::FingerprintBuilder& builder,
+                                        const std::string& prefix,
+                                        const compiler::PlanConnectionContract& connection) {
     return builder.feed_json(prefix, nlohmann::json(connection));
 }
 
@@ -217,7 +218,8 @@ Result<cache::CacheKey> build_runtime_node_cache_key(const compiler::ExecutionPl
     for (const auto& edge : plan.edges) {
         if (edge.to_node_id != node.node_id || edge.kind != blueprint::EdgeKind::kData) continue;
         if (edge.connection.resolution == compiler::PlanConnectionResolution::kUnknown) continue;
-        auto contract_status = feed_runtime_connection_contract(builder, "connections." + edge.edge_id, edge.connection);
+        auto contract_status = feed_runtime_connection_contract(
+            builder, "connections." + edge.edge_id, edge.connection);
         if (!contract_status.ok()) return Result<cache::CacheKey>::Error(contract_status);
     }
 

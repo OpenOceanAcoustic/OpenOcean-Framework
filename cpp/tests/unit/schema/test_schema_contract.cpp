@@ -102,7 +102,8 @@ TEST_CASE("SchemaValidator: rejects invalid schema shape", "[unit][schema]") {
     REQUIRE(result.diagnostics.size() >= 2);
 }
 
-TEST_CASE("Schema codec rejects malformed input rather than an empty schema", "[unit][schema][structured]") {
+TEST_CASE("Schema codec rejects malformed input rather than an empty schema",
+          "[unit][schema][structured]") {
     CHECK_THROWS(Schema::from_json("{"));
     CHECK_THROWS(Schema::from_json("[]"));
     SchemaValidator validator;

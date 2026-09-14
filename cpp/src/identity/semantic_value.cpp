@@ -6,7 +6,7 @@
 
 namespace openocean::identity {
 Result<hashing::Digest> fingerprint_value(std::string_view domain,
-                                         const nlohmann::json& value) try {
+                                          const nlohmann::json& value) try {
     if (domain.empty()) throw std::invalid_argument("semantic identity domain is empty");
     hashing::HashBuilder builder;
     const auto text = [&](std::string_view text_value) {

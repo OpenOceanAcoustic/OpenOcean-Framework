@@ -5,16 +5,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <optional>
-#include "openocean/contracts/identifiers.hpp"
-#include "openocean/core/field_path.hpp"
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "openocean/base/result.hpp"
+#include "openocean/contracts/identifiers.hpp"
+#include "openocean/core/field_path.hpp"
 
 namespace openocean::debug {
 
