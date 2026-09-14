@@ -19,7 +19,7 @@ export function validateJsonValue(value: unknown): void {
       }
       bytes += encoder.encode(item).byteLength + 2;
     } else if (typeof item === 'number') {
-      if (!Number.isFinite(item) || Object.is(item, -0) || (Number.isInteger(item) && !Number.isSafeInteger(item)))
+      if (!Number.isFinite(item) || (Number.isInteger(item) && !Number.isSafeInteger(item)))
         throw new Error('数值超出前端可精确表示的范围');
       bytes += String(item).length;
     } else if (item === null || typeof item === 'boolean') bytes += 5;

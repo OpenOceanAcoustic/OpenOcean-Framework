@@ -32,4 +32,4 @@
 
 ## 数值与 JSON 编辑器补充
 
-Service 的标准 JSON number hooks 拒绝 64-bit 整数越界、非有限浮点数和非零词法值下溢为零；对象复制同时检查祖先环、Unicode、结构和 UTF-8 字节预算。Studio 沿用已有 YAML 库解析原始 JSON subset 检查重复键和浮点下溢，不开放 YAML 扩展语法；JSON 编辑器及 HTTP 请求编码前拒绝不安全整数、非有限值、负零、非法 Unicode 和循环对象。前端精确编辑仅支持 JavaScript 可安全表示的数值范围，不能把任意 int64/uint64 数值编辑宣称为无损。相关新回归通过类型/语法检查，但未执行。
+Service 的标准 JSON number hooks 拒绝 64-bit 整数越界、非有限浮点数和非零词法值下溢为零；对象复制同时检查祖先环、Unicode、结构和 UTF-8 字节预算。Studio 沿用已有 YAML 库解析原始 JSON subset 检查重复键和浮点下溢，不开放 YAML 扩展语法；JSON 编辑器及 HTTP 请求编码前拒绝不安全整数、非有限值、非法 Unicode 和循环对象。正零与负零按统一身份语义等同，编码时允许规范为零。前端精确编辑仅支持 JavaScript 可安全表示的数值范围，不能把任意 int64/uint64 数值编辑宣称为无损。相关新回归通过类型/语法检查，但未执行。

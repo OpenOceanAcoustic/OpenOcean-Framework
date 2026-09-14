@@ -11,6 +11,7 @@ describe('JSON authoring numeric and structural boundaries', () => {
     for (const text of ['1e999', '1e-999', '9007199254740993', '{"value":9007199254740993}'])
       expect(() => parseJsonInput(text)).toThrow();
     expect(parseJsonInput('0e-999')).toBe(0);
+    expect(encodeJsonRequest({ value: parseJsonInput('-0') })).toBe('{"value":0}');
     expect(() => encodeJsonRequest({ value: Infinity })).toThrow();
     expect(() => encodeJsonRequest({ value: 9007199254740992 })).toThrow();
   });
