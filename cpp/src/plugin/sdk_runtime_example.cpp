@@ -37,6 +37,8 @@ std::string owned(std::string_view text) { return std::string(text); }
 }
 
 [[nodiscard]] runtime::RunContext::DataPayload bytes_from_json(const OrderedJson& json) {
+    auto status = io::validate_json(nlohmann::json(json));
+    if (!status.ok()) throw std::invalid_argument(status.message());
     const auto text = json.dump();
     return runtime::RunContext::DataPayload(text.begin(), text.end());
 }

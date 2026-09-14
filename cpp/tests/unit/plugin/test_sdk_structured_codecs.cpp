@@ -209,3 +209,9 @@ TEST_CASE("Stable ABI respects literal FieldPath keys and certification keeps ob
     fault.payload_json = "{}";
     REQUIRE(fault.resolved_payload().is_error());
 }
+
+TEST_CASE("SDK arithmetic byte boundary rejects nonfinite inputs", "[sdk][structured]") {
+    REQUIRE_THROWS_AS(
+        plugin::arithmetic_example_input_payload(std::numeric_limits<double>::infinity(), 1.0),
+        std::invalid_argument);
+}
